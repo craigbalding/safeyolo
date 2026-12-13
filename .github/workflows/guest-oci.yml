@@ -198,7 +198,7 @@ jobs:
         env:
           CARGO_BUILD_JOBS: '1'
           SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
-        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --example verify_guest_oci
+        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --package safeyolo-guest-archive --example verify_guest_oci_archive
       - name: Prepare and verify complete local content
         env:
           VERSION: ${{ needs.resolve.outputs.version }}
@@ -206,7 +206,7 @@ jobs:
         run: |
           scripts/publish_guest_oci.sh --artifacts "$RUNNER_TEMP/built/archives" \
             --layout "$RUNNER_TEMP/layout" --version "$VERSION" --compatibility "$COMPATIBILITY" \
-            --revision "$GITHUB_SHA" --verifier proxy/target/release/examples/verify_guest_oci
+            --revision "$GITHUB_SHA" --verifier proxy/target/release/examples/verify_guest_oci_archive
       - name: Authenticate with the repository publication token
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -219,7 +219,7 @@ jobs:
         run: |
           scripts/publish_guest_oci.sh --from-layout --layout "$RUNNER_TEMP/layout" \
             --version "$VERSION" --compatibility "$COMPATIBILITY" --revision "$GITHUB_SHA" \
-            --verifier proxy/target/release/examples/verify_guest_oci --publish ghcr.io/craigbalding/safeyolo-guest
+            --verifier proxy/target/release/examples/verify_guest_oci_archive --publish ghcr.io/craigbalding/safeyolo-guest
           echo "index=$(oras resolve --oci-layout "$RUNNER_TEMP/layout:$VERSION")" >> "$GITHUB_OUTPUT"
           echo "staged_at=$(cat "$RUNNER_TEMP/layout/verified-staged-at.txt")" >> "$GITHUB_OUTPUT"
           echo "run_attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
@@ -272,16 +272,41 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           scripts/install_oras.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Check whether promotion needs content verification
+        id: eligibility
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMPATIBILITY: ${{ inputs.compatibility || 'v1' }}
+          ACTIVITY: ${{ inputs.activity }}
+          OVERRIDE_INDEX: ${{ inputs.override_index }}
+          OVERRIDE_REASON: ${{ inputs.override_reason }}
+        run: |
+          override=()
+          if [[ "$ACTIVITY" == promote-override ]]; then
+            override=(--override-index="$OVERRIDE_INDEX" --override-reason="$OVERRIDE_REASON")
+          fi
+          scripts/publish_guest_oci.sh --promote --check-only --compatibility "$COMPATIBILITY" \
+            --verifier proxy/target/release/examples/verify_guest_oci_archive --work-directory "$RUNNER_TEMP" \
+            "${override[@]}" > "$RUNNER_TEMP/promotion-check.json"
+          python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          import json, os
+          from pathlib import Path
+          result = json.loads((Path(os.environ['RUNNER_TEMP']) / 'promotion-check.json').read_text())
+          print(f"prepare_verifier={str(result['decision'] == 'eligible').lower()}")
+          PYTHON
       - name: Build the shared native OCI verifier
+        if: steps.eligibility.outputs.prepare_verifier == 'true'
         env:
           CARGO_BUILD_JOBS: '1'
           SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
-        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --example verify_guest_oci
+        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --package safeyolo-guest-archive --example verify_guest_oci_archive
       - name: Verify and promote a staged guest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -295,7 +320,7 @@ jobs:
           if [[ "$ACTIVITY" == promote-override ]]; then
             override=(--override-index="$OVERRIDE_INDEX" --override-reason="$OVERRIDE_REASON")
           fi
-          scripts/publish_guest_oci.sh --promote --compatibility "$COMPATIBILITY" --verifier proxy/target/release/examples/verify_guest_oci \
+          scripts/publish_guest_oci.sh --promote --compatibility "$COMPATIBILITY" --verifier proxy/target/release/examples/verify_guest_oci_archive \
             --work-directory "$RUNNER_TEMP" "${override[@]}"
 
   rollback:
@@ -422,18 +447,18 @@ jobs:
       - env:
           CARGO_BUILD_JOBS: '1'
           SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
-        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --example verify_guest_oci
+        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --package safeyolo-guest-archive --example verify_guest_oci_archive
       - name: Prepare and publish the nonbootable fixture by digest only
         env:
           SEED_INDEX: ${{ inputs.transport_index }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 scripts/prepare_guest_transport_fixture.py --seed-layout "$RUNNER_TEMP/seed" --seed-index "$SEED_INDEX" \
-            --output "$RUNNER_TEMP/fixture" --revision "$GITHUB_SHA" --verifier proxy/target/release/examples/verify_guest_oci
+            --output "$RUNNER_TEMP/fixture" --revision "$GITHUB_SHA" --verifier proxy/target/release/examples/verify_guest_oci_archive
           printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           scripts/publish_guest_by_digest.sh "$RUNNER_TEMP/fixture/layout" \
             "$(jq -r '.index.digest' "$RUNNER_TEMP/fixture/fixture.json")" \
-            proxy/target/release/examples/verify_guest_oci ghcr.io/craigbalding/safeyolo-guest "$RUNNER_TEMP/fixture/publication"
+            proxy/target/release/examples/verify_guest_oci_archive ghcr.io/craigbalding/safeyolo-guest "$RUNNER_TEMP/fixture/publication"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         if: always()
         with:
@@ -480,7 +505,7 @@ jobs:
         env:
           CARGO_BUILD_JOBS: '1'
           SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
-        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --example verify_guest_oci
+        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --package safeyolo-guest-archive --example verify_guest_oci_archive
       - name: Verify the selected custom layout before registry authentication
         shell: bash
         env:
@@ -489,7 +514,7 @@ jobs:
           python3 scripts/verify_guest_profile.py --layout "$RUNNER_TEMP/custom-profile-layout" \
             --layout-archive "$RUNNER_TEMP/custom-profile-layout.tar" \
             --request "$RUNNER_TEMP/custom-profile-request.json" --compatibility "$COMPATIBILITY" \
-            --verifier proxy/target/release/examples/verify_guest_oci --output "$RUNNER_TEMP/custom-profile-selection.json"
+            --verifier proxy/target/release/examples/verify_guest_oci_archive --output "$RUNNER_TEMP/custom-profile-selection.json"
       - name: Publish the unchanged custom index and verify complete registry readback
         shell: bash
         env:
@@ -499,7 +524,7 @@ jobs:
           index=$(jq -er '.index.digest' "$RUNNER_TEMP/custom-profile-selection.json")
           printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           scripts/publish_guest_by_digest.sh "$RUNNER_TEMP/custom-profile-layout" "$index" \
-            proxy/target/release/examples/verify_guest_oci ghcr.io/craigbalding/safeyolo-guest \
+            proxy/target/release/examples/verify_guest_oci_archive ghcr.io/craigbalding/safeyolo-guest \
             "$RUNNER_TEMP/custom-profile-publication" --compatibility "$COMPATIBILITY"
           jq --arg repository ghcr.io/craigbalding/safeyolo-guest --arg publisher_revision "$GITHUB_SHA" \
             '. + {repository: $repository, publisher_revision: $publisher_revision}' \

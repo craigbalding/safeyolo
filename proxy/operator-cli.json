@@ -8593,6 +8593,59 @@
       ]
     },
     {
+      "path": "configure commander-qr",
+      "args": "",
+      "purpose": "Display a token-free Android Commander setup QR for the selected Tailnet instance.",
+      "options": [],
+      "aliases": [],
+      "example": "configure commander-qr",
+      "json": false,
+      "handler": "ConfigureCommanderQr",
+      "positionals": [0, 0]
+    },
+    {
+      "path": "configure commander-pair",
+      "args": "",
+      "purpose": "Show a one-use QR to pair Android Commander with this instance.",
+      "options": [],
+      "aliases": [],
+      "example": "configure commander-pair",
+      "json": false,
+      "handler": "ConfigureCommanderPair",
+      "positionals": [
+        0,
+        0
+      ]
+    },
+    {
+      "path": "configure commander-devices",
+      "args": "",
+      "purpose": "List devices paired to this instance.",
+      "options": [],
+      "aliases": [],
+      "example": "configure commander-devices",
+      "json": false,
+      "handler": "ConfigureCommanderDevices",
+      "positionals": [
+        0,
+        0
+      ]
+    },
+    {
+      "path": "configure commander-revoke",
+      "args": "DEVICE_ID",
+      "purpose": "Revoke a paired Commander device and its sessions.",
+      "options": [],
+      "aliases": [],
+      "example": "configure commander-revoke DEVICE_ID",
+      "json": false,
+      "handler": "ConfigureCommanderRevoke",
+      "positionals": [
+        1,
+        1
+      ]
+    },
+    {
       "path": "configure connection",
       "args": "",
       "purpose": "Set up or verify an operator connection.",

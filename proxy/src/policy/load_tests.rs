@@ -106,7 +106,7 @@ fn count_reads_validated_permissions_after_simple_extraction_without_serializing
     let iam = Policy::parse(r#"{"permissions":[{"action":"network:request","resource":"owned.invalid/*","effect":"allow"},{"action":"network:request","resource":"conditioned.invalid/*","effect":"allow","condition":{"port":443}}]}"#, Format::Json).unwrap();
     assert_eq!(iam.baseline_permissions_count(), Some(2));
     let hosts = Policy::parse(r#"{"hosts":{"allow.invalid":{"egress":"allow"},"deny.invalid":{"egress":"deny"},"budget.invalid":{"rate_limit":3}}}"#, Format::Json).unwrap();
-    assert_eq!(hosts.rules.len(), 3);
+    assert_eq!(hosts.evaluation.permission_count(), 3);
     assert_eq!(hosts.baseline_permissions_count(), Some(1));
     let typed = Policy::parse(
         "permissions: []\naddons:\n  test_context:\n    unused: 2026-01-02\n",
@@ -137,28 +137,41 @@ fn typed_reload_retains_counter_and_task_owners_only_on_success() {
         previous.evaluate(request, 0.0, true).unwrap().effect,
         Effect::Allow
     );
-    let budgets = previous.budgets.lock().unwrap().clone();
-    assert!(!budgets.is_empty());
+    let budgets = previous.evaluation.tracker_stats().unwrap();
+    assert!(budgets["tracked_keys"].as_u64().unwrap() > 0);
     std::fs::write(&path, r#"{"permissions":42}"#).unwrap();
     let failed = previous
         .reload_baseline_at(&path, None, 0.0, false)
         .unwrap_err();
     assert_eq!(failed.stage, PolicyLoadStage::Prepare);
     assert_eq!(previous.baseline_permissions_count(), Some(1));
-    assert_eq!(*previous.budgets.lock().unwrap(), budgets);
+    assert_eq!(previous.evaluation.tracker_stats().unwrap(), budgets);
     std::fs::write(&path, r#"{"hosts":{"new.invalid":{"egress":"allow"}}}"#).unwrap();
     let accepted = previous
         .reload_baseline_at(&path, None, 0.0, false)
         .unwrap();
     assert_eq!(accepted.baseline_permissions_count(), Some(0));
-    assert!(Arc::ptr_eq(&accepted.budgets, &previous.budgets));
-    assert!(Arc::ptr_eq(&accepted.evaluations, &previous.evaluations));
+
     assert!(Arc::ptr_eq(
         &accepted.task.as_ref().unwrap().baseline,
         &previous.task.as_ref().unwrap().baseline
     ));
-    assert_eq!(*accepted.budgets.lock().unwrap(), budgets);
+    assert_eq!(accepted.evaluation.tracker_stats().unwrap(), budgets);
     assert_eq!(previous.baseline_permissions_count(), Some(1));
+    // The new snapshot must share the live counters, not copy their values.
+    let evaluations = accepted.engine_stats().unwrap()["evaluations"]
+        .as_u64()
+        .unwrap();
+    previous.evaluate(request, 0.0, false).unwrap();
+    assert_eq!(
+        accepted.engine_stats().unwrap()["evaluations"],
+        evaluations + 1
+    );
+    accepted.reset_budgets(None).unwrap();
+    assert_eq!(
+        previous.evaluation.tracker_stats().unwrap()["tracked_keys"],
+        0
+    );
 }
 
 #[test]

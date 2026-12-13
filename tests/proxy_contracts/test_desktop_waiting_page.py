@@ -29,7 +29,9 @@ export default class RFB extends EventTarget {
         super(); window.viewers = (window.viewers || 0) + 1;
         window.activeViewers = (window.activeViewers || 0) + 1;
         window.viewer = this; this.channel = channel;
-        target.append(document.createElement('canvas'));
+        const canvas = document.createElement('canvas');
+        canvas.tabIndex = 0;
+        target.append(canvas);
         setTimeout(() => this.dispatchEvent(new Event('connect')), 10);
     }
     disconnect() { window.activeViewers--; this.channel.close(); }
@@ -79,7 +81,8 @@ def page_origin():
                              "browser_pong_age_ms": 0, "relay_pong_age_ms": 0}
                 else:
                     value = {"observed_at": state["requests"], "access": "valid",
-                             "instance_id": "sy-selected-instance", "agent": "selected-agent", "agent_id": "ag-selected",
+                             "instance_id": "sy-selected-instance", "instance_name": "Development",
+                             "agent": "selected-agent", "agent_id": "ag-selected",
                              "runtime": {"state": state["runtime"], "duration_ms": 1,
                                          "disagreement": state["disagreement"]},
                              "guest": {"tcp": state["tcp"], "greeting": state["greeting"],
@@ -125,19 +128,32 @@ def wait_status(page, text, timeout=20000):
                            arg=text, timeout=timeout)
 
 
+def open_diagnostics(page):
+    if page.locator("#diagnostics").is_hidden():
+        page.click("#diagnostics-toggle")
+
+
+def check_again(page):
+    if page.locator("#retry").is_visible():
+        page.click("#retry")
+    else:
+        open_diagnostics(page)
+        page.click("#session-retry")
+
+
 def test_silent_listener_recovers_in_same_page_with_live_history(browser):
     with page_origin() as (state, url):
         page = browser.new_page()
         page.add_init_script("crypto.randomUUID = undefined")
         page.goto(url)
-        wait_status(page, "Desktop service has not started")
-        assert not page.locator("#diagnostics").get_attribute("open")
+        wait_status(page, "Waiting for the desktop")
+        assert page.locator("#diagnostics").is_hidden()
         state.update(tcp="accepted", greeting="timeout")
-        wait_status(page, "Desktop server is not responding")
-        assert page.title() == "SafeYolo Desktop — sy-selected-instance — selected-agent"
-        assert "sy-selected-instance — selected-agent (ag-selected)" == page.inner_text("#identity")
-        assert "guest-local checks" in page.inner_text("#explanation")
-        page.click("#diagnostics summary")
+        wait_status(page, "The desktop isn’t responding")
+        assert page.title() == "SafeYolo Desktop — Development — selected-agent"
+        assert "Development / selected-agent" == page.inner_text("#identity")
+        assert "restart its desktop" in page.inner_text("#explanation")
+        open_diagnostics(page)
         assert "Guest-local VNC greeting: timeout" in page.inner_text("#log")
         state["greeting"] = "valid"
         wait_status(page, "Desktop connected")
@@ -145,8 +161,10 @@ def test_silent_listener_recovers_in_same_page_with_live_history(browser):
         assert "Guest-local VNC greeting: timeout" in page.inner_text("#log")
         assert page.evaluate("activeViewers") == 1
         assert page.evaluate("viewer.resizeSession") is True
+        page.click("#display-toggle")
         page.click("#viewonly")
         assert page.evaluate("viewer.viewOnly") is True
+        page.click("#controls-toggle")
         page.click("#ctrlaltdelete")
         assert page.evaluate("ctrlAltDeleteSent") is True
         page.click("#ctrl")
@@ -158,16 +176,159 @@ def test_silent_listener_recovers_in_same_page_with_live_history(browser):
         assert page.locator("#ctrl").get_attribute("aria-pressed") == "false"
 
 
+def test_floating_controls_move_and_expand_when_fullscreen_is_denied(browser):
+    with page_origin() as (state, url):
+        state.update(tcp="accepted", greeting="valid")
+        context = browser.new_context(viewport={"width": 390, "height": 700}, has_touch=True)
+        page = context.new_page()
+        page.add_init_script("Element.prototype.requestFullscreen = () => Promise.reject(new Error('Denied'))")
+        page.goto(url)
+        wait_status(page, "Desktop connected")
+        dock = page.locator("#desktop-controls")
+        initial = dock.bounding_box()
+        assert initial["x"] + initial["width"] / 2 == pytest.approx(195, abs=1)
+        assert page.locator("#controls-panel").is_hidden()
+        page.tap("#controls-toggle")
+        assert page.locator("#clipboard").is_visible()
+        assert page.locator("#ctrlaltdelete").is_visible()
+        assert page.locator("#screen").bounding_box() == {"x": 0, "y": 0, "width": 390, "height": 700}
+        grip = page.locator("#move-controls")
+        grip.press("ArrowLeft")
+        assert dock.bounding_box()["x"] == pytest.approx(initial["x"] - 24, abs=1)
+        grip.press("ArrowRight")
+        grip.press("ArrowUp")
+        assert dock.bounding_box()["y"] == pytest.approx(initial["y"] - 24, abs=1)
+        grip.press("ArrowDown")
+        bounds = grip.bounding_box()
+        x, y = bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + 33, y - 530, steps=6)
+        page.mouse.up()
+        dropped = dock.bounding_box()
+        assert dropped["x"] == pytest.approx(initial["x"] + 33, abs=1)
+        assert dropped["y"] == pytest.approx(initial["y"] - 530, abs=1)
+        assert dock.get_attribute("data-panel-side") == "below"
+        panel = page.locator("#controls-panel").bounding_box()
+        assert panel["x"] >= 7
+        assert panel["x"] + panel["width"] <= 383
+        reopened = context.new_page()
+        reopened.goto(url)
+        assert reopened.locator("#controls-panel").is_hidden()
+        assert reopened.locator("#desktop-controls").bounding_box() == dropped
+        reopened.set_viewport_size({"width": 320, "height": 540})
+        reopened.wait_for_function(
+            """() => {
+                const bar = document.querySelector('#desktop-controls').getBoundingClientRect();
+                return bar.left >= 8 && bar.right <= 312 && bar.top >= 8 && bar.bottom <= 532;
+            }"""
+        )
+        reopened.close()
+        page.tap("#fullscreen")
+        assert dock.is_hidden()
+        page.tap("#exit-expanded")
+        assert dock.is_visible()
+        assert page.locator("#clipboard").is_visible()
+        page.tap("#fullscreen")
+        page.keyboard.press("Escape")
+        assert dock.is_visible()
+        assert page.evaluate("activeViewers") == 1
+        open_diagnostics(page)
+        assert page.inner_text("#diagnostic-identity") == "Instance ID: sy-selected-instance · Agent ID: ag-selected"
+        page.tap("#display-toggle")
+        page.tap("#reset-controls-position")
+        assert dock.bounding_box() == initial
+        page.reload()
+        assert dock.bounding_box() == initial
+
+
+
+def test_desktop_clipboard_requires_explicit_transfer(browser):
+    with page_origin() as (state, url):
+        state.update(tcp="accepted", greeting="valid")
+        context = browser.new_context(permissions=["clipboard-read", "clipboard-write"])
+        page = context.new_page()
+        page.goto(url)
+        wait_status(page, "Desktop connected")
+        host_text = "Host café → 日本語 🙂"
+        guest_text = "Guest café → Ελληνικά 🙂"
+        page.evaluate("text => navigator.clipboard.writeText(text)", host_text)
+        canvas = page.locator("#screen canvas")
+        canvas.press("Control+Shift+V")
+        assert page.evaluate("window.clipboardSent") is None
+        assert page.evaluate("window.keySent") is None
+        page.wait_for_function("""() => document.querySelector('#clipboard-feedback')
+            .textContent.includes('has not negotiated UTF-8')""")
+        assert page.input_value("#clipboard") == host_text
+        page.click("#send-clipboard")
+        assert page.evaluate("window.clipboardSent") is None
+
+        page.evaluate("""viewer.dispatchEvent(new CustomEvent('clipboard', {
+            detail: {text: 'legacy ? text'}
+        }))""")
+        canvas.press("Control+Alt+C")
+        assert "outside Latin-1" in page.inner_text("#clipboard-feedback")
+        assert page.evaluate("navigator.clipboard.readText()") == host_text
+
+        enable_unicode = """viewer._clipboardServerCapabilitiesFormats = {1: true};
+            viewer._clipboardServerCapabilitiesActions = {[1 << 25]: true, [1 << 27]: true, [1 << 28]: true};"""
+        canvas.press("Control+Shift+V")
+        assert page.evaluate("window.clipboardSent") is None
+        page.evaluate(enable_unicode)
+        page.wait_for_function("text => window.clipboardSent === text", arg=host_text)
+        assert page.evaluate("keySent") == [0xffe1, "ShiftLeft", False]
+        page.evaluate("""text => viewer.dispatchEvent(new CustomEvent('clipboard', {
+            detail: {text}
+        }))""", guest_text)
+        assert page.evaluate("navigator.clipboard.readText()") == host_text
+        canvas.press("Control+Alt+C")
+        assert page.evaluate("navigator.clipboard.readText()") == guest_text
+        page.fill("#clipboard", "Manual — café 🙂")
+        page.click("#send-clipboard")
+        assert page.evaluate("clipboardSent") == "Manual — café 🙂"
+        page.click("#copy-clipboard")
+        assert page.evaluate("navigator.clipboard.readText()") == "Manual — café 🙂"
+        assert guest_text not in page.inner_text("#log")
+
+        page.evaluate("viewer._clipboardServerCapabilitiesFormats = {}; window.clipboardSent = undefined")
+        page.evaluate("text => navigator.clipboard.writeText(text)", host_text)
+        canvas.press("Control+Shift+V")
+        page.click("#display-toggle")
+        page.evaluate(enable_unicode)
+        page.wait_for_timeout(800)
+        assert page.evaluate("window.clipboardSent") is None
+        assert page.locator("#display").is_visible()
+        context.close()
+
+
+def test_diagnostics_scroll_without_resizing_the_panel(browser):
+    with page_origin() as (_, url):
+        page = browser.new_page(viewport={"width": 390, "height": 700})
+        page.goto(url)
+        wait_status(page, "Waiting for the desktop")
+        open_diagnostics(page)
+        panel = page.locator("#diagnostics")
+        initial = panel.bounding_box()
+        page.evaluate("for (let i=0; i<140; i++) window.dispatchEvent(new Event('online'))")
+        assert panel.bounding_box() == initial
+        log = page.locator("#log")
+        assert log.evaluate("element => element.scrollHeight > element.clientHeight")
+        log.press("End")
+        page.wait_for_function("document.querySelector('#log').scrollTop > 0")
+        assert panel.bounding_box() == initial
+        page.close()
+
+
 def test_hints_stalls_assets_access_and_log_bounds(browser):
     with page_origin() as (state, url):
         state.update(tcp="accepted", greeting="valid", assets=False)
         page = browser.new_page()
         page.goto(url)
         page.wait_for_function("document.querySelector('#log').textContent.includes('Viewer assets or initialization')")
-        assert page.locator("#diagnostics").is_visible()
+        assert page.locator("#diagnostics-toggle").is_visible()
         state["assets"] = True
-        page.click("#diagnostics summary")
-        page.click("#retry")
+        open_diagnostics(page)
+        check_again(page)
         wait_status(page, "Desktop connected")
         before = page.evaluate("viewers")
         page.evaluate("Object.defineProperty(navigator, 'onLine', {get: () => false, configurable: true}); window.dispatchEvent(new Event('offline'))")
@@ -175,24 +336,24 @@ def test_hints_stalls_assets_access_and_log_bounds(browser):
         wait_status(page, "Desktop connected")
         assert page.evaluate("viewers") == before
         state["disagreement"] = True
-        page.click("#retry")
-        wait_status(page, "recorded agent state differs")
+        check_again(page)
+        wait_status(page, "Agent status differs")
         state["access"] = 503
         page.evaluate("Object.defineProperty(navigator, 'onLine', {get: () => true, configurable: true})")
-        page.click("#retry")
-        wait_status(page, "SafeYolo diagnostics are unavailable")
+        check_again(page)
+        wait_status(page, "Can’t check desktop status")
         assert "stale" in page.inner_text("#contact")
         state["drop"] = True
-        page.click("#retry")
-        wait_status(page, "Cannot reach SafeYolo")
+        check_again(page)
+        wait_status(page, "Can’t reach SafeYolo")
         page.evaluate("Object.defineProperty(navigator, 'onLine', {get: () => false, configurable: true}); window.dispatchEvent(new Event('offline'))")
-        wait_status(page, "Your browser appears offline")
+        wait_status(page, "You appear to be offline")
         state["drop"] = False
         state["access"] = 200
-        page.click("#retry")
-        wait_status(page, "recorded agent state differs")
+        check_again(page)
+        wait_status(page, "Agent status differs")
         state["session"] = "closed"
-        page.click("#retry")
+        check_again(page)
         page.wait_for_function("document.querySelector('#log').textContent.includes('Existing viewer Ping/Pong: failed')")
         state["session"] = "open"
         wait_status(page, "Desktop connected")
@@ -200,15 +361,15 @@ def test_hints_stalls_assets_access_and_log_bounds(browser):
         assert len(page.inner_text("#log").splitlines()) <= 120
         assert page.evaluate("activeViewers") == 1
         state["access"] = 410
-        page.click("#retry")
-        wait_status(page, "removed or replaced")
+        check_again(page)
+        wait_status(page, "This preview is out of date")
         count = state["requests"]
         page.wait_for_timeout(6000)
         assert state["requests"] == count
         assert page.evaluate("activeViewers") == 0
 
 
-@pytest.mark.parametrize(("code", "message"), [(401, "Preview unlock required"), (403, "Preview access refused")])
+@pytest.mark.parametrize(("code", "message"), [(401, "Unlock this preview"), (403, "Access to this preview was denied")])
 def test_authoritative_access_failure_stops_requests(browser, code, message):
     with page_origin() as (state, url):
         state.update(tcp="accepted", greeting="valid")
@@ -216,7 +377,7 @@ def test_authoritative_access_failure_stops_requests(browser, code, message):
         page.goto(url)
         wait_status(page, "Desktop connected")
         state["access"] = code
-        page.click("#retry")
+        check_again(page)
         wait_status(page, message)
         count = state["requests"]
         page.wait_for_timeout(5500)
@@ -241,7 +402,7 @@ def test_credentials_and_server_verification_keep_the_page_and_redact_copy(brows
         page.click("#approve-server")
         assert page.evaluate("serverApproved") is True
         page.evaluate("viewer.dispatchEvent(new CustomEvent('clipboard', {detail:{text:'private-desktop-clipboard'}}))")
-        page.click("#diagnostics summary")
+        open_diagnostics(page)
         assert "private-desktop-password" not in page.inner_text("#log")
         assert "private-desktop-clipboard" not in page.inner_text("#log")
 
@@ -251,30 +412,30 @@ def test_unknown_inspection_stale_results_and_deliberate_close(browser):
         state["runtime"] = "unknown"
         page = browser.new_page()
         page.goto(url)
-        wait_status(page, "Cause not yet identified")
-        page.click("#diagnostics summary")
-        assert "inspection failed" in page.inner_text("#explanation")
+        wait_status(page, "Can’t confirm agent status")
+        open_diagnostics(page)
+        assert "SafeYolo will check again" in page.inner_text("#explanation")
         state.update(runtime="running", tcp="timeout")
-        page.click("#retry")
+        check_again(page)
         page.wait_for_function("document.querySelector('#log').textContent.includes('TCP connection timed out; service cause unverified')")
-        assert "guest-local VNC connection timed out" in page.inner_text("#explanation")
+        wait_status(page, "The desktop took too long to respond")
         state.update(runtime="running", tcp="accepted", greeting="valid", delay=3)
-        page.click("#retry")
+        check_again(page)
         page.wait_for_timeout(300)
         state.update(runtime="stopped", delay=0)
         page.evaluate("window.dispatchEvent(new Event('online'))")
-        wait_status(page, "Agent runtime is stopped")
+        wait_status(page, "The agent has stopped")
         page.wait_for_timeout(3500)
         assert page.evaluate("window.viewers || 0") == 0
         state.update(runtime="running", tcp="accepted", greeting="valid")
-        page.click("#retry")
+        check_again(page)
         wait_status(page, "Desktop connected")
         page.evaluate("viewer.dispatchEvent(new CustomEvent('securityfailure', {detail:{reason:'<img src=x onerror=window.hostile=1> Bearer SECRET'}}))")
         assert not page.evaluate("window.hostile")
         assert "SECRET" not in page.inner_text("#log")
         assert "<img" not in page.inner_text("#log")
         page.click("#close")
-        wait_status(page, "Viewer closed")
+        wait_status(page, "Preview closed")
         count = state["requests"]
         page.wait_for_timeout(6000)
         assert state["requests"] == count
@@ -290,7 +451,7 @@ def test_viewer_failures_reach_a_bounded_stage_and_leave_diagnostics(browser, vi
         stage = "Viewer initialization" if viewer == "init_failure" else "WebSocket/relay establishment"
         page.wait_for_function("stage => document.querySelector('#log').textContent.includes(stage + ': failed')",
                                arg=stage, timeout=24000)
-        page.click("#diagnostics summary")
+        open_diagnostics(page)
         assert "private init data" not in page.inner_text("#log")
         assert page.url == url
         page.click("#close")
@@ -302,13 +463,13 @@ def test_unusable_origin_observation_is_distinct_from_no_response(browser):
         state["malformed"] = True
         page = browser.new_page()
         page.goto(url)
-        wait_status(page, "SafeYolo diagnostics are unavailable")
-        assert "endpoint replied" in page.inner_text("#explanation")
+        wait_status(page, "Can’t check desktop status")
+        assert "SafeYolo will check again" in page.inner_text("#explanation")
         assert "stale" in page.inner_text("#contact")
         assert "private error data" not in page.inner_text("#log")
         state["malformed"] = False
-        page.click("#retry")
-        wait_status(page, "Desktop service has not started")
+        check_again(page)
+        wait_status(page, "Waiting for the desktop")
 
 
 def native_browser_journey():
@@ -380,8 +541,8 @@ def native_browser_journey():
                 page.goto(url)
                 page.fill("input[name=code]", code)
                 page.click("button[type=submit]")
-                wait_status(page, "Desktop server is not responding", 25000)
-                page.click("#diagnostics summary")
+                wait_status(page, "The desktop isn’t responding", 25000)
+                open_diagnostics(page)
                 assert "Guest-local VNC greeting: timeout" in page.inner_text("#log")
                 silent.shutdown()
                 silent.server_close()
@@ -411,7 +572,7 @@ def native_browser_journey():
                 second = context.new_page()
                 second.goto(url)
                 wait_status(second, "Desktop connected", 20000)
-                second.click("#diagnostics summary")
+                open_diagnostics(second)
                 # A false offline hint must not replace a healthy real viewer.
                 handshakes = page.inner_text("#log").count("RFB handshake: connected")
                 page.evaluate("Object.defineProperty(navigator, 'onLine', {get: () => false, configurable: true}); window.dispatchEvent(new Event('offline'))")

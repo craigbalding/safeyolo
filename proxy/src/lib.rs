@@ -181,6 +181,19 @@ use tokio::{
 use tokio::net::UnixStream;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
+
+static BUILD_REVISION: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Each executable supplies its source identity without recompiling the runtime.
+pub fn set_build_revision(revision: &'static str) {
+    BUILD_REVISION
+        .set(revision)
+        .expect("build revision already selected");
+}
+
+pub fn build_revision() -> &'static str {
+    BUILD_REVISION.get().copied().unwrap_or("unknown")
+}
 pub(crate) type RuntimeState = Arc<RwLock<Arc<Runtime>>>;
 pub(crate) type UpgradeTasks = Arc<connection_tasks::ConnectionTasks>;
 

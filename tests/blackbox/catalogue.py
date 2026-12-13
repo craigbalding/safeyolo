@@ -193,6 +193,9 @@ def cargo_selected(witness: dict, node: dict, command: dict) -> bool:
         return False
     if "--manifest-path" in tokens and tokens[tokens.index("--manifest-path") + 1] != witness.get("manifest", "proxy/Cargo.toml"):
         return False
+    packages = [tokens[index + 1] for index, value in enumerate(tokens[:-1]) if value in {"-p", "--package"}]
+    if witness.get("package") and packages and witness["package"] not in packages:
+        return False
     if "--lib" in tokens and witness["target"] != "lib":
         return False
     targets = [tokens[index + 1] for index, value in enumerate(tokens[:-1]) if value == "--test"]
@@ -351,7 +354,12 @@ def validate_cargo_source(witness: dict, root: Path) -> None:
     crate_root = False
     if witness["target"] == "lib":
         manifest = tomllib.loads((crate / "Cargo.toml").read_text())
-        lib = crate / manifest.get("lib", {}).get("path", "src/lib.rs")
+        if package := witness.get("package"):
+            members = [crate / member for member in manifest["workspace"]["members"]]
+            crate = next(member for member in members
+                         if tomllib.loads((member / "Cargo.toml").read_text())["package"]["name"] == package)
+            manifest = tomllib.loads((crate / "Cargo.toml").read_text())
+        lib = (crate / manifest.get("lib", {}).get("path", "src/lib.rs")).resolve()
         crate_root = owner == lib
         prefix = () if crate_root else owner.relative_to(lib.parent).with_suffix("").parts
     else:
@@ -456,6 +464,8 @@ def render_witness_identities(witnesses: list[dict], commands: list[dict], phase
                 if witness["kind"] == "cargo":
                     target = "--lib" if witness["target"] == "lib" else "--test " + witness["target"]
                     manifest = witness.get("manifest", "proxy/Cargo.toml")
+                    if package := witness.get("package"):
+                        manifest += " -p " + package
                     identity = f"cargo test --manifest-path {manifest} {target} {identity} -- --exact" + (" --ignored" if node["ignored"] else "")
                 lines += [f"- [`{identity}`]({link(reference.split('::', 1)[0], node['line'])})"]
                 if witness["kind"] == "cargo":

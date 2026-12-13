@@ -13,6 +13,7 @@ import ssl
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,6 +36,16 @@ from sinkhole_parent import Parent  # noqa: E402
 from tests.blackbox import installed_workloads  # noqa: E402
 from tests.blackbox.installed_workloads import owned_ssh, prepare_package, prepare_repository  # noqa: E402
 from tests.blackbox.isolation import installed_workloads as guest  # noqa: E402
+
+
+def websocket_observations(fixture, marker):
+    # The client can receive the close frame before the server records the result.
+    deadline = time.monotonic() + 3
+    while True:
+        observations = fixture.state(marker)["websockets"]
+        if observations or time.monotonic() >= deadline:
+            return observations
+        time.sleep(0.01)
 
 
 @pytest.fixture
@@ -114,7 +125,7 @@ def test_owned_package_repository_and_websocket_reach_the_origin(p2_origin, tmp_
 
     result = guest.websocket(marker, "bbtest", tls=False)
     assert result == {"scheme": "ws", "client": f"client:{marker}", "server": f"server:{marker}"}
-    assert fixture.state(marker)["websockets"] == [
+    assert websocket_observations(fixture, marker) == [
         {"marker": marker, "tls": False, "client": f"client:{marker}", "status": "complete"}
     ]
     paths = [request.path for request in get_requests() if request.host == guest.HOST]
@@ -320,7 +331,7 @@ def test_wss_reaches_the_owned_tls_peer_through_connect(tmp_path, monkeypatch):
                 assert guest.websocket(marker, "bbtest", tls=True) == {
                     "scheme": "wss", "client": f"client:{marker}", "server": f"server:{marker}",
                 }
-                assert fixture.state(marker)["websockets"] == [
+                assert websocket_observations(fixture, marker) == [
                     {"marker": marker, "tls": True, "client": f"client:{marker}",
                      "status": "complete"},
                 ]

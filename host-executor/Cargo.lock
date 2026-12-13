@@ -429,6 +429,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-agent-run"
+version = "0.1.0"
+dependencies = [
+ "schemars",
+ "serde",
+]
+
+[[package]]
 name = "safeyolo-host-executor"
 version = "0.1.0"
 dependencies = [
@@ -438,6 +446,7 @@ dependencies = [
  "ring",
  "rusqlite",
  "rustls",
+ "safeyolo-agent-run",
  "schemars",
  "serde",
  "serde_json",

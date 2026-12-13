@@ -32,17 +32,86 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  claude-event:
-    name: Record trusted Claude invocation
+  merge-scope:
+    name: Check native merge smoke scope
     runs-on: ubuntu-24.04
     if: >-
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/proxy-rust.yml'
+    outputs:
+      skip_merge_smoke: ${{ steps.scope.outputs.skip_merge_smoke }}
+    steps:
+      - name: Read the completed native push scope
+        id: scope
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUSH_RUN: ${{ github.event.workflow_run.id }}
+          PUSH_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          if ! skip_merge_smoke=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PUSH_RUN/attempts/$PUSH_ATTEMPT/jobs?per_page=100" \
+            --jq 'def passed_step($name):
+                    [(.steps // [])[] | select(.name == $name)] | length == 1 and .[0].conclusion == "success";
+                  def passed_process($platforms):
+                    [.jobs[] | select(.name | startswith("Native CLI and host process contracts ("))] as $process |
+                    ($process | map(.name) | sort) ==
+                      ($platforms | map("Native CLI and host process contracts (" + . + ")") | sort) and
+                    all($process[]; .conclusion == "success" and
+                        passed_step("Run changed public CLI and host assertions"));
+                  passed_process(["ubuntu-latest"]) as $linux_process |
+                  passed_process(["ubuntu-latest", "macos-latest"]) as $both_process |
+                  [.jobs[] | select(.name == "Select affected native builds and tests")] as $selector |
+                  [.jobs[] | select(.name == "Affected proxy control contracts")] as $policy |
+                  [.jobs[] | select(.name == "Guest archive verifier contracts")] as $verifier |
+                  [.jobs[] | select(.name == "Linux host gateway tests")] as $gateway |
+                  [.jobs[] | select(.name == "Operator CLI component contracts")] as $cli_component |
+                  ["Test budget enforcement and Agent API boundaries", "Test the affected circuit implementation",
+                   "Test circuit enforcement, reload and recovery against the built proxy",
+                   "Test the affected policy implementation",
+                   "Test native policy matching and gateway boundaries"] as $names |
+                  [($policy[0].steps // [])[] | select(.name as $name | $names | index($name))] as $checks |
+                  ($selector | length == 1) and $selector[0].conclusion == "success" and
+                  ($selector[0] | passed_step("Static publication needs no native smoke") or
+                   passed_step("Queued validation workflow changes need no installed merge smoke") or
+                   (passed_step("Operator CLI fixture changes need no installed merge smoke") and
+                    ($cli_component | length == 1) and $cli_component[0].conclusion == "success" and
+                    ($cli_component[0] | passed_step("Test the operator CLI component fixtures"))) or
+                   (passed_step("Gateway fixture changes need no installed merge smoke") and
+                    ($gateway | length == 1) and $gateway[0].conclusion == "success" and
+                    ($gateway[0] | passed_step("Test the Linux host gateway"))) or
+                   (passed_step("Guest verifier changes need no installed merge smoke") and
+                    ($verifier | length == 1) and $verifier[0].conclusion == "success" and
+                    ($verifier[0] | passed_step("Build and test the guest archive verifier") and
+                     passed_step("Check OCI layout verification and extraction"))) or
+                   ($linux_process and passed_step("Linux process tests need no installed merge smoke") and
+                    (passed_step("Linux and macOS process tests need no installed merge smoke") | not)) or
+                   ($both_process and passed_step("Linux and macOS process tests need no installed merge smoke") and
+                    (passed_step("Linux process tests need no installed merge smoke") | not)) or
+                   (($names | length) as $required |
+                    passed_step("Focused policy needs no installed merge smoke") and
+                    ($policy | length == 1) and $policy[0].conclusion == "success" and
+                    ((passed_step("Matching policy requires native boundary proof") | not) or
+                     ($policy[0] | passed_step("Test native policy matching and gateway boundaries"))) and
+                    ($checks | length == $required and (map(.name) | unique | length == $required) and
+                     all(.[]; .conclusion == "success" or .conclusion == "skipped") and
+                     any(.[]; .conclusion == "success"))))'); then
+            echo 'Cannot verify merge scope. Keep native merge smoke.' >&2
+            skip_merge_smoke=false
+          fi
+          printf 'skip_merge_smoke=%s\n' "$skip_merge_smoke" >> "$GITHUB_OUTPUT"
+
+  claude-event:
+    name: Record trusted Claude invocation
+    runs-on: ubuntu-24.04
+    needs: merge-scope
+    if: >-
+      !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
       (github.event_name != 'workflow_run' ||
-       (github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.head_branch == github.event.repository.default_branch &&
-        github.event.workflow_run.head_repository.full_name == github.repository &&
-        github.event.workflow_run.path == '.github/workflows/proxy-rust.yml'))
+       (needs.merge-scope.result == 'success' && needs.merge-scope.outputs.skip_merge_smoke != 'true'))
     steps:
       - name: Write nonsecret event operands
         env:

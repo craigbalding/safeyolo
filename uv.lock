@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12, <3.14"
 resolution-markers = [
     "python_full_version >= '3.13'",
@@ -895,6 +895,9 @@ version = "0.1.0"
 source = { virtual = "." }
 
 [package.dev-dependencies]
+ci-selection = [
+    { name = "pyyaml" },
+]
 dev = [
     { name = "argon2-cffi" },
     { name = "brotlicffi" },
@@ -932,6 +935,7 @@ guest-tests = [
 [package.metadata]
 
 [package.metadata.requires-dev]
+ci-selection = [{ name = "pyyaml", specifier = ">=6.0" }]
 dev = [
     { name = "argon2-cffi", specifier = ">=25.1.0" },
     { name = "brotlicffi", specifier = ">=1.2.0.2,<2" },

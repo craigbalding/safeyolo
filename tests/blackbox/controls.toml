@@ -578,6 +578,7 @@ paths = ["proxy/src/policy_adoption_tests.rs"]
 controls = ["BB-38"]
 kind = "cargo"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "policy_adoption_tests"
 owner = "proxy/src/lib.rs"
 scope = "Controlled saved/runtime catalogue and gateway binding adoption"
@@ -588,6 +589,7 @@ paths = ["proxy/src/host_execution/gateway/tests.rs"]
 controls = ["BB-38"]
 kind = "cargo"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "host_execution::gateway::tests"
 owner = "proxy/src/host_execution/gateway.rs"
 scope = "Controlled gateway authentication, scope, dispatch and reply-loss fixtures"
@@ -598,6 +600,7 @@ paths = ["proxy/src/host_execution/gateway/task_action_tests.rs"]
 controls = ["BB-38"]
 kind = "cargo"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "host_execution::gateway::tests::configured_task_action"
 owner = "proxy/src/host_execution/gateway/tests.rs"
 scope = "Configured task/action admission and bounded checker fixtures"
@@ -674,6 +677,28 @@ scope = "Native process; Linux/macOS; host identity"
 adapter = "Owned HTTP origins; real native executable"
 
 [[witnesses]]
+paths = ["proxy/src/policy/budgets.rs"]
+controls = ["BB-14"]
+kind = "cargo"
+manifest = "proxy/src/policy/Cargo.toml"
+target = "lib"
+module = "budgets::tests"
+owner = "proxy/src/policy/budgets.rs"
+scope = "Private policy component; no proxy process or network"
+adapter = "Exact tracker mutation, poisoned-lock refusal and retained destination corpus"
+
+[[witnesses]]
+paths = ["proxy/src/policy/tests.rs"]
+controls = ["BB-06", "BB-07", "BB-14"]
+kind = "cargo"
+manifest = "proxy/src/policy/Cargo.toml"
+target = "lib"
+module = "tests"
+owner = "proxy/src/policy/evaluation.rs"
+scope = "Private policy component; no proxy process or network"
+adapter = "Production rule precedence, delegated prompts, credential scope, addon overrides and atomic shared budgets"
+
+[[witnesses]]
 paths = ["tests/proxy_contracts/test_native_blackbox_lifecycle.py", "tests/proxy_contracts/test_lifecycle_batch.py", "tests/proxy_contracts/test_readiness.py", "tests/proxy_contracts/test_first_agent_launch.py"]
 controls = ["BB-15", "BB-35"]
 kind = "pytest"
@@ -734,7 +759,7 @@ paths = ["tests/proxy_contracts/test_event_log_reader.py", "tests/proxy_contract
 reason = "Harness, presentation, reporting or diagnostic behavior; no additional BB control assertion is claimed. Existing tests remain selected by the native-contract runner."
 
 [[out_of_scope]]
-paths = ["tests/proxy_contracts/test_native_host_journeys.py"]
+paths = ["tests/proxy_contracts/test_native_host_journeys.py", "tests/proxy_contracts/test_native_host_cli.py"]
 reason = "Host CLI selection, ingress reload, lab recovery and ephemeral-instance process cleanup. These tests do not create an agent sandbox or assert an additional BB control."
 
 [[witnesses]]
@@ -863,6 +888,7 @@ kind = "cargo"
 scope = "Native delegated proxy byte transport; host process"
 adapter = "Real proxy and owned origin; no guest client or VM execution"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "jobs::proxy_stream::tests"
 owner = "proxy/src/jobs/proxy_stream.rs"
 
@@ -1115,6 +1141,7 @@ kind = "cargo"
 scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
 adapter = "Unit fixtures for node/interface/route validation; not a live tailnet witness"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "coord_rooms::federation::tailscale::tests"
 owner = "proxy/src/coord_rooms/federation/tailscale.rs"
 
@@ -1125,6 +1152,7 @@ kind = "cargo"
 scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
 adapter = "Real wire; independently owned local endpoints"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "external_ingress::tests"
 owner = "proxy/src/external_ingress.rs"
 
@@ -1135,6 +1163,7 @@ kind = "cargo"
 scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
 adapter = "Real native request/gateway; owned assessment service and origin"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "http::policy_checks::execution_tests"
 owner = "proxy/src/http/policy_checks.rs"
 
@@ -1145,6 +1174,7 @@ kind = "cargo"
 scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
 adapter = "Controlled executable-helper supervisor and real job/check/admission pipeline; no VM or Python checker execution"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "jobs::hyperlight::tests"
 owner = "proxy/src/jobs/hyperlight.rs"
 
@@ -1409,6 +1439,7 @@ kind = "cargo"
 scope = "Native mediated job capabilities; host process"
 adapter = "Controlled runtime, artifact and credential fixtures; real native capability enforcement"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "jobs::mediated::tests"
 owner = "proxy/src/jobs/mediated.rs"
 
@@ -1426,6 +1457,7 @@ kind = "cargo"
 scope = "Native evaluator; process fixtures"
 adapter = "Composition, three-valued results, type/subject/version/freshness binding and offline preview; actual HTTP enforcement is separate"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "policy::checks::tests"
 owner = "proxy/src/policy/checks.rs"
 
@@ -1436,6 +1468,7 @@ kind = "cargo"
 scope = "Native recorded-evidence and candidate preview; process fixtures"
 adapter = "Recorded allow/deny/unknown/expiry, effective native controls and no preview budget charge"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "policy::checks::fixture_tests"
 owner = "proxy/src/policy/checks.rs"
 
@@ -1446,6 +1479,7 @@ kind = "cargo"
 scope = "Native numeric composition; process fixture"
 adapter = "Non-finite aggregation cannot create a positive finding"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "policy::checks::composition_edge_tests"
 owner = "proxy/src/policy/checks.rs"
 
@@ -1456,6 +1490,7 @@ kind = "cargo"
 scope = "Native typed-result and captured-input boundary; process fixtures"
 adapter = "Exact captured GitHub evidence, adopted input mapping and caller-supplied provenance refusal; no live engine"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "policy::checks::execution::tests"
 owner = "proxy/src/policy/checks/execution.rs"
 
@@ -1483,6 +1518,7 @@ kind = "cargo"
 scope = "Native Work and HTTP service boundaries; process fixtures"
 adapter = "Real proxy/SQLite with independent helper-launch and service/effect counters; crash child and restart; uncertain dispatch is never automatically replayed"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "coord_rooms::work::tests::automatic_tests"
 owner = "proxy/src/coord_rooms/work/tests.rs"
 
@@ -1581,6 +1617,7 @@ paths = ["proxy/src/http/flow_recording/tests.rs"]
 controls = ["BB-40"]
 kind = "cargo"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "http::flow_recording::tests"
 owner = "proxy/src/http/flow_recording.rs"
 scope = "Stored flow recording"
@@ -1591,6 +1628,7 @@ paths = ["proxy/src/observations/tests.rs"]
 controls = ["BB-41"]
 kind = "cargo"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "observations::tests"
 owner = "proxy/src/observations.rs"
 scope = "Transport observation receivers and limits"
@@ -1601,6 +1639,7 @@ paths = ["proxy/src/packet_capture/tests.rs"]
 controls = ["BB-41"]
 kind = "cargo"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "packet_capture::tests"
 owner = "proxy/src/packet_capture.rs"
 scope = "Packet capture collectors and sinks"
@@ -1622,6 +1661,7 @@ paths = ["proxy/src/connection_events/novelty/tests.rs"]
 controls = ["BB-41"]
 kind = "cargo"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "connection_events::novelty::tests"
 owner = "proxy/src/connection_events/novelty.rs"
 scope = "Connection-history and TLS fingerprint changes"
@@ -1632,6 +1672,7 @@ paths = ["proxy/src/signals/control_updates/tests.rs"]
 controls = ["BB-42"]
 kind = "cargo"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "signals::control_updates::tests"
 owner = "proxy/src/signals/control_updates.rs"
 scope = "Signal receipt and response adoption"

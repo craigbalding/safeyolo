@@ -175,7 +175,13 @@ inputs for that manual event. Replace both operands with existing retained
 identities. Omit them for newest-completed compatible selection.
 
 A successful `Native proxy contracts` default-branch push emits a merge event
-for its full source SHA. The Rundeck consumer first looks for matching
+for its full source SHA when native smoke is applicable. The completed push
+selector identifies static publication changes from the complete Git diff.
+The blackbox workflow skips the merge request for those changes. It also skips
+the request when a push contains only focused policy inputs and the affected
+proxy policy checks passed. The focused job runs the selected budget or circuit
+contracts. Scheduled and manual runs still exercise the installed package. The Rundeck
+consumer first looks for matching
 scheduled/dispatched production. If no matching producer is running or ready,
 it dispatches `proxy-rust.yml` once with `packages_only=true`, the full
 `source_revision` and `package_architecture=amd64`. Dispatch requires that SHA

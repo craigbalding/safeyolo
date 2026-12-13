@@ -306,7 +306,7 @@ impl Policy {
             )
         };
         let mut value = json!({"baseline":network(self.baseline.as_ref()?)?,
-            "global_budget":self.global_budget,
+            "global_budget":self.evaluation.global_budget(),
             "task":self.task.as_ref().and_then(|task| network(&task.baseline)),
             "controls":native.controls.network});
         let bytes = zeroize::Zeroizing::new(serde_json::to_vec(&value).ok()?);

@@ -1,6 +1,6 @@
 //! Resolve operator help before instance discovery or execution.
 
-use safeyolo_proxy::cli_spec::{self, UsageError};
+use safeyolo_operator_cli::cli_spec::{self, UsageError};
 use std::ffi::OsString;
 
 pub fn show(arguments: &[OsString]) -> Result<bool, UsageError> {

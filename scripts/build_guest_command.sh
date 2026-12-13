@@ -56,6 +56,9 @@ if [[ ${1:-} != --coord-only ]]; then
   echo "$artifact"
 fi
 
+# Guest-only fixtures do not load a Coord executable.
+if [[ ${1:-} == --guest-only ]]; then exit 0; fi
+
 # The supervisor and MCP adapter run in the Linux guest, also on macOS hosts.
 # Keep Coord's dependency cache in the proxy tree. Copy both guest executables
 # to the guest artifact directory used by installation and CI consumers.
@@ -63,7 +66,7 @@ coord_target_dir=${CARGO_TARGET_DIR:-$repository/proxy/target}
 if [[ ${1:-} == --coord-only ]]; then options+=(--message-format=json); fi
 (cd "$repository"; env "${revision_env[@]}" ${compiler_env[@]+"${compiler_env[@]}"} \
   CARGO_TARGET_DIR=$coord_target_dir scripts/cargo_with_space.sh build \
-  --manifest-path proxy/Cargo.toml --locked --bin safeyolo-coord "${options[@]}")
+  --manifest-path proxy/Cargo.toml --locked --package safeyolo-coord --bin safeyolo-coord "${options[@]}")
 coord_source=$coord_target_dir/$build_target/$directory/safeyolo-coord
 coord_artifact=$(dirname -- "$artifact")/safeyolo-coord
 mkdir -p "$(dirname -- "$coord_artifact")"

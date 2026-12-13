@@ -11,17 +11,20 @@ on:
       - "proxy/operator-cli.json"
       - "proxy/operator_cli_codegen.rs"
       - "proxy/src/operator_cli/**"
+      - "!proxy/src/operator_cli/src/operator_output.rs"
+      - "!proxy/src/operator_cli/tests/**"
       - "proxy/src/dispatch/**"
       - "proxy/python-json/**"
       - "proxy/src/inspection/**"
       - "proxy/data/host_names/**"
-      - "proxy/Cargo.toml"
-      - "proxy/Cargo.lock"
+      - "tools/site/Cargo.toml"
+      - "tools/site/Cargo.lock"
       - "proxy/rust-toolchain.toml"
       - "scripts/cargo_with_space.sh"
       - "scripts/rust_cache_command.sh"
       - ".github/workflows/dispatch-publication.yml"
       - ".github/workflows/pages.yml"
+      - "tests/test_check_dispatch_site.py"
 
 permissions:
   contents: read
@@ -41,6 +44,28 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+      - name: Require a complete classified change
+        id: classify-change
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -o pipefail
+          git show "$BASE:scripts/select_ci_checks.py" |
+            python3 -I - --event pull_request --base "$BASE" --head "$HEAD" --output /dev/null
+          python3 scripts/select_ci_checks.py --event pull_request \
+            --base "$BASE" --head "$HEAD" --output /dev/null
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.9.24"
+          enable-cache: false
+          prune-cache: true
+      - name: Test site publication contracts
+        run: >-
+          uv run --frozen --python 3.12 --only-group guest-tests --only-group ci-selection pytest -q
+          tests/test_check_dispatch_site.py
+          tests/test_workflow_action_pins.py::test_workflows_parse_as_yaml
+          tests/test_workflow_action_pins.py::test_external_actions_use_documented_full_sha_pins
       - name: Install the pinned Rust toolchain
         working-directory: proxy
         run: |
@@ -49,7 +74,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
-          workspaces: proxy -> target
+          workspaces: tools/site -> target
           shared-key: development-dispatch
           cache-bin: false
       - name: Build the site validation and reference tool
@@ -57,16 +82,16 @@ jobs:
           # rust-cache disables incremental compilation during restore.
           CARGO_INCREMENTAL: "1"
           SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha }}
-        run: scripts/cargo_with_space.sh build --profile dev --manifest-path proxy/Cargo.toml --locked -p safeyolo-dispatch --bin safeyolo-site
+        run: scripts/cargo_with_space.sh build --profile dev --manifest-path tools/site/Cargo.toml --locked --bin safeyolo-site
       - name: Validate generated content, metadata, links, and hygiene
-        run: proxy/target/debug/safeyolo-site check-site
+        run: tools/site/target/debug/safeyolo-site check-site
       - name: Enforce the publication-branch path boundary
         if: startsWith(github.head_ref, 'dispatch/')
         run: >-
-          proxy/target/debug/safeyolo-site check-site
+          tools/site/target/debug/safeyolo-site check-site
           --publication-base "${{ github.event.pull_request.base.sha }}"
       - name: Generate the CLI reference
-        run: proxy/target/debug/safeyolo-site cli-reference > "$RUNNER_TEMP/cli-reference.html"
+        run: tools/site/target/debug/safeyolo-site cli-reference > "$RUNNER_TEMP/cli-reference.html"
       - name: Pass the generated reference to the site build
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:

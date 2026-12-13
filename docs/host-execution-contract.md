@@ -776,12 +776,13 @@ inventory is returned. Readiness, forwarding, authentication, TLS, transport
 protection and audience reach are unobserved. A check grants no service-start,
 replacement, termination, firewall or publication authority.
 
-The native proxy workflow retains an executor archive for each target below,
-named `host-executor-TARGET-COMMIT`. Download the archive for the selected source
-from that workflow's artifacts. The separate `packages_only` dispatch continues
-to select full SafeYOLO packages. The executor job runs during ordinary pull
-request, push, scheduled and manual contract runs. Windows binaries are built
-with the GNU cross compiler; compiling Windows tests does not run them.
+When the executor job runs, the native proxy workflow retains one archive per
+target, named `host-executor-TARGET-COMMIT`. Use the archive for the selected
+source. The separate `packages_only` dispatch continues
+to select full SafeYOLO packages. Pull requests and pushes run the executor job
+when they change its source, build inputs, tests, or archive contents. Scheduled
+and manual contract runs still qualify all four targets. Windows binaries are
+built with the GNU cross compiler; compiling Windows tests does not run them.
 
 | Archive target | Native component evidence and deployment scope |
 |---|---|

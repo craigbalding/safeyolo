@@ -1,6 +1,6 @@
 //! Finite replay of ordinary source disk effects; injected failures stay separate.
 use super::*;
-use crate::policy::{Action, PolicyLoadStage, RuleEffect, parse_expiry};
+use crate::policy::{PolicyLoadStage, parse_expiry};
 use serde_json::json;
 use std::{collections::BTreeMap, os::unix::fs::PermissionsExt, time::UNIX_EPOCH};
 
@@ -18,28 +18,6 @@ fn touch(path: &Path, nanoseconds: u64) {
 
 fn nanoseconds(metadata: &fs::Metadata) -> i128 {
     i128::from(metadata.mtime()) * 1_000_000_000 + i128::from(metadata.mtime_nsec())
-}
-
-fn simple(policy: &Policy) -> BTreeMap<String, Vec<String>> {
-    let mut groups = BTreeMap::<String, Vec<String>>::new();
-    for rule in policy.rules.iter().filter(|rule| rule.simple()) {
-        assert_eq!(rule.action, Action::Network);
-        let effect = match rule.effect {
-            RuleEffect::Allow => "allow",
-            RuleEffect::Deny => "deny",
-            RuleEffect::Prompt => "prompt",
-            RuleEffect::Budget(_) => unreachable!("simple rule cannot have a budget"),
-        };
-        groups
-            .entry(effect.into())
-            .or_default()
-            .push(rule.resource.clone());
-    }
-    for values in groups.values_mut() {
-        values.sort();
-        values.dedup();
-    }
-    groups
 }
 
 #[test]
@@ -239,7 +217,44 @@ fn seven_source_workflows_match_disk_effects_loads_and_accepted_policy() {
                     )
                 })
                 .collect();
-            assert_eq!(simple(policy), source_simple, "{name}");
+            let expected_counts: serde_json::Map<String, Value> = source_simple
+                .iter()
+                .map(|(effect, resources)| {
+                    (format!("network:request:{effect}"), json!(resources.len()))
+                })
+                .collect();
+            assert_eq!(
+                policy.baseline().unwrap().unwrap()["simple_permissions"],
+                Value::Object(expected_counts),
+                "{name}"
+            );
+            for (effect, resources) in source_simple {
+                for resource in resources {
+                    let host = resource.strip_suffix("/*").unwrap();
+                    let decision = policy
+                        .evaluate(
+                            crate::policy::NetworkRequest {
+                                agent: None,
+                                host,
+                                port: None,
+                                method: "GET",
+                                path: "/",
+                            },
+                            0.,
+                            false,
+                        )
+                        .unwrap();
+                    assert_eq!(
+                        serde_json::to_value(decision.effect).unwrap(),
+                        effect,
+                        "{name}: {host}"
+                    );
+                    assert_eq!(
+                        decision.matched_resource.as_deref(),
+                        Some(resource.as_str())
+                    );
+                }
+            }
         }
     }
     assert_eq!(counts, (7, 12));

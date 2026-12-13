@@ -1,6 +1,7 @@
 //! Linux guest command operations. PID 1 owns the supervisor; the host owns boot inputs.
 
 mod clock;
+mod desktop_appearance;
 mod desktop_bridge;
 mod desktop_probe;
 mod extra_mount;
@@ -198,6 +199,10 @@ fn run() -> Result<i32, Error> {
         ),
         [desktop, rest @ ..] if desktop == "desktop-bridge" => desktop_bridge::run(rest),
         [desktop] if desktop == "desktop-probe" => desktop_probe::run(),
+        [desktop, launcher] if desktop == "desktop-appearance" => {
+            desktop_appearance::run(launcher.as_ref())?;
+            Ok(0)
+        }
         [lab, rest @ ..] if lab == "lab-evidence" => lab_evidence::run(rest),
         [mount, rest @ ..] if mount == "extra-mount" => extra_mount::run(&paths, rest),
         [observe, check] if observe == "observe" && check == "check" => observation::check(&paths),
