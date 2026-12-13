@@ -627,11 +627,40 @@ async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
             .unwrap()
             .contains("purpose")
     );
+    for purpose in [
+        json!(""),
+        json!("   "),
+        json!("x".repeat(501)),
+        json!("Inspect\ntarget"),
+        json!("Inspect\ttarget"),
+        Value::Null,
+        json!(1),
+    ] {
+        let mut invalid = input.clone();
+        invalid["purpose"] = purpose;
+        let refused = f
+            .agent("helper", "POST", "/support/operations", Some(invalid))
+            .await;
+        assert_eq!(refused.status, 400, "{}", refused.json());
+        assert!(
+            refused.json()["error"]
+                .as_str()
+                .unwrap()
+                .contains("purpose")
+        );
+    }
+    assert_eq!(
+        f.agent("helper", "GET", "/support/operations/diagnose-1", None)
+            .await
+            .status,
+        404
+    );
     let first = f
         .agent("helper", "POST", "/support/operations", Some(input.clone()))
         .await;
     assert_eq!(first.status, 200, "{}", first.json());
     let receipt = first.json();
+    assert_eq!(receipt["agent_stated_purpose"], purpose);
     assert_eq!(receipt["state"], "completed");
     assert_eq!(receipt["result"]["runtime_state"], "stopped");
     assert_eq!(receipt["result"]["guest_exec_state"], "unavailable");
@@ -648,6 +677,34 @@ async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
             .await
             .json(),
         receipt
+    );
+    let mut conflicting_purpose = input.clone();
+    conflicting_purpose["purpose"] = json!("A different support action");
+    assert_eq!(
+        f.agent(
+            "helper",
+            "POST",
+            "/support/operations",
+            Some(conflicting_purpose)
+        )
+        .await
+        .status,
+        409
+    );
+    let mut maximum_purpose = inspect("maximum-purpose");
+    maximum_purpose["purpose"] = json!("界".repeat(500));
+    let maximum = f
+        .agent(
+            "helper",
+            "POST",
+            "/support/operations",
+            Some(maximum_purpose.clone()),
+        )
+        .await;
+    assert_eq!(maximum.status, 200, "{}", maximum.json());
+    assert_eq!(
+        maximum.json()["agent_stated_purpose"],
+        maximum_purpose["purpose"]
     );
     let mcp = safeyolo_proxy::coord_tools::Client {
         socket: Some(f.root.path().join("helper.sock")),
@@ -828,6 +885,13 @@ async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
             .iter()
             .any(|event| event["event"] == "agent.support_operation_denied")
     );
+    for denied in events
+        .iter()
+        .filter(|event| event["event"] == "agent.support_operation_denied")
+    {
+        assert_eq!(denied["details"]["agent_stated_purpose"], purpose);
+        assert_eq!(denied["severity"], "high");
+    }
     drop(backend);
     let _replacement = support_run(&f, "fedcba9876543210fedcba9876543210");
     let recovered = f

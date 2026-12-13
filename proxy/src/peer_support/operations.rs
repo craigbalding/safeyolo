@@ -526,6 +526,7 @@ async fn denied(
         "untrusted_claims":{"target_id":Some(&input.target_id).filter(|id|crate::agent_api::coord::valid_agent_id(id)),
             "grant":Some(&input.grant).filter(|name|crate::host_platform::valid_agent_name(name))},
         "operation_id":input.operation_id,"action":input.operation.name(),
+        "agent_stated_purpose":input.purpose,
         "state":"refused","target_binding":"unverified","phase":phase,"reason":"authorization_changed_or_unavailable"});
     emit(writer, run, &denied, "denied").await
 }

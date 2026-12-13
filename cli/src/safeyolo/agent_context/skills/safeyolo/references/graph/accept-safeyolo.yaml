@@ -686,7 +686,7 @@ nodes:
         - path: proxy/tests/native_coord/federation/support_audit.rs
           sha256: 683c4abccca00288ff07645ce96a964b57620039a7f2f652347491228b8f0c64
         - path: proxy/tests/peer_support.rs
-          sha256: 1e596d7ff5395d4b93119278a876436e6b41b698d69c3f9cfa9080b3d7b7e64f
+          sha256: 758bc36086c3c8c0284db1d2332b8c2bbe94bb7132be677b3411297638abd377
         - path: proxy/tests/peer_support/audit.rs
           sha256: 8fb65b2c49e9fe84d777a484b79f3b7818236d8169fe36bf9d51ee46f8ebc703
         - path: proxy/tests/support/owned_run.rs
@@ -706,7 +706,7 @@ nodes:
         - path: proxy/src/peer_support.rs
           sha256: a20b3b6a9c980aec09da90b41f35d7070351b4c60e09744dfd62df90159814f0
         - path: proxy/src/peer_support/operations.rs
-          sha256: 3dee94ff980074beee0278e0cd2c1257963e2f08cfe4314b3d6cecec48930058
+          sha256: 13d12027ef59f1aef7883467ae8af2eefbe1f9dc38f7d2518815ba06ba117e57
         - path: proxy/src/peer_support/grants.rs
           sha256: 7a3347e7bf4ae084188edaf1b158ad014b2307b11d735ea6ec3e776c08949c4f
         - path: proxy/src/peer_support/events.rs

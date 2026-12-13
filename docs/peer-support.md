@@ -337,8 +337,9 @@ target even when no live run is available:
 ```
 
 Each operation requires a short agent-stated `purpose` (1–500 characters on
-one line). It is recorded in the operation audit. Use the existing grant for
-in-scope actions and keep secrets out of the purpose.
+one line). The operation receipt and audit events record it as
+`agent_stated_purpose`. The purpose does not change the grant. Use the existing
+grant for in-scope actions and keep secrets out of the purpose.
 
 The result separates `runtime_state`, `control_state`, `exec`, `guest_exec_state`,
 `agent_state`, `terminal_state` and `proxy_attachment`. On macOS, inspection
