@@ -956,7 +956,7 @@ def test_project_test_edit_reuses_runtime_or_builds_only_its_host_callers(inputs
     assert arguments == ["build", "--release", "--locked", "--manifest-path", "proxy/Cargo.toml",
                          *binaries, "--message-format=json"]
 
-@pytest.mark.parametrize("availability", ["match", "scoped-dispatch", "renderer-then-test", "empty", "failed-parent", "pull-request", "changed-budget",
+@pytest.mark.parametrize("availability", ["match", "scoped-dispatch", "renderer-then-test", "cli-then-test", "empty", "failed-parent", "pull-request", "changed-budget",
                                         "consumer-change", "command-change", "missing-build-header", "unknown-preparation",
                                         "receipt-command", "receipt-environment", "receipt-guard", "upload-input",
                                         "consumer-command", "consumer-environment", "job-environment", "build-environment",
@@ -1017,8 +1017,9 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
         data["producer"]["conclusion"] = "failure"
     if availability == "pull-request":
         data["producer"]["event"] = "pull_request"
-    if availability == "renderer-then-test":
-        renderer = data["source"] / "proxy/operator-output/src/help.rs"
+    if availability in {"renderer-then-test", "cli-then-test"}:
+        renderer = data["source"] / ("proxy/operator-output/src/help.rs" if availability == "renderer-then-test"
+                                    else "proxy/src/bin/safeyolo.rs")
         renderer.parent.mkdir(parents=True, exist_ok=True)
         renderer.write_text("Changed CLI-only help source\n")
         assert run("git", "add", ".", cwd=data["source"]).returncode == 0
@@ -1098,7 +1099,9 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
     reuse = next(step for step in steps if step.get("id") == "policy_runtime")
     result = run("bash", "-eo", "pipefail", "-c", reuse["run"], cwd=data["source"], env=data["environment"])
     assert result.returncode == 0, result.stderr
-    selected = availability in {"match", "scoped-dispatch", "consumer-change"} or (availability == "renderer-then-test" and not matching)
+    selected = availability in {"match", "scoped-dispatch", "consumer-change"} or (
+        availability in {"renderer-then-test", "cli-then-test"} and not matching
+    )
     assert Path(data["environment"]["GITHUB_OUTPUT"]).read_text() == f"reused={str(selected).lower()}\n"
     downloaded = selected or availability in recipe_changes
     assert ("/artifacts/1/zip" in Path(data["environment"]["API_CALLS"]).read_text()) == downloaded

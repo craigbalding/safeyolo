@@ -4,6 +4,10 @@ fn sources(root: &Path, directory: &Path, paths: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(root.join(directory)).expect("read implementation sources") {
         let entry = entry.expect("source entry");
         let path = directory.join(entry.file_name());
+        // Only the operator executable compiles these command adapters.
+        if path == Path::new("src/bin/safeyolo.rs") || path == Path::new("src/bin/safeyolo") {
+            continue;
+        }
         if entry.path().is_dir() {
             sources(root, &path, paths);
         } else if path.extension().is_some_and(|extension| extension == "rs")

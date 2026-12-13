@@ -1683,6 +1683,35 @@ def test_human_renderer_keeps_component_and_cli_process_proof(history, event, ot
 
 
 @pytest.mark.parametrize("event", ["pull_request", "push"])
+@pytest.mark.parametrize("command", ["safeyolo.rs", "safeyolo/handlers.rs", "safeyolo/credential_commands.rs",
+                                     "safeyolo/credential_guidance.rs", "safeyolo/share_launcher.rs"])
+@pytest.mark.parametrize("other", [None, "proxy/src/policy/budgets.rs", "proxy/src/http.rs"])
+def test_operator_entry_keeps_cli_process_proof_without_unrelated_builds(history, event, command, other):
+    root, base = history
+    for path in [f"proxy/src/bin/{command}", *([other] if other else [])]:
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "operator command and affected inputs")
+    general, _ = run_general(root, base, event)
+    assert general["lint"] == "true"
+    native = run_native(root, base, event)
+    assert native["cli_tests"] == "true"
+    if other == "proxy/src/http.rs":
+        assert "focused-pr" in native_producers(native, event)
+    else:
+        expected = {"cli_tests": "true"}
+        if other:
+            expected.update(policy="true", policy_source="true", policy_tests="true", policy_unit_tests="true")
+        assert native == expected
+        assert set(native_producers(native, event)) == (
+            {"native-process-contracts", "policy-control"} if other else {"native-process-contracts"}
+        )
+    assert_no_native_producers(native, event, selector_failed=True)
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
 def test_component_recipe_selects_both_operator_cli_feature_modes(history, event):
     root, _ = history
     path = root / ".github/workflows/proxy-rust.yml"

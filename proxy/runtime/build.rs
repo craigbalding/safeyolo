@@ -17,7 +17,8 @@ fn main() {
     let root = Path::new("..");
     let paths = definition_inputs::paths(root);
     let mut hash = Sha256::new();
-    println!("cargo:rerun-if-changed=../src");
+    // Track runtime inputs below. Watching all of src would also watch the
+    // separate operator executable and rebuild this library for CLI-only edits.
     println!("cargo:rerun-if-changed=../vendor");
     println!("cargo:rerun-if-changed=../data/inspection");
     println!("cargo:rerun-if-changed=../../host-executor/src");

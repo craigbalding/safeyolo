@@ -175,8 +175,8 @@ def same_runtime_source(producer: str, candidate: str, kind: str) -> bool:
                 "tools/reuse_native_validation.py", "proxy/component-tests")
     if kind == "policy-proxy":
         # This producer builds only the proxy with its renderer feature disabled.
-        # Combined CLI/proxy artifacts retain this input in source comparison.
-        excluded += ("proxy/operator-output",)
+        # Combined CLI/proxy artifacts retain renderer and command inputs.
+        excluded += ("proxy/operator-output", "proxy/src/bin/safeyolo.rs", "proxy/src/bin/safeyolo")
     if kind in {"coord", "coord-pair"}:
         excluded += ("proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/src/operator_cli/Cargo.toml",
                      "proxy/src/operator_cli/src/operator_output.rs", "proxy/src/operator_cli/tests")
