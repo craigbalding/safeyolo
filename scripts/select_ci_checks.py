@@ -202,7 +202,7 @@ NATIVE_PREFIXES = (
     "proxy/src/", "proxy/component-tests/", "proxy/tests/", "proxy/examples/",
     "proxy/config/", "proxy/data/", "proxy/licenses/", "proxy/tools/", "proxy/vendor/",
     "proxy/coord/", "proxy/coord-client/", "proxy/coord-timeline/", "proxy/github-checks/",
-    "proxy/project/", "proxy/python-json/", "proxy/records/", "proxy/runtime/", "proxy/operator-output/",
+    "proxy/project/", "proxy/python-json/", "proxy/records/",
     "host-executor/src/", "host-executor/tests/", "host-executor/examples/", "host-executor/run-identity/",
     "guest/command/src/", "guest/command/tests/",
     "jobs/hyperlight-host/", "jobs/hyperlight-guest/", "jobs/checks/", "jobs/licenses/",
@@ -226,6 +226,13 @@ PROXY_LIBRARY_TEST_INPUTS = {
     "proxy/src/http/traffic/upgrade_stats_tests.rs",
 }
 NATIVE_FILES = {
+    # Explicit admission for the new proxy crates. Shared inputs stay guarded.
+    "proxy/operator-output/Cargo.toml",
+    "proxy/operator-output/src/help.rs",
+    "proxy/operator-output/src/lib.rs",
+    "proxy/operator-output/tests/coord_output.rs",
+    "proxy/runtime/Cargo.toml",
+    "proxy/runtime/build.rs",
     *EMBEDDED_PROXY_INPUTS,
     ".cargo/config.toml", "proxy/.cargo/config.toml", "proxy/.gitignore",
     "proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/build.rs", "proxy/definition_inputs.rs",
