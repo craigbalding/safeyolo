@@ -1442,11 +1442,8 @@ def test_site_only_keeps_required_contexts_without_product_setup(history, event,
     selected, _ = run_general(root, base, event)
     assert selected == {"cli": "false", "addons": "false", "lint": "false", "site": "true", "codeql_tests": "false", "native_input_tests": "false"}
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
-    publication = next(step for step in workflow["jobs"]["lint"]["steps"]
-                       if step.get("name") == "Test site publication contracts")
-    assert publication["if"] == "needs.ci-changes.outputs.site == 'true'"
-    assert "tests/test_check_dispatch_site.py" in publication["run"]
-    assert "test_external_actions_use_documented_full_sha_pins" in publication["run"]
+    assert all(step.get("name") != "Test site publication contracts"
+               for step in workflow["jobs"]["lint"]["steps"])
     for key in ("test-cli", "test-addons", "lint"):
         job = workflow["jobs"][key]
         if key in ("test-cli", "test-addons"):

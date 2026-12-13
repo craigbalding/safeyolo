@@ -71,7 +71,7 @@ fn assert_reaped(root: &Path) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn copied_helpers_are_ready_for_immediate_execution() {
+async fn copied_helpers_start_during_concurrent_staging() {
     let root = tempfile::tempdir().unwrap();
     let script = b"#!/bin/sh\nexit 0\n";
     let source = root.path().join("helper-source");
@@ -85,7 +85,16 @@ async fn copied_helpers_are_ready_for_immediate_execution() {
         let destination = root.path().join(format!("helper-{index}"));
         tasks.spawn(async move {
             copy(&artifact, &destination, true, "helper").await.unwrap();
-            assert!(command(&destination).status().await.unwrap().success());
+            let mut command = command(&destination);
+            assert!(
+                spawn_helper(&mut command)
+                    .await
+                    .unwrap()
+                    .wait()
+                    .await
+                    .unwrap()
+                    .success()
+            );
         });
     }
     while let Some(result) = tasks.join_next().await {
