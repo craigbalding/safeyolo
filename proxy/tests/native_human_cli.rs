@@ -284,6 +284,8 @@ fn policy_capabilities_explain_definitions_without_exposing_internal_records() {
     assert!(!root.exists());
     let machine = stdout(cli(&root, &["policy", "capabilities", "--json"]));
     let machine: Value = serde_json::from_str(&machine).unwrap();
+    // Test executables select their revision just as the CLI does at startup.
+    safeyolo_proxy::set_build_revision(env!("SAFEYOLO_BUILD_REVISION"));
     // The selected CLI can be a production build while this driver is a test build.
     let mut actual = machine.clone();
     let mut expected = safeyolo_proxy::policy::capabilities::discover();
