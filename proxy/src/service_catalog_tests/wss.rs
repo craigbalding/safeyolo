@@ -20,6 +20,10 @@ async fn wss_workflow() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path();
     let mut settings = config(root);
+    settings.target_ip_mappings = serde_json::from_value(json!([
+        {"host":"localhost", "ip":"127.0.0.1"}
+    ]))
+    .unwrap();
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let key = rcgen::KeyPair::generate().unwrap();
     let mut params = rcgen::CertificateParams::default();
@@ -56,7 +60,7 @@ async fn wss_workflow() {
     write_json(
         &builtin.join("example.yaml"),
         &json!({
-            "schema_version": 2, "name": "example", "auth": {"type":"bearer"},
+            "schema_version": 1, "name": "example", "auth": {"type":"bearer"},
             "endpoints": {
                 "api": {"origin":"https://localhost","credential":"inject"},
                 "stream": {"origin":format!("wss://{authority}"),"credential":"none"}

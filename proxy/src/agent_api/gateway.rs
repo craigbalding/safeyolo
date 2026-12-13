@@ -134,16 +134,6 @@ pub(super) fn request_access(
     let scoped = ["account", "credential", "resources"]
         .iter()
         .any(|key| fields.contains_key(*key));
-    if scoped
-        && !service.endpoints.is_empty()
-        && (service.endpoints_for(capability).len() != 1
-            || !service.requires_credential(capability))
-    {
-        return response(
-            400,
-            json!({"error":"Worker-run service access requires a single credential-injecting endpoint. Ask the operator to authorize this capability."}),
-        );
-    }
     let requested_scope = if scoped {
         if fields.keys().any(|key| {
             ![

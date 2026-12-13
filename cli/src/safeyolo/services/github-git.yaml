@@ -1,4 +1,4 @@
-schema_version: 2
+schema_version: 1
 name: github-git
 description: GitHub Git HTTPS access with host-held credentials
 endpoints:

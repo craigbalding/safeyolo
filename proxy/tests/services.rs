@@ -67,8 +67,20 @@ fn decision(
     headers: &[(String, String)],
     bindings: &[ContractBinding],
 ) -> GatewayDecision {
+    let service_host = registry
+        .services
+        .get(token.service.as_str().unwrap_or_default())
+        .and_then(|service| service.endpoints.values().next())
+        .and_then(|endpoint| endpoint.origin.parse::<hyper::Uri>().ok())
+        .and_then(|uri| uri.host().map(str::to_owned))
+        .unwrap_or_else(|| "api.example".to_owned());
+    let host = if host == "api.example" {
+        service_host.clone()
+    } else {
+        host.to_owned()
+    };
     let hosts = [
-        ("api.example".into(), token.service.as_str().unwrap().into()),
+        (service_host, token.service.as_str().unwrap().into()),
         ("slack.com".into(), "slack".into()),
     ]
     .into();
@@ -86,7 +98,7 @@ fn decision(
         bindings,
         GatewayRequest {
             identity,
-            host,
+            host: &host,
             origin: Some(&format!("https://{host}:443")),
             route_mode: RouteMode::CompiledPolicy(&policy),
             request: ContractRequest {

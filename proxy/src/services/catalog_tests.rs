@@ -670,7 +670,7 @@ fn explicit_origins_scope_credentials_and_agent_capabilities() {
     std::fs::write(
         builtin.join("mixed.yaml"),
         r#"
-schema_version: 2
+schema_version: 1
 name: mixed
 auth: {type: bearer}
 endpoints:
@@ -687,7 +687,7 @@ capabilities:
     std::fs::write(
         builtin.join("other.yaml"),
         r#"
-schema_version: 2
+schema_version: 1
 name: other
 auth: {type: bearer}
 endpoints:
@@ -762,14 +762,14 @@ token = "second"
         GatewayDecision::Selected { credential } if credential.auth_kind.is_none())
     );
     for (agent, origin, path, token) in [
+        ("bob", "wss://example.test:8082", "/stream", None),
+        ("alice", "wss://example.test:8082", "/read", None),
         (
             "alice",
             "wss://example.test:8082",
             "/stream",
-            Some(token("alice")),
+            Some(token("bob")),
         ),
-        ("bob", "wss://example.test:8082", "/stream", None),
-        ("alice", "wss://example.test:8082", "/read", None),
         (
             "alice",
             "https://example.test:8443",
@@ -782,6 +782,18 @@ token = "second"
             "/stream",
             Some(token("alice")),
         ),
+        (
+            "alice",
+            "wss://example.test:443",
+            "/stream",
+            Some(token("alice")),
+        ),
+        (
+            "alice",
+            "http://example.test:443",
+            "/read",
+            Some(token("alice")),
+        ),
     ] {
         assert!(matches!(
             select(agent, origin, path, token),
@@ -791,8 +803,44 @@ token = "second"
 }
 
 #[test]
+fn endpoint_origins_validate_before_catalogue_publication() {
+    for (input, expected) in [
+        ("https://Example.test/", "https://example.test:443"),
+        ("ws://example.test", "ws://example.test:80"),
+        ("wss://[::1]:8443", "wss://[::1]:8443"),
+    ] {
+        assert_eq!(canonical_origin(input).unwrap(), expected);
+    }
+    for input in [
+        "example.test",
+        "ftp://example.test",
+        "https://user@example.test",
+        "https://example.test/path",
+        "https://example.test?query=1",
+        "https://example.test:0",
+        "https://example.test:65536",
+    ] {
+        assert!(canonical_origin(input).is_err(), "{input}");
+    }
+    let definition = |endpoints: Value| {
+        json!({
+            "schema_version":1, "name":"scoped", "endpoints":endpoints,
+            "capabilities":{"reader":{"routes":[{"endpoint":"api","methods":["GET"],"path":"/read"}]}}
+        })
+    };
+    for endpoints in [
+        json!({}),
+        json!({"api":{"origin":"https://example.test","credential":"inject"}}),
+        json!({"api":{"origin":"https://example.test","credential":"none"},
+               "duplicate":{"origin":"https://EXAMPLE.test:443/","credential":"none"}}),
+    ] {
+        assert!(ServiceDefinition::from_value(definition(endpoints)).is_err());
+    }
+}
+
+#[test]
 fn bundled_service_definitions_load_with_endpoint_routes() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cli/src/safeyolo/services");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cli/src/safeyolo/services");
     let user = tempfile::tempdir().unwrap();
     let registry = Registry::from_directories(&path, user.path()).unwrap();
     assert_eq!(

@@ -274,7 +274,7 @@ pub(crate) async fn bind_agent_request(
         .get(capability)
         .ok_or_else(|| invalid("capability unavailable"))?;
     let endpoints = definition.endpoints_for(cap);
-    if !binding && !scoped && !endpoints.is_empty() {
+    if !binding && !endpoints.is_empty() {
         action["endpoints"] = json!(endpoints);
     }
     if scoped && let Some(endpoint) = endpoints.values().next() {

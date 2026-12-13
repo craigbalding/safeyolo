@@ -1,4 +1,4 @@
-schema_version: 2
+schema_version: 1
 name: claude
 description: "Claude Code inference using a host-held Claude subscription"
 endpoints:

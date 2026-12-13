@@ -223,9 +223,8 @@ impl ServiceDefinition {
         let object = raw
             .as_object()
             .ok_or("service definition must be a mapping")?;
-        let schema = object.get("schema_version").and_then(Value::as_u64);
-        if !matches!(schema, Some(1 | 2)) {
-            return Err("Unsupported service schema_version (expected 1 or 2)".into());
+        if object.get("schema_version") != Some(&Value::from(1)) {
+            return Err("Unsupported service schema_version (expected 1)".into());
         }
         let mut endpoints: BTreeMap<String, ServiceEndpoint> = object
             .get("endpoints")
@@ -233,14 +232,12 @@ impl ServiceDefinition {
             .map(serde_json::from_value)
             .transpose()?
             .unwrap_or_default();
-        if schema == Some(2) && (endpoints.is_empty() || object.contains_key("default_host")) {
+        if object.contains_key("endpoints")
+            && (endpoints.is_empty() || object.contains_key("default_host"))
+        {
             return Err(
-                "schema version 2 requires explicit service endpoints instead of default_host"
-                    .into(),
+                "explicit service endpoints must be nonempty and cannot use default_host".into(),
             );
-        }
-        if schema == Some(1) && object.contains_key("endpoints") {
-            return Err("explicit service endpoints require schema version 2".into());
         }
         let mut origins = std::collections::BTreeSet::new();
         for endpoint in endpoints.values_mut() {
@@ -313,8 +310,8 @@ impl ServiceDefinition {
                                 .ok_or("route names an unknown service endpoint")
                         })
                         .transpose()?;
-                    if schema == Some(2) && endpoint.is_none() {
-                        return Err("schema version 2 routes must name a service endpoint".into());
+                    if !endpoints.is_empty() && endpoint.is_none() {
+                        return Err("routes must name a service endpoint".into());
                     }
                     routes.push(CapabilityRoute {
                         endpoint,
@@ -334,11 +331,6 @@ impl ServiceDefinition {
                     .transpose()?;
                 if let Some(contract) = &contract {
                     contract.validate()?;
-                    if endpoints.len() > 1 {
-                        return Err(
-                            "multi-endpoint capabilities cannot yet use a request contract".into(),
-                        );
-                    }
                 }
                 capabilities.insert(
                     name.clone(),
@@ -1200,7 +1192,7 @@ impl GatewaySnapshot {
                 .filter_map(|binding| {
                     let encoded = self.canonical["token_map"][binding.token.expose_secret()]["delegated"].as_str()?;
                     let issued: crate::policy::delegation::IssuedAccess = serde_json::from_str(encoded).ok()?;
-                    Some(json!({"approval_id":issued.approval_id,"token":binding.token.expose_secret(),"capability":binding.capability,"host":issued.action["host"],
+                    Some(json!({"approval_id":issued.approval_id,"token":binding.token.expose_secret(),"capability":binding.capability,"host":issued.action["host"],"endpoints":issued.action["endpoints"],
                         "account":binding.account,"resources":issued.action["resources"],"expires_at":issued.expires_at}))
                 }).collect();
             if let Some(authorization) = authorizations
@@ -1293,10 +1285,18 @@ impl GatewaySnapshot {
                 ) else {
                     continue;
                 };
-                if !host.eq_ignore_ascii_case(request.host) {
+                let destination_matches =
+                    if let Some(endpoints) = issued.action["endpoints"].as_object() {
+                        endpoints
+                            .values()
+                            .any(|endpoint| endpoint["origin"].as_str() == request.origin)
+                    } else {
+                        host.eq_ignore_ascii_case(request.host)
+                    };
+                if !destination_matches {
                     continue;
                 }
-                let hosts = HostMap::from([(host.to_lowercase(), service.to_owned())]);
+                let hosts = HostMap::from([(request.host.to_lowercase(), service.to_owned())]);
                 if extract_token(registry, &hosts, request)
                     .is_some_and(|token| token.expose_secret() == binding.token.expose_secret())
                 {
@@ -1338,6 +1338,13 @@ impl GatewaySnapshot {
                 let path = request.request.target.split('?').next().unwrap_or_default();
                 let current = matches!(request.route_mode, RouteMode::CompiledPolicy(policy) if issued.active(policy));
                 if !current
+                    || issued.action["endpoints"]
+                        .as_object()
+                        .is_some_and(|endpoints| {
+                            !endpoints
+                                .values()
+                                .any(|endpoint| endpoint["origin"].as_str() == request.origin)
+                        })
                     || !issued.action["resources"].as_array().is_some_and(|paths| {
                         paths.iter().any(|pattern| {
                             pattern
@@ -2202,10 +2209,12 @@ fn select_route_inner(
     timestamps: &[TokenTimestamps],
     request: GatewayRequest<'_>,
 ) -> GatewayDecision {
+    let token = extract_token(registry, hosts, &request);
     let service = hosts
         .get(&request.host.to_lowercase())
         .and_then(|name| registry.services.get(name));
-    if let Some(service) = service
+    if token.is_none()
+        && let Some(service) = service
         && service.endpoints.values().any(|endpoint| {
             Some(endpoint.origin.as_str()) == request.origin
                 && endpoint.credential == EndpointCredential::None
@@ -2239,7 +2248,6 @@ fn select_route_inner(
             request,
         );
     }
-    let token = extract_token(registry, hosts, &request);
     let Some(token) = token else {
         return unresolved_token(request.request.headers);
     };
@@ -2354,10 +2362,13 @@ fn select_binding(
     let auth = service.auth.as_ref().filter(|_| {
         endpoint.is_none_or(|(_, endpoint)| endpoint.credential == EndpointCredential::Inject)
     });
-    let auth_header = auth.map_or("Authorization", |auth| auth.header.as_str());
+    let auth_header = service
+        .auth
+        .as_ref()
+        .map_or("Authorization", |auth| auth.header.as_str());
     let basic = basic_gateway_token(folded_header(request.request.headers, auth_header).as_bytes())
         .is_some();
-    if basic != auth.is_some_and(|auth| auth.kind == "basic") {
+    if auth.is_some() && basic != auth.is_some_and(|auth| auth.kind == "basic") {
         return denied(403, "INVALID_TOKEN");
     }
     let path = request.request.target.split('?').next().unwrap_or_default();
@@ -2387,14 +2398,14 @@ fn select_binding(
     let method = git.as_ref().map_or(request.request.method, |_| "POST");
     let path = git.as_ref().map_or(path, |git| git.path.as_str());
     if let Some((name, _)) = endpoint
-        && capability.contract.is_none()
+        && (capability.contract.is_none() || service.endpoints.len() > 1)
         && !capability.routes.iter().any(|route| {
             route.endpoint.as_ref() == Some(name)
                 && method_matches(method, &route.methods)
                 && resource_matches(path, &route.path)
         })
     {
-        return denied(403, "ENDPOINT_ROUTE_DENIED");
+        return denied(403, "ROUTE_DENIED");
     }
     let permitted = match request.route_mode {
         RouteMode::CompiledPolicy(policy) => {
@@ -2494,7 +2505,9 @@ fn select_binding(
             vault_token: vault_token.into(),
             account: account.into(),
             auth_kind: auth.map(|auth| auth.kind.clone()),
-            auth_header: auth
+            auth_header: service
+                .auth
+                .as_ref()
                 .map_or("Authorization", |auth| auth.header.as_str())
                 .into(),
             auth_scheme: auth

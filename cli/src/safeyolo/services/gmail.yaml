@@ -1,4 +1,4 @@
-schema_version: 2
+schema_version: 1
 name: gmail
 description: "Gmail API — email read/send via Google OAuth2"
 endpoints:

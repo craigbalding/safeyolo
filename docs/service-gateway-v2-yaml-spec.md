@@ -2,7 +2,7 @@
 
 This reference describes service definitions accepted by the
 [current service loader](../proxy/src/services.rs). Service definitions use
-`schema_version: 2` for explicit endpoints. For host credential storage and service authorization, use
+`schema_version: 1`. For host credential storage and service authorization, use
 [credentials and service access](credentials.md). Audit events have an independent
 schema; their version number does not select the service format.
 
@@ -19,7 +19,7 @@ This example is a complete, loadable definition. Replace `example`,
 with an upstream API. Its `reader` capability permits only the listed route.
 
 ```yaml
-schema_version: 2
+schema_version: 1
 name: example
 description: "Example API"
 endpoints:
@@ -74,7 +74,9 @@ capabilities:
 
 The example requires a service-level `auth` block for `api`. Send the
 gateway token only to `api`. The proxy checks the agent identity and
-capability at `stream` and rejects gateway tokens presented there. Each
+capability at `stream`. A gateway token is optional for persistent authorization
+at a credential-free endpoint. Run authorization requires its scoped token.
+The proxy removes the token before forwarding the request. Each
 policy origin can select one service. Distinct ports on the same hostname
 can select different services.
 
@@ -87,14 +89,16 @@ editing policy directly, use the same normalized endpoint origins:
 "wss://api.example.com:8082" = "example"
 ```
 
-For custom definitions using schema version 1 (including services whose
-endpoint is set at authorization time), the loader still accepts
-`default_host` and hostname mappings. For version 2, put the entire origin in
-`endpoints` and put the endpoint name on each capability route. Request
-contracts currently require a single-endpoint definition. Worker-run service
-approvals for explicit endpoints require the capability to select one
-credential-injecting endpoint. Persistent authorization can cover multiple
-endpoints.
+For explicit endpoints, put the entire origin in `endpoints` and name an
+endpoint on each capability route. Request contracts retain their existing
+operation and binding checks. In a definition with multiple endpoints, the
+route must also permit that operation at the selected endpoint. Both persistent
+and run authorization can cover multiple endpoints.
+
+A service whose destination is selected at authorization time can instead use
+`default_host` and hostname policy mappings. Do not combine `default_host` with
+`endpoints`. Omitting `capabilities` or routes grants no implicit route access.
+Omitting `auth` describes a service that uses no host-held credential.
 
 The optional `docker.endpoint` selects a fixed Docker Engine origin. Requests
 to that endpoint require gateway authorization, including requests without a
@@ -140,7 +144,7 @@ effects and matching rule identifiers can participate in existing risk-policy
 `enables` conditions. Missing annotations or rules do not establish safety.
 
 ```yaml
-schema_version: 2          # required — integer 2 for explicit endpoints
+schema_version: 1          # required — integer 1
 name: string              # required — service identifier
 description: string       # optional — human-readable summary
 endpoints:
@@ -494,7 +498,7 @@ also includes a `read_messages` request contract with declared response/state
 fields; inspect that definition before selecting a shipped capability.
 
 ```yaml
-schema_version: 2
+schema_version: 1
 name: gmail
 description: "Gmail API — email read/send via Google OAuth2"
 endpoints:
@@ -615,7 +619,7 @@ different name so it does not replace that definition by name. Its broad
 capabilities need an explicit operator choice and suitable provider permissions.
 
 ```yaml
-schema_version: 2
+schema_version: 1
 name: github-example
 description: "GitHub API — repository and issue management"
 endpoints:

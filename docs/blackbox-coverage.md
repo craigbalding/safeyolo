@@ -333,7 +333,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-gateway-redirect-py).
 - [tests/proxy_contracts/test_coding_client_auth.py](../tests/proxy_contracts/test_coding_client_auth.py#L90) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-coding-client-auth-py).
-- [tests/proxy_contracts/test_native_credentials_cli.py](../tests/proxy_contracts/test_native_credentials_cli.py#L134) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+- [tests/proxy_contracts/test_native_credentials_cli.py](../tests/proxy_contracts/test_native_credentials_cli.py#L135) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-credentials-cli-py).
 - [tests/proxy_contracts/test_native_onepassword_cli.py](../tests/proxy_contracts/test_native_onepassword_cli.py#L39) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-onepassword-cli-py).
@@ -436,7 +436,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-gateway-redirect-py).
 - [tests/proxy_contracts/test_coding_client_auth.py](../tests/proxy_contracts/test_coding_client_auth.py#L90) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-coding-client-auth-py).
-- [tests/proxy_contracts/test_native_credentials_cli.py](../tests/proxy_contracts/test_native_credentials_cli.py#L134) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+- [tests/proxy_contracts/test_native_credentials_cli.py](../tests/proxy_contracts/test_native_credentials_cli.py#L135) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-credentials-cli-py).
 - [tests/proxy_contracts/test_native_onepassword_cli.py](../tests/proxy_contracts/test_native_onepassword_cli.py#L39) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-onepassword-cli-py).
@@ -1846,20 +1846,21 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_native_credentials_cli.py::test_surfaces_tolerates_atomic_snapshot_rename`](../tests/proxy_contracts/test_native_credentials_cli.py#L134)
-- [`tests/proxy_contracts/test_native_credentials_cli.py::test_surfaces_detects_credentials_in_present_files`](../tests/proxy_contracts/test_native_credentials_cli.py#L157)
-- [`tests/proxy_contracts/test_native_credentials_cli.py::test_surfaces_propagates_other_read_errors`](../tests/proxy_contracts/test_native_credentials_cli.py#L166)
-- [`tests/proxy_contracts/test_native_credentials_cli.py::test_installed_local_first_restart_scope_revocation_removal`](../tests/proxy_contracts/test_native_credentials_cli.py#L210)
-- [`tests/proxy_contracts/test_native_credentials_cli.py::test_installed_provider_order_failures_local_control_and_no_persistence`](../tests/proxy_contracts/test_native_credentials_cli.py#L248)
-- [`tests/proxy_contracts/test_native_credentials_cli.py::test_installed_catalogue_override_activation_and_malformed_preservation`](../tests/proxy_contracts/test_native_credentials_cli.py#L293)
-- [`tests/proxy_contracts/test_native_credentials_cli.py::test_installed_credential_free_service_requires_no_store_or_provider`](../tests/proxy_contracts/test_native_credentials_cli.py#L332)
-- [`tests/proxy_contracts/test_native_credentials_cli.py::test_installed_binding_does_not_replace_service_or_risk_approval`](../tests/proxy_contracts/test_native_credentials_cli.py#L352)
-- [`tests/proxy_contracts/test_native_credentials_cli.py::test_installed_credential_policy_approval_uses_existing_native_operation`](../tests/proxy_contracts/test_native_credentials_cli.py#L396)
-- [`tests/proxy_contracts/test_native_credentials_cli.py::test_installed_direct_credential_approval_activates_next_connection`](../tests/proxy_contracts/test_native_credentials_cli.py#L426)
-- [`tests/proxy_contracts/test_native_credentials_cli.py::test_installed_direct_credential_activation_failure_is_visible`](../tests/proxy_contracts/test_native_credentials_cli.py#L431)
-- [`tests/proxy_contracts/test_native_credentials_cli.py::test_init_and_read_only_commands_defer_storage_until_a_valid_secret_write`](../tests/proxy_contracts/test_native_credentials_cli.py#L525)
-- [`tests/proxy_contracts/test_native_credentials_cli.py::test_first_storage_choice_and_hidden_passphrase_input`](../tests/proxy_contracts/test_native_credentials_cli.py#L573)
-- [`tests/proxy_contracts/test_native_credentials_cli.py::test_explicit_storage_initialization_preserves_credentials_and_requires_a_scripted_choice`](../tests/proxy_contracts/test_native_credentials_cli.py#L631)
+- [`tests/proxy_contracts/test_native_credentials_cli.py::test_surfaces_tolerates_atomic_snapshot_rename`](../tests/proxy_contracts/test_native_credentials_cli.py#L135)
+- [`tests/proxy_contracts/test_native_credentials_cli.py::test_surfaces_detects_credentials_in_present_files`](../tests/proxy_contracts/test_native_credentials_cli.py#L158)
+- [`tests/proxy_contracts/test_native_credentials_cli.py::test_surfaces_propagates_other_read_errors`](../tests/proxy_contracts/test_native_credentials_cli.py#L167)
+- [`tests/proxy_contracts/test_native_credentials_cli.py::test_installed_local_first_restart_scope_revocation_removal`](../tests/proxy_contracts/test_native_credentials_cli.py#L211)
+- [`tests/proxy_contracts/test_native_credentials_cli.py::test_installed_provider_order_failures_local_control_and_no_persistence`](../tests/proxy_contracts/test_native_credentials_cli.py#L249)
+- [`tests/proxy_contracts/test_native_credentials_cli.py::test_installed_catalogue_override_activation_and_malformed_preservation`](../tests/proxy_contracts/test_native_credentials_cli.py#L294)
+- [`tests/proxy_contracts/test_native_credentials_cli.py::test_installed_credential_free_service_requires_no_store_or_provider`](../tests/proxy_contracts/test_native_credentials_cli.py#L333)
+- [`tests/proxy_contracts/test_native_credentials_cli.py::test_endpoint_authorization_preserves_agent_scope_and_restart`](../tests/proxy_contracts/test_native_credentials_cli.py#L354)
+- [`tests/proxy_contracts/test_native_credentials_cli.py::test_installed_binding_does_not_replace_service_or_risk_approval`](../tests/proxy_contracts/test_native_credentials_cli.py#L420)
+- [`tests/proxy_contracts/test_native_credentials_cli.py::test_installed_credential_policy_approval_uses_existing_native_operation`](../tests/proxy_contracts/test_native_credentials_cli.py#L464)
+- [`tests/proxy_contracts/test_native_credentials_cli.py::test_installed_direct_credential_approval_activates_next_connection`](../tests/proxy_contracts/test_native_credentials_cli.py#L494)
+- [`tests/proxy_contracts/test_native_credentials_cli.py::test_installed_direct_credential_activation_failure_is_visible`](../tests/proxy_contracts/test_native_credentials_cli.py#L499)
+- [`tests/proxy_contracts/test_native_credentials_cli.py::test_init_and_read_only_commands_defer_storage_until_a_valid_secret_write`](../tests/proxy_contracts/test_native_credentials_cli.py#L593)
+- [`tests/proxy_contracts/test_native_credentials_cli.py::test_first_storage_choice_and_hidden_passphrase_input`](../tests/proxy_contracts/test_native_credentials_cli.py#L641)
+- [`tests/proxy_contracts/test_native_credentials_cli.py::test_explicit_storage_initialization_preserves_credentials_and_requires_a_scripted_choice`](../tests/proxy_contracts/test_native_credentials_cli.py#L699)
 
 <a id="witness-tests-proxy-contracts-test-native-onepassword-cli-py"></a>
 ### [`tests/proxy_contracts/test_native_onepassword_cli.py`](../tests/proxy_contracts/test_native_onepassword_cli.py)
@@ -3088,11 +3089,11 @@ Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI; condition
 Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI; condition `${{ !cancelled() }}; step needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')`).
 
 - [`tests/test_job_authoring.py::test_installed_helper_proposes_scoped_authority_without_applying`](../tests/test_job_authoring.py#L61)
-- [`tests/test_job_authoring.py::test_installed_check_keeps_its_package_bytes_when_upgrade_selects_new_assets`](../tests/test_job_authoring.py#L106)
-- [`tests/test_job_authoring.py::test_missing_installed_bundle_explains_acquisition_and_preserves_instance`](../tests/test_job_authoring.py#L148)
-- [`tests/test_job_authoring.py::test_preparation_selects_developed_bundle_without_replacing_installed_bytes`](../tests/test_job_authoring.py#L162)
-- [`tests/test_job_authoring.py::test_preparation_refuses_conflicts_instead_of_replacing_adopted_authority`](../tests/test_job_authoring.py#L199)
-- [`tests/test_job_authoring.py::test_publication_fields_bind_the_actual_bytes`](../tests/test_job_authoring.py#L217)
+- [`tests/test_job_authoring.py::test_installed_check_keeps_its_package_bytes_when_upgrade_selects_new_assets`](../tests/test_job_authoring.py#L107)
+- [`tests/test_job_authoring.py::test_missing_installed_bundle_explains_acquisition_and_preserves_instance`](../tests/test_job_authoring.py#L149)
+- [`tests/test_job_authoring.py::test_preparation_selects_developed_bundle_without_replacing_installed_bytes`](../tests/test_job_authoring.py#L163)
+- [`tests/test_job_authoring.py::test_preparation_refuses_conflicts_instead_of_replacing_adopted_authority`](../tests/test_job_authoring.py#L200)
+- [`tests/test_job_authoring.py::test_publication_fields_bind_the_actual_bytes`](../tests/test_job_authoring.py#L218)
 
 <a id="witness-tests-test-hyperlight-proxy-client-py"></a>
 ### [`tests/test_hyperlight_proxy_client.py`](../tests/test_hyperlight_proxy_client.py)

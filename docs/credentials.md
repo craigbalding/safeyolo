@@ -78,9 +78,11 @@ local store and the existing host provider resolves values after authorization.
 credential reference. An agent obtains its own `sgw_` token, when required,
 from the authenticated Agent API `GET /gateway/services`. The trusted listener
 identifies the agent. Send the token in the declared auth header of
-`credential: inject` endpoints. For a `credential: none` endpoint, omit the
-gateway token. SafeYOLO checks the agent, capability and network policy
-in both cases. Catalogue activation and proxy restart can mint new tokens.
+`credential: inject` endpoints. For a `credential: none` endpoint, persistent
+authorization permits requests without a gateway token. Run authorization
+requires its scoped token. SafeYOLO removes the token before delivery and checks
+the agent, capability and network policy in both cases.
+Catalogue activation and proxy restart can mint new tokens.
 Fetch the current token after either change.
 
 An allowed request receives the service's response. Bob, another destination,
