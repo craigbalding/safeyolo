@@ -17,6 +17,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Install Linux builder and browser prerequisites
         run: |
           sudo apt-get -o APT::Update::Error-Mode=any update -qq
@@ -57,7 +58,7 @@ jobs:
                 sudo test -x "$root/usr/bin/Xtigervnc"
                 ;;
             esac
-            git rev-parse HEAD^
+            git rev-parse afde8967721c19e81371fb63c6be819b3074d24b
           } | tee "$RUNNER_TEMP/gui-build/package.log"
       - name: Build the static guest helper
         working-directory: guest/command
