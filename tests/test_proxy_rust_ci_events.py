@@ -21,7 +21,7 @@ from tools.assurance.blackbox_changes import referenced_helpers
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "proxy-rust.yml"
 
 
-MAC_TEST_CONFIG = "${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1' || '' }}"
+MAC_TEST_CONFIG = "${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy-runtime.opt-level=1' || '' }}"
 
 
 def rust_workflow() -> dict:

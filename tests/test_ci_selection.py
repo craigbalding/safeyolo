@@ -2527,7 +2527,7 @@ def test_resolved_lock_changes_keep_only_affected_component_consumers(history, e
     affected = {name for name in before if before[name] != after[name]}
     selected = run_native(root, base, event)
     if dependency == "ecdsa":
-        assert affected == {"safeyolo-proxy"}
+        assert affected == {"safeyolo-proxy", "safeyolo-proxy-runtime"}
         assert selected == dict.fromkeys(("policy", "policy_tests", "policy_matching_tests",
                                           "circuit_tests", "proxy_dependency_tests", "macos"), "true")
         assert native_producers(selected, event) == ["policy-control", "macos-pr"]

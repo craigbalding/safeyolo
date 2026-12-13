@@ -1,8 +1,14 @@
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-#[path = "../../scripts/rust_build_identity.rs"]
-mod build_identity;
+mod build_identity {
+    // Cargo resolves rerun paths from this crate, while file!() normally uses
+    // the workspace root. An absolute include keeps the shared helper tracked.
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../scripts/rust_build_identity.rs"
+    ));
+}
 
 #[path = "../definition_inputs.rs"]
 mod definition_inputs;
