@@ -44,6 +44,50 @@ fn assert_output(payload: Value, expected: &[&str]) -> String {
 }
 
 #[test]
+fn coord_text_shows_nested_signal_list_records() {
+    assert_output(
+        json!({"items": [{"signal": {
+            "signal_id": "signal-review",
+            "kind": "operator_input",
+            "state": "open",
+            "summary": "Review the retained recovery result"
+        }}], "next_after": null}),
+        &[
+            "signal-review",
+            "operator_input",
+            "open",
+            "Review the retained recovery result",
+        ],
+    );
+}
+
+#[test]
+fn coord_text_shows_prerequisite_recovery_from_both_response_shapes() {
+    let prerequisite = json!({
+        "id": "prerequisite-release",
+        "version": 4,
+        "operation_id": "operation-publish",
+        "attempts": 2,
+        "record": {
+            "state": "uncertain",
+            "detail": "Provider reply was lost",
+            "resolution": {"summary": "Checked the published result"}
+        }
+    });
+    let expected = [
+        "Prerequisite: prerequisite-release",
+        "Version: 4",
+        "Operation: operation-publish",
+        "Attempts: 2",
+        "State: uncertain",
+        "Detail: Provider reply was lost",
+        "Recovery observation: Checked the published result",
+    ];
+    assert_output(json!({"prerequisite": &prerequisite}), &expected);
+    assert_output(prerequisite, &expected);
+}
+
+#[test]
 fn coord_text_exposes_work_output_and_review_decisions() {
     let outputs = assert_output(
         json!({"work_id":"work-root","next_after_version":12,"items":[{
