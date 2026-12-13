@@ -1186,8 +1186,10 @@ def test_shared_native_build_keeps_direct_affected_checks(history, path, check):
             "coord_tests": "Test affected Coord implementation and direct MCP contracts"}[check]
     affected = next(step for step in steps if step.get("name") == name)
     assert steps.index(producer) < steps.index(affected)
-    condition = f"needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.{check} == 'true'"
-    assert affected["if"] == condition
+    condition = f"needs.native-changes.outputs.{check} == 'true'"
+    if check == "coord_tests":
+        condition = f"({condition} || needs.native-changes.outputs.shared_linux_coord == 'true')"
+    assert affected["if"] == f"needs.native-changes.outputs.rust == 'true' && {condition}"
     assert " build " not in affected["run"]
     if check == "policy_tests":
         assert "test_agent_api_budgets.py" in affected["run"]

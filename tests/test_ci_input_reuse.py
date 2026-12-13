@@ -1041,6 +1041,8 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
 @pytest.mark.parametrize("kind", [
     "match", "empty", "expired", "api", "changed-recipe", "pull-request",
     "failed-run", "missing-qualification", "bad-member",
+    "scheduled", "scheduled-failed-producer", "scheduled-workflow-identity",
+    "scheduled-changed-workflow", "scheduled-missing-preparation", "scheduled-cancelled",
 ])
 def test_runsc_reuse_reads_only_unchanged_trusted_default_branch_outputs(inputs, kind):
     data = inputs
@@ -1067,14 +1069,28 @@ def test_runsc_reuse_reads_only_unchanged_trusted_default_branch_outputs(inputs,
     job = {**data["job"], "name": "Native platform validation (Ubuntu)",
            "steps": [{"name": "Retain the complete patched gVisor runtime", "conclusion": "success"},
                      {"name": "Qualify the packaged patched gVisor runtime", "conclusion": "success"}]}
+    workflow = ".github/workflows/guest-test-inputs.yml"
+    if kind.startswith("scheduled"):
+        producer.update(event="schedule", conclusion="failure", referenced_workflows=[{
+            "path": f"{selection.REPOSITORY}/{workflow}@{producer['head_sha']}",
+            "ref": "refs/heads/master", "sha": producer["head_sha"],
+        }])
+        job["name"] = "guest-inputs (amd64) / build"
+        job["steps"][1]["name"] = "Prepare the complete patched gVisor runtime"
     if kind == "pull-request":
         producer["event"] = "pull_request"
     if kind == "failed-run":
         producer["conclusion"] = "failure"
-    if kind == "missing-qualification":
+    if kind == "scheduled-cancelled":
+        producer["conclusion"] = "cancelled"
+    if kind == "scheduled-failed-producer":
+        job["conclusion"] = "failure"
+    if kind == "scheduled-workflow-identity":
+        producer["referenced_workflows"][0]["sha"] = "0" * 40
+    if kind in {"missing-qualification", "scheduled-missing-preparation"}:
         job["steps"] = job["steps"][:1]
-    if kind == "changed-recipe":
-        recipe = source / "scripts/native_package.sh"
+    if kind in {"changed-recipe", "scheduled-changed-workflow"}:
+        recipe = source / (workflow if kind == "scheduled-changed-workflow" else "scripts/native_package.sh")
         recipe.write_text(recipe.read_text() + "\n# Changed runtime recipe.\n")
         for arguments in (("git", "add", "."), ("git", "-c", "user.name=Fixture",
                           "-c", "user.email=fixture@example.test", "commit", "-qm", "changed runtime recipe")):
@@ -1095,7 +1111,7 @@ def test_runsc_reuse_reads_only_unchanged_trusted_default_branch_outputs(inputs,
     output = Path(environment["RUNNER_TEMP"]) / "retained-gvisor"
     result = run("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"],
                  cwd=source, env=environment)
-    reused = kind == "match"
+    reused = kind in {"match", "scheduled"}
     outputs = Path(environment["GITHUB_OUTPUT"])
     if kind in {"bad-member", "api"}:
         assert result.returncode == 2 and not outputs.exists()
@@ -1104,7 +1120,7 @@ def test_runsc_reuse_reads_only_unchanged_trusted_default_branch_outputs(inputs,
     else:
         assert result.returncode == 0, result.stderr
         assert outputs.read_text() == f"reused={str(reused).lower()}\n"
-    assert ("/artifacts/1/zip" in Path(environment["API_CALLS"]).read_text()) == (kind in {"match", "bad-member"})
+    assert ("/artifacts/1/zip" in Path(environment["API_CALLS"]).read_text()) == (reused or kind == "bad-member")
     assert output.exists() == reused
     dependencies = next(step for step in native["steps"] if step.get("name") == "Install patched runtime build dependencies")
     condition = dependencies["if"].replace("needs.native-changes.outputs.rust", "'true'")

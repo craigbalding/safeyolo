@@ -597,7 +597,10 @@ RUNSC_BUILD_INPUTS = (
 
 
 def reuse_runsc(directory: Path, branch: str) -> bool:
-    """Supply verified gVisor bytes from a passing default-branch build."""
+    """Supply matching gVisor build inputs from a trusted default-branch producer.
+
+    The consumer still qualifies the runtime after assembling its own package.
+    """
     name = "runsc-linux-amd64"
     artifacts = gh(f"actions/artifacts?name={name}&per_page=30")["artifacts"]
     for artifact in artifacts:
@@ -609,21 +612,37 @@ def reuse_runsc(directory: Path, branch: str) -> bool:
             continue
         run = gh(f"actions/runs/{recorded['id']}")
         if (run["head_repository"]["full_name"] != REPOSITORY or run["head_sha"] != source
-                or run["head_branch"] != branch or run["path"] != HOST_WORKFLOW or run["event"] != "push"
-                or run["status"] != "completed" or run["conclusion"] != "success"):
+                or run["head_branch"] != branch or run["path"] != HOST_WORKFLOW
+                or run["status"] != "completed"):
+            continue
+        expected = {"Retain the complete patched gVisor runtime"}
+        inputs = RUNSC_BUILD_INPUTS
+        if run["event"] == "schedule" and run["conclusion"] in {"success", "failure"}:
+            workflow = ".github/workflows/guest-test-inputs.yml"
+            expected_reference = {
+                "path": f"{REPOSITORY}/{workflow}@{source}", "ref": f"refs/heads/{branch}", "sha": source,
+            }
+            if run.get("referenced_workflows", []).count(expected_reference) != 1:
+                continue
+            inputs += (workflow,)
+            job_name = "guest-inputs (amd64) / build"
+            expected.add("Prepare the complete patched gVisor runtime")
+        elif run["event"] == "push" and run["conclusion"] == "success":
+            job_name = "Native platform validation (Ubuntu)"
+            expected.add("Qualify the packaged patched gVisor runtime")
+        else:
             continue
         comparison = subprocess.run(
-            ["git", "-C", str(ROOT), "diff", "--quiet", source, "HEAD", "--", *RUNSC_BUILD_INPUTS],
+            ["git", "-C", str(ROOT), "diff", "--quiet", source, "HEAD", "--", *inputs],
             capture_output=True, check=False,
         )
         if comparison.returncode != 0:
             continue
         producer = {"repository": REPOSITORY, "workflow": HOST_WORKFLOW, "run_id": run["id"],
-                    "run_attempt": run["run_attempt"], "job_name": "Native platform validation (Ubuntu)"}
+                    "run_attempt": run["run_attempt"], "job_name": job_name}
         job = verify_producer(producer, source, HOST_WORKFLOW, branch, require_success=False, runtime_only=True)
         if job is None:
             continue
-        expected = {"Retain the complete patched gVisor runtime", "Qualify the packaged patched gVisor runtime"}
         witnesses = [step for step in job["steps"] if step["name"] in expected]
         if (len(witnesses) != len(expected) or {step["name"] for step in witnesses} != expected
                 or any(step["conclusion"] != "success" for step in witnesses)
