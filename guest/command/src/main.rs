@@ -1,8 +1,8 @@
 //! Linux guest command operations. PID 1 owns the supervisor; the host owns boot inputs.
 
 mod clock;
-mod desktop_bridge;
 mod desktop_appearance;
+mod desktop_bridge;
 mod desktop_probe;
 mod extra_mount;
 mod git_credential;

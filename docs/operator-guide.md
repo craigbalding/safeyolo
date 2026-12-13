@@ -331,7 +331,7 @@ desktop disconnects.
 
 With the desktop focused, use **Ctrl+Shift+V** to paste host text into the
 guest terminal. To copy from the terminal, select the text and press
-**Ctrl+Alt+C**. For manual transfer, open **Desktop clipboard** and use
+**Ctrl+Alt+C**. For manual transfer, open **Keyboard and clipboard** and use
 **Send to desktop** or **Copy to host**. Once the VNC connection negotiates
 UTF-8 clipboard support, both directions preserve Unicode. The preview
 waits briefly for that negotiation before pasting Unicode. If support is
@@ -340,8 +340,8 @@ clipboard text is flagged before you copy it to the host.
 
 In the guest’s xterm window, press **Ctrl+Shift+↑** to make the text larger or
 **Ctrl+Shift+↓** to make it smaller. **Ctrl+right-click** opens xterm’s font menu.
-Its status explains what SafeYOLO observed. **Show diagnostics** opens a live,
-timestamped history; checks also run while that panel is closed. **Copy
+The preview status explains what SafeYOLO observed. **Session and diagnostics**
+opens a live, timestamped history; checks also run while that panel is closed. **Copy
 diagnostics** copies up to 120 observations. That copy excludes credentials,
 unlock codes, cookies, URLs, clipboard text and screen content.
 
