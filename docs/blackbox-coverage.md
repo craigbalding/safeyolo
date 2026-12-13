@@ -821,7 +821,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 
 **Current existence:** resolved witnesses listed below; no current run inferred.
 
-- [tests/proxy_contracts/test_desktop_waiting_page.py](../tests/proxy_contracts/test_desktop_waiting_page.py#L128) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
+- [tests/proxy_contracts/test_desktop_waiting_page.py](../tests/proxy_contracts/test_desktop_waiting_page.py#L144) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-desktop-waiting-page-py).
 - [tests/blackbox/installed_access.py::main](../tests/blackbox/installed_access.py#L704) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
   Selection: default `systrap` section `access`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections); default `vz` section `access`.
@@ -2465,13 +2465,16 @@ Selection: optional: select `SAFEYOLO_971_RUNSC` explicitly (Explicit prepared p
 
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_desktop_waiting_page.py::test_silent_listener_recovers_in_same_page_with_live_history`](../tests/proxy_contracts/test_desktop_waiting_page.py#L128)
-- [`tests/proxy_contracts/test_desktop_waiting_page.py::test_hints_stalls_assets_access_and_log_bounds`](../tests/proxy_contracts/test_desktop_waiting_page.py#L161)
-- [`tests/proxy_contracts/test_desktop_waiting_page.py::test_authoritative_access_failure_stops_requests`](../tests/proxy_contracts/test_desktop_waiting_page.py#L212)
-- [`tests/proxy_contracts/test_desktop_waiting_page.py::test_credentials_and_server_verification_keep_the_page_and_redact_copy`](../tests/proxy_contracts/test_desktop_waiting_page.py#L227)
-- [`tests/proxy_contracts/test_desktop_waiting_page.py::test_unknown_inspection_stale_results_and_deliberate_close`](../tests/proxy_contracts/test_desktop_waiting_page.py#L249)
-- [`tests/proxy_contracts/test_desktop_waiting_page.py::test_viewer_failures_reach_a_bounded_stage_and_leave_diagnostics`](../tests/proxy_contracts/test_desktop_waiting_page.py#L285)
-- [`tests/proxy_contracts/test_desktop_waiting_page.py::test_unusable_origin_observation_is_distinct_from_no_response`](../tests/proxy_contracts/test_desktop_waiting_page.py#L300)
+- [`tests/proxy_contracts/test_desktop_waiting_page.py::test_silent_listener_recovers_in_same_page_with_live_history`](../tests/proxy_contracts/test_desktop_waiting_page.py#L144)
+- [`tests/proxy_contracts/test_desktop_waiting_page.py::test_floating_controls_move_and_expand_when_fullscreen_is_denied`](../tests/proxy_contracts/test_desktop_waiting_page.py#L179)
+- [`tests/proxy_contracts/test_desktop_waiting_page.py::test_desktop_clipboard_requires_explicit_transfer`](../tests/proxy_contracts/test_desktop_waiting_page.py#L246)
+- [`tests/proxy_contracts/test_desktop_waiting_page.py::test_diagnostics_scroll_without_resizing_the_panel`](../tests/proxy_contracts/test_desktop_waiting_page.py#L304)
+- [`tests/proxy_contracts/test_desktop_waiting_page.py::test_hints_stalls_assets_access_and_log_bounds`](../tests/proxy_contracts/test_desktop_waiting_page.py#L322)
+- [`tests/proxy_contracts/test_desktop_waiting_page.py::test_authoritative_access_failure_stops_requests`](../tests/proxy_contracts/test_desktop_waiting_page.py#L373)
+- [`tests/proxy_contracts/test_desktop_waiting_page.py::test_credentials_and_server_verification_keep_the_page_and_redact_copy`](../tests/proxy_contracts/test_desktop_waiting_page.py#L388)
+- [`tests/proxy_contracts/test_desktop_waiting_page.py::test_unknown_inspection_stale_results_and_deliberate_close`](../tests/proxy_contracts/test_desktop_waiting_page.py#L410)
+- [`tests/proxy_contracts/test_desktop_waiting_page.py::test_viewer_failures_reach_a_bounded_stage_and_leave_diagnostics`](../tests/proxy_contracts/test_desktop_waiting_page.py#L446)
+- [`tests/proxy_contracts/test_desktop_waiting_page.py::test_unusable_origin_observation_is_distinct_from_no_response`](../tests/proxy_contracts/test_desktop_waiting_page.py#L461)
 
 <a id="witness-tests-proxy-contracts-test-native-coord-adoption-py"></a>
 ### [`tests/proxy_contracts/test_native_coord_adoption.py`](../tests/proxy_contracts/test_native_coord_adoption.py)
