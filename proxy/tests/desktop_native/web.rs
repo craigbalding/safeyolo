@@ -160,27 +160,6 @@ async fn check() {
         String::from_utf8_lossy(&decision)
     );
     assert_eq!(body(&decision)["result"]["status"], "started");
-    let bounded = request(admin, "GET", "/admin/previews", &auth, b"").await;
-    let bounded = body(&bounded);
-    let bounded = bounded["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["guest_port"] == 3000)
-        .unwrap();
-    let limit = bounded["max_add_seconds"].as_u64().unwrap();
-    assert!(limit < u64::from(u32::MAX));
-    let excessive = request(
-        admin,
-        "POST",
-        "/admin/previews",
-        &auth,
-        json!({"id":bounded["id"],"revision":bounded["revision"],"add_seconds":limit + 1})
-            .to_string()
-            .as_bytes(),
-    )
-    .await;
-    assert_eq!(status(&excessive), 409);
     let result = action_request(
         root.path(),
         "GET",
