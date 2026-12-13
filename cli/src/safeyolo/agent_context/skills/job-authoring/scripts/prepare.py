@@ -80,10 +80,10 @@ def prepare(args):
     service_target = user / "github.yaml"
     service_source = service_target if service_target.exists() else builtin / "github.yaml"
     service = yaml.safe_load(service_source.read_text())
-    if service["name"] != "github" or service["default_host"] != "api.github.com":
+    if service["name"] != "github" or service.get("endpoints", {}).get("api", {}).get("origin") != "https://api.github.com":
         raise ValueError("The selected instance needs its existing GitHub service definition")
     add_example_setting(service["capabilities"], CAPABILITY, {"description": "Read this example's repository issues",
-        "routes": [{"methods": ["GET"], "path": f"/repos/{args.repository}/issues/*"}]})
+        "routes": [{"endpoint": "api", "methods": ["GET"], "path": f"/repos/{args.repository}/issues/*"}]})
     # Preserve the existing authoring helper's candidate-relative file semantics.
     relocate_policy_inputs(policy, policy_path)
     for name, purpose, inputs in [
@@ -119,7 +119,8 @@ def prepare(args):
     services = policy.setdefault("agents", {}).setdefault("gate:hyperlight-service-check", {}).setdefault("services", {})
     add_example_setting(services, "github", {"capability": CAPABILITY, "token": args.credential})
     # Preserve any explicit existing host decision. A retained denial still wins.
-    policy.setdefault("hosts", {}).setdefault("api.github.com", {"egress": "allow", "service": "github", "allow": ["github:*"]})
+    policy.setdefault("service_endpoints", {}).setdefault("https://api.github.com:443", "github")
+    policy.setdefault("hosts", {}).setdefault("api.github.com", {"egress": "allow", "allow": ["github:*"]})
     args.output.mkdir(parents=True, mode=0o700, exist_ok=False)
     # The first host upgrade moves the initial assets; later upgrades retarget
     # their link. Keep the adopted bytes with the existing proposal files.

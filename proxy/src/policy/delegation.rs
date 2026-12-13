@@ -1036,6 +1036,7 @@ impl IssuedAccess {
                 "service",
                 "capability",
                 "host",
+                "endpoints",
                 "account",
                 "credential",
                 "credential_binding",
@@ -1147,6 +1148,19 @@ impl IssuedAccess {
             }
         }
         if kind == "service_authorize" {
+            if let Some(endpoints) = self.action.get("endpoints") {
+                let endpoints: BTreeMap<String, crate::services::ServiceEndpoint> =
+                    serde_json::from_value(endpoints.clone())
+                        .map_err(|_| invalid("invalid service endpoints"))?;
+                if endpoints.is_empty()
+                    || endpoints.values().any(|endpoint| {
+                        !crate::services::canonical_origin(&endpoint.origin)
+                            .is_ok_and(|origin| origin == endpoint.origin)
+                    })
+                {
+                    return Err(invalid("invalid service endpoints"));
+                }
+            }
             let text = |key: &str| self.action[key].as_str();
             if ["service", "capability", "account", "host"]
                 .iter()

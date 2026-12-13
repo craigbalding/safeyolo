@@ -785,6 +785,7 @@ fn existing_service_selection_and_credential_guard_see_the_injected_secret() {
         GatewayRequest {
             identity: TrustedIdentity::Agent("alice"),
             host: "api.example",
+            origin: Some("https://api.example:443"),
             route_mode: RouteMode::CompiledPolicy(&route_policy),
             request: ContractRequest {
                 method: "GET",

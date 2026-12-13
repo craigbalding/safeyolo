@@ -528,6 +528,29 @@ pub(crate) struct Tunnel {
 }
 
 impl Destination {
+    fn service_origin<B>(&self, request: &Request<B>) -> String {
+        let websocket = request
+            .headers()
+            .get_all(hyper::header::UPGRADE)
+            .iter()
+            .any(|value| {
+                value
+                    .to_str()
+                    .is_ok_and(|value| value.eq_ignore_ascii_case("websocket"))
+            });
+        let scheme = match (self.scheme.as_str(), websocket) {
+            ("http", true) => "ws",
+            ("https", true) => "wss",
+            (scheme, _) => scheme,
+        };
+        let host = &self.policy_host;
+        if host.contains(':') && !host.starts_with('[') {
+            format!("{scheme}://[{host}]:{}", self.port)
+        } else {
+            format!("{scheme}://{host}:{}", self.port)
+        }
+    }
+
     /// Docker's raw dialer does not use HTTP_PROXY. The ordinary client can
     /// instead connect to the proxy itself and select one fixed service with
     /// its configured HttpHeaders. All admission still uses the real endpoint.
@@ -2701,7 +2724,9 @@ where
         .policy
         .as_deref()
         .and_then(crate::policy::Policy::gateway)
-        .and_then(|gateway| gateway.provider_for_host(&destination.policy_host))
+        .and_then(|gateway| {
+            gateway.provider_for_authority(&destination.policy_host, destination.port)
+        })
         .is_some()
     {
         // CONNECT has no authorized application route yet. Never open a
@@ -2839,7 +2864,7 @@ where
                     return Err(AdminPortAccess.into());
                 }
                 if runtime.policy.as_deref().and_then(crate::policy::Policy::gateway)
-                    .and_then(|gateway| gateway.provider_for_host(&destination.policy_host)).is_some() {
+                    .and_then(|gateway| gateway.provider_for_authority(&destination.policy_host, destination.port)).is_some() {
                     return Err("provider destination cannot use an ordinary selected-IP tunnel".into());
                 }
                 let decision = decide(&runtime, &identity, &PolicyRequest {
@@ -3317,6 +3342,7 @@ where
             let reply = gateway_response(403, "INVALID_TOKEN", request_id, gateway_trace.as_ref())?;
             return Ok(ServiceGatewayStep::Reply(prior_block(reply), "deny".into()));
         }
+        let service_origin = destination.service_origin(request);
         let gateway_decision = snapshot.map(|snapshot| {
             snapshot.select(crate::services::GatewayRequest {
                 identity: match identity.request_identity() {
@@ -3334,6 +3360,7 @@ where
                     }
                 },
                 host: &destination.policy_host,
+                origin: Some(&service_origin),
                 request: crate::contracts::ContractRequest {
                     method: request.method().as_str(),
                     target: &destination.path,
@@ -4403,6 +4430,7 @@ where
             )
         })
         .collect();
+    let service_origin = destination.service_origin(&request);
     let gateway_request = crate::services::GatewayRequest {
         identity: match identity.request_identity() {
             crate::network_guard::Identity::Resolved(agent) => {
@@ -4417,6 +4445,7 @@ where
             }
         },
         host: &destination.policy_host,
+        origin: Some(&service_origin),
         request: crate::contracts::ContractRequest {
             method: request.method().as_str(),
             target: &destination.path,
