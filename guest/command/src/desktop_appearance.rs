@@ -371,10 +371,10 @@ fn display(launcher: &Path) -> Result<()> {
             }
             Event::ButtonPress(event) if event.detail == 1 && event.event == popup => {
                 let row = event.event_y.max(0) as usize / usize::from(ROW);
-                if let Some(app) = apps.get(row) {
-                    if let Err(error) = app.launch(launcher) {
-                        eprintln!("could not launch guest application: {error}");
-                    }
+                if let Some(app) = apps.get(row)
+                    && let Err(error) = app.launch(launcher)
+                {
+                    eprintln!("could not launch guest application: {error}");
                 }
                 expanded = false;
                 close_menu()?;
