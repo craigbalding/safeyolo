@@ -2646,6 +2646,8 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_watch_stream_recovery.py::test_watch_reports_stream_failure_episodes_and_keeps_retrying`](../tests/proxy_contracts/test_watch_stream_recovery.py#L180)
 - [`tests/proxy_contracts/test_watch_stream_recovery.py::test_populated_approval_list_keeps_only_effective_pending_requests`](../tests/proxy_contracts/test_watch_stream_recovery.py#L300)
 - [`tests/proxy_contracts/test_watch_stream_recovery.py::test_native_feed_distinguishes_new_gaps_with_the_same_reason`](../tests/proxy_contracts/test_watch_stream_recovery.py#L345)
+- [`tests/proxy_contracts/test_watch_stream_recovery.py::test_native_feed_omits_successful_api_responses_but_keeps_audit`](../tests/proxy_contracts/test_watch_stream_recovery.py#L399)
+- [`tests/proxy_contracts/test_watch_stream_recovery.py::test_native_feed_filters_retained_complete_lines_without_replaying_old_events`](../tests/proxy_contracts/test_watch_stream_recovery.py#L425)
 
 <a id="witness-tests-proxy-contracts-test-work-timeline-py"></a>
 ### [`tests/proxy_contracts/test_work_timeline.py`](../tests/proxy_contracts/test_work_timeline.py)
