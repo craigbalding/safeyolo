@@ -175,7 +175,7 @@ def same_runtime_source(producer: str, candidate: str, kind: str) -> bool:
                 "tools/reuse_native_validation.py", "proxy/component-tests")
     if kind in {"coord", "coord-pair"}:
         excluded += ("proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/src/operator_cli/Cargo.toml",
-                     "proxy/src/operator_cli/src/operator_output.rs")
+                     "proxy/src/operator_cli/src/operator_output.rs", "proxy/src/operator_cli/tests")
         compiler_inputs = []
         for revision in (producer, candidate):
             closures = locked_dependency_closures(read_git_text(ROOT, revision, "proxy/Cargo.lock"))
@@ -221,9 +221,50 @@ def same_producer_recipe(producer: str, candidate: str, producer_record: dict) -
             recipes.append(native_job_recipe(definition, key, include_tests=True))
     if recipes[0] == recipes[1]:
         return True
+    if workflow == HOST_WORKFLOW and key == "coord-client":
+        return same_coord_production(recipes, producer_record)
     if workflow != HOST_WORKFLOW or key != "policy-control":
         return False
     return same_policy_production(recipes, producer_record)
+
+
+def same_coord_production(recipes: list[dict], producer_record: dict) -> bool:
+    """Match the Ubuntu row and retained tests across the Coord lane split."""
+    platforms = "${{ fromJSON(needs.native-changes.outputs.shared_linux_coord == 'true' && '[\"macos-latest\"]' || '[\"ubuntu-24.04\",\"macos-latest\"]') }}"
+    strategies = ({"fail-fast": False, "matrix": {"os": platforms}},
+                  {"fail-fast": False, "matrix": {"os": ["ubuntu-24.04"]}})
+    required_tests = {
+        "Test Coord implementation without root integration targets",
+        "Test native MCP input, output and refusal contracts",
+        "Test current native Coord bootstrap and refusal boundaries",
+    }
+    normalized = []
+    for recipe in recipes:
+        job = recipe["job"]
+        if job.get("runs-on") != "${{ matrix.os }}" or job.get("strategy") not in strategies:
+            return False
+        steps = []
+        for step in job["steps"]:
+            if step.get("name") in required_tests:
+                if "if" in step and step["if"] != "needs.native-changes.outputs.coord_timeline_only != 'true'":
+                    return False
+                step = {key: value for key, value in step.items() if key != "if"}
+            steps.append(step)
+        normalized.append({**recipe, "job": {**job, "strategy": strategies[1], "steps": steps}})
+    if normalized[0] != normalized[1]:
+        return False
+    jobs = pages(f"actions/runs/{producer_record['run_id']}/attempts/{producer_record['run_attempt']}/jobs?per_page=100", "jobs")
+    matches = [job for job in jobs if job["name"] == "Coord client contracts (ubuntu-24.04)"
+               and job.get("runner_name") == producer_record["runner_name"]
+               and job.get("run_attempt") == producer_record["run_attempt"]]
+    if len(matches) != 1:
+        return False
+    job = matches[0]
+    if (job.get("status") != "completed" or job.get("conclusion") != "success"
+            or "ubuntu-24.04" not in job.get("labels", [])):
+        return False
+    return all(len(steps := [step for step in job.get("steps", []) if step.get("name") == name]) == 1
+               and steps[0].get("conclusion") == "success" for name in required_tests)
 
 
 def same_policy_production(recipes: list[dict], producer_record: dict) -> bool:

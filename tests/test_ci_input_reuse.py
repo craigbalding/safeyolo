@@ -561,7 +561,8 @@ def test_fresh_candidate_tests_reuse_only_matching_runtime_inputs(inputs, kind, 
 
 
 @pytest.mark.parametrize("input_template", ["host"], indirect=True)
-@pytest.mark.parametrize("change,allowed", [("proxy-dependency", True), ("test-target", True), ("profile", False)])
+@pytest.mark.parametrize("change,allowed", [("proxy-dependency", True), ("test-target", True),
+                                          ("renderer-test", True), ("profile", False)])
 def test_coord_source_comparison_keeps_its_compiler_inputs(inputs, monkeypatch, change, allowed):
     source = inputs["source"]
     original = inputs["environment"]["SAFEYOLO_BUILD_REVISION"]
@@ -580,6 +581,10 @@ def test_coord_source_comparison_keeps_its_compiler_inputs(inputs, monkeypatch, 
         target = source / "proxy/component-tests/fixture_probe.rs"
         target.parent.mkdir(parents=True)
         target.write_text("#[test] fn probe() {}\n")
+    elif change == "renderer-test":
+        target = source / "proxy/src/operator_cli/tests/coord_output.rs"
+        target.parent.mkdir(parents=True)
+        target.write_text("#[test] fn probe() {}\n")
     else:
         manifest = source / "proxy/Cargo.toml"
         manifest.write_text(manifest.read_text() + '\n[profile.release]\nopt-level=1\n')
@@ -589,6 +594,61 @@ def test_coord_source_comparison_keeps_its_compiler_inputs(inputs, monkeypatch, 
     current = run("git", "rev-parse", "HEAD", cwd=source).stdout.strip()
     monkeypatch.setattr(selection, "ROOT", source)
     assert selection.same_runtime_source(original, current, "coord-pair") == allowed
+
+
+@pytest.mark.parametrize("difference", ["match", "skipped-test", "missing-test", "duplicate-test", "failed-job",
+                                       "wrong-attempt", "wrong-runner", "wrong-platform", "ambiguous-job",
+                                       "unknown-matrix", "matrix-setting", "test-command", "test-guard",
+                                       "toolchain", "environment", "step-order"])
+def test_coord_lane_split_retains_producer_inputs_and_successful_tests(monkeypatch, difference):
+    from scripts.select_ci_checks import native_job_recipe
+
+    workflow = yaml.safe_load((ROOT / selection.HOST_WORKFLOW).read_text())
+    candidate = native_job_recipe(workflow, "coord-client", include_tests=True)
+    previous = copy.deepcopy(candidate)
+    previous["job"]["strategy"]["matrix"]["os"] = "${{ fromJSON(needs.native-changes.outputs.shared_linux_coord == 'true' && '[\"macos-latest\"]' || '[\"ubuntu-24.04\",\"macos-latest\"]') }}"
+    names = {"Test Coord implementation without root integration targets",
+             "Test native MCP input, output and refusal contracts",
+             "Test current native Coord bootstrap and refusal boundaries"}
+    for step in previous["job"]["steps"]:
+        if step.get("name") in names:
+            step.pop("if")
+    job = {"name": "Coord client contracts (ubuntu-24.04)", "run_attempt": 1,
+           "runner_name": "producer", "labels": ["ubuntu-24.04"], "status": "completed", "conclusion": "success",
+           "steps": [{"name": name, "conclusion": "success"} for name in sorted(names)]}
+    jobs = [job]
+    if difference == "skipped-test":
+        job["steps"][0]["conclusion"] = "skipped"
+    elif difference == "missing-test":
+        job["steps"].pop()
+    elif difference == "duplicate-test":
+        job["steps"].append(job["steps"][0])
+    elif difference == "failed-job":
+        job["conclusion"] = "failure"
+    elif difference == "wrong-attempt":
+        job["run_attempt"] = 2
+    elif difference == "wrong-runner":
+        job["runner_name"] = "another-runner"
+    elif difference == "wrong-platform":
+        job["labels"] = ["macos-latest"]
+    elif difference == "ambiguous-job":
+        jobs.append(copy.deepcopy(job))
+    elif difference == "unknown-matrix":
+        candidate["job"]["strategy"]["matrix"]["os"] = ["ubuntu-latest"]
+    elif difference == "matrix-setting":
+        candidate["job"]["strategy"]["max-parallel"] = 1
+    elif difference in {"test-command", "test-guard"}:
+        step = next(step for step in candidate["job"]["steps"] if step.get("name") in names)
+        step["run" if difference == "test-command" else "if"] = "unknown"
+    elif difference == "toolchain":
+        candidate["job"]["steps"][1]["run"] += "\nrustup default stable\n"
+    elif difference == "environment":
+        candidate["job"]["env"]["RUSTFLAGS"] = "--cfg=unqualified"
+    elif difference == "step-order":
+        candidate["job"]["steps"].reverse()
+    monkeypatch.setattr(selection, "pages", lambda endpoint, field: jobs)
+    assert selection.same_coord_production([previous, candidate],
+                                           {"run_id": 10, "run_attempt": 1, "runner_name": "producer"}) == (difference == "match")
 
 
 @pytest.mark.parametrize("input_template", ["host"], indirect=True)
@@ -744,7 +804,7 @@ def test_matching_runtime_skips_raw_pushes_and_keeps_qualified_producers(inputs,
 @pytest.mark.parametrize("input_template", ["host"], indirect=True)
 @pytest.mark.parametrize("producer_job", ["coord-client", "focused-pr"])
 @pytest.mark.parametrize("case", ["match", "guest-command-lock", "guest-recipe", "missing", "source", "failed-parent",
-                                  "failed-job", "settings", "checksum", "unreceipted", "push"])
+                                  "failed-job", "settings", "checksum", "unreceipted", "push", "lane-split"])
 def test_project_caller_reuses_a_qualified_same_source_coord_pair(inputs, case, producer_job):
     data = inputs
     environment = data["environment"]
@@ -766,12 +826,27 @@ def test_project_caller_reuses_a_qualified_same_source_coord_pair(inputs, case, 
                            else "Native platform validation (Ubuntu)")
     data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name={data['artifact']['name']}&per_page=100"] = [
         {"artifacts": [] if case == "missing" else [data["artifact"]]}]
-    if case in {"guest-recipe", "guest-command-lock", "source"}:
+    if case == "lane-split":
+        path = data["source"] / selection.HOST_WORKFLOW
+        workflow = yaml.safe_load(path.read_text())
+        job = workflow["jobs"]["coord-client"]
+        job["strategy"]["matrix"]["os"] = "${{ fromJSON(needs.native-changes.outputs.shared_linux_coord == 'true' && '[\"macos-latest\"]' || '[\"ubuntu-24.04\",\"macos-latest\"]') }}"
+        names = {"Test Coord implementation without root integration targets",
+                 "Test native MCP input, output and refusal contracts",
+                 "Test current native Coord bootstrap and refusal boundaries"}
+        for step in job["steps"]:
+            if step.get("name") in names:
+                step.pop("if")
+        path.write_text(yaml.safe_dump(workflow))
+        data["job"].update(run_attempt=1, labels=["ubuntu-24.04"],
+                           steps=[{"name": name, "conclusion": "success"} for name in sorted(names)])
+    if case in {"guest-recipe", "guest-command-lock", "source", "lane-split"}:
         path = ("scripts/build_guest_command.sh" if case == "guest-recipe" else
                 "guest/command/Cargo.lock" if case == "guest-command-lock" else "proxy/coord/src/main.rs")
-        changed = data["source"] / path
-        changed.parent.mkdir(parents=True, exist_ok=True)
-        changed.write_text(changed.read_text() + "\n# changed recipe\n" if changed.exists() else "changed source\n")
+        if case != "lane-split":
+            changed = data["source"] / path
+            changed.parent.mkdir(parents=True, exist_ok=True)
+            changed.write_text(changed.read_text() + "\n# changed recipe\n" if changed.exists() else "changed source\n")
         for arguments in (("git", "add", "."), ("git", "-c", "user.name=Fixture",
                           "-c", "user.email=fixture@example.test", "commit", "-qm", "candidate input")):
             assert run(*arguments, cwd=data["source"]).returncode == 0
@@ -804,7 +879,7 @@ def test_project_caller_reuses_a_qualified_same_source_coord_pair(inputs, case, 
         assert not Path(environment["GITHUB_OUTPUT"]).exists()
         return
     assert result.returncode == 0, result.stderr
-    reused = case in {"match", "guest-command-lock", "push"}
+    reused = case in {"match", "guest-command-lock", "push", "lane-split"}
     assert Path(environment["GITHUB_OUTPUT"]).read_text() == f"reused={str(reused).lower()}\n"
     stage = next(step for step in steps if step.get("name") == "Stage the matching project runtime inputs")
     staged = run("bash", "-eo", "pipefail", "-c", stage["run"], cwd=data["source"],
