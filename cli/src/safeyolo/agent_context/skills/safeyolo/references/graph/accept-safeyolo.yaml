@@ -890,7 +890,7 @@ nodes:
         - path: proxy/src/coord_rooms/signals.rs
           sha256: b3310dbba5c5a2016ecd21c9d0145928a2bb164772a596fd878e48d6a22457d7
         - path: proxy/src/coord_rooms/signals/tests.rs
-          sha256: 3aeb4b34ce5a116e6305ee418663d7ce9463307ddea1523565e94fa102542c3e
+          sha256: 2b9c782b0e3ca72b87fd261397d4cfe28349bdb365d80835db8e22fc79d697a6
         - path: proxy/src/coord_rooms/signals_cli.rs
           sha256: f7376448fda1967c79f4afb4f49b7105450502dbf1edd5d09132c5ccb2ed7baf
         - path: proxy/src/coord_signal_schema.sql

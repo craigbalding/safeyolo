@@ -2184,6 +2184,25 @@ fn claim_host_work(f: &Fixture) -> WorkLink {
     link
 }
 
+fn assert_host_result_binding(f: &Fixture, link: &WorkLink, reply: &Reply) {
+    let conn = crate::coord_rooms::open(f.root.path()).unwrap();
+    let signal_id = reply.value["coord_delivery"]["signal_id"].as_str().unwrap();
+    let document: String = conn
+        .query_row(
+            "SELECT document_json FROM coord_signals WHERE signal_id=?1",
+            [signal_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let signal: Value = serde_json::from_str(&document).unwrap();
+    assert_eq!(signal["work_id"], link.work_id);
+    assert_eq!(
+        signal["author"],
+        json!({"kind":"agent","id":f.run.agent_id})
+    );
+    assert_eq!(signal["refs"], json!([reply.value["receipt"]["job_id"]]));
+}
+
 #[tokio::test]
 async fn protocol_receipt_delivery_recovers_after_claim_completion_and_read_only_access() {
     use crate::coord_rooms::{
@@ -2241,6 +2260,7 @@ async fn protocol_receipt_delivery_recovers_after_claim_completion_and_read_only
         posted.value
     );
     assert_eq!(posted.value["receipt"], unavailable.value["receipt"]);
+    assert_host_result_binding(&f, &link, &posted);
     let mut mismatched = read.clone();
     mismatched.work_link.as_mut().unwrap().claim_generation += 1;
     let unrelated = f.call(mismatched).await;
@@ -2265,6 +2285,7 @@ async fn protocol_receipt_delivery_recovers_after_claim_completion_and_read_only
             work_id: link.work_id.clone(),
             expected_version: item["version"].as_i64().unwrap(),
             expected_generation: link.claim_generation,
+            expected_context_generation: None,
             short_result: None,
         },
         Some("complete-protocol-work"),
@@ -2345,6 +2366,7 @@ async fn protocol_receipt_preserves_target_when_claim_ends_before_delivery() {
             work_id: link.work_id.clone(),
             expected_version: item["version"].as_i64().unwrap(),
             expected_generation: link.claim_generation,
+            expected_context_generation: None,
             short_result: None,
         },
         Some("end-before-delivery"),
@@ -2571,6 +2593,7 @@ async fn host_receipts_deliver_to_optional_work_without_relinking() {
     let signal = result.value["coord_delivery"]["signal_id"]
         .as_str()
         .unwrap();
+    assert_host_result_binding(&f, &link, &result);
     let replay = f.call(read.clone()).await;
     assert_eq!(replay.value["coord_delivery"]["signal_id"], signal);
     read.work_link.as_mut().unwrap().claim_generation += 1;

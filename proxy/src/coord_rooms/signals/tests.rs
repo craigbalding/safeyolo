@@ -668,6 +668,7 @@ fn host_result_checks_claim_and_permissions_after_concurrent_authority_change() 
                         work_id,
                         expected_version: 2,
                         expected_generation: generation,
+                        expected_context_generation: None,
                         short_result: None,
                     },
                     Some("host-complete"),
