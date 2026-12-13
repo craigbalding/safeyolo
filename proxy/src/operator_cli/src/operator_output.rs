@@ -327,6 +327,66 @@ pub fn coord(value: &Value) -> Result<(), Error> {
     if json_requested() {
         return json(value);
     }
+    if value["broker_authentication"].is_string() {
+        for (label, key) in [
+            ("Instance", "/instance_id"),
+            ("Home", "/home"),
+            ("Expected owner", "/expected_owner"),
+            ("Configured endpoint", "/configured/url"),
+            (
+                "Configured broker listen address",
+                "/configured/broker/listen",
+            ),
+            (
+                "Configured broker server name",
+                "/configured/broker/local_server_name",
+            ),
+            ("Configured broker protection", "/configured/broker/mode"),
+            ("Active endpoint", "/active_endpoint/url"),
+            ("Saved configuration valid", "/configured/valid"),
+            ("Saved configuration active", "/configuration_active"),
+            ("Transport verified", "/protection/verified"),
+            ("Broker authentication", "/broker_authentication"),
+            ("Connection failure", "/connection_failure"),
+            ("Owner reachable", "/owner/reachable"),
+            ("Owner identity verified", "/owner/identity_verified"),
+            ("Owner permitted probe", "/owner/permitted"),
+            ("Owner response status", "/owner/status"),
+            ("Operation permission", "/operation_permission"),
+            ("Notification stream", "/notifications/stream"),
+            ("Notification JetStream", "/notifications/jetstream"),
+            (
+                "Retained notification delivery",
+                "/notifications/retained_delivery",
+            ),
+            ("Configuration detail", "/configured/reason"),
+            ("Transport detail", "/protection/reason"),
+            ("Owner detail", "/owner/reason"),
+            ("Notification detail", "/notifications/reason"),
+            ("Next action", "/recovery"),
+            ("Configuration recovery", "/configured/recovery"),
+            ("Owner recovery", "/owner/recovery"),
+            ("Notification recovery", "/notifications/recovery"),
+        ] {
+            if let Some(detail) = value.pointer(key) {
+                field(label, detail);
+            }
+        }
+        if value["configured"]["valid"] == true && value["configured"]["broker"].is_null() {
+            println!("Configured broker: default");
+        }
+        if value["active_endpoint"].is_null() {
+            println!("Active endpoint: unavailable");
+        }
+        // Local checks and early exits report these as scalar states.
+        if value["owner"].is_string() {
+            field("Owner", &value["owner"]);
+        }
+        if value["notifications"].is_string() {
+            field("Notifications", &value["notifications"]);
+        }
+        return Ok(());
+    }
     if value["record_action"].is_string() || value["schema"] == "safeyolo.record-export/v1" {
         return record_output(value);
     }
@@ -394,8 +454,46 @@ pub fn coord(value: &Value) -> Result<(), Error> {
         );
         return Ok(());
     } else if let Some(items) = value["items"].as_array() {
+        if value["work_id"].is_string() && value.get("target_generation").is_some() {
+            field("Current output generation", &value["target_generation"]);
+        }
         if items.is_empty() {
             println!("No records in this selection.");
+        } else if value.get("next_after_version").is_some() {
+            rows(
+                items,
+                &[
+                    ("VERSION", "work_version"),
+                    ("OUTPUT GENERATION", "target_generation"),
+                    ("CANDIDATE", "target_ref"),
+                    ("EXECUTION", "/output/execution_outcome"),
+                    ("SUMMARY", "/output/summary"),
+                ],
+            );
+        } else if items[0]["attestation"].is_object() {
+            rows(
+                items,
+                &[
+                    ("ATTESTATION", "/attestation/attestation_id"),
+                    ("KIND", "/attestation/kind"),
+                    ("VERDICT", "/attestation/verdict"),
+                    ("OUTPUT GENERATION", "/attestation/target_generation"),
+                    ("CURRENT OUTPUT", "current"),
+                    ("SUMMARY", "/attestation/summary"),
+                ],
+            );
+        } else if value["work_id"].is_string() && items[0].get("work_id").is_some() {
+            rows(
+                items,
+                &[
+                    ("REVIEW WORK", "work_id"),
+                    ("TITLE", "title"),
+                    ("VERSION", "version"),
+                    ("KIND", "/review_status/kind"),
+                    ("REVIEW STATE", "/review_status/state"),
+                    ("CURRENT SUBJECT", "/review_status/subject_current"),
+                ],
+            );
         } else if items[0].get("work_id").is_some() {
             rows(
                 items,
@@ -417,6 +515,7 @@ pub fn coord(value: &Value) -> Result<(), Error> {
                 ],
             );
         }
+        field("Next page (--after-version)", &value["next_after_version"]);
         field("Next page (--after)", &value["next_after"]);
     } else if let Some(peers) = value["peers"].as_array() {
         if peers.is_empty() {
@@ -490,6 +589,33 @@ pub fn coord(value: &Value) -> Result<(), Error> {
             ("Error", "error"),
         ] {
             field(label, &selected[key]);
+        }
+        if selected.get("claim_agent_id").is_some() {
+            if selected["assignee"].is_null() {
+                println!("Assignee: unassigned");
+            } else {
+                field("Assignee", &selected["assignee"]["id"]);
+            }
+            if selected["claim_agent_id"].is_null() {
+                println!("Claim holder: none");
+            } else {
+                field("Claim holder", &selected["claim_agent_id"]);
+            }
+            if selected["claim_expires_at"].is_number() {
+                println!(
+                    "Claim expires: {}",
+                    timeline_time(&selected["claim_expires_at"])
+                );
+            } else if selected["claim_agent_id"].is_string() {
+                println!("Claim expires: never");
+            }
+            field("Output generation", &selected["target_generation"]);
+            if selected["output"].is_null() {
+                println!("Output: none");
+            } else {
+                field("Output execution", &selected["output"]["execution_outcome"]);
+                field("Output summary", &selected["output"]["summary"]);
+            }
         }
         field("Output acceptance", &selected["acceptance_status"]["state"]);
         if let Some(evaluation) = selected.get("evaluation").filter(|v| v.is_object()) {
