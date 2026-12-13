@@ -234,6 +234,14 @@ pub(crate) fn is_operator_event(event: &serde_json::Value) -> bool {
         .get("event")
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default();
+    if event_name == "agent.api_response"
+        && event
+            .pointer("/details/status")
+            .and_then(serde_json::Value::as_u64)
+            == Some(200)
+    {
+        return false;
+    }
     if event_name.starts_with("agent.")
         || event_name == "ops.circuit_breaker.open"
         || matches!(
@@ -289,6 +297,30 @@ pub(crate) fn is_operator_event(event: &serde_json::Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn operator_feed_omits_routine_agent_api_successes() {
+        let mut event = serde_json::json!({
+            "event": "agent.api_response",
+            "details": { "status": 200 },
+        });
+        assert!(!is_operator_event(&event));
+
+        for status in [201, 401, 500] {
+            event["details"]["status"] = status.into();
+            assert!(is_operator_event(&event));
+        }
+        event["details"] = serde_json::json!({});
+        assert!(is_operator_event(&event));
+
+        event["details"]["status"] = 200.into();
+        event["approval"] = serde_json::json!({ "required": true });
+        assert!(is_operator_event(&event));
+
+        event.as_object_mut().unwrap().remove("approval");
+        event["event"] = "agent.started".into();
+        assert!(is_operator_event(&event));
+    }
     #[tokio::test]
     async fn overflow_is_explicit_and_one_observer_cannot_consume_anothers_state_change() {
         let (records, _) = broadcast::channel(2);
