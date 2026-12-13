@@ -326,7 +326,10 @@ def test_macos_coord_proof_command_records_only_its_matching_git_source(history,
 
 
 @pytest.mark.parametrize("event", ["pull_request", "push"])
-def test_shared_macos_workflow_selects_the_transferred_library_and_platform_proof(history, event):
+@pytest.mark.parametrize("base_library", [False, True])
+@pytest.mark.parametrize("base_combined", [False, True])
+@pytest.mark.parametrize("with_unknown", [False, True])
+def test_shared_macos_workflow_selects_the_transferred_library_and_platform_proof(history, event, base_library, base_combined, with_unknown):
     root, _ = history
     current = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
     before = copy.deepcopy(current)
@@ -334,6 +337,12 @@ def test_shared_macos_workflow_selects_the_transferred_library_and_platform_proo
     primary = before["jobs"]["macos-pr"]
     primary["steps"] = [step for step in primary["steps"] if step.get("name") not in transferred]
     primary.pop("outputs")
+    if not base_library:
+        primary["steps"] = [step for step in primary["steps"] if step.get("name") != "Test the changed macOS proxy dependency closure"]
+        for step in primary["steps"]:
+            if step.get("name") in {"Install the pinned Rust toolchain", "Restore Rust dependency cache",
+                                    "Restore macOS workspace outputs", "Enable macOS incremental compilation"}:
+                step["if"] = "needs.native-changes.outputs.rust == 'true'"
     del before["jobs"]["coord-client-macos"]
     separate = before["jobs"]["coord-client"]
     separate["if"] = "needs.native-changes.outputs.coord == 'true'"
@@ -341,20 +350,45 @@ def test_shared_macos_workflow_selects_the_transferred_library_and_platform_proo
         "${{ fromJSON(needs.native-changes.outputs.coord_timeline_only == 'true' && '[\"ubuntu-24.04\"]' || "
         "needs.native-changes.outputs.shared_linux_coord == 'true' && '[\"macos-latest\"]' || '[\"ubuntu-24.04\",\"macos-latest\"]') }}"
     )
+    if base_combined:
+        build = next(step for step in separate["steps"] if step.get("name") == "Build Coord and its affected host API callers")
+        prefix = "scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml"
+        lines = build["run"].splitlines()
+        build["run"] = f'{prefix} --bin safeyolo-coord --bin safeyolo --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/coord-build.json"\n' + "\n".join(lines[2:]) + "\n"
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
     path.write_text(yaml.safe_dump(before))
     git(root, "add", ".")
     git(root, "commit", "-qm", "separate Mac producer base")
     base = git(root, "rev-parse", "HEAD")
+    if with_unknown:
+        current["jobs"]["macos-pr"]["steps"].append({"name": "Unclassified Mac probe", "run": "false"})
     path.write_text(yaml.safe_dump(current))
     git(root, "add", ".")
     git(root, "commit", "-qm", "shared Mac producer and fallback")
+    if with_unknown:
+        with pytest.raises(subprocess.CalledProcessError) as failed:
+            run_native(root, base, event)
+        assert "unclassified native" in failed.value.stderr
+        output = root / ".git/native-selection"
+        assert not output.exists() or not output.read_text().strip()
+        return
     native = run_native(root, base, event)
     assert {"rust", "macos", "proxy_dependency_tests", "coord", "coord_tests"} <= native.keys()
     assert {"macos-pr", "coord-client-macos"} <= set(native_producers(native, event))
     general, _ = run_general(root, base, event)
     assert general["native_input_tests"] == general["lint"] == "true"
+
+
+def test_macos_transfer_validation_preserves_its_input_recipe():
+    jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
+    steps = select_ci_checks.macos_coord_steps(jobs["coord-client-macos"])
+    retained = copy.deepcopy(steps)
+    primary = jobs["macos-pr"]
+    before = primary | {"steps": [step for step in primary["steps"] if step not in steps]}
+    for _ in range(2):
+        select_ci_checks.validate_added_native_steps("macos-pr", before, primary, steps)
+        assert steps == retained
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])

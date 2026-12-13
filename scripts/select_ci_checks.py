@@ -591,7 +591,7 @@ def validate_added_native_steps(key: str, old: dict, new: dict, macos_steps: lis
     # The process mapping checks its complete command and guard changes.
     if key == "native-process-contracts" and process_proof_reuse_change(old, new):
         return
-    allowed = {"macos-pr": macos_steps or []}.get(key, [])
+    allowed = (macos_steps or []).copy() if key == "macos-pr" else []
     if key in {"focused-pr", "macos-pr", "coord-client", "policy-control"}:
         allowed.append(proxy_library_check(key))
     if key == "project-contracts":
@@ -699,6 +699,23 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
     shared = bool(changed_headers)
     selected = (dict.fromkeys(("rust", "linux", "coord", "coord_tests", "coord_source", "circuit_unit_tests"), True)
                 if unshared is not None else {})
+    previous_macos_steps = macos_coord_steps(before["jobs"].get("coord-client", {}))
+    macos_shared_steps = []
+    if ("coord-client-macos" not in before["jobs"]
+            and previous_macos_steps
+            and after["jobs"].get("macos-pr", {}).get("outputs", {}).get("coord_proof") == "${{ steps.coord-proof.outputs.head }}"
+            and macos_coord_inputs_match(after)):
+        candidate_steps = macos_coord_steps(after["jobs"]["coord-client-macos"])
+        build, *remaining_steps = previous_macos_steps
+        prefix = "scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml"
+        combined = f'{prefix} --bin safeyolo-coord --bin safeyolo --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/coord-build.json"'
+        split = (
+            f'{prefix} -p safeyolo-coord --bin safeyolo-coord --message-format=json > "$RUNNER_TEMP/coord-build.json"\n'
+            f'{prefix} -p safeyolo-proxy --bin safeyolo --bin safeyolo-proxy --message-format=json >> "$RUNNER_TEMP/coord-build.json"'
+        )
+        split_build = build | {"run": build["run"].replace(combined + "\n", split + "\n", 1)}
+        if candidate_steps in (previous_macos_steps, [split_build, *remaining_steps]):
+            macos_shared_steps = candidate_steps
     for key in before["jobs"].keys() | after["jobs"].keys():
         old, new = before["jobs"].get(key), after["jobs"].get(key)
         if old == new:
@@ -716,10 +733,23 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
         removed_actions = {name for kind, name, _ in old_steps - new_steps if kind == "action"}
         if any(name in removed_actions for _, name, _ in added_steps):
             raise ValueError(f"unclassified native workflow action replacement: {key}")
+        consumer = new
+        if key == "macos-pr" and macos_shared_steps:
+            # Attribute the verified transfer separately so a simultaneous
+            # library-proof addition can still match its original recipe.
+            selected.update(dict.fromkeys(("rust", "macos", "coord", "coord_tests", "proxy_dependency_tests"), True))
+            outputs = new["outputs"].copy()
+            outputs.pop("coord_proof")
+            consumer = new | {"steps": [step for step in new["steps"] if step not in macos_shared_steps]}
+            if outputs or "outputs" in old:
+                consumer["outputs"] = outputs
+            else:
+                consumer.pop("outputs")
+            added_steps = native_step_counts(consumer) - old_steps
         changed_recipe = (bool(changed_headers)
                           or native_job_recipe(before, key)["job"] != native_job_recipe(after, key)["job"])
-        checks = native_consumer_checks(key, old, new, changed_recipe)
-        validate_added_native_steps(key, old, new, macos_coord_steps(before["jobs"].get("coord-client", {})))
+        checks = native_consumer_checks(key, old, consumer, changed_recipe) if old != consumer else {}
+        validate_added_native_steps(key, old, new, macos_shared_steps or previous_macos_steps)
         if checks is not None:
             selected.update(checks)
         elif key == "macos-pr" and added_steps:
