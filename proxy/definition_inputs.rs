@@ -71,6 +71,15 @@ pub fn paths(root: &Path) -> Vec<PathBuf> {
         "coord-timeline/src/monitor.js",
         "records/Cargo.toml",
         "records/src/schema.sql",
+        // The vendored crate compiles these with #[doc = include_str!(...)].
+        "vendor/fancy-regex/docs/main.md",
+        "vendor/fancy-regex/docs/features.md",
+        "vendor/fancy-regex/docs/syntax.md",
+        "vendor/fancy-regex/docs/subroutines/1_intro.md",
+        "vendor/fancy-regex/docs/subroutines/2_flags.md",
+        "vendor/fancy-regex/docs/subroutines/3_left_recursion.md",
+        "vendor/fancy-regex/docs/subroutines/4_recursion.md",
+        "vendor/fancy-regex/docs/absent.md",
         "data/inspection/names.txt",
         "data/inspection/unicode.json",
     ]
