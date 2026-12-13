@@ -195,10 +195,14 @@ def same_proof_inputs(context: dict, run: dict, platform: str) -> bool:
         from scripts.select_ci_checks import NATIVE_INPUT_TESTS
 
         # These focused jobs do not execute the CI selector/evidence suites.
-        # Broad jobs do execute those controls and must keep their fresh proof.
         excluded = {path for path in NATIVE_INPUT_TESTS if path.startswith("tests/test_")} | {
             GENERAL_WORKFLOW, "tools/reuse_native_validation.py",
         }
+    elif platform in {"linux", "macos"}:
+        # General CI runs these selector and proof tests. Keep all native test
+        # inputs and every currently selected native witness in the comparison.
+        excluded = {"tools/reuse_native_validation.py", "tests/test_native_validation_reuse.py",
+                    "tests/test_ci_selection.py"}
     changed = capture("git", "diff", "--name-only", "--no-renames", "-z", run["head_sha"], context["head"])
     return all(path.decode() in excluded for path in changed.split(b"\0") if path)
 

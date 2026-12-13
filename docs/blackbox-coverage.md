@@ -862,7 +862,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-harness-attention-py).
 - [tests/proxy_contracts/test_watch_stream_recovery.py](../tests/proxy_contracts/test_watch_stream_recovery.py#L92) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-watch-stream-recovery-py).
-- [tests/proxy_contracts/test_work_timeline.py](../tests/proxy_contracts/test_work_timeline.py#L244) — Native process; Linux/macOS; host identity. Evidence: Authenticated Agent API, MCP and explicit CLI with owned NATS; optional offline canonical Work snapshot.
+- [tests/proxy_contracts/test_work_timeline.py](../tests/proxy_contracts/test_work_timeline.py#L257) — Native process; Linux/macOS; host identity. Evidence: Authenticated Agent API, MCP and explicit CLI with owned NATS; optional offline canonical Work snapshot.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-work-timeline-py).
 - [tests/proxy_contracts/test_timeline_journey.py](../tests/proxy_contracts/test_timeline_journey.py#L179) — Native process; Linux/macOS; host identity. Evidence: Real native CLI and PTY with frozen synthetic HTTP replies, plus an owned Coord/NATS journey; frozen replies do not witness supervisor scheduling.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-timeline-journey-py).
@@ -2652,15 +2652,15 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 Selection: phase `proxy` (host); [coord-client](../.github/workflows/proxy-rust.yml) (conditional CI; condition `needs.native-changes.outputs.coord == 'true'; step runner.os == 'Linux'`); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.native-changes.result == 'success' && needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step needs.native-changes.outputs.shared_linux_coord == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)`).
 
-- [`tests/proxy_contracts/test_work_timeline.py::test_host_capacity`](../tests/proxy_contracts/test_work_timeline.py#L244)
-- [`tests/proxy_contracts/test_work_timeline.py::test_host_restart`](../tests/proxy_contracts/test_work_timeline.py#L311)
-- [`tests/proxy_contracts/test_work_timeline.py::test_actual_wrapper_batch_replay_keeps_reports_separate_from_participant_access`](../tests/proxy_contracts/test_work_timeline.py#L339)
-- [`tests/proxy_contracts/test_work_timeline.py::test_actual_wrapper_restart_busy_overlap_and_private_batch`](../tests/proxy_contracts/test_work_timeline.py#L386)
-- [`tests/proxy_contracts/test_work_timeline.py::test_actual_wrapper_witnesses_specific_capacity_decision`](../tests/proxy_contracts/test_work_timeline.py#L445)
-- [`tests/proxy_contracts/test_work_timeline.py::test_real_handoff_review_restart_and_interface_agreement`](../tests/proxy_contracts/test_work_timeline.py#L486)
-- [`tests/proxy_contracts/test_work_timeline.py::test_paging_rechecks_access_and_failed_telemetry_preserves_work`](../tests/proxy_contracts/test_work_timeline.py#L596)
-- [`tests/proxy_contracts/test_work_timeline.py::test_timeline_uses_current_verification_authority`](../tests/proxy_contracts/test_work_timeline.py#L629)
-- [`tests/proxy_contracts/test_work_timeline.py::test_retained_pr1818_has_original_boundaries_and_honest_gaps`](../tests/proxy_contracts/test_work_timeline.py#L702)
+- [`tests/proxy_contracts/test_work_timeline.py::test_host_capacity`](../tests/proxy_contracts/test_work_timeline.py#L257)
+- [`tests/proxy_contracts/test_work_timeline.py::test_host_restart`](../tests/proxy_contracts/test_work_timeline.py#L324)
+- [`tests/proxy_contracts/test_work_timeline.py::test_actual_wrapper_batch_replay_keeps_reports_separate_from_participant_access`](../tests/proxy_contracts/test_work_timeline.py#L352)
+- [`tests/proxy_contracts/test_work_timeline.py::test_actual_wrapper_restart_busy_overlap_and_private_batch`](../tests/proxy_contracts/test_work_timeline.py#L399)
+- [`tests/proxy_contracts/test_work_timeline.py::test_actual_wrapper_witnesses_specific_capacity_decision`](../tests/proxy_contracts/test_work_timeline.py#L458)
+- [`tests/proxy_contracts/test_work_timeline.py::test_real_handoff_review_restart_and_interface_agreement`](../tests/proxy_contracts/test_work_timeline.py#L499)
+- [`tests/proxy_contracts/test_work_timeline.py::test_paging_rechecks_access_and_failed_telemetry_preserves_work`](../tests/proxy_contracts/test_work_timeline.py#L599)
+- [`tests/proxy_contracts/test_work_timeline.py::test_timeline_uses_current_verification_authority`](../tests/proxy_contracts/test_work_timeline.py#L634)
+- [`tests/proxy_contracts/test_work_timeline.py::test_retained_pr1818_has_original_boundaries_and_honest_gaps`](../tests/proxy_contracts/test_work_timeline.py#L707)
 
 <a id="witness-tests-proxy-contracts-test-timeline-journey-py"></a>
 ### [`tests/proxy_contracts/test_timeline_journey.py`](../tests/proxy_contracts/test_timeline_journey.py)

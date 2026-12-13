@@ -107,6 +107,19 @@ def api(instance, agent, work, *, room=ROOM, **query):
     return instance.agent_api(agent, f"/api/coord/rooms/{room}/work?" + urlencode({"work_id": work, **query}))
 
 
+def read_work_with_retained_access(instance, agent, work):
+    # Optional telemetry can report an unavailable writer while Work reads
+    # succeed. Retry that explicit result, never a silently missing observation.
+    for _ in range(10):
+        access = api(instance, agent, work["work_id"])
+        assert access["version"] == work["version"]
+        if "participant_observation" not in access:
+            return access
+        assert access["participant_observation"]["status"] == "unavailable", access["participant_observation"]
+        time.sleep(0.02)
+    pytest.fail(f"Participant observation stayed unavailable: {access['participant_observation']}")
+
+
 def mutation(instance, agent, action, work, **extra):
     body = {"action": action, "work_id": work["work_id"],
             "expected_version": work["version"], "expected_generation": work["claim_generation"],
@@ -376,7 +389,7 @@ def test_actual_wrapper_batch_replay_keeps_reports_separate_from_participant_acc
     report(instance, "alice", ROOM, {**replay, "origin": "trusted_supervisor"}, expected=400)
     replay["invocation"]["spawned_at"] += 1
     report(instance, "alice", ROOM, replay, expected=409)
-    api(instance, "alice", first["work_id"])
+    read_work_with_retained_access(instance, "alice", first)
     assert api(instance, "bob", first["work_id"], timeline="true")["pending"][0]["first_participant_access"] is not None
     assert api(instance, "bob", second["work_id"], timeline="true")["pending"][0]["first_participant_access"] is None
 
@@ -510,17 +523,7 @@ def test_real_handoff_review_restart_and_interface_agreement(instance):
     instance.agent_api("alice", f"/api/coord/rooms/{ROOM}/work", method="POST",
                        body={"action": "receive_action", "work_id": identifier, "action_key": action["key"]})
     assert api(instance, "alice", identifier, timeline="true")["pending"][0]["first_participant_access"] is None
-    # Optional telemetry can report an unavailable writer while Work reads
-    # succeed. Retry that explicit result, never a silently missing observation.
-    for _ in range(10):
-        access = api(instance, "alice", identifier)
-        assert access["version"] == work["version"]
-        if "participant_observation" not in access:
-            break
-        assert access["participant_observation"]["status"] == "unavailable", access["participant_observation"]
-        time.sleep(0.02)
-    else:
-        pytest.fail(f"Participant observation stayed unavailable: {access['participant_observation']}")
+    read_work_with_retained_access(instance, "alice", work)
     api(instance, "alice", identifier)
     observed = api(instance, "alice", identifier, timeline="true")
     assert observed["pending"][0]["first_participant_access"]["operation"] == "read_work"
@@ -603,6 +606,8 @@ def test_paging_rechecks_access_and_failed_telemetry_preserves_work(instance):
     result = api(instance, "alice", identifier)
     assert result["participant_observation"]["status"] == "unavailable"
     assert result["version"] == work["version"]
+    with pytest.raises(pytest.fail.Exception, match="Participant observation stayed unavailable"):
+        read_work_with_retained_access(instance, "alice", work)
     assert stored_counts(instance) == before
     with sqlite3.connect(instance.root / "data/coord/v0.db") as conn:
         conn.execute("DROP TRIGGER test_access_failure")
