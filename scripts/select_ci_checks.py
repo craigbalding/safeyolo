@@ -433,6 +433,12 @@ def proxy_dependency_workflow_checks(key: str, old: dict, new: dict) -> dict[str
 
 def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool) -> dict[str, bool] | None:
     """Map changed native jobs to their existing contract consumers."""
+    if key == "host-executor":
+        condition = old.get("if", "")
+        if isinstance(condition, str):
+            scoped = condition.replace("!inputs.packages_only &&", "!inputs.packages_only && !inputs.policy_proxy_only &&", 1)
+            if scoped != condition and new == old | {"if": scoped}:
+                return {}
     if key in {"native-changes", "operator-cli-component-tests"}:
         # The selector has required general controls; the component owns both modes.
         return (
@@ -606,6 +612,33 @@ def known_embedded_path_admissions(before: dict, after: dict) -> bool:
     if len(new_paths) != len(old_paths) + len(additions):
         return False
     return before == after | {"pull_request": new_pr | {"paths": [path for path in new_paths if path not in additions]}}
+
+
+def known_policy_proxy_dispatch_headers(before: dict, after: dict) -> bool:
+    """Recognize the scoped manual input and its isolated concurrency group."""
+    expected = copy.deepcopy(before)
+    try:
+        inputs = expected["on"]["workflow_dispatch"]["inputs"]
+        if "policy_proxy_only" in inputs or inputs["source_revision"]["description"] != (
+            "Required full default-branch source SHA for packages_only"
+        ):
+            return False
+        inputs["policy_proxy_only"] = {
+            "description": "Build and verify only the Linux AMD64 policy proxy without the CLI renderer",
+            "type": "boolean", "default": False,
+        }
+        inputs["source_revision"]["description"] += " or policy_proxy_only"
+        scope = "${{ inputs.packages_only && inputs.package_architecture || '' }}"
+        group = expected["concurrency"]["group"]
+        if not isinstance(group, str) or scope not in group:
+            return False
+        expected["concurrency"]["group"] = group.replace(
+            scope, "${{ inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '') }}",
+        )
+    except (KeyError, TypeError):
+        # A missing or differently shaped header is not this maintained change.
+        return False
+    return expected == after
 
 
 def native_step_counts(job: dict) -> Counter:
@@ -837,6 +870,8 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
     headers = [{key: value for key, value in workflow.items() if key != "jobs"} for workflow in (before, after)]
     changed_headers = {key for key in headers[0].keys() | headers[1].keys()
                        if headers[0].get(key) != headers[1].get(key)}
+    if known_policy_proxy_dispatch_headers(*({key: header.get(key) for key in ("on", "concurrency")} for header in headers)):
+        changed_headers -= {"on", "concurrency"}
     if "on" in changed_headers and known_embedded_path_admissions(headers[0].get("on"), headers[1].get("on")):
         changed_headers.remove("on")
     if changed_headers - {"env", "defaults"}:

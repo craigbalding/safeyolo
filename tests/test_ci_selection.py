@@ -1071,6 +1071,10 @@ def test_native_routing_keeps_component_and_shared_consumers(history, paths, exp
     ("unknown-linux-action", None),
     ("shared-environment", ["focused-pr", "macos-pr"]),
     ("shared-policy-consumer", ["focused-pr", "macos-pr"]),
+    ("policy-dispatch", []),
+    ("policy-dispatch-unknown", None),
+    ("policy-dispatch-default", None),
+    ("policy-dispatch-concurrency", None),
     ("mixed-project-fixtures", ["project-contracts"]),
     ("mixed-runtime", ["focused-pr"]),
     ("mixed-fixture-runtime", ["focused-pr"]),
@@ -1084,6 +1088,16 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
     workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    if change.startswith("policy-dispatch"):
+        inputs = workflow[True]["workflow_dispatch"]["inputs"]
+        inputs.pop("policy_proxy_only")
+        inputs["source_revision"]["description"] = "Required full default-branch source SHA for packages_only"
+        workflow["concurrency"]["group"] = workflow["concurrency"]["group"].replace(
+            "${{ inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '') }}",
+            "${{ inputs.packages_only && inputs.package_architecture || '' }}",
+        )
+        job = workflow["jobs"]["host-executor"]
+        job["if"] = job["if"].replace(" && !inputs.policy_proxy_only", "")
     if change == "removed-duplicate":
         workflow["jobs"]["focused-pr"]["steps"].append({
             "name": "Validate native workflow contracts before build preparation",
@@ -1093,7 +1107,15 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow comparison base")
     base = git(root, "rev-parse", "HEAD")
-    if change in {"policy-consumer", "mixed-runtime", "shared-policy-consumer", "policy-and-project-consumers"}:
+    if change.startswith("policy-dispatch"):
+        workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+        if change == "policy-dispatch-unknown":
+            workflow[True]["workflow_dispatch"]["inputs"]["unknown"] = {"type": "boolean", "default": False}
+        elif change == "policy-dispatch-default":
+            workflow[True]["workflow_dispatch"]["inputs"]["policy_proxy_only"]["default"] = True
+        elif change == "policy-dispatch-concurrency":
+            workflow["concurrency"]["cancel-in-progress"] = False
+    elif change in {"policy-consumer", "mixed-runtime", "shared-policy-consumer", "policy-and-project-consumers"}:
         step = next(step for step in workflow["jobs"]["policy-control"]["steps"]
                     if step.get("name") == "Test native policy matching and gateway boundaries")
         step["run"] += " --strict-markers"
