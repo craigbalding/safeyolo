@@ -2176,12 +2176,11 @@ fn claim_host_work(f: &Fixture) -> WorkLink {
         Some(&format!("claim-host-work-{unique}")),
     )
     .unwrap();
-    let link = WorkLink {
+    WorkLink {
         room: "host-test".into(),
         work_id,
         claim_generation: claimed["work"]["claim_generation"].as_i64().unwrap(),
-    };
-    link
+    }
 }
 
 fn assert_host_result_binding(f: &Fixture, link: &WorkLink, reply: &Reply) {
