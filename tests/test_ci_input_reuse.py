@@ -956,7 +956,7 @@ def test_project_test_edit_reuses_runtime_or_builds_only_its_host_callers(inputs
     assert arguments == ["build", "--release", "--locked", "--manifest-path", "proxy/Cargo.toml",
                          *binaries, "--message-format=json"]
 
-@pytest.mark.parametrize("availability", ["match", "renderer-then-test", "empty", "failed-parent", "pull-request", "changed-budget",
+@pytest.mark.parametrize("availability", ["match", "scoped-dispatch", "renderer-then-test", "empty", "failed-parent", "pull-request", "changed-budget",
                                         "consumer-change", "command-change", "missing-build-header", "unknown-preparation",
                                         "receipt-command", "receipt-environment", "receipt-guard", "upload-input",
                                         "consumer-command", "consumer-environment", "job-environment", "build-environment",
@@ -969,8 +969,9 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
     workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
     steps = workflow["jobs"]["policy-control"]["steps"]
     record = next(step for step in steps if step.get("id") == "policy_receipt")
-    assert record["if"] == (
-        "github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && "
+    assert " ".join(record["if"].split()) == (
+        "(github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.policy_proxy_only)) && "
+        "github.ref_name == github.event.repository.default_branch && "
         "steps.policy_build.outcome == 'success'"
     )
     matching = contract == "matching"
@@ -1005,6 +1006,8 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
         {"artifacts": [] if availability == "empty" else [data["artifact"]]},
     ]
     data["producer"].update(path=selection.HOST_WORKFLOW, event="push")
+    if availability == "scoped-dispatch":
+        data["producer"]["event"] = "workflow_dispatch"
     data["job"]["name"] = "Affected proxy control contracts"
     assert data["receipt"]["kind"] == ("proxy" if matching else "policy-proxy")
     assert data["receipt"]["platform"] == "linux-amd64"
@@ -1095,7 +1098,7 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
     reuse = next(step for step in steps if step.get("id") == "policy_runtime")
     result = run("bash", "-eo", "pipefail", "-c", reuse["run"], cwd=data["source"], env=data["environment"])
     assert result.returncode == 0, result.stderr
-    selected = availability in {"match", "consumer-change"} or (availability == "renderer-then-test" and not matching)
+    selected = availability in {"match", "scoped-dispatch", "consumer-change"} or (availability == "renderer-then-test" and not matching)
     assert Path(data["environment"]["GITHUB_OUTPUT"]).read_text() == f"reused={str(selected).lower()}\n"
     downloaded = selected or availability in recipe_changes
     assert ("/artifacts/1/zip" in Path(data["environment"]["API_CALLS"]).read_text()) == downloaded
