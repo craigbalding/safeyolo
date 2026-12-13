@@ -279,6 +279,23 @@ def matching_process_selection(jobs: list[dict], selection: dict, platform: str)
                for flag in ("cli_tests", "host_tests", "host_journey_tests", "desktop_tests"))
 
 
+def reused_platform_proof(platform: str, jobs: list[dict], selection: dict, run: dict, link: str) -> dict:
+    proof = {"run": link, "source_head": run["head_sha"]}
+    if (platform != "macos" or run["status"] != "completed" or run["conclusion"] != "success"
+            or not all(selection.get(flag) == "true" for flag in ("rust", "macos", "coord", "coord_tests"))):
+        return proof
+    records = [step for job in jobs if job["name"] == JOB_NAMES["macos"]
+               for step in job["steps"] if step["name"] == "Record the shared macOS Coord proof"]
+    fallback = [job for job in jobs if job["name"] == "Coord client contracts (macos-latest)"]
+    # The caller verified the successful primary and all selected witnesses.
+    # In a successful run the scoped fallback skips on its exact primary proof.
+    if (len(records) == 1 and records[0]["conclusion"] == "success"
+            and len(fallback) == 1 and fallback[0]["run_attempt"] == run["run_attempt"]
+            and fallback[0]["status"] == "completed" and fallback[0]["conclusion"] == "skipped"):
+        proof["shared_coord"] = True
+    return proof
+
+
 def validation_results(jobs: list[dict], selection: dict, merged_at: str, run: dict,
                         platforms: set[str]) -> tuple[dict[str, dict], dict[str, dict]]:
     link = f"https://github.com/{REPOSITORY}/actions/runs/{run['id']}/attempts/{run['run_attempt']}"
@@ -306,7 +323,7 @@ def validation_results(jobs: list[dict], selection: dict, merged_at: str, run: d
         if (successful_job(jobs, JOB_NAMES[platform], witnesses, cutoff or merged_at, attempt=run["run_attempt"])
                 and matching_witness_selection(jobs, selection, platform)
                 and matching_process_selection(jobs, selection, platform)):
-            result[platform] = {"run": link, "source_head": run["head_sha"]}
+            result[platform] = reused_platform_proof(platform, jobs, selection, run, link)
     return result, pending
 
 
@@ -367,7 +384,7 @@ def reuse_matching_attempts(context: dict, selection: dict, current: dict, pr: d
             if (matching_process_selection(jobs, selection, deferred_platform)
                     and deferred_result(jobs, selection, cutoff, run, deferred_platform, candidate)):
                 link = f"https://github.com/{REPOSITORY}/actions/runs/{run['id']}/attempts/{run['run_attempt']}"
-                return {deferred_platform: {"run": link, "source_head": run["head_sha"]}}, {}
+                return {deferred_platform: reused_platform_proof(deferred_platform, jobs, selection, run, link)}, {}
             return {}, {}
         eligible = {platform for platform in platforms - result.keys() if same_proof_inputs(context, run, platform)}
         proved, waiting = validation_results(jobs, selection, cutoff, run, eligible)
@@ -428,6 +445,8 @@ def main() -> None:
         print(f"Completed PR validation unavailable; retain normal validation: {error}", file=sys.stderr)
         result, pending = {}, {}
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+        if result.get("macos", {}).get("shared_coord"):
+            output.write("reuse_macos_coord=true\n")
         for platform in sorted({"linux", "macos"} | (selected_checks(selection) - {"hyperlight"})):
             output.write(f"reuse_{platform}={str(platform in result).lower()}\n")
         if "hyperlight" in result:

@@ -1247,7 +1247,7 @@ def test_native_producers_and_consumers_share_the_existing_compatible_dependency
     shared = yaml.safe_load(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
     executor = executor_workflow()
     for workflow in (rust_workflow(), shared, executor):
-        for job in workflow["jobs"].values():
+        for job_id, job in workflow["jobs"].items():
             for step in job.get("steps", []):
                 if not str(step.get("uses", "")).startswith("Swatinem/rust-cache@"):
                     continue
@@ -1258,8 +1258,13 @@ def test_native_producers_and_consumers_share_the_existing_compatible_dependency
                     assert "key" not in options
                     assert options["cache-bin"] is False
                     continue
-                focused = next((name for name in ("policy-control", "coord-client", "storage-components", "project-contracts")
-                                if job is workflow["jobs"].get(name)), None)
+                focused = {
+                    "policy-control": "policy-control",
+                    "coord-client": "coord-client",
+                    "coord-client-macos": "coord-client",
+                    "storage-components": "storage-components",
+                    "project-contracts": "project-contracts",
+                }.get(job_id)
                 profile = "development" if focused == "storage-components" else "production"
                 expected = (f"{profile}-{focused}" if focused else "production-focused-pr") if workflow is not shared else "${{ inputs.profile }}-focused-pr"
                 assert options["shared-key"] == expected
@@ -1417,7 +1422,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
         "shared_linux_process", "shared_linux_coord",
         "project_source", "project_tests", "project_launch_tests", "project_coord_tests", "guest_verifier", "gateway_tests",
         "proxy_dependency_tests",
-        "reuse_linux", "reuse_macos", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
+        "reuse_linux", "reuse_macos", "reuse_macos_coord", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
         "reuse_policy", "reuse_project", "reuse_process_linux", "reuse_process_macos",
         "pending_policy", "pending_project", "pending_process_linux", "pending_process_macos",
     }

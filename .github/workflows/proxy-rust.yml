@@ -214,6 +214,7 @@ jobs:
         ${{ steps.changes.outputs.rust == 'true' && steps.changes.outputs.coord == 'true' &&
             steps.pr-validation.outputs.reuse_linux != 'true' && steps.pr-validation.outputs.pending_ubuntu == '' }}
       reuse_macos: ${{ steps.pr-validation.outputs.reuse_macos }}
+      reuse_macos_coord: ${{ steps.pr-validation.outputs.reuse_macos_coord }}
       reuse_hyperlight: ${{ steps.pr-validation.outputs.reuse_hyperlight }}
       reuse_policy: ${{ steps.pr-validation.outputs.reuse_policy }}
       reuse_project: ${{ steps.pr-validation.outputs.reuse_project }}
@@ -1011,9 +1012,9 @@ jobs:
 
   coord-client-macos:
     name: Coord client contracts (${{ matrix.os }})
-    needs: [native-changes, macos-pr]
+    needs: [native-changes, macos-pr, recheck-macos]
     if: >-
-      !cancelled() && needs.native-changes.result == 'success' && needs.native-changes.outputs.coord == 'true' && needs.native-changes.outputs.coord_timeline_only != 'true' && (needs.macos-pr.result != 'success' || needs.macos-pr.outputs.coord_proof != (github.event.pull_request.head.sha || github.sha))
+      !cancelled() && needs.native-changes.result == 'success' && needs.native-changes.outputs.coord == 'true' && needs.native-changes.outputs.coord_timeline_only != 'true' && (needs.macos-pr.result != 'success' || needs.macos-pr.outputs.coord_proof != (github.event.pull_request.head.sha || github.sha)) && needs.native-changes.outputs.reuse_macos_coord != 'true' && needs.recheck-macos.outputs.reuse_macos_coord != 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

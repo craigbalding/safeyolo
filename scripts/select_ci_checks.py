@@ -13,17 +13,27 @@ from pathlib import Path
 
 GENERAL_CHECKS = ("cli", "addons", "lint", "site", "codeql_tests")
 SITE_TOOL_INPUTS = {"tools/site/.gitignore", "tools/site/Cargo.toml", "tools/site/Cargo.lock"}
+PUBLICATION_WORKFLOW_INPUTS = {
+    ".github/workflows/dispatch-publication.yml",
+    ".github/workflows/pages.yml",
+    "tests/test_check_dispatch_site.py",
+}
 CHECKS = (*GENERAL_CHECKS, "native_input_tests")
 PROOF_LOOKUP_COMMAND = ('export DEFERRED_PLATFORM="$VALIDATION_JOB"\n'
                         'if ! timeout 60s python3 tools/reuse_native_validation.py; then\n'
                         "  echo 'Queued proof unavailable; retain the selected checks.'\n"
                         '  echo \'reused=false\' >> "$GITHUB_OUTPUT"\nfi\n')
 MACOS_COORD_GUARD = "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord == 'true'"
-MACOS_COORD_FALLBACK_IF = (
+MACOS_COORD_PRIMARY_FALLBACK_IF = (
     "!cancelled() && needs.native-changes.result == 'success' && "
     "needs.native-changes.outputs.coord == 'true' && needs.native-changes.outputs.coord_timeline_only != 'true' && "
     "(needs.macos-pr.result != 'success' || "
     "needs.macos-pr.outputs.coord_proof != (github.event.pull_request.head.sha || github.sha))"
+)
+MACOS_COORD_FALLBACK_IF = (
+    MACOS_COORD_PRIMARY_FALLBACK_IF
+    + " && needs.native-changes.outputs.reuse_macos_coord != 'true'"
+    " && needs.recheck-macos.outputs.reuse_macos_coord != 'true'"
 )
 MACOS_COORD_PROOF_COMMAND = '''uv run --frozen python - <<'PYTHON'
 import os
@@ -189,6 +199,7 @@ EMBEDDED_PROXY_INPUTS = {"install.sh", "contrib/codex-command.sh", "contrib/safe
 # http.rs and http/traffic.rs. Their mixed production parents stay native inputs.
 PROXY_LIBRARY_TEST_INPUTS = {
     "proxy/src/coord_rooms/federation/tests.rs",
+    "proxy/src/host_platform/tests.rs",
     "proxy/src/http/circuit_audit_tests.rs",
     "proxy/src/http/traffic/local_tests.rs",
     "proxy/src/http/traffic/tests.rs",
@@ -678,6 +689,19 @@ def linux_job_without_shared_coord(before: dict, after: dict) -> dict | None:
     return new | {"runs-on": "ubuntu-latest", "steps": steps}
 
 
+def macos_coord_fallback_matches(jobs: dict, *, reuse: bool) -> bool:
+    if "coord-client" not in jobs:
+        return False
+    needs = ["native-changes", "macos-pr"]
+    if reuse:
+        needs.append("recheck-macos")
+    return jobs.get("coord-client-macos") == jobs["coord-client"] | {
+        "needs": needs,
+        "if": MACOS_COORD_FALLBACK_IF if reuse else MACOS_COORD_PRIMARY_FALLBACK_IF,
+        "strategy": {"fail-fast": False, "matrix": {"os": ["macos-latest"]}},
+    }
+
+
 def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
     """Exercise changed consumers; shared setup keeps full native qualification."""
     if event == "pull_request":
@@ -720,12 +744,17 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
         old, new = before["jobs"].get(key), after["jobs"].get(key)
         if old == new:
             continue
-        if key == "coord-client-macos" and old is None and new == after["jobs"].get("coord-client", {}) | {
-            "needs": ["native-changes", "macos-pr"], "if": MACOS_COORD_FALLBACK_IF,
-            "strategy": {"fail-fast": False, "matrix": {"os": ["macos-latest"]}},
-        }:
-            selected.update(dict.fromkeys(("coord", "coord_tests", "coord_source"), True))
-            continue
+        if key == "coord-client-macos":
+            before_primary = macos_coord_fallback_matches(before["jobs"], reuse=False)
+            after_primary = macos_coord_fallback_matches(after["jobs"], reuse=False)
+            before_reuse = macos_coord_fallback_matches(before["jobs"], reuse=True)
+            after_reuse = macos_coord_fallback_matches(after["jobs"], reuse=True)
+            if (before_primary and after_primary) or (before_reuse and after_reuse):
+                # The shared Coord job classifies the inherited recipe change.
+                continue
+            if (old is None and after_primary) or (after_reuse and (old is None or before_primary)):
+                selected.update(dict.fromkeys(("coord", "coord_tests", "coord_source"), True))
+                continue
         if not isinstance(old, dict) or not isinstance(new, dict):
             raise ValueError(f"unclassified native workflow job addition, removal or structure: {key}")
         old_steps, new_steps = native_step_counts(old), native_step_counts(new)
@@ -904,7 +933,7 @@ def select(paths: list[str]) -> dict[str, bool]:
             selected["codeql_tests"] = True
             selected["lint"] = True
             continue
-        if path.startswith("website/") or path in SITE_TOOL_INPUTS:
+        if path.startswith("website/") or path in SITE_TOOL_INPUTS or path in PUBLICATION_WORKFLOW_INPUTS:
             selected["site"] = True
             continue
         if path.startswith("site/"):

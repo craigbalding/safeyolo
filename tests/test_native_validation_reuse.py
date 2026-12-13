@@ -207,6 +207,34 @@ print(value if isinstance(value, str) else json.dumps(value))
     }
 
 
+@pytest.mark.parametrize("changed", [None, "bootstrap", "marker", "fallback", "run"])
+@pytest.mark.parametrize("deferred", [False, True])
+def test_shared_macos_reuse_needs_completed_bootstrap_proof(push, changed, deferred):
+    job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["macos"])
+    push["jobs"].append({
+        "name": "Coord client contracts (macos-latest)", "run_attempt": push["prior"]["run_attempt"],
+        "status": "completed", "conclusion": "cancelled" if changed == "fallback" else "skipped",
+    })
+    if changed in {"bootstrap", "marker"}:
+        name = ("Test current native Coord bootstrap and refusal boundaries on macOS" if changed == "bootstrap"
+                else "Record the shared macOS Coord proof")
+        next(step for step in job["steps"] if step["name"] == name)["conclusion"] = "skipped"
+    if changed == "run":
+        push["prior"]["conclusion"] = "cancelled"
+    if deferred:
+        job["started_at"] = "2026-12-11T00:01:00Z"
+        push["environment"].update(DEFERRED_PLATFORM="macos", DEFERRED_VALIDATION=json.dumps({
+            "id": push["prior"]["id"], "head": push["pr_head"], "run_attempt": push["prior"]["run_attempt"],
+            "job": job["id"], "started_at": job["started_at"],
+        }))
+    result, _ = push["run"]()
+    if changed is None:
+        assert result["reuse_macos"] == result["reuse_macos_coord"] == "true"
+    else:
+        assert "reuse_macos_coord" not in result
+        assert result["reuse_macos"] == ("false" if changed == "bootstrap" else "true")
+
+
 @pytest.mark.parametrize("supports_escapes", ["false", "true"])
 def test_same_parent_tree_reuses_exact_completed_attempt_without_actions_pr_field(push, supports_escapes):
     push["environment"]["GH_LOG_ESCAPES"] = supports_escapes

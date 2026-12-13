@@ -220,13 +220,14 @@ async fn copy(
         .into());
     }
     // Set before launching, and then leave the verified private copy unchanged.
-    output
-        .set_permissions(fs::Permissions::from_mode(if executable {
-            0o500
-        } else {
-            0o400
-        }))
-        .await?;
+    // Close the write handle synchronously before the caller can execute it.
+    let output = output.into_std().await;
+    output.set_permissions(fs::Permissions::from_mode(if executable {
+        0o500
+    } else {
+        0o400
+    }))?;
+    drop(output);
     Ok(())
 }
 

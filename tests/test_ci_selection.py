@@ -148,7 +148,7 @@ def test_general_quick_reuse_skips_preparation_and_preserves_other_checks(event,
 
 def native_producers(native, event, selector_failed=False, *, recheck_result="skipped", recheck_reuse="",
                      cancelled=False, action="synchronize", rechecks=None,
-                     macos_result="skipped", macos_coord_proof="", head="candidate-head"):
+                     macos_result="skipped", macos_coord_proof="", recheck_macos_coord="", head="candidate-head"):
     admitted = []
     jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
     native = native_schedule_outputs(native)
@@ -172,6 +172,7 @@ def native_producers(native, event, selector_failed=False, *, recheck_result="sk
         condition = condition.replace("needs.native-changes.result", repr("failure" if selector_failed else "success"))
         condition = condition.replace("needs.macos-pr.result", repr(macos_result))
         condition = condition.replace("needs.macos-pr.outputs.coord_proof", repr(macos_coord_proof))
+        condition = condition.replace("needs.recheck-macos.outputs.reuse_macos_coord", repr(recheck_macos_coord))
         condition = condition.replace("(github.event.pull_request.head.sha || github.sha)", repr(head))
         for check, platform in (("recheck-ubuntu", "linux"), ("recheck-macos", "macos")):
             condition = condition.replace(f"needs.{check}.outputs.reuse_{platform}", repr(rechecks[check][1]))
@@ -247,8 +248,24 @@ def test_macos_coord_fallback_requires_successful_matching_primary(event, shared
     assert coord_runners(native, event, macos_result=result, macos_coord_proof=proof) == expected
     jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
     assert jobs["coord-client"]["needs"] == "native-changes"
-    assert jobs["coord-client-macos"]["needs"] == ["native-changes", "macos-pr"]
+    assert jobs["coord-client-macos"]["needs"] == ["native-changes", "macos-pr", "recheck-macos"]
     assert jobs["coord-client"]["steps"] is jobs["coord-client-macos"]["steps"]
+
+
+@pytest.mark.parametrize(("qualified", "completed", "queued", "fallback"), [
+    (True, True, False, False),
+    (True, False, True, False),
+    (True, False, False, True),
+    (False, True, False, True),
+    (False, False, True, True),
+])
+def test_macos_coord_fallback_reuses_only_qualified_mac_proof(qualified, completed, queued, fallback):
+    native = dict.fromkeys(("rust", "coord", "coord_tests", "macos", "proxy_dependency_tests"), "true")
+    native.update(reuse_macos_coord=str(qualified and completed).lower(), reuse_macos=str(completed).lower())
+    rechecks = {"recheck-macos": ("success", "true")} if queued else {}
+    jobs = native_producers(native, "push", rechecks=rechecks,
+                            recheck_macos_coord=str(qualified and queued).lower())
+    assert ("coord-client-macos" in jobs) is fallback
 
 
 @pytest.mark.parametrize("change", [None, "absent", "runner", "source", "compiler", "environment", "python",
@@ -1142,11 +1159,16 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("replacement", ["new-action", "new-pin", "renamed-action", "duplicate"])
-def test_native_checkout_keeps_action_identity(history, event, replacement):
+@pytest.mark.parametrize("reuse", [False, True])
+def test_native_checkout_keeps_action_identity(history, event, replacement, reuse):
     root, _ = history
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
     workflow = yaml.safe_load((ROOT / path.relative_to(root)).read_text())
+    if not reuse:
+        fallback = workflow["jobs"]["coord-client-macos"]
+        fallback["needs"].remove("recheck-macos")
+        fallback["if"] = select_ci_checks.MACOS_COORD_PRIMARY_FALLBACK_IF
     path.write_text(yaml.safe_dump(workflow))
     git(root, "add", ".")
     git(root, "commit", "-qm", "before checkout change")
@@ -1405,7 +1427,10 @@ def test_shared_native_build_keeps_direct_affected_checks(history, path, check):
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("path", ["website/index.html", "tools/site/.gitignore", "tools/site/Cargo.toml", "tools/site/Cargo.lock"])
+@pytest.mark.parametrize("path", [
+    "website/index.html", "tools/site/.gitignore", "tools/site/Cargo.toml", "tools/site/Cargo.lock",
+    ".github/workflows/dispatch-publication.yml", ".github/workflows/pages.yml", "tests/test_check_dispatch_site.py",
+])
 def test_site_only_keeps_required_contexts_without_product_setup(history, event, path):
     root, base = history
     changed = root / path
@@ -1417,6 +1442,11 @@ def test_site_only_keeps_required_contexts_without_product_setup(history, event,
     selected, _ = run_general(root, base, event)
     assert selected == {"cli": "false", "addons": "false", "lint": "false", "site": "true", "codeql_tests": "false", "native_input_tests": "false"}
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    publication = next(step for step in workflow["jobs"]["lint"]["steps"]
+                       if step.get("name") == "Test site publication contracts")
+    assert publication["if"] == "needs.ci-changes.outputs.site == 'true'"
+    assert "tests/test_check_dispatch_site.py" in publication["run"]
+    assert "test_external_actions_use_documented_full_sha_pins" in publication["run"]
     for key in ("test-cli", "test-addons", "lint"):
         job = workflow["jobs"][key]
         if key in ("test-cli", "test-addons"):
@@ -2250,6 +2280,7 @@ if sys.argv[1] == "test":
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("fixture", [
     "proxy/src/coord_rooms/federation/tests.rs", "proxy/src/http/circuit_audit_tests.rs",
+    "proxy/src/host_platform/tests.rs",
     "proxy/src/http/traffic/local_tests.rs", "proxy/src/http/traffic/tests.rs",
     "proxy/src/http/traffic/upgrade_stats_tests.rs",
 ])
