@@ -399,6 +399,7 @@ impl Fixture {
                     .unwrap(),
             ),
             action,
+            work_link_sha256: None,
             untrusted_rationale: "Windows component fixture".into(),
         };
         serde_json::to_vec(&SignedRequest::sign(

@@ -551,3 +551,31 @@ def test_stage_does_not_reserve_the_service_listener(tmp_path, transport, broade
     assert execution["resources"]["processes"] == (1 if broader_processes else 8)
     assert ceiling["execution"]["resources"]["processes"] == 8
     assert ceiling["execution"]["network"] == network
+
+
+def test_invoke_and_job_read_carry_an_optional_work_link(tmp_path, transport):
+    calls, responses = transport
+    responses.extend([
+        {"host_bindings": [{"binding": "case", "target_id": "target", "issuer_id": "issuer"}]},
+        {"receipt": {"job_id": "job-fixture"}},
+        {"discovery": {"revisions": {"authority": "observed"}}},
+        {"receipt": {"job_id": "job-fixture"}, "coord_delivery": {"status": "posted"}},
+    ])
+    prepared = tmp_path / "prepared.json"
+    prepared.write_text(json.dumps({"prepared": {
+        "invocation": {"operation_id": "inspect"}, "revisions": {"authority": "observed"},
+    }}))
+    link = {"room": "operations", "work_id": "work-fixture", "claim_generation": 1}
+    link_path = tmp_path / "work-link.json"
+    link_path.write_text(json.dumps(link))
+    client.run(argparse.Namespace(command="invoke", binding="case", request_id="invoke-linked",
+                                  prepared=str(prepared), work_link=str(link_path),
+                                  challenge_id="apr-fixture", reason="Inspect the service"))
+    result = client.run(argparse.Namespace(command="job", binding="case", request_id="job-linked",
+                                           job="job-fixture", work_link=str(link_path)))
+    invocation = json.loads(calls[1].data)
+    assert invocation["work_link"] == link
+    assert invocation["challenge_id"] == "apr-fixture"
+    assert invocation["untrusted_rationale"] == "Inspect the service"
+    assert json.loads(calls[3].data)["work_link"] == link
+    assert result["coord_delivery"]["status"] == "posted"

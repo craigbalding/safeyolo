@@ -18,6 +18,27 @@ that path. The helper requires Python 3 inside the agent sandbox. It adds no
 target-side Python dependency or daemon. Keep successful and failed JSON results
 with their original request IDs in the existing task evidence.
 
+## Choose invocation authority
+
+Discover the current host binding and use an adopted operation and grant that
+already cover the requested diagnostic. Choose the narrowest remaining need:
+
+- **Once** for a particular input or sensitive effect such as signing one release.
+  Request the exact invocation. Do not request a reusable diagnostic grant.
+- **Timed** for a troubleshooting session with an agreed end time. Propose the
+  named operations, argument choices, call budget and duration. Leave
+  `allow_run_refresh` off when authority should end with the current agent run.
+  Use the adopted grant for subsequent in-scope calls until it expires.
+- **Standing** for a recurring operator-delegated diagnostic. Propose named
+  operations, a call budget and finite expiry, and request `allow_run_refresh`
+  only if later runs of the same durable agent and task need that authority.
+  Renew through the owner. A restart does not renew expiry or budget.
+
+If an operator condition is intended to govern admission, use a trusted check
+or owner-supplied evidence. An agent's metric reading can explain a request
+without establishing a trusted admission condition. Discovery or preparation
+does not adopt a grant.
+
 ## Prepare a new target
 
 Recover the selected host, actual account/access route, intent and material limits.
@@ -198,6 +219,20 @@ successful job or proof of a forensic conclusion.
 python3 "$HOST_CLIENT" job case --request-id metadata-status-1 --job JOB_ID
 python3 "$HOST_CLIENT" output case --request-id metadata-output-1 --job JOB_ID --offset 0 --bytes 65536
 ```
+
+For a direct operator request, omit the Coord link. If the operation is for
+your current Work claim, save a `work-link.json` with `room`, `work_id` and
+`claim_generation`. Pass `--work-link work-link.json` to `invoke` and to each
+`job` read. The signed invocation pins the link without sending the room or
+Work identity to the execution target. When a job read observes a terminal
+receipt, SafeYOLO posts its outcome once to that Work. Raw logs and files
+stay in the host result interface. The Work link grants no access to execute
+or inspect a host job.
+
+If an invocation returns an exact approval, retain its request ID and prepared
+arguments. After approval, repeat the invocation with the same reason and
+Work link and add `--challenge-id APPROVAL_ID`. If Coord delivery is unavailable,
+read the existing job with its original link. Do not start a replacement job.
 
 For an authorised Unix job that wrote files, `prepared.file_roots` gives the
 selected host paths. The issuer grant and target must explicitly permit `file`;
