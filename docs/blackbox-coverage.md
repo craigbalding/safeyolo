@@ -2655,12 +2655,12 @@ Selection: phase `proxy` (host); [coord-client](../.github/workflows/proxy-rust.
 - [`tests/proxy_contracts/test_work_timeline.py::test_host_capacity`](../tests/proxy_contracts/test_work_timeline.py#L257)
 - [`tests/proxy_contracts/test_work_timeline.py::test_host_restart`](../tests/proxy_contracts/test_work_timeline.py#L324)
 - [`tests/proxy_contracts/test_work_timeline.py::test_actual_wrapper_batch_replay_keeps_reports_separate_from_participant_access`](../tests/proxy_contracts/test_work_timeline.py#L352)
-- [`tests/proxy_contracts/test_work_timeline.py::test_actual_wrapper_restart_busy_overlap_and_private_batch`](../tests/proxy_contracts/test_work_timeline.py#L399)
-- [`tests/proxy_contracts/test_work_timeline.py::test_actual_wrapper_witnesses_specific_capacity_decision`](../tests/proxy_contracts/test_work_timeline.py#L458)
-- [`tests/proxy_contracts/test_work_timeline.py::test_real_handoff_review_restart_and_interface_agreement`](../tests/proxy_contracts/test_work_timeline.py#L499)
-- [`tests/proxy_contracts/test_work_timeline.py::test_paging_rechecks_access_and_failed_telemetry_preserves_work`](../tests/proxy_contracts/test_work_timeline.py#L599)
-- [`tests/proxy_contracts/test_work_timeline.py::test_timeline_uses_current_verification_authority`](../tests/proxy_contracts/test_work_timeline.py#L634)
-- [`tests/proxy_contracts/test_work_timeline.py::test_retained_pr1818_has_original_boundaries_and_honest_gaps`](../tests/proxy_contracts/test_work_timeline.py#L707)
+- [`tests/proxy_contracts/test_work_timeline.py::test_actual_wrapper_restart_busy_overlap_and_private_batch`](../tests/proxy_contracts/test_work_timeline.py#L402)
+- [`tests/proxy_contracts/test_work_timeline.py::test_actual_wrapper_witnesses_specific_capacity_decision`](../tests/proxy_contracts/test_work_timeline.py#L461)
+- [`tests/proxy_contracts/test_work_timeline.py::test_real_handoff_review_restart_and_interface_agreement`](../tests/proxy_contracts/test_work_timeline.py#L502)
+- [`tests/proxy_contracts/test_work_timeline.py::test_paging_rechecks_access_and_failed_telemetry_preserves_work`](../tests/proxy_contracts/test_work_timeline.py#L602)
+- [`tests/proxy_contracts/test_work_timeline.py::test_timeline_uses_current_verification_authority`](../tests/proxy_contracts/test_work_timeline.py#L637)
+- [`tests/proxy_contracts/test_work_timeline.py::test_retained_pr1818_has_original_boundaries_and_honest_gaps`](../tests/proxy_contracts/test_work_timeline.py#L710)
 
 <a id="witness-tests-proxy-contracts-test-timeline-journey-py"></a>
 ### [`tests/proxy_contracts/test_timeline_journey.py`](../tests/proxy_contracts/test_timeline_journey.py)
