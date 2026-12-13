@@ -16,6 +16,18 @@ from tests.legacy_dispatch import check_site as check_dispatch_site
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
+
+def publication_admits(patterns: list[str], changed_paths: tuple[str, ...]) -> bool:
+    for path in changed_paths:
+        selected = False
+        for pattern in patterns:
+            if fnmatch.fnmatchcase(path, pattern.removeprefix("!")):
+                selected = not pattern.startswith("!")
+        if selected:
+            return True
+    return False
+
+
 def copy_site(tmp_path: Path) -> Path:
     destination = tmp_path / "site"
     shutil.copytree(REPO_ROOT / "site", destination)
@@ -103,9 +115,9 @@ def test_publication_build_profile_matches_consumers_and_preserves_failures(
         "proxy/src/operator_cli/src/cli_spec.rs", "tools/site/Cargo.toml",
         "tools/site/Cargo.lock", "proxy/rust-toolchain.toml",
     ):
-        assert any(fnmatch.fnmatchcase(source, pattern) for pattern in paths), source
+        assert publication_admits(paths, (source,)), source
     for unrelated in ("proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/src/policy/budgets.rs"):
-        assert not any(fnmatch.fnmatchcase(unrelated, pattern) for pattern in paths), unrelated
+        assert not publication_admits(paths, (unrelated,)), unrelated
     job = workflow["jobs"][job_name]
     steps = job["steps"]
     cache = next(step for step in steps if step.get("uses", "").startswith("Swatinem/rust-cache@"))
@@ -143,6 +155,28 @@ def test_publication_build_profile_matches_consumers_and_preserves_failures(
     )
     assert result.returncode == build_status, result.stderr
     assert not build.get("continue-on-error")
+
+
+@pytest.mark.parametrize("workflow_name,event", [
+    ("dispatch-publication.yml", "pull_request"),
+    ("pages.yml", "push"),
+])
+@pytest.mark.parametrize("other,expected", [
+    (None, False),
+    ("website/how-it-works/coord/index.html", True),
+    ("proxy/src/operator_cli/src/cli_spec.rs", True),
+    ("proxy/src/operator_cli/Cargo.toml", True),
+    ("proxy/src/operator_cli/build.rs", True),
+    ("proxy/src/policy/budgets.rs", False),
+])
+def test_publication_skips_renderer_and_direct_tests_but_keeps_consumed_inputs(
+    workflow_name: str, event: str, other: str | None, expected: bool,
+) -> None:
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows" / workflow_name).read_text())
+    paths = ("proxy/src/operator_cli/src/operator_output.rs", "proxy/src/operator_cli/tests/coord_output.rs")
+    if other:
+        paths = (*paths, other)
+    assert publication_admits(workflow[True][event]["paths"], paths) == expected
 
 
 @pytest.mark.parametrize(("workflow_name", "job_name"), [

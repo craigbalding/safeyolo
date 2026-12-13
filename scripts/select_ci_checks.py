@@ -49,6 +49,7 @@ FOCUSED_NATIVE_CONTRACTS = {
     "tests/proxy_contracts/test_native_host_journeys.py",
     "tests/proxy_contracts/test_native_desktop_approvals.py",
     "tests/proxy_contracts/test_operator_budgets.py",
+    "tests/proxy_contracts/test_work_timeline.py",
 }
 CIRCUIT_CONTRACTS = {
     "proxy/tests/circuit_nonfinite_source.json",
@@ -535,8 +536,12 @@ def linux_job_without_shared_coord(before: dict, after: dict) -> dict | None:
     if old.get("runs-on") != "ubuntu-latest" or new.get("runs-on") != label:
         return None
     publisher = after["coord-client"]["strategy"]["matrix"]["os"]
-    if publisher != ("${{ fromJSON(" + sharing + " && '[\"macos-latest\"]' || "
-                     "'[\"ubuntu-24.04\",\"macos-latest\"]') }}"):
+    shared_matrix = ("${{ fromJSON(" + sharing + " && '[\"macos-latest\"]' || "
+                     "'[\"ubuntu-24.04\",\"macos-latest\"]') }}")
+    timeline_matrix = shared_matrix.replace(
+        "fromJSON(", "fromJSON(needs.native-changes.outputs.coord_timeline_only == 'true' && '[\"ubuntu-24.04\"]' || ",
+    )
+    if publisher not in (shared_matrix, timeline_matrix):
         return None
     guard = ("${{ steps.changes.outputs.rust == 'true' && steps.changes.outputs.coord == 'true' && "
              "steps.pr-validation.outputs.reuse_linux != 'true' && steps.pr-validation.outputs.pending_ubuntu == '' }}")

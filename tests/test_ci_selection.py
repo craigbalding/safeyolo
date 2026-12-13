@@ -197,20 +197,25 @@ def native_schedule_outputs(native):
     ("push", {"rust": "true", "coord": "true", "pending_ubuntu": "retained run"}, False),
     ("pull_request", {"coord": "true", "guest": "true"}, False),
     ("pull_request", {"coord": "true"}, False),
+    ("pull_request", {"coord": "true", "coord_timeline_only": "true"}, False),
 ])
 def test_linux_coord_shares_only_a_fresh_full_build(event, native, shared):
     jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
-    value = native_schedule_outputs(native)["shared_linux_coord"]
+    outputs = native_schedule_outputs(native)
+    value = outputs["shared_linux_coord"]
     assert (value == "true") is shared
     matrix = jobs["coord-client"]["strategy"]["matrix"]["os"]
     runner = jobs["focused-pr"]["runs-on"]
     resolved = []
     for expression in (matrix, runner):
         condition = expression.removeprefix("${{").removesuffix("}}").strip()
-        condition = condition.replace("needs.native-changes.outputs.shared_linux_coord", repr(value))
+        for key in ("shared_linux_coord", "coord_timeline_only"):
+            condition = condition.replace(f"needs.native-changes.outputs.{key}", repr(outputs.get(key, "")))
         resolved.append(eval(condition.replace("&&", "and").replace("||", "or"),
                              {"__builtins__": {}, "fromJSON": json.loads}, {}))
-    expected_coord = ["macos-latest"] if shared else ["ubuntu-24.04", "macos-latest"]
+    expected_coord = ["macos-latest"] if shared else ["ubuntu-24.04"]
+    if not shared and native.get("coord_timeline_only") != "true":
+        expected_coord.append("macos-latest")
     assert resolved == [expected_coord, "ubuntu-24.04" if shared else "ubuntu-latest"]
     if shared:
         assert "focused-pr" in native_producers(native, event)
@@ -732,7 +737,9 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     (["tests/proxy_contracts/test_operator_budgets.py"], {"policy_tests": "true", "policy": "true"}),
     (["proxy/coord-client/src/coord_tools.rs"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     (["cli/tests/test_coord_mcp_adapter.py"], {"coord_tests": "true", "coord": "true"}),
-    (["tests/proxy_contracts/test_work_timeline.py"], {"coord_tests": "true", "coord": "true"}),
+    (["tests/proxy_contracts/test_work_timeline.py"], {"coord_tests": "true", "coord": "true", "coord_timeline_only": "true"}),
+    (["tests/proxy_contracts/test_work_timeline.py", "unclassified-input"], None),
+    (["proxy/src/operator_cli/src/operator_output.rs", "proxy/src/operator_cli/tests/coord_output.rs", "unclassified-input"], None),
     (["proxy/coord/src/main.rs", "proxy/coord-client/src/coord_tools.rs"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     (["proxy/src/flow_store/query.rs"], {"storage_components_only": "true", "storage_callers": "true"}),
     (["proxy/src/trace/lib.rs"], {"storage_components_only": "true", "storage_callers": "true"}),
@@ -1095,6 +1102,9 @@ def test_standalone_coord_manifest_selects_lint_and_focused_coord(history, event
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize(("paths", "guest_source_changed"), [
     (["cli/tests/test_coord_mcp_adapter.py"], False),
+    (["tests/proxy_contracts/test_work_timeline.py"], False),
+    (["tests/proxy_contracts/test_work_timeline.py", "cli/tests/test_coord_mcp_adapter.py"], False),
+    (["tests/proxy_contracts/test_work_timeline.py", "proxy/coord-client/src/coord_tools.rs"], True),
     (["tests/proxy_contracts/test_work_timeline.py", "proxy/src/policy/budgets.rs"], False),
     (["proxy/coord/src/main.rs"], True),
     (["proxy/coord-client/src/coord_tools.rs"], True),
@@ -1110,11 +1120,28 @@ def test_focused_coord_compiles_guest_only_for_source_inputs(history, paths, gue
     selected = run_native(root, base, event)
     assert native_producers(selected, event) == ["coord-client"]
     job = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["coord-client"]
+    timeline_only = paths == ["tests/proxy_contracts/test_work_timeline.py"]
+    matrix = job["strategy"]["matrix"]["os"].removeprefix("${{").removesuffix("}}")
+    outputs = native_schedule_outputs(selected)
+    for key in ("coord_timeline_only", "shared_linux_coord"):
+        matrix = matrix.replace(f"needs.native-changes.outputs.{key}", repr(outputs.get(key, "")))
+    assert eval(matrix.replace("&&", "and").replace("||", "or"),
+                {"__builtins__": {}, "fromJSON": json.loads}, {}) == (
+                    ["ubuntu-24.04"] if timeline_only else ["ubuntu-24.04", "macos-latest"]
+                )
     steps = {step.get("name"): step for step in job["steps"]}
     host_setup = steps["Prepare Linux host supervision prerequisites"]
     assert host_setup["if"] == "runner.os == 'Linux'"
     assert "uidmap" in host_setup["run"] and "musl" not in host_setup["run"]
     assert steps["Test real MCP, work authority and host supervision without Rust test compilation"]["if"] == "runner.os == 'Linux'"
+    assert (selected.get("coord_timeline_only") == "true") == timeline_only
+    for name in ("Test Coord implementation without root integration targets",
+                 "Test native MCP input, output and refusal contracts",
+                 "Test current native Coord bootstrap and refusal boundaries"):
+        assert steps[name]["if"] == "needs.native-changes.outputs.coord_timeline_only != 'true'"
+        condition = steps[name]["if"].replace("needs.native-changes.outputs.coord_timeline_only",
+                                               repr(selected.get("coord_timeline_only", "")))
+        assert eval(condition, {"__builtins__": {}}, {}) == (not timeline_only)
     guest = steps["Build the changed guest Coord without a guest command"]
     expected_guard = "needs.native-changes.outputs.coord_source == 'true'"
     assert guest["if"] == f"runner.os == 'Linux' && {expected_guard}"
@@ -1239,6 +1266,7 @@ def test_site_only_keeps_required_contexts_without_product_setup(history, event,
     ("test_agent_api_budgets.py", "policy-control"),
     ("test_connect_budgets.py", "policy-control"),
     ("test_operator_budgets.py", "policy-control"),
+    ("test_work_timeline.py", "coord-client"),
     ("test_native_help.py", "native-process-contracts"),
     ("test_native_host_cli.py", "native-process-contracts"),
     ("test_native_human_cli.py", "native-process-contracts"),
@@ -1284,14 +1312,16 @@ def test_process_assertions_keep_the_union_without_broadening_other_components(h
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("fixture", ["proxy/component-tests/operator_cli_contract.rs",
+                                     "proxy/src/operator_cli/tests/coord_output.rs"])
 @pytest.mark.parametrize("other,extra_job", [
     (None, None),
     ("proxy/src/policy/budgets.rs", "policy-control"),
     ("proxy/src/main.rs", "focused-pr"),
 ])
-def test_operator_cli_fixtures_use_the_owning_component_without_unrelated_producers(history, event, other, extra_job):
+def test_operator_cli_fixtures_use_the_owning_component_without_unrelated_producers(history, event, fixture, other, extra_job):
     root, base = history
-    paths = ["proxy/component-tests/operator_cli_contract.rs"]
+    paths = [fixture]
     if other:
         paths.append(other)
     for path in paths:
@@ -1314,11 +1344,27 @@ def test_operator_cli_fixtures_use_the_owning_component_without_unrelated_produc
 
 
 @pytest.mark.parametrize("event", ["pull_request", "push"])
-@pytest.mark.parametrize("other", [None, "proxy/src/policy/budgets.rs", "proxy/coord-client/src/coord_tools.rs",
-                                   "proxy/src/http.rs", "proxy/Cargo.lock", "proxy/component-tests/operator_cli_terminal.rs"])
-def test_human_renderer_keeps_component_and_cli_process_proof(history, event, other):
+@pytest.mark.parametrize("other,direct_test", [
+    (None, False),
+    ("proxy/src/policy/budgets.rs", False),
+    ("proxy/coord-client/src/coord_tools.rs", False),
+    ("proxy/src/http.rs", False),
+    ("proxy/Cargo.lock", False),
+    ("proxy/component-tests/operator_cli_terminal.rs", False),
+    ("proxy/src/operator_cli/tests/coord_output.rs", False),
+    ("website/index.html", False),
+    ("proxy/src/operator_cli/Cargo.toml", False),
+    ("website/index.html", True),
+    ("proxy/src/operator_cli/Cargo.toml", True),
+])
+def test_human_renderer_keeps_component_and_cli_process_proof(history, event, other, direct_test):
     root, base = history
-    for path in ("proxy/src/operator_cli/src/operator_output.rs", *([other] if other else [])):
+    paths = ["proxy/src/operator_cli/src/operator_output.rs"]
+    if other:
+        paths.append(other)
+    if direct_test:
+        paths.append("proxy/src/operator_cli/tests/coord_output.rs")
+    for path in paths:
         changed = root / path
         changed.parent.mkdir(parents=True, exist_ok=True)
         write_candidate(changed)
@@ -1328,9 +1374,17 @@ def test_human_renderer_keeps_component_and_cli_process_proof(history, event, ot
     assert general["lint"] == "true"
     native = run_native(root, base, event)
     assert native["cli_tests"] == native["operator_cli_component_tests"] == "true"
-    assert (native.get("operator_cli_no_default_tests") == "true") == (other == "proxy/component-tests/operator_cli_terminal.rs")
+    assert (native.get("operator_cli_no_default_tests") == "true") == (
+        direct_test or other in ("proxy/component-tests/operator_cli_terminal.rs", "proxy/src/operator_cli/tests/coord_output.rs")
+    )
+    if other == "proxy/src/operator_cli/tests/coord_output.rs":
+        assert set(native) == {"cli_tests", "operator_cli_component_tests", "operator_cli_no_default_tests"}
+        assert general == {"cli": "false", "addons": "false", "lint": "true", "site": "false",
+                           "codeql_tests": "false", "native_input_tests": "false"}
+    if other == "website/index.html":
+        assert general["site"] == "true"
     jobs = set(native_producers(native, event))
-    if other in ("proxy/src/http.rs", "proxy/Cargo.lock"):
+    if other in ("proxy/src/http.rs", "proxy/Cargo.lock", "proxy/src/operator_cli/Cargo.toml"):
         assert "focused-pr" in jobs
         assert "native-process-contracts" not in jobs
     else:

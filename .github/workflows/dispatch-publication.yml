@@ -11,6 +11,8 @@ on:
       - "proxy/operator-cli.json"
       - "proxy/operator_cli_codegen.rs"
       - "proxy/src/operator_cli/**"
+      - "!proxy/src/operator_cli/src/operator_output.rs"
+      - "!proxy/src/operator_cli/tests/**"
       - "proxy/src/dispatch/**"
       - "proxy/python-json/**"
       - "proxy/src/inspection/**"

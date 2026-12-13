@@ -42,9 +42,9 @@ if grep -Fxq 'proxy/src/operator_cli/src/operator_output.rs' "$native_paths"; th
 elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2; exit 2
 fi
-# These two integration targets belong to the operator CLI component, not the
-# production proxy. Keep other changed inputs in their ordinary selectors.
-operator_cli_fixtures='^proxy/component-tests/operator_cli_(contract|terminal)[.]rs$'
+# Direct tests of the operator CLI component do not change production inputs.
+# Retain the component's ordinary feature and no-default-feature checks.
+operator_cli_fixtures='^(proxy/component-tests/operator_cli_(contract|terminal)[.]rs|proxy/src/operator_cli/tests/.*[.]rs)$'
 if fixture_count=$(grep -Ec "$operator_cli_fixtures" "$native_paths"); then
   printf '%s\n' 'operator_cli_component_tests=true' 'operator_cli_no_default_tests=true' >> "$GITHUB_OUTPUT"
   if grep -Ev "$operator_cli_fixtures" "$native_paths" > "$RUNNER_TEMP/native-without-cli-fixtures"; then
@@ -202,6 +202,12 @@ policy_paths='proxy/src/policy/(budgets|evaluation|error|matching|values)\.rs$|p
 policy_unit_paths='proxy/src/policy/(budgets|evaluation|error|matching|values|tests)\.rs$'
 coord_source_paths='proxy/coord(-client)?/'
 coord_paths="$coord_source_paths|cli/tests/test_coord_mcp_adapter\.py$|tests/proxy_contracts/test_work_timeline\.py$"
+# The timeline suite runs on Linux. A workflow change can select other
+# witnesses even when the timeline file is the only native source input.
+if [[ $(<"$native_paths") == 'tests/proxy_contracts/test_work_timeline.py' ]] &&
+  python3 -c 'import json, sys; sys.exit(bool(json.load(sys.stdin)["native_workflow_checks"]))' <<< "$projection"; then
+  echo 'coord_timeline_only=true' >> "$GITHUB_OUTPUT"
+fi
 if grep -Eq '^(proxy/(src/project|project)/|tests/proxy_contracts/test_project_reconciliation[.]py$)' "$native_paths"; then
   echo 'project_coord_tests=true' >> "$GITHUB_OUTPUT"
 elif [ "$?" -ne 1 ]; then
