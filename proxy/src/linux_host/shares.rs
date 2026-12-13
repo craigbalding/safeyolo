@@ -1752,9 +1752,10 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the owned real Linux fixture selected by the existing backend driver"]
     async fn installed_share_operation() {
+        crate::set_build_revision(option_env!("SAFEYOLO_BUILD_REVISION").unwrap_or("unknown"));
         assert_eq!(
             std::env::var("SAFEYOLO_SHARE_TEST_REVISION").unwrap(),
-            env!("SAFEYOLO_BUILD_REVISION")
+            crate::build_revision()
         );
         assert_eq!(env!("SAFEYOLO_BUILD_PROFILE"), "production");
         let root = PathBuf::from(std::env::var_os("SAFEYOLO_SHARE_TEST_ROOT").unwrap());
@@ -1782,7 +1783,7 @@ mod tests {
                 Ok(value) => json!({"success":true,"share":value}),
                 Err(error) => json!({"success":false,"error":error.to_string()}),
             };
-            result["commit"] = env!("SAFEYOLO_BUILD_REVISION").into();
+            result["commit"] = crate::build_revision().into();
             result["profile"] = env!("SAFEYOLO_BUILD_PROFILE").into();
             println!("\nSHARE_RESULT={result}");
         })

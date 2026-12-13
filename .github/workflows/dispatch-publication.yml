@@ -11,6 +11,8 @@ on:
       - "proxy/operator-cli.json"
       - "proxy/operator_cli_codegen.rs"
       - "proxy/src/operator_cli/**"
+      - "!proxy/src/operator_cli/src/operator_output.rs"
+      - "!proxy/src/operator_cli/tests/**"
       - "proxy/src/dispatch/**"
       - "proxy/python-json/**"
       - "proxy/src/inspection/**"
@@ -22,6 +24,7 @@ on:
       - "scripts/rust_cache_command.sh"
       - ".github/workflows/dispatch-publication.yml"
       - ".github/workflows/pages.yml"
+      - "tests/test_check_dispatch_site.py"
 
 permissions:
   contents: read
@@ -52,6 +55,17 @@ jobs:
             python3 -I - --event pull_request --base "$BASE" --head "$HEAD" --output /dev/null
           python3 scripts/select_ci_checks.py --event pull_request \
             --base "$BASE" --head "$HEAD" --output /dev/null
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.9.24"
+          enable-cache: false
+          prune-cache: true
+      - name: Test site publication contracts
+        run: >-
+          uv run --frozen --python 3.12 --only-group guest-tests --only-group ci-selection pytest -q
+          tests/test_check_dispatch_site.py
+          tests/test_workflow_action_pins.py::test_workflows_parse_as_yaml
+          tests/test_workflow_action_pins.py::test_external_actions_use_documented_full_sha_pins
       - name: Install the pinned Rust toolchain
         working-directory: proxy
         run: |

@@ -193,6 +193,8 @@ fn live_python_typed_target_oracle() {
     let fixture = fixture();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .unwrap()
+        .parent()
         .unwrap();
     let mut child =
         Command::new(std::env::var("SAFEYOLO_POLICY_PYTHON").expect("source Python path"))
