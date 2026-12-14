@@ -2714,7 +2714,9 @@ def test_storage_route_runs_components_and_only_affected_callers(tmp_path, calle
     jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
     job = jobs["storage-components"]
     assert job["if"] == "needs.native-changes.outputs.storage_components_only == 'true'"
-    assert "storage_components_only" not in jobs["focused-pr"]["if"]
+    storage_selection = {"storage_components_only": "true", "component_tests": "true"}
+    assert "focused-pr" not in native_producers(storage_selection, "pull_request")
+    assert "focused-pr" in native_producers(storage_selection | {"rust": "true"}, "pull_request")
     assert job["env"]["CARGO_PROFILE_DEV_DEBUG"] == "0"
     wrapper = tmp_path / "scripts/cargo_with_space.sh"
     wrapper.parent.mkdir()
