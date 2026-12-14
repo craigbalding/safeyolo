@@ -379,9 +379,16 @@ def policy_production_recipe(recipe: dict, flags: dict[str, bool]) -> dict | Non
                 'kind=proxy\n' + record_command, 'kind=policy-proxy\n' + record_command,
             ):
                 position = "receipt-after-build"
-        if (step.get("uses") == "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f"
+        if (step.get("uses") in {
+                "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
+                "actions/cache/save@caa296126883cff596d87d8935842f9db880ef25",
+            }
                 and index > next((position for position, item in enumerate(job["steps"]) if item.get("id") == "policy_receipt"), len(job["steps"]))):
-            position = "upload-after-receipt"
+            position = step["uses"] + "-after-receipt"
+        if (index > build_index and step.get("name") == "Prune superseded focused incremental sessions"
+                and step.get("run") == "python3 scripts/prune_ci_cargo_cache.py proxy/target\n"
+                "python3 scripts/cargo_cache_source_times.py save proxy/target\n"):
+            position = "cache-prune-after-build"
         if step is build or step.get("id") == "policy_receipt":
             selected["env"] = {key: value for key, value in selected.get("env", {}).items()
                                if key != "POLICY_MATCHING" or value != "${{ needs.native-changes.outputs.policy_matching_tests }}"}
