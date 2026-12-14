@@ -1023,7 +1023,7 @@ def test_overnight_compilation_prepares_shared_outputs_then_keeps_all_release_ta
     steps = {step.get("name"): step for step in job["steps"]}
     library = steps["Compile Rust library contract target"]
     binaries = steps["Compile Rust binary contract targets"]
-    integration = steps["Compile Rust native contract targets"]
+    integration = steps["Compile Rust agent API and native contract targets"]
     complete = steps["Compile Rust contract executables"]
     assert library["run"] == (
         f"../scripts/cargo_with_space.sh {MAC_TEST_CONFIG} test --release --locked "
@@ -1058,7 +1058,7 @@ def test_overnight_compilation_prepares_shared_outputs_then_keeps_all_release_ta
     ordered = [steps[name] for name in (
         "Select the matching host executables", "Compile Rust library contract target",
         "Compile Rust binary contract targets",
-        "Compile Rust native contract targets",
+        "Compile Rust agent API and native contract targets",
         "Compile Rust contract executables", "Retain Rust compilation timings",
         "Start the native Coord fixture", "Test the Rust proxy",
     )]
