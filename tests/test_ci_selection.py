@@ -3304,7 +3304,7 @@ def test_diagnostic_generation_rejects_stale_or_ambiguous_offers(tmp_path):
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("other", [None, "website/index.html", "proxy/src/policy/budgets.rs",
-                                   "cli/src/safeyolo/config.py"])
+                                   "cli/src/safeyolo/config.py", "cli/tests/test_config.py"])
 def test_cli_shell_fixtures_run_in_required_cli_context_without_unrelated_addons(history, event, other):
     root, base = history
     for path in (*select_ci_checks.CLI_SHELL_CONTRACTS, *([other] if other else [])):
@@ -3315,7 +3315,7 @@ def test_cli_shell_fixtures_run_in_required_cli_context_without_unrelated_addons
     git(root, "commit", "-qm", "CLI shell assertions and affected consumers")
     selected, _ = run_general(root, base, event)
     assert selected["cli"] == selected["lint"] == selected["shell_contract_tests"] == "true"
-    broad = other == "cli/src/safeyolo/config.py"
+    broad = other in {"cli/src/safeyolo/config.py", "cli/tests/test_config.py"}
     assert selected["addons"] == selected["codeql_tests"] == str(broad).lower()
     assert selected["site"] == str(broad or other == "website/index.html").lower()
     native = run_native(root, base, event)
@@ -3333,6 +3333,7 @@ def test_cli_shell_fixtures_run_in_required_cli_context_without_unrelated_addons
     for name in ("Install CLI test system dependencies", "Install dependencies"):
         assert "outputs.cli" in steps[name]["if"]
     condition = steps["Quick CLI checks"]["if"]
+    selected["general_cli_tests"] = selected["addons"]
     for key, value in selected.items():
         condition = condition.replace(f"needs.ci-changes.outputs.{key}", repr(value))
     condition = condition.replace("github.event_name", repr(event))

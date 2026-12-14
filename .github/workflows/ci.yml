@@ -28,6 +28,8 @@ jobs:
       pull-requests: read
     outputs:
       cli: ${{ steps.select.outputs.cli }}
+      # Addons reuse does not qualify Quick CLI checks.
+      general_cli_tests: ${{ steps.select.outputs.addons }}
       shell_contract_tests: ${{ steps.select.outputs.shell_contract_tests == 'true' }}
       addons: ${{ steps.select.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.pr-validation.outputs.reuse_general != 'true') }}
       lint: ${{ steps.select.outputs.lint }}
@@ -408,7 +410,7 @@ jobs:
           path: ${{ runner.temp }}/stage0-acceptance.json
 
       - name: Quick CLI checks
-        if: needs.ci-changes.outputs.cli == 'true' && (needs.ci-changes.outputs.shell_contract_tests != 'true' || needs.ci-changes.outputs.addons == 'true') && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        if: needs.ci-changes.outputs.cli == 'true' && (needs.ci-changes.outputs.shell_contract_tests != 'true' || needs.ci-changes.outputs.general_cli_tests == 'true') && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
         run: |
           uv run --frozen pytest -q cli/tests/test_config.py cli/tests/test_api.py \
             cli/tests/test_sockets.py cli/tests/test_rust_proxy.py

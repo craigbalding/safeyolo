@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from scripts import select_ci_checks
 from tools import reuse_native_validation as reuse
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -842,7 +843,7 @@ def test_focused_jobs_reuse_only_the_selected_successful_attempt(push, platform,
 
 
 @pytest.mark.parametrize("defect", [
-    None, "quick-only", "selectors-only", "missing-quick", "skipped-quick", "failed-quick",
+    None, "quick-only", "selectors-only", "failed-cli", "missing-quick", "skipped-quick", "failed-quick",
     "ambiguous", "missing", "head", "base", "skipped", "late", "workflow", "attempt",
     "unmatched-push", "api-failure", "missing-lint", "failed-lint", "duplicate-lint",
     "lint-attempt", "late-lint", "missing-native-witness", "duplicate-native-witness",
@@ -874,7 +875,20 @@ def test_general_selector_and_evidence_proof_uses_its_unique_actual_header(push,
               'python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output "$GITHUB_OUTPUT"\n'
               f'  EVENT: pull_request\n  BASE: {push["base"]}\n  EXPECTED_HEAD: {push["pr_head"]}\n##[endgroup]\n')
     push["routes"]["actions/jobs/40/logs"] = '##[group]Run test -n "$EXPECTED_HEAD"\nother command\n##[endgroup]\n' + header
-    if defect == "ambiguous":
+    if defect == "failed-cli":
+        push["git"]("checkout", "-q", push["pr_head"])
+        push["environment"].update(GITHUB_SHA=push["pr_head"], EVENT="pull_request", PR_NUMBER="1975")
+        push["current"].update(event="pull_request", head_sha=push["pr_head"], head_branch="feature/proof",
+                               created_at="2026-12-11T00:03:00Z")
+        push["pr"]["head"]["ref"] = "feature/proof"
+        push["prior"].update(head_branch="feature/proof", pull_requests=[{"number": 1975}], conclusion="failure")
+        push["routes"]["pulls/1975"] = push["pr"]
+        push["routes"]["actions/workflows/ci.yml/runs?event=pull_request&branch=feature%2Fproof&per_page=10"] = {"workflow_runs": [push["prior"]]}
+        push["jobs"].append({"id": 82, "name": "Test CLI", "run_attempt": 2,
+                            "status": "completed", "conclusion": "failure", "completed_at": "2026-12-11T00:02:00Z",
+                            "steps": [{"name": "Quick CLI checks", "conclusion": "failure",
+                                       "completed_at": "2026-12-11T00:01:00Z"}]})
+    elif defect == "ambiguous":
         push["routes"]["actions/jobs/40/logs"] += header
     elif defect == "missing":
         push["routes"]["actions/jobs/40/logs"] = "no selector group"
@@ -915,5 +929,25 @@ def test_general_selector_and_evidence_proof_uses_its_unique_actual_header(push,
     elif defect == "api-failure":
         push["environment"]["API_FAILURE"] = "true"
     actual, result = push["run"]()
-    assert actual["reuse_general"] == str(defect in {None, "quick-only", "selectors-only"}).lower(), result.stderr
+    assert actual["reuse_general"] == str(defect in {None, "quick-only", "selectors-only", "failed-cli"}).lower(), result.stderr
     assert not any(name.startswith("pending_") for name in actual)
+    if defect == "failed-cli":
+        selected = select_ci_checks.select(["cli/tests/test_guest_proxy_environment.py", "cli/tests/test_config.py"])
+        workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())
+        values = {f"steps.select.outputs.{key}": str(value).lower() for key, value in selected.items()}
+        values.update({"github.event_name": "pull_request", "steps.selector-controls.outputs.changed": "false",
+                       "steps.pr-validation.outputs.reuse_general": actual["reuse_general"]})
+
+        def resolve(expression):
+            expression = expression.removeprefix("${{").removesuffix("}}")
+            for key, value in values.items():
+                expression = expression.replace(key, repr(value))
+            return str(eval(expression.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {})).lower()
+
+        outputs = {key: resolve(value) for key, value in workflow["jobs"]["ci-changes"]["outputs"].items()}
+        assert outputs["addons"] == "false"
+        assert outputs["cli"] == outputs["shell_contract_tests"] == "true"
+        values.update({f"needs.ci-changes.outputs.{key}": value for key, value in outputs.items()})
+        steps = {step["name"]: step for step in workflow["jobs"]["test-cli"]["steps"] if "name" in step}
+        assert resolve(steps["Quick CLI checks"]["if"]) == "true"
+        assert resolve(steps["Test guest environment and real tmux contracts"]["if"]) == "true"
