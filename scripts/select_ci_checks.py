@@ -241,9 +241,10 @@ PROXY_LIBRARY_TEST_INPUTS = {
     "proxy/src/http/traffic/upgrade_stats_tests.rs",
 }
 RUNTIME_PRIVATE_TEST_INPUTS = {
-    "proxy/src/agent_api/audit_tests.rs", "proxy/tests/agent_api_audit_source.json",
-    "proxy/src/tls/tests.rs", "proxy/tests/fixtures/emsign-distrusted-spki.pem",
-    "proxy/src/native_configuration_tests.rs", "proxy/src/host_commands/boot_tests.rs",
+    "proxy/component-tests/runtime/agent_api_audit.rs", "proxy/tests/agent_api_audit_source.json",
+    "proxy/component-tests/runtime/tls.rs", "proxy/tests/fixtures/emsign-distrusted-spki.pem",
+    "proxy/component-tests/runtime/native_configuration.rs", "proxy/component-tests/runtime/native_boot.rs",
+    "proxy/component-tests/runtime/service_process.rs",
 }
 # These are existing crate boundaries. The lock graph supplies their dependency
 # edges, so a shared component also selects the tests of its actual consumers.
@@ -273,7 +274,6 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
     selected = {}
     components = (*FOCUSED_COMPONENTS.values(),
                   ("safeyolo-operator-cli", "proxy/src/operator_cli/"),
-                  ("safeyolo-operator-output", "proxy/operator-output/"),
                   ("safeyolo-policy", "proxy/src/policy/"),
                   ("safeyolo-circuits", "proxy/src/circuits/"),
                   ("safeyolo-dispatch", "proxy/src/dispatch/"))
@@ -286,18 +286,20 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
             dependencies = {row["name"] for row in closures.get(package, {}).values()}
             if package in changed:
                 dependencies.add(package)
-            if flag == "client_tests" and changed == {"safeyolo-coord-client"}:
-                continue  # The existing Coord job already runs these unit tests.
+            if flag == "client_tests" and "safeyolo-coord-client" in changed:
+                continue  # The existing Coord selection already runs these unit tests.
             if production_changed.intersection(dependencies) or package in changed:
                 selected[flag] = True
         if set(selected) - {"operator_cli_component_tests"}:
             selected["component_tests"] = True
     component_paths = tuple(prefix for _, prefix in components)
-    other_private_tests = PROXY_LIBRARY_TEST_INPUTS | {
+    # Existing jobs own these private tests and the focused Project adapters.
+    separately_tested_paths = PROXY_LIBRARY_TEST_INPUTS | {
         "proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway/task_action_tests.rs",
+        "proxy/src/project/reconciliation.rs", "proxy/src/project/contributions.rs",
     }
     if any(path in RUNTIME_PRIVATE_TEST_INPUTS or
-           (path.startswith("proxy/src/") and path not in other_private_tests
+           (path.startswith("proxy/src/") and path not in separately_tested_paths
             and not path.startswith((*component_paths, "proxy/src/bin/")))
            for path in paths):
         selected["runtime_private_tests"] = True
@@ -970,9 +972,9 @@ def focused_runtime_steps() -> list[dict]:
         "run": "set -o pipefail\n"
                "scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n"
                "  -p safeyolo-proxy-runtime --lib -- agent_api::audit_tests tls::tests \\\n"
-               '  native_configuration_tests host_commands::boot_tests | tee "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
+               '  native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests | tee "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
                'grep -Eq \'^test result: ok[.] [1-9][0-9]* passed; 0 failed;\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
-               "for module in agent_api::audit_tests tls::tests native_configuration_tests host_commands::boot_tests; do\n"
+               "for module in agent_api::audit_tests tls::tests native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests; do\n"
                '  grep -Eq "^test ${module}::.* [.]{3} ok$" "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
                "done\n",
     }, {

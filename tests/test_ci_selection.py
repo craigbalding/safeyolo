@@ -552,9 +552,14 @@ def native_process_platforms(selected, event):
 @pytest.mark.parametrize("paths,required,absent", [
     (["tests/proxy_contracts/test_native_oauth_refresh.py"], {"gateway_refresh_tests"},
      {"rust", "runtime_private_tests", "component_tests", "guest", "coord"}),
-    (["proxy/src/agent_api/audit_tests.rs"], {"runtime_private_tests"},
+    (["proxy/component-tests/runtime/agent_api_audit.rs"], {"runtime_private_tests"},
      {"rust", "component_tests", "guest", "coord"}),
-    (["proxy/src/tls/tests.rs"], {"runtime_private_tests"},
+    (["proxy/component-tests/runtime/tls.rs"], {"runtime_private_tests"},
+     {"rust", "component_tests", "guest", "coord"}),
+    (["proxy/component-tests/runtime/service_process.rs"], {"runtime_private_tests"},
+     {"rust", "component_tests", "guest", "coord"}),
+    (["proxy/component-tests/runtime/tls.rs", "proxy/src/project/reconciliation.rs"],
+     {"runtime_private_tests", "project", "project_tests"},
      {"rust", "component_tests", "guest", "coord"}),
     (["proxy/src/inspection/src/lib.rs"], {"rust", "component_tests", "inspection_tests", "flow_tests", "client_tests"},
      {"runtime_private_tests", "audit_tests", "archive_tests", "boot_tests", "guest"}),
@@ -599,7 +604,7 @@ def test_remaining_focused_commands_run_only_selected_crates_and_propagate_failu
     commands = tmp_path / "scripts"
     commands.mkdir()
     cargo = commands / "cargo_with_space.sh"
-    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest result: ok. 26 passed; 0 failed;\n\'\nexit "$RESULT"\n')
+    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nexit "$RESULT"\n')
     cargo.chmod(0o755)
     calls = tmp_path / "calls"
     names = {step["name"] for step in select_ci_checks.focused_runtime_steps()}

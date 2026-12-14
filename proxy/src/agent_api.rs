@@ -1534,4 +1534,5 @@ print(json.dumps({'upper':upper.hexdigest(),'decimal':decimal.hexdigest(),'repr'
 }
 
 #[cfg(test)]
+#[path = "../component-tests/runtime/agent_api_audit.rs"]
 mod audit_tests;

@@ -495,7 +495,11 @@ def test_reuse_wiring_keeps_producers_and_unknown_diff_refusal():
             if step.get("name", "").startswith(("Test ", "Check ", "Verify ", "Compile ", "Qualify "))
         }
         actual -= {"Check space for patched runtime", "Verify stock installed Linux guest proxy relay"}
-        assert reuse.required_witnesses(FLAGS, platform) == actual
+        # Full selections use the existing shared Coord steps. Other component
+        # selections reach the standalone client and circuit steps instead.
+        expected = reuse.required_witnesses(FLAGS, platform)
+        expected |= reuse.required_witnesses(FLAGS | {"coord_tests": "false", "coord": "false"}, platform)
+        assert expected == actual
 
 
 @pytest.mark.parametrize("lookup_exit", [0, 124, 17])

@@ -606,7 +606,7 @@ authority = "The host CLI selects the existing mitmproxy CA file. The admitted C
 checks = "CA import checks certificate authority status, signing use and key match. Leaf issuance checks the destination and CA validity, bounds leaf validity, and rejects a different client SNI."
 effects = "Read existing CA material, sign a destination leaf, construct a rustls server configuration and accept an intercepted TLS connection."
 failure = "Missing or invalid CA fails startup. Invalid destination, expired CA or mismatched SNI fails the intercepted connection without creating a replacement root."
-tests = ["proxy/src/tls/tests.rs", "proxy/tests/transport.rs", "cli/tests/test_rust_proxy.py", "tests/proxy_contracts/test_https_contract.py", "tests/proxy_contracts/test_https_trust_continuity.py", "tests/blackbox/installed_lifecycle.py", "tests/blackbox/installed_state_transition.py"]
+tests = ["proxy/component-tests/runtime/tls.rs", "proxy/tests/transport.rs", "cli/tests/test_rust_proxy.py", "tests/proxy_contracts/test_https_contract.py", "tests/proxy_contracts/test_https_trust_continuity.py", "tests/blackbox/installed_lifecycle.py", "tests/blackbox/installed_state_transition.py"]
 symbols = [
   "cli/src/safeyolo/rust_proxy.py::_default_native_config",
   "proxy/src/lib.rs::Runtime::load",

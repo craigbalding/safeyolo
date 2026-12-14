@@ -2870,4 +2870,5 @@ mod listener_reload_tests;
 mod policy_adoption_tests;
 
 #[cfg(test)]
+#[path = "../component-tests/runtime/native_configuration.rs"]
 mod native_configuration_tests;

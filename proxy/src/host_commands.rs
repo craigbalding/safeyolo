@@ -1742,4 +1742,5 @@ mod tests {
 }
 
 #[cfg(test)]
+#[path = "../component-tests/runtime/native_boot.rs"]
 mod boot_tests;

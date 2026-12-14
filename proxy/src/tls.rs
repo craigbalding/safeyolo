@@ -191,4 +191,5 @@ impl ResolvesServerCert for PinnedCertificate {
 }
 
 #[cfg(test)]
+#[path = "../component-tests/runtime/tls.rs"]
 mod tests;
