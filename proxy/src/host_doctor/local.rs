@@ -168,10 +168,10 @@ pub(super) fn resources(
 fn sandbox(_root: &Path, agent: &Value) -> Value {
     let run = agent["run_id"].as_str().filter(|id| !id.is_empty());
     // The lifecycle attachment check is skipped when ownership is unknown.
-    let attachment = match agent["proxy_attachment"]["state"].as_str() {
-        Some(state @ ("ready" | "absent")) => state,
-        _ => "unknown",
-    };
+    let attachment = agent["proxy_attachment"]["state"]
+        .as_str()
+        .filter(|state| matches!(*state, "ready" | "absent"))
+        .unwrap_or("unknown");
     let row = json!({"agent":agent["name"], "run_id":run, "runtime_state":agent["runtime_state"],
         "host_socket":attachment,
         "relay_listener":"unavailable", "guest_network":"unverified"});

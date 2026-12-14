@@ -189,7 +189,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
         time::Duration,
     };
     let root = path.parent().unwrap_or(Path::new("."));
-    let build = json!({"definition_version":env!("SAFEYOLO_DEFINITION_VERSION"),"version":env!("CARGO_PKG_VERSION"),"commit":env!("SAFEYOLO_BUILD_REVISION"),"profile":env!("SAFEYOLO_BUILD_PROFILE")});
+    let build = json!({"definition_version":env!("SAFEYOLO_DEFINITION_VERSION"),"version":env!("CARGO_PKG_VERSION"),"commit":crate::build_revision(),"profile":env!("SAFEYOLO_BUILD_PROFILE")});
     if !json_requested() {
         println!(
             "safeyolo {} commit={} profile={}",

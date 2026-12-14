@@ -190,7 +190,7 @@ mod tests {
                 .find_map(|line| line.strip_prefix("x-safeyolo-attempt-id: "))
                 .unwrap()
                 .to_owned();
-            assert!(safeyolo_audit_log::diagnostic::valid_attempt_id(&id));
+            assert!(uuid::Uuid::try_parse(&id).is_ok());
             id
         };
         let (response, id) = tokio::join!(run(), server);

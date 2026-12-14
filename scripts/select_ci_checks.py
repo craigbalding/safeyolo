@@ -93,6 +93,7 @@ FOCUSED_NATIVE_CONTRACTS = {
     "tests/proxy_contracts/test_connect_budgets.py",
     "tests/proxy_contracts/test_native_help.py",
     "tests/proxy_contracts/test_native_host_cli.py",
+    "tests/proxy_contracts/test_offline_recovery.py",
     "tests/proxy_contracts/test_native_human_cli.py",
     "tests/proxy_contracts/test_native_host_journeys.py",
     "tests/proxy_contracts/test_native_desktop_approvals.py",
