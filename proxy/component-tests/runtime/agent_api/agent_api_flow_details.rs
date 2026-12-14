@@ -1,14 +1,14 @@
 //! Actual diff/tag facade + store composition, with source-controlled requests.
-use bytes::Bytes;
-use http_body_util::Full;
-use hyper::body::{Body, Frame};
-use safeyolo_proxy::{
+use crate::{
     agent_api::{self, Controls, PolicyState, Request, RequestBody},
     circuits::CircuitValue,
     flow_store::{BodyInput, FlowRecord, FlowStore, Settings},
     network_guard::Identity,
     tasks::Registry,
 };
+use bytes::Bytes;
+use http_body_util::Full;
+use hyper::body::{Body, Frame};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -35,7 +35,8 @@ impl Fixture {
             FlowStore::open(&directory.path().join("flows.sqlite"), Settings::default()).unwrap(),
         );
         let source: Value =
-            serde_json::from_str(include_str!("agent_api_flows_source.json")).unwrap();
+            serde_json::from_str(include_str!("../../../tests/agent_api_flows_source.json"))
+                .unwrap();
         for row in source["records"].as_array().unwrap() {
             store
                 .record(
@@ -155,8 +156,10 @@ fn now() -> u128 {
 async fn actual_source_diff_tag_status_types_state_and_order() {
     let before = now();
     let fixture = Fixture::new();
-    let source: Value =
-        serde_json::from_str(include_str!("agent_api_flow_details_source.json")).unwrap();
+    let source: Value = serde_json::from_str(include_str!(
+        "../../../tests/agent_api_flow_details_source.json"
+    ))
+    .unwrap();
     for row in source["rows"].as_array().unwrap() {
         let name = row["name"].as_str().unwrap();
         let outcome = fixture.call(row).await;
@@ -220,6 +223,11 @@ async fn actual_source_diff_tag_status_types_state_and_order() {
                     "\"/gateway/request-access\", \"/gateway/challenges/{challenge_id}\", \"/gateway/challenges/{challenge_id}/escalate (POST)\",",
                 );
                 expected = expected.replace("\"/desktop/present\",", "\"/desktop/present\", \"/operator-actions\", \"/lifecycle\", \"/lifecycle/stop (POST)\", \"/lifecycle/requests/{operation_id}\", \"/operator-actions/{action_request_id}\",");
+                // Host diagnostics extend the operator-action route inventory.
+                expected = expected.replace(
+                    r#""/operator-actions/{action_request_id}","#,
+                    r#""/operator-actions/{action_request_id}", "/operator-actions/{action_request_id}/{status|logs|processes|listeners|capacity|contributors|process_tree|exposure|bind_check|disk_usage|disk_access|incident_counts|incident_records|incident_exits|incident_crashes|runtime_readiness|schedule|schedule_result|schedule_logs|hardware_status|instance_status|instance_events|instance_backlog}","#,
+                );
                 if name == "detail_after_tag" {
                     // #1150 added this nullable detail column after the capture.
                     expected = expected.replace(
@@ -278,12 +286,12 @@ fn live_source_diff_tag_facade_controls() {
     let status = std::process::Command::new(python)
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/tests/agent_api_flow_details_oracle.py"
+            "/../tests/agent_api_flow_details_oracle.py"
         ))
         .arg("--check")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/tests/agent_api_flow_details_source.json"
+            "/../tests/agent_api_flow_details_source.json"
         ))
         .env("SAFEYOLO_SOURCE_ROOT", source)
         .status()

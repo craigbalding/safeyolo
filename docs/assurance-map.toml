@@ -570,7 +570,7 @@ authority = "The host CLI creates and mounts the per-agent UDS path. The Rust li
 checks = "Network guard, credential guard and scoped API routes consume the accepted listener owner. Request claims and retired map files cannot select it. The proxy does not use SO_PEERCRED; socket provisioning is the ingress boundary."
 effects = "UDS accept, attributed request routing and per-agent evidence ownership."
 failure = "Agent-scoped routes reject missing identity. Global network policy still applies to ownerless traffic, which cannot create an agent-owned flow row. Readiness is withheld on invalid startup configuration."
-tests = ["proxy/tests/transport.rs", "proxy/src/http/agent_audit_tests.rs", "proxy/tests/agent_api_agents.rs", "tests/proxy_contracts/test_native_host_cli.py", "tests/blackbox/installed_ingress.py", "tests/blackbox/installed_lifecycle.py"]
+tests = ["proxy/tests/transport.rs", "proxy/src/http/agent_audit_tests.rs", "proxy/component-tests/runtime/agent_api/agent_api_agents.rs", "tests/proxy_contracts/test_native_host_cli.py", "tests/blackbox/installed_ingress.py", "tests/blackbox/installed_lifecycle.py"]
 symbols = [
   "proxy/src/host_commands.rs::restore_attachments",
   "proxy/src/host_lifecycle.rs::sync_agent_listeners",
@@ -664,7 +664,7 @@ authority = "Operator token controls Admin routes. Agent token plus trusted list
 checks = "Admin binds 127.0.0.1 and compares bearer bytes in constant time. Agent API remains local for the reserved host; direct flow reads enforce evidence owner."
 effects = "Policy and mode mutation, audit JSONL, SQLite flow storage, authorized raw body reads, terminal export and event stream."
 failure = "Failed authentication and cross-owner flow access return local errors. Raw flow evidence can contain credentials; it is intentionally distinct from routine redacted audit events."
-tests = ["proxy/tests/operator_controls.rs", "proxy/tests/agent_api_flows.rs", "proxy/component-tests/flow-store/flow_store_details.rs", "tests/proxy_contracts/test_http_contract.py", "tests/blackbox/installed_access.py", "tests/blackbox/isolation/installed_access.py", "tests/blackbox/installed_state_transition.py"]
+tests = ["proxy/tests/operator_controls.rs", "proxy/component-tests/runtime/agent_api/agent_api_flows.rs", "proxy/component-tests/flow-store/flow_store_details.rs", "tests/proxy_contracts/test_http_contract.py", "tests/blackbox/installed_access.py", "tests/blackbox/isolation/installed_access.py", "tests/blackbox/installed_state_transition.py"]
 symbols = [
   "proxy/src/admin_api.rs::authenticate",
   "proxy/src/admin_api.rs::respond_with_context",

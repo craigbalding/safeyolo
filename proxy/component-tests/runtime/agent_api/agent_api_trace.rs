@@ -5,9 +5,7 @@ use std::{
     task::{Context, Poll},
 };
 
-use bytes::Bytes;
-use hyper::body::{Body, Frame};
-use safeyolo_proxy::{
+use crate::{
     agent_api::{
         self, BodyObservation, Controls, Outcome, PolicyState, Request, RequestBody, TraceContext,
     },
@@ -16,6 +14,8 @@ use safeyolo_proxy::{
     tasks::Registry,
     trace::{Settings, Step, TraceStore},
 };
+use bytes::Bytes;
+use hyper::body::{Body, Frame};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -221,7 +221,8 @@ async fn expiry_samples_at_lookup_after_auth_id_and_owner_guards() {
 
 #[tokio::test]
 async fn actual_source_api_cases_preserve_order_ownership_query_and_error_bytes() {
-    let fixture: SourceFixture = serde_json::from_str(include_str!("trace_source.json")).unwrap();
+    let fixture: SourceFixture =
+        serde_json::from_str(include_str!("../../../tests/trace_source.json")).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let token = directory.path().join("agent_token");
     std::fs::write(&token, TOKEN).unwrap();

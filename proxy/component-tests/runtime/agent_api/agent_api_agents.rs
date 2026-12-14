@@ -6,9 +6,7 @@ use std::{
     task::{Context, Poll},
 };
 
-use bytes::Bytes;
-use hyper::body::{Body, Frame};
-use safeyolo_proxy::{
+use crate::{
     agent_activity::AgentActivity,
     agent_api::{
         self, AgentReportContext, BodyObservation, Controls, PolicyState, Request, RequestBody,
@@ -17,6 +15,8 @@ use safeyolo_proxy::{
     network_guard::Identity,
     tasks::Registry,
 };
+use bytes::Bytes;
+use hyper::body::{Body, Frame};
 use serde_json::{Value, json};
 
 struct Unread;
@@ -44,7 +44,7 @@ async fn listener_auth_precedes_global_reporting_without_body_reads() {
     let listeners = ["alice", "bob", "opaque"]
         .into_iter()
         .zip(["192.0.2.10", "192.0.2.11", "/private/declaration-slot"])
-        .map(|(agent, ip)| safeyolo_proxy::AgentListener {
+        .map(|(agent, ip)| crate::AgentListener {
             agent_id: agent.into(),
             socket_path: directory.path().join(format!("{agent}.sock")),
             source_id: Some(ip.into()),

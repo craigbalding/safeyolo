@@ -1536,3 +1536,28 @@ print(json.dumps({'upper':upper.hexdigest(),'decimal':decimal.hexdigest(),'repr'
 #[cfg(test)]
 #[path = "../component-tests/runtime/agent_api_audit.rs"]
 mod audit_tests;
+
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_agents.rs"]
+mod agents_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_declarations.rs"]
+mod declarations_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_explain.rs"]
+mod explain_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_flow_details.rs"]
+mod flow_details_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_flows.rs"]
+mod flows_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_memory.rs"]
+mod memory_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api.rs"]
+mod read_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_trace.rs"]
+mod trace_tests;
