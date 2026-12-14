@@ -391,14 +391,30 @@ The inspection crate owns scanning, lossless header text, secret ownership,
 HTTP decoding, pinned host-name presentation codecs, credential rule compilation,
 header detection, fingerprints and temporary-buffer counters.
 The operator CLI crate owns the
-existing command-specification generator, terminal input and human rendering.
-Its table-layout, sanitization and timestamp checks use that production renderer.
+existing command-specification generator, terminal input and rendering interface.
+The operator-output crate owns the human views. The installed `safeyolo`
+executable selects those views; the proxy runtime library does not depend on
+them. Its table-layout, sanitization and timestamp checks use the production renderer.
+It also owns help resolution. CLI-only help and renderer edits use the component
+and public CLI process checks. Operator entry points in `proxy/src/bin/safeyolo.rs`
+and `proxy/src/bin/safeyolo/` use the public CLI process checks. Those command
+sources do not enter the runtime build or definition fingerprint. A CLI-only edit
+retains the qualified policy-only proxy input. Runtime source and embedded data
+edits still invalidate both. Combined CLI/proxy artifacts retain CLI source checks.
+The root package enables `operator-output` by
+default, and the CLI target requires it. The policy-proxy producer uses
+`--bin safeyolo-proxy --no-default-features`; its qualified artifact excludes
+renderer inputs. Combined CLI/proxy artifacts retain those inputs and default features.
+The host binaries supply their commit IDs to the runtime at startup. The runtime
+and host-executor libraries do not compile a commit ID, so a presentation commit
+can reuse them while the selected executable reports its current source.
 Their private
 tests run without compiling the proxy unit-test executable:
 
 ```sh
 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/inspection/Cargo.toml
 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/operator_cli/Cargo.toml
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 scripts/cargo_with_space.sh test --locked --manifest-path proxy/operator-output/Cargo.toml
 ```
 
 Host-name codec checks run in the inspection crate. The retained `host_names`
@@ -1384,8 +1400,9 @@ uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py tests/p
 ```
 
 These cases use temporary instances and require only the selected CLI and tmux.
-Public host lifecycle, mount, ownership and terminal contracts also use the
-matching `safeyolo-proxy` executable. Select it with `SAFEYOLO_RUST_PROXY` and run
+Credential input, storage, host lifecycle, mount, ownership and terminal
+contracts use the matching `safeyolo-proxy` executable. Select it with
+`SAFEYOLO_RUST_PROXY` and run
 `tests/proxy_contracts/test_native_host_cli.py`. On Linux, that group also needs a
 C compiler for its controlled runsc fixture, `uidmap`, and owned subordinate IDs.
 Proxy startup uses the pinned NATS test binary and isolated test ports.
@@ -1398,9 +1415,27 @@ successful qualification, and archive and executable digests must match.
 An old passing test does not qualify changed assertions. If no eligible input
 exists, the job builds only the required production executables. Shared and mixed
 source changes keep the wider build and affected process tests. Full contract
-runs discover the same Python cases. Private vault assertions, rootfs staging
-and remapping, the foreground fixture and direct desktop checks retain their
-qualified Rust routes.
+runs discover the same Python cases. Private vault and runtime logic retains
+its Rust tests. The opt-in rootfs remapping case retains its Rust route.
+Desktop presentation, delegation and web publication use the matching CLI/proxy
+processes and the existing Linux namespace fixture. Run their assertions without
+Cargo:
+
+```bash
+uv run --frozen pytest -v tests/proxy_contracts/test_native_desktop.py tests/proxy_contracts/test_native_desktop_approvals.py tests/proxy_contracts/test_native_desktop_delegation.py tests/proxy_contracts/test_native_web_publication.py tests/proxy_contracts/test_native_desktop_optional.py
+```
+
+These tests also require `socat` and a C compiler. Test-only changes select the
+Linux process job and reuse matching qualified executables. Production desktop
+changes retain runtime, private Rust logic, platform and independent security
+checks. The browser case requires the explicit `SAFEYOLO_DESKTOP_BROWSER_PYTHON`
+opt-in, Playwright, noVNC 1.6 assets, the native guest helper, Xvfb, x11vnc and
+`SAFEYOLO_DESKTOP_STORAGE`. The model case requires `SAFEYOLO_INJECTED_REQUESTER`
+and private `SAFEYOLO_INJECTION_EVIDENCE`. Missing opt-ins are skips. Controlled
+backend results do not prove an installed guest or an operator-device journey.
+Credential command adapters select CLI and host process
+contracts. The main entrypoint,
+shared dispatcher and launcher keep broader qualification.
 
 For lab recovery, external-ingress reloads and ephemeral-instance cleanup,
 select matching `safeyolo`, `safeyolo-proxy` and `safeyolo-coord` binaries in

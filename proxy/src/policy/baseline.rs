@@ -1294,7 +1294,11 @@ agent = "alice"
     #[ignore = "historical Python loader oracle; set SAFEYOLO_POLICY_PYTHON"]
     fn projection_matches_the_actual_python_loader_matrix() {
         use std::{path::Path, process::Command, sync::Arc};
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
         let output = Command::new(
             std::env::var_os("SAFEYOLO_POLICY_PYTHON").expect("set SAFEYOLO_POLICY_PYTHON"),
         )

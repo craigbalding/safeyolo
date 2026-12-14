@@ -1,5 +1,6 @@
 """Exercise the published CI selection with real Git history and required gates."""
 
+import copy
 import json
 import os
 import re
@@ -11,6 +12,8 @@ from pathlib import Path
 
 import pytest
 import yaml
+
+from scripts import select_ci_checks
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,6 +41,25 @@ def write_candidate(path):
                     if path.name == "Cargo.lock" and path.parent.name == "proxy" else "candidate\n")
 
 
+@pytest.mark.parametrize("filename", ["ci.yml", "proxy-rust.yml", "pages.yml", "dispatch-publication.yml"])
+@pytest.mark.parametrize("python_fallback", [False, True])
+def test_workflow_yaml_loader_preserves_standard_safe_values(monkeypatch, filename, python_fallback):
+    source = (ROOT / ".github/workflows" / filename).read_bytes()
+    expected = yaml.safe_load(source)
+    if python_fallback:
+        monkeypatch.delattr(yaml, "CSafeLoader", raising=False)
+    assert select_ci_checks.parse_workflow_yaml(source) == expected
+
+
+@pytest.mark.parametrize("source", [b"jobs: [unclosed", b"!!python/tuple [1, 2]"])
+@pytest.mark.parametrize("python_fallback", [False, True])
+def test_workflow_yaml_loader_rejects_malformed_and_unsafe_tags(monkeypatch, source, python_fallback):
+    if python_fallback:
+        monkeypatch.delattr(yaml, "CSafeLoader", raising=False)
+    with pytest.raises(yaml.YAMLError):
+        select_ci_checks.parse_workflow_yaml(source)
+
+
 def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
 
@@ -63,7 +85,7 @@ def run_general(root, base, event="pull_request"):
         script = root / "scripts" / name
         script.parent.mkdir(exist_ok=True)
         shutil.copyfile(ROOT / "scripts" / name, script)
-    steps = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["ci-changes"]["steps"]
+    steps = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["ci-changes"]["steps"]
     step = next(step for step in steps if step.get("id") == "select")
     result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=root,
                             capture_output=True, text=True, check=True,
@@ -80,7 +102,7 @@ def run_native(root, base, event="pull_request"):
         script = root / "scripts" / name
         script.parent.mkdir(exist_ok=True)
         shutil.copyfile(ROOT / "scripts" / name, script)
-    jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
     step = next(step for step in jobs["native-changes"]["steps"] if step.get("id") == "changes")
     subprocess.run(["bash", "-e", "-c", step["run"]], cwd=root, check=True,
                    capture_output=True, text=True,
@@ -90,7 +112,7 @@ def run_native(root, base, event="pull_request"):
 
 
 def admitted_addon_steps(selected, event):
-    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     steps = jobs["test-addons"]["steps"]
     admitted = []
     for step in steps[1:]:
@@ -108,7 +130,7 @@ def admitted_addon_steps(selected, event):
 @pytest.mark.parametrize("reused", ["true", "false", ""])
 @pytest.mark.parametrize("codeql", ["true", "false"])
 def test_general_quick_reuse_skips_preparation_and_preserves_other_checks(event, reused, codeql):
-    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     selection = {"addons": "true", "codeql_tests": codeql}
     substitutions = {
         "github.event_name": event,
@@ -144,9 +166,11 @@ def test_general_quick_reuse_skips_preparation_and_preserves_other_checks(event,
 
 
 def native_producers(native, event, selector_failed=False, *, recheck_result="skipped", recheck_reuse="",
-                     cancelled=False, action="synchronize", rechecks=None):
+                     cancelled=False, action="synchronize", rechecks=None,
+                     macos_result="skipped", macos_coord_proof="", recheck_macos_coord="", head="candidate-head",
+                     policy_proxy=False):
     admitted = []
-    jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
     native = native_schedule_outputs(native)
     rechecks = dict.fromkeys(("recheck-ubuntu", "recheck-macos"), (recheck_result, recheck_reuse)) | (rechecks or {})
     for name, job in jobs.items():
@@ -166,20 +190,71 @@ def native_producers(native, event, selector_failed=False, *, recheck_result="sk
         for key in sorted(jobs["native-changes"]["outputs"], key=len, reverse=True):
             condition = condition.replace(f"needs.native-changes.outputs.{key}", repr(native.get(key, "")))
         condition = condition.replace("needs.native-changes.result", repr("failure" if selector_failed else "success"))
+        condition = condition.replace("needs.macos-pr.result", repr(macos_result))
+        condition = condition.replace("needs.macos-pr.outputs.coord_proof", repr(macos_coord_proof))
+        condition = condition.replace("needs.recheck-macos.outputs.reuse_macos_coord", repr(recheck_macos_coord))
+        condition = condition.replace("(github.event.pull_request.head.sha || github.sha)", repr(head))
         for check, platform in (("recheck-ubuntu", "linux"), ("recheck-macos", "macos")):
             condition = condition.replace(f"needs.{check}.outputs.reuse_{platform}", repr(rechecks[check][1]))
         condition = condition.replace("!cancelled()", repr(not cancelled)).replace("!failure()", repr(not selector_failed))
         condition = condition.replace("github.event_name", repr(event)).replace("github.event.action", repr(action))
         condition = condition.replace("!inputs.packages_only", "True")
+        condition = condition.replace("!inputs.policy_proxy_only", repr(not policy_proxy))
         if eval("(" + condition.replace("&&", "and").replace("||", "or") + ")", {"__builtins__": {}}, {}):
             admitted.append(name)
     return admitted
 
 
+@pytest.mark.parametrize("policy,packages,source,ref,allowed", [
+    ("true", "false", "a" * 40, "refs/heads/master", True),
+    ("true", "true", "a" * 40, "refs/heads/master", False),
+    ("false", "false", "a" * 40, "refs/heads/master", False),
+    ("true", "false", "", "refs/heads/master", False),
+    ("true", "false", "master", "refs/heads/master", False),
+    ("true", "false", "b" * 40, "refs/heads/master", False),
+    ("true", "false", "a" * 40, "refs/heads/feature", False),
+    ("true", "false", "a" * 40, "refs/tags/master", False),
+    ("true", "false", "$(exit 0)", "refs/heads/master", False),
+])
+def test_policy_proxy_dispatch_selects_only_the_existing_verified_producer(
+    tmp_path, policy, packages, source, ref, allowed,
+):
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    selector = workflow["jobs"]["native-changes"]
+    step = next(step for step in selector["steps"] if step.get("id") == "changes")
+    assert step["env"]["POLICY_PROXY_ONLY"] == "${{ inputs.policy_proxy_only }}"
+    assert step["env"]["PACKAGES_ONLY"] == "${{ inputs.packages_only }}"
+    assert step["env"]["SOURCE_REVISION"] == "${{ inputs.source_revision }}"
+    assert step["env"]["DEFAULT_BRANCH"] == "${{ github.event.repository.default_branch }}"
+    output = tmp_path / "selection"
+    result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=ROOT, capture_output=True, text=True,
+                            env=os.environ | {"EVENT": "workflow_dispatch", "POLICY_PROXY_ONLY": policy,
+                                              "PACKAGES_ONLY": packages, "SOURCE_REVISION": source,
+                                              "DEFAULT_BRANCH": "master", "GITHUB_REF": ref, "GITHUB_SHA": "a" * 40,
+                                              "GITHUB_OUTPUT": str(output), "BASH_ENV": os.devnull}, timeout=10)
+    if not allowed:
+        assert result.returncode != 0 and "Cannot select native checks" in result.stderr
+        assert not output.exists()
+        return
+    assert result.returncode == 0, result.stderr
+    selected = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    assert selected == {"policy": "true", "policy_tests": "true"}
+    assert native_producers(selected, "workflow_dispatch", policy_proxy=True) == ["policy-control"]
+    for skipped in ("workflow-parser", "pr-validation"):
+        assert next(step for step in selector["steps"] if step.get("id") == skipped)["if"] == "github.event_name != 'workflow_dispatch'"
+
+
+def coord_runners(native, event, **primary):
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
+    admitted = native_producers(native, event, **primary)
+    return [runner for key in ("coord-client", "coord-client-macos") if key in admitted
+            for runner in jobs[key]["strategy"]["matrix"]["os"]]
+
+
 def native_schedule_outputs(native):
     """Resolve the workflow's sharing decision from the real selector outputs."""
     native = dict(native)
-    outputs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["native-changes"]["outputs"]
+    outputs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["native-changes"]["outputs"]
     for shared in ("shared_linux_process", "shared_linux_coord"):
         condition = outputs[shared].strip().removeprefix("${{").removesuffix("}}")
         for key in sorted(outputs, key=len, reverse=True):
@@ -197,23 +272,202 @@ def native_schedule_outputs(native):
     ("push", {"rust": "true", "coord": "true", "pending_ubuntu": "retained run"}, False),
     ("pull_request", {"coord": "true", "guest": "true"}, False),
     ("pull_request", {"coord": "true"}, False),
+    ("pull_request", {"coord": "true", "coord_timeline_only": "true"}, False),
 ])
 def test_linux_coord_shares_only_a_fresh_full_build(event, native, shared):
-    jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
-    value = native_schedule_outputs(native)["shared_linux_coord"]
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
+    outputs = native_schedule_outputs(native)
+    value = outputs["shared_linux_coord"]
     assert (value == "true") is shared
-    matrix = jobs["coord-client"]["strategy"]["matrix"]["os"]
     runner = jobs["focused-pr"]["runs-on"]
-    resolved = []
-    for expression in (matrix, runner):
-        condition = expression.removeprefix("${{").removesuffix("}}").strip()
-        condition = condition.replace("needs.native-changes.outputs.shared_linux_coord", repr(value))
-        resolved.append(eval(condition.replace("&&", "and").replace("||", "or"),
-                             {"__builtins__": {}, "fromJSON": json.loads}, {}))
-    expected_coord = ["macos-latest"] if shared else ["ubuntu-24.04", "macos-latest"]
-    assert resolved == [expected_coord, "ubuntu-24.04" if shared else "ubuntu-latest"]
+    condition = runner.removeprefix("${{").removesuffix("}}").strip()
+    condition = condition.replace("needs.native-changes.outputs.shared_linux_coord", repr(value))
+    resolved = eval(condition.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {})
+    expected_coord = ["macos-latest"] if shared else ["ubuntu-24.04"]
+    if not shared and native.get("coord_timeline_only") != "true":
+        expected_coord.append("macos-latest")
+    assert coord_runners(native, event) == expected_coord
+    assert resolved == ("ubuntu-24.04" if shared else "ubuntu-latest")
     if shared:
         assert "focused-pr" in native_producers(native, event)
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("shared_linux", [False, True])
+@pytest.mark.parametrize("result,proof", [
+    ("success", "candidate-head"), ("success", "other-head"), ("success", ""),
+    ("skipped", "candidate-head"), ("failure", "candidate-head"),
+    ("cancelled", "candidate-head"), ("in_progress", "candidate-head"),
+])
+def test_macos_coord_fallback_requires_successful_matching_primary(event, shared_linux, result, proof):
+    native = dict.fromkeys(("rust", "coord", "coord_tests", "macos", "proxy_dependency_tests"), "true")
+    if not shared_linux:
+        native["reuse_linux"] = "true"
+    covered = result == "success" and proof == "candidate-head"
+    expected = ([] if shared_linux else ["ubuntu-24.04"]) + ([] if covered else ["macos-latest"])
+    assert coord_runners(native, event, macos_result=result, macos_coord_proof=proof) == expected
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
+    assert jobs["coord-client"]["needs"] == "native-changes"
+    assert jobs["coord-client-macos"]["needs"] == ["native-changes", "macos-pr", "recheck-macos"]
+    assert jobs["coord-client"]["steps"] is jobs["coord-client-macos"]["steps"]
+
+
+@pytest.mark.parametrize(("qualified", "completed", "queued", "fallback"), [
+    (True, True, False, False),
+    (True, False, True, False),
+    (True, False, False, True),
+    (False, True, False, True),
+    (False, False, True, True),
+])
+def test_macos_coord_fallback_reuses_only_qualified_mac_proof(qualified, completed, queued, fallback):
+    native = dict.fromkeys(("rust", "coord", "coord_tests", "macos", "proxy_dependency_tests"), "true")
+    native.update(reuse_macos_coord=str(qualified and completed).lower(), reuse_macos=str(completed).lower())
+    rechecks = {"recheck-macos": ("success", "true")} if queued else {}
+    jobs = native_producers(native, "push", rechecks=rechecks,
+                            recheck_macos_coord=str(qualified and queued).lower())
+    assert ("coord-client-macos" in jobs) is fallback
+
+
+@pytest.mark.parametrize("change", [None, "absent", "runner", "source", "compiler", "environment", "python",
+                                   "features", "profile", "unit", "bootstrap", "policy", "missing library",
+                                   "skipped library", "ignored library failure", "proof before bootstrap"])
+def test_macos_coord_shared_inputs_keep_the_fallback_on_mismatch(change):
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    primary = workflow["jobs"]["macos-pr"]
+    steps = {step.get("name"): step for step in primary["steps"]}
+    library = steps["Test the changed macOS proxy dependency closure"]
+    if change == "absent":
+        del workflow["jobs"]["macos-pr"]
+    elif change == "runner":
+        primary["runs-on"] = "macos-13"
+    elif change == "source":
+        primary["steps"][0]["with"]["ref"] = "different-source"
+    elif change == "compiler":
+        steps["Install the pinned Rust toolchain"]["run"] += "rustup override set stable\n"
+    elif change == "environment":
+        primary["env"]["RUSTFLAGS"] = "-C opt-level=0"
+    elif change == "python":
+        steps["Prepare platform test dependencies"]["run"] = "uv sync --frozen --group dev --python 3.13"
+    elif change == "features":
+        build = steps["Build the shared macOS Coord and host callers"]
+        build["run"] = build["run"].replace("--locked", "--locked --features vz", 1)
+    elif change == "profile":
+        library["run"] = library["run"].replace("--release", "--profile dev")
+    elif change == "unit":
+        direct = steps["Test affected Coord and direct MCP contracts on macOS"]
+        direct["run"] = direct["run"].replace("--lib", "--tests")
+    elif change == "bootstrap":
+        steps["Test current native Coord bootstrap and refusal boundaries on macOS"]["env"]["SAFEYOLO_NATIVE_CLI"] = "/different/cli"
+    elif change == "policy":
+        steps["Test the affected policy implementation alongside Coord on macOS"]["if"] = "false"
+    elif change == "missing library":
+        primary["steps"].remove(library)
+    elif change == "skipped library":
+        library["if"] = "false"
+    elif change == "ignored library failure":
+        library["continue-on-error"] = True
+    elif change == "proof before bootstrap":
+        proof = steps["Record the shared macOS Coord proof"]
+        primary["steps"].remove(proof)
+        before = primary["steps"].index(steps["Test current native Coord bootstrap and refusal boundaries on macOS"])
+        primary["steps"].insert(before, proof)
+    assert select_ci_checks.macos_coord_inputs_match(workflow) is (change is None)
+
+
+@pytest.mark.parametrize("matching", [False, True])
+def test_macos_coord_proof_command_records_only_its_matching_git_source(history, matching):
+    root, _ = history
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    if not matching:
+        workflow["jobs"]["macos-pr"]["env"]["RUSTFLAGS"] = "different flags"
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    path.write_text(yaml.safe_dump(workflow))
+    script = root / "scripts/select_ci_checks.py"
+    script.parent.mkdir()
+    shutil.copyfile(ROOT / "scripts/select_ci_checks.py", script)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "actual primary proof source")
+    commands = root / "commands"
+    commands.mkdir()
+    uv = commands / "uv"
+    uv.write_text('#!/bin/sh\nset -e\nshift 3\nexec "$PROOF_PYTHON" "$@"\n')
+    uv.chmod(0o755)
+    output = root / ".git/proof"
+    proof = next(step for step in workflow["jobs"]["macos-pr"]["steps"] if step.get("id") == "coord-proof")
+    subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", proof["run"]], cwd=root, check=True,
+                   capture_output=True, text=True,
+                   env=dict(os.environ, PATH=str(commands) + os.pathsep + os.environ["PATH"],
+                            PROOF_PYTHON=sys.executable, GITHUB_OUTPUT=str(output), BASH_ENV=os.devnull))
+    assert (output.read_text() if output.exists() else "") == (f"head={git(root, 'rev-parse', 'HEAD')}\n" if matching else "")
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+@pytest.mark.parametrize("base_library", [False, True])
+@pytest.mark.parametrize("base_combined", [False, True])
+@pytest.mark.parametrize("with_unknown", [None, "step", "output"])
+def test_shared_macos_workflow_selects_the_transferred_library_and_platform_proof(history, event, base_library, base_combined, with_unknown):
+    root, _ = history
+    current = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    before = copy.deepcopy(current)
+    transferred = {step["name"] for step in select_ci_checks.macos_coord_steps(before["jobs"]["coord-client"])}
+    primary = before["jobs"]["macos-pr"]
+    primary["steps"] = [step for step in primary["steps"] if step.get("name") not in transferred]
+    primary.pop("outputs")
+    if not base_library:
+        primary["steps"] = [step for step in primary["steps"] if step.get("name") != "Test the changed macOS proxy dependency closure"]
+        for step in primary["steps"]:
+            if step.get("name") in {"Install the pinned Rust toolchain", "Restore Rust dependency cache",
+                                    "Restore macOS workspace outputs", "Enable macOS incremental compilation"}:
+                step["if"] = "needs.native-changes.outputs.rust == 'true'"
+    del before["jobs"]["coord-client-macos"]
+    separate = before["jobs"]["coord-client"]
+    separate["if"] = "needs.native-changes.outputs.coord == 'true'"
+    separate["strategy"]["matrix"]["os"] = (
+        "${{ fromJSON(needs.native-changes.outputs.coord_timeline_only == 'true' && '[\"ubuntu-24.04\"]' || "
+        "needs.native-changes.outputs.shared_linux_coord == 'true' && '[\"macos-latest\"]' || '[\"ubuntu-24.04\",\"macos-latest\"]') }}"
+    )
+    if base_combined:
+        build = next(step for step in separate["steps"] if step.get("name") == "Build Coord and its affected host API callers")
+        prefix = "scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml"
+        lines = build["run"].splitlines()
+        build["run"] = f'{prefix} --bin safeyolo-coord --bin safeyolo --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/coord-build.json"\n' + "\n".join(lines[2:]) + "\n"
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    path.write_text(yaml.safe_dump(before))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "separate Mac producer base")
+    base = git(root, "rev-parse", "HEAD")
+    if with_unknown == "step":
+        current["jobs"]["macos-pr"]["steps"].append({"name": "Unclassified Mac probe", "run": "false"})
+    elif with_unknown == "output":
+        current["jobs"]["macos-pr"]["outputs"]["unclassified"] = "${{ steps.unclassified.outputs.value }}"
+    path.write_text(yaml.safe_dump(current))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "shared Mac producer and fallback")
+    if with_unknown:
+        with pytest.raises(subprocess.CalledProcessError) as failed:
+            run_native(root, base, event)
+        assert "unclassified native" in failed.value.stderr
+        output = root / ".git/native-selection"
+        assert not output.exists() or not output.read_text().strip()
+        return
+    native = run_native(root, base, event)
+    assert {"rust", "macos", "proxy_dependency_tests", "coord", "coord_tests"} <= native.keys()
+    assert {"macos-pr", "coord-client-macos"} <= set(native_producers(native, event))
+    general, _ = run_general(root, base, event)
+    assert general["native_input_tests"] == general["lint"] == "true"
+
+
+def test_macos_transfer_validation_preserves_its_input_recipe():
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
+    steps = select_ci_checks.macos_coord_steps(jobs["coord-client-macos"])
+    retained = copy.deepcopy(steps)
+    primary = jobs["macos-pr"]
+    before = primary | {"steps": [step for step in primary["steps"] if step not in steps]}
+    for _ in range(2):
+        select_ci_checks.validate_added_native_steps("macos-pr", before, primary, steps)
+        assert steps == retained
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -224,7 +478,7 @@ def test_shared_linux_coord_workflow_preserves_transferred_proof(history, event,
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
     current = (ROOT / ".github/workflows/proxy-rust.yml").read_text()
-    workflow = yaml.safe_load(current)
+    workflow = select_ci_checks.parse_workflow_yaml(current)
     jobs = workflow["jobs"]
     jobs["native-changes"]["outputs"].pop("shared_linux_coord")
     jobs["coord-client"]["strategy"]["matrix"]["os"] = ["ubuntu-24.04", "macos-latest"]
@@ -248,7 +502,7 @@ def test_shared_linux_coord_workflow_preserves_transferred_proof(history, event,
     git(root, "add", ".")
     git(root, "commit", "-qm", "separate Linux producers")
     base = git(root, "rev-parse", "HEAD")
-    candidate = yaml.safe_load(current)
+    candidate = select_ci_checks.parse_workflow_yaml(current)
     if altered:
         if altered == "pair command":
             for job in ("coord-client", "focused-pr"):
@@ -272,7 +526,7 @@ def test_shared_linux_coord_workflow_preserves_transferred_proof(history, event,
     else:
         selected = run_native(root, base, event)
         assert {"rust", "linux", "coord", "coord_source", "coord_tests", "circuit_unit_tests"} <= selected.keys()
-        assert native_producers(selected, event) == ["coord-client", "focused-pr"]
+        assert native_producers(selected, event) == ["coord-client-macos", "focused-pr"]
 
 
 def assert_no_native_producers(native, event, selector_failed=False):
@@ -282,7 +536,7 @@ def assert_no_native_producers(native, event, selector_failed=False):
 def native_process_platforms(selected, event):
     if "native-process-contracts" not in native_producers(selected, event):
         return []
-    job = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["native-process-contracts"]
+    job = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["native-process-contracts"]
     expression = job["strategy"]["matrix"]["os"].removeprefix("${{").removesuffix("}}")
     for key in sorted(selected, key=len, reverse=True):
         expression = expression.replace(f"needs.native-changes.outputs.{key}", repr(selected[key]))
@@ -338,8 +592,8 @@ def test_ubuntu_coalescing_does_not_select_unchanged_macos_assertions(history, e
     root, _ = history
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
-    candidate = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
-    before = yaml.safe_load(yaml.safe_dump(candidate))
+    candidate = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    before = select_ci_checks.parse_workflow_yaml(yaml.safe_dump(candidate))
     job = before["jobs"]["native-process-contracts"]
     job["if"] = (
         "needs.native-changes.outputs.rust != 'true' && "
@@ -374,8 +628,8 @@ def test_ubuntu_coalescing_does_not_select_unchanged_macos_assertions(history, e
     selected = native_schedule_outputs(run_native(root, base, event))
     assert selected["desktop_tests"] == "true"
     assert selected["shared_linux_process"] == str(not coord).lower()
-    assert native_producers(selected, event) == (["native-process-contracts"] if platforms else []) + [
-        "coord-client" if coord else "policy-control"]
+    assert native_producers(selected, event) == (["native-process-contracts"] if platforms else []) + (
+        ["coord-client", "coord-client-macos"] if coord else ["policy-control"])
     assert native_process_platforms(selected, event) == platforms
     assert not {"rust", "guest", "macos", "guest_command_tests"} & selected.keys()
     if filename is None:
@@ -451,7 +705,7 @@ def test_independent_path_conditions_require_complete_change(history, workflow_n
         script.parent.mkdir()
         shutil.copyfile(ROOT / "scripts/select_ci_checks.py", script)
 
-    workflow = yaml.safe_load((ROOT / ".github/workflows" / workflow_name).read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows" / workflow_name).read_text())
     steps = workflow["jobs"][job_name]["steps"]
     gate = next(step for step in steps if step.get("id") == "classify-change")
     assert steps[1] == gate
@@ -487,7 +741,7 @@ def test_pr_candidate_cannot_classify_own_unknown_input(history, workflow_name, 
     git(root, "add", ".")
     git(root, "commit", "-qm", "trusted classifier")
     base = git(root, "rev-parse", "HEAD")
-    workflow = yaml.safe_load((ROOT / ".github/workflows" / workflow_name).read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows" / workflow_name).read_text())
     steps = workflow["jobs"][job_name]["steps"]
     gate = next(step for step in steps if step.get("id") == step_id)
     assert steps.index(gate) < next(index for index, step in enumerate(steps) if step.get("name") == next_step)
@@ -532,7 +786,7 @@ def test_pages_recovers_exact_base_for_a_multi_commit_push(history):
     with pytest.raises(subprocess.CalledProcessError):
         git(runner, "cat-file", "-e", f"{base}^{{commit}}")
 
-    workflow = yaml.safe_load((ROOT / ".github/workflows/pages.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/pages.yml").read_text())
     steps = workflow["jobs"]["build"]["steps"]
     gate = next(step for step in steps if step.get("id") == "classify-change")
     result = subprocess.run(["bash", "-e", "-c", gate["run"]], cwd=runner, capture_output=True, text=True,
@@ -580,7 +834,7 @@ def test_shared_workflow_changes_only_select_hyperlight_for_a_producer(history, 
     changed = root / path
     changed.parent.mkdir(parents=True)
     if path == ".github/workflows/proxy-rust.yml":
-        workflow = yaml.safe_load((ROOT / path).read_text())
+        workflow = select_ci_checks.parse_workflow_yaml((ROOT / path).read_text())
         changed.write_text(yaml.safe_dump(workflow))
         git(root, "add", ".")
         git(root, "commit", "-qm", "classified native workflow base")
@@ -661,7 +915,7 @@ def test_circuit_inputs_use_affected_proxy_checks(history, paths, expected, prod
     if producers == ["policy-control"]:
         general, _ = run_general(root, base, event)
         assert {name for name, enabled in general.items() if enabled == "true"} == {"lint"}
-        steps = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["policy-control"]["steps"]
+        steps = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["policy-control"]["steps"]
         build = next(step for step in steps if step.get("name") == "Build only the required proxy and CLI")
         condition = build["if"].replace("steps.policy_runtime.outputs.reused", "'false'")
         condition = condition.replace("steps.proof.outputs.reused", "'false'").replace("github.event_name", repr(event))
@@ -708,7 +962,7 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     assert_no_native_producers(native, event)
     selected, _ = run_general(root, base, event)
     assert selected == {"cli": "false", "addons": "false", "lint": "true", "site": "false", "codeql_tests": "true", "native_input_tests": "false"}
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())
     steps = workflow["jobs"]["test-addons"]["steps"]
     assert admitted_addon_steps(selected, event) == ["checkout", "Install uv", "Set up Python ${{ matrix.python-version }}",
                         "Install dependencies", "Test CodeQL selection and tooling"]
@@ -732,7 +986,10 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     (["tests/proxy_contracts/test_operator_budgets.py"], {"policy_tests": "true", "policy": "true"}),
     (["proxy/coord-client/src/coord_tools.rs"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     (["cli/tests/test_coord_mcp_adapter.py"], {"coord_tests": "true", "coord": "true"}),
-    (["tests/proxy_contracts/test_work_timeline.py"], {"coord_tests": "true", "coord": "true"}),
+    (["tests/proxy_contracts/test_work_timeline.py"], {"coord_tests": "true", "coord": "true", "coord_timeline_only": "true"}),
+    (["tests/proxy_contracts/test_work_timeline.py", "unclassified-input"], None),
+    (["proxy/operator-output/src/lib.rs", "proxy/operator-output/tests/coord_output.rs", "unclassified-input"], None),
+    (["proxy/operator-output/src/help.rs", "proxy/operator-output/src/detail.rs", "unclassified-input"], None),
     (["proxy/coord/src/main.rs", "proxy/coord-client/src/coord_tools.rs"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     (["proxy/src/flow_store/query.rs"], {"storage_components_only": "true", "storage_callers": "true"}),
     (["proxy/src/trace/lib.rs"], {"storage_components_only": "true", "storage_callers": "true"}),
@@ -814,6 +1071,10 @@ def test_native_routing_keeps_component_and_shared_consumers(history, paths, exp
     ("unknown-linux-action", None),
     ("shared-environment", ["focused-pr", "macos-pr"]),
     ("shared-policy-consumer", ["focused-pr", "macos-pr"]),
+    ("policy-dispatch", []),
+    ("policy-dispatch-unknown", None),
+    ("policy-dispatch-default", None),
+    ("policy-dispatch-concurrency", None),
     ("mixed-project-fixtures", ["project-contracts"]),
     ("mixed-runtime", ["focused-pr"]),
     ("mixed-fixture-runtime", ["focused-pr"]),
@@ -826,7 +1087,17 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
     root, _ = history
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
-    workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    if change.startswith("policy-dispatch"):
+        inputs = workflow[True]["workflow_dispatch"]["inputs"]
+        inputs.pop("policy_proxy_only")
+        inputs["source_revision"]["description"] = "Required full default-branch source SHA for packages_only"
+        workflow["concurrency"]["group"] = workflow["concurrency"]["group"].replace(
+            "${{ inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '') }}",
+            "${{ inputs.packages_only && inputs.package_architecture || '' }}",
+        )
+        job = workflow["jobs"]["host-executor"]
+        job["if"] = job["if"].replace(" && !inputs.policy_proxy_only", "")
     if change == "removed-duplicate":
         workflow["jobs"]["focused-pr"]["steps"].append({
             "name": "Validate native workflow contracts before build preparation",
@@ -836,7 +1107,15 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow comparison base")
     base = git(root, "rev-parse", "HEAD")
-    if change in {"policy-consumer", "mixed-runtime", "shared-policy-consumer", "policy-and-project-consumers"}:
+    if change.startswith("policy-dispatch"):
+        workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+        if change == "policy-dispatch-unknown":
+            workflow[True]["workflow_dispatch"]["inputs"]["unknown"] = {"type": "boolean", "default": False}
+        elif change == "policy-dispatch-default":
+            workflow[True]["workflow_dispatch"]["inputs"]["policy_proxy_only"]["default"] = True
+        elif change == "policy-dispatch-concurrency":
+            workflow["concurrency"]["cancel-in-progress"] = False
+    elif change in {"policy-consumer", "mixed-runtime", "shared-policy-consumer", "policy-and-project-consumers"}:
         step = next(step for step in workflow["jobs"]["policy-control"]["steps"]
                     if step.get("name") == "Test native policy matching and gateway boundaries")
         step["run"] += " --strict-markers"
@@ -962,12 +1241,98 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("replacement", ["new-action", "new-pin", "renamed-action", "duplicate"])
-def test_native_checkout_keeps_action_identity(history, event, replacement):
+@pytest.mark.parametrize("change", [
+    "desktop-assertions", "linux-prerequisites", "both", "unknown-desktop-command",
+    "unknown-prerequisite-command", "unknown-guard", "unknown-job-setting", "unknown-step",
+])
+def test_desktop_workflow_move_selects_shared_process_consumers(history, event, change):
     root, _ = history
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
-    workflow = yaml.safe_load((ROOT / path.relative_to(root)).read_text())
+    current = select_ci_checks.parse_workflow_yaml((ROOT / path.relative_to(root)).read_text())
+    previous = copy.deepcopy(current)
+    desktop_arguments = ("tests/proxy_contracts/test_native_desktop.py tests/proxy_contracts/test_native_desktop_approvals.py\n"
+                         "          tests/proxy_contracts/test_native_desktop_delegation.py tests/proxy_contracts/test_native_desktop_optional.py\n"
+                         "          tests/proxy_contracts/test_native_web_publication.py")
+    for key in ("native-process-contracts", "policy-control"):
+        steps = previous["jobs"][key]["steps"]
+        if change != "desktop-assertions":
+            setup = next(step for step in steps if step.get("name") == "Install Linux process test prerequisites")
+            setup["run"] = setup["run"].replace("socat tmux uidmap", "tmux uidmap")
+        if change != "linux-prerequisites":
+            assertions = next(step for step in steps if step.get("name") == "Run changed public CLI and host assertions")
+            assert desktop_arguments in assertions["run"]
+            assertions["run"] = assertions["run"].replace(desktop_arguments, "tests/proxy_contracts/test_native_desktop_approvals.py")
+    if change != "linux-prerequisites":
+        steps = previous["jobs"]["focused-pr"]["steps"]
+        index = next(index for index, step in enumerate(steps)
+                     if step.get("name") == "Test native desktop and approval process contracts")
+        steps[index:index + 1] = [
+            {"name": "Test native approval process contracts", "if": "needs.native-changes.outputs.rust == 'true'",
+             "env": {"SAFEYOLO_BUILD_PROFILE": "production"},
+             "run": 'uv run --frozen pytest -q tests/proxy_contracts/test_native_desktop_approvals.py --basetemp "$RUNNER_TEMP/native-approvals"'},
+            {"name": "Test native desktop presentation and host entry", "if": "needs.native-changes.outputs.rust == 'true'",
+             "working-directory": "proxy", "run": "../scripts/cargo_with_space.sh test --release --locked --test desktop_native"},
+        ]
+    path.write_text(yaml.safe_dump(previous))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "desktop Rust and approval process consumers")
+    base = git(root, "rev-parse", "HEAD")
+
+    process = current["jobs"]["native-process-contracts"]
+    focused = next(step for step in current["jobs"]["focused-pr"]["steps"]
+                   if step.get("name") == "Test native desktop and approval process contracts")
+    if change == "unknown-desktop-command":
+        focused["run"] += "\nunclassified-command\n"
+    elif change == "unknown-prerequisite-command":
+        for key in ("native-process-contracts", "policy-control"):
+            setup = next(step for step in current["jobs"][key]["steps"]
+                         if step.get("name") == "Install Linux process test prerequisites")
+            setup["run"] += "unclassified-command\n"
+    elif change == "unknown-guard":
+        focused["if"] = "false"
+    elif change == "unknown-job-setting":
+        process["if"] = "false"
+    elif change == "unknown-step":
+        process["steps"].append({"name": "Unmapped preparation", "run": "true"})
+    path.write_text(yaml.safe_dump(current))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "desktop executable consumers and shared prerequisites")
+    if change.startswith("unknown-"):
+        for runner, output in ((run_native, "native-selection"), (run_general, "selection")):
+            with pytest.raises(subprocess.CalledProcessError):
+                runner(root, base, event)
+            assert not (root / ".git" / output).exists()
+        return
+
+    selected = run_native(root, base, event)
+    assert selected["desktop_tests"] == selected["policy"] == selected["policy_tests"] == "true"
+    assert not {"rust", "guest", "macos", "linux", "coord", "guest_command_tests", "policy_source"} & selected.keys()
+    if change == "desktop-assertions":
+        assert not {"cli_tests", "host_tests", "host_journey_tests"} & selected.keys()
+        assert native_producers(selected, event) == ["policy-control"]
+    else:
+        assert all(selected[flag] == "true" for flag in ("cli_tests", "host_tests", "host_journey_tests"))
+        assert native_producers(selected, event) == ["native-process-contracts", "policy-control"]
+    # The existing sharing expression runs every selected Linux process group
+    # through policy-control; the process job retains its macOS assertions.
+    assert native_schedule_outputs(selected)["shared_linux_process"] == "true"
+    _, general_output = run_general(root, base, event)
+    assert json.loads(general_output.splitlines()[-1])["native_workflow_changed"] is True
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("replacement", ["new-action", "new-pin", "renamed-action", "duplicate"])
+@pytest.mark.parametrize("reuse", [False, True])
+def test_native_checkout_keeps_action_identity(history, event, replacement, reuse):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / path.relative_to(root)).read_text())
+    if not reuse:
+        fallback = workflow["jobs"]["coord-client-macos"]
+        fallback["needs"].remove("recheck-macos")
+        fallback["if"] = select_ci_checks.MACOS_COORD_PRIMARY_FALLBACK_IF
     path.write_text(yaml.safe_dump(workflow))
     git(root, "add", ".")
     git(root, "commit", "-qm", "before checkout change")
@@ -996,12 +1361,12 @@ def test_native_checkout_keeps_action_identity(history, event, replacement):
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("workflow_name,job_name", [("ci.yml", "ci-changes"), ("proxy-rust.yml", "native-changes")])
-@pytest.mark.parametrize("change", ["website", "budget", "unknown", "workflow"])
-def test_actual_selection_needs_yaml_only_for_native_workflow_changes(history, event, workflow_name, job_name, change):
+@pytest.mark.parametrize("change", ["website", "budget", "unknown", "workflow", "general-workflow"])
+def test_actual_selection_installs_yaml_only_for_workflow_changes(history, event, workflow_name, job_name, change):
     root, _ = history
     native = root / ".github/workflows/proxy-rust.yml"
     native.parent.mkdir(parents=True)
-    definition = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    definition = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
     native.write_text(yaml.safe_dump(definition))
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow parser base")
@@ -1009,6 +1374,8 @@ def test_actual_selection_needs_yaml_only_for_native_workflow_changes(history, e
     if change == "workflow":
         definition["env"]["RUSTFLAGS"] = "--cfg fixture_build"
         native.write_text(yaml.safe_dump(definition))
+    elif change == "general-workflow":
+        (native.parent / "ci.yml").write_text("candidate\n")
     else:
         path = root / ("website/index.html" if change == "website" else "proxy/src/policy/budgets.rs")
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1021,7 +1388,7 @@ def test_actual_selection_needs_yaml_only_for_native_workflow_changes(history, e
         target = root / "scripts" / name
         target.parent.mkdir(exist_ok=True)
         shutil.copyfile(ROOT / "scripts" / name, target)
-    steps = yaml.safe_load((ROOT / ".github/workflows" / workflow_name).read_text())["jobs"][job_name]["steps"]
+    steps = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows" / workflow_name).read_text())["jobs"][job_name]["steps"]
     parser = next(step for step in steps if step.get("id") == "workflow-parser")
     select = next(step for step in steps if step.get("id") == ("select" if job_name == "ci-changes" else "changes"))
     setup = [step for step in steps if step.get("name") in {"Install uv for workflow selection", "Install the workflow parser"}]
@@ -1044,7 +1411,8 @@ def test_actual_selection_needs_yaml_only_for_native_workflow_changes(history, e
         assert result.returncode != 0 and not output.exists()
         return
     assert result.returncode == 0, result.stderr
-    assert output.read_text() == f"changed={str(change == 'workflow').lower()}\n"
+    needs_yaml = change == "workflow" or (change == "general-workflow" and job_name == "ci-changes")
+    assert output.read_text() == f"changed={str(needs_yaml).lower()}\n"
     output.unlink()
     result = subprocess.run(["bash", "-e", "-c", select["run"]], cwd=root, env=environment,
                             capture_output=True, text=True)
@@ -1095,6 +1463,9 @@ def test_standalone_coord_manifest_selects_lint_and_focused_coord(history, event
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize(("paths", "guest_source_changed"), [
     (["cli/tests/test_coord_mcp_adapter.py"], False),
+    (["tests/proxy_contracts/test_work_timeline.py"], False),
+    (["tests/proxy_contracts/test_work_timeline.py", "cli/tests/test_coord_mcp_adapter.py"], False),
+    (["tests/proxy_contracts/test_work_timeline.py", "proxy/coord-client/src/coord_tools.rs"], True),
     (["tests/proxy_contracts/test_work_timeline.py", "proxy/src/policy/budgets.rs"], False),
     (["proxy/coord/src/main.rs"], True),
     (["proxy/coord-client/src/coord_tools.rs"], True),
@@ -1108,13 +1479,23 @@ def test_focused_coord_compiles_guest_only_for_source_inputs(history, paths, gue
     git(root, "add", ".")
     git(root, "commit", "-qm", "Coord input")
     selected = run_native(root, base, event)
-    assert native_producers(selected, event) == ["coord-client"]
-    job = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["coord-client"]
+    job = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["coord-client"]
+    timeline_only = paths == ["tests/proxy_contracts/test_work_timeline.py"]
+    assert native_producers(selected, event) == (["coord-client"] if timeline_only else ["coord-client", "coord-client-macos"])
+    assert coord_runners(selected, event) == (["ubuntu-24.04"] if timeline_only else ["ubuntu-24.04", "macos-latest"])
     steps = {step.get("name"): step for step in job["steps"]}
     host_setup = steps["Prepare Linux host supervision prerequisites"]
     assert host_setup["if"] == "runner.os == 'Linux'"
     assert "uidmap" in host_setup["run"] and "musl" not in host_setup["run"]
     assert steps["Test real MCP, work authority and host supervision without Rust test compilation"]["if"] == "runner.os == 'Linux'"
+    assert (selected.get("coord_timeline_only") == "true") == timeline_only
+    for name in ("Test Coord implementation without root integration targets",
+                 "Test native MCP input, output and refusal contracts",
+                 "Test current native Coord bootstrap and refusal boundaries"):
+        assert steps[name]["if"] == "needs.native-changes.outputs.coord_timeline_only != 'true'"
+        condition = steps[name]["if"].replace("needs.native-changes.outputs.coord_timeline_only",
+                                               repr(selected.get("coord_timeline_only", "")))
+        assert eval(condition, {"__builtins__": {}}, {}) == (not timeline_only)
     guest = steps["Build the changed guest Coord without a guest command"]
     expected_guard = "needs.native-changes.outputs.coord_source == 'true'"
     assert guest["if"] == f"runner.os == 'Linux' && {expected_guard}"
@@ -1125,7 +1506,7 @@ def test_focused_coord_compiles_guest_only_for_source_inputs(history, paths, gue
 
 
 def test_shared_general_selector_remains_a_native_pr_input():
-    workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
     assert "scripts/select_ci_checks.py" in workflow[True]["pull_request"]["paths"]
 
 
@@ -1178,7 +1559,7 @@ def test_shared_native_build_keeps_direct_affected_checks(history, path, check):
     git(root, "commit", "-qm", "mixed native source")
     selected = run_native(root, base)
     assert selected["rust"] == selected[check] == "true"
-    jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
     steps = jobs["focused-pr"]["steps"]
     producer = next(step for step in steps if step.get("id") == "linux_host_inputs")
     name = {"policy_tests": "Test affected budget API and CONNECT contracts with the built proxy",
@@ -1213,7 +1594,10 @@ def test_shared_native_build_keeps_direct_affected_checks(history, path, check):
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("path", ["website/index.html", "tools/site/.gitignore", "tools/site/Cargo.toml", "tools/site/Cargo.lock"])
+@pytest.mark.parametrize("path", [
+    "website/index.html", "tools/site/.gitignore", "tools/site/Cargo.toml", "tools/site/Cargo.lock",
+    ".github/workflows/dispatch-publication.yml", ".github/workflows/pages.yml", "tests/test_check_dispatch_site.py",
+])
 def test_site_only_keeps_required_contexts_without_product_setup(history, event, path):
     root, base = history
     changed = root / path
@@ -1224,7 +1608,9 @@ def test_site_only_keeps_required_contexts_without_product_setup(history, event,
     assert_no_native_producers(run_native(root, base, event), event)
     selected, _ = run_general(root, base, event)
     assert selected == {"cli": "false", "addons": "false", "lint": "false", "site": "true", "codeql_tests": "false", "native_input_tests": "false"}
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())
+    assert all(step.get("name") != "Test site publication contracts"
+               for step in workflow["jobs"]["lint"]["steps"])
     for key in ("test-cli", "test-addons", "lint"):
         job = workflow["jobs"][key]
         if key in ("test-cli", "test-addons"):
@@ -1239,11 +1625,19 @@ def test_site_only_keeps_required_contexts_without_product_setup(history, event,
     ("test_agent_api_budgets.py", "policy-control"),
     ("test_connect_budgets.py", "policy-control"),
     ("test_operator_budgets.py", "policy-control"),
+    ("test_work_timeline.py", "coord-client"),
     ("test_native_help.py", "native-process-contracts"),
     ("test_native_host_cli.py", "native-process-contracts"),
     ("test_native_human_cli.py", "native-process-contracts"),
     ("test_native_host_journeys.py", "native-process-contracts"),
     ("test_native_desktop_approvals.py", "native-process-contracts"),
+    ("test_native_desktop.py", "native-process-contracts"),
+    ("test_native_desktop_delegation.py", "native-process-contracts"),
+    ("test_native_desktop_optional.py", "native-process-contracts"),
+    ("test_native_web_publication.py", "native-process-contracts"),
+    ("desktop_transport.py", "native-process-contracts"),
+    ("desktop.py", "native-process-contracts"),
+    ("../fixtures/desktop-runsc.sh", "native-process-contracts"),
 ])
 def test_focused_native_contract_does_not_run_general_product_suites(history, event, filename, job):
     root, base = history
@@ -1266,6 +1660,8 @@ def test_focused_native_contract_does_not_run_general_product_suites(history, ev
     ("test_native_host_cli.py", "proxy/project/src/adoption.rs", "project-contracts"),
     ("test_native_host_journeys.py", "proxy/component-tests/flow-store/store.rs", "storage-components"),
     ("test_native_desktop_approvals.py", "proxy/src/main.rs", "focused-pr"),
+    ("test_native_desktop.py", "proxy/src/desktop_present.rs", "focused-pr"),
+    ("test_native_web_publication.py", "proxy/src/policy/budgets.rs", "policy-control"),
     ("test_native_host_cli.py", "proxy/src/host_execution/gateway/tests.rs", "gateway-tests"),
 ])
 def test_process_assertions_keep_the_union_without_broadening_other_components(history, event, process_path, other, producer):
@@ -1277,21 +1673,29 @@ def test_process_assertions_keep_the_union_without_broadening_other_components(h
     git(root, "add", ".")
     git(root, "commit", "-qm", "mixed process and component inputs")
     selected = run_native(root, base, event)
-    assert set(native_producers(selected, event)) == (
-        {"focused-pr"} if producer == "focused-pr" else {"native-process-contracts", producer})
+    expected = {"focused-pr"} if producer == "focused-pr" else {"native-process-contracts", producer}
+    if other == "proxy/src/desktop_present.rs":
+        expected.add("macos-pr")
+    if process_path == "test_native_web_publication.py" and producer == "policy-control":
+        expected = {"policy-control"}  # The existing shared Linux runner owns both consumers.
+    if producer == "coord-client":
+        expected.add("coord-client-macos")
+    assert set(native_producers(selected, event)) == expected
     assert "policy_only_merge" not in selected
     assert_no_native_producers(selected, event, selector_failed=True)
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("fixture", ["proxy/component-tests/operator_cli_contract.rs",
+                                     "proxy/operator-output/tests/coord_output.rs"])
 @pytest.mark.parametrize("other,extra_job", [
     (None, None),
     ("proxy/src/policy/budgets.rs", "policy-control"),
     ("proxy/src/main.rs", "focused-pr"),
 ])
-def test_operator_cli_fixtures_use_the_owning_component_without_unrelated_producers(history, event, other, extra_job):
+def test_operator_cli_fixtures_use_the_owning_component_without_unrelated_producers(history, event, fixture, other, extra_job):
     root, base = history
-    paths = ["proxy/component-tests/operator_cli_contract.rs"]
+    paths = [fixture]
     if other:
         paths.append(other)
     for path in paths:
@@ -1314,11 +1718,28 @@ def test_operator_cli_fixtures_use_the_owning_component_without_unrelated_produc
 
 
 @pytest.mark.parametrize("event", ["pull_request", "push"])
-@pytest.mark.parametrize("other", [None, "proxy/src/policy/budgets.rs", "proxy/coord-client/src/coord_tools.rs",
-                                   "proxy/src/http.rs", "proxy/Cargo.lock", "proxy/component-tests/operator_cli_terminal.rs"])
-def test_human_renderer_keeps_component_and_cli_process_proof(history, event, other):
+@pytest.mark.parametrize("other,direct_test", [
+    (None, False),
+    ("proxy/src/policy/budgets.rs", False),
+    ("proxy/coord-client/src/coord_tools.rs", False),
+    ("proxy/src/http.rs", False),
+    ("proxy/Cargo.lock", False),
+    ("proxy/component-tests/operator_cli_terminal.rs", False),
+    ("proxy/operator-output/tests/coord_output.rs", False),
+    ("website/index.html", False),
+    ("proxy/src/operator_cli/Cargo.toml", False),
+    ("website/index.html", True),
+    ("proxy/src/operator_cli/Cargo.toml", True),
+])
+@pytest.mark.parametrize("renderer", ["lib.rs", "help.rs"])
+def test_human_renderer_keeps_component_and_cli_process_proof(history, event, other, direct_test, renderer):
     root, base = history
-    for path in ("proxy/src/operator_cli/src/operator_output.rs", *([other] if other else [])):
+    paths = [f"proxy/operator-output/src/{renderer}"]
+    if other:
+        paths.append(other)
+    if direct_test:
+        paths.append("proxy/operator-output/tests/coord_output.rs")
+    for path in paths:
         changed = root / path
         changed.parent.mkdir(parents=True, exist_ok=True)
         write_candidate(changed)
@@ -1328,9 +1749,17 @@ def test_human_renderer_keeps_component_and_cli_process_proof(history, event, ot
     assert general["lint"] == "true"
     native = run_native(root, base, event)
     assert native["cli_tests"] == native["operator_cli_component_tests"] == "true"
-    assert (native.get("operator_cli_no_default_tests") == "true") == (other == "proxy/component-tests/operator_cli_terminal.rs")
+    assert (native.get("operator_cli_no_default_tests") == "true") == (
+        direct_test or other in ("proxy/component-tests/operator_cli_terminal.rs", "proxy/operator-output/tests/coord_output.rs")
+    )
+    if other == "proxy/operator-output/tests/coord_output.rs":
+        assert set(native) == {"cli_tests", "operator_cli_component_tests", "operator_cli_no_default_tests"}
+        assert general == {"cli": "false", "addons": "false", "lint": "true", "site": "false",
+                           "codeql_tests": "false", "native_input_tests": "false"}
+    if other == "website/index.html":
+        assert general["site"] == "true"
     jobs = set(native_producers(native, event))
-    if other in ("proxy/src/http.rs", "proxy/Cargo.lock"):
+    if other in ("proxy/src/http.rs", "proxy/Cargo.lock", "proxy/src/operator_cli/Cargo.toml"):
         assert "focused-pr" in jobs
         assert "native-process-contracts" not in jobs
     else:
@@ -1340,9 +1769,49 @@ def test_human_renderer_keeps_component_and_cli_process_proof(history, event, ot
             assert native["policy_tests"] == native["policy_unit_tests"] == "true"
         if other == "proxy/coord-client/src/coord_tools.rs":
             expected.add("coord-client")
+            expected.add("coord-client-macos")
             assert native["coord_tests"] == "true"
         assert jobs == expected
         assert not {"rust", "guest", "executor", "macos", "linux"} & native.keys()
+    assert_no_native_producers(native, event, selector_failed=True)
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+@pytest.mark.parametrize("command", ["safeyolo.rs", "safeyolo/handlers.rs", "safeyolo/credential_commands.rs",
+                                     "safeyolo/credential_guidance.rs", "safeyolo/share_launcher.rs"])
+@pytest.mark.parametrize("other", [None, "proxy/src/policy/budgets.rs", "proxy/src/http.rs"])
+def test_mixed_operator_commands_retain_credential_and_host_contracts(history, event, command, other):
+    root, base = history
+    for path in [f"proxy/src/bin/{command}", *([other] if other else [])]:
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "operator command and affected inputs")
+    general, _ = run_general(root, base, event)
+    assert general["lint"] == "true"
+    native = run_native(root, base, event)
+    credential = command in ("safeyolo/credential_commands.rs", "safeyolo/credential_guidance.rs")
+    if credential:
+        assert native["cli_tests"] == native["host_tests"] == "true"
+    if not credential or other == "proxy/src/http.rs":
+        assert native["rust"] == "true"
+        assert native_producers(native, event) == ["focused-pr"]
+    else:
+        assert not {"rust", "guest", "coord", "macos", "linux"} & native.keys()
+        expected = {"native-process-contracts"}
+        if other == "proxy/src/policy/budgets.rs":
+            expected.add("policy-control")
+        assert set(native_producers(native, event)) == expected
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    step = next(step for step in workflow["jobs"]["focused-pr"]["steps"]
+                if step.get("name") == "Test native human CLI contracts")
+    assert step["if"] == "needs.native-changes.outputs.rust == 'true'"
+    assert "test_native_human_cli.py" in step["run"] and "test_native_host_cli.py" in step["run"]
+    process = workflow["jobs"]["native-process-contracts"]
+    run = next(step["run"] for step in process["steps"] if step.get("name") == "Run changed public CLI and host assertions")
+    assert "test_native_human_cli.py" in run and "test_native_host_cli.py" in run
+    assert not re.search(r"cargo_with_space.sh test|cargo test", "\n".join(step.get("run", "") for step in process["steps"]))
     assert_no_native_producers(native, event, selector_failed=True)
 
 
@@ -1412,8 +1881,10 @@ def test_explicit_integration_triggers_keep_full_coverage(history, event):
 @pytest.mark.parametrize("case", ["missing-base", "zero-base", "unreadable-diff", "unclassified", "unclassified-script",
                                   "shared-before-unknown", "unknown-before-shared", "unclassified-manifest",
                                   "general-ci-unknown", "executor-workflow-unknown", "native-contract-unknown", "fuzz-helper", "fuzz-config",
-                                  "command-centre-input", "agent-skill", "nested-input"] + [
-    f"{owner}{suffix}" for owner in ("proxy-package", "proxy-root-rust", "executor-package", "jobs-package", "vm-package", "guest-command-package")
+                                  "command-centre-input", "agent-skill", "nested-input", "diagnostic-input"] + [
+    f"{owner}{suffix}" for owner in ("proxy-package", "proxy-root-rust", "proxy-runtime-unowned",
+                                    "proxy-renderer-unclassified", "proxy-runtime-manifest-suffix",
+                                    "executor-package", "jobs-package", "vm-package", "guest-command-package")
     for suffix in ("", "-mixed")
 ])
 def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history, event, case):
@@ -1442,8 +1913,12 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
         "command-centre-input": "command-centre/macos/Sources/Unclassified.swift",
         "agent-skill": ".agents/skills/unclassified",
         "nested-input": "tests/nested-linux/unclassified.py",
+        "diagnostic-input": "tests/nested-linux/diagnostics/unclassified.sh",
         "proxy-package": "proxy/unclassified-package/src/lib.rs",
         "proxy-root-rust": "proxy/unclassified.rs",
+        "proxy-runtime-unowned": "proxy/runtime/unowned.rs",
+        "proxy-renderer-unclassified": "proxy/operator-output/src/unclassified.rs",
+        "proxy-runtime-manifest-suffix": "proxy/runtime/Cargo.toml.extra",
         "executor-package": "host-executor/unclassified/src/lib.rs",
         "jobs-package": "jobs/unclassified-job/src/main.rs",
         "vm-package": "vm/unclassified/Sources/main.swift",
@@ -1472,7 +1947,7 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
     assert native_failed.value.returncode == 1
     assert not (root / ".git/native-selection").exists()
     assert_no_native_producers({}, event, selector_failed=True)
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())
     for lane in ("lint", "test-cli", "test-addons"):
         job = workflow["jobs"][lane]
         condition = job["if"].removeprefix("${{ ").removesuffix(" }}")
@@ -1485,7 +1960,7 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
         for selected in ("", "true"):
             result = subprocess.run(["bash", "-e", "-c", step["run"]], capture_output=True, text=True,
                                     env=dict(os.environ, SELECTION="failure", SELECTED=selected,
-                                             CODEQL_TESTS_SELECTED=selected, NATIVE_INPUT_TESTS_SELECTED="false", BASH_ENV=os.devnull))
+                                             CODEQL_TESTS_SELECTED=selected, NATIVE_INPUT_TESTS_SELECTED="false", SELECTOR_CONTROLS_SELECTED="false", BASH_ENV=os.devnull))
             assert result.returncode == 1, (lane, result.stderr)
 
 
@@ -1549,13 +2024,13 @@ def test_general_only_inputs_pass_both_callers_and_required_guards(history, path
     selected, _ = run_general(root, base, event)
     assert_complete_general_selection(selected)
     assert "Test native input selection and evidence" not in admitted_addon_steps(selected, event)
-    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     for lane in ("lint", "test-cli", "test-addons"):
         guard = jobs[lane]["steps"][0]
         subprocess.run(["bash", "-e", "-c", guard["run"]], check=True,
                        capture_output=True, text=True,
                        env=dict(os.environ, SELECTION="success", SELECTED="true",
-                                CODEQL_TESTS_SELECTED="true", NATIVE_INPUT_TESTS_SELECTED="false", BASH_ENV=os.devnull))
+                                CODEQL_TESTS_SELECTED="true", NATIVE_INPUT_TESTS_SELECTED="false", SELECTOR_CONTROLS_SELECTED="false", BASH_ENV=os.devnull))
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -1600,6 +2075,74 @@ NATIVE_INPUT_TEST_PATHS = (
     "tests/test_ci_input_reuse.py",
     "tests/test_review_evidence.py",
 )
+
+
+def ci_before_input_move():
+    """Retain the former serial consumer from the current real workflow."""
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())
+    addons, lint = (workflow["jobs"][name] for name in ("test-addons", "lint"))
+    proof = next(step for step in lint["steps"] if step.get("name") == "Test native input selection and evidence")
+    lint["steps"].remove(proof)
+    proof.pop("timeout-minutes")
+    index = next(i for i, step in enumerate(addons["steps"])
+                 if step.get("name") == "Test changed CI selectors without a product build")
+    addons["steps"].insert(index, proof)
+    gate = addons["steps"][0]
+    gate["env"]["NATIVE_INPUT_TESTS_SELECTED"] = gate["env"].pop("SELECTOR_CONTROLS_SELECTED").replace(
+        "selector_controls", "native_input_tests")
+    gate["run"] = gate["run"].replace("SELECTOR_CONTROLS_SELECTED", "NATIVE_INPUT_TESTS_SELECTED")
+    for step in addons["steps"]:
+        if step.get("name") != "Test changed CI selectors without a product build" and "if" in step:
+            step["if"] = step["if"].replace("outputs.selector_controls", "outputs.native_input_tests")
+    lint["if"] = lint["if"].replace(" || needs.ci-changes.outputs.native_input_tests != 'false'", "")
+    lint["steps"][0]["env"].pop("NATIVE_INPUT_TESTS_SELECTED")
+    lines = lint["steps"][0]["run"].splitlines(keepends=True)
+    lint["steps"][0]["run"] = (lines[0] + "".join(line.removeprefix("  ") for line in lines[2:-1])).replace(
+        'case "$selected" in', 'case "$SELECTED" in')
+    for step in lint["steps"][1:]:
+        if "if" in step:
+            step["if"] = step["if"].replace(" || needs.ci-changes.outputs.native_input_tests == 'true'", "")
+    selector = next(step for step in workflow["jobs"]["ci-changes"]["steps"] if step.get("id") == "selector-controls")
+    selector["run"] = selector["run"].replace(".github/workflows/ci.yml ", "")
+    parser = next(step for step in workflow["jobs"]["ci-changes"]["steps"] if step.get("id") == "workflow-parser")
+    parser["run"] = parser["run"].replace("import json, sys; selected = json.load(sys.stdin); print(", "import json, sys; print(")
+    parser["run"] = parser["run"].replace('selected["native_workflow_changed"] or selected["ci_workflow_changed"]',
+                                        'json.load(sys.stdin)["native_workflow_changed"]')
+    return workflow
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("change", [None, "evidence-command", "deadline", "gate", "required-context", "cli-command"])
+def test_ci_input_move_selects_its_controls_and_keeps_other_workflow_changes_broad(history, event, change):
+    root, _ = history
+    target = root / ".github/workflows/ci.yml"
+    target.parent.mkdir(parents=True)
+    target.write_text(yaml.safe_dump(ci_before_input_move()))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "serial proof consumer")
+    base = git(root, "rev-parse", "HEAD")
+    after = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())
+    lint = after["jobs"]["lint"]
+    proof = next(step for step in lint["steps"] if step.get("name") == "Test native input selection and evidence")
+    if change == "evidence-command":
+        proof["run"] = "true"
+    elif change == "deadline":
+        proof["timeout-minutes"] = 16
+    elif change == "gate":
+        lint["steps"][0]["run"] = "true"
+    elif change == "required-context":
+        lint["name"] = "Other checks"
+    elif change == "cli-command":
+        after["jobs"]["test-cli"]["steps"][-1]["run"] = "true"
+    target.write_text(yaml.safe_dump(after))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "independent proof budgets")
+    selected, _ = run_general(root, base, event)
+    if change is None:
+        assert selected == dict.fromkeys(select_ci_checks.CHECKS, "false") | {"lint": "true", "native_input_tests": "true"}
+    else:
+        assert_complete_general_selection(selected)
+    assert run_native(root, base, event) == {}
 
 
 def assert_complete_general_selection(selected, *, native_input_tests="false"):
@@ -1663,17 +2206,20 @@ def test_native_input_helpers_keep_their_focused_assurance(history, path, event,
         "cli": "false", "addons": "false", "lint": "true", "site": "false",
         "codeql_tests": "false", "native_input_tests": "true",
     }
-    assert admitted_addon_steps(selected, event) == [
-        "checkout", "Install uv", "Set up Python ${{ matrix.python-version }}",
-        "Install dependencies", "Test native input selection and evidence",
-    ]
-    steps = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["test-addons"]["steps"]
-    focus = next(step for step in steps if step.get("name") == "Test native input selection and evidence")
-    assert "tests/test_ci_input_reuse.py tests/test_review_evidence.py" in focus["run"]
+    assert admitted_addon_steps(selected, event) == []
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    focus = next(step for step in jobs["lint"]["steps"] if step.get("name") == "Test native input selection and evidence")
+    assert "tests/test_ci_input_reuse.py tests/test_review_evidence.py tests/test_native_validation_reuse.py" in focus["run"]
+    assert focus["timeout-minutes"] == 15
+    assert "native_input_tests == 'true'" in focus["if"]
+    assert "schedule" in focus["if"] and "workflow_dispatch" in focus["if"]
+    for step in jobs["lint"]["steps"][1:5]:
+        assert "needs.ci-changes.outputs.native_input_tests == 'true'" in step["if"]
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("path,selected", [
+    (".github/workflows/ci.yml", "true"),
     (".github/workflows/host-executor.yml", "true"),
     (".github/workflows/proxy-rust.yml", "true"),
     (".github/workflows/native-validation-recheck.yml", "true"),
@@ -1694,7 +2240,7 @@ def test_required_selector_tests_follow_the_git_diff(history, event, path, selec
         git(root, "add", ".")
         git(root, "commit", "-qm", "native workflow comparison base")
         base = git(root, "rev-parse", "HEAD")
-        workflow = yaml.safe_load(changed.read_text())
+        workflow = select_ci_checks.parse_workflow_yaml(changed.read_text())
         budget = next(step for step in workflow["jobs"]["policy-control"]["steps"]
                       if step.get("name") == "Test budget enforcement and Agent API boundaries")
         budget["run"] += " --maxfail=1"
@@ -1703,7 +2249,7 @@ def test_required_selector_tests_follow_the_git_diff(history, event, path, selec
         write_candidate(changed)
     git(root, "add", ".")
     git(root, "commit", "-qm", "selector control comparison")
-    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     steps = jobs["ci-changes"]["steps"]
     step = next(step for step in steps if step.get("id") == "selector-controls")
     output = root / ".git/selector-controls"
@@ -1727,6 +2273,10 @@ def test_required_selector_tests_follow_the_git_diff(history, event, path, selec
         assert native == {}
     if selected == "true":
         selected_checks, _ = run_general(root, base, event)
+        if path == ".github/workflows/ci.yml":
+            # This fixture is an arbitrary workflow edit, not the exact move.
+            assert_complete_general_selection(selected_checks)
+            return
         assert {name for name, enabled in selected_checks.items() if enabled == "true"} == {"lint", "native_input_tests"}
         controls = next(step for step in jobs["test-addons"]["steps"]
                         if step.get("name") == "Test changed CI selectors without a product build")
@@ -1756,7 +2306,7 @@ def test_acceptance_graph_inputs_keep_lint_and_binding_checks(history, event, su
     git(root, "commit", "-qm", "update acceptance graph")
     selected, _ = run_general(root, base, event)
     assert {name for name, enabled in selected.items() if enabled == "true"} == {"lint"}
-    lint = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["lint"]
+    lint = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["lint"]
     steps = {step.get("name"): step for step in lint["steps"]}
     assert "test_safeyolo_acceptance_graph_tool_hashes_match_sources" in steps[
         "Check acceptance tool source bindings when CLI checks are unrelated"]["run"]
@@ -1807,11 +2357,11 @@ def test_mixed_policy_and_coord_share_the_proxy_build(history, event, policy_inp
     git(root, "commit", "-qm", "mixed policy control and Coord change")
     native = run_native(root, base, event)
     assert native == dict.fromkeys({"policy", "coord", "coord_source", "coord_tests"} | policy_checks, "true")
-    assert native_producers(native, event) == ["coord-client"]
+    assert native_producers(native, event) == ["coord-client", "coord-client-macos"]
     general, _ = run_general(root, base, event)
     assert {name for name, enabled in general.items() if enabled == "true"} == {"lint"}
 
-    jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
     steps = jobs["coord-client"]["steps"]
     producer = next(i for i, step in enumerate(steps) if "--bin safeyolo-proxy" in step.get("run", ""))
     test_names = {
@@ -1853,6 +2403,10 @@ def test_complete_empty_comparison_is_not_an_unknown_change(history):
     "command-centre/macos/test.sh", "CLAUDE.md", "tests/README.md",
     ".agents/skills/operator-ux", ".claude/skills/human-acceptance",
     "tests/nested-linux/acceptance.sh", "tests/nested-linux/operator_coord_acceptance.py",
+    "tests/nested-linux/diagnostics/README.md", "tests/nested-linux/diagnostics/budget.sh",
+    "tests/nested-linux/diagnostics/connectivity.sh", "tests/nested-linux/diagnostics/docker-probe.c",
+    "tests/nested-linux/diagnostics/docker-workload.sh", "tests/nested-linux/diagnostics/fixture.sh",
+    "tests/nested-linux/diagnostics/qemu-workload.sh", "tests/nested-linux/diagnostics/sandbox-workload.sh",
 ])
 @pytest.mark.parametrize("with_budget", [False, True])
 def test_separate_check_inputs_preserve_focused_native_consumers(history, event, path, with_budget):
@@ -1873,6 +2427,29 @@ def test_separate_check_inputs_preserve_focused_native_consumers(history, event,
     else:
         assert native == {}
         assert_no_native_producers(native, event)
+
+
+@pytest.mark.parametrize("workflow_name,job_name", [("ci.yml", "ci-changes"), ("proxy-rust.yml", "native-changes")])
+def test_nested_linux_diagnostics_pass_the_trusted_pr_guard(history, workflow_name, job_name):
+    root, _ = history
+    script = root / "scripts/select_ci_checks.py"
+    script.parent.mkdir()
+    shutil.copyfile(ROOT / "scripts/select_ci_checks.py", script)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "trusted diagnostic fixture classification")
+    base = git(root, "rev-parse", "HEAD")
+    for path in select_ci_checks.NESTED_LINUX_INPUTS:
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "nested Linux acceptance fixtures")
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows" / workflow_name).read_text())
+    gate = next(step for step in workflow["jobs"][job_name]["steps"] if step.get("id") == "classify-trusted")
+    result = subprocess.run(["bash", "-e", "-c", gate["run"]], cwd=root, capture_output=True, text=True,
+                            env=dict(os.environ, BASE=base, HEAD=git(root, "rev-parse", "HEAD"),
+                                     BASH_ENV=os.devnull))
+    assert result.returncode == 0, result.stderr
 
 
 def test_truncated_diff_records_fail_the_actual_general_selector_step(history, monkeypatch):
@@ -1913,12 +2490,12 @@ def test_native_matcher_failure_fails_the_general_selector_and_required_guards(h
     assert failed.value.returncode == 2
     assert "changed-path matcher failed" in failed.value.stderr
     assert not (root / ".git/selection").exists()
-    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     for lane in ("lint", "test-cli", "test-addons"):
         result = subprocess.run(["bash", "-e", "-c", jobs[lane]["steps"][0]["run"]],
                                 capture_output=True, text=True,
                                 env=dict(os.environ, SELECTION="failure", SELECTED="",
-                                         CODEQL_TESTS_SELECTED="", NATIVE_INPUT_TESTS_SELECTED="false", BASH_ENV=os.devnull))
+                                         CODEQL_TESTS_SELECTED="", NATIVE_INPUT_TESTS_SELECTED="false", SELECTOR_CONTROLS_SELECTED="false", BASH_ENV=os.devnull))
         assert result.returncode == 1, lane
 
 
@@ -1928,27 +2505,40 @@ def test_native_matcher_failure_fails_the_general_selector_and_required_guards(h
                                                         ("success", "false", 0),
                                                         ("success", "true", 0)])
 def test_required_gate_reports_selection_failure(lane, selection, selected, exit_code):
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())
     step = workflow["jobs"][lane]["steps"][0]
     result = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-c", step["run"]],
                             env=dict(os.environ, SELECTION=selection, SELECTED=selected, CODEQL_TESTS_SELECTED=selected,
-                                     NATIVE_INPUT_TESTS_SELECTED="false"),
+                                     NATIVE_INPUT_TESTS_SELECTED="false", SELECTOR_CONTROLS_SELECTED="false"),
                             capture_output=True, text=True)
     assert result.returncode == exit_code, result.stderr
 
 
-@pytest.mark.parametrize("addons,codeql,native_inputs,exit_code", [
+@pytest.mark.parametrize("addons,codeql,selector_controls,exit_code", [
     ("false", "true", "false", 0), ("false", "false", "true", 0),
     ("false", "", "false", 1), ("true", "invalid", "false", 1),
     ("", "true", "true", 1), ("false", "false", "", 1),
 ])
-def test_required_addons_gate_checks_all_selection_outputs(addons, codeql, native_inputs, exit_code):
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+def test_required_addons_gate_checks_all_selection_outputs(addons, codeql, selector_controls, exit_code):
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())
     step = workflow["jobs"]["test-addons"]["steps"][0]
     result = subprocess.run(["bash", "-e", "-c", step["run"]], capture_output=True, text=True,
                             env=dict(os.environ, SELECTION="success", SELECTED=addons, CODEQL_TESTS_SELECTED=codeql,
-                                     NATIVE_INPUT_TESTS_SELECTED=native_inputs,
+                                     SELECTOR_CONTROLS_SELECTED=selector_controls,
                                      BASH_ENV=os.devnull))
+    assert result.returncode == exit_code, result.stderr
+
+
+@pytest.mark.parametrize("selected,native_inputs,exit_code", [
+    ("false", "true", 0), ("false", "false", 0), ("true", "false", 0),
+    ("true", "invalid", 1), ("true", "", 1), ("", "true", 1),
+])
+def test_required_lint_gate_checks_native_input_selection(selected, native_inputs, exit_code):
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())
+    gate = workflow["jobs"]["lint"]["steps"][0]
+    result = subprocess.run(["bash", "-e", "-c", gate["run"]], capture_output=True, text=True,
+                            env=dict(os.environ, SELECTION="success", SELECTED=selected,
+                                     NATIVE_INPUT_TESTS_SELECTED=native_inputs, BASH_ENV=os.devnull))
     assert result.returncode == exit_code, result.stderr
 
 
@@ -1965,7 +2555,7 @@ def test_source_bindings_follow_lint_without_cli_or_site_setup(history, path, ch
     git(root, "add", ".")
     git(root, "commit", "-qm", "candidate")
     selected, _ = run_general(root, base)
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())
     steps = workflow["jobs"]["lint"]["steps"]
     graph = next(step for step in steps if step.get("name") == "Check acceptance tool source bindings when CLI checks are unrelated")
     condition = graph["if"]
@@ -1979,7 +2569,7 @@ def test_source_bindings_follow_lint_without_cli_or_site_setup(history, path, ch
 @pytest.mark.parametrize("caller_change", [False, True])
 @pytest.mark.parametrize("failure", ["", "component", "caller"])
 def test_storage_route_runs_components_and_only_affected_callers(tmp_path, caller_change, failure):
-    jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
     job = jobs["storage-components"]
     assert job["if"] == "needs.native-changes.outputs.storage_components_only == 'true'"
     assert "storage_components_only" not in jobs["focused-pr"]["if"]
@@ -2028,6 +2618,7 @@ if sys.argv[1] == "test":
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("fixture", [
     "proxy/src/coord_rooms/federation/tests.rs", "proxy/src/http/circuit_audit_tests.rs",
+    "proxy/src/host_platform/tests.rs",
     "proxy/src/http/traffic/local_tests.rs", "proxy/src/http/traffic/tests.rs",
     "proxy/src/http/traffic/upgrade_stats_tests.rs",
 ])
@@ -2081,7 +2672,7 @@ def test_project_changes_select_only_the_required_project_producer(history, even
     assert native_producers(selected, event) == ["project-contracts"]
     assert run_general(root, base, event)[0] == {
         "cli": "false", "addons": "false", "lint": "true", "site": "false", "codeql_tests": "false", "native_input_tests": "false"}
-    steps = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["project-contracts"]["steps"]
+    steps = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["project-contracts"]["steps"]
     commands = "\n".join(step.get("run", "") for step in steps)
     assert "--bin safeyolo --bin safeyolo-proxy" in commands
     assert "build_guest_command.sh --coord-only" in commands
@@ -2121,7 +2712,7 @@ def test_project_launch_witness_remains_after_shared_or_mixed_builds(history, ev
     if other.endswith("Cargo.lock"):
         assert "macos-pr" in admitted
     assert "host-executor" not in admitted
-    steps = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["focused-pr"]["steps"]
+    steps = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["focused-pr"]["steps"]
     build = next(step for step in steps if step.get("id") == "linux_host_inputs")
     launch = next(step for step in steps if step.get("name") == "Test affected project launch contracts after a shared build")
     assert steps.index(build) < steps.index(launch)
@@ -2167,7 +2758,7 @@ def test_resolved_lock_changes_keep_only_affected_component_consumers(history, e
     affected = {name for name in before if before[name] != after[name]}
     selected = run_native(root, base, event)
     if dependency == "ecdsa":
-        assert affected == {"safeyolo-proxy"}
+        assert affected == {"safeyolo-proxy", "safeyolo-proxy-runtime"}
         assert selected == dict.fromkeys(("policy", "policy_tests", "policy_matching_tests",
                                           "circuit_tests", "proxy_dependency_tests", "macos"), "true")
         assert native_producers(selected, event) == ["policy-control", "macos-pr"]
@@ -2199,11 +2790,16 @@ def test_invalid_lock_comparison_emits_no_build_selection(history, damage):
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("change", ["add-policy", "remove-policy", "unknown-root", "wrong-owner", "lock-only"])
-def test_changed_lock_roots_require_the_recorded_manifest_owner(history, event, change):
+@pytest.mark.parametrize("package,manifest_path", [
+    ("safeyolo-policy", "proxy/src/policy/Cargo.toml"),
+    ("safeyolo-proxy-runtime", "proxy/runtime/Cargo.toml"),
+    ("safeyolo-operator-output", "proxy/operator-output/Cargo.toml"),
+])
+@pytest.mark.parametrize("change", ["add-root", "remove-root", "unknown-root", "wrong-owner", "lock-only"])
+def test_changed_lock_roots_require_the_recorded_manifest_owner(history, event, package, manifest_path, change):
     root, _ = history
-    name = "unexplained" if change == "unknown-root" else "safeyolo-policy"
-    manifest = root / "proxy/src/policy/Cargo.toml"
+    name = "unexplained" if change == "unknown-root" else package
+    manifest = root / manifest_path
     plain = shared_lock()
     split = plain.replace('dependencies = ["shared"]',
                           f'dependencies = ["shared", "{name}"]', 1)
@@ -2211,7 +2807,7 @@ def test_changed_lock_roots_require_the_recorded_manifest_owner(history, event, 
 
     def write_split(present):
         (root / "proxy/Cargo.lock").write_text(split if present else plain)
-        member = '["src/policy"]' if present else '[]'
+        member = f'["{manifest.parent.relative_to(root / "proxy")}"]' if present else '[]'
         (root / "proxy/Cargo.toml").write_text(f'[workspace]\nmembers={member}\n')
         if present:
             manifest.parent.mkdir(parents=True, exist_ok=True)
@@ -2220,17 +2816,17 @@ def test_changed_lock_roots_require_the_recorded_manifest_owner(history, event, 
         else:
             manifest.unlink(missing_ok=True)
 
-    write_split(change == "remove-policy")
+    write_split(change == "remove-root")
     git(root, "add", ".")
     git(root, "commit", "-qm", "owned root comparison base")
     base = git(root, "rev-parse", "HEAD")
     if change == "lock-only":
         (root / "proxy/Cargo.lock").write_text(split)
     else:
-        write_split(change != "remove-policy")
+        write_split(change != "remove-root")
     git(root, "add", ".")
     git(root, "commit", "-qm", "changed local root")
-    if change in {"add-policy", "remove-policy"}:
+    if change in {"add-root", "remove-root"}:
         selected = run_native(root, base, event)
         assert selected["rust"] == selected["policy_unit_tests"] == "true"
         assert native_producers(selected, event) == ["focused-pr", "macos-pr"]
@@ -2239,6 +2835,47 @@ def test_changed_lock_roots_require_the_recorded_manifest_owner(history, event, 
             run_native(root, base, event)
         assert "invalid Cargo dependency comparison" in failed.value.stderr
         assert not (root / ".git/native-selection").exists()
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("job_key", ["coord-client", "gateway-tests"])
+@pytest.mark.parametrize("change", ["runtime-target", "unknown-command", "unknown-guard", "unknown-position"])
+def test_existing_library_steps_allow_only_the_runtime_package_move(history, event, job_key, change):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    candidate = select_ci_checks.parse_workflow_yaml((ROOT / path.relative_to(root)).read_text())
+    before = copy.deepcopy(candidate)
+    name = ("Test the affected proxy library after a shared build" if job_key == "coord-client"
+            else "Test the Linux host gateway")
+    previous_step = next(step for step in before["jobs"][job_key]["steps"] if step.get("name") == name)
+    previous_step["run"] = previous_step["run"].replace("-p safeyolo-proxy-runtime --lib", "-p safeyolo-proxy --lib")
+    path.write_text(yaml.safe_dump(before))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "existing library consumer")
+    base = git(root, "rev-parse", "HEAD")
+    steps = candidate["jobs"][job_key]["steps"]
+    step = next(step for step in steps if step.get("name") == name)
+    if change == "unknown-command":
+        step["run"] += " --all-targets"
+    elif change == "unknown-guard":
+        step["if"] = "false"
+    elif change == "unknown-position":
+        steps.remove(step)
+        steps.insert(0, step)
+    path.write_text(yaml.safe_dump(candidate))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "move library command to runtime package")
+    if change != "runtime-target":
+        with pytest.raises(subprocess.CalledProcessError) as failed:
+            run_native(root, base, event)
+        assert "unclassified native workflow job" in failed.value.stderr
+        assert not (root / ".git/native-selection").exists()
+        return
+    selected = run_native(root, base, event)
+    expected = ({"coord", "coord_tests", "proxy_dependency_tests"} if job_key == "coord-client"
+                else {"gateway_tests"})
+    assert {key for key, value in selected.items() if value == "true"} == expected
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -2253,7 +2890,7 @@ def test_embedded_shell_inputs_admit_their_compiled_contracts(history, event, pa
     write_candidate(target)
     git(root, "add", ".")
     git(root, "commit", "-qm", "embedded shell input")
-    workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
     triggers = workflow.get("on", workflow.get(True))
     assert any(fnmatch.fnmatch(path, pattern) for pattern in triggers["pull_request"]["paths"])
     selected = run_native(root, base, event)
@@ -2276,7 +2913,7 @@ def test_native_admission_additions_preserve_other_triggers(history, event, chan
     root, _ = history
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
-    workflow = yaml.safe_load((ROOT / path.relative_to(root)).read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / path.relative_to(root)).read_text())
     triggers = workflow.get("on", workflow.get(True))
     embedded = {"install.sh", "contrib/codex-command.sh", "contrib/safeyolo-coord-mcp-launcher.sh", "scripts/native_package.sh"}
     triggers["pull_request"]["paths"] = [item for item in triggers["pull_request"]["paths"] if item not in embedded]
@@ -2321,8 +2958,8 @@ def test_proxy_dependency_workflow_checks_select_their_actual_consumers(history,
     root, _ = history
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
-    candidate = yaml.safe_load((ROOT / path.relative_to(root)).read_text())
-    before = yaml.safe_load(yaml.safe_dump(candidate))
+    candidate = select_ci_checks.parse_workflow_yaml((ROOT / path.relative_to(root)).read_text())
+    before = select_ci_checks.parse_workflow_yaml(yaml.safe_dump(candidate))
     name = ("Test the affected proxy library after a shared build" if job_key == "focused-pr"
             else "Test the changed macOS proxy dependency closure")
     job = before["jobs"][job_key]
@@ -2367,13 +3004,16 @@ def test_proxy_dependency_workflow_checks_select_their_actual_consumers(history,
         assert "focused-pr" in native_producers(selected, event)
 
 
-@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("event,policy_proxy", [("push", False), ("pull_request", False), ("workflow_dispatch", True)])
 @pytest.mark.parametrize("proof_reused", [False, True])
 @pytest.mark.parametrize("runtime_reused", [False, True])
-def test_policy_proof_reuse_never_compiles_only_to_seed_a_future_artifact(event, proof_reused, runtime_reused):
-    workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+def test_policy_builds_for_changed_inputs_or_an_explicit_production_request(event, proof_reused, runtime_reused, policy_proxy):
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
     job = workflow["jobs"]["policy-control"]
     assert "PUBLISH_RUNTIME" not in job["env"]
+    # An explicit production request skips completed-proof and artifact lookups.
+    proof_reused = proof_reused and not policy_proxy
+    runtime_reused = runtime_reused and not policy_proxy
     selected = dict.fromkeys(workflow["jobs"]["native-changes"]["outputs"], "false")
     selected.update(policy="true", policy_tests="true")
     outcomes = {"proof": {"outputs": {"reused": str(proof_reused).lower()}},
@@ -2391,6 +3031,7 @@ def test_policy_proof_reuse_never_compiles_only_to_seed_a_future_artifact(event,
             if "outcome" in settings:
                 condition = condition.replace(f"steps.{key}.outcome", repr(settings["outcome"]))
         condition = condition.replace("github.event_name", repr(event))
+        condition = condition.replace("!inputs.policy_proxy_only", repr(not policy_proxy)).replace("inputs.policy_proxy_only", repr(policy_proxy))
         condition = condition.replace("github.ref_name", "'master'").replace("github.event.repository.default_branch", "'master'")
         for key in ("PROCESS_TESTS", "HOST_TESTS", "HOST_JOURNEY_TESTS", "DESKTOP_TESTS"):
             condition = condition.replace(f"env.{key}", "'false'")
@@ -2399,8 +3040,13 @@ def test_policy_proof_reuse_never_compiles_only_to_seed_a_future_artifact(event,
             if step.get("id") == "policy_receipt":
                 outcomes["policy_receipt"]["outcome"] = "success"
     assert ("Build only the required proxy and CLI" in admitted) == (not proof_reused and not runtime_reused)
-    assert ("Record the new policy test proxy" in admitted) == (event == "push" and not proof_reused and not runtime_reused)
+    assert ("Record the new policy test proxy" in admitted) == (event in {"push", "workflow_dispatch"} and not proof_reused and not runtime_reused)
     assert ("Test budget enforcement and Agent API boundaries" in admitted) == (not proof_reused)
+    if policy_proxy:
+        assert "Check equivalent successful proof" not in admitted
+        assert "Locate verified host executables for policy test-only changes" not in admitted
+        assert "Retain the verified policy test proxy" in admitted
+        assert "Retain the verified policy CLI and proxy" not in admitted
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])

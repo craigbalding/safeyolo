@@ -45,6 +45,7 @@ fn select(
         GatewayRequest {
             identity: TrustedIdentity::Agent(agent),
             host,
+            origin: Some(&format!("https://{host}:443")),
             request: ContractRequest {
                 method,
                 target,

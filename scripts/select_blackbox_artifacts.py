@@ -69,7 +69,7 @@ POLICY_TEST_CONSUMERS = {
         "if": "(steps.proof.outputs.reused != 'true' || env.PUBLISH_RUNTIME == 'true') && (env.PROCESS_TESTS == 'true')",
         "run": (
             'sudo -n apt-get update -qq\n'
-            'sudo -n apt-get install -y -qq --no-install-recommends tmux uidmap\n'
+            'sudo -n apt-get install -y -qq --no-install-recommends socat tmux uidmap\n'
         ),
     },
     'Prepare the pinned NATS test binary': {
@@ -97,7 +97,9 @@ POLICY_TEST_CONSUMERS = {
             'if [ "$HOST_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_cli.py); fi\n'
             'if [ "$HOST_JOURNEY_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_journeys.py); fi\n'
             'if [ "$DESKTOP_TESTS" = true ] && [ "$RUNNER_OS" = Linux ]; then\n'
-            '  tests+=(tests/proxy_contracts/test_native_desktop_approvals.py)\n'
+            '  tests+=(tests/proxy_contracts/test_native_desktop.py tests/proxy_contracts/test_native_desktop_approvals.py\n'
+            '          tests/proxy_contracts/test_native_desktop_delegation.py tests/proxy_contracts/test_native_desktop_optional.py\n'
+            '          tests/proxy_contracts/test_native_web_publication.py)\n'
             'fi\n'
             'if [ "${#tests[@]}" -eq 0 ]; then exit 0; fi\n'
             "TIMEFORMAT='native-process candidate-execution seconds=%R'\n"
@@ -173,9 +175,15 @@ def same_runtime_source(producer: str, candidate: str, kind: str) -> bool:
                 "cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.yaml",
                 "cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.mmd",
                 "tools/reuse_native_validation.py", "proxy/component-tests")
+    # The assurance checker consumes these records; binaries do not embed them.
+    excluded += ("docs/assurance-map.toml", "tools/assurance/accepted.json")
+    if kind == "policy-proxy":
+        # This producer builds only the proxy with its renderer feature disabled.
+        # Combined CLI/proxy artifacts retain renderer and command inputs.
+        excluded += ("proxy/operator-output", "proxy/src/bin/safeyolo.rs", "proxy/src/bin/safeyolo")
     if kind in {"coord", "coord-pair"}:
         excluded += ("proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/src/operator_cli/Cargo.toml",
-                     "proxy/src/operator_cli/src/operator_output.rs")
+                     "proxy/src/operator_cli/src/operator_output.rs", "proxy/src/operator_cli/tests")
         compiler_inputs = []
         for revision in (producer, candidate):
             closures = locked_dependency_closures(read_git_text(ROOT, revision, "proxy/Cargo.lock"))
@@ -221,9 +229,50 @@ def same_producer_recipe(producer: str, candidate: str, producer_record: dict) -
             recipes.append(native_job_recipe(definition, key, include_tests=True))
     if recipes[0] == recipes[1]:
         return True
+    if workflow == HOST_WORKFLOW and key == "coord-client":
+        return same_coord_production(recipes, producer_record)
     if workflow != HOST_WORKFLOW or key != "policy-control":
         return False
     return same_policy_production(recipes, producer_record)
+
+
+def same_coord_production(recipes: list[dict], producer_record: dict) -> bool:
+    """Match the Ubuntu row and retained tests across the Coord lane split."""
+    platforms = "${{ fromJSON(needs.native-changes.outputs.shared_linux_coord == 'true' && '[\"macos-latest\"]' || '[\"ubuntu-24.04\",\"macos-latest\"]') }}"
+    strategies = ({"fail-fast": False, "matrix": {"os": platforms}},
+                  {"fail-fast": False, "matrix": {"os": ["ubuntu-24.04"]}})
+    required_tests = {
+        "Test Coord implementation without root integration targets",
+        "Test native MCP input, output and refusal contracts",
+        "Test current native Coord bootstrap and refusal boundaries",
+    }
+    normalized = []
+    for recipe in recipes:
+        job = recipe["job"]
+        if job.get("runs-on") != "${{ matrix.os }}" or job.get("strategy") not in strategies:
+            return False
+        steps = []
+        for step in job["steps"]:
+            if step.get("name") in required_tests:
+                if "if" in step and step["if"] != "needs.native-changes.outputs.coord_timeline_only != 'true'":
+                    return False
+                step = {key: value for key, value in step.items() if key != "if"}
+            steps.append(step)
+        normalized.append({**recipe, "job": {**job, "strategy": strategies[1], "steps": steps}})
+    if normalized[0] != normalized[1]:
+        return False
+    jobs = pages(f"actions/runs/{producer_record['run_id']}/attempts/{producer_record['run_attempt']}/jobs?per_page=100", "jobs")
+    matches = [job for job in jobs if job["name"] == "Coord client contracts (ubuntu-24.04)"
+               and job.get("runner_name") == producer_record["runner_name"]
+               and job.get("run_attempt") == producer_record["run_attempt"]]
+    if len(matches) != 1:
+        return False
+    job = matches[0]
+    if (job.get("status") != "completed" or job.get("conclusion") != "success"
+            or "ubuntu-24.04" not in job.get("labels", [])):
+        return False
+    return all(len(steps := [step for step in job.get("steps", []) if step.get("name") == name]) == 1
+               and steps[0].get("conclusion") == "success" for name in required_tests)
 
 
 def same_policy_production(recipes: list[dict], producer_record: dict) -> bool:
@@ -262,17 +311,21 @@ def policy_production_recipe(recipe: dict, flags: dict[str, bool]) -> dict | Non
     start = 'binaries=(--bin safeyolo-proxy)\n'
     old_cli = 'if [ "$POLICY_MATCHING" = true ]; then binaries+=(--bin safeyolo); fi\n'
     new_cli = 'if [ "$POLICY_MATCHING" = true ] || [ "$PROCESS_TESTS" = true ]; then binaries+=(--bin safeyolo); fi\n'
+    scoped_cli = new_cli.replace('; fi\n', '; else binaries+=(--no-default-features); fi\n')
     coord = ('if [ "$PROCESS_TESTS" = true ] && [ "$HOST_JOURNEY_TESTS" = true ]; then\n'
              '  binaries+=(-p safeyolo-coord --bin safeyolo-coord -p safeyolo-proxy)\nfi\n')
     command = 'scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml "${binaries[@]}" --message-format=json > "$RUNNER_TEMP/policy-build.json"\n'
     script = build.get("run", "")
-    prefix = next((value for value in (start + old_cli + command, start + new_cli + coord + command)
+    prefix = next((value for value in (start + old_cli + command, start + new_cli + coord + command,
+                                      start + scoped_cli + coord + command)
                    if script.startswith(value)), None)
     if prefix is None:
         return None
     binaries = ["--bin", "safeyolo-proxy"]
-    if flags["POLICY_MATCHING"] or (new_cli in prefix and flags["PROCESS_TESTS"]):
+    if flags["POLICY_MATCHING"] or ((new_cli in prefix or scoped_cli in prefix) and flags["PROCESS_TESTS"]):
         binaries += ["--bin", "safeyolo"]
+    elif scoped_cli in prefix:
+        binaries += ["--no-default-features"]
     if coord in prefix and flags["PROCESS_TESTS"] and flags["HOST_JOURNEY_TESTS"]:
         binaries += ["-p", "safeyolo-coord", "--bin", "safeyolo-coord", "-p", "safeyolo-proxy"]
     normalized = {key: value for key, value in job.items() if key not in {"steps", "concurrency", "env"}}
@@ -381,7 +434,7 @@ def known_policy_consumer(step: dict, *, index: int, job: dict, build_index: int
                          for key in ("policy_tests", "circuit_tests", "policy_matching_tests"))
     policy_matching = {"POLICY_MATCHING": "${{ needs.native-changes.outputs.policy_matching_tests }}"}
     if name == "Check equivalent successful proof":
-        return index < positions.get("policy_runtime", -1) < build_index and condition == "" and script == PROOF_LOOKUP_COMMAND and settings == {"id": "proof", "env": {
+        return index < positions.get("policy_runtime", -1) < build_index and condition in {"", "github.event_name != 'workflow_dispatch'"} and script == PROOF_LOOKUP_COMMAND and settings == {"id": "proof", "env": {
             "REUSE": "${{ needs.native-changes.outputs.reuse_policy }}",
             "DEFERRED_VALIDATION": "${{ needs.native-changes.outputs.pending_policy }}", "VALIDATION_JOB": "policy",
             "BASE": "${{ github.event.pull_request.base.sha || github.event.before }}",
@@ -410,6 +463,9 @@ def known_policy_consumer(step: dict, *, index: int, job: dict, build_index: int
                 {key: value for key, value in expected.items() if key != "if"})
     if name != "Locate verified host executables for policy test-only changes":
         return False
+    # Explicit production requests skip this lookup and use the same build.
+    if isinstance(condition, str) and condition.startswith("!inputs.policy_proxy_only && "):
+        condition = policy_proof_condition(condition.removeprefix("!inputs.policy_proxy_only && "))
     if index >= build_index or condition not in {
         f"needs.native-changes.outputs.policy_source != 'true' && ({checks})", f"({checks})",
     }:
@@ -713,7 +769,7 @@ def native_input_identity(kind: str, platform: str, profile: str, revision: str)
         settings.pop("cargo_lock_sha256")
         settings["dependency_closure_sha256"] = hashlib.sha256(json.dumps(closure, sort_keys=True).encode()).hexdigest()
     # Source identity binds manifests, Cargo configuration and build scripts.
-    settings["features"] = "default"
+    settings["features"] = "no-default-features" if kind == "policy-proxy" else "default"
     settings["guest_target"] = os.environ.get("SAFEYOLO_GUEST_TARGET", "")
     if kind in {"guest", "coord-pair"}:
         if not settings["guest_target"]:
@@ -816,12 +872,13 @@ def reuse_native_input(directory: Path, identity: dict, branch: str, *, require_
             continue
         artifact_name = artifact["name"]
         artifact_kind = artifact_names[artifact_name]
-        if runtime_only and not same_runtime_source(source, identity["source_revision"], kind):
+        source_kind = artifact_kind if kind == "policy-proxy" else kind
+        if runtime_only and not same_runtime_source(source, identity["source_revision"], source_kind):
             continue
         if runtime_only and is_raw_native_push_archive(run, artifact_kind):
             continue
         expected = (native_input_identity(artifact_kind, platform, identity["profile"], identity["source_revision"])
-                    if kind == "coord" else identity)
+                    if kind in {"coord", "policy-proxy"} else identity)
         selected_identity = {**expected, "source_revision": source, "kind": artifact_kind}
         if artifact["expired"] or (require_successful_run and (run["status"] != "completed" or run["conclusion"] != "success")):
             if runtime_only:

@@ -27,7 +27,7 @@ fn options(arguments: &[String]) -> Result<BTreeMap<&str, &str>, Error> {
         if !key.starts_with("--") {
             return Err("expected a named option".into());
         }
-        let value = if matches!(key.as_str(), "--stdin" | "--allow-host-network") {
+        let value = if matches!(key.as_str(), "--stdin" | "--allow-agent-egress") {
             "true"
         } else {
             arguments
@@ -990,7 +990,7 @@ pub async fn services(config: &Path, arguments: &[String]) -> Result<(), Error> 
                     "--credential",
                     "--account",
                     "--host",
-                    "--allow-host-network",
+                    "--allow-agent-egress",
                 ],
             )?;
             let mut body = json!({"service": service, "capability":fields.get("--capability").ok_or("--capability is required")?});
@@ -1003,7 +1003,7 @@ pub async fn services(config: &Path, arguments: &[String]) -> Result<(), Error> 
                     body[field] = json!(value);
                 }
             }
-            body["allow_host_network"] = json!(fields.contains_key("--allow-host-network"));
+            body["allow_agent_egress"] = json!(fields.contains_key("--allow-agent-egress"));
             (
                 format!("/admin/agents/{}/services", segment(agent)),
                 Method::POST,
@@ -1129,7 +1129,27 @@ fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
                 ]
             )
         );
-        if fields.contains_key("--allow-host-network") {
+        if let Some(endpoints) = value["endpoints"].as_object() {
+            for (name, endpoint) in endpoints {
+                if let (Some(origin), Some(credential)) =
+                    (endpoint["origin"].as_str(), endpoint["credential"].as_str())
+                {
+                    println!(
+                        "{}",
+                        cli_spec::template(
+                            "services",
+                            "endpoint",
+                            &[
+                                ("name", name),
+                                ("origin", origin),
+                                ("credential", credential)
+                            ]
+                        )
+                    );
+                }
+            }
+        }
+        if fields.contains_key("--allow-agent-egress") {
             println!("{}", cli_spec::template("services", "host_network", &[]));
         }
     } else if action == "revoke" {
@@ -1171,7 +1191,7 @@ fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
             );
         } else {
             let entries = services.iter().map(|(name, grant)| json!({"service":name,"capability":grant["capability"],
-                "credential":grant["credential"].as_str().unwrap_or("none"), "account":grant["account"].as_str().unwrap_or("default"),
+                "credential":grant["credential"].as_str().filter(|value| !value.is_empty()).unwrap_or("none"), "account":grant["account"].as_str().unwrap_or("default"),
                 "destination":grant["host"]})).collect::<Vec<_>>();
             let credential_free = entries.iter().all(|entry| entry["credential"] == "none");
             rows(
@@ -1191,6 +1211,24 @@ fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
                     ][..]
                 },
             );
+            for (name, grant) in services {
+                if let Some(endpoints) = grant["endpoints"].as_object() {
+                    for (endpoint, details) in endpoints {
+                        println!(
+                            "{}",
+                            cli_spec::template(
+                                "services",
+                                "endpoint",
+                                &[
+                                    ("name", &format!("{name} / {endpoint}")),
+                                    ("origin", &text(&details["origin"])),
+                                    ("credential", &text(&details["credential"])),
+                                ]
+                            )
+                        );
+                    }
+                }
+            }
         }
     } else if let Some(definition) = value.get("definition") {
         let name = text(&definition["name"]);
@@ -1237,7 +1275,23 @@ fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
                     ]
                 )
             );
-        } else {
+        }
+        if let Some(endpoints) = definition["endpoints"].as_object() {
+            for (name, endpoint) in endpoints {
+                println!(
+                    "{}",
+                    cli_spec::template(
+                        "services",
+                        "endpoint",
+                        &[
+                            ("name", name),
+                            ("origin", &text(&endpoint["origin"])),
+                            ("credential", &text(&endpoint["credential"])),
+                        ]
+                    )
+                );
+            }
+        } else if value["provider"].is_null() {
             field("Host", &definition["default_host"]);
         }
         if let Some(capabilities) = definition["capabilities"].as_object() {
@@ -1278,6 +1332,26 @@ fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
                     );
                 } else {
                     println!("  {}", text(&json!(name)));
+                }
+                for route in capability["routes"].as_array().into_iter().flatten() {
+                    if let Some(endpoint) = route["endpoint"].as_str() {
+                        let methods = route["methods"].as_array().map_or_else(
+                            || text(&route["methods"]),
+                            |methods| methods.iter().map(text).collect::<Vec<_>>().join(", "),
+                        );
+                        println!(
+                            "{}",
+                            cli_spec::template(
+                                "services",
+                                "endpoint_route",
+                                &[
+                                    ("service_endpoint", endpoint),
+                                    ("methods", &methods),
+                                    ("path", &text(&route["path"])),
+                                ]
+                            )
+                        );
+                    }
                 }
             }
         }

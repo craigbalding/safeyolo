@@ -15,7 +15,7 @@ fn document_with_sample(sample: fn() -> Result<Value, &'static str>) -> Value {
         "libc": {"name": if cfg!(target_env = "musl") {"musl"} else {"unknown"}, "version": null},
         "pid": std::process::id(),
         "build": {
-            "revision": env!("SAFEYOLO_BUILD_REVISION"),
+            "revision": crate::build_revision(),
             "profile": env!("SAFEYOLO_BUILD_PROFILE"),
             "version": env!("CARGO_PKG_VERSION"),
             "os": std::env::consts::OS,

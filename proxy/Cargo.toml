@@ -5,16 +5,26 @@ edition = "2024"
 rust-version = "1.94"
 publish = false
 license-file = "../LICENSE"
+autolib = false
+
+[features]
+default = ["operator-output"]
+operator-output = ["dep:safeyolo-operator-output"]
 
 [workspace]
-members = ["coord", "coord-client", "src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
-default-members = ["coord", "coord-client", "src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
+members = ["runtime", "operator-output", "coord", "coord-client", "src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
+default-members = ["runtime", "operator-output", "coord", "coord-client", "src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
+
+[profile.release.package.safeyolo-proxy-runtime]
+debug = "line-tables-only"
 
 [profile.release.package.safeyolo-proxy]
 # Keep optimized proxy frames useful without rebuilding dependencies with debug info.
 debug = "line-tables-only"
 
 [dependencies]
+safeyolo-proxy-runtime = { path = "runtime" }
+safeyolo-operator-output = { path = "operator-output", optional = true }
 safeyolo-dispatch = { path = "src/dispatch" }
 safeyolo-coord-client = { path = "coord-client" }
 safeyolo-flow-store = { path = "src/flow_store" }
@@ -86,10 +96,6 @@ zstd = { version = "=0.14.3", default-features = false }
 # Observe exit-status, exit-signal and missing status independently over SSH.
 russh = { version = "=0.65.1", default-features = false, features = ["ring"] }
 
-[build-dependencies]
-serde_json = { version = "1", features = ["preserve_order"] }
-sha2 = "0.11"
-
 [dev-dependencies]
 rusqlite = { version = "=0.41.0", default-features = false, features = ["trace"] }
 toml = { version = "1.1", features = ["preserve_order"] }
@@ -102,6 +108,7 @@ path = "src/main.rs"
 [[bin]]
 name = "safeyolo"
 path = "src/bin/safeyolo.rs"
+required-features = ["operator-output"]
 
 
 [patch.crates-io]

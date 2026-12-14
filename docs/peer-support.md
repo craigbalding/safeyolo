@@ -328,12 +328,18 @@ target even when no live run is available:
 ```json
 {
   "operation_id": "incident-inspect-1",
+  "purpose": "Check the worker runtime during the reporting outage",
   "grant": "incident",
   "target_id": "ag-33333333333333333333333333333333",
   "expected_run": null,
   "operation": {"action": "inspect"}
 }
 ```
+
+Each operation requires a short agent-stated `purpose` (1–500 characters on
+one line). The operation receipt and audit events record it as
+`agent_stated_purpose`. The purpose does not change the grant. Use the existing
+grant for in-scope actions and keep secrets out of the purpose.
 
 The result separates `runtime_state`, `control_state`, `exec`, `guest_exec_state`,
 `agent_state`, `terminal_state` and `proxy_attachment`. On macOS, inspection

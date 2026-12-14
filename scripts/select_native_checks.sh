@@ -9,6 +9,19 @@ fail_selection() {
   echo "Cannot select native checks: $*" >&2
   exit 1
 }
+if [ "$EVENT" = workflow_dispatch ]; then
+  if [ "$POLICY_PROXY_ONLY" != true ] || [ "$PACKAGES_ONLY" = true ]; then
+    fail_selection 'select policy_proxy_only without packages_only for a scoped proxy build'
+  fi
+  if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+    fail_selection 'policy_proxy_only requires the default branch'
+  fi
+  if [[ ! "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ || "$SOURCE_REVISION" != "$GITHUB_SHA" ]]; then
+    fail_selection 'source_revision must be the full SHA of the dispatched default-branch head'
+  fi
+  printf 'policy=true\npolicy_tests=true\n' >> "$GITHUB_OUTPUT"
+  exit 0
+fi
 if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
   fail_selection 'missing comparison base for a change-triggered run'
 fi
@@ -28,12 +41,16 @@ if [ ! -s "$native_paths" ]; then
   fi
   exit 0
 fi
-# Human rendering is excluded from standalone Coord's feature graph. The host
-# CLI still links it and supplies the public text/JSON process witness.
-if grep -Fxq 'proxy/src/operator_cli/src/operator_output.rs' "$native_paths"; then
-  printf '%s\n' 'operator_cli_component_tests=true' 'cli_tests=true' >> "$GITHUB_OUTPUT"
-  if grep -Fxv 'proxy/src/operator_cli/src/operator_output.rs' "$native_paths" > "$RUNNER_TEMP/native-without-renderer"; then
-    native_paths="$RUNNER_TEMP/native-without-renderer"
+# Credential adapters use the real PTY, gateway and host process contracts.
+# The entrypoint, shared dispatcher and launcher retain their broader proof.
+process_selected=false
+process_requires_macos=false
+credential_command_sources='^proxy/src/bin/safeyolo/credential_(commands|guidance)[.]rs$'
+if grep -Eq "$credential_command_sources" "$native_paths"; then
+  printf '%s\n' 'cli_tests=true' 'host_tests=true' >> "$GITHUB_OUTPUT"
+  process_selected=true; process_requires_macos=true
+  if grep -Ev "$credential_command_sources" "$native_paths" > "$RUNNER_TEMP/native-without-credential-commands"; then
+    native_paths="$RUNNER_TEMP/native-without-credential-commands"
   elif [ "$?" -eq 1 ]; then
     exit 0
   else
@@ -42,9 +59,24 @@ if grep -Fxq 'proxy/src/operator_cli/src/operator_output.rs' "$native_paths"; th
 elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2; exit 2
 fi
-# These two integration targets belong to the operator CLI component, not the
-# production proxy. Keep other changed inputs in their ordinary selectors.
-operator_cli_fixtures='^proxy/component-tests/operator_cli_(contract|terminal)[.]rs$'
+# Human rendering uses the public CLI and component contracts.
+operator_cli_sources='^proxy/operator-output/src/.*[.]rs$'
+if grep -Eq "$operator_cli_sources" "$native_paths"; then
+  printf '%s\n' 'cli_tests=true' 'operator_cli_component_tests=true' >> "$GITHUB_OUTPUT"
+  process_selected=true; process_requires_macos=true
+  if grep -Ev "$operator_cli_sources" "$native_paths" > "$RUNNER_TEMP/native-without-cli"; then
+    native_paths="$RUNNER_TEMP/native-without-cli"
+  elif [ "$?" -eq 1 ]; then
+    exit 0
+  else
+    echo 'ERROR: changed-path matcher failed' >&2; exit 2
+  fi
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
+# Direct tests of the operator CLI component do not change production inputs.
+# Retain the component's ordinary feature and no-default-feature checks.
+operator_cli_fixtures='^(proxy/component-tests/operator_cli_(contract|terminal)[.]rs|proxy/src/operator_cli/tests/.*[.]rs|proxy/operator-output/tests/.*[.]rs)$'
 if fixture_count=$(grep -Ec "$operator_cli_fixtures" "$native_paths"); then
   printf '%s\n' 'operator_cli_component_tests=true' 'operator_cli_no_default_tests=true' >> "$GITHUB_OUTPUT"
   if grep -Ev "$operator_cli_fixtures" "$native_paths" > "$RUNNER_TEMP/native-without-cli-fixtures"; then
@@ -64,8 +96,6 @@ elif [ "$?" -ne 1 ]; then
 fi
 # Public process journeys consume qualified runtime executables. Their changed
 # assertions must run again; an old test result cannot qualify the candidate.
-process_selected=false
-process_requires_macos=false
 while IFS= read -r path; do
   case "$path" in
     tests/proxy_contracts/test_native_human_cli.py|tests/proxy_contracts/test_native_help.py)
@@ -74,12 +104,12 @@ while IFS= read -r path; do
       echo 'host_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true; process_requires_macos=true ;;
     tests/proxy_contracts/test_native_host_journeys.py)
       echo 'host_journey_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true; process_requires_macos=true ;;
-    tests/proxy_contracts/test_native_desktop_approvals.py)
+    tests/proxy_contracts/test_native_desktop.py|tests/proxy_contracts/test_native_desktop_approvals.py|tests/proxy_contracts/test_native_desktop_delegation.py|tests/proxy_contracts/test_native_desktop_optional.py|tests/proxy_contracts/test_native_web_publication.py|tests/proxy_contracts/desktop_transport.py|tests/proxy_contracts/desktop.py|tests/fixtures/desktop-runsc.sh)
       echo 'desktop_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true ;;
   esac
 done < "$native_paths"
 if [ "$process_selected" = true ]; then
-  if grep -Ev '^tests/proxy_contracts/test_native_(human_cli|help|host_cli|host_journeys|desktop_approvals)[.]py$' "$native_paths" > "$RUNNER_TEMP/native-without-process-tests"; then
+  if grep -Ev '^tests/proxy_contracts/(test_native_(human_cli|help|host_cli|host_journeys|desktop|desktop_approvals|desktop_delegation|desktop_optional|web_publication)|desktop_transport|desktop)[.]py$|^tests/fixtures/desktop-runsc[.]sh$' "$native_paths" > "$RUNNER_TEMP/native-without-process-tests"; then
     native_paths="$RUNNER_TEMP/native-without-process-tests"
   elif [ "$?" -eq 1 ]; then
     if [ "$EVENT" = push ] && [ "$fixture_count" = 0 ] &&
@@ -202,6 +232,12 @@ policy_paths='proxy/src/policy/(budgets|evaluation|error|matching|values)\.rs$|p
 policy_unit_paths='proxy/src/policy/(budgets|evaluation|error|matching|values|tests)\.rs$'
 coord_source_paths='proxy/coord(-client)?/'
 coord_paths="$coord_source_paths|cli/tests/test_coord_mcp_adapter\.py$|tests/proxy_contracts/test_work_timeline\.py$"
+# The timeline suite runs on Linux. A workflow change can select other
+# witnesses even when the timeline file is the only native source input.
+if [[ $(<"$native_paths") == 'tests/proxy_contracts/test_work_timeline.py' ]] &&
+  python3 -c 'import json, sys; sys.exit(bool(json.load(sys.stdin)["native_workflow_checks"]))' <<< "$projection"; then
+  echo 'coord_timeline_only=true' >> "$GITHUB_OUTPUT"
+fi
 if grep -Eq '^(proxy/(src/project|project)/|tests/proxy_contracts/test_project_reconciliation[.]py$)' "$native_paths"; then
   echo 'project_coord_tests=true' >> "$GITHUB_OUTPUT"
 elif [ "$?" -ne 1 ]; then

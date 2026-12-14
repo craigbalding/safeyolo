@@ -59,9 +59,14 @@ async fn request(f: &Fixture, paths: Value) -> Reply {
 }
 
 async fn token(f: &Fixture) -> String {
-    f.agent("worker", "GET", "/gateway/services", None)
+    let response = f
+        .agent("worker", "GET", "/gateway/services", None)
         .await
-        .json()["authorized"]["scoped"]["token"]
+        .json();
+    let service = &response["authorized"]["scoped"];
+    service
+        .get("token")
+        .unwrap_or(&service["authorizations"][0]["token"])
         .as_str()
         .expect("worker scoped token")
         .into()
@@ -803,8 +808,11 @@ async fn service_credential_and_definition_changes_and_run_stop_invalidate_acces
 async fn credential_free_service_needs_no_vault_or_secret_storage() {
     let f = Fixture::new().await;
     let _backend = Backend(runs(&f));
-    fs::write(f.root.path().join("services/scoped.yaml"), format!(
-        "schema_version: 1\nname: scoped\ndefault_host: {}\ncapabilities:\n  reader:\n    routes:\n      - methods: [GET]\n        path: /data/*\n", f.address.ip())).unwrap();
+    fs::write(f.root.path().join("services/scoped.yaml"), json!({
+        "schema_version":1, "name":"scoped",
+        "endpoints":{"api":{"origin":format!("http://{}", f.address), "credential":"none"}},
+        "capabilities":{"reader":{"routes":[{"endpoint":"api", "methods":["GET"], "path":"/data/*"}]}}
+    }).to_string()).unwrap();
     fs::write(
         f.root.path().join("policy.toml"),
         f.source().replace("egress='prompt'", "egress='allow'"),
@@ -840,6 +848,58 @@ async fn credential_free_service_needs_no_vault_or_secret_storage() {
     assert!(!raw.contains("authorization:") && !raw.contains("sgw_"));
     assert!(!f.root.path().join("data/credentials.enc").exists());
     assert!(!f.root.path().join("data/credentials.key").exists());
+    f.stop().await;
+}
+
+#[tokio::test]
+async fn run_service_authorization_retains_multiple_endpoint_origins() {
+    let (f, _backend, _vault) = setup().await;
+    let endpoints = json!({
+        "api":{"origin":format!("http://{}", f.address), "credential":"inject"},
+        "stream":{"origin":format!("ws://localhost:{}", f.address.port()), "credential":"none"}
+    });
+    fs::write(
+        f.root.path().join("services/scoped.yaml"),
+        json!({
+            "schema_version":1, "name":"scoped", "auth":{"type":"bearer", "allow_http":true},
+            "endpoints":endpoints,
+            "capabilities":{"reader":{"routes":[
+                {"endpoint":"api", "methods":["GET"], "path":"/data/*"},
+                {"endpoint":"stream", "methods":["GET"], "path":"/data/*"}
+            ]}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let f = f.restart().await;
+    delegate(&f, service_proposal(&f)).await;
+    let pending = request(&f, json!(["/data/chosen"])).await;
+    assert_eq!(pending.status, 202, "{}", pending.json());
+    let id = pending.id();
+    let reviewed = f
+        .admin("GET", &format!("/admin/approvals/{id}"), None)
+        .await
+        .json();
+    assert_eq!(reviewed["action"]["endpoints"], endpoints);
+    let approved = decide(&f, "helper", &id, "approve", "run").await;
+    assert_eq!(approved.status, 200, "{}", approved.json());
+    let selected = token(&f).await;
+    permitted(&f, &selected, "/data/chosen").await;
+    assert_eq!(
+        f.request(
+            "worker",
+            f.address,
+            "GET",
+            "/data/outside",
+            &format!("Authorization: Bearer {selected}\r\n")
+        )
+        .await
+        .status,
+        403
+    );
+    no_origin(&f).await;
+    let f = f.restart().await;
+    permitted(&f, &token(&f).await, "/data/chosen").await;
     f.stop().await;
 }
 

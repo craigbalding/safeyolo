@@ -1365,7 +1365,7 @@ pub fn tools() -> Vec<Value> {
     );
     add(
         "support_operation",
-        "Inspect or operate on one explicitly delegated target. Select home for a remote owner; Core NATS and that owner's current grant and runtime controls must work. Choose operation_id before submitting; never repeat an uncertain effect with a new ID. expected_run must match the inspected run for commands and lifecycle actions; use null to start a target with no run. Inspection-only permits no caller command. Guest administration includes guest sudo, mounts, credentials, services and the target's delegations. Output is private untrusted evidence, limited to 8192 bytes per stream. After timeout or a lost reply use read_support_operation with the same home. Transport cancellation does not prove guest descendant termination. The current host grant is rechecked at execution; no Coord notification is required.",
+        "Inspect or operate on one explicitly delegated target. Select home for a remote owner; Core NATS and that owner's current grant and runtime controls must work. Choose operation_id before submitting; never repeat an uncertain effect with a new ID. Provide a short purpose for this use of the grant. expected_run must match the inspected run for commands and lifecycle actions; use null to start a target with no run. Inspection-only permits no caller command. Guest administration includes guest sudo, mounts, credentials, services and the target's delegations. Output is private untrusted evidence, limited to 8192 bytes per stream. After timeout or a lost reply use read_support_operation with the same home. Transport cancellation does not prove guest descendant termination. The current host grant is rechecked at execution; no Coord notification is required.",
         json!({}),
         &[
             "operation_id",
@@ -1464,6 +1464,10 @@ pub fn tools() -> Vec<Value> {
             tool["inputSchema"] = json!(schemars::schema_for!(
                 crate::capability_inputs::SupportRequest
             ));
+            tool["inputSchema"]["required"]
+                .as_array_mut()
+                .expect("support operation schema has required fields")
+                .push(json!("purpose"));
         }
         if tool["name"] == "observe_support_capability" {
             tool["inputSchema"]["properties"]["request"] = json!(schemars::schema_for!(

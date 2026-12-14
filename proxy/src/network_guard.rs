@@ -833,6 +833,8 @@ mod tests {
     fn unicode_tables_match_every_python_scalar() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
+            .unwrap()
+            .parent()
             .unwrap();
         let python =
             std::env::var_os("SAFEYOLO_POLICY_PYTHON").expect("set SAFEYOLO_POLICY_PYTHON");

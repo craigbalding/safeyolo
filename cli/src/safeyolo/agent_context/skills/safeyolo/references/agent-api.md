@@ -1241,7 +1241,11 @@ selected time. Standing grants survive ordinary agent restarts until changed
 or revoked; recreated names do not inherit authority.
 
 `support_operation` accepts an `operation_id`, grant name, explicit durable
-`target_id`, optional owning `instance_id`, `expected_run` and typed `operation`.
+`target_id`, optional owning `instance_id`, `expected_run`, typed `operation`,
+and a required `purpose` for each submission. Explain why this particular action
+is needed in 1–500 characters on one line. The receipt and audit events record
+the purpose as `agent_stated_purpose`, so omit secrets. The purpose does not
+change the grant. In-scope operations use the existing grant directly.
 Start with `{"action":"inspect"}` and `expected_run:null`. Use the returned
 `result.run_id` for later commands and lifecycle actions. Inspection-only
 refuses caller commands. Authorized guest administration uses
