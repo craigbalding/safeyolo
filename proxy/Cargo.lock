@@ -2889,8 +2889,6 @@ dependencies = [
 name = "safeyolo-proxy"
 version = "0.1.0"
 dependencies = [
- "safeyolo-proxy-runtime",
- "safeyolo-operator-output",
  "async-nats",
  "base64 0.23.1",
  "brotli-decompressor",
@@ -2934,8 +2932,10 @@ dependencies = [
  "safeyolo-host-executor",
  "safeyolo-inspection",
  "safeyolo-operator-cli",
+ "safeyolo-operator-output",
  "safeyolo-policy",
  "safeyolo-project",
+ "safeyolo-proxy-runtime",
  "safeyolo-python-json",
  "safeyolo-records",
  "safeyolo-request-trace",
@@ -3019,6 +3019,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.0",
  "shlex",
+ "socket2",
  "subtle",
  "tempfile",
  "time",
