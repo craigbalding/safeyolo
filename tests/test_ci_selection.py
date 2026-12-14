@@ -1126,6 +1126,50 @@ def test_native_routing_keeps_component_and_shared_consumers(history, paths, exp
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("job_name", ["native-process-contracts", "policy-control", "project-contracts"])
+@pytest.mark.parametrize("defect", [None, "guard", "command", "path", "action", "key"])
+def test_focused_workspace_cache_additions_select_consumers_and_refuse_unknown_inputs(history, event, job_name, defect):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    candidate = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    previous = copy.deepcopy(candidate)
+    names = {"Restore focused workspace outputs", "Restore matching source times and enable incremental compilation",
+             "Prune superseded focused incremental sessions", "Save focused workspace outputs"}
+    for job in previous["jobs"].values():
+        job["steps"] = [step for step in job.get("steps", []) if step.get("name") not in names]
+        for step in job["steps"]:
+            if step.get("name") == "Use the runner CPUs and warm incremental outputs":
+                step["run"] = step["run"].removeprefix("python3 scripts/cargo_cache_source_times.py restore proxy/target\n")
+    path.write_text(yaml.safe_dump(previous))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "workflow before focused workspace caching")
+    base = git(root, "rev-parse", "HEAD")
+    changed = previous | {"jobs": previous["jobs"] | {job_name: candidate["jobs"][job_name]}}
+    steps = changed["jobs"][job_name]["steps"]
+    if defect == "guard":
+        next(step for step in steps if step.get("id") == "workspace_cache")["if"] = "true"
+    elif defect == "command":
+        next(step for step in steps if step.get("name") == "Prune superseded focused incremental sessions")["run"] += "unknown-command\n"
+    elif defect == "path":
+        next(step for step in steps if step.get("id") == "workspace_cache")["with"]["path"] = "unclassified-output"
+    elif defect == "action":
+        next(step for step in steps if step.get("id") == "workspace_cache")["uses"] = "actions/cache/restore@" + "0" * 40
+    elif defect == "key":
+        next(step for step in steps if step.get("id") == "workspace_cache")["with"]["key"] += "-unclassified"
+    path.write_text(yaml.safe_dump(changed))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "focused workspace cache change")
+    if defect:
+        with pytest.raises(subprocess.CalledProcessError):
+            run_native(root, base, event)
+        assert not (root / ".git/native-selection").exists()
+    else:
+        selected = run_native(root, base, event)
+        assert native_producers(selected, event) == [job_name]
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("change,producers", [
     ("policy-consumer", ["policy-control"]),
     ("policy-and-project-consumers", ["policy-control", "project-contracts"]),
