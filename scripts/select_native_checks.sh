@@ -41,10 +41,25 @@ if [ ! -s "$native_paths" ]; then
   fi
   exit 0
 fi
-# Human rendering uses the public CLI and component contracts. Mixed command
-# adapters retain the native checks for credential input, refusal and state.
+# Credential adapters use the real PTY, gateway and host process contracts.
+# The entrypoint, shared dispatcher and launcher retain their broader proof.
 process_selected=false
 process_requires_macos=false
+credential_command_sources='^proxy/src/bin/safeyolo/credential_(commands|guidance)[.]rs$'
+if grep -Eq "$credential_command_sources" "$native_paths"; then
+  printf '%s\n' 'cli_tests=true' 'host_tests=true' >> "$GITHUB_OUTPUT"
+  process_selected=true; process_requires_macos=true
+  if grep -Ev "$credential_command_sources" "$native_paths" > "$RUNNER_TEMP/native-without-credential-commands"; then
+    native_paths="$RUNNER_TEMP/native-without-credential-commands"
+  elif [ "$?" -eq 1 ]; then
+    exit 0
+  else
+    echo 'ERROR: changed-path matcher failed' >&2; exit 2
+  fi
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
+# Human rendering uses the public CLI and component contracts.
 operator_cli_sources='^proxy/operator-output/src/.*[.]rs$'
 if grep -Eq "$operator_cli_sources" "$native_paths"; then
   printf '%s\n' 'cli_tests=true' 'operator_cli_component_tests=true' >> "$GITHUB_OUTPUT"

@@ -1697,13 +1697,27 @@ def test_mixed_operator_commands_retain_credential_and_host_contracts(history, e
     general, _ = run_general(root, base, event)
     assert general["lint"] == "true"
     native = run_native(root, base, event)
-    assert native["rust"] == "true"
-    assert native_producers(native, event) == ["focused-pr"]
+    credential = command in ("safeyolo/credential_commands.rs", "safeyolo/credential_guidance.rs")
+    if credential:
+        assert native["cli_tests"] == native["host_tests"] == "true"
+    if not credential or other == "proxy/src/http.rs":
+        assert native["rust"] == "true"
+        assert native_producers(native, event) == ["focused-pr"]
+    else:
+        assert not {"rust", "guest", "coord", "macos", "linux"} & native.keys()
+        expected = {"native-process-contracts"}
+        if other == "proxy/src/policy/budgets.rs":
+            expected.add("policy-control")
+        assert set(native_producers(native, event)) == expected
     workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
     step = next(step for step in workflow["jobs"]["focused-pr"]["steps"]
-                if step.get("name") == "Test native desktop presentation and host entry")
+                if step.get("name") == "Test native human CLI contracts")
     assert step["if"] == "needs.native-changes.outputs.rust == 'true'"
-    assert {"native_human_cli", "native_host_cli"} <= set(re.findall(r"--test (\w+)", step["run"]))
+    assert "test_native_human_cli.py" in step["run"] and "test_native_host_cli.py" in step["run"]
+    process = workflow["jobs"]["native-process-contracts"]
+    run = next(step["run"] for step in process["steps"] if step.get("name") == "Run changed public CLI and host assertions")
+    assert "test_native_human_cli.py" in run and "test_native_host_cli.py" in run
+    assert not re.search(r"cargo_with_space.sh test|cargo test", "\n".join(step.get("run", "") for step in process["steps"]))
     assert_no_native_producers(native, event, selector_failed=True)
 
 

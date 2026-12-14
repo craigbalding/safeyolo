@@ -1,6 +1,6 @@
 """Human CLI contracts consume matching executables without invoking Cargo.
 
-Private vault and runtime assertions retain their Rust owners. Discovery and
+Private vault and runtime logic retains its Rust owners. Discovery and
 rendering use the same commands on Linux and macOS.
 """
 
@@ -54,6 +54,83 @@ def discovery_cli(instance, *args):
     result = discovery_command(instance, *args)
     assert result.returncode == 0, (args, result.stderr)
     return result.stdout
+
+
+def test_policy_capabilities_explain_definitions_without_exposing_internal_records(tmp_path):
+    root = tmp_path / "selected policy instance"
+    human = discovery_cli(root, "policy", "capabilities")
+    for text in (
+        "Policy controls\n  Scope: Local native policy controls",
+        "Effects: Configure network, credential",
+        "Coverage limits: Typed controls do not describe the entire",
+        "Host execution bindings (service access to a native target)\n  Scope: Not described",
+        "Effects: Not described", "Instance permission and readiness: unknown",
+        "grants no access and performs no protected operation",
+    ):
+        assert text in human
+    for internal in ('null', '::', '["', '[null]', '"controls"', 'host_execution_binding'):
+        assert internal not in human
+    assert not root.exists()
+    machine = json.loads(discovery_cli(root, "policy", "capabilities", "--json"))
+    assert machine["observation"] == "installed_definitions"
+    binding = next(row for row in machine["definitions"] if row["definition"] == "host_execution_binding")
+    assert binding["owner"] == "host_execution::gateway::Binding::validate"
+    assert binding["scope"] is None and binding["gaps"] == [None]
+    assert binding["permission"]["granted"] is None
+    assert binding["readiness"]["observation"] == "unknown"
+    assert not root.exists()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS helper diagnostics")
+def test_doctor_observes_helper_capability_identity_and_executable_terminal_without_starting(tmp_path):
+    root = tmp_path / "selected Mac instance"
+    discovery_cli(root, "init")
+    (root / "bin").mkdir()
+
+    def report():
+        result = discovery_command(root, "doctor", "--json")
+        value = json.loads(result.stdout)
+        assert result.returncode == value["exit_code"]
+        assert not (root / "data/proxy-process.json").exists()
+        return {row["name"]: row for row in value["checks"]}
+
+    absent = report()
+    assert absent["Virtualization helper"]["status"] == "fail"
+    assert absent["Virtualization helper identity"]["status"] == "skip"
+    helper, terminal = root / "bin/safeyolo-vm", root / "bin/vsock-term"
+    terminal.write_text("#!/bin/sh\nexit 0\n")
+    terminal.chmod(0o700)
+    identity = {"schema_version": 1, "helper_version": "fixture-helper", "version": "0.1.0",
+                "git_sha": "0123456789012345678901234567890123456789", "build_profile": "production",
+                "architecture": "arm64", "get_task_allow": False, "hardened_runtime": True}
+
+    def write_helper(capability):
+        helper.write_text('#!/bin/sh\ncase "$1" in\ncheck) ' + capability + ";;\n--version) printf '%s\\n' "
+                          + shlex.quote(json.dumps(identity)) + ";;\n*) exit 99;;\nesac\n")
+        helper.chmod(0o700)
+
+    for capability, status, message in (
+        ("printf 'safeyolo-vm check: ok\\n'", "pass", "capability check passed"),
+        ("printf 'stale helper\\n'", "unknown", "unexpected capability"),
+        ("printf 'Virtualization is not supported\\n' >&2; exit 7", "fail", "not supported"),
+        ("exec sleep 20", "unknown", "timed out"),
+    ):
+        write_helper(capability)
+        current = report()
+        assert current["Virtualization helper"]["status"] == status
+        assert message in current["Virtualization helper"]["message"]
+        assert current["Virtualization helper identity"]["status"] == "pass"
+        assert current["Interactive terminal"]["status"] == "pass"
+    identity["get_task_allow"] = True
+    write_helper("printf 'safeyolo-vm check: ok\\n'")
+    terminal.chmod(0o600)
+    warning = report()
+    assert warning["Virtualization helper identity"]["status"] == "warn"
+    assert "authorized debuggers" in warning["Virtualization helper identity"]["message"]
+    assert warning["Interactive terminal"]["status"] == "fail"
+    assert str(root) in warning["Interactive terminal"]["next_action"]
+    human = discovery_command(root, "doctor").stdout
+    assert "Virtualization helper identity" in human and "Overall:" in human
 
 
 def test_first_use_secure_home_creation_preserves_unsafe_existing_paths(tmp_path):
