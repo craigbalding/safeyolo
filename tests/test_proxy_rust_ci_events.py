@@ -1460,7 +1460,8 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert job["runs-on"] == "macos-latest"
     runs = "\n".join(step.get("run", "") for step in job["steps"])
     assert "test_vm_control.py" in runs
-    assert "--test native_host_identity" in runs
+    assert "--test native_host_identity" not in runs
+    assert "tests/proxy_contracts/test_native_host_cli.py" in runs
     assert "test_vm_diagnostics.py" in runs
     assert "tests/test_native_runtime_dependency.py" in runs
     assert "tests/proxy_contracts --proxy-backend rust" not in runs
