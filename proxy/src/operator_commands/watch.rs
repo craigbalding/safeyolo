@@ -236,6 +236,28 @@ fn disclosure(view: &Value) -> String {
     if scope["runtime"] == true {
         sources.push("current runtime observations".to_owned());
     }
+    let traffic = &scope["traffic"];
+    let mut traffic_permissions = Vec::new();
+    if traffic["metadata"] == true {
+        traffic_permissions.push("enumerate retained HTTP metadata".to_owned());
+    }
+    if traffic["websocket"] == true {
+        traffic_permissions.push(
+            "WebSocket metadata and raw payloads in both directions (retained until eviction or proxy restart)"
+                .to_owned(),
+        );
+    }
+    if traffic["headers"] == true {
+        traffic_permissions
+            .push("read selected request and response headers by explicit request ID".to_owned());
+    }
+    if traffic["request_body"] == true {
+        traffic_permissions.push("read selected request bodies by explicit request ID".to_owned());
+    }
+    if traffic["response_body"] == true {
+        traffic_permissions.push("read selected response bodies by explicit request ID".to_owned());
+    }
+    sources.extend(traffic_permissions);
     for category in scope["system_categories"]
         .as_array()
         .into_iter()

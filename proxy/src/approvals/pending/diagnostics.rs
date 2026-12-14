@@ -88,6 +88,34 @@ pub(crate) fn submit(
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    let traffic_effect = input.scope.traffic.as_ref().map(|traffic| {
+        let mut permissions = Vec::new();
+        if traffic.metadata {
+            permissions.push("enumerate retained HTTP metadata");
+        }
+        if traffic.websocket {
+            permissions.push(
+                "enumerate and read WebSocket metadata and raw payloads in both directions (until eviction or proxy restart)",
+            );
+        }
+        if traffic.headers {
+            permissions.push("read selected request and response headers by explicit request ID");
+        }
+        if traffic.request_body {
+            permissions.push("read selected request bodies by explicit request ID");
+        }
+        if traffic.response_body {
+            permissions.push("read selected response bodies by explicit request ID");
+        }
+        if permissions.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " Includes permission to {}. This approval records scope for future reads. This build has no traffic read routes. Traffic may contain sensitive data. Retained HTTP captures can survive proxy restarts.",
+                permissions.join("; ")
+            )
+        }
+    }).unwrap_or_default();
     let grant = Grant {
         instance_id: input.instance_id,
         support: crate::policy::delegation::Agent {
@@ -121,12 +149,23 @@ pub(crate) fn submit(
     }
     let action = json!({"kind":"diagnostic_disclosure","agent":run.agent,"agent_id":run.agent_id,"run":run,"grant":grant});
     let authority = Authority {
-        revision:revision(policy,&action).ok_or_else(||invalid("diagnostic identities unavailable"))?,
-        action, method:"POST".into(),scheme:"agent-api".into(),port:None,
-        resource_digest:digest(&json!([run.agent_id,input.operation_id])),
-        options:vec![OptionScope {id:"diagnostics".into(),session_id:None,parameters:Value::Null,
-            effect:"Read only the selected local diagnostic subjects, sources and historical range. A snapshot freezes one bounded collection; retained results expire after seven days. Temporary and until-revoked access may include future records only when selected. Every read checks current host-held authority. No room send, policy change, lifecycle or guest administration permission is added. Already disclosed bytes cannot be recalled. Narrow or revoke through this owner's existing support grant controls.".into()}],
-        expires_at:None,credential_bindings:Default::default(),
+        revision: revision(policy, &action)
+            .ok_or_else(|| invalid("diagnostic identities unavailable"))?,
+        action,
+        method: "POST".into(),
+        scheme: "agent-api".into(),
+        port: None,
+        resource_digest: digest(&json!([run.agent_id, input.operation_id])),
+        options: vec![OptionScope {
+            id: "diagnostics".into(),
+            session_id: None,
+            parameters: Value::Null,
+            effect: format!(
+                "Read only the selected local diagnostic subjects, sources and historical range.{traffic_effect} A snapshot freezes one bounded collection; retained results expire after seven days. Temporary and until-revoked access may include future records only when selected. Every read checks current host-held authority. No room send, policy change, lifecycle or guest administration permission is added. Already disclosed bytes cannot be recalled. Narrow or revoke through this owner's existing support grant controls."
+            ),
+        }],
+        expires_at: None,
+        credential_bindings: Default::default(),
     };
     let id = format!(
         "req-{}",
@@ -280,6 +319,14 @@ pub(crate) fn grant_subset(selected: &Grant, original: &Grant) -> bool {
 pub(crate) fn is_subset(selected: &Scope, original: &Scope) -> bool {
     use crate::policy::support::diagnostics::timestamp;
     selected.snapshot == original.snapshot
+        && selected.traffic.as_ref().is_none_or(|selected| {
+            let original = original.traffic.as_ref();
+            (!selected.metadata || original.is_some_and(|o| o.metadata))
+                && (!selected.websocket || original.is_some_and(|o| o.websocket))
+                && (!selected.headers || original.is_some_and(|o| o.headers))
+                && (!selected.request_body || original.is_some_and(|o| o.request_body))
+                && (!selected.response_body || original.is_some_and(|o| o.response_body))
+        })
         && (!selected.audit || original.audit)
         && (!selected.runtime || original.runtime)
         && (!selected.history.future || original.history.future)
@@ -319,4 +366,78 @@ pub(crate) fn is_subset(selected: &Scope, original: &Scope) -> bool {
                     .get(id)
                     .is_some_and(|s| !s.is_empty() && s.iter().all(|r| runs.contains(r)))
         })
+}
+
+#[cfg(test)]
+mod traffic_tests {
+    use super::*;
+    use crate::policy::support::diagnostics::{History, Traffic};
+    use std::collections::BTreeMap;
+    #[test]
+    fn legacy_scope_cannot_gain_websocket_access_by_narrowing() {
+        let mut value = json!({"audit":true,"runtime":false,"rooms":[],"system_categories":[],
+            "history":{"since":null,"until":null,"future":true},"runs":{},"snapshot":false});
+        let old: Scope = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(json!(old), value);
+        value["traffic"] = json!({"websocket":true});
+        let extended: Scope = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(json!(extended.traffic), json!({"websocket":true}));
+        assert!(!is_subset(&extended, &old));
+        assert!(is_subset(&old, &extended));
+        value["audit"] = json!(false);
+        let mut messages: Scope = serde_json::from_value(value).unwrap();
+        assert!(messages.validate().is_ok());
+        messages.history.future = false;
+        messages.history.until = Some("2026-01-01T00:00:00Z".into());
+        messages.snapshot = true;
+        assert!(messages.validate().is_err());
+    }
+
+    #[test]
+    fn traffic_permissions_are_independent_and_narrow_per_bit() {
+        let scope = |traffic| Scope {
+            audit: false,
+            runtime: false,
+            rooms: vec![],
+            system_categories: vec![],
+            history: History {
+                since: None,
+                until: Some("2026-01-01T00:00:00Z".into()),
+                future: false,
+            },
+            runs: BTreeMap::new(),
+            snapshot: false,
+            traffic: Some(traffic),
+        };
+        let all = Traffic {
+            metadata: true,
+            websocket: true,
+            headers: true,
+            request_body: true,
+            response_body: true,
+        };
+        let all_scope = scope(all.clone());
+        assert!(all_scope.validate().is_ok());
+        for field in 0..5 {
+            let mut narrowed = all.clone();
+            match field {
+                0 => narrowed.metadata = false,
+                1 => narrowed.websocket = false,
+                2 => narrowed.headers = false,
+                3 => narrowed.request_body = false,
+                _ => narrowed.response_body = false,
+            }
+            let narrowed = scope(narrowed);
+            assert!(is_subset(&narrowed, &all_scope));
+            assert!(!is_subset(&all_scope, &narrowed));
+        }
+        let empty = Traffic::default();
+        assert!(scope(empty).validate().is_err());
+        let mut snapshot = scope(Traffic {
+            metadata: true,
+            ..Traffic::default()
+        });
+        snapshot.snapshot = true;
+        assert!(snapshot.validate().is_err());
+    }
 }

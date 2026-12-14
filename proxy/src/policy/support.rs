@@ -101,6 +101,9 @@ impl Grant {
         }
         if let Some(scope) = &self.diagnostics {
             scope.validate()?;
+            if scope.traffic.is_some() && self.targets.is_empty() {
+                return Err(invalid("Traffic access needs explicit producer agents"));
+            }
             if self.support_instance_id.is_some()
                 || self.guest_admin
                 || !self.guest_logs.is_empty()
