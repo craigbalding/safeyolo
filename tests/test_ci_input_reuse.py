@@ -679,6 +679,10 @@ def test_host_process_workflow_runs_candidate_assertions_without_cargo_or_builds
         "    pathlib.Path(os.environ['ASSERTIONS_RUN']).write_text('candidate assertions ran')\n"
         f"    assert {case != 'changed-assertion-fails'}\n"
     )
+    if contract == "host_cli":
+        test.with_name("test_offline_recovery.py").write_text(
+            test.read_text().replace("    assert False\n", "    assert True\n")
+        )
     if contract == "desktop_approvals":
         # The real desktop consumer runs the complete process suite. Populate
         # its other unchanged fixture modules, while only the edited assertion

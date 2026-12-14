@@ -90,9 +90,11 @@ def test_stalled_admin_streams_findings_before_timeout(tmp_path):
         config.write_text(config.read_text().replace("admin_port = 0", f"admin_port = {admin.getsockname()[1]}"))
         command = [selected_cli(), "--instance-dir", instance.root, "doctor"]
         with terminal(instance, command=command) as (process, _, until):
-            admin.settimeout(8)
+            # Drain progress before accepting: a full macOS PTY can otherwise
+            # block Doctor before it reaches the Admin connection.
+            output = until(b"Checking Admin API", timeout=8)
+            admin.settimeout(2)
             with admin.accept()[0]:
-                output = until(b"Checking Admin API", timeout=2)
                 assert b"commit=" in output and b"Configuration" in output and b"Proxy process" in output
                 assert process.poll() is None
                 process.send_signal(signal.SIGINT)

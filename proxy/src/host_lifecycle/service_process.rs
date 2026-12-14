@@ -30,10 +30,10 @@ pub(crate) fn same_process(value: &Value) -> Result<bool, Error> {
         {
             Ok(false)
         }
-        None if !crate::host_runs::process_is_absent(pid) => {
-            Err("recorded process identity is unavailable; ownership is unknown".into())
-        }
-        None => Ok(false),
+        None if crate::host_runs::process_is_absent(pid) => Ok(false),
+        #[cfg(target_os = "macos")]
+        None if safeyolo_coord_client::process_identity::macos_process_is_zombie(pid) => Ok(false),
+        None => Err("recorded process identity is unavailable; ownership is unknown".into()),
     }
 }
 
