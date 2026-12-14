@@ -736,7 +736,9 @@ async fn exited_helper_recovery_does_not_accept_a_live_helper() {
 async fn denied_group_kill_waits_for_delayed_helper_exit() {
     // EOF stands in for closing the host-call bridge. The child remains live
     // during cleanup, then exits; an immediate try_wait cannot prove this.
-    let (root, _, _) = fixture("/bin/cat >/dev/null\nexit 7");
+    // Use the shell's built-in read so this fixture owns one delayed process.
+    // Separate controls cover disposal of surviving descendants.
+    let (root, _, _) = fixture("read release\nexit 7");
     let mut child = command(&root.path().join("helper-source"))
         .stdin(Stdio::piped())
         .spawn()

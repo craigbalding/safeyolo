@@ -6,17 +6,18 @@ export SAFEYOLO_EXPECT_TTL="10 minutes"
 name="sy-qemu-${run##*.}"
 unit="$name.service"
 socket="/run/$name/qmp.sock"
-fixture="$HOME/sy-nested-vm"
+fixture="${SAFEYOLO_QEMU_FIXTURE_DIR:-$HOME/sy-nested-vm}"
 fake_pid=
 cleanup() {
     if [[ -n "$fake_pid" ]]; then kill "$fake_pid" 2>/dev/null || true; fi
     sudo -n systemctl stop "$unit" 2>/dev/null || true
 }
 trap cleanup EXIT
-sudo -n systemd-run --quiet --uid=lab --unit="$unit" \
+sudo -n systemd-run --quiet --uid="$(id -u)" --unit="$unit" \
     --property="RuntimeDirectory=$name" --property=RuntimeDirectoryMode=0700 \
     --property=Restart=on-failure --property=RestartSec=1s --property=RemainAfterExit=yes \
-    --setenv=LD_LIBRARY_PATH="$fixture/lib" "$fixture/bin/qemu-system-x86_64" \
+    --setenv=LD_LIBRARY_PATH="$fixture/lib" --setenv=QEMU_MODULE_DIR="$fixture/lib/qemu" \
+    "$fixture/bin/qemu-system-x86_64" \
     -L "$fixture/firmware" -machine q35,accel=tcg -m 128 -display none -nodefaults -S \
     -qmp "unix:$socket,server=on,wait=off"
 ready() {

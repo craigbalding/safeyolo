@@ -3,7 +3,7 @@ set -euo pipefail
 # shellcheck source=fixture.sh
 source "$(dirname "${BASH_SOURCE[0]}")/fixture.sh"
 export SAFEYOLO_EXPECT_TTL="10 minutes"
-fixture="$HOME/sy-docker-lab"
+fixture="${SAFEYOLO_DOCKER_FIXTURE_DIR:-$HOME/sy-docker-lab}"
 daemon="sy-docker-${run##*.}.service"
 data="/var/tmp/sy-docker-${run##*.}"
 execroot="/run/sy-docker-${run##*.}"
@@ -25,7 +25,7 @@ cleanup() {
 }
 trap cleanup EXIT
 sudo -n systemd-run --quiet --unit="$daemon" --setenv=PATH="$fixture:/usr/sbin:/usr/bin:/sbin:/bin" \
-    "$fixture/dockerd" --host unix:///run/docker.sock --group lab \
+    "$fixture/dockerd" --host unix:///run/docker.sock --group "$(id -gn)" \
     --pidfile "$execroot/dockerd.pid" --data-root "$data" --exec-root "$execroot" \
     --storage-driver vfs --bridge none --iptables=false --ip6tables=false --ip-forward=false --ip-masq=false \
     --userland-proxy=false
