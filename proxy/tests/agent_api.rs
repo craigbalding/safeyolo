@@ -445,7 +445,12 @@ async fn policy_reads_borrow_the_loaded_baseline_without_identity_filter_or_budg
     let document = json!({
         "permissions":[{"action":"network:request","resource":"*","effect":"budget","budget":1}],
         "addons":{"fixture":{"settings":{"float":1e16,"unicode":"é😀"}}},
-        "gateway":{"token_map":{"synthetic-display-only":{"agent":"alice"}}},
+        "gateway":{
+            "token_map":{"synthetic-display-only":{"agent":"alice"}},
+            "agent_env":{"alice":{"fixture":"synthetic-private-environment"}},
+            "host_map":{"gateway.fixture.invalid":"fixture"},
+            "grant_ttl_seconds":31,
+        },
     });
     std::fs::write(&path, document.to_string()).unwrap();
     let policy = Arc::new(Policy::from_path(&path).unwrap());
@@ -472,10 +477,10 @@ async fn policy_reads_borrow_the_loaded_baseline_without_identity_filter_or_budg
         assert_eq!(outcome.policy_evaluations, 0);
         assert!(outcome.audit.is_none() && outcome.failure.is_none());
         let actual = body(&outcome.response);
-        assert!(
-            actual["policy"]["gateway"] == document["gateway"],
-            "response must preserve the authorized gateway view"
-        );
+        let gateway = actual["policy"]["gateway"].as_object().unwrap();
+        assert!(!gateway.contains_key("token_map") && !gateway.contains_key("agent_env"));
+        assert_eq!(gateway["host_map"], document["gateway"]["host_map"]);
+        assert_eq!(gateway["grant_ttl_seconds"], 31);
         assert_eq!(actual["policy"]["permissions"][0]["budget"], 1);
         assert_eq!(
             actual["policy"]["addons"]["fixture"]["settings"],
@@ -483,11 +488,18 @@ async fn policy_reads_borrow_the_loaded_baseline_without_identity_filter_or_budg
         );
         let bytes = outcome.response.body_bytes();
         assert!(bytes.windows(b"1e+16".len()).any(|bytes| bytes == b"1e+16"));
-        assert!(
-            bytes
-                .windows(b"synthetic-display-only".len())
-                .any(|bytes| bytes == b"synthetic-display-only")
-        );
+        for private in [
+            "token_map",
+            "agent_env",
+            "synthetic-display-only",
+            "synthetic-private-environment",
+        ] {
+            assert!(
+                !bytes
+                    .windows(private.len())
+                    .any(|window| window == private.as_bytes())
+            );
+        }
     }
     let lookup = respond_read(
         request("/lookup?host=api.invalid"),
