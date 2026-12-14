@@ -56,10 +56,15 @@ esac
                     continue
                 ready, _, _ = select.select([stream, origin], [], [], 0.1)
                 for source in ready:
-                    data = source.recv(65536)
-                    if not data:
+                    try:
+                        data = source.recv(65536)
+                        if not data:
+                            return
+                        (origin if source is stream else stream).sendall(data)
+                    except (ConnectionResetError, BrokenPipeError):
+                        # The browser closes old streams during recovery. The
+                        # browser journey checks whether reconnection succeeds.
                         return
-                    (origin if source is stream else stream).sendall(data)
 
     with guest_server(root / "guest.sock", forward):
         presented = json.loads(i.human_cli("agent", "present", "alice", "--json"))
