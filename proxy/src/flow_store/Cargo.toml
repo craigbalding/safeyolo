@@ -19,6 +19,7 @@ num-bigint = "0.4"
 rusqlite = { version = "=0.41.0", default-features = false, features = ["bundled"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
 zeroize = "1"
+zstd = { version = "=0.14.3", default-features = false }
 
 [dev-dependencies]
 ring = "0.17"
