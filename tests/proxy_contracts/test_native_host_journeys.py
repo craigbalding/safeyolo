@@ -363,14 +363,11 @@ def test_unrelated_agents_and_cancelled_creation_are_preserved(tmp_path, binarie
 def test_failed_preparation_retains_one_lab_and_truthful_stopped_status(tmp_path, binaries):
     root, workspace = tmp_path / "instance", tmp_path / "workspace"
     success(cli(binaries, root, "init", isolated_path=True))
-    # Supply the preflight inputs but omit guest identity sidecars. Preparation
-    # must fail after the Lab has its durable agent and recovery state.
+    # Supply the file-presence preflight but omit guest identity sidecars.
+    # The host executable is an unqualified guest input on every platform.
+    # Preparation must retain the Lab without starting a guest.
     (root / "assets/guest").mkdir(parents=True)
-    guest_coord = binaries["safeyolo-coord"]
-    if sys.platform == "darwin":
-        guest_inputs = Path(os.environ.get("SAFEYOLO_GUEST_ARTIFACTS", REPO / "guest/command/target/release"))
-        guest_coord = guest_inputs / "safeyolo-coord"
-    shutil.copyfile(guest_coord, root / "assets/guest/safeyolo-coord")
+    shutil.copyfile(binaries["safeyolo-coord"], root / "assets/guest/safeyolo-coord")
     for name in ("safeyolo", "safeyolo-lab-controller"):
         shutil.copytree(REPO / "cli/src/safeyolo/agent_context/skills" / name, root / "assets/skills" / name)
     if sys.platform == "linux":

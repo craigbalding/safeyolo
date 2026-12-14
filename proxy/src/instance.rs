@@ -522,6 +522,25 @@ impl Drop for CommandGroup {
     }
 }
 
+fn signal_command_group(pid: i32, signal: i32) -> Result<(), Error> {
+    if unsafe { libc::kill(-pid, signal) } == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    if error.raw_os_error() == Some(libc::ESRCH) {
+        return Ok(());
+    }
+    // Darwin can return EPERM when the unreaped leader is the only member.
+    // Keep permission and observation failures visible for any live member.
+    #[cfg(target_os = "macos")]
+    if error.raw_os_error() == Some(libc::EPERM)
+        && safeyolo_host_executor::macos::process_group_has_no_live_members(pid as u32)?
+    {
+        return Ok(());
+    }
+    Err(error.into())
+}
+
 async fn command(
     mut command: Command,
     interrupt: &mut tokio::signal::unix::Signal,
@@ -569,17 +588,9 @@ async fn command(
         }
     }
     // This unreaped Child is the authority, never a PID read from disk.
-    if unsafe { libc::kill(-pid, libc::SIGTERM) } != 0
-        && std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
-    {
-        return Err(std::io::Error::last_os_error().into());
-    }
+    signal_command_group(pid, libc::SIGTERM)?;
     tokio::time::sleep(Duration::from_millis(100)).await;
-    if unsafe { libc::kill(-pid, libc::SIGKILL) } != 0
-        && std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
-    {
-        return Err(std::io::Error::last_os_error().into());
-    }
+    signal_command_group(pid, libc::SIGKILL)?;
     group.reaped = true;
     let status = group.child.wait()?;
     use std::os::unix::process::ExitStatusExt;
