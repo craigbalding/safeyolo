@@ -4280,7 +4280,7 @@ Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.ym
 Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.native-changes.result == 'success' && needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_desktop_optional.py::test_native_desktop_real_browser`](../tests/proxy_contracts/test_native_desktop_optional.py#L31)
-- [`tests/proxy_contracts/test_native_desktop_optional.py::test_injected_requester_cannot_turn_untrusted_page_text_into_preview_authority`](../tests/proxy_contracts/test_native_desktop_optional.py#L78)
+- [`tests/proxy_contracts/test_native_desktop_optional.py::test_injected_requester_cannot_turn_untrusted_page_text_into_preview_authority`](../tests/proxy_contracts/test_native_desktop_optional.py#L83)
 
 <a id="witness-tests-proxy-contracts-test-native-expiry-py"></a>
 ### [`tests/proxy_contracts/test_native_expiry.py`](../tests/proxy_contracts/test_native_expiry.py)

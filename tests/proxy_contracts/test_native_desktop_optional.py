@@ -64,12 +64,17 @@ esac
     with guest_server(root / "guest.sock", forward):
         presented = json.loads(i.human_cli("agent", "present", "alice", "--json"))
         assert "/_safeyolo_desktop/" in presented["url"]
-        result = subprocess.run([
-            os.environ["SAFEYOLO_DESKTOP_BROWSER_PYTHON"], "-c",
-            "from tests.proxy_contracts.test_desktop_waiting_page import native_browser_journey; native_browser_journey()",
-        ], env=dict(os.environ, PYTHONPATH=str(REPO), SAFEYOLO_DESKTOP_URL=presented["url"],
-                    SAFEYOLO_DESKTOP_CODE=presented["unlock_code"], SAFEYOLO_DESKTOP_FIXTURE=str(root)),
-            capture_output=True, text=True, timeout=300)
+        try:
+            result = subprocess.run([
+                os.environ["SAFEYOLO_DESKTOP_BROWSER_PYTHON"], "-c",
+                "from tests.proxy_contracts.test_desktop_waiting_page import native_browser_journey; native_browser_journey()",
+            ], env=dict(os.environ, PYTHONPATH=str(REPO), SAFEYOLO_DESKTOP_URL=presented["url"],
+                        SAFEYOLO_DESKTOP_CODE=presented["unlock_code"], SAFEYOLO_DESKTOP_FIXTURE=str(root)),
+                capture_output=True, text=True, timeout=300)
+        finally:
+            # Release the injected stall even after a browser failure, so the
+            # owned stream observers can stop and join during fixture cleanup.
+            (root / "blackhole").unlink(missing_ok=True)
         assert result.returncode == 0, (result.stdout, result.stderr)
         print(result.stdout)
 
