@@ -1399,3 +1399,66 @@ def test_effective_policy_recipe_keeps_compiler_and_unknown_inputs(changed):
     flags = {"POLICY_MATCHING": True, "PROCESS_TESTS": False, "HOST_JOURNEY_TESTS": False}
     assert selection.policy_production_recipe(old, flags) != selection.policy_production_recipe(
         native_job_recipe(candidate, "policy-control", include_tests=True), flags)
+
+
+@pytest.mark.parametrize("input_template", ["host"], indirect=True)
+@pytest.mark.parametrize("case", ["matching", "changed-assertion", "missing", "source", "bytes", "failed-producer"])
+def test_cli_shell_job_acquires_matching_bytes_and_runs_candidate_assertions_without_cargo(inputs, case):
+    data = inputs
+    source, environment = data["source"], data["environment"]
+    for name in ("guest_proxy_environment", "launcher_tmux_socket"):
+        test = source / f"cli/tests/test_{name}.py"
+        test.parent.mkdir(parents=True, exist_ok=True)
+        test.write_text(
+            "import os, pathlib, subprocess\n"
+            "def test_candidate_assertion():\n"
+            "    binary = pathlib.Path(os.environ['SAFEYOLO_NATIVE_ARTIFACTS']) / 'safeyolo'\n"
+            "    assert 'commit=' + os.environ['EXPECTED_BUILD'] in subprocess.check_output([binary, '--version'], text=True)\n"
+            f"    assert {case != 'changed-assertion'}\n"
+        )
+    if case == "source":
+        changed = source / "proxy/src/lib.rs"
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("changed runtime input\n")
+    for arguments in (("git", "add", "."), ("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                                            "commit", "-qm", "candidate shell contracts")):
+        assert run(*arguments, cwd=source).returncode == 0
+    environment.update(SAFEYOLO_BUILD_REVISION=run("git", "rev-parse", "HEAD", cwd=source).stdout.strip(),
+                       SAFEYOLO_NATIVE_ARTIFACTS=str(source.parent / "cli-shell-input"),
+                       EXPECTED_BUILD=data["receipt"]["source_revision"])
+    platform = environment["INPUT_PLATFORM"]
+    data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name=review-evidence-{platform}&per_page=100&page=1"] = {"artifacts": []}
+    proxy_name = data["artifact"]["name"].replace("-host-", "-proxy-")
+    data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name={proxy_name}&per_page=100"] = [{"artifacts": []}]
+    if case == "missing":
+        data["routes"][f"repos/{selection.REPOSITORY}/actions/artifacts?name={data['artifact']['name']}&per_page=100"] = [{"artifacts": []}]
+    elif case == "bytes":
+        data["payload"]["safeyolo"] += b"changed bytes"
+    elif case == "failed-producer":
+        data["producer"]["conclusion"] = "failure"
+    data["prepare"]()
+    calls = source.parent / "cargo-calls"
+    compiler = Path(environment["PATH"].split(os.pathsep)[0]) / "cargo"
+    compiler.write_text(f"#!/bin/sh\necho invoked > {shlex.quote(str(calls))}\nexit 77\n")
+    compiler.chmod(0o755)
+    job = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["test-cli"]
+    steps = {step["name"]: step for step in job["steps"] if "name" in step}
+    standalone = run("bash", "-eo", "pipefail", "-c", steps["Reuse the qualified standalone CLI"]["run"],
+                     cwd=source, env=environment)
+    assert standalone.returncode == 0, standalone.stderr
+    result = run("bash", "-eo", "pipefail", "-c", steps["Reuse the matching production CLI"]["run"],
+                 cwd=source, env=environment)
+    if case not in {"matching", "changed-assertion"}:
+        assert result.returncode != 0, result.stdout
+        assert not calls.exists()
+        return
+    assert result.returncode == 0, result.stderr
+    binary = Path(environment["SAFEYOLO_NATIVE_ARTIFACTS"]) / "safeyolo"
+    assert binary.read_bytes() == data["payload"]["safeyolo"]
+    uv = Path(environment["PATH"].split(os.pathsep)[0]) / "uv"
+    uv.write_text(f'#!/bin/sh\nshift 2\nexec "{sys.executable}" -m "$@"\n')
+    uv.chmod(0o755)
+    result = run("bash", "-eo", "pipefail", "-c", steps["Test guest environment and real tmux contracts"]["run"],
+                 cwd=source, env=environment)
+    assert result.returncode == (1 if case == "changed-assertion" else 0), result.stdout + result.stderr
+    assert not calls.exists()

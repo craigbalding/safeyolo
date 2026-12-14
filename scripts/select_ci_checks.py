@@ -88,6 +88,10 @@ NATIVE_INPUT_TESTS = {
     "tests/test_ci_input_reuse.py",
     "tests/test_review_evidence.py",
 }
+CLI_SHELL_CONTRACTS = {
+    "cli/tests/test_guest_proxy_environment.py",
+    "cli/tests/test_launcher_tmux_socket.py",
+}
 FOCUSED_NATIVE_CONTRACTS = {
     "tests/proxy_contracts/test_agent_api_budgets.py",
     "tests/proxy_contracts/test_connect_budgets.py",
@@ -1384,6 +1388,9 @@ def select(paths: list[str]) -> dict[str, bool]:
     """Select known consumers and reject a path whose impact is unclassified."""
     selected = dict.fromkeys(CHECKS, False)
     for path in paths:
+        if path in CLI_SHELL_CONTRACTS:
+            selected.update(cli=True, lint=True, shell_contract_tests=True)
+            continue
         if "\n" in path or "\r" in path:
             raise ValueError(f"unclassified CI input {path!r}; changed-path records require one line per path")
         if path in FOCUSED_NATIVE_CONTRACTS or path in PROJECT_CONTRACTS or path in CIRCUIT_CONTRACTS or path in CLUSTERFUZZLITE_INPUTS or (

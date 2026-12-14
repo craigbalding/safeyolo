@@ -28,6 +28,9 @@ jobs:
       pull-requests: read
     outputs:
       cli: ${{ steps.select.outputs.cli }}
+      # Addons reuse does not qualify Quick CLI checks.
+      general_cli_tests: ${{ steps.select.outputs.addons }}
+      shell_contract_tests: ${{ steps.select.outputs.shell_contract_tests == 'true' }}
       addons: ${{ steps.select.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.pr-validation.outputs.reuse_general != 'true') }}
       lint: ${{ steps.select.outputs.lint }}
       site: ${{ steps.select.outputs.site }}
@@ -321,6 +324,13 @@ jobs:
       matrix:
         os: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      GH_TOKEN: ${{ github.token }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
 
     steps:
       - name: Check affected-work selection
@@ -400,10 +410,47 @@ jobs:
           path: ${{ runner.temp }}/stage0-acceptance.json
 
       - name: Quick CLI checks
-        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        if: needs.ci-changes.outputs.cli == 'true' && (needs.ci-changes.outputs.shell_contract_tests != 'true' || needs.ci-changes.outputs.general_cli_tests == 'true') && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
         run: |
           uv run --frozen pytest -q cli/tests/test_config.py cli/tests/test_api.py \
             cli/tests/test_sockets.py cli/tests/test_rust_proxy.py
+
+      - name: Reuse the qualified standalone CLI
+        id: cli_input
+        if: needs.ci-changes.outputs.shell_contract_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/cli-shell-input
+        run: |
+          source scripts/native_package.sh
+          python3 tools/review_evidence.py stage-cli --head "$SAFEYOLO_BUILD_REVISION" \
+            --platform "$(host_platform)" --profile production --scratch "$RUNNER_TEMP" \
+            --output "$SAFEYOLO_NATIVE_ARTIFACTS"
+
+      - name: Reuse the matching production CLI
+        if: needs.ci-changes.outputs.shell_contract_tests == 'true' && steps.cli_input.outputs.reused != 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/cli-shell-input
+        run: |
+          source scripts/native_package.sh
+          python3 scripts/select_blackbox_artifacts.py --native-input proxy --matching-runtime --require-successful-run \
+            --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
+            --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/cli-shell-host-input"
+          if [ ! -x "$RUNNER_TEMP/cli-shell-host-input/safeyolo" ]; then
+            echo 'No qualified matching CLI is available for the test-only shell contracts.' >&2
+            exit 1
+          fi
+          mkdir -p "$SAFEYOLO_NATIVE_ARTIFACTS"
+          install -m 0755 "$RUNNER_TEMP/cli-shell-host-input/safeyolo" "$SAFEYOLO_NATIVE_ARTIFACTS/safeyolo"
+
+      - name: Test guest environment and real tmux contracts
+        if: needs.ci-changes.outputs.shell_contract_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/cli-shell-input
+        run: |
+          "$SAFEYOLO_NATIVE_ARTIFACTS/safeyolo" --version
+          sha256sum "$SAFEYOLO_NATIVE_ARTIFACTS/safeyolo"
+          uv run --frozen pytest -q cli/tests/test_guest_proxy_environment.py cli/tests/test_launcher_tmux_socket.py \
+            --basetemp "$RUNNER_TEMP/cli-shell-contracts"
 
       - name: Download production native test inputs
         if: needs.ci-changes.outputs.cli == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')

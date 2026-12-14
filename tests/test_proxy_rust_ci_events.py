@@ -1966,7 +1966,10 @@ def test_general_python_workflow_uses_quick_pr_and_full_overnight_selections(eve
         output = "addons" if job_name == "test-addons" else "cli"
         selected = f"needs.ci-changes.outputs.{output} == 'true' && "
         assert steps[all_name]["if"] == selected + "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"
-        assert steps[quick_name]["if"] == selected + "(github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')"
+        quick_selected = selected
+        if job_name == "test-cli":
+            quick_selected += "(needs.ci-changes.outputs.shell_contract_tests != 'true' || needs.ci-changes.outputs.general_cli_tests == 'true') && "
+        assert steps[quick_name]["if"] == quick_selected + "(github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')"
         assert "schedule" in job["strategy"]["matrix"][matrix_key]
         assert "install.sh" not in steps[quick_name]["run"]
 
