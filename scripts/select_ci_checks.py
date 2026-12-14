@@ -310,6 +310,15 @@ def process_consumer_checks(old: dict, new: dict) -> dict[str, bool] | None:
         setup_step = "Install the candidate process tests"
         if changed_steps == [(setup_step, setup_step)]:
             return {"host_tests": True}
+        assertions_step = "Run changed public CLI and host assertions"
+        if changed_steps == [(assertions_step, assertions_step)]:
+            left, right = next((left, right) for left, right in zip(old_steps, new_steps, strict=True)
+                               if left != right)
+            run = left.get("run", "")
+            before = "tests+=(tests/proxy_contracts/test_native_host_cli.py)"
+            after = before[:-1] + " tests/proxy_contracts/test_offline_recovery.py)"
+            if run.count(before) == 1 and right == left | {"run": run.replace(before, after, 1)}:
+                return {"host_tests": True}
     scheduling = {"if", "strategy"}
     if (old_steps != new_steps or
             {name: value for name, value in old_settings.items() if name not in scheduling} !=

@@ -1050,6 +1050,8 @@ def test_native_routing_keeps_component_and_shared_consumers(history, paths, exp
     ("project-consumer", ["project-contracts"]),
     ("project-interpreter", ["project-contracts"]),
     ("process-setup", ["native-process-contracts"]),
+    ("process-recovery", ["native-process-contracts"]),
+    ("process-recovery-unknown", None),
     ("process-scheduling", None),
     ("process-condition", None),
     ("process-dimension", None),
@@ -1088,6 +1090,10 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
     workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    if change.startswith("process-recovery"):
+        step = next(step for step in workflow["jobs"]["native-process-contracts"]["steps"]
+                    if step.get("name") == "Run changed public CLI and host assertions")
+        step["run"] = step["run"].replace(" tests/proxy_contracts/test_offline_recovery.py", "", 1)
     if change.startswith("policy-dispatch"):
         inputs = workflow[True]["workflow_dispatch"]["inputs"]
         inputs.pop("policy_proxy_only")
@@ -1134,6 +1140,13 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
         if change == "process-setup":
             step = next(step for step in job["steps"] if step.get("name") == "Install the candidate process tests")
             step["run"] = step["run"].replace('echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"\n', '')
+        elif change.startswith("process-recovery"):
+            step = next(step for step in job["steps"]
+                        if step.get("name") == "Run changed public CLI and host assertions")
+            step["run"] = step["run"].replace("test_native_host_cli.py)",
+                                            "test_native_host_cli.py tests/proxy_contracts/test_offline_recovery.py)", 1)
+            if change == "process-recovery-unknown":
+                step["run"] += "\nunclassified-command\n"
         elif change == "process-scheduling":
             job["strategy"]["matrix"]["os"] = '${{ fromJSON(\'["ubuntu-latest", "macos-latest"]\') }}'
         elif change == "process-condition":
@@ -1212,6 +1225,8 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
         assert "policy_unit_tests" not in selected and "circuit_unit_tests" not in selected
     if change == "project-interpreter":
         assert selected["project_source"] == "false"
+    if change == "process-recovery":
+        assert not {"rust", "guest", "macos", "guest_command_tests", "coord"} & selected.keys()
     if change in {"policy-and-project-consumers", "mixed-project-fixtures"}:
         tests = []
         for job in producers:
