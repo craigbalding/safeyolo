@@ -515,6 +515,8 @@ def test_guest_producer_zip_members_allow_reuse_or_legacy_build(inputs, tmp_path
     ("proxy", "scripts/rust_build_identity.rs", False),
     ("proxy", "scripts/cargo_with_space.sh", False),
     ("proxy", ".github/workflows/proxy-rust.yml", True),
+    ("proxy", ".github/workflows/pages.yml", True),
+    ("proxy", ".github/workflows/dispatch-publication.yml", True),
     ("proxy", ".github/workflows/guest-test-inputs.yml", False),
     ("coord", "proxy/coord-timeline/src/monitor.css", False),
     ("coord", "proxy/coord-timeline/src/schema.sql", False),

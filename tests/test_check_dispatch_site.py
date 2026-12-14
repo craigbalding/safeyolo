@@ -159,6 +159,7 @@ def test_publication_build_profile_matches_consumers_and_preserves_failures(
     wrapper.parent.mkdir()
     wrapper.write_text('#!/bin/bash\nset -eu\n'
                        'test "$CARGO_INCREMENTAL" = 1\ntest "$CARGO_PROFILE_DEV_DEBUG" = 0\n'
+                       'test "$SAFEYOLO_CARGO_SPACE_POLL_SECONDS" = 1\n'
                        'exit "$BUILD_STATUS"\n')
     wrapper.chmod(0o755)
     result = subprocess.run(

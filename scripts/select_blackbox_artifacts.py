@@ -170,6 +170,7 @@ def same_runtime_source(producer: str, candidate: str, kind: str) -> bool:
     # These tools select and test binaries; they are not compiled or embedded.
     # Workflow build setup is compared separately for the recorded producer.
     excluded = (HOST_WORKFLOW, ".github/workflows/ci.yml", ".github/workflows/guest-test-inputs.yml",
+                ".github/workflows/pages.yml", ".github/workflows/dispatch-publication.yml",
                 "pyproject.toml", "uv.lock", "scripts/select_native_checks.sh",
                 "scripts/select_ci_checks.py", "scripts/select_blackbox_artifacts.py",
                 "scripts/build_host_packages.sh", "scripts/build_host_packages.py", "tools/review_evidence.py",
