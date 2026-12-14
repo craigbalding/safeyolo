@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+}
+
+// Allocate a new Android version code even if two builds start in the same second.
+def buildNumberFile = rootProject.file('.gradle/commander-build-number')
+buildNumberFile.parentFile.mkdirs()
+def buildNumber = new RandomAccessFile(buildNumberFile, 'rw').withCloseable { file ->
+    file.channel.lock().withCloseable {
+        long previous = file.length() == 0 ? 0 : file.readLine().toLong()
+        long secondsSince2025 = System.currentTimeMillis().intdiv(1000L) - 1735689600L
+        long next = Math.max(previous + 1, secondsSince2025)
+        file.seek(0)
+        file.setLength(0)
+        file.writeBytes(Long.toString(next))
+        return Math.toIntExact(next)
+    }
+}
+
+android {
+    namespace 'com.safeyolo.commander'
+    compileSdk 35
+    buildFeatures {
+        buildConfig true
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    defaultConfig {
+        applicationId 'com.safeyolo.commander'
+        minSdk 26
+        targetSdk 35
+        versionCode buildNumber
+        versionName '0.2.0'
+    }
+}
+
+dependencies {
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
+    implementation 'androidx.activity:activity:1.9.3'
+    implementation 'androidx.work:work-runtime:2.10.0'
+    implementation 'com.google.firebase:firebase-messaging:24.1.1'
+    implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
+}
