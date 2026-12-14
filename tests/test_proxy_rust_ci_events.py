@@ -671,7 +671,7 @@ def run_installed_group_controls(tmp_path, failure, retained_reports=None):
     assert sum("time scripts/build_host_packages.sh --directory" in step.get("run", "") for step in steps) == 1
     assert steps.index(build) < steps.index(tests)
     diagnostics = next(step for step in steps if step.get("name") == "Retain runtime preparation and installed policy diagnostics")
-    native_tests = next(step for step in steps if step.get("name") == "Test native desktop presentation and host entry")
+    native_tests = next(step for step in steps if step.get("name") == "Test native desktop and approval process contracts")
     assert steps.index(tests) < steps.index(diagnostics) < steps.index(native_tests)
     discovery = next(step for step in steps if step.get("name") == "Test native human CLI contracts")
     cli_build = next(step for step in steps if step.get("id") == "linux_host_inputs")
