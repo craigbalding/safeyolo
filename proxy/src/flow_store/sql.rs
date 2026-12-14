@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS flows (
     engagement_id TEXT NOT NULL,
     agent_id TEXT,
     evidence_owner TEXT,
+    producer_id TEXT,
+    producer_run_id TEXT,
     trusted_transport_identity TEXT,
     initiator TEXT,
     attribution_status TEXT,
@@ -63,6 +65,8 @@ CREATE TABLE IF NOT EXISTS flows (
 
     request_body_size INTEGER NOT NULL DEFAULT 0,
     response_body_size INTEGER NOT NULL DEFAULT 0,
+    request_sha256 TEXT,
+    response_sha256 TEXT,
 
     request_body_stored INTEGER NOT NULL DEFAULT 0,
     response_body_stored INTEGER NOT NULL DEFAULT 0,
@@ -114,6 +118,7 @@ CREATE TABLE IF NOT EXISTS flow_tags (
 
 pub(super) const INDEXES: &str = r#"CREATE INDEX IF NOT EXISTS idx_flows_engagement_ts ON flows (engagement_id, ts_start DESC);
 CREATE INDEX IF NOT EXISTS idx_flows_engagement_agent_ts ON flows (engagement_id, agent_id, ts_start DESC);
+CREATE INDEX IF NOT EXISTS idx_flows_producer_id ON flows (producer_id, id);
 CREATE INDEX IF NOT EXISTS idx_flows_evidence_owner_ts ON flows (evidence_owner, ts_start DESC);
 CREATE INDEX IF NOT EXISTS idx_flows_attribution_status_ts ON flows (attribution_status, ts_start DESC);
 CREATE INDEX IF NOT EXISTS idx_flows_engagement_test_ts ON flows (engagement_id, test, ts_start DESC);
@@ -124,7 +129,7 @@ CREATE INDEX IF NOT EXISTS idx_flows_engagement_status_ts ON flows (engagement_i
 pub(super) const INSERT: &str = r#"
         INSERT INTO flows (
             request_id, ts_start, ts_end, duration_ms,
-            engagement_id, agent_id, evidence_owner,
+            engagement_id, agent_id, evidence_owner, producer_id, producer_run_id,
             trusted_transport_identity, initiator, attribution_status,
             attribution_provenance_json, source_id,
             run, test, role, test_agent, suite, subject, step, intent, expect, context_json,
@@ -137,7 +142,7 @@ pub(super) const INSERT: &str = r#"
             request_body_blob, response_body_blob,
             request_body_text_preview, response_body_text_preview,
             response_body_text_index, request_body_text_index,
-            request_body_size, response_body_size,
+            request_body_size, response_body_size, request_sha256, response_sha256,
             request_body_stored, response_body_stored,
             request_body_truncated, response_body_truncated
         ) VALUES (
@@ -146,7 +151,7 @@ pub(super) const INSERT: &str = r#"
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-            ?, ?, ?
+            ?, ?, ?, ?, ?, ?, ?
         )
         "#;
 

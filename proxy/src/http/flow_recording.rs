@@ -535,6 +535,12 @@ impl Recording {
             .unwrap_or_else(|| crate::circuits::CircuitValue::Object(Default::default()));
         let attribution_status = attribution.status.map(audit::AttributionStatus::as_str);
         let evidence_owner = attribution.evidence_owner;
+        // Producer provenance comes only from the trusted current run attached
+        // to this connection, and only when its agent matches the resolved owner.
+        let producer = self
+            .identity
+            .current_agent_run()
+            .filter(|run| Some(run.agent.as_str()) == evidence_owner.as_deref());
         let trusted_transport_identity = attribution.trusted_transport_identity;
         let provenance_json = provenance
             .render_json(false)
@@ -557,6 +563,10 @@ impl Recording {
             "response_content_type": response_content_type,
             "response_headers_json": match record.head.as_ref() { Some(head) => headers_json(&head.pairs, success.then_some(self.request_id.as_str()), None), None => "[]".into() },
         })));
+        if let Some(run) = producer {
+            fields.insert("producer_id".into(), json!(run.agent_id));
+            fields.insert("producer_run_id".into(), json!(run.run_id));
+        }
         Ok(Some(QueuedRecord {
             metadata_encoding_error: record.metadata_encoding_error,
             metadata: std::mem::take(fields),
