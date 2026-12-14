@@ -906,8 +906,11 @@ impl Runtime {
                 tasks,
                 service_mutations,
                 admin_address,
-                operator_event_address: event_address.or_else(|| previous.and_then(|runtime| runtime.operator_event_address)),
-                operator_feed_health: previous.map(|runtime| runtime.operator_feed_health.clone()).unwrap_or_default(),
+                operator_event_address: event_address
+                    .or_else(|| previous.and_then(|runtime| runtime.operator_event_address)),
+                operator_feed_health: previous
+                    .map(|runtime| runtime.operator_feed_health.clone())
+                    .unwrap_or_default(),
                 configuration_revision: uuid::Uuid::new_v4(),
                 admin_shield,
                 network_guard,

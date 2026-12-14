@@ -84,7 +84,10 @@ impl Feed {
             state,
             pending_log_revision: AtomicU64::new(0),
         });
-        let source = runtime.read().ok().map(|r| (r.audit.log_source(), r.operator_feed_health.clone()));
+        let source = runtime
+            .read()
+            .ok()
+            .map(|r| (r.audit.log_source(), r.operator_feed_health.clone()));
         let health = source.as_ref().map(|(_, health)| health.clone());
         let source = source.map(|(source, _)| source);
         let follower = tokio::task::spawn_blocking(move || {
@@ -120,7 +123,9 @@ impl Feed {
                     changed
                 });
                 let observed_record = !result.records.is_empty();
-                if let Some(health) = &health && let Ok(mut health) = health.lock() {
+                if let Some(health) = &health
+                    && let Ok(mut health) = health.lock()
+                {
                     health.checked = Some(std::time::Instant::now());
                     health.readable = result.readable;
                     health.observed_gap |= result.gap.is_some();
@@ -128,7 +133,10 @@ impl Feed {
                 for line in result.records {
                     let _ = owner.records.send(line);
                 }
-                if observed_record && let Some(health) = &health && let Ok(mut health) = health.lock() {
+                if observed_record
+                    && let Some(health) = &health
+                    && let Ok(mut health) = health.lock()
+                {
                     health.published = Some(std::time::Instant::now());
                 }
                 // A client may refresh from these records while a complete

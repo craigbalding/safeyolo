@@ -149,7 +149,10 @@ pub(crate) struct Record {
     #[serde(default)]
     pub(crate) reviewer_delivery: std::collections::BTreeMap<String, String>,
     pub(crate) result_delivery: results::Delivery,
-    #[serde(default, skip_serializing_if = "crate::approvals::pending::zero_diagnostic_calls")]
+    #[serde(
+        default,
+        skip_serializing_if = "crate::approvals::pending::zero_diagnostic_calls"
+    )]
     pub(crate) diagnostic_calls: u32,
 }
 
@@ -545,16 +548,21 @@ impl Store {
                 jobs += 1;
             }
         })?;
-        let running: i64 = self.connect()?.query_row(
-            "SELECT count(*) FROM approvals WHERE status='approved'
+        let running: i64 = self
+            .connect()?
+            .query_row(
+                "SELECT count(*) FROM approvals WHERE status='approved'
              AND json_extract(record, '$.authority.action.action_id')=?1
              AND json_extract(record, '$.result.status')='starting'
              AND json_extract(record, '$.result.execution_session_id')=?2",
-            params!["work.job", self.session_id],
-            |row| row.get(0),
-        ).map_err(unavailable)?;
-        Ok(json!({"pending_approvals":approvals,"work_jobs_waiting_for_approval":jobs,
-            "work_jobs_with_execution_in_progress":running}))
+                params!["work.job", self.session_id],
+                |row| row.get(0),
+            )
+            .map_err(unavailable)?;
+        Ok(
+            json!({"pending_approvals":approvals,"work_jobs_waiting_for_approval":jobs,
+            "work_jobs_with_execution_in_progress":running}),
+        )
     }
 
     fn for_each_stored_pending(&self, mut visit: impl FnMut(&Record) -> Result<()>) -> Result<()> {
@@ -764,8 +772,11 @@ impl Record {
                 "agent.operator_action_requested",
                 match self.authority.action["action_id"].as_str() {
                     Some(crate::operator_actions::WEB_PRESENT) => "web_publish",
-                    Some(crate::operator_actions::service_triage::ACTION | crate::operator_actions::host_health::ACTION | crate::operator_actions::host_inspect::ACTION) => "diagnostic",
-
+                    Some(
+                        crate::operator_actions::service_triage::ACTION
+                        | crate::operator_actions::host_health::ACTION
+                        | crate::operator_actions::host_inspect::ACTION,
+                    ) => "diagnostic",
 
                     _ => "desktop_present",
                 },
@@ -783,9 +794,14 @@ impl Record {
             self.authority.action["base"]["instance_id"]
                 .as_str()
                 .unwrap_or("")
-        } else if self.authority.action["action_id"] == crate::operator_actions::service_triage::ACTION {
-            self.authority.action["parameters"]["unit"].as_str().unwrap_or("")
-        } else if self.authority.action["action_id"] == crate::operator_actions::host_health::ACTION {
+        } else if self.authority.action["action_id"]
+            == crate::operator_actions::service_triage::ACTION
+        {
+            self.authority.action["parameters"]["unit"]
+                .as_str()
+                .unwrap_or("")
+        } else if self.authority.action["action_id"] == crate::operator_actions::host_health::ACTION
+        {
             "SafeYOLO host"
         } else {
             self.authority
@@ -1375,11 +1391,15 @@ fn current_view_with_saved(
         }
         let remaining_calls = crate::operator_actions::diagnostic_lifetime::Lifetime::parse(
             &issued.action["diagnostic_lifetime"],
-        ).ok().and_then(|lifetime| lifetime.calls()).map(|budget| budget.saturating_sub(record.diagnostic_calls));
+        )
+        .ok()
+        .and_then(|lifetime| lifetime.calls())
+        .map(|budget| budget.saturating_sub(record.diagnostic_calls));
         if let Some(remaining) = remaining_calls {
             view["remaining_calls"] = json!(remaining);
         }
-        view["grant_active"] = json!(active && service_credentials_current && remaining_calls != Some(0));
+        view["grant_active"] =
+            json!(active && service_credentials_current && remaining_calls != Some(0));
         if issued.action["kind"] == "operator_action"
             && !crate::operator_actions::diagnostic_action(&issued.action["action_id"])
         {

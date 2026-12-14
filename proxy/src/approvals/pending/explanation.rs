@@ -12,10 +12,18 @@ fn diagnostic_authority(action: &Value) -> Value {
     use crate::operator_actions::diagnostic_lifetime::Lifetime;
 
     match Lifetime::parse(&action["diagnostic_lifetime"]) {
-        Ok(Lifetime::Standing { .. }) => json!("Verified runs of the approved agent share one total call budget."),
-        Ok(Lifetime::OneOff { .. }) => json!("The original run can investigate until the call budget or time limit is reached."),
-        Ok(Lifetime::Timed { calls: Some(calls) }) => json!(format!("The original run can recheck the approved scope until expiry or {calls} calls total.")),
-        Ok(Lifetime::Timed { calls: None }) => json!("The original run can recheck the approved scope until the grant expires."),
+        Ok(Lifetime::Standing { .. }) => {
+            json!("Verified runs of the approved agent share one total call budget.")
+        }
+        Ok(Lifetime::OneOff { .. }) => json!(
+            "The original run can investigate until the call budget or time limit is reached."
+        ),
+        Ok(Lifetime::Timed { calls: Some(calls) }) => json!(format!(
+            "The original run can recheck the approved scope until expiry or {calls} calls total."
+        )),
+        Ok(Lifetime::Timed { calls: None }) => {
+            json!("The original run can recheck the approved scope until the grant expires.")
+        }
         Err(_) => json!("The diagnostic lifetime is unavailable."),
     }
 }
@@ -78,18 +86,22 @@ pub(super) fn explain_view(
         ),
         "operator_action" if inspect => (
             "The agent requested inspection of a selected Linux host target.",
-            vec!["The process grant covers the approved process incarnation and verified descendants.",
+            vec![
+                "The process grant covers the approved process incarnation and verified descendants.",
                 "An endpoint bind check is available only if the approval explicitly includes it.",
                 "A disk path grant covers file metadata, bounded tree usage and the requested account’s permissions.",
                 "Incident access covers the approved unit, time window and per-read byte limit.",
                 "Runtime metadata covers named components. Timer run evidence requires systemd activation provenance for the approved pair.",
-                "Hardware covers the named component. Instance health exposes status and aggregate counts."],
+                "Hardware covers the named component. Instance health exposes status and aggregate counts.",
+            ],
             "ev.approval_read_type_field",
         ),
         "operator_action" if health => (
             "The agent requested access to host capacity and resource pressure.",
-            vec!["Aggregate capacity and bounded process resource counters.",
-                "Process arguments, environments, logs and files require separate access."],
+            vec![
+                "Aggregate capacity and bounded process resource counters.",
+                "Process arguments, environments, logs and files require separate access.",
+            ],
             "ev.approval_read_type_field",
         ),
         "operator_action" if triage => (
@@ -284,7 +296,9 @@ pub(super) fn explain_view(
         facts["instance_id"] = action["instance_id"].clone();
         facts["diagnostic_lifetime"] = action["diagnostic_lifetime"].clone();
         facts["authority_delta"] = diagnostic_authority(action);
-        unknowns = vec!["The host account's journal and process permissions determine what evidence is available."];
+        unknowns = vec![
+            "The host account's journal and process permissions determine what evidence is available.",
+        ];
     } else if kind == "operator_action" {
         facts["action_id"] = action["action_id"].clone();
         facts["presentation"] = action["presentation"].clone();

@@ -828,8 +828,11 @@ impl IssuedAccess {
             "service_authorize" => "service_grants",
             "contract_binding" => "binding_grants",
             "coord_access" => "coord_grants",
-            "operator_action" if crate::operator_actions::diagnostic_action(&self.action["action_id"]) =>
-                crate::operator_actions::service_triage::COLLECTION,
+            "operator_action"
+                if crate::operator_actions::diagnostic_action(&self.action["action_id"]) =>
+            {
+                crate::operator_actions::service_triage::COLLECTION
+            }
             "operator_action" => "desktop_grants",
             _ => return None,
         })
@@ -1105,7 +1108,10 @@ impl IssuedAccess {
             || !(matches!(self.option.as_str(), "run" | "delegated_once")
                 || (kind == "operator_action" && self.option == "once")
                 || (crate::operator_actions::diagnostic_action(&self.action["action_id"])
-                    && matches!(self.option.as_str(), "diagnostic_one_off" | "diagnostic_standing")))
+                    && matches!(
+                        self.option.as_str(),
+                        "diagnostic_one_off" | "diagnostic_standing"
+                    )))
             || (self.option == "delegated_once" && kind != "gateway_route")
             || self
                 .expires_at
@@ -1122,7 +1128,8 @@ impl IssuedAccess {
                 Some(crate::operator_actions::service_triage::ACTION) => {
                     crate::operator_actions::service_triage::Parameters::parse(
                         self.action["parameters"].clone(),
-                    ).map_err(|error| invalid(error.to_string()))?;
+                    )
+                    .map_err(|error| invalid(error.to_string()))?;
                     if !self.delegation.is_empty() || self.action.get("presentation").is_some() {
                         return Err(invalid("invalid service triage grant"));
                     }
@@ -1130,7 +1137,8 @@ impl IssuedAccess {
                 Some(crate::operator_actions::host_health::ACTION) => {
                     crate::operator_actions::host_health::Parameters::parse(
                         self.action["parameters"].clone(),
-                    ).map_err(|error| invalid(error.to_string()))?;
+                    )
+                    .map_err(|error| invalid(error.to_string()))?;
                     if !self.delegation.is_empty() || self.action.get("presentation").is_some() {
                         return Err(invalid("invalid host health grant"));
                     }
@@ -1138,9 +1146,14 @@ impl IssuedAccess {
                 Some(crate::operator_actions::host_inspect::ACTION) => {
                     let parameters = crate::operator_actions::host_inspect::Parameters::parse(
                         self.action["parameters"].clone(),
-                    ).map_err(|error| invalid(error.to_string()))?;
-                    if !self.delegation.is_empty() || self.action.get("presentation").is_some()
-                        || !crate::operator_actions::host_inspect::validate_pin(&parameters, &self.action["process_identity"])
+                    )
+                    .map_err(|error| invalid(error.to_string()))?;
+                    if !self.delegation.is_empty()
+                        || self.action.get("presentation").is_some()
+                        || !crate::operator_actions::host_inspect::validate_pin(
+                            &parameters,
+                            &self.action["process_identity"],
+                        )
                     {
                         return Err(invalid("invalid host inspection grant"));
                     }
@@ -1167,7 +1180,8 @@ impl IssuedAccess {
             let lifetime = if triage {
                 crate::operator_actions::diagnostic_lifetime::Lifetime::parse(
                     &self.action["diagnostic_lifetime"],
-                ).map_err(|error| invalid(error.to_string()))?
+                )
+                .map_err(|error| invalid(error.to_string()))?
             } else {
                 if self.action.get("diagnostic_lifetime").is_some() {
                     return Err(invalid("unexpected diagnostic lifetime"));
@@ -1175,9 +1189,11 @@ impl IssuedAccess {
                 crate::operator_actions::diagnostic_lifetime::Lifetime::Timed { calls: None }
             };
             if self.option != lifetime.option()
-                || (!triage && serde_json::from_value::<crate::desktop_present::Route>(
-                    self.action["presentation"].clone(),
-                ).is_err())
+                || (!triage
+                    && serde_json::from_value::<crate::desktop_present::Route>(
+                        self.action["presentation"].clone(),
+                    )
+                    .is_err())
                 || self.action["configuration_revision"]
                     .as_str()
                     .is_none_or(|value| value.len() != 64)
@@ -1311,7 +1327,10 @@ pub(crate) fn validate_grants(document: &Value) -> Result<()> {
             ("binding_grants", "contract_binding"),
             ("coord_grants", "coord_access"),
             ("desktop_grants", "operator_action"),
-            (crate::operator_actions::service_triage::COLLECTION, "operator_action"),
+            (
+                crate::operator_actions::service_triage::COLLECTION,
+                "operator_action",
+            ),
         ] {
             if let Some(values) = fields.get(collection) {
                 for (id, value) in super::object(values, collection)? {
@@ -1321,7 +1340,8 @@ pub(crate) fn validate_grants(document: &Value) -> Result<()> {
                         })?)
                         .map_err(|e| invalid(format!("{collection}: {e}")))?;
                     issued.validate()?;
-                    if issued.action["kind"] != kind || issued.collection() != Some(collection)
+                    if issued.action["kind"] != kind
+                        || issued.collection() != Some(collection)
                         || issued.beneficiary.agent != *agent
                         || issued.approval_id != *id
                     {

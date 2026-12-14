@@ -73,13 +73,17 @@ pub(super) async fn observe(parameters: &Parameters, view: &str) -> Result<Value
     let field = |key| fields.get(key).copied();
     match view {
         "workload_state" => {
-            let code = field("ExecMainCode").and_then(|value|value.parse::<u32>().ok()).filter(|code|*code != 0);
-            let exit_status = code.and_then(|_|field("ExecMainStatus")?.parse::<u32>().ok());
-            Ok(json!({"unit":unit,"source":"systemd_supervisor","state":field("ActiveState"),
+            let code = field("ExecMainCode")
+                .and_then(|value| value.parse::<u32>().ok())
+                .filter(|code| *code != 0);
+            let exit_status = code.and_then(|_| field("ExecMainStatus")?.parse::<u32>().ok());
+            Ok(
+                json!({"unit":unit,"source":"systemd_supervisor","state":field("ActiveState"),
                 "detail":field("SubState"),"result":field("Result"),"invocation":field("InvocationID"),
                 "main_pid":field("MainPID").and_then(|pid|pid.parse::<u32>().ok()).filter(|pid|*pid!=0),
                 "recorded_main_exit_code":code,"recorded_main_exit_status":exit_status,
-                "automatic_restarts":field("NRestarts").and_then(|value|value.parse::<u64>().ok())}))
+                "automatic_restarts":field("NRestarts").and_then(|value|value.parse::<u64>().ok())}),
+            )
         }
         "status" => Ok(json!({
             "active_state":field("ActiveState"),"sub_state":field("SubState"),

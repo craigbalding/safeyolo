@@ -126,8 +126,12 @@ impl PendingRequests {
                     .max()
                     .unwrap_or(0);
                 if crate::operator_actions::diagnostic_action(&view["action"]["action_id"]) {
-                    writeln!(output, "  {number}  {agent:<width$}  {}", safe(text(&view["summary"])))
-                        .unwrap();
+                    writeln!(
+                        output,
+                        "  {number}  {agent:<width$}  {}",
+                        safe(text(&view["summary"]))
+                    )
+                    .unwrap();
                     continue;
                 }
                 writeln!(

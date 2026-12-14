@@ -12,7 +12,13 @@ sy() { "$SY" --instance-dir "$SAFEYOLO_INSTANCE_DIR" "$@"; }
 guest() {
     local method=$1 route=$2 payload
     payload=$(printf '%s' "${3:-}" | base64 -w0)
-    sy agent shell "$agent" -c "printf '%s' '$payload' | base64 -d | curl --fail-with-body --max-time 25 -sS -X '$method' -H \"Authorization: Bearer \$(cat /app/agent_token)\" -H 'Content-Type: application/json' $([ "$method" != POST ] || echo '--data-binary @-') 'http://_safeyolo.proxy.internal$route'"
+    sy agent shell "$agent" -c "(
+        agent_token=\$(cat /app/agent_token) || exit
+        printf 'Authorization: Bearer %s\\n' \"\$agent_token\" |
+            curl --fail-with-body --max-time 25 -sS -X '$method' --header @- -H 'Content-Type: application/json' $([ "$method" != POST ] || echo '--data-binary @/dev/fd/3') 'http://_safeyolo.proxy.internal$route' 3<<SAFEYOLO_REQUEST_BODY
+\$(printf '%s' '$payload' | base64 -d)
+SAFEYOLO_REQUEST_BODY
+    )"
 }
 run=$(mktemp -d "$HOME/triage.XXXXXX")
 cd "$run"

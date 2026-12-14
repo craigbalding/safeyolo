@@ -49,7 +49,10 @@ pub(crate) fn config_path(state: &RuntimeState) -> Result<PathBuf> {
 }
 
 pub(crate) fn diagnostic_action(action: &Value) -> bool {
-    matches!(action.as_str(), Some(service_triage::ACTION | host_health::ACTION | host_inspect::ACTION))
+    matches!(
+        action.as_str(),
+        Some(service_triage::ACTION | host_health::ACTION | host_inspect::ACTION)
+    )
 }
 
 pub(crate) fn configuration_current(state: &RuntimeState, action: &Value) -> bool {
@@ -192,7 +195,9 @@ pub(crate) async fn request(
     let diagnostic_lifetime = if triage {
         let lifetime = diagnostic_lifetime::Lifetime::from_request(&mut input.parameters)?;
         if lifetime.standing() && input.parameters.get("ttl_seconds").is_some() {
-            return Err(invalid("a standing diagnostic grant takes a call budget and no ttl_seconds"));
+            return Err(invalid(
+                "a standing diagnostic grant takes a call budget and no ttl_seconds",
+            ));
         }
         lifetime
     } else {
