@@ -6,6 +6,8 @@
 //! Callers must run filesystem/database operations off asynchronous workers.
 
 mod details;
+#[cfg(test)]
+mod digest_tests;
 mod query;
 pub use query::{QueryError, QueryOperation, query_contract};
 mod gzip;
@@ -292,6 +294,12 @@ impl FlowStore {
                 connection.execute(&format!("ALTER TABLE flows ADD COLUMN {column} TEXT"), [])?;
             }
         }
+        if !columns.iter().any(|name| name == "body_digest_version") {
+            connection.execute(
+                "ALTER TABLE flows ADD COLUMN body_digest_version INTEGER",
+                [],
+            )?;
+        }
         if version < 2 {
             connection.execute_batch("BEGIN DEFERRED")?;
             connection.execute("UPDATE flows SET evidence_owner=agent_id, attribution_status=CASE WHEN agent_id IS NOT NULL THEN 'resolved' ELSE 'unavailable' END, initiator='unknown', attribution_provenance_json='{\"migration\":\"flow_store_v1\",\"transport_identity\":\"unknown\"}' WHERE evidence_owner IS NULL", [])?;
@@ -379,7 +387,7 @@ impl FlowStore {
             )),
             _ => None,
         };
-        let mut values = SqlParams(Vec::with_capacity(57));
+        let mut values = SqlParams(Vec::with_capacity(58));
         for field in METADATA_COLUMNS {
             let value = match *field {
                 "evidence_owner" => owner,
@@ -420,6 +428,12 @@ impl FlowStore {
             SqlValue::Integer(response.size),
             request.sha256(),
             response.sha256(),
+            // v1 hashes the retained decoded prefix before optional storage gzip.
+            if request.sha256.is_some() || response.sha256.is_some() {
+                SqlValue::Integer(1)
+            } else {
+                SqlValue::Null
+            },
             SqlValue::Integer(i64::from(!request.data.is_empty())),
             SqlValue::Integer(i64::from(!response.data.is_empty())),
             SqlValue::Integer(i64::from(request.truncated)),

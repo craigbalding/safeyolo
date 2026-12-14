@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS flows (
     response_body_size INTEGER NOT NULL DEFAULT 0,
     request_sha256 TEXT,
     response_sha256 TEXT,
+    body_digest_version INTEGER,
 
     request_body_stored INTEGER NOT NULL DEFAULT 0,
     response_body_stored INTEGER NOT NULL DEFAULT 0,
@@ -142,7 +143,7 @@ pub(super) const INSERT: &str = r#"
             request_body_blob, response_body_blob,
             request_body_text_preview, response_body_text_preview,
             response_body_text_index, request_body_text_index,
-            request_body_size, response_body_size, request_sha256, response_sha256,
+            request_body_size, response_body_size, request_sha256, response_sha256, body_digest_version,
             request_body_stored, response_body_stored,
             request_body_truncated, response_body_truncated
         ) VALUES (
@@ -151,7 +152,7 @@ pub(super) const INSERT: &str = r#"
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-            ?, ?, ?, ?, ?, ?, ?
+            ?, ?, ?, ?, ?, ?, ?, ?
         )
         "#;
 
