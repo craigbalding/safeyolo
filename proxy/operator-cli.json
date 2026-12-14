@@ -1262,15 +1262,22 @@
     },
     {
       "path": "stop",
-      "purpose": "Stop the proxy. Running agent sandboxes continue.",
-      "args": "",
+      "purpose": "Stop the proxy and managed NATS. Running agent sandboxes continue.",
+      "args": "[--all] [--force]",
       "options": [
         [
           [
             "--all"
           ],
           null,
-          "Also stop the instance’s agent sandboxes."
+          "Also stop the instance’s agent sandboxes first."
+        ],
+        [
+          [
+            "--force"
+          ],
+          null,
+          "Immediately kill the verified proxy and managed NATS for this instance. In-flight requests and unsaved messages can be lost. Does not force-stop sandboxes."
         ]
       ],
       "aliases": [],
@@ -1298,16 +1305,45 @@
     },
     {
       "path": "doctor",
-      "purpose": "Check whether this host and proxy are ready to run agents.",
-      "args": "",
-      "options": [],
+      "purpose": "Check host and proxy health, save evidence or review a recovery.",
+      "args": "[OPTIONS]",
+      "options": [
+        [
+          [
+            "--recover"
+          ],
+          null,
+          "In a terminal, review recovery, save evidence and recheck. If graceful shutdown times out, Doctor asks separately before forcing a proxy restart. Press Enter to decline."
+        ],
+        [
+          [
+            "--capture"
+          ],
+          "DIRECTORY",
+          "Save checks and recent traffic failure and progress metadata in a new private directory. Review instance paths and agent names before sharing."
+        ],
+        [
+          [
+            "--symptom"
+          ],
+          "TEXT",
+          "Describe the symptom without secrets. The built-in CPU classifier selects a fixed inspection tip. It is non-generative and cannot run commands or authorize recovery."
+        ]
+      ],
       "aliases": [],
-      "example": "doctor",
+      "example": "doctor --recover",
       "json": true,
       "handler": "Doctor",
       "positionals": [
         0,
         0
+      ],
+      "effects": "Checks run without remote inference. Plain doctor is read-only. Recovery can start or gracefully restart the proxy and start managed NATS. A forced restart kills only the verified proxy and leaves NATS running. It leaves sandboxes running. Without --capture, recovery saves evidence under the instance logs directory. Use logs --help for offline jq examples.",
+      "conflicts": [
+        [
+          "--recover",
+          "--json"
+        ]
       ]
     },
     {
@@ -1392,7 +1428,7 @@
             "-e"
           ],
           "PREFIX",
-          "Filter by event type prefix."
+          "Match a case-sensitive event prefix. Families are admin., agent., coord., gateway., network., ops., security. and traffic. Full names such as traffic.flow also work."
         ],
         [
           [
@@ -1429,7 +1465,7 @@
         ]
       ],
       "aliases": [],
-      "effects": "Read the selected instance’s local audit file or supply --file for offline input. Use logs list to find recorded instance, runtime, connection and request IDs. Select --json for original records. A guard evaluation describes one stage of a decision. See the Operator Guide, Follow local NSM evidence, for retention and attribution limits. With --raw and --json together, --json selects the complete structured result.",
+      "effects": "Read the selected instance’s local audit file or supply --file for offline input. Use logs list to find recorded instance, runtime, connection and request IDs. Select --json for original records. A guard evaluation describes one stage of a decision. See the Operator Guide, Follow local NSM evidence, for retention and attribution limits. With --raw and --json together, --json selects the complete structured result.\n\nFilters apply to the selected tail. Increase --tail to look further back. With jq installed, run these offline queries to count event names, find setup failures or follow reply progress.\n\nsafeyolo logs --raw --tail 500 | jq -s 'group_by(.event)[] | [.[0].event,length]'\n\nsafeyolo logs --raw -e traffic.flow | jq '.details.first_failure // empty'\n\nsafeyolo logs --raw -e traffic.response_progress | jq '[.request_id,.details.phase]'",
       "example": "logs --tail 20",
       "json": true,
       "handler": "Logs",
@@ -10284,10 +10320,10 @@
       "proxy_ready": "Proxy ready.",
       "proxy_already_ready": "Proxy already ready.",
       "proxy_stopped": "Proxy stopped. Agent sandboxes remain running.",
-      "all_stopped": "Proxy and saved agent sandboxes stopped.",
+      "all_stopped": "Proxy, managed NATS and saved agent sandboxes stopped.",
       "already_ready": "Proxy already ready.",
       "ready": "Proxy ready.",
-      "stopped": "Proxy stopped. Agent sandboxes remain running.",
+      "stopped": "Proxy stopped. Managed NATS stopped. Agent sandboxes remain running.",
       "temporary": "Instance: temporary private instance\nProxy: {proxy}\nAgents: {agents}"
     },
     "diagnostic": {
@@ -10437,8 +10473,21 @@
       "cancelled": "Demo cancelled."
     },
     "doctor": {
+      "pending": "Checking {check}…",
+      "offer": "Review recovery with {command} doctor --recover.",
+      "capture": "Save private evidence with {command} doctor --capture DIRECTORY.",
+      "saved": "Saved before.json in {path}. Review paths and agent names before sharing.",
+      "no_action": "Doctor has no automatic recovery for these findings.",
+      "preview": "Instance {instance}. Startup loads saved settings and starts managed NATS if needed. It may download the pinned NATS binary. Sandboxes stay running. Private evidence in {path} includes instance paths, agent names and recent traffic metadata and stays until you delete it.",
+      "recover_prompt": "Proceed with proxy {label}? [y/N, q to cancel] ",
+      "force_warning": "The proxy did not stop in time. Forcing a restart can lose in-flight requests. NATS and agent sandboxes will stay running.",
+      "force_prompt": "Force-restart only this proxy? [y/N, q to cancel] ",
+      "force_declined": "No force applied. The earlier shutdown request may still take effect. Run {command} doctor to recheck.",
+      "declined": "Recovery declined. No service changed.",
+      "verified": "Verified the proxy process and Admin API. See after.json in {path} for the recheck. Remote inference remains untested.",
+      "symptom": "Local classifier suggestion only. {next}",
       "instance": "Instance: {path}",
-      "row": "{status}  {check}  {message}",
+      "row": "{status} {check}  {message}",
       "guidance": "{indent}{next}",
       "summary": "\n{passed} passed, {warnings} warnings, {failed} failed, {skipped} skipped, {unknown} unknown. Overall: {verdict}.",
       "configuration_loaded": "Loaded",
@@ -10669,6 +10718,26 @@
     }
   },
   "decisions": {
+    "doctor": {
+      "recover": {
+        "prompt": "recover_prompt",
+        "keys": [
+          "y",
+          "n"
+        ],
+        "default": "n",
+        "invalid": "Enter y, n or q."
+      },
+      "force": {
+        "prompt": "force_prompt",
+        "keys": [
+          "y",
+          "n"
+        ],
+        "default": "n",
+        "invalid": "Enter y, n or q."
+      }
+    },
     "watch": {
       "approve": "a",
       "reject": "d",

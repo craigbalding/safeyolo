@@ -4,6 +4,9 @@ use safeyolo_proxy::cli_spec::{self, UsageError};
 use std::ffi::OsString;
 
 pub fn show(arguments: &[OsString]) -> Result<bool, UsageError> {
+    if matches!(arguments, [command, help] if command == "logs" && help == "help") {
+        return show(&["logs".into(), "--help".into()]);
+    }
     let before_forwarding = arguments
         .iter()
         .take_while(|word| *word != "--")

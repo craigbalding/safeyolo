@@ -43,6 +43,7 @@ pub(crate) mod federation;
 pub(crate) mod inventory;
 mod operational;
 pub(crate) mod outbox;
+mod publication;
 mod records;
 pub(crate) mod signals;
 mod work;
@@ -333,7 +334,15 @@ impl CoordClient {
         prepared.envelope["factory_direction"] = json!({"factory":factory,"snapshot_id":snapshot_id,"type":kind,
             "grant":input.grant,"grant_revision":revision,"operation_id":input.operation_id,"initiator":caller});
         operator_result(
-            publish_prepared(&scoped, local_operator_request(), room, sender, &prepared).await,
+            publish_prepared(
+                &scoped,
+                local_operator_request(),
+                room,
+                sender,
+                &prepared,
+                &mut publication::Progress::unobserved(),
+            )
+            .await,
         )
     }
 
@@ -374,6 +383,7 @@ impl CoordClient {
                 &room,
                 Sender::Operator,
                 &prepared,
+                &mut publication::Progress::unobserved(),
             )
             .await,
         )
@@ -382,14 +392,27 @@ impl CoordClient {
     pub(crate) async fn diagnostics(&self) -> Result<Value, crate::Error> {
         let mut diagnostics = outbox::diagnostics(&self.owner.data_dir.join("v0.db"))?;
         diagnostics["federation"] = self.owner.federation.diagnostics().await;
-        diagnostics["local_connection"] = json!(
-            self.owner
-                .nats
-                .lock()
+        // A connected TCP session can survive a suspended broker. Query JetStream
+        // without publishing a room message or holding the client lock over I/O.
+        let local = self.owner.nats.try_lock().ok().and_then(|c| c.clone());
+        let state = local.as_ref().map(async_nats::Client::connection_state);
+        diagnostics["local_connection"] = json!(state.as_ref().map(|s| format!("{s:?}")));
+        let response = match local {
+            Some(client) if state == Some(async_nats::connection::State::Connected) => {
+                match tokio::time::timeout(
+                    Duration::from_secs(1),
+                    jetstream::new(client).query_account(),
+                )
                 .await
-                .as_ref()
-                .map(|client| format!("{:?}", client.connection_state()))
-        );
+                {
+                    Ok(Ok(_)) => "responded",
+                    Ok(Err(_)) => "unavailable",
+                    Err(_) => "timeout",
+                }
+            }
+            _ => "unverified",
+        };
+        diagnostics["broker_response"] = json!(response);
         diagnostics["owner_federation_connection"] = json!(
             self.owner
                 .federation_nats
@@ -435,33 +458,53 @@ impl CoordClient {
     async fn client(&self) -> Result<async_nats::Client, CoordError> {
         let mut current = self.owner.nats.lock().await;
         if let Some(client) = current.as_ref() {
-            return if client.connection_state() == async_nats::connection::State::Connected {
-                Ok(client.clone())
-            } else {
-                Err(CoordError::Unavailable)
-            };
+            if client.connection_state() == async_nats::connection::State::Connected {
+                return Ok(client.clone());
+            }
+            // Let async-nats handle ordinary same-endpoint reconnects. A managed
+            // restart may instead have published a different endpoint.
+            if !self
+                .owner
+                .data_dir
+                .join("nats/local-endpoint.json")
+                .is_file()
+                || !self.owner.data_dir.join("nats/process.json").is_file()
+            {
+                return Err(CoordError::Unavailable);
+            }
+        }
+        let endpoint = crate::coord_rooms::federation::nats::local_endpoint(
+            &self.owner.data_dir,
+            self.nats_url(),
+        )
+        .map_err(|_| CoordError::Unavailable)?;
+        if current.is_some()
+            && self
+                .owner
+                .local_endpoint
+                .lock()
+                .map_err(|_| CoordError::Unavailable)?
+                .as_ref()
+                == Some(&endpoint)
+        {
+            return Err(CoordError::Unavailable);
         }
         let client = self
-            .connect_nats()
+            .connect_nats(endpoint)
             .await
             .map_err(|_| CoordError::Unavailable)?;
         *current = Some(client.clone());
         Ok(client)
     }
 
-    pub(crate) async fn connect_nats(&self) -> Result<async_nats::Client, crate::Error> {
-        let url = self.nats_url();
-        let (url, options) = crate::coord_rooms::federation::nats::local_options(
-            &self.owner.data_dir,
-            url,
-            NATS_USER.to_owned(),
-            self.owner.data_dir.join("nats/creds"),
-        )
-        .await?;
-        let endpoint = crate::coord_rooms::federation::nats::local_endpoint(
-            &self.owner.data_dir,
-            url.clone(),
-        )?;
+    async fn connect_nats(
+        &self,
+        endpoint: crate::coord_rooms::federation::endpoint::Endpoint,
+    ) -> Result<async_nats::Client, crate::Error> {
+        let options = endpoint
+            .options(NATS_USER.to_owned(), self.owner.data_dir.join("nats/creds"))
+            .await?;
+        let url = endpoint.url.clone();
         let client = self
             .owner
             .federation
@@ -1265,6 +1308,8 @@ impl CoordClient {
 }
 
 pub struct CoordContext<'a> {
+    pub(crate) attempt_id: Option<&'a str>,
+    pub(crate) source: Option<(&'a crate::Runtime, &'a crate::ConnectionIdentity)>,
     pub(crate) client: &'a CoordClient,
     pub(crate) cancellation: tokio::sync::watch::Receiver<bool>,
     pub(crate) runtime: Option<&'a crate::RuntimeState>,
@@ -2502,6 +2547,25 @@ pub(super) async fn respond_with_body<B>(
 where
     B: hyper::body::Body<Data = Bytes> + Unpin,
 {
+    // Authentication has succeeded. Observe access checks and the body read
+    // too, since the connection can close before publication starts.
+    let mut progress = publication::Progress::start(request, context.as_ref());
+    let outcome = read_and_respond(request, context, body, &mut progress).await;
+    if outcome.is_ok() {
+        progress.finish();
+    }
+    outcome
+}
+
+async fn read_and_respond<B>(
+    request: Request<'_>,
+    context: Option<CoordContext<'_>>,
+    body: RequestBody<'_, B>,
+    progress: &mut publication::Progress<'_>,
+) -> Result<Outcome<'static>, B::Error>
+where
+    B: hyper::body::Body<Data = Bytes> + Unpin,
+{
     let payload = if route_parts(request).is_some_and(|(_, op)| op == "send") {
         // Select the collaboration reader only for a currently authorized
         // member. Unrelated rooms retain their existing HTTP bound, and an
@@ -2537,6 +2601,7 @@ where
         } else {
             MAX_COORD_REQUEST_BYTES
         };
+        progress.reading();
         match read_capped_content(body, max_bytes).await? {
             CappedContent::TooLarge => {
                 return Ok(response(
@@ -2591,10 +2656,12 @@ where
     } else {
         None
     };
-    Ok(respond_payload(
+    progress.authorizing();
+    Ok(respond_scoped(
         request,
         context,
         payload.as_deref().map(|value| value.as_slice()),
+        progress,
     )
     .await)
 }
@@ -2649,8 +2716,20 @@ async fn respond_payload(
     context: Option<CoordContext<'_>>,
     payload: Option<&[u8]>,
 ) -> Outcome<'static> {
+    let mut progress = publication::Progress::start(request, context.as_ref());
+    let outcome = respond_scoped(request, context, payload, &mut progress).await;
+    progress.finish();
+    outcome
+}
+
+async fn respond_scoped(
+    request: Request<'_>,
+    context: Option<CoordContext<'_>>,
+    payload: Option<&[u8]>,
+    progress: &mut publication::Progress<'_>,
+) -> Outcome<'static> {
     let Some(context) = context else {
-        return response(503, json!({"error":"coordination substrate unavailable"}));
+        return error_response(CoordError::Unavailable);
     };
     let Some(agent_name) = agent(request.identity) else {
         return response(403, json!({"error":"Could not identify agent"}));
@@ -2677,6 +2756,8 @@ async fn respond_payload(
         return error_response(error);
     }
     let context = CoordContext {
+        source: context.source,
+        attempt_id: context.attempt_id,
         client: &scoped,
         cancellation: context.cancellation,
         runtime: context.runtime,
@@ -2767,7 +2848,7 @@ async fn respond_payload(
         Err(()) => return response(400, json!({"error":"invalid home"})),
         Ok(None) => {}
     }
-    let outcome = respond_as(request, context, payload, &principal, agent_name).await;
+    let outcome = respond_as(request, context, payload, &principal, agent_name, progress).await;
     match scoped.bound_current() {
         Ok(()) => outcome,
         Err(error) => error_response(error),
@@ -2780,6 +2861,7 @@ async fn respond_as(
     payload: Option<&[u8]>,
     principal: &str,
     agent_name: &str,
+    progress: &mut publication::Progress<'_>,
 ) -> Outcome<'static> {
     if let Ok(Some(selected)) = query_parameter(request.path_and_query, "instance_id") {
         let actual = std::fs::read_to_string(context.client.owner.data_dir.join("instance_id"));
@@ -2937,6 +3019,7 @@ async fn respond_as(
             send(
                 context.client,
                 request,
+                progress,
                 &room_name,
                 Sender::Agent {
                     id: principal,
@@ -3158,7 +3241,9 @@ fn error_response(error: CoordError) -> Outcome<'static> {
         ),
         CoordError::Invalid => response(400, json!({"error":"invalid coordination request"})),
         CoordError::Unavailable => {
-            response(503, json!({"error":"coordination substrate unavailable"}))
+            let mut outcome = response(503, json!({"error":"coordination substrate unavailable"}));
+            outcome.failure = Some(super::Failure::CoordUnavailable);
+            outcome
         }
         CoordError::Data => response(500, json!({"error":"coordination state unavailable"})),
         CoordError::Cancelled => response(503, json!({"error":"coordination wait cancelled"})),
@@ -3409,6 +3494,7 @@ impl OperatorCoord {
             send(
                 &self.client,
                 local_operator_request(),
+                &mut publication::Progress::unobserved(),
                 room,
                 Sender::Job { name },
                 payload.to_string().as_bytes(),
@@ -3470,6 +3556,7 @@ impl OperatorCoord {
                     client_ip: None,
                     request_id: "local-operator",
                 },
+                &mut publication::Progress::unobserved(),
                 room,
                 Sender::Operator,
                 payload.as_bytes(),
@@ -3545,6 +3632,7 @@ impl OperatorCoord {
                 room,
                 Sender::Operator,
                 prepared,
+                &mut publication::Progress::unobserved(),
             )
             .await,
         )
@@ -3726,10 +3814,12 @@ fn local_operator_request() -> Request<'static> {
 async fn send(
     client: &CoordClient,
     request: Request<'_>,
+    progress: &mut publication::Progress<'_>,
     room_name: &str,
     sender: Sender<'_>,
     payload: &[u8],
 ) -> Outcome<'static> {
+    progress.preparing();
     let outcome = prepare_send(client, room_name, sender, payload).await;
     if outcome.response.status != 200 {
         return outcome;
@@ -3740,7 +3830,8 @@ async fn send(
     let Ok(prepared) = serde_json::from_value::<PreparedMessage>(value["prepared"].clone()) else {
         return error_response(CoordError::Data);
     };
-    publish_prepared(client, request, room_name, sender, &prepared).await
+    progress.prepared(&prepared);
+    publish_prepared(client, request, room_name, sender, &prepared, progress).await
 }
 
 fn inspect_collaboration(
@@ -4132,6 +4223,7 @@ async fn publish_prepared(
     room_name: &str,
     sender: Sender<'_>,
     prepared: &PreparedMessage,
+    progress: &mut publication::Progress<'_>,
 ) -> Outcome<'static> {
     let connection = match client.client().await {
         Ok(connection) => connection,
@@ -4234,6 +4326,7 @@ async fn publish_prepared(
     {
         return error_response(CoordError::Forbidden);
     }
+    progress.submitting();
     let ack = match jetstream
         .publish_with_headers(room_subject(&access.room_id), headers, Bytes::from(encoded))
         .await
@@ -4241,10 +4334,12 @@ async fn publish_prepared(
         Ok(ack) => ack,
         Err(_) => return publish_unknown_response(client, request).await,
     };
+    progress.submitted();
     let sequence = match ack.await {
         Ok(ack) => ack.sequence,
         Err(_) => return publish_unknown_response(client, request).await,
     };
+    progress.acknowledged(sequence);
     let projection_outcome = client
         .project_room_through(&access.room_id, &mut stream, sequence)
         .await;
@@ -4253,6 +4348,7 @@ async fn publish_prepared(
         Ok(ProjectionOutcome::Lost) => "lost",
         Err(_) => "pending",
     };
+    progress.projected(attention_status);
     let mut outcome = response(
         200,
         json!({
@@ -5211,6 +5307,8 @@ mod tests {
                 "/api/coord/rooms/shared/wait?since=0&limit=1&timeout=NaN",
             ),
             Some(CoordContext {
+                source: None,
+                attempt_id: None,
                 client: &client,
                 cancellation,
                 runtime: None,
@@ -5229,6 +5327,7 @@ mod tests {
         let outcome = send(
             &client,
             test_coord_request("POST", "/api/coord/rooms/shared/send"),
+            &mut publication::Progress::unobserved(),
             "shared",
             Sender::Agent {
                 id: "ag-alice",
@@ -5250,6 +5349,7 @@ mod tests {
         let outcome = send(
             &client,
             test_coord_request("POST", "/api/coord/rooms/shared/send"),
+            &mut publication::Progress::unobserved(),
             "shared",
             Sender::Agent {
                 id: "ag-alice",

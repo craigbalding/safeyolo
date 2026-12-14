@@ -181,8 +181,11 @@ impl Host {
         operation: &str,
         agent_id: Option<&str>,
     ) -> Result<Value, Error> {
-        self.scope(crate::host_lifecycle::operate(operation, agent_id))
-            .await
+        // Keep the large agent lifecycle future out of the nested instance
+        // scopes. Polling an Admin start on a normal Tokio worker otherwise
+        // overflows its stack in unoptimized builds.
+        let lifecycle = Box::pin(crate::host_lifecycle::operate(operation, agent_id));
+        self.scope(lifecycle).await
     }
 }
 

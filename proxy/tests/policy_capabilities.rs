@@ -326,6 +326,10 @@ fn compiled_definition_version_tracks_operation_source_and_schema_changes() {
     let paths = definition_inputs::paths(root);
     assert!(paths.iter().any(|path| path.starts_with("coord-client/")));
     assert!(!paths.iter().any(|path| path.starts_with("coord/")));
+    for rules in ["http429", "access", "server", "progress"] {
+        let file = format!("audit/diagnostic/{rules}.json");
+        assert!(paths.iter().any(|path| path.ends_with(&file)), "{file}");
+    }
     let fingerprint = |change: bool| {
         let mut context = Context::new(&SHA256);
         for path in &paths {

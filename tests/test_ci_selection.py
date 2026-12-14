@@ -2401,3 +2401,55 @@ def test_policy_proof_reuse_never_compiles_only_to_seed_a_future_artifact(event,
     assert ("Build only the required proxy and CLI" in admitted) == (not proof_reused and not runtime_reused)
     assert ("Record the new policy test proxy" in admitted) == (event == "push" and not proof_reused and not runtime_reused)
     assert ("Test budget enforcement and Agent API boundaries" in admitted) == (not proof_reused)
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("name", ["facts.json", "graph.md", "generate.py"])
+def test_diagnostic_references_only_select_lint(history, name, event):
+    root, base = history
+    changed = root / "docs/diagnostics" / name
+    changed.parent.mkdir(parents=True)
+    write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "Update diagnostic reference")
+    native = run_native(root, base, event)
+    assert native == {}
+    assert_no_native_producers(native, event)
+    selected, _ = run_general(root, base, event)
+    assert {key for key, value in selected.items() if value == "true"} == {"lint"}
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    steps = workflow["jobs"]["lint"]["steps"]
+    step = next(s for s in steps if s.get("name") == "Check generated diagnostic references")
+    assert step["if"] == "needs.ci-changes.outputs.lint == 'true'"
+    assert step["run"] == "python3 docs/diagnostics/generate.py --check"
+
+
+def test_diagnostic_generation_rejects_stale_or_ambiguous_offers(tmp_path):
+    generator = "docs/diagnostics/generate.py"
+    recovery = "proxy/src/host_doctor/recovery.rs"
+    for relative in (generator, recovery, "proxy/src/host_doctor.rs", "proxy/src/audit/diagnostic.rs",
+                     "proxy/src/audit/diagnostic/access.json",
+                     "proxy/src/audit/diagnostic/server.json",
+                     "proxy/src/audit/diagnostic/progress.json",
+                     "proxy/src/audit/diagnostic/http429.json", "proxy/src/request_trace/triage.rs"):
+        target = tmp_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / relative, target)
+
+    def generate(*args):
+        return subprocess.run([sys.executable, generator, *args], cwd=tmp_path, capture_output=True, text=True)
+
+    assert generate().returncode == 0
+    assert generate("--check").returncode == 0
+    for name in ("facts.json", "graph.md"):
+        target = tmp_path / "docs/diagnostics" / name
+        assert target.read_bytes() == (ROOT / "docs/diagnostics" / name).read_bytes()
+        target.write_text("stale")
+        check = generate("--check")
+        assert check.returncode and name in check.stderr and target.read_text() == "stale"
+        assert generate().returncode == 0
+    path = tmp_path / recovery
+    rule = next(line for line in path.read_text().splitlines() if "=> Offer::Restart," in line)
+    path.write_text(path.read_text().replace(rule, rule + "\n" + rule.replace("Restart", "Start")))
+    result = generate()
+    assert result.returncode and "ambiguous recovery rule" in result.stderr

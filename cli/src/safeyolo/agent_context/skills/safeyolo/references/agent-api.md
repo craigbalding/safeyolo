@@ -340,6 +340,7 @@ before retrying. Context remains stored separately from approval authority.
 | `GET` | `/budgets` | Domain budget and rate usage |
 | `GET` | `/config` | Current credential rules and scan configuration |
 | `GET` | `/explain?request_id=req-...` | Recent audit events for one request ID |
+| `GET` | `/explain?attempt_id=...` | Local Coord send evidence for the calling agent and sandbox run |
 | `GET` | `/trace?request_id=req-...` | Opt-in per-control pipeline trace for one request ID |
 | `GET` | `/memory` | Proxy memory, connection, and WebSocket statistics |
 | `GET` | `/agents` | Discovered agents and last-seen data |
@@ -361,6 +362,13 @@ Malformed or interrupted error bodies do not erase the available HTTP status.
 For an identified failure, `diagnostic_reference` names its own-request
 `/explain` URL, including failures outside the automatic 503 collection. The
 reference grants no additional authority and does not trigger a read.
+
+For a local room send, the native client chooses a fresh `attempt_id`
+before connecting. A pre-header error includes the last observed
+`sender_stage` and `elapsed_ms`. The stages are `connect`, `connected`,
+`write` and `flushed`. A local flush cannot confirm proxy receipt. If
+the response lacks a usable request ID, the local send failure links to
+`/explain?attempt_id=ID`. Keep that ID separate from `request_id`.
 
 For a local Agent API 503, the guest client automatically reads the existing
 authenticated `/explain` endpoint for that original request. Generic Admin
@@ -395,7 +403,7 @@ position in a multi-source wait.
 
 `/explain` and `/trace` answer different questions.
 
-- `/explain` — retrospective. Returns audit events keyed on `request_id`
+- `/explain` returns audit events keyed on `request_id`
   from the JSONL log (current file + rotated backups). Answers *"what
   decisions/events were recorded for this request?"* Backed by audit
   retention, agent-scoped, honest about incompleteness (see status
@@ -404,6 +412,79 @@ position in a multi-source wait.
   carried `X-SafeYolo-Trace: 1` so the trace store recorded per-control
   steps. Answers *"which parts of the pipeline actually ran, in what
   order, with what outcome, and how long?"* Bounded short-lived store.
+
+When the live traffic view still has your pending request, `/explain`
+can include `pending_request`. Read its `id`, `conclusion` and `next` separately
+from the audit search status. Connection setup, sending or waiting for
+headers and waiting for the body have distinct observations. An absent
+live row cannot prove completion. Confirm an approval in the current queue.
+
+A recorded `waiting.body` or `waiting.stream` describes a past pause.
+Compare later `traffic.response_progress` facts with your client's completion
+event. An empty HTTP 200, early release and an interrupted stream call for
+different checks. A clean HTTP ending alone leaves `application_completion`
+and `client_receipt` unknown. For DNS, TCP or TLS, check `route`, `stage` and
+`category` on the matching `transport.*` diagnosis, including the CONNECT
+request if the client never received an inner response.
+
+When `/explain` includes `facts`, each entry describes a recorded event
+using the same finding and next check as the operator's `logs request`
+and Doctor capture. Match `instance_id`, `runtime_id` and `request_id`
+before comparing records. A linked CONNECT can have a different request
+ID. Check the agent, sandbox run and timestamp too. A missing fact leaves
+the cause unknown. Use `source` to distinguish a local decision from a
+flow with upstream headers. A prepared status alone cannot tell you who
+produced a refusal. Check the response status of `/explain` for gaps.
+
+Read `diagnoses` in the same response. Match the original
+request, agent, instance, runtime and sandbox run. A linked CONNECT can
+have its own diagnosis. For 401, 403, 407 and 428, follow the matched
+`next` check. A local context prompt needs the actual run and agent IDs.
+A route challenge can precede an approval request. Verify current state
+before waiting. A parent CONNECT 407 can appear as 502 to the client.
+When Agent API access itself fails, ask the operator for a scoped lookup.
+Keep missing evidence, `unresolved.access` and `conflict.access` explicit.
+
+For HTTP 502, 503 or 504, read the matching diagnosis and its `next`
+check. An upstream status can be replaced locally. Inspect `stage`,
+`category` and `hop_status` where present. A circuit block describes
+the decision at that instant. Verify current state with `/circuits`.
+Check completion before repeating a write after a response failure.
+An empty, unresolved or conflicting result leaves the source uncertain.
+
+For an authenticated local room send without a response, use the
+`diagnostic_reference` from the send failure. If you send raw HTTP,
+generate 16 random bytes for every new send. Encode them as 32 lowercase
+hexadecimal digits and supply one `X-SafeYolo-Attempt-Id` header.
+The proxy ignores malformed or repeated headers. Keep the ID locally.
+Choose exactly one lookup key, `attempt_id` or `request_id`.
+
+For an attempt lookup, check both the search `status` and `correlation`.
+
+- `observed` identifies one matching request in the searched records.
+  Compare its proxy-issued ID with any response you received.
+- `unavailable` means the search found no matching evidence.
+- `ambiguous` means the evidence cannot identify a unique send.
+  Ask the operator to check the scoped records. Time alone cannot
+  identify a send.
+
+The lookup returns only the caller's local send events for this instance
+and sandbox run. Its facts and diagnoses also consider the matching HTTP
+records. The `coord_send_received` fact records arrival after authentication.
+A `coord_publication` fact shows the last observed stage. Times are
+cumulative milliseconds from handler entry. A cancelled handler can
+leave evidence even if it prepared no HTTP response. Compare `message_id`
+and `sequence` with room history when authorized. Check peer visibility
+separately. For `coord.publish_unknown` or `coord.publish_conflict`, keep
+the outcome open. Never resend automatically. An attempt ID provides
+neither authorization nor duplicate suppression.
+
+For HTTP 429, read `guard` on `network.budget` and `credential.budget`.
+It names the enforcing control. Check `budget_kind` and `budget_scope`
+before attributing the exhausted limit. A credential guard can report a
+network limit. `upstream.429` identifies the next hop, which can be a
+parent proxy. Preserve uncertainty for `unresolved.429`, `conflict.429`
+or missing evidence. Read `next` before considering another attempt.
 
 `/trace` is what the skill's DAG branches on when `/explain` is empty or
 ambiguous — the two are complementary, not redundant. See
@@ -453,6 +534,17 @@ that selector and its literal `state`, `reason` and `outcome`, rather than
 on a detector name in an audit event. Named controls include `network`,
 `credentials`, `patterns`, `circuits`, `test_context` and `services`.
 The response has no `addon` selector.
+
+The native `/trace` response and each successful trace lookup in
+`safeyolo doctor --json` use the same `triage` array. Each entry names a
+classification in the request or credential graph. For example,
+`{"node":"cls.trace_bypassed_prior_response","step":2}` refers to
+`steps[2]` in this response. Inspect the preceding steps to identify the
+earlier responder. A step can match both graphs. If the trace is incomplete
+or truncated, the only entry is `cls.trace_truncated` with no step index.
+An empty array means no rule matched. A missing field is a contract error.
+Use the raw observations for uncovered cases and report what remains unknown.
+Doctor probes a local destination. Its findings apply to that probe alone.
 
 The implementation is in `proxy/src/trace/lib.rs`, `proxy/src/request_trace.rs`
 and the reached HTTP hooks. `proxy/src/policy/native.rs` names controls on

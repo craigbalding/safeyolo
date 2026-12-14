@@ -532,6 +532,13 @@ fn failed_preboot_start_retires_only_its_run_and_preserves_peer_listeners() {
     fs::write(&map, b"retired-map-must-not-be-read").unwrap();
     let config_path = root.join("config.toml");
     let _stop = StopOnDrop(&config_path);
+    // Reuse the reviewed fixture binary in an offline guest.
+    if let Some(binary) = std::env::var_os("SAFEYOLO_COORD_NATS_BINARY") {
+        value(cli(
+            &root,
+            &["coord", "start", "--binary", binary.to_str().unwrap()],
+        ));
+    }
     value(
         Command::new(env!("CARGO_BIN_EXE_safeyolo"))
             .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
@@ -554,6 +561,17 @@ fn failed_preboot_start_retires_only_its_run_and_preserves_peer_listeners() {
         )
     });
     let peer_launch_bytes = fs::read(&peer_launch).unwrap();
+    let check_next_step = |failed: &Output| {
+        let message = String::from_utf8_lossy(&failed.stderr);
+        let command = format!(
+            "{} --config {} doctor",
+            safeyolo_audit_log::shell_quote(&root.join("bin/safeyolo").to_string_lossy()),
+            safeyolo_audit_log::shell_quote(&config_path.to_string_lossy())
+        );
+        assert!(message.contains("for marker"), "{message}");
+        assert!(message.contains("logs/proxy.log"), "{message}");
+        assert!(message.contains(&command), "{message}");
+    };
     let marker_socket = root.join("agents/marker/proxy/proxy.sock");
     let marker_directory = marker_socket.parent().unwrap();
     fs::write(marker_directory, b"occupied directory").unwrap();
@@ -564,6 +582,7 @@ fn failed_preboot_start_retires_only_its_run_and_preserves_peer_listeners() {
         "{}",
         String::from_utf8_lossy(&failed.stderr)
     );
+    check_next_step(&failed);
     assert!(!root.join("agents/marker/runtime.json").exists());
     assert_eq!(
         value(cli(&root, &["agent", "status", "marker"]))["runtime_state"],
@@ -599,10 +618,13 @@ fn failed_preboot_start_retires_only_its_run_and_preserves_peer_listeners() {
     // Ordinary named start uses authenticated Admin, unlike sandbox-only.
     let failed = cli(&root, &["agent", "start", "marker"]);
     assert!(!failed.status.success());
-    assert!(String::from_utf8_lossy(&failed.stderr).contains("API 500"));
+    let error = String::from_utf8_lossy(&failed.stderr);
+    assert!(error.contains("API 500"), "{error}");
     assert!(
-        String::from_utf8_lossy(&failed.stderr).contains("listener update was not acknowledged")
+        error.contains("listener update was not acknowledged"),
+        "{error}"
     );
+    check_next_step(&failed);
     assert!(!root.join("agents/marker/runtime.json").exists());
     assert!(
         fs::read_to_string(root.join("logs/proxy.log"))
