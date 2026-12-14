@@ -39,16 +39,15 @@ pub(super) fn valid_unit(unit: &str) -> bool {
 }
 
 pub(super) fn valid_unit_kind(unit: &str, suffix: &str) -> bool {
-    !(unit.len() > 255
-        || unit.len() <= suffix.len()
-        || !unit.as_bytes()[0].is_ascii_alphanumeric()
-        || !unit.ends_with(suffix)
-        || !unit
+    unit.len() <= 255
+        && unit.len() > suffix.len()
+        && unit.as_bytes()[0].is_ascii_alphanumeric()
+        && unit
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"_.@:-".contains(&c))
-        || unit
+        && unit
             .strip_suffix(suffix)
-            .is_some_and(|stem| stem.ends_with('@')))
+            .is_some_and(|stem| !stem.ends_with('@'))
 }
 
 pub(crate) fn available() -> bool {

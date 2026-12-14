@@ -203,7 +203,7 @@ fn permissions(account: &Account, meta: &Metadata, entries: &[AclEntry]) -> u8 {
     let mut group_perm = account
         .groups
         .contains(&meta.gid())
-        .then(|| ((mode >> 3) & 7) as u8);
+        .then_some(((mode >> 3) & 7) as u8);
     if group_perm.is_some()
         && let Some(group) = entries.iter().find(|entry| entry.tag == "owning_group")
     {

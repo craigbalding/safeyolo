@@ -72,7 +72,7 @@ pub(super) fn metadata(path: &Path) -> Value {
         bits,
         little_endian,
     };
-    let machine = format.number(&header, 18, 2);
+    let machine = format.number(header, 18, 2);
     let architecture = match machine {
         Some(3) => Some("x86"),
         Some(62) => Some("x86_64"),

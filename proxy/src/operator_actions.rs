@@ -67,7 +67,7 @@ pub(crate) fn configuration_current(state: &RuntimeState, action: &Value) -> boo
             };
             return available
                 && action["configuration_revision"] == pending::digest(&action["action_id"])
-                && host_platform::with_config(path, || desktop_present::instance_id())
+                && host_platform::with_config(path, desktop_present::instance_id)
                     .is_ok_and(|instance| action["instance_id"] == instance);
         }
         host_platform::with_config(path, || {

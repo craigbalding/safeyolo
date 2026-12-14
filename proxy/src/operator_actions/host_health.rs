@@ -38,9 +38,9 @@ pub(crate) async fn observe(view: &str) -> Result<Value, &'static str> {
             "contributors" => linux::contributors,
             _ => return Err("Unknown host health view"),
         };
-        return tokio::task::spawn_blocking(read)
+        tokio::task::spawn_blocking(read)
             .await
-            .map_err(|_| "Host health observation unavailable");
+            .map_err(|_| "Host health observation unavailable")
     }
     #[cfg(not(target_os = "linux"))]
     {

@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
@@ -64,6 +63,7 @@ impl Component {
 mod linux {
     use super::*;
     use crate::operator_actions::service_triage::linux::read;
+    use serde_json::{Value, json};
     use std::{
         fs,
         os::unix::fs::{FileTypeExt, MetadataExt},
