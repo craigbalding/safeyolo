@@ -3592,16 +3592,6 @@ async fn native_subscription_json_renewal_and_account_headers_reach_only_the_ori
     }
 }
 
-#[tokio::test]
-async fn oauth_refresh_reaches_origin_once_and_shared_flight_reuses_token() {
-    run_oauth_refresh_reaches_origin_once_and_shared_flight_reuses_token(
-        Duration::from_secs(2),
-        Duration::ZERO,
-        true,
-    )
-    .await;
-}
-
 /// Keep the provider held longer than the ordinary client read deadline. The
 /// same native controls, reload, follower and origin assertions must still run.
 #[tokio::test]

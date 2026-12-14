@@ -101,6 +101,7 @@ POLICY_TEST_CONSUMERS = {
             '          tests/proxy_contracts/test_native_desktop_delegation.py tests/proxy_contracts/test_native_desktop_optional.py\n'
             '          tests/proxy_contracts/test_native_web_publication.py tests/proxy_contracts/test_native_agent_lifecycle.py)\n'
             'fi\n'
+            'if [ "$GATEWAY_REFRESH_TESTS" = true ] && [ "$RUNNER_OS" = Linux ]; then tests+=(tests/proxy_contracts/test_native_oauth_refresh.py); fi\n'
             'if [ "${#tests[@]}" -eq 0 ]; then exit 0; fi\n'
             "TIMEFORMAT='native-process candidate-execution seconds=%R'\n"
             'time uv run --frozen pytest -v "${tests[@]}" --basetemp "$RUNNER_TEMP/native-process" \\\n'
@@ -333,6 +334,7 @@ def policy_production_recipe(recipe: dict, flags: dict[str, bool]) -> dict | Non
         **{name: "${{ needs.native-changes.outputs." + output + " }}" for name, output in (
             ("PROCESS_TESTS", "shared_linux_process"), ("CLI_TESTS", "cli_tests"), ("HOST_TESTS", "host_tests"),
             ("HOST_JOURNEY_TESTS", "host_journey_tests"), ("DESKTOP_TESTS", "desktop_tests"),
+            ("GATEWAY_REFRESH_TESTS", "gateway_refresh_tests"),
         )},
         "GH_TOKEN": "${{ github.token }}", "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
         "SAFEYOLO_NATIVE_CLI": "${{ github.workspace }}/proxy/target/release/safeyolo",

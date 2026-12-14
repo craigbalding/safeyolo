@@ -2868,3 +2868,6 @@ mod listener_reload_tests;
 
 #[cfg(test)]
 mod policy_adoption_tests;
+
+#[cfg(test)]
+mod native_configuration_tests;

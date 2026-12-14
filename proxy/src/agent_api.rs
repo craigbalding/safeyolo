@@ -1532,3 +1532,6 @@ print(json.dumps({'upper':upper.hexdigest(),'decimal':decimal.hexdigest(),'repr'
         assert_eq!(count, 1_112_064);
     }
 }
+
+#[cfg(test)]
+mod audit_tests;

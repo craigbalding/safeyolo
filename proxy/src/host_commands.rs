@@ -1740,3 +1740,6 @@ mod tests {
         let _ = hold.await;
     }
 }
+
+#[cfg(test)]
+mod boot_tests;

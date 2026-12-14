@@ -189,3 +189,6 @@ impl ResolvesServerCert for PinnedCertificate {
         Some(self.key.clone())
     }
 }
+
+#[cfg(test)]
+mod tests;

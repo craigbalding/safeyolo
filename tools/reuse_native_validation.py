@@ -28,8 +28,19 @@ WITNESSES = {
             "Test current native Coord fixture boundaries", "Test installed native policy commands",
             "Test installed native factory commands", "Test installed native host commands",
             "Test native desktop and approval process contracts",
-            "Test focused native boundaries",
+            "Test native OAuth refresh process contracts",
         ),
+        "runtime_private_tests": ("Check Rust formatting and lint", "Test focused runtime logic"),
+        "component_tests": ("Check Rust formatting and lint",),
+        "inspection_tests": ("Test the affected inspection component",),
+        "audit_tests": ("Test the affected audit component",),
+        "archive_tests": ("Test the affected guest archive component",),
+        "boot_tests": ("Test the affected boot component",),
+        "flow_tests": ("Test the affected flow store component",),
+        "trace_tests": ("Test the affected request trace component",),
+        "client_tests": ("Test the affected Coord client component",),
+        "rust operator_cli_component_tests": ("Test the affected operator CLI component after a shared build",),
+        "rust circuit_unit_tests": ("Test the affected circuit component after a shared build",),
         "guest": ("Test guest command staging and bounded native recovery",),
         "guest_command_tests": ("Check native guest command operations",),
         "rust proxy_dependency_tests": ("Test the affected proxy library after a shared build",),
@@ -102,6 +113,16 @@ HYPERLIGHT_WITNESS = "Check the Hyperlight host adapter"
 def required_witnesses(selection: dict, platform: str) -> set[str]:
     witnesses = {name for flags, names in WITNESSES[platform].items()
                  if all(selection.get(flag) == "true" for flag in flags.split()) for name in names}
+    if platform == "linux":
+        if not any(selection.get(flag) == "true" for flag in ("rust", "guest", "linux")):
+            witnesses.discard("Test workflow, fixture, deletion, and blackbox runner boundaries")
+        if selection.get("coord_tests") == "true":
+            witnesses.discard("Test the affected Coord client component")
+        if selection.get("coord") == "true":
+            witnesses.discard("Test the affected circuit component after a shared build")
+        if selection.get("storage_components_only") == "true":
+            witnesses.discard("Test the affected flow store component")
+            witnesses.discard("Test the affected request trace component")
     if platform == "policy" and selection.get("project") == "true":
         # The existing Project job owns this step in a mixed selection.
         witnesses.discard("Test native policy matching and gateway boundaries")
@@ -230,16 +251,17 @@ def job_started_before(jobs: list[dict], platform: str, merged_at: str, attempt:
 def selected_checks(selection: dict) -> set[str]:
     if selection.get("general") == "true":
         return {"general"} if any(selection.get(flag) == "true" for flag in WITNESSES["general"]) else set()
-    flags_by_platform = {"linux": ("rust", "guest", "linux"), "macos": ("macos",), "hyperlight": ("hyperlight",)}
+    flags_by_platform = {"linux": ("rust", "guest", "linux", "runtime_private_tests", "component_tests"), "macos": ("macos",), "hyperlight": ("hyperlight",)}
     selected = {platform for platform, flags in flags_by_platform.items()
-                if any(selection.get(flag) == "true" for flag in flags)}
+                if any(selection.get(flag) == "true" and not (flag == "component_tests" and
+                       selection.get("storage_components_only") == "true") for flag in flags)}
     if selection.get("rust") != "true":
         if selection.get("policy") == "true" and selection.get("coord") != "true":
             selected.add("policy")
         if selection.get("project") == "true":
             selected.add("project")
         process_flags = ("cli_tests", "host_tests", "host_journey_tests")
-        if any(selection.get(flag) == "true" for flag in (*process_flags, "desktop_tests")):
+        if any(selection.get(flag) == "true" for flag in (*process_flags, "desktop_tests", "gateway_refresh_tests")):
             if selection.get("shared_linux_process") != "true":
                 selected.add("process_linux")
             if any(selection.get(flag) == "true" for flag in process_flags):
@@ -289,7 +311,7 @@ def matching_process_selection(jobs: list[dict], selection: dict, platform: str)
         return False
     return all([(value or "false") for value in re.findall(rf"^.*?\s{flag.upper()}: ?(true|false)?[ \t]*$", groups[0], re.M)]
                == [selection.get(flag, "false") or "false"]
-               for flag in ("cli_tests", "host_tests", "host_journey_tests", "desktop_tests"))
+               for flag in ("cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "gateway_refresh_tests"))
 
 
 def reused_platform_proof(platform: str, jobs: list[dict], selection: dict, run: dict, link: str) -> dict:
@@ -446,7 +468,7 @@ def main() -> None:
                 selection.get("rust") != "true" and selection.get("coord") != "true"
                 and selection.get("policy") == "true"
                 and any(selection.get(flag) == "true" for flag in ("policy_tests", "circuit_tests", "policy_matching_tests"))
-                and any(selection.get(flag) == "true" for flag in ("host_tests", "host_journey_tests", "desktop_tests"))
+                and any(selection.get(flag) == "true" for flag in ("host_tests", "host_journey_tests", "desktop_tests", "gateway_refresh_tests"))
             ).lower()
         result, pending = reusable_validation(
             context, selection, json.loads(deferred) if deferred else None,
