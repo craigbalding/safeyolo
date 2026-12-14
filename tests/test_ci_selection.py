@@ -1881,7 +1881,7 @@ def test_explicit_integration_triggers_keep_full_coverage(history, event):
 @pytest.mark.parametrize("case", ["missing-base", "zero-base", "unreadable-diff", "unclassified", "unclassified-script",
                                   "shared-before-unknown", "unknown-before-shared", "unclassified-manifest",
                                   "general-ci-unknown", "executor-workflow-unknown", "native-contract-unknown", "fuzz-helper", "fuzz-config",
-                                  "command-centre-input", "agent-skill", "nested-input"] + [
+                                  "command-centre-input", "agent-skill", "nested-input", "diagnostic-input"] + [
     f"{owner}{suffix}" for owner in ("proxy-package", "proxy-root-rust", "proxy-runtime-unowned",
                                     "proxy-renderer-unclassified", "proxy-runtime-manifest-suffix",
                                     "executor-package", "jobs-package", "vm-package", "guest-command-package")
@@ -1913,6 +1913,7 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
         "command-centre-input": "command-centre/macos/Sources/Unclassified.swift",
         "agent-skill": ".agents/skills/unclassified",
         "nested-input": "tests/nested-linux/unclassified.py",
+        "diagnostic-input": "tests/nested-linux/diagnostics/unclassified.sh",
         "proxy-package": "proxy/unclassified-package/src/lib.rs",
         "proxy-root-rust": "proxy/unclassified.rs",
         "proxy-runtime-unowned": "proxy/runtime/unowned.rs",
@@ -2402,6 +2403,10 @@ def test_complete_empty_comparison_is_not_an_unknown_change(history):
     "command-centre/macos/test.sh", "CLAUDE.md", "tests/README.md",
     ".agents/skills/operator-ux", ".claude/skills/human-acceptance",
     "tests/nested-linux/acceptance.sh", "tests/nested-linux/operator_coord_acceptance.py",
+    "tests/nested-linux/diagnostics/README.md", "tests/nested-linux/diagnostics/budget.sh",
+    "tests/nested-linux/diagnostics/connectivity.sh", "tests/nested-linux/diagnostics/docker-probe.c",
+    "tests/nested-linux/diagnostics/docker-workload.sh", "tests/nested-linux/diagnostics/fixture.sh",
+    "tests/nested-linux/diagnostics/qemu-workload.sh", "tests/nested-linux/diagnostics/sandbox-workload.sh",
 ])
 @pytest.mark.parametrize("with_budget", [False, True])
 def test_separate_check_inputs_preserve_focused_native_consumers(history, event, path, with_budget):
@@ -2422,6 +2427,29 @@ def test_separate_check_inputs_preserve_focused_native_consumers(history, event,
     else:
         assert native == {}
         assert_no_native_producers(native, event)
+
+
+@pytest.mark.parametrize("workflow_name,job_name", [("ci.yml", "ci-changes"), ("proxy-rust.yml", "native-changes")])
+def test_nested_linux_diagnostics_pass_the_trusted_pr_guard(history, workflow_name, job_name):
+    root, _ = history
+    script = root / "scripts/select_ci_checks.py"
+    script.parent.mkdir()
+    shutil.copyfile(ROOT / "scripts/select_ci_checks.py", script)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "trusted diagnostic fixture classification")
+    base = git(root, "rev-parse", "HEAD")
+    for path in select_ci_checks.NESTED_LINUX_INPUTS:
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "nested Linux acceptance fixtures")
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows" / workflow_name).read_text())
+    gate = next(step for step in workflow["jobs"][job_name]["steps"] if step.get("id") == "classify-trusted")
+    result = subprocess.run(["bash", "-e", "-c", gate["run"]], cwd=root, capture_output=True, text=True,
+                            env=dict(os.environ, BASE=base, HEAD=git(root, "rev-parse", "HEAD"),
+                                     BASH_ENV=os.devnull))
+    assert result.returncode == 0, result.stderr
 
 
 def test_truncated_diff_records_fail_the_actual_general_selector_step(history, monkeypatch):

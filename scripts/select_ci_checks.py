@@ -137,6 +137,10 @@ NESTED_LINUX_INPUTS = {
     "tests/nested-linux/acceptance.sh", "tests/nested-linux/flow_probe.py",
     "tests/nested-linux/mcp_probe.py", "tests/nested-linux/live_mount_backend_proof.py",
     "tests/nested-linux/launcher_acceptance.py", "tests/nested-linux/operator_coord_acceptance.py",
+    "tests/nested-linux/diagnostics/README.md", "tests/nested-linux/diagnostics/budget.sh",
+    "tests/nested-linux/diagnostics/connectivity.sh", "tests/nested-linux/diagnostics/docker-probe.c",
+    "tests/nested-linux/diagnostics/docker-workload.sh", "tests/nested-linux/diagnostics/fixture.sh",
+    "tests/nested-linux/diagnostics/qemu-workload.sh", "tests/nested-linux/diagnostics/sandbox-workload.sh",
 }
 AGENT_INSTRUCTION_INPUTS = {
     f"{client}/skills/{skill}"
