@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-14",
+    "end": "2026-12-14"
+  },
+  "definitions": {
+    "API": "Application programming interface: the commands a service accepts from software.",
+    "HTTPS": "Hypertext Transfer Protocol secured with transport encryption."
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Useful access with explicit authority",
+          "title": "Choose credentials for the endpoint",
+          "body": "An agent may need a credential for a service's HTTPS API while using a credential-free WebSocket connection on the same host. SafeYOLO's merged gateway change selects the endpoint by scheme, hostname and port before choosing credentials. Saved authorizations retain that selection. Persistent credential-free access still checks the trusted agent identity and its capability; access granted for a run still requires its scoped token. The change also repairs a failure when a credential-free request has no Authorization header to remove. Independent review observed a successful WebSocket upgrade, traffic in both directions and no upstream Authorization header. Generated tests varied ports, protocols, identities and tokens. This verifies the changed gateway boundary, not application-message permissions or an installed factory upgrade.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Merged endpoint selection",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2004"
+            },
+            {
+              "kind": "pr",
+              "label": "Independent gateway review and limits",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2004#issuecomment-7678363735"
+            }
+          ]
+        },
+        {
+          "theme": "Useful access with explicit authority",
+          "title": "Keep desktop controls beside the session",
+          "body": "SafeYOLO's desktop preview now fills the viewport, with a movable toolbar for display settings, explicit keyboard and clipboard transfer, and session diagnostics. The toolbar retains its position. A fallback expands the preview within the page when browser fullscreen is unavailable. Clipboard actions preserve the original text in the panel if the connection cannot send it intact. Independent Chromium tests exercised movement, narrow screens, fullscreen refusal, explicit clipboard actions, Unicode refusal and diagnostics scrolling. Native desktop tests also passed within their recorded scope. These are automated results: human acceptance and a real guest clipboard round trip remain unproved.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Merged desktop preview",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2013"
+            },
+            {
+              "kind": "pr",
+              "label": "Independent desktop acceptance and remaining limits",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2013#issuecomment-7676237781"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
