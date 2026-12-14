@@ -69,7 +69,7 @@ POLICY_TEST_CONSUMERS = {
         "if": "(steps.proof.outputs.reused != 'true' || env.PUBLISH_RUNTIME == 'true') && (env.PROCESS_TESTS == 'true')",
         "run": (
             'sudo -n apt-get update -qq\n'
-            'sudo -n apt-get install -y -qq --no-install-recommends tmux uidmap\n'
+            'sudo -n apt-get install -y -qq --no-install-recommends socat tmux uidmap\n'
         ),
     },
     'Prepare the pinned NATS test binary': {
@@ -97,7 +97,9 @@ POLICY_TEST_CONSUMERS = {
             'if [ "$HOST_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_cli.py); fi\n'
             'if [ "$HOST_JOURNEY_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_journeys.py); fi\n'
             'if [ "$DESKTOP_TESTS" = true ] && [ "$RUNNER_OS" = Linux ]; then\n'
-            '  tests+=(tests/proxy_contracts/test_native_desktop_approvals.py)\n'
+            '  tests+=(tests/proxy_contracts/test_native_desktop.py tests/proxy_contracts/test_native_desktop_approvals.py\n'
+            '          tests/proxy_contracts/test_native_desktop_delegation.py tests/proxy_contracts/test_native_desktop_optional.py\n'
+            '          tests/proxy_contracts/test_native_web_publication.py)\n'
             'fi\n'
             'if [ "${#tests[@]}" -eq 0 ]; then exit 0; fi\n'
             "TIMEFORMAT='native-process candidate-execution seconds=%R'\n"

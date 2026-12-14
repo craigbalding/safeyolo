@@ -679,6 +679,13 @@ def test_host_process_workflow_runs_candidate_assertions_without_cargo_or_builds
         "    pathlib.Path(os.environ['ASSERTIONS_RUN']).write_text('candidate assertions ran')\n"
         f"    assert {case != 'changed-assertion-fails'}\n"
     )
+    if contract == "desktop_approvals":
+        # The real desktop consumer runs the complete process suite. Populate
+        # its other unchanged fixture modules, while only the edited assertion
+        # above can fail. Every module still executes the staged binary pair.
+        source_text = test.read_text().replace("    assert False\n", "    assert True\n")
+        for name in ("desktop", "desktop_delegation", "desktop_optional", "web_publication"):
+            test.with_name(f"test_native_{name}.py").write_text(source_text)
     if case == "launcher":
         launcher = source / "cli/src/safeyolo/launchers/tmux-common.sh"
         launcher.parent.mkdir(parents=True)

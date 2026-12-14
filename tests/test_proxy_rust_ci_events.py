@@ -451,7 +451,7 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     assert "socat" in steps["Install preview test system dependency"]["run"]
     step_names = list(steps)
     assert step_names.index("Install preview test system dependency") < step_names.index(
-        "Test native desktop presentation and host entry"
+        "Test native desktop and approval process contracts"
     )
     native = steps["Test focused native boundaries"]
     assert native["if"] == "needs.native-changes.outputs.rust == 'true'"
@@ -494,7 +494,9 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
         "cli/tests/test_sockets.py",
         "tests/test_proxy_rust_coord_fixture.py",
         "tests/test_proxy_cutover_deletion_map.py",
-        "--test desktop_native",
+        "tests/proxy_contracts/test_native_desktop.py",
+        "tests/proxy_contracts/test_native_desktop_delegation.py",
+        "tests/proxy_contracts/test_native_web_publication.py",
         "tests/test_native_runtime_dependency.py",
         "tests/test_blackbox_harness.py",
         "tests/proxy_contracts/test_readiness.py",
@@ -669,7 +671,7 @@ def run_installed_group_controls(tmp_path, failure, retained_reports=None):
     assert sum("time scripts/build_host_packages.sh --directory" in step.get("run", "") for step in steps) == 1
     assert steps.index(build) < steps.index(tests)
     diagnostics = next(step for step in steps if step.get("name") == "Retain runtime preparation and installed policy diagnostics")
-    native_tests = next(step for step in steps if step.get("name") == "Test native desktop presentation and host entry")
+    native_tests = next(step for step in steps if step.get("name") == "Test native desktop and approval process contracts")
     assert steps.index(tests) < steps.index(diagnostics) < steps.index(native_tests)
     discovery = next(step for step in steps if step.get("name") == "Test native human CLI contracts")
     cli_build = next(step for step in steps if step.get("id") == "linux_host_inputs")
@@ -2318,9 +2320,12 @@ raise SystemExit(int(os.environ['TEST_EXIT']))
     assert result.returncode == test_exit, result.stderr
     observed = json.loads(calls.read_text())
     selected = [value for value in observed["args"] if value.startswith("tests/proxy_contracts/")]
-    assert selected == ["tests/proxy_contracts/" + filename] + (
-        ["tests/proxy_contracts/test_native_help.py", "tests/proxy_contracts/test_native_host_cli.py"]
-        if mode == "CLI_TESTS" else [])
+    expected = (["test_native_desktop.py", "test_native_desktop_approvals.py", "test_native_desktop_delegation.py",
+                 "test_native_desktop_optional.py", "test_native_web_publication.py"]
+                if mode == "DESKTOP_TESTS" else [filename])
+    if mode == "CLI_TESTS":
+        expected += ["test_native_help.py", "test_native_host_cli.py"]
+    assert selected == ["tests/proxy_contracts/" + name for name in expected]
     assert observed["cli"] == "/same-run/safeyolo"
     assert observed["proxy"] == "/same-run/safeyolo-proxy"
 

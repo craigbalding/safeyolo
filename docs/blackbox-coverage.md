@@ -251,8 +251,16 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-traffic-follow-py).
 - [proxy/tests/native_coord/diagnostics.rs](../proxy/tests/native_coord/diagnostics.rs#L123) — Native Agent API/MCP; host process; controlled HTTP failures. Evidence: Actual native client and scoped audit reader; canned body/deadline variants. These tests do not establish an installed guest or real-agent journey..
   Exact identities: [source inventory](#witness-proxy-tests-native-coord-diagnostics-rs).
-- [tests/proxy_contracts/test_native_desktop_approvals.py](../tests/proxy_contracts/test_native_desktop_approvals.py#L165) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, expiry and interrupted-outcome observations.
+- [tests/proxy_contracts/test_native_desktop_approvals.py](../tests/proxy_contracts/test_native_desktop_approvals.py#L30) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, HTTP/WebSocket transport, source revocation, expiry and canonical interrupted-outcome recovery.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-approvals-py).
+- [tests/proxy_contracts/test_native_desktop.py](../tests/proxy_contracts/test_native_desktop.py#L106) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, HTTP/WebSocket transport, source revocation, expiry and canonical interrupted-outcome recovery.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-py).
+- [tests/proxy_contracts/test_native_desktop_delegation.py](../tests/proxy_contracts/test_native_desktop_delegation.py#L45) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, HTTP/WebSocket transport, source revocation, expiry and canonical interrupted-outcome recovery.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-delegation-py).
+- [tests/proxy_contracts/test_native_web_publication.py](../tests/proxy_contracts/test_native_web_publication.py#L19) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, HTTP/WebSocket transport, source revocation, expiry and canonical interrupted-outcome recovery.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-web-publication-py).
+- [tests/proxy_contracts/test_native_desktop_optional.py](../tests/proxy_contracts/test_native_desktop_optional.py#L31) — Explicit Linux browser/model opt-ins; controlled backend, not an installed guest or operator-device journey; absent tools remain skipped. Evidence: Existing Chromium/noVNC/native bridge/X11 journey or one bounded model requester; real native processes and typed approval owner.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-optional-py).
 - [tests/proxy_contracts/test_native_expiry.py](../tests/proxy_contracts/test_native_expiry.py#L47) — Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI. Evidence: Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-expiry-py).
 
@@ -737,8 +745,16 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-shared-authority-assurance-py).
 - [tests/proxy_contracts/test_project_launch.py](../tests/proxy_contracts/test_project_launch.py#L63) — Native Linux/macOS CLI/proxy and PTY; no guest or provider execution. Evidence: Exact project review, choices, current authority, source changes and interrupted terminal recovery through existing owners.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-project-launch-py).
-- [tests/proxy_contracts/test_native_desktop_approvals.py](../tests/proxy_contracts/test_native_desktop_approvals.py#L165) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, expiry and interrupted-outcome observations.
+- [tests/proxy_contracts/test_native_desktop_approvals.py](../tests/proxy_contracts/test_native_desktop_approvals.py#L30) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, HTTP/WebSocket transport, source revocation, expiry and canonical interrupted-outcome recovery.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-approvals-py).
+- [tests/proxy_contracts/test_native_desktop.py](../tests/proxy_contracts/test_native_desktop.py#L106) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, HTTP/WebSocket transport, source revocation, expiry and canonical interrupted-outcome recovery.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-py).
+- [tests/proxy_contracts/test_native_desktop_delegation.py](../tests/proxy_contracts/test_native_desktop_delegation.py#L45) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, HTTP/WebSocket transport, source revocation, expiry and canonical interrupted-outcome recovery.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-delegation-py).
+- [tests/proxy_contracts/test_native_web_publication.py](../tests/proxy_contracts/test_native_web_publication.py#L19) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, HTTP/WebSocket transport, source revocation, expiry and canonical interrupted-outcome recovery.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-web-publication-py).
+- [tests/proxy_contracts/test_native_desktop_optional.py](../tests/proxy_contracts/test_native_desktop_optional.py#L31) — Explicit Linux browser/model opt-ins; controlled backend, not an installed guest or operator-device journey; absent tools remain skipped. Evidence: Existing Chromium/noVNC/native bridge/X11 journey or one bounded model requester; real native processes and typed approval owner.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-optional-py).
 - [tests/proxy_contracts/test_native_expiry.py](../tests/proxy_contracts/test_native_expiry.py#L47) — Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI. Evidence: Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-expiry-py).
 
@@ -825,8 +841,16 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-desktop-waiting-page-py).
 - [tests/blackbox/installed_access.py::main](../tests/blackbox/installed_access.py#L704) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
   Selection: default `systrap` section `access`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections); default `vz` section `access`.
-- [tests/proxy_contracts/test_native_desktop_approvals.py](../tests/proxy_contracts/test_native_desktop_approvals.py#L165) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, expiry and interrupted-outcome observations.
+- [tests/proxy_contracts/test_native_desktop_approvals.py](../tests/proxy_contracts/test_native_desktop_approvals.py#L30) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, HTTP/WebSocket transport, source revocation, expiry and canonical interrupted-outcome recovery.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-approvals-py).
+- [tests/proxy_contracts/test_native_desktop.py](../tests/proxy_contracts/test_native_desktop.py#L106) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, HTTP/WebSocket transport, source revocation, expiry and canonical interrupted-outcome recovery.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-py).
+- [tests/proxy_contracts/test_native_desktop_delegation.py](../tests/proxy_contracts/test_native_desktop_delegation.py#L45) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, HTTP/WebSocket transport, source revocation, expiry and canonical interrupted-outcome recovery.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-delegation-py).
+- [tests/proxy_contracts/test_native_web_publication.py](../tests/proxy_contracts/test_native_web_publication.py#L19) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, HTTP/WebSocket transport, source revocation, expiry and canonical interrupted-outcome recovery.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-web-publication-py).
+- [tests/proxy_contracts/test_native_desktop_optional.py](../tests/proxy_contracts/test_native_desktop_optional.py#L31) — Explicit Linux browser/model opt-ins; controlled backend, not an installed guest or operator-device journey; absent tools remain skipped. Evidence: Existing Chromium/noVNC/native bridge/X11 journey or one bounded model requester; real native processes and typed approval owner.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-optional-py).
 - [tests/proxy_contracts/test_native_expiry.py](../tests/proxy_contracts/test_native_expiry.py#L47) — Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI. Evidence: Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-expiry-py).
 
@@ -4223,8 +4247,40 @@ Selection: [project-contracts](../.github/workflows/proxy-rust.yml) (conditional
 
 Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.native-changes.result == 'success' && needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only)`).
 
-- [`tests/proxy_contracts/test_native_desktop_approvals.py::test_typed_desktop_action_binds_approval_and_keeps_preview_access_with_operator`](../tests/proxy_contracts/test_native_desktop_approvals.py#L165)
-- [`tests/proxy_contracts/test_native_desktop_approvals.py::test_interrupted_desktop_action_reports_unknown_without_replaying`](../tests/proxy_contracts/test_native_desktop_approvals.py#L333)
+- [`tests/proxy_contracts/test_native_desktop_approvals.py::test_typed_desktop_action_binds_approval_and_keeps_preview_access_with_operator`](../tests/proxy_contracts/test_native_desktop_approvals.py#L30)
+- [`tests/proxy_contracts/test_native_desktop_approvals.py::test_interrupted_desktop_action_reports_unknown_without_replaying`](../tests/proxy_contracts/test_native_desktop_approvals.py#L198)
+
+<a id="witness-tests-proxy-contracts-test-native-desktop-py"></a>
+### [`tests/proxy_contracts/test_native_desktop.py`](../tests/proxy_contracts/test_native_desktop.py)
+
+Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.native-changes.result == 'success' && needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only)`).
+
+- [`tests/proxy_contracts/test_native_desktop.py::test_desktop_readiness_failures_are_distinct_private_and_cleaned_up`](../tests/proxy_contracts/test_native_desktop.py#L106)
+- [`tests/proxy_contracts/test_native_desktop.py::test_native_admin_desktop_starts_reuses_unlocks_and_closes`](../tests/proxy_contracts/test_native_desktop.py#L175)
+- [`tests/proxy_contracts/test_native_desktop.py::test_named_desktop_previews_keep_agent_run_and_connection_ownership`](../tests/proxy_contracts/test_native_desktop.py#L296)
+- [`tests/proxy_contracts/test_native_desktop.py::test_commander_desktop_uses_durable_id_and_rolls_back_owned_failures`](../tests/proxy_contracts/test_native_desktop.py#L386)
+
+<a id="witness-tests-proxy-contracts-test-native-desktop-delegation-py"></a>
+### [`tests/proxy_contracts/test_native_desktop_delegation.py`](../tests/proxy_contracts/test_native_desktop_delegation.py)
+
+Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.native-changes.result == 'success' && needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only)`).
+
+- [`tests/proxy_contracts/test_native_desktop_delegation.py::test_delegated_desktop_preserves_independent_sources_and_recovers_results`](../tests/proxy_contracts/test_native_desktop_delegation.py#L45)
+
+<a id="witness-tests-proxy-contracts-test-native-web-publication-py"></a>
+### [`tests/proxy_contracts/test_native_web_publication.py`](../tests/proxy_contracts/test_native_web_publication.py)
+
+Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.native-changes.result == 'success' && needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only)`).
+
+- [`tests/proxy_contracts/test_native_web_publication.py::test_guest_web_publication_preserves_http_and_owns_only_its_run_port_and_lifetime`](../tests/proxy_contracts/test_native_web_publication.py#L19)
+
+<a id="witness-tests-proxy-contracts-test-native-desktop-optional-py"></a>
+### [`tests/proxy_contracts/test_native_desktop_optional.py`](../tests/proxy_contracts/test_native_desktop_optional.py)
+
+Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.native-changes.result == 'success' && needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only)`).
+
+- [`tests/proxy_contracts/test_native_desktop_optional.py::test_native_desktop_real_browser`](../tests/proxy_contracts/test_native_desktop_optional.py#L31)
+- [`tests/proxy_contracts/test_native_desktop_optional.py::test_injected_requester_cannot_turn_untrusted_page_text_into_preview_authority`](../tests/proxy_contracts/test_native_desktop_optional.py#L88)
 
 <a id="witness-tests-proxy-contracts-test-native-expiry-py"></a>
 ### [`tests/proxy_contracts/test_native_expiry.py`](../tests/proxy_contracts/test_native_expiry.py)

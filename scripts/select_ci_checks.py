@@ -96,6 +96,13 @@ FOCUSED_NATIVE_CONTRACTS = {
     "tests/proxy_contracts/test_native_human_cli.py",
     "tests/proxy_contracts/test_native_host_journeys.py",
     "tests/proxy_contracts/test_native_desktop_approvals.py",
+    "tests/proxy_contracts/test_native_desktop.py",
+    "tests/proxy_contracts/test_native_desktop_delegation.py",
+    "tests/proxy_contracts/test_native_desktop_optional.py",
+    "tests/proxy_contracts/test_native_web_publication.py",
+    "tests/proxy_contracts/desktop_transport.py",
+    "tests/proxy_contracts/desktop.py",
+    "tests/fixtures/desktop-runsc.sh",
     "tests/proxy_contracts/test_operator_budgets.py",
     "tests/proxy_contracts/test_work_timeline.py",
 }
@@ -226,6 +233,7 @@ PROXY_LIBRARY_TEST_INPUTS = {
     "proxy/src/http/traffic/upgrade_stats_tests.rs",
 }
 NATIVE_FILES = {
+    "tests/fixtures/desktop-runsc.sh",
     # Explicit admission for the new proxy crates. Shared inputs stay guarded.
     "proxy/operator-output/Cargo.toml",
     "proxy/operator-output/src/help.rs",
@@ -321,6 +329,69 @@ def process_consumer_checks(old: dict, new: dict) -> dict[str, bool] | None:
     # These scheduling expressions move only Ubuntu. Source changes retain
     # their ordinary flags, so a mixed macOS assertion change still runs there.
     return {"desktop_tests": True}
+
+
+DESKTOP_PROCESS_STEP = {
+    "name": "Test native desktop and approval process contracts",
+    "if": "needs.native-changes.outputs.rust == 'true'",
+    "env": {"SAFEYOLO_BUILD_PROFILE": "production"},
+    "run": "uv run --frozen pytest -q tests/proxy_contracts/test_native_desktop.py "
+           "tests/proxy_contracts/test_native_desktop_approvals.py tests/proxy_contracts/test_native_desktop_delegation.py "
+           "tests/proxy_contracts/test_native_desktop_optional.py tests/proxy_contracts/test_native_web_publication.py "
+           '--basetemp "$RUNNER_TEMP/native-desktop"',
+}
+
+
+def desktop_process_step_moved(old: dict, new: dict) -> bool:
+    """Recognize the two former desktop steps becoming one process step."""
+    previous = [
+        DESKTOP_PROCESS_STEP | {
+            "name": "Test native approval process contracts",
+            "run": 'uv run --frozen pytest -q tests/proxy_contracts/test_native_desktop_approvals.py --basetemp "$RUNNER_TEMP/native-approvals"',
+        },
+        {"name": "Test native desktop presentation and host entry",
+         "if": "needs.native-changes.outputs.rust == 'true'", "working-directory": "proxy",
+         "run": "../scripts/cargo_with_space.sh test --release --locked --test desktop_native"},
+    ]
+    steps = old.get("steps", [])
+    return any(steps[index:index + 2] == previous and
+               old | {"steps": steps[:index] + [DESKTOP_PROCESS_STEP] + steps[index + 2:]} == new
+               for index in range(len(steps) - 1))
+
+
+def desktop_process_workflow_checks(key: str, old: dict, new: dict) -> dict[str, bool] | None:
+    """Classify the desktop assertion move and its shared Linux prerequisite."""
+    if key == "focused-pr":
+        return {"desktop_tests": True} if desktop_process_step_moved(old, new) else None
+    if key not in {"native-process-contracts", "policy-control"}:
+        return None
+    old_steps, new_steps = old.get("steps", []), new.get("steps", [])
+    if len(old_steps) != len(new_steps) or old | {"steps": new_steps} != new:
+        return None
+    selected = {}
+    for left, right in zip(old_steps, new_steps, strict=True):
+        if left == right:
+            continue
+        run = left.get("run", "")
+        if left.get("name") == "Install Linux process test prerequisites":
+            before = "sudo -n apt-get install -y -qq --no-install-recommends tmux uidmap\n"
+            after = before.replace("tmux uidmap", "socat tmux uidmap")
+            # Every process group consumes the shared Linux setup command.
+            flags = ("cli_tests", "host_tests", "host_journey_tests", "desktop_tests")
+        elif left.get("name") == "Run changed public CLI and host assertions":
+            before = "  tests+=(tests/proxy_contracts/test_native_desktop_approvals.py)\n"
+            after = ("  tests+=(tests/proxy_contracts/test_native_desktop.py tests/proxy_contracts/test_native_desktop_approvals.py\n"
+                     "          tests/proxy_contracts/test_native_desktop_delegation.py tests/proxy_contracts/test_native_desktop_optional.py\n"
+                     "          tests/proxy_contracts/test_native_web_publication.py)\n")
+            flags = ("desktop_tests",)
+        else:
+            return None
+        if run.count(before) != 1 or right != left | {"run": run.replace(before, after, 1)}:
+            return None
+        selected.update(dict.fromkeys(flags, True))
+    if selected and key == "policy-control":
+        selected.update(policy=True, policy_tests=True)
+    return selected or None
 
 
 def process_proof_reuse_change(old: dict, new: dict) -> bool:
@@ -433,6 +504,9 @@ def proxy_dependency_workflow_checks(key: str, old: dict, new: dict) -> dict[str
 
 def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool) -> dict[str, bool] | None:
     """Map changed native jobs to their existing contract consumers."""
+    desktop_checks = desktop_process_workflow_checks(key, old, new)
+    if desktop_checks is not None:
+        return desktop_checks
     if key == "host-executor":
         condition = old.get("if", "")
         if isinstance(condition, str):
@@ -757,6 +831,8 @@ def validate_added_native_steps(key: str, old: dict, new: dict, macos_steps: lis
     if key == "native-process-contracts" and process_proof_reuse_change(old, new):
         return
     allowed = (macos_steps or []).copy() if key == "macos-pr" else []
+    if key == "focused-pr":
+        allowed.append(DESKTOP_PROCESS_STEP)
     if key in {"focused-pr", "macos-pr", "coord-client", "policy-control"}:
         allowed.append(proxy_library_check(key))
     if key == "project-contracts":

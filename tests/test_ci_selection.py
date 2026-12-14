@@ -1241,6 +1241,87 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("change", [
+    "desktop-assertions", "linux-prerequisites", "both", "unknown-desktop-command",
+    "unknown-prerequisite-command", "unknown-guard", "unknown-job-setting", "unknown-step",
+])
+def test_desktop_workflow_move_selects_shared_process_consumers(history, event, change):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    current = select_ci_checks.parse_workflow_yaml((ROOT / path.relative_to(root)).read_text())
+    previous = copy.deepcopy(current)
+    desktop_arguments = ("tests/proxy_contracts/test_native_desktop.py tests/proxy_contracts/test_native_desktop_approvals.py\n"
+                         "          tests/proxy_contracts/test_native_desktop_delegation.py tests/proxy_contracts/test_native_desktop_optional.py\n"
+                         "          tests/proxy_contracts/test_native_web_publication.py")
+    for key in ("native-process-contracts", "policy-control"):
+        steps = previous["jobs"][key]["steps"]
+        if change != "desktop-assertions":
+            setup = next(step for step in steps if step.get("name") == "Install Linux process test prerequisites")
+            setup["run"] = setup["run"].replace("socat tmux uidmap", "tmux uidmap")
+        if change != "linux-prerequisites":
+            assertions = next(step for step in steps if step.get("name") == "Run changed public CLI and host assertions")
+            assert desktop_arguments in assertions["run"]
+            assertions["run"] = assertions["run"].replace(desktop_arguments, "tests/proxy_contracts/test_native_desktop_approvals.py")
+    if change != "linux-prerequisites":
+        steps = previous["jobs"]["focused-pr"]["steps"]
+        index = next(index for index, step in enumerate(steps)
+                     if step.get("name") == "Test native desktop and approval process contracts")
+        steps[index:index + 1] = [
+            {"name": "Test native approval process contracts", "if": "needs.native-changes.outputs.rust == 'true'",
+             "env": {"SAFEYOLO_BUILD_PROFILE": "production"},
+             "run": 'uv run --frozen pytest -q tests/proxy_contracts/test_native_desktop_approvals.py --basetemp "$RUNNER_TEMP/native-approvals"'},
+            {"name": "Test native desktop presentation and host entry", "if": "needs.native-changes.outputs.rust == 'true'",
+             "working-directory": "proxy", "run": "../scripts/cargo_with_space.sh test --release --locked --test desktop_native"},
+        ]
+    path.write_text(yaml.safe_dump(previous))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "desktop Rust and approval process consumers")
+    base = git(root, "rev-parse", "HEAD")
+
+    process = current["jobs"]["native-process-contracts"]
+    focused = next(step for step in current["jobs"]["focused-pr"]["steps"]
+                   if step.get("name") == "Test native desktop and approval process contracts")
+    if change == "unknown-desktop-command":
+        focused["run"] += "\nunclassified-command\n"
+    elif change == "unknown-prerequisite-command":
+        for key in ("native-process-contracts", "policy-control"):
+            setup = next(step for step in current["jobs"][key]["steps"]
+                         if step.get("name") == "Install Linux process test prerequisites")
+            setup["run"] += "unclassified-command\n"
+    elif change == "unknown-guard":
+        focused["if"] = "false"
+    elif change == "unknown-job-setting":
+        process["if"] = "false"
+    elif change == "unknown-step":
+        process["steps"].append({"name": "Unmapped preparation", "run": "true"})
+    path.write_text(yaml.safe_dump(current))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "desktop executable consumers and shared prerequisites")
+    if change.startswith("unknown-"):
+        for runner, output in ((run_native, "native-selection"), (run_general, "selection")):
+            with pytest.raises(subprocess.CalledProcessError):
+                runner(root, base, event)
+            assert not (root / ".git" / output).exists()
+        return
+
+    selected = run_native(root, base, event)
+    assert selected["desktop_tests"] == selected["policy"] == selected["policy_tests"] == "true"
+    assert not {"rust", "guest", "macos", "linux", "coord", "guest_command_tests", "policy_source"} & selected.keys()
+    if change == "desktop-assertions":
+        assert not {"cli_tests", "host_tests", "host_journey_tests"} & selected.keys()
+        assert native_producers(selected, event) == ["policy-control"]
+    else:
+        assert all(selected[flag] == "true" for flag in ("cli_tests", "host_tests", "host_journey_tests"))
+        assert native_producers(selected, event) == ["native-process-contracts", "policy-control"]
+    # The existing sharing expression runs every selected Linux process group
+    # through policy-control; the process job retains its macOS assertions.
+    assert native_schedule_outputs(selected)["shared_linux_process"] == "true"
+    _, general_output = run_general(root, base, event)
+    assert json.loads(general_output.splitlines()[-1])["native_workflow_changed"] is True
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("replacement", ["new-action", "new-pin", "renamed-action", "duplicate"])
 @pytest.mark.parametrize("reuse", [False, True])
 def test_native_checkout_keeps_action_identity(history, event, replacement, reuse):
@@ -1550,6 +1631,13 @@ def test_site_only_keeps_required_contexts_without_product_setup(history, event,
     ("test_native_human_cli.py", "native-process-contracts"),
     ("test_native_host_journeys.py", "native-process-contracts"),
     ("test_native_desktop_approvals.py", "native-process-contracts"),
+    ("test_native_desktop.py", "native-process-contracts"),
+    ("test_native_desktop_delegation.py", "native-process-contracts"),
+    ("test_native_desktop_optional.py", "native-process-contracts"),
+    ("test_native_web_publication.py", "native-process-contracts"),
+    ("desktop_transport.py", "native-process-contracts"),
+    ("desktop.py", "native-process-contracts"),
+    ("../fixtures/desktop-runsc.sh", "native-process-contracts"),
 ])
 def test_focused_native_contract_does_not_run_general_product_suites(history, event, filename, job):
     root, base = history
@@ -1572,6 +1660,8 @@ def test_focused_native_contract_does_not_run_general_product_suites(history, ev
     ("test_native_host_cli.py", "proxy/project/src/adoption.rs", "project-contracts"),
     ("test_native_host_journeys.py", "proxy/component-tests/flow-store/store.rs", "storage-components"),
     ("test_native_desktop_approvals.py", "proxy/src/main.rs", "focused-pr"),
+    ("test_native_desktop.py", "proxy/src/desktop_present.rs", "focused-pr"),
+    ("test_native_web_publication.py", "proxy/src/policy/budgets.rs", "policy-control"),
     ("test_native_host_cli.py", "proxy/src/host_execution/gateway/tests.rs", "gateway-tests"),
 ])
 def test_process_assertions_keep_the_union_without_broadening_other_components(history, event, process_path, other, producer):
@@ -1584,6 +1674,10 @@ def test_process_assertions_keep_the_union_without_broadening_other_components(h
     git(root, "commit", "-qm", "mixed process and component inputs")
     selected = run_native(root, base, event)
     expected = {"focused-pr"} if producer == "focused-pr" else {"native-process-contracts", producer}
+    if other == "proxy/src/desktop_present.rs":
+        expected.add("macos-pr")
+    if process_path == "test_native_web_publication.py" and producer == "policy-control":
+        expected = {"policy-control"}  # The existing shared Linux runner owns both consumers.
     if producer == "coord-client":
         expected.add("coord-client-macos")
     assert set(native_producers(selected, event)) == expected

@@ -1,5 +1,7 @@
 #!/bin/sh
-printf 'runsc=%s uid=%s gid=%s userns=%s netns=%s\n' "$0" "$(/usr/bin/id -u)" "$(/usr/bin/id -g)" "$(/usr/bin/readlink /proc/self/ns/user)" "$(/usr/bin/readlink /proc/self/ns/net)" >> "$SAFEYOLO_CONFIG_DIR/desktop-child.trace"
+if [ -n "$SAFEYOLO_DESKTOP_GUEST" ]; then
+    printf 'runsc=%s uid=%s gid=%s userns=%s netns=%s\n' "$0" "$(/usr/bin/id -u)" "$(/usr/bin/id -g)" "$(/usr/bin/readlink /proc/self/ns/user)" "$(/usr/bin/readlink /proc/self/ns/net)" >> "$SAFEYOLO_CONFIG_DIR/desktop-child.trace"
+fi
 printf 'argv <%s>\n' "$@" >> "$SAFEYOLO_CONFIG_DIR/desktop-child.trace"
 trap 'printf "runsc exit=%s\n" "$?" >> "$SAFEYOLO_CONFIG_DIR/desktop-child.trace"' EXIT
 guest_socket=$SAFEYOLO_CONFIG_DIR/guest.sock
@@ -17,6 +19,8 @@ case "$3" in
   state)
     if [ -e "$SAFEYOLO_CONFIG_DIR/agent-stopped" ]; then exit 1; fi
     [ "$4" = "$FAKE_RUN_ID" ] || exit 2
+    if [ -f "$SAFEYOLO_CONFIG_DIR/state-id" ]; then FAKE_STATE_ID=$(/bin/cat "$SAFEYOLO_CONFIG_DIR/state-id"); fi
+    if [ -f "$SAFEYOLO_CONFIG_DIR/state-status" ]; then FAKE_STATE_STATUS=$(/bin/cat "$SAFEYOLO_CONFIG_DIR/state-status"); fi
     printf '{"id":"%s","status":"%s"}\n' "${FAKE_STATE_ID:-$FAKE_RUN_ID}" "${FAKE_STATE_STATUS:-running}"
     ;;
   exec)

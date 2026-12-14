@@ -619,7 +619,7 @@ jobs:
           steps.proof.outputs.reused != 'true' && (runner.os == 'Linux')
         run: &linux_process_prerequisites |
           sudo -n apt-get update -qq
-          sudo -n apt-get install -y -qq --no-install-recommends tmux uidmap
+          sudo -n apt-get install -y -qq --no-install-recommends socat tmux uidmap
       - name: Install macOS process test prerequisites
         if: >-
           steps.proof.outputs.reused != 'true' && (runner.os == 'macOS')
@@ -648,7 +648,9 @@ jobs:
           if [ "$HOST_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_cli.py); fi
           if [ "$HOST_JOURNEY_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_journeys.py); fi
           if [ "$DESKTOP_TESTS" = true ] && [ "$RUNNER_OS" = Linux ]; then
-            tests+=(tests/proxy_contracts/test_native_desktop_approvals.py)
+            tests+=(tests/proxy_contracts/test_native_desktop.py tests/proxy_contracts/test_native_desktop_approvals.py
+                    tests/proxy_contracts/test_native_desktop_delegation.py tests/proxy_contracts/test_native_desktop_optional.py
+                    tests/proxy_contracts/test_native_web_publication.py)
           fi
           if [ "${#tests[@]}" -eq 0 ]; then exit 0; fi
           TIMEFORMAT='native-process candidate-execution seconds=%R'
@@ -1942,16 +1944,15 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-      - name: Test native approval process contracts
+      - name: Test native desktop and approval process contracts
         if: needs.native-changes.outputs.rust == 'true'
         env:
           SAFEYOLO_BUILD_PROFILE: production
-        run: uv run --frozen pytest -q tests/proxy_contracts/test_native_desktop_approvals.py --basetemp "$RUNNER_TEMP/native-approvals"
-
-      - name: Test native desktop presentation and host entry
-        if: needs.native-changes.outputs.rust == 'true'
-        working-directory: proxy
-        run: ../scripts/cargo_with_space.sh test --release --locked --test desktop_native
+        run: >-
+          uv run --frozen pytest -q tests/proxy_contracts/test_native_desktop.py
+          tests/proxy_contracts/test_native_desktop_approvals.py tests/proxy_contracts/test_native_desktop_delegation.py
+          tests/proxy_contracts/test_native_desktop_optional.py tests/proxy_contracts/test_native_web_publication.py
+          --basetemp "$RUNNER_TEMP/native-desktop"
 
       - name: Test changed Linux platform boundaries
         if: needs.native-changes.outputs.linux == 'true' && needs.native-changes.outputs.rust == 'true'

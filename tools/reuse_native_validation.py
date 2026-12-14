@@ -27,7 +27,7 @@ WITNESSES = {
             "Test Python-compatible JSON component", "Test native human CLI contracts",
             "Test current native Coord fixture boundaries", "Test installed native policy commands",
             "Test installed native factory commands", "Test installed native host commands",
-            "Test native approval process contracts", "Test native desktop presentation and host entry",
+            "Test native desktop and approval process contracts",
             "Test focused native boundaries",
         ),
         "guest": ("Test guest command staging and bounded native recovery",),
