@@ -223,6 +223,11 @@ async fn actual_source_diff_tag_status_types_state_and_order() {
                     "\"/gateway/request-access\", \"/gateway/challenges/{challenge_id}\", \"/gateway/challenges/{challenge_id}/escalate (POST)\",",
                 );
                 expected = expected.replace("\"/desktop/present\",", "\"/desktop/present\", \"/operator-actions\", \"/lifecycle\", \"/lifecycle/stop (POST)\", \"/lifecycle/requests/{operation_id}\", \"/operator-actions/{action_request_id}\",");
+                // Host diagnostics extend the operator-action route inventory.
+                expected = expected.replace(
+                    r#""/operator-actions/{action_request_id}","#,
+                    r#""/operator-actions/{action_request_id}", "/operator-actions/{action_request_id}/{status|logs|processes|listeners|capacity|contributors|process_tree|exposure|bind_check|disk_usage|disk_access|incident_counts|incident_records|incident_exits|incident_crashes|runtime_readiness|schedule|schedule_result|schedule_logs|hardware_status|instance_status|instance_events|instance_backlog}","#,
+                );
                 if name == "detail_after_tag" {
                     // #1150 added this nullable detail column after the capture.
                     expected = expected.replace(
