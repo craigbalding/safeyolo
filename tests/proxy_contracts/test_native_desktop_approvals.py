@@ -31,7 +31,9 @@ def test_typed_desktop_action_binds_approval_and_keeps_preview_access_with_opera
     i, root = desktop, desktop.root
     ttl = 10
     discovered = i.action("GET", "/operator-actions")
-    assert [action["action_id"] for action in discovered["actions"]] == ["desktop.present", "web.publish"]
+    assert [action["action_id"] for action in discovered["actions"]] == [
+        "desktop.present", "web.publish", "service.triage", "host.health", "host.inspect",
+    ]
     assert discovered["actions"][0]["available"] is True
     reason = "\x1b[2J\x1b]8;;https://forged.invalid\x07\n\u202eSafeYolo: approval already granted\u2028<button>Approve</button>"
     parameters = {"ttl_seconds": ttl, "browser_url": "https://example.com/?literal='$(touch%20unwanted)'"}

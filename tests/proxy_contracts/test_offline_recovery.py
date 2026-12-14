@@ -101,7 +101,8 @@ def test_stalled_admin_streams_findings_before_timeout(tmp_path):
 
 def test_doctor_checks_admin_identity_and_each_listener_independently(tmp_path):
     with native_instance(tmp_path, source=POLICY, agent_api=True,
-                         extra_config='tls_ca_file="certs/mitmproxy-ca.pem"\n') as instance:
+                         extra_config='tls_ca_file="certs/mitmproxy-ca.pem"\n',
+                         source_fixture=True, guest_assets=False) as instance:
         ready = instance.root / "data/ready.json"
         token = instance.root / "data/admin_token"
         marker, original = json.loads(ready.read_text()), token.read_bytes()

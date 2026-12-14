@@ -120,6 +120,7 @@ const ENDPOINTS: &[&str] = &[
     "/lifecycle/stop (POST)",
     "/lifecycle/requests/{operation_id}",
     "/operator-actions/{action_request_id}",
+    "/operator-actions/{action_request_id}/{status|logs|processes|listeners|capacity|contributors|process_tree|exposure|bind_check|disk_usage|disk_access|incident_counts|incident_records|incident_exits|incident_crashes|runtime_readiness|schedule|schedule_result|schedule_logs|hardware_status|instance_status|instance_events|instance_backlog}",
     "/api/flows/{id}",
     "/api/flows/{id}/request-body",
     "/api/flows/{id}/response-body",

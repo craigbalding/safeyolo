@@ -3371,12 +3371,12 @@ Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::stop_reaps_a_helper_that_exited_before_group_signalling -- --exact`](../proxy/src/jobs/hyperlight/tests.rs#L691)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::exited_helper_recovery_does_not_accept_a_live_helper -- --exact`](../proxy/src/jobs/hyperlight/tests.rs#L709)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::denied_group_kill_waits_for_delayed_helper_exit -- --exact`](../proxy/src/jobs/hyperlight/tests.rs#L733)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::stop_kills_descendants_before_reaping_an_exited_leader -- --exact`](../proxy/src/jobs/hyperlight/tests.rs#L761)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::exited_helper_recovery_never_signals_a_remaining_group -- --exact`](../proxy/src/jobs/hyperlight/tests.rs#L790)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::unsupported_authority_is_refused_and_relative_artifacts_follow_adopted_spec -- --exact`](../proxy/src/jobs/hyperlight/tests.rs#L813)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::template_identity_tracks_frozen_inputs_and_keeps_invocation_authority_separate -- --exact`](../proxy/src/jobs/hyperlight/tests.rs#L838)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::template_identity_binds_each_verified_runtime_manifest_input -- --exact`](../proxy/src/jobs/hyperlight/tests.rs#L902)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::shutdown_removes_idle_templates_and_preserves_a_live_mapping_lease -- --exact`](../proxy/src/jobs/hyperlight/tests.rs#L960)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::stop_kills_descendants_before_reaping_an_exited_leader -- --exact`](../proxy/src/jobs/hyperlight/tests.rs#L763)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::exited_helper_recovery_never_signals_a_remaining_group -- --exact`](../proxy/src/jobs/hyperlight/tests.rs#L792)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::unsupported_authority_is_refused_and_relative_artifacts_follow_adopted_spec -- --exact`](../proxy/src/jobs/hyperlight/tests.rs#L815)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::template_identity_tracks_frozen_inputs_and_keeps_invocation_authority_separate -- --exact`](../proxy/src/jobs/hyperlight/tests.rs#L840)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::template_identity_binds_each_verified_runtime_manifest_input -- --exact`](../proxy/src/jobs/hyperlight/tests.rs#L904)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib jobs::hyperlight::tests::shutdown_removes_idle_templates_and_preserves_a_live_mapping_lease -- --exact`](../proxy/src/jobs/hyperlight/tests.rs#L962)
 
 <a id="witness-tests-proxy-contracts-test-agent-api-config-py"></a>
 ### [`tests/proxy_contracts/test_agent_api_config.py`](../tests/proxy_contracts/test_agent_api_config.py)
@@ -4261,7 +4261,7 @@ Selection: [project-contracts](../.github/workflows/proxy-rust.yml) (conditional
 Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.native-changes.result == 'success' && needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_desktop_approvals.py::test_typed_desktop_action_binds_approval_and_keeps_preview_access_with_operator`](../tests/proxy_contracts/test_native_desktop_approvals.py#L30)
-- [`tests/proxy_contracts/test_native_desktop_approvals.py::test_interrupted_desktop_action_reports_unknown_without_replaying`](../tests/proxy_contracts/test_native_desktop_approvals.py#L198)
+- [`tests/proxy_contracts/test_native_desktop_approvals.py::test_interrupted_desktop_action_reports_unknown_without_replaying`](../tests/proxy_contracts/test_native_desktop_approvals.py#L200)
 
 <a id="witness-tests-proxy-contracts-test-native-desktop-py"></a>
 ### [`tests/proxy_contracts/test_native_desktop.py`](../tests/proxy_contracts/test_native_desktop.py)
