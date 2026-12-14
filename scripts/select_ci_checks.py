@@ -395,6 +395,14 @@ def gateway_refresh_process_change(old: dict, new: dict) -> bool:
 
 def process_consumer_checks(old: dict, new: dict) -> dict[str, bool] | None:
     """Recognize process setup and the Ubuntu sharing change without evaluating expressions."""
+    dependency = next((step for step in old.get("steps", [])
+                       if step.get("name") == "Restore outputs for an unmatched executable"), None)
+    if dependency is not None:
+        restore, prepare, prune, save = focused_workspace_cache_steps(dependency["if"])
+        position = old["steps"].index(dependency) + 1
+        steps = old["steps"][:position] + [restore, prepare] + old["steps"][position:] + [prune, save]
+        if new == old | {"steps": steps}:
+            return dict.fromkeys(("cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "gateway_refresh_tests"), True)
     if gateway_refresh_process_change(old, new):
         return {"gateway_refresh_tests": True}
     if process_proof_reuse_change(old, new):
@@ -1005,6 +1013,32 @@ def focused_runtime_steps() -> list[dict]:
     return steps
 
 
+def focused_workspace_cache_steps(guard: str) -> list[dict]:
+    """Classify the cache steps under the existing job's build guard."""
+    prefix = "native-focused-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-"
+    cache_hash = "${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/cargo_cache_source_times.py') }}"
+    save_guard = "${{ !cancelled() && steps.workspace_cache.outcome == 'success' && steps.workspace_cache.outputs.cache-hit != 'true' }}"
+    return [{
+        "name": "Restore focused workspace outputs", "id": "workspace_cache", "if": guard,
+        "uses": "actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25",
+        "with": {"path": "proxy/target", "key": prefix + cache_hash + "-${{ env.SAFEYOLO_BUILD_REVISION }}",
+                 "restore-keys": prefix + "\n"},
+    }, {
+        "name": "Restore matching source times and enable incremental compilation", "if": guard,
+        "run": "python3 scripts/cargo_cache_source_times.py restore proxy/target\n"
+               'if [[ "$RUNNER_OS" == macOS ]]; then cpus=$(sysctl -n hw.logicalcpu); else cpus=$(nproc); fi\n'
+               "printf 'CARGO_BUILD_JOBS=%s\\nCARGO_INCREMENTAL=1\\n' \"${CARGO_BUILD_JOBS:-$cpus}\" >> \"$GITHUB_ENV\"\n",
+    }, {
+        "name": "Prune superseded focused incremental sessions", "if": save_guard,
+        "run": "python3 scripts/prune_ci_cargo_cache.py proxy/target\n"
+               "python3 scripts/cargo_cache_source_times.py save proxy/target\n",
+    }, {
+        "name": "Save focused workspace outputs", "if": save_guard,
+        "uses": "actions/cache/save@caa296126883cff596d87d8935842f9db880ef25",
+        "with": {"path": "proxy/target", "key": "${{ steps.workspace_cache.outputs.cache-primary-key }}"},
+    }]
+
+
 def validate_added_native_steps(key: str, old: dict, new: dict, macos_steps: list[dict] | None = None) -> None:
     """Classify additions before a known job can supply their check scope."""
     previous = native_step_counts(old)
@@ -1024,6 +1058,15 @@ def validate_added_native_steps(key: str, old: dict, new: dict, macos_steps: lis
     if key == "native-process-contracts" and process_proof_reuse_change(old, new):
         return
     allowed = (macos_steps or []).copy() if key == "macos-pr" else []
+    cache_dependency = {
+        "native-process-contracts": "Restore outputs for an unmatched executable",
+        "policy-control": "Restore Rust dependency cache",
+        "project-contracts": "Restore the affected host outputs",
+    }.get(key)
+    if cache_dependency:
+        dependency = next((step for step in old["steps"] if step.get("name") == cache_dependency), None)
+        if dependency is not None:
+            allowed.extend(focused_workspace_cache_steps(dependency["if"]))
     if key == "focused-pr":
         allowed.append(DESKTOP_PROCESS_STEP)
         allowed.extend(focused_runtime_steps())

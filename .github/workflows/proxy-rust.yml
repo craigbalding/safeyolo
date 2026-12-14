@@ -605,6 +605,23 @@ jobs:
           workspaces: proxy -> target
           shared-key: production-focused-pr
           cache-bin: false
+      - name: Restore focused workspace outputs
+        id: workspace_cache
+        if: >-
+          steps.proof.outputs.reused != 'true' && (steps.cli_input.outputs.reused != 'true' && steps.host_input.outputs.reused != 'true')
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with: &focused_workspace_cache
+          path: proxy/target
+          key: native-focused-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/cargo_cache_source_times.py') }}-${{ env.SAFEYOLO_BUILD_REVISION }}
+          restore-keys: |
+            native-focused-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-
+      - name: Restore matching source times and enable incremental compilation
+        if: >-
+          steps.proof.outputs.reused != 'true' && (steps.cli_input.outputs.reused != 'true' && steps.host_input.outputs.reused != 'true')
+        run: &focused_incremental |
+          python3 scripts/cargo_cache_source_times.py restore proxy/target
+          if [[ "$RUNNER_OS" == macOS ]]; then cpus=$(sysctl -n hw.logicalcpu); else cpus=$(nproc); fi
+          printf 'CARGO_BUILD_JOBS=%s\nCARGO_INCREMENTAL=1\n' "${CARGO_BUILD_JOBS:-$cpus}" >> "$GITHUB_ENV"
       - name: Build unmatched production process executables
         id: process_build
         if: >-
@@ -668,6 +685,17 @@ jobs:
           TIMEFORMAT='native-process candidate-execution seconds=%R'
           time uv run --frozen pytest -v "${tests[@]}" --basetemp "$RUNNER_TEMP/native-process" \
             --junitxml "$RUNNER_TEMP/native-process.xml" -o junit_logging=system-out
+      - name: Prune superseded focused incremental sessions
+        if: &focused_cache_save_condition ${{ !cancelled() && steps.workspace_cache.outcome == 'success' && steps.workspace_cache.outputs.cache-hit != 'true' }}
+        run: &focused_cache_prune |
+          python3 scripts/prune_ci_cargo_cache.py proxy/target
+          python3 scripts/cargo_cache_source_times.py save proxy/target
+      - name: Save focused workspace outputs
+        if: *focused_cache_save_condition
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with: &focused_cache_save
+          path: proxy/target
+          key: ${{ steps.workspace_cache.outputs.cache-primary-key }}
 
   policy-control:
     name: Affected proxy control contracts
@@ -766,12 +794,16 @@ jobs:
         shared-key: production-policy-control
         cache-bin: false
         cache-on-failure: true
-    - name: Use the runner CPUs and warm incremental outputs
+    - name: Restore focused workspace outputs
+      id: workspace_cache
       if: >-
         steps.proof.outputs.reused != 'true' && (steps.policy_runtime.outputs.reused != 'true' || needs.native-changes.outputs.circuit_unit_tests == 'true' || needs.native-changes.outputs.policy_unit_tests == 'true')
-      run: |
-        if [[ "$RUNNER_OS" == macOS ]]; then cpus=$(sysctl -n hw.logicalcpu); else cpus=$(nproc); fi
-        printf 'CARGO_BUILD_JOBS=%s\nCARGO_INCREMENTAL=1\n' "${CARGO_BUILD_JOBS:-$cpus}" >> "$GITHUB_ENV"
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with: *focused_workspace_cache
+    - name: Restore matching source times and enable incremental compilation
+      if: >-
+        steps.proof.outputs.reused != 'true' && (steps.policy_runtime.outputs.reused != 'true' || needs.native-changes.outputs.circuit_unit_tests == 'true' || needs.native-changes.outputs.policy_unit_tests == 'true')
+      run: *focused_incremental
     - name: Test the affected proxy library
       if: steps.proof.outputs.reused != 'true' && needs.native-changes.outputs.proxy_dependency_tests == 'true'
       env:
@@ -898,6 +930,13 @@ jobs:
           proxy/target/release/native-input.json
         retention-days: 7
         if-no-files-found: error
+    - name: Prune superseded focused incremental sessions
+      if: *focused_cache_save_condition
+      run: *focused_cache_prune
+    - name: Save focused workspace outputs
+      if: *focused_cache_save_condition
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with: *focused_cache_save
   coord-client:
     name: Coord client contracts (${{ matrix.os }})
     needs: native-changes
@@ -1190,6 +1229,16 @@ jobs:
           workspaces: proxy -> target
           shared-key: production-project-contracts
           cache-bin: false
+      - name: Restore focused workspace outputs
+        id: workspace_cache
+        if: >-
+          (steps.proof.outputs.reused != 'true' || (github.event_name == 'push' && needs.native-changes.outputs.project_source == 'true')) && (needs.native-changes.outputs.project_source == 'true' || steps.reuse_project.outputs.reused != 'true' || ((needs.native-changes.outputs.project_tests == 'true' || needs.native-changes.outputs.project_coord_tests == 'true' || needs.native-changes.outputs.project_launch_tests == 'true') && steps.reuse_coord.outputs.reused != 'true'))
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with: *focused_workspace_cache
+      - name: Restore matching source times and enable incremental compilation
+        if: >-
+          (steps.proof.outputs.reused != 'true' || (github.event_name == 'push' && needs.native-changes.outputs.project_source == 'true')) && (needs.native-changes.outputs.project_source == 'true' || steps.reuse_project.outputs.reused != 'true' || ((needs.native-changes.outputs.project_tests == 'true' || needs.native-changes.outputs.project_coord_tests == 'true' || needs.native-changes.outputs.project_launch_tests == 'true') && steps.reuse_coord.outputs.reused != 'true'))
+        run: *focused_incremental
       - name: Stage the matching project runtime inputs
         if: >-
           (steps.proof.outputs.reused != 'true' || (github.event_name == 'push' && needs.native-changes.outputs.project_source == 'true'))
@@ -1300,6 +1349,13 @@ jobs:
           tests/proxy_contracts/test_native_network_policy.py tests/proxy_contracts/test_gateway_scope.py
           tests/proxy_contracts/test_native_policy_cli.py::test_candidate_evaluation_reports_actions_without_destination_contact
           --basetemp "$RUNNER_TEMP/changed-policy-fixtures"
+      - name: Prune superseded focused incremental sessions
+        if: *focused_cache_save_condition
+        run: *focused_cache_prune
+      - name: Save focused workspace outputs
+        if: *focused_cache_save_condition
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with: *focused_cache_save
 
   hyperlight-adapter:
     name: Hyperlight adapter

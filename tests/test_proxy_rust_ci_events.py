@@ -1565,6 +1565,64 @@ def test_native_build_jobs_use_available_cpus():
         assert all("CARGO_BUILD_JOBS" not in step.get("env", {}) for step in job["steps"])
 
 
+@pytest.mark.parametrize("job_name,build_id", [
+    ("native-process-contracts", "process_build"),
+    ("policy-control", "policy_build"),
+    ("project-contracts", "project_build"),
+])
+def test_focused_runtime_cache_keeps_outputs_and_only_restores_matching_source_times(tmp_path, job_name, build_id):
+    steps = rust_workflow()["jobs"][job_name]["steps"]
+    restore = next(step for step in steps if step.get("id") == "workspace_cache")
+    dependency = steps[steps.index(restore) - 1]
+    prepare = steps[steps.index(restore) + 1]
+    build = next(step for step in steps if step.get("id") == build_id)
+    prune, save = steps[-2:]
+    assert dependency["uses"].startswith("Swatinem/rust-cache@")
+    # Preserve the build and unit-test guard when executable inputs are reused.
+    assert dependency["if"] == restore["if"] == prepare["if"]
+    assert steps.index(prepare) < steps.index(build) < steps.index(prune)
+    assert restore["with"]["path"] == save["with"]["path"] == "proxy/target"
+    key = restore["with"]["key"]
+    assert key.startswith(restore["with"]["restore-keys"].strip())
+    assert key.endswith("-${{ env.SAFEYOLO_BUILD_REVISION }}")
+    assert all(value in key for value in ("${{ github.job }}", "${{ runner.os }}", "${{ runner.arch }}",
+                                          "${{ env.RUSTUP_TOOLCHAIN }}", "'scripts/cargo_cache_source_times.py'"))
+    assert save["with"]["key"] == "${{ steps.workspace_cache.outputs.cache-primary-key }}"
+    assert prune["if"] == save["if"]
+    for cancelled, outcome, hit, expected in (
+        (False, "success", "false", True), (False, "success", "true", False),
+        (False, "skipped", "", False), (True, "success", "false", False),
+    ):
+        condition = save["if"].removeprefix("${{").removesuffix("}}").strip()
+        condition = condition.replace("!cancelled()", str(not cancelled).lower())
+        condition = condition.replace("steps.workspace_cache.outcome", repr(outcome))
+        condition = condition.replace("steps.workspace_cache.outputs.cache-hit", repr(hit))
+        assert eval(condition.replace("&&", " and "), {"__builtins__": {}, "true": True, "false": False}) == expected
+
+    (tmp_path / "scripts").symlink_to(WORKFLOW.parents[2] / "scripts", target_is_directory=True)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    unchanged, changed = (tmp_path / name for name in ("unchanged.rs", "changed.rs"))
+    for source in (unchanged, changed):
+        source.write_text("original source")
+        os.utime(source, ns=(1_000_000_000, 1_000_000_001))
+    subprocess.run(["git", "add", "unchanged.rs", "changed.rs"], cwd=tmp_path, check=True)
+    environment = tmp_path / "job-env"
+    environment.write_text("CARGO_INCREMENTAL=0\n")
+    command_env = dict(os.environ, GITHUB_ENV=str(environment), RUNNER_OS="Linux", CARGO_BUILD_JOBS="7")
+    result = subprocess.run(["bash", "-e", "-c", prune["run"]], cwd=tmp_path,
+                            capture_output=True, text=True, env=command_env)
+    assert result.returncode == 0, result.stderr
+    changed.write_text("changed implementation")
+    os.utime(unchanged, None)
+    result = subprocess.run(["bash", "-e", "-c", prepare["run"]], cwd=tmp_path,
+                            capture_output=True, text=True, env=command_env)
+    assert result.returncode == 0, result.stderr
+    assert unchanged.stat().st_mtime_ns == 1_000_000_001
+    assert changed.stat().st_mtime_ns > 1_000_000_001
+    assert changed.read_text() == "changed implementation"
+    assert environment.read_text().splitlines()[-2:] == ["CARGO_BUILD_JOBS=7", "CARGO_INCREMENTAL=1"]
+
+
 @pytest.mark.parametrize("event,selected,packages,cancelled,failed,expected", [
     ("push", "", False, False, False, False),
     ("pull_request", "", False, False, False, False),
