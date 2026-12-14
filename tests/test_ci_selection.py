@@ -1683,6 +1683,31 @@ def test_human_renderer_keeps_component_and_cli_process_proof(history, event, ot
 
 
 @pytest.mark.parametrize("event", ["pull_request", "push"])
+@pytest.mark.parametrize("command", ["safeyolo.rs", "safeyolo/handlers.rs", "safeyolo/credential_commands.rs",
+                                     "safeyolo/credential_guidance.rs", "safeyolo/share_launcher.rs"])
+@pytest.mark.parametrize("other", [None, "proxy/src/policy/budgets.rs", "proxy/src/http.rs"])
+def test_mixed_operator_commands_retain_credential_and_host_contracts(history, event, command, other):
+    root, base = history
+    for path in [f"proxy/src/bin/{command}", *([other] if other else [])]:
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "operator command and affected inputs")
+    general, _ = run_general(root, base, event)
+    assert general["lint"] == "true"
+    native = run_native(root, base, event)
+    assert native["rust"] == "true"
+    assert native_producers(native, event) == ["focused-pr"]
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    step = next(step for step in workflow["jobs"]["focused-pr"]["steps"]
+                if step.get("name") == "Test native desktop presentation and host entry")
+    assert step["if"] == "needs.native-changes.outputs.rust == 'true'"
+    assert {"native_human_cli", "native_host_cli"} <= set(re.findall(r"--test (\w+)", step["run"]))
+    assert_no_native_producers(native, event, selector_failed=True)
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
 def test_component_recipe_selects_both_operator_cli_feature_modes(history, event):
     root, _ = history
     path = root / ".github/workflows/proxy-rust.yml"

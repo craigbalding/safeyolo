@@ -41,12 +41,16 @@ if [ ! -s "$native_paths" ]; then
   fi
   exit 0
 fi
-# Human rendering is excluded from standalone Coord's feature graph. The host
-# CLI still links it and supplies the public text/JSON process witness.
-if grep -Eq '^proxy/operator-output/src/.*[.]rs$' "$native_paths"; then
-  printf '%s\n' 'operator_cli_component_tests=true' 'cli_tests=true' >> "$GITHUB_OUTPUT"
-  if grep -Ev '^proxy/operator-output/src/.*[.]rs$' "$native_paths" > "$RUNNER_TEMP/native-without-renderer"; then
-    native_paths="$RUNNER_TEMP/native-without-renderer"
+# Human rendering uses the public CLI and component contracts. Mixed command
+# adapters retain the native checks for credential input, refusal and state.
+process_selected=false
+process_requires_macos=false
+operator_cli_sources='^proxy/operator-output/src/.*[.]rs$'
+if grep -Eq "$operator_cli_sources" "$native_paths"; then
+  printf '%s\n' 'cli_tests=true' 'operator_cli_component_tests=true' >> "$GITHUB_OUTPUT"
+  process_selected=true; process_requires_macos=true
+  if grep -Ev "$operator_cli_sources" "$native_paths" > "$RUNNER_TEMP/native-without-cli"; then
+    native_paths="$RUNNER_TEMP/native-without-cli"
   elif [ "$?" -eq 1 ]; then
     exit 0
   else
@@ -77,8 +81,6 @@ elif [ "$?" -ne 1 ]; then
 fi
 # Public process journeys consume qualified runtime executables. Their changed
 # assertions must run again; an old test result cannot qualify the candidate.
-process_selected=false
-process_requires_macos=false
 while IFS= read -r path; do
   case "$path" in
     tests/proxy_contracts/test_native_human_cli.py|tests/proxy_contracts/test_native_help.py)

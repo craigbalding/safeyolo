@@ -396,7 +396,12 @@ The operator-output crate owns the human views. The installed `safeyolo`
 executable selects those views; the proxy runtime library does not depend on
 them. Its table-layout, sanitization and timestamp checks use the production renderer.
 It also owns help resolution. CLI-only help and renderer edits use the component
-and public CLI process checks. The root package enables `operator-output` by
+and public CLI process checks. Operator entry points in `proxy/src/bin/safeyolo.rs`
+and `proxy/src/bin/safeyolo/` use the public CLI process checks. Those command
+sources do not enter the runtime build or definition fingerprint. A CLI-only edit
+retains the qualified policy-only proxy input. Runtime source and embedded data
+edits still invalidate both. Combined CLI/proxy artifacts retain CLI source checks.
+The root package enables `operator-output` by
 default, and the CLI target requires it. The policy-proxy producer uses
 `--bin safeyolo-proxy --no-default-features`; its qualified artifact excludes
 renderer inputs. Combined CLI/proxy artifacts retain those inputs and default features.

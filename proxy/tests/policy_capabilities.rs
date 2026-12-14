@@ -326,6 +326,19 @@ fn compiled_definition_version_tracks_operation_source_and_schema_changes() {
     let paths = definition_inputs::paths(root);
     assert!(paths.iter().any(|path| path.starts_with("coord-client/")));
     assert!(!paths.iter().any(|path| path.starts_with("coord/")));
+    assert!(!paths.iter().any(|path| path.starts_with("src/bin/")));
+    for path in [
+        "src/lib.rs",
+        "src/main.rs",
+        "src/policy/budgets.rs",
+        "src/coord_work_schema.sql",
+        "src/desktop_page.html",
+        "records/src/lib.rs",
+        "records/src/schema.sql",
+        "../docs/AGENTS.md",
+    ] {
+        assert!(paths.iter().any(|input| input == Path::new(path)));
+    }
     let fingerprint = |change: bool| {
         let mut context = Context::new(&SHA256);
         for path in &paths {
