@@ -1740,3 +1740,7 @@ mod tests {
         let _ = hold.await;
     }
 }
+
+#[cfg(test)]
+#[path = "../component-tests/runtime/native_boot.rs"]
+mod boot_tests;

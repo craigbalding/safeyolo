@@ -666,7 +666,7 @@ def test_coord_lane_split_retains_producer_inputs_and_successful_tests(monkeypat
 
 @pytest.mark.parametrize("input_template", ["host"], indirect=True)
 @pytest.mark.parametrize("case", ["matching", "changed-assertion-fails", "missing", "launcher", "failed-producer"])
-@pytest.mark.parametrize("contract", ["host_cli", "host_journeys", "desktop_approvals", "agent_lifecycle"])
+@pytest.mark.parametrize("contract", ["host_cli", "host_journeys", "desktop_approvals", "agent_lifecycle", "oauth_refresh"])
 def test_host_process_workflow_runs_candidate_assertions_without_cargo_or_builds_missing_inputs(inputs, case, contract):
     data = inputs
     source, environment = data["source"], data["environment"]
@@ -702,7 +702,8 @@ def test_host_process_workflow_runs_candidate_assertions_without_cargo_or_builds
     candidate = run("git", "rev-parse", "HEAD", cwd=source).stdout.strip()
     environment.update(SAFEYOLO_BUILD_REVISION=candidate, CLI_TESTS="false", HOST_TESTS=str(contract == "host_cli").lower(),
                        HOST_JOURNEY_TESTS=str(contract == "host_journeys").lower(),
-                       DESKTOP_TESTS=str(contract in {"desktop_approvals", "agent_lifecycle"}).lower(), RUNNER_OS="Linux",
+                       DESKTOP_TESTS=str(contract in {"desktop_approvals", "agent_lifecycle"}).lower(),
+                       GATEWAY_REFRESH_TESTS=str(contract == "oauth_refresh").lower(), RUNNER_OS="Linux",
                        SAFEYOLO_NATIVE_CLI=str(source / "proxy/target/release/safeyolo"),
                        SAFEYOLO_RUST_PROXY=str(source / "proxy/target/release/safeyolo-proxy"),
                        EXPECTED_BUILD=data["receipt"]["source_revision"],

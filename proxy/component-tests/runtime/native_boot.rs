@@ -1,9 +1,7 @@
 //! Composite boot checks against the production library and focused components.
 #[cfg(target_os = "linux")]
-use safeyolo_proxy::{
-    guest_commands, guest_oci, host_commands::stage_guest_boot as stage, linux_host,
-};
-use safeyolo_proxy::{
+use crate::{guest_commands, guest_oci, host_commands::stage_guest_boot as stage, linux_host};
+use crate::{
     host_commands::{self, configure_agent, process_token, rollback_preboot_start},
     native_config,
 };
@@ -11,9 +9,9 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::{fs, os::unix::fs::PermissionsExt};
-fn write_json(path: &std::path::Path, value: &Value) -> Result<(), safeyolo_proxy::Error> {
+fn write_json(path: &std::path::Path, value: &Value) -> Result<(), crate::Error> {
     std::fs::create_dir_all(path.parent().unwrap())?;
-    safeyolo_proxy::guest_commands::write_json(path, value)
+    crate::guest_commands::write_json(path, value)
 }
 fn agent_dir(name: &str) -> PathBuf {
     native_config::config_dir().join("agents").join(name)
@@ -21,11 +19,11 @@ fn agent_dir(name: &str) -> PathBuf {
 fn runtime_path(name: &str) -> PathBuf {
     agent_dir(name).join("runtime.json")
 }
-fn save_run(name: &str, value: &Value) -> Result<(), safeyolo_proxy::Error> {
+fn save_run(name: &str, value: &Value) -> Result<(), crate::Error> {
     write_json(&runtime_path(name), value)
 }
 #[cfg(target_os = "linux")]
-fn read_run(name: &str) -> Result<Option<Value>, safeyolo_proxy::Error> {
+fn read_run(name: &str) -> Result<Option<Value>, crate::Error> {
     guest_commands::read_state(&runtime_path(name))
 }
 #[cfg(target_os = "linux")]
@@ -123,8 +121,7 @@ async fn boot_stages_selected_rootfs_and_caches_together_without_discovery() {
     g2["installed_assets"] = json!(root.join("g2"));
     g2["previous"] = g1.clone();
     let path = root.join("share/guest-selection.json");
-    safeyolo_proxy::coord_supervisor::atomic_write(&path, &serde_json::to_vec(&g1).unwrap(), 0o600)
-        .unwrap();
+    crate::coord_supervisor::atomic_write(&path, &serde_json::to_vec(&g1).unwrap(), 0o600).unwrap();
     native_config::in_instance(root.to_owned(), async {
         let agent = configure_agent(
             "alice",
@@ -137,12 +134,8 @@ async fn boot_stages_selected_rootfs_and_caches_together_without_discovery() {
         let old_context = stage(&agent, "10.200.0.1", &"1".repeat(32)).await.unwrap();
         let config = root.join("agents/alice/config.json");
         let old_spec: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-        safeyolo_proxy::coord_supervisor::atomic_write(
-            &path,
-            &serde_json::to_vec(&g2).unwrap(),
-            0o600,
-        )
-        .unwrap();
+        crate::coord_supervisor::atomic_write(&path, &serde_json::to_vec(&g2).unwrap(), 0o600)
+            .unwrap();
         assert_eq!(old_context["guest_inputs"], json!(root.join("share")));
         assert_eq!(old_spec["root"]["path"], json!(root.join("g1/rootfs-tree")));
         let new_context = stage(&agent, "10.200.0.1", &"2".repeat(32)).await.unwrap();
@@ -175,12 +168,8 @@ async fn boot_stages_selected_rootfs_and_caches_together_without_discovery() {
         fs::rename(root.join("unused-g2"), root.join("g2")).unwrap();
         fs::remove_file(directory.join("rootfs")).unwrap();
         fs::remove_file(directory.join("cache-paths.txt")).unwrap();
-        safeyolo_proxy::coord_supervisor::atomic_write(
-            &path,
-            &serde_json::to_vec(&g1).unwrap(),
-            0o600,
-        )
-        .unwrap();
+        crate::coord_supervisor::atomic_write(&path, &serde_json::to_vec(&g1).unwrap(), 0o600)
+            .unwrap();
         stage(&agent, "10.200.0.1", &"3".repeat(32)).await.unwrap();
         let restored: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
         assert_eq!(restored["root"]["path"], old_spec["root"]["path"]);

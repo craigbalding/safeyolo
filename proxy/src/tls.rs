@@ -189,3 +189,7 @@ impl ResolvesServerCert for PinnedCertificate {
         Some(self.key.clone())
     }
 }
+
+#[cfg(test)]
+#[path = "../component-tests/runtime/tls.rs"]
+mod tests;

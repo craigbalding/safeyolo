@@ -37,10 +37,9 @@ original scope.
 
 ## Authority and outstanding work
 
-Issue #638's complete state reader/writer inventory and rollback sequence are
-maintained in [state compatibility](state-compatibility.md). It records the
-selected prior Python comparator, durable and ephemeral state families, and
-the writer-owner dependencies that must be present before rollback is claimed.
+The [native state continuity procedure](state-compatibility.md) checks retained
+state through native process restart and replacement. It records the accepted
+scope and the separate guest and hardware isolation limits.
 
 The issue, [security model](../SECURITY.md), observable behavior and documented
 public contracts establish the retained outcomes. The tables describe current
@@ -2286,7 +2285,7 @@ header.
 
 [Circuit source controls](../proxy/tests/circuit_audit_order_source.py),
 [TestContext source controls](../proxy/tests/test_context_audit_source.py),
-[Agent API controls](../proxy/tests/agent_api_audit.rs) and the existing reset
+[Agent API controls](../proxy/component-tests/runtime/agent_api_audit.rs) and the existing reset
 oracles compare canonical fields and partial effects. [Owned circuit tests](../proxy/src/http/circuit_audit_tests.rs)
 check response and denial ordering, early-response field omissions and later
 response hooks after synchronous submission failure. [Owned Agent API tests](../proxy/src/http/agent_audit_tests.rs)

@@ -21,6 +21,16 @@ RECHECK_WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/native-validation-r
 FLAGS = dict.fromkeys(
     (
         "rust",
+        "runtime_private_tests",
+        "component_tests",
+        "inspection_tests",
+        "audit_tests",
+        "archive_tests",
+        "boot_tests",
+        "flow_tests",
+        "trace_tests",
+        "client_tests",
+        "operator_cli_component_tests",
         "guest",
         "guest_command_tests",
         "linux",
@@ -312,7 +322,15 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
 @pytest.mark.parametrize(("platform", "witness_name"), [
     ("linux", "Test workflow, fixture, deletion, and blackbox runner boundaries"),
     ("linux", "Test native desktop and approval process contracts"),
-    ("linux", "Test focused native boundaries"),
+    ("linux", "Test native OAuth refresh process contracts"),
+    ("linux", "Test focused runtime logic"),
+    ("linux", "Test the affected inspection component"),
+    ("linux", "Test the affected audit component"),
+    ("linux", "Test the affected guest archive component"),
+    ("linux", "Test the affected boot component"),
+    ("linux", "Test the affected flow store component"),
+    ("linux", "Test the affected request trace component"),
+    ("linux", "Test the affected operator CLI component after a shared build"),
     ("linux", "Test the affected policy implementation after a shared build"),
     ("linux", "Test affected Coord implementation and direct MCP contracts"),
     ("linux", "Test real MCP, work authority and host supervision without Rust test compilation"),
@@ -477,7 +495,11 @@ def test_reuse_wiring_keeps_producers_and_unknown_diff_refusal():
             if step.get("name", "").startswith(("Test ", "Check ", "Verify ", "Compile ", "Qualify "))
         }
         actual -= {"Check space for patched runtime", "Verify stock installed Linux guest proxy relay"}
-        assert reuse.required_witnesses(FLAGS, platform) == actual
+        # Full selections use the existing shared Coord steps. Other component
+        # selections reach the standalone client and circuit steps instead.
+        expected = reuse.required_witnesses(FLAGS, platform)
+        expected |= reuse.required_witnesses(FLAGS | {"coord_tests": "false", "coord": "false"}, platform)
+        assert expected == actual
 
 
 @pytest.mark.parametrize("lookup_exit", [0, 124, 17])
@@ -774,7 +796,7 @@ def add_focused_job(push, platform, selection):
             step["conclusion"] = "skipped"
     push["jobs"].append(job)
     push["environment"]["NATIVE_SELECTION"] = json.dumps(selection)
-    flags = "\n".join(f"  {name.upper()}: {selection.get(name, '')}" for name in ("cli_tests", "host_tests", "host_journey_tests", "desktop_tests"))
+    flags = "\n".join(f"  {name.upper()}: {selection.get(name, '')}" for name in ("cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "gateway_refresh_tests"))
     push["routes"]["actions/jobs/80/logs"] = (
         '##[group]Run tests=()\n  time uv run --frozen pytest -v "${tests[@]}" --basetemp "$RUNNER_TEMP/native-process"\n'
         + flags + '\n##[endgroup]\n')

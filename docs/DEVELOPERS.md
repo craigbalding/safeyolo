@@ -32,8 +32,8 @@ contract validation.
 - `tests/reference/` contains Python protocol/storage references used only
   by repository fixtures. No Python package or CLI is installed.
 - `tests/proxy_contracts/` contains Rust process/protocol contracts.
-  Completed comparator receipts and their source references remain in
-  [the historical state inventory](state-compatibility.md).
+  The [native state continuity procedure](state-compatibility.md) covers
+  restart and replacement.
 - `tests/blackbox/` contains installed host and sandbox lane probes.
 - `docs/proxy-parity.md` records migration discrepancies and disposition.
 
@@ -552,13 +552,18 @@ The storage job uses the development profile without debug information. These
 checks exercise logic and caller composition; release qualification remains in
 the existing integration jobs.
 
-The native configuration and composite boot consumers link the production
-library through ordinary integration targets:
+The runtime crate owns the private native configuration and composite boot
+cases. One unit-test executable runs both groups:
 
 ```sh
-scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml \
-  -p safeyolo-proxy --test native_configuration --test native_boot
+scripts/cargo_with_space.sh test --release --locked \
+  --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \
+  --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib -- \
+  native_configuration_tests host_commands::boot_tests
 ```
+
+This command lowers code generation only for the private runtime tests.
+Executable contracts use matching production CLI and proxy binaries.
 
 OCI acquisition through the registry and installed CLI uses the existing
 Python fixture on Linux, with zstd and its existing namespace authorization
@@ -1116,8 +1121,8 @@ the result is unconfirmed; the requested JSON remains for the next reload or
 start. It does not imply that the live configuration was rolled back. Processes
 launched before configuration-path recording need one restart to use live sync.
 
-The fresh SafeYOLO installation has no backend switch or old-package rollback.
-Historical comparator receipts remain in [state compatibility](state-compatibility.md).
+The [native state continuity checks](state-compatibility.md) cover installed
+restart and replacement.
 Stop waits for observed process exit and retains ownership state when an
 interrupted stop can be retried. Direct diagnosis and stopped-agent cleanup
 preserve persistent homes and operator evidence.

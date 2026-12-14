@@ -32,9 +32,27 @@ pub(crate) fn same_process(value: &Value) -> Result<bool, Error> {
         }
         None if crate::host_runs::process_is_absent(pid) => Ok(false),
         #[cfg(target_os = "macos")]
-        None if safeyolo_coord_client::process_identity::macos_process_is_zombie(pid) => Ok(false),
+        None if macos_process_has_exited(
+            pid,
+            safeyolo_coord_client::process_identity::macos_process_is_zombie,
+            crate::host_runs::process_is_absent,
+        ) =>
+        {
+            Ok(false)
+        }
         None => Err("recorded process identity is unavailable; ownership is unknown".into()),
     }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_process_has_exited(
+    pid: i32,
+    is_zombie: impl FnOnce(i32) -> bool,
+    is_absent: impl FnOnce(i32) -> bool,
+) -> bool {
+    // The parent can reap its child while ps observes it. Only a final ESRCH
+    // establishes absence after an unsuccessful zombie observation.
+    is_zombie(pid) || is_absent(pid)
 }
 
 fn signal(pid: i32, token: &str, signal: i32) -> Result<(), Error> {
@@ -120,3 +138,7 @@ pub(crate) async fn stop_with_deadline(
     }
     Ok(StopOutcome::Stopped)
 }
+
+#[cfg(test)]
+#[path = "../../component-tests/runtime/service_process.rs"]
+mod tests;
