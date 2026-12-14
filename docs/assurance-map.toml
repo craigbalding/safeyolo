@@ -719,7 +719,7 @@ authority = "CLI selects the native binary and verifies its process/instance rea
 checks = "Startup has no silent Python fallback. Listener reload requires acknowledgement. Desktop presentation validates agent identity and the configured platform commands."
 effects = "Proxy process spawn, NATS client connection, guest desktop command, native desktop preview listener and readiness publication."
 failure = "A missing binary or readiness mismatch fails startup; unavailable NATS or presenter fails its own request without becoming arbitrary proxy egress."
-tests = ["cli/tests/test_rust_proxy.py", "proxy/tests/desktop_native.rs", "tests/test_native_runtime_dependency.py", "cli/tests/test_command_centre.py", "proxy/tests/coord_fixture.py", "tests/blackbox/installed_state_transition.py"]
+tests = ["cli/tests/test_rust_proxy.py", "tests/proxy_contracts/test_native_desktop.py", "tests/proxy_contracts/test_native_desktop_delegation.py", "tests/proxy_contracts/test_native_web_publication.py", "tests/test_native_runtime_dependency.py", "cli/tests/test_command_centre.py", "proxy/tests/coord_fixture.py", "tests/blackbox/installed_state_transition.py"]
 symbols = [
   "cli/src/safeyolo/rust_proxy.py::_binary",
   "cli/src/safeyolo/rust_proxy.py::prepare",

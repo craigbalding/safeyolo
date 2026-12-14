@@ -1550,6 +1550,13 @@ def test_site_only_keeps_required_contexts_without_product_setup(history, event,
     ("test_native_human_cli.py", "native-process-contracts"),
     ("test_native_host_journeys.py", "native-process-contracts"),
     ("test_native_desktop_approvals.py", "native-process-contracts"),
+    ("test_native_desktop.py", "native-process-contracts"),
+    ("test_native_desktop_delegation.py", "native-process-contracts"),
+    ("test_native_desktop_optional.py", "native-process-contracts"),
+    ("test_native_web_publication.py", "native-process-contracts"),
+    ("desktop_transport.py", "native-process-contracts"),
+    ("desktop.py", "native-process-contracts"),
+    ("../fixtures/desktop-runsc.sh", "native-process-contracts"),
 ])
 def test_focused_native_contract_does_not_run_general_product_suites(history, event, filename, job):
     root, base = history
@@ -1572,6 +1579,8 @@ def test_focused_native_contract_does_not_run_general_product_suites(history, ev
     ("test_native_host_cli.py", "proxy/project/src/adoption.rs", "project-contracts"),
     ("test_native_host_journeys.py", "proxy/component-tests/flow-store/store.rs", "storage-components"),
     ("test_native_desktop_approvals.py", "proxy/src/main.rs", "focused-pr"),
+    ("test_native_desktop.py", "proxy/src/desktop_present.rs", "focused-pr"),
+    ("test_native_web_publication.py", "proxy/src/policy/budgets.rs", "policy-control"),
     ("test_native_host_cli.py", "proxy/src/host_execution/gateway/tests.rs", "gateway-tests"),
 ])
 def test_process_assertions_keep_the_union_without_broadening_other_components(history, event, process_path, other, producer):
@@ -1584,6 +1593,10 @@ def test_process_assertions_keep_the_union_without_broadening_other_components(h
     git(root, "commit", "-qm", "mixed process and component inputs")
     selected = run_native(root, base, event)
     expected = {"focused-pr"} if producer == "focused-pr" else {"native-process-contracts", producer}
+    if other == "proxy/src/desktop_present.rs":
+        expected.add("macos-pr")
+    if process_path == "test_native_web_publication.py" and producer == "policy-control":
+        expected = {"policy-control"}  # The existing shared Linux runner owns both consumers.
     if producer == "coord-client":
         expected.add("coord-client-macos")
     assert set(native_producers(selected, event)) == expected

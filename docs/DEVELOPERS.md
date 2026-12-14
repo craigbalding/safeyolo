@@ -1416,8 +1416,24 @@ An old passing test does not qualify changed assertions. If no eligible input
 exists, the job builds only the required production executables. Shared and mixed
 source changes keep the wider build and affected process tests. Full contract
 runs discover the same Python cases. Private vault and runtime logic retains
-its Rust tests. The opt-in rootfs remapping case and direct desktop checks retain
-their Rust routes. Credential command adapters select CLI and host process
+its Rust tests. The opt-in rootfs remapping case retains its Rust route.
+Desktop presentation, delegation and web publication use the matching CLI/proxy
+processes and the existing Linux namespace fixture. Run their assertions without
+Cargo:
+
+```bash
+uv run --frozen pytest -v tests/proxy_contracts/test_native_desktop.py tests/proxy_contracts/test_native_desktop_approvals.py tests/proxy_contracts/test_native_desktop_delegation.py tests/proxy_contracts/test_native_web_publication.py tests/proxy_contracts/test_native_desktop_optional.py
+```
+
+These tests also require `socat` and a C compiler. Test-only changes select the
+Linux process job and reuse matching qualified executables. Production desktop
+changes retain runtime, private Rust logic, platform and independent security
+checks. The browser case requires the explicit `SAFEYOLO_DESKTOP_BROWSER_PYTHON`
+opt-in, Playwright, noVNC 1.6 assets, the native guest helper, Xvfb, x11vnc and
+`SAFEYOLO_DESKTOP_STORAGE`. The model case requires `SAFEYOLO_INJECTED_REQUESTER`
+and private `SAFEYOLO_INJECTION_EVIDENCE`. Missing opt-ins are skips. Controlled
+backend results do not prove an installed guest or an operator-device journey.
+Credential command adapters select CLI and host process
 contracts. The main entrypoint,
 shared dispatcher and launcher keep broader qualification.
 

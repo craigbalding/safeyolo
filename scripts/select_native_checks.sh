@@ -104,12 +104,12 @@ while IFS= read -r path; do
       echo 'host_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true; process_requires_macos=true ;;
     tests/proxy_contracts/test_native_host_journeys.py)
       echo 'host_journey_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true; process_requires_macos=true ;;
-    tests/proxy_contracts/test_native_desktop_approvals.py)
+    tests/proxy_contracts/test_native_desktop.py|tests/proxy_contracts/test_native_desktop_approvals.py|tests/proxy_contracts/test_native_desktop_delegation.py|tests/proxy_contracts/test_native_desktop_optional.py|tests/proxy_contracts/test_native_web_publication.py|tests/proxy_contracts/desktop_transport.py|tests/proxy_contracts/desktop.py|tests/fixtures/desktop-runsc.sh)
       echo 'desktop_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true ;;
   esac
 done < "$native_paths"
 if [ "$process_selected" = true ]; then
-  if grep -Ev '^tests/proxy_contracts/test_native_(human_cli|help|host_cli|host_journeys|desktop_approvals)[.]py$' "$native_paths" > "$RUNNER_TEMP/native-without-process-tests"; then
+  if grep -Ev '^tests/proxy_contracts/(test_native_(human_cli|help|host_cli|host_journeys|desktop|desktop_approvals|desktop_delegation|desktop_optional|web_publication)|desktop_transport|desktop)[.]py$|^tests/fixtures/desktop-runsc[.]sh$' "$native_paths" > "$RUNNER_TEMP/native-without-process-tests"; then
     native_paths="$RUNNER_TEMP/native-without-process-tests"
   elif [ "$?" -eq 1 ]; then
     if [ "$EVENT" = push ] && [ "$fixture_count" = 0 ] &&

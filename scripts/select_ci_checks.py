@@ -96,6 +96,13 @@ FOCUSED_NATIVE_CONTRACTS = {
     "tests/proxy_contracts/test_native_human_cli.py",
     "tests/proxy_contracts/test_native_host_journeys.py",
     "tests/proxy_contracts/test_native_desktop_approvals.py",
+    "tests/proxy_contracts/test_native_desktop.py",
+    "tests/proxy_contracts/test_native_desktop_delegation.py",
+    "tests/proxy_contracts/test_native_desktop_optional.py",
+    "tests/proxy_contracts/test_native_web_publication.py",
+    "tests/proxy_contracts/desktop_transport.py",
+    "tests/proxy_contracts/desktop.py",
+    "tests/fixtures/desktop-runsc.sh",
     "tests/proxy_contracts/test_operator_budgets.py",
     "tests/proxy_contracts/test_work_timeline.py",
 }
@@ -226,6 +233,7 @@ PROXY_LIBRARY_TEST_INPUTS = {
     "proxy/src/http/traffic/upgrade_stats_tests.rs",
 }
 NATIVE_FILES = {
+    "tests/fixtures/desktop-runsc.sh",
     # Explicit admission for the new proxy crates. Shared inputs stay guarded.
     "proxy/operator-output/Cargo.toml",
     "proxy/operator-output/src/help.rs",
