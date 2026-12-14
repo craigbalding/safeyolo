@@ -259,6 +259,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-delegation-py).
 - [tests/proxy_contracts/test_native_web_publication.py](../tests/proxy_contracts/test_native_web_publication.py#L19) — Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation. Evidence: Controlled guest commands and opener; real PTY, authority, HTTP/WebSocket transport, source revocation, expiry and canonical interrupted-outcome recovery.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-web-publication-py).
+- [tests/proxy_contracts/test_native_agent_lifecycle.py](../tests/proxy_contracts/test_native_agent_lifecycle.py#L110) — Native Linux Admin API, matching CLI/proxy processes and real owned namespaces; no installed guest or graphical Command Centre. Evidence: Controlled guest observation and stop acknowledgement; real launch reuse, unknown-state refusal, host PID and writable-launcher refusal, audit, cleanup and optional tmux scripts.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-agent-lifecycle-py).
 - [tests/proxy_contracts/test_native_desktop_optional.py](../tests/proxy_contracts/test_native_desktop_optional.py#L31) — Explicit Linux browser/model opt-ins; controlled backend, not an installed guest or operator-device journey; absent tools remain skipped. Evidence: Existing Chromium/noVNC/native bridge/X11 journey or one bounded model requester; real native processes and typed approval owner.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-optional-py).
 - [tests/proxy_contracts/test_native_expiry.py](../tests/proxy_contracts/test_native_expiry.py#L47) — Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI. Evidence: Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit.
@@ -4286,6 +4288,14 @@ Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.ym
 Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.native-changes.result == 'success' && needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_web_publication.py::test_guest_web_publication_preserves_http_and_owns_only_its_run_port_and_lifetime`](../tests/proxy_contracts/test_native_web_publication.py#L19)
+
+<a id="witness-tests-proxy-contracts-test-native-agent-lifecycle-py"></a>
+### [`tests/proxy_contracts/test_native_agent_lifecycle.py`](../tests/proxy_contracts/test_native_agent_lifecycle.py)
+
+Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.native-changes.result == 'success' && needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only)`).
+
+- [`tests/proxy_contracts/test_native_agent_lifecycle.py::test_admin_lists_starts_observes_and_stops_without_python`](../tests/proxy_contracts/test_native_agent_lifecycle.py#L110)
+- [`tests/proxy_contracts/test_native_agent_lifecycle.py::test_tmux_launch_preserves_selected_instance_and_restores_server_environment`](../tests/proxy_contracts/test_native_agent_lifecycle.py#L205)
 
 <a id="witness-tests-proxy-contracts-test-native-desktop-optional-py"></a>
 ### [`tests/proxy_contracts/test_native_desktop_optional.py`](../tests/proxy_contracts/test_native_desktop_optional.py)

@@ -497,6 +497,7 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
         "tests/proxy_contracts/test_native_desktop.py",
         "tests/proxy_contracts/test_native_desktop_delegation.py",
         "tests/proxy_contracts/test_native_web_publication.py",
+        "tests/proxy_contracts/test_native_agent_lifecycle.py",
         "tests/test_native_runtime_dependency.py",
         "tests/test_blackbox_harness.py",
         "tests/proxy_contracts/test_readiness.py",
@@ -648,7 +649,9 @@ def test_focused_native_boundaries_preserve_component_and_caller_failures(tmp_pa
     assert any("agent_api_audit" in line for line in executed)
     assert any("src/audit/Cargo.toml" in line for line in executed)
     assert any("native_configuration" in line for line in executed) == (failure != "component")
-    assert any("command_centre_lifecycle" in line for line in executed) == (failure is None)
+    assert not any("command_centre_lifecycle" in line for line in executed)
+    process = next(step for step in steps if step.get("name") == "Test native desktop and approval process contracts")
+    assert "tests/proxy_contracts/test_native_agent_lifecycle.py" in process["run"]
 
 
 @pytest.mark.parametrize("failure", [None, "preparation", "build", "project", "package", "policy", "factory", "host", "cancelled"])
@@ -2322,7 +2325,7 @@ raise SystemExit(int(os.environ['TEST_EXIT']))
     observed = json.loads(calls.read_text())
     selected = [value for value in observed["args"] if value.startswith("tests/proxy_contracts/")]
     expected = (["test_native_desktop.py", "test_native_desktop_approvals.py", "test_native_desktop_delegation.py",
-                 "test_native_desktop_optional.py", "test_native_web_publication.py"]
+                 "test_native_desktop_optional.py", "test_native_web_publication.py", "test_native_agent_lifecycle.py"]
                 if mode == "DESKTOP_TESTS" else [filename])
     if mode == "CLI_TESTS":
         expected += ["test_native_help.py", "test_native_host_cli.py", "test_offline_recovery.py"]
@@ -2339,7 +2342,10 @@ raise SystemExit(int(os.environ['TEST_EXIT']))
     ("true", "false", "proxy", ["safeyolo-proxy", "safeyolo"], False),
     ("true", "true", "host", ["safeyolo-proxy", "safeyolo", "safeyolo-coord"], False),
 ])
-def test_shared_policy_runtime_reuse_keeps_process_qualification_and_staging(tmp_path, process, journey, kind, names, narrow_cli):
+@pytest.mark.parametrize("host", ["false", "true"])
+def test_shared_policy_runtime_reuse_keeps_process_qualification_and_staging(tmp_path, process, journey, kind, names, narrow_cli, host):
+    if process == host == "true":
+        kind, names = "host", ["safeyolo-proxy", "safeyolo", "safeyolo-coord"]
     jobs = rust_workflow()["jobs"]
     steps = jobs["policy-control"]["steps"]
     lookup = next(step for step in steps if step.get("id") == "policy_runtime")
@@ -2370,7 +2376,7 @@ with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
     calls = tmp_path / "calls.json"
     environment = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", BASH_ENV=os.devnull,
                        RUNNER_TEMP=str(tmp_path), CALLS=str(calls), PROCESS_TESTS=process,
-                       HOST_JOURNEY_TESTS=journey, POLICY_MATCHING="false",
+                       HOST_JOURNEY_TESTS=journey, HOST_TESTS=host, POLICY_MATCHING="false",
                        SAFEYOLO_BUILD_REVISION="a" * 40, DEFAULT_BRANCH="master",
                        GITHUB_OUTPUT=str(tmp_path / "reuse-outputs"), NARROW_ONLY=str(narrow_cli).lower())
     result = subprocess.run(["bash", "-e", "-c", lookup["run"]], cwd=tmp_path, env=environment,
@@ -2416,3 +2422,42 @@ with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         assert (outputs / "safeyolo").read_bytes() == b"qualified standalone CLI"
         process_build = next(step for step in process_steps if step.get("id") == "process_build")
         assert "steps.cli_input.outputs.reused != 'true'" in process_build["if"]
+
+
+@pytest.mark.parametrize("rust,coord", [(False, False), (False, True), (True, False), (True, True)])
+def test_macos_recovery_inputs_follow_the_public_process_consumer(tmp_path, rust, coord):
+    steps = rust_workflow()["jobs"]["macos-pr"]["steps"]
+    build = next(step for step in steps if step.get("name") == "Build the shared macOS Coord and host callers")
+    consumer = next(step for step in steps if step.get("name") == "Test public native CLI and host process contracts on macOS")
+    def selected(step):
+        expression = step["if"].replace("needs.native-changes.outputs.rust", repr(str(rust).lower())).replace(
+            "needs.native-changes.outputs.coord", repr(str(coord).lower()))
+        return eval(expression.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {})
+    assert selected(build) == selected(consumer) == rust
+    assert "tests/proxy_contracts/test_offline_recovery.py" in consumer["run"]
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    cargo = scripts / "cargo_with_space.sh"
+    cargo.write_text(f"#!{sys.executable}\n" + '''import json, pathlib, sys
+args = sys.argv[1:]
+for index, value in enumerate(args[:-1]):
+    if value == '--bin':
+        name = args[index + 1]
+        (pathlib.Path('proxy/target/release') / name).write_text('matching candidate binary')
+        print(json.dumps({'reason':'compiler-artifact','package_id':'path+fixture',
+                          'target':{'kind':['bin'],'name':name},'fresh':False}))
+''')
+    cargo.chmod(0o755)
+    binaries = tmp_path / "proxy/target/release"
+    binaries.mkdir(parents=True)
+    # A restored host pair does not establish that the Coord input exists.
+    for name in ("safeyolo", "safeyolo-proxy"):
+        (binaries / name).write_text("restored host pair")
+    if selected(build):
+        result = subprocess.run(["bash", "-eo", "pipefail", "-c", build["run"]], cwd=tmp_path,
+                                env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path)),
+                                capture_output=True, text=True, timeout=10)
+        assert result.returncode == 0, result.stderr
+        assert all((binaries / name).is_file() for name in ("safeyolo", "safeyolo-proxy", "safeyolo-coord"))
+    else:
+        assert not (binaries / "safeyolo-coord").exists()

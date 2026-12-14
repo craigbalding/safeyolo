@@ -99,7 +99,7 @@ POLICY_TEST_CONSUMERS = {
             'if [ "$DESKTOP_TESTS" = true ] && [ "$RUNNER_OS" = Linux ]; then\n'
             '  tests+=(tests/proxy_contracts/test_native_desktop.py tests/proxy_contracts/test_native_desktop_approvals.py\n'
             '          tests/proxy_contracts/test_native_desktop_delegation.py tests/proxy_contracts/test_native_desktop_optional.py\n'
-            '          tests/proxy_contracts/test_native_web_publication.py)\n'
+            '          tests/proxy_contracts/test_native_web_publication.py tests/proxy_contracts/test_native_agent_lifecycle.py)\n'
             'fi\n'
             'if [ "${#tests[@]}" -eq 0 ]; then exit 0; fi\n'
             "TIMEFORMAT='native-process candidate-execution seconds=%R'\n"
@@ -291,7 +291,7 @@ def same_policy_production(recipes: list[dict], producer_record: dict) -> bool:
     build = next((step for step in recipes[0]["job"]["steps"] if step.get("id") == "policy_build"), None)
     if build is None:
         return False
-    for name in ("POLICY_MATCHING", "PROCESS_TESTS", "HOST_JOURNEY_TESTS"):
+    for name in ("POLICY_MATCHING", "PROCESS_TESTS", "HOST_TESTS", "HOST_JOURNEY_TESTS"):
         values = re.findall(rf"^.*?\s{name}: ?(true|false)?[ \t]*$", groups[0], re.M)
         if len(values) > 1 or (f"${name}" in build["run"] and not values):
             return False
@@ -312,7 +312,7 @@ def policy_production_recipe(recipe: dict, flags: dict[str, bool]) -> dict | Non
     old_cli = 'if [ "$POLICY_MATCHING" = true ]; then binaries+=(--bin safeyolo); fi\n'
     new_cli = 'if [ "$POLICY_MATCHING" = true ] || [ "$PROCESS_TESTS" = true ]; then binaries+=(--bin safeyolo); fi\n'
     scoped_cli = new_cli.replace('; fi\n', '; else binaries+=(--no-default-features); fi\n')
-    coord = ('if [ "$PROCESS_TESTS" = true ] && [ "$HOST_JOURNEY_TESTS" = true ]; then\n'
+    coord = ('if [ "$PROCESS_TESTS" = true ] && { [ "$HOST_TESTS" = true ] || [ "$HOST_JOURNEY_TESTS" = true ]; }; then\n'
              '  binaries+=(-p safeyolo-coord --bin safeyolo-coord -p safeyolo-proxy)\nfi\n')
     command = 'scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml "${binaries[@]}" --message-format=json > "$RUNNER_TEMP/policy-build.json"\n'
     script = build.get("run", "")
@@ -326,7 +326,7 @@ def policy_production_recipe(recipe: dict, flags: dict[str, bool]) -> dict | Non
         binaries += ["--bin", "safeyolo"]
     elif scoped_cli in prefix:
         binaries += ["--no-default-features"]
-    if coord in prefix and flags["PROCESS_TESTS"] and flags["HOST_JOURNEY_TESTS"]:
+    if coord in prefix and flags["PROCESS_TESTS"] and (flags.get("HOST_TESTS", False) or flags["HOST_JOURNEY_TESTS"]):
         binaries += ["-p", "safeyolo-coord", "--bin", "safeyolo-coord", "-p", "safeyolo-proxy"]
     normalized = {key: value for key, value in job.items() if key not in {"steps", "concurrency", "env"}}
     consumer_environment = {
@@ -449,7 +449,7 @@ def known_policy_consumer(step: dict, *, index: int, job: dict, build_index: int
             return False
         proxy = 'install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo-proxy" proxy/target/release/safeyolo-proxy\n'
         cli = ('; then\n  install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo" proxy/target/release/safeyolo\nfi\n')
-        coord = ('if [ "$PROCESS_TESTS" = true ] && [ "$HOST_JOURNEY_TESTS" = true ]; then\n'
+        coord = ('if [ "$PROCESS_TESTS" = true ] && { [ "$HOST_TESTS" = true ] || [ "$HOST_JOURNEY_TESTS" = true ]; }; then\n'
                  '  install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo-coord" proxy/target/release/safeyolo-coord\nfi\n')
         return settings == {"env": policy_matching} and script in (
             proxy + 'if [ "$POLICY_MATCHING" = true ]' + cli,
@@ -475,7 +475,7 @@ def known_policy_consumer(step: dict, *, index: int, job: dict, build_index: int
     arguments = ('  --platform linux-amd64 --profile production --revision "$SAFEYOLO_BUILD_REVISION" \\\n'
                  '  --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/policy-input"\n')
     qualification = ('qualification=()\nif [ "$PROCESS_TESTS" = true ]; then\n  kind=proxy\n'
-                     '  if [ "$HOST_JOURNEY_TESTS" = true ]; then kind=host; fi\n'
+                     '  if [ "$HOST_TESTS" = true ] || [ "$HOST_JOURNEY_TESTS" = true ]; then kind=host; fi\n'
                      '  qualification+=(--require-successful-run)\nfi\n')
     return settings == {"id": "policy_runtime", "env": {
         "GH_TOKEN": "${{ github.token }}", "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}", **policy_matching,
