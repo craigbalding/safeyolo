@@ -18,6 +18,7 @@ use crate::{Error, host_agents::Agent};
 
 mod rename;
 pub(crate) mod scheduled;
+pub(crate) mod service_process;
 pub(crate) use rename::rename;
 
 fn tmux_command() -> tokio::process::Command {
@@ -2074,6 +2075,15 @@ fn configured_guest_command(agent: &Agent, interactive: bool) -> Result<String, 
 }
 
 pub(crate) fn current_instance_command() -> Result<String, Error> {
+    instance_command(false)
+}
+
+/// Recovery instructions can outlive the invoking shell and its instance defaults.
+pub(crate) fn recovery_command() -> Result<String, Error> {
+    instance_command(true)
+}
+
+fn instance_command(explicit: bool) -> Result<String, Error> {
     use std::os::unix::fs::MetadataExt;
     let executable = std::env::current_exe()?;
     let identity = std::fs::metadata(&executable)?;
@@ -2123,7 +2133,7 @@ pub(crate) fn current_instance_command() -> Result<String, Error> {
         a.canonicalize().unwrap_or_else(|_| a.to_owned())
             == b.canonicalize().unwrap_or_else(|_| b.to_owned())
     };
-    if same(&selected, &inferred) {
+    if !explicit && same(&selected, &inferred) {
         return Ok(command);
     }
     Ok(
@@ -2496,7 +2506,15 @@ pub(crate) async fn sync_agent_listener_config(
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    Err("listener update was not acknowledged".into())
+    // Admin can reach this path inside safeyolo-proxy. Use the operator CLI
+    // for the selected installation even when the caller is the proxy.
+    let agent = change.map_or(String::new(), |(name, _)| format!(" for {name}"));
+    Err(format!(
+        "The listener update was not acknowledged within 5 seconds{agent}. Its effect is uncertain. Check {} and run {} --config {} doctor before retrying.",
+        shell_quote(&cwd.join("logs/proxy.log").to_string_lossy()),
+        shell_quote(&cwd.join("bin/safeyolo").to_string_lossy()),
+        shell_quote(&path.to_string_lossy()),
+    ).into())
 }
 
 async fn invoke_launcher(agent: &Agent, record: &Value) -> Result<(), Error> {

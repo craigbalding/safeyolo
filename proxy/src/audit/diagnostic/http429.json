@@ -1,0 +1,72 @@
+{
+  "guards": {
+    "security.network_guard": {
+      "id": "network.budget",
+      "guard": "network_guard",
+      "conclusion": "SafeYOLO's network guard blocked this request.",
+      "kinds": ["network_request", "network_connect"]
+    },
+    "security.credential_guard": {
+      "id": "credential.budget",
+      "guard": "credential_guard",
+      "conclusion": "SafeYOLO's credential guard blocked this request.",
+      "kinds": ["credential_use", "network_request"]
+    }
+  },
+  "budgets": {
+    "network_request": {
+      "global": {
+        "conclusion": "The global network request limit was exceeded.",
+        "next": "Compare request rates across destinations with the global request budget."
+      },
+      "destination": {
+        "conclusion": "The network request limit for this destination was exceeded.",
+        "next": "Check the request budget and recent calls to this destination."
+      },
+      "destination_port": {
+        "conclusion": "The network request limit for this destination and port was exceeded.",
+        "next": "Compare calls to this destination and port with the matching request budget."
+      }
+    },
+    "network_connect": {
+      "global": {
+        "conclusion": "The global CONNECT limit was exceeded.",
+        "next": "Check for repeated tunnel attempts across destinations."
+      },
+      "destination": {
+        "conclusion": "The CONNECT limit for this destination was exceeded.",
+        "next": "Compare tunnel attempts to this destination with its CONNECT budget."
+      },
+      "destination_port": {
+        "conclusion": "The CONNECT limit for this destination and port was exceeded.",
+        "next": "Check the CONNECT budget and tunnel attempts for this destination and port."
+      }
+    },
+    "credential_use": {
+      "destination_credential_type": {
+        "conclusion": "The credential-use limit for this destination and credential type was exceeded.",
+        "next": "Compare recent uses of this credential type at this destination with its budget."
+      }
+    }
+  },
+  "upstream": {
+    "id": "upstream.429",
+    "conclusion": "SafeYOLO received HTTP 429 upstream and prepared HTTP 429. An intermediary may have sent it.",
+    "next": "Check the upstream response for Retry-After. Verify the original outcome before repeating a write."
+  },
+  "unresolved": {
+    "id": "unresolved.429",
+    "conclusion": "SafeYOLO prepared HTTP 429. The available evidence does not identify the cause.",
+    "next": "Check the upstream status and local decisions for this request."
+  },
+  "missing_budget": {
+    "id": "unresolved.429",
+    "conclusion": "The record does not identify the exhausted budget.",
+    "next": "Check the matching guard's budget details for this request."
+  },
+  "conflict": {
+    "id": "conflict.429",
+    "conclusion": "The records for this HTTP 429 conflict. The cause is uncertain.",
+    "next": "Compare the flow, decisions and first failure for this request before retrying."
+  }
+}

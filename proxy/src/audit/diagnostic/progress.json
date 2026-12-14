@@ -1,0 +1,50 @@
+{
+  "pending.request": {
+    "conclusion": "The request was pending. Its upstream stage was unknown.",
+    "next": "Check the client's upload and the current approvals for this agent."
+  },
+  "pending.connection": {
+    "conclusion": "Connection setup was observed. HTTP sending had yet to start.",
+    "next": "Check the route and connection timing for this request. A connection attempt cannot confirm origin receipt."
+  },
+  "pending.headers": {
+    "conclusion": "HTTP sending began. No response headers had been observed.",
+    "next": "Check whether the upload finished and compare the upstream log with the client deadline."
+  },
+  "pending.body": {
+    "conclusion": "Response headers arrived. The response body was still pending.",
+    "next": "Compare the recorded body progress with the client's last received event."
+  },
+  "waiting.body": {
+    "conclusion": "The proxy was waiting for the first upstream body bytes at the recorded time.",
+    "next": "Check the latest traffic for this request and the upstream time to first data."
+  },
+  "waiting.stream": {
+    "conclusion": "Upstream data arrived, then the proxy waited for more at the recorded time.",
+    "next": "Check for later progress and compare the stream's expected pauses with the client timeout."
+  },
+  "response.empty": {
+    "conclusion": "HTTP 200 completed with zero observed body bytes. Application completion is unknown.",
+    "next": "Check whether the request expected a body and whether the client recorded a completion event."
+  },
+  "response.aborted": {
+    "conclusion": "The upstream HTTP response ended before protocol completion.",
+    "next": "Check the upstream stream ending and the client's last event before repeating the operation."
+  },
+  "response.downstream_released": {
+    "conclusion": "The downstream body was released before its end. Client receipt is unknown.",
+    "next": "Check for a client disconnect, cancellation or deadline and reconcile the operation before retrying."
+  },
+  "response.body_error": {
+    "conclusion": "The proxy encountered a body error while serving the client.",
+    "next": "Compare upstream protocol completion with the last event the client received."
+  },
+  "unresolved.progress": {
+    "conclusion": "The recorded progress leaves HTTP completion uncertain.",
+    "next": "Check the scoped flow and the client's last event before retrying."
+  },
+  "conflict.progress": {
+    "conclusion": "The recorded progress conflicts with other evidence for this attempt.",
+    "next": "Inspect the scoped request, connection identity and response records before drawing conclusions."
+  }
+}

@@ -61,9 +61,12 @@ fn platform(pid: u32) -> Value {
         .map(|(user, system)| (user + system) as f64 / hz as f64);
     let private = text(format!("{path}/smaps_rollup")).map(|s| fields(&s, 1024));
     let io = text(format!("{path}/io")).map(|s| fields(&s, 1));
-    let fd = fs::read_dir(format!("{path}/fd"))
-        .ok()
-        .map(|entries| entries.take(16_385).filter_map(Result::ok).count());
+    let fd = fs::read_dir(format!("{path}/fd")).ok().and_then(|entries| {
+        entries
+            .take(16_385)
+            .try_fold(0_usize, |n, entry| entry.map(|_| n + 1))
+            .ok()
+    });
     json!({"status":"observed","source":"Linux procfs","rss_bytes":status.get("VmRSS"),"peak_rss_bytes":status.get("VmHWM"),
         "anonymous_resident_bytes":status.get("RssAnon"),"file_resident_bytes":status.get("RssFile"),
         "swap_bytes":status.get("VmSwap"),"cpu_seconds":cpu,"threads":status.get("Threads").and_then(Value::as_u64).map(|v|v/1024),

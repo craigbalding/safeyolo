@@ -94,7 +94,7 @@ POLICY_TEST_CONSUMERS = {
             'if [ "$CLI_TESTS" = true ]; then\n'
             '  tests+=(tests/proxy_contracts/test_native_human_cli.py tests/proxy_contracts/test_native_help.py)\n'
             'fi\n'
-            'if [ "$HOST_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_cli.py); fi\n'
+            'if [ "$HOST_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_cli.py tests/proxy_contracts/test_offline_recovery.py); fi\n'
             'if [ "$HOST_JOURNEY_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_journeys.py); fi\n'
             'if [ "$DESKTOP_TESTS" = true ] && [ "$RUNNER_OS" = Linux ]; then\n'
             '  tests+=(tests/proxy_contracts/test_native_desktop.py tests/proxy_contracts/test_native_desktop_approvals.py\n'

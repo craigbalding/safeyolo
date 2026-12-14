@@ -141,11 +141,15 @@ impl CertificateAuthority {
         Ok(Arc::new(config))
     }
 
+    pub(crate) fn valid_at(&self, now: OffsetDateTime) -> bool {
+        now >= self.not_before && now < self.not_after
+    }
+
     /// Issue a leaf for the logical name established by CONNECT classification.
     /// The certificate resolver and inner HTTP requests cannot replace this name.
     pub fn issue(&self, host: &str, now: OffsetDateTime) -> Result<Arc<CertifiedKey>, Error> {
         ServerName::try_from(host)?;
-        if now < self.not_before || now >= self.not_after {
+        if !self.valid_at(now) {
             return Err("configured CA is not currently valid".into());
         }
         let mut params = CertificateParams::new(vec![host.to_owned()])?;

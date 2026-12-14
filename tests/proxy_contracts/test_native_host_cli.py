@@ -456,6 +456,10 @@ def test_failed_preboot_start_retires_only_its_run_and_preserves_peer_listeners(
 
                 def stopped_after_failure(result, message):
                     assert result.returncode and message in result.stderr, result.stderr
+                    if message == "listener update was not acknowledged":
+                        command = shlex.join([str(root / "bin/safeyolo"), "--config", str(root / "config.toml"), "doctor"])
+                        assert "for marker" in result.stderr and "logs/proxy.log" in result.stderr
+                        assert command in result.stderr
                     assert not (root / "agents/marker/runtime.json").exists()
                     assert value(cli(root, "agent", "status", "marker"))["runtime_state"] == "stopped"
 

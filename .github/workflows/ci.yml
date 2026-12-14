@@ -483,6 +483,10 @@ jobs:
         if: needs.ci-changes.outputs.lint == 'true'
         run: find cli/src -name "*.py" -exec uv run python -m py_compile {} \;
 
+      - name: Check generated diagnostic references
+        if: needs.ci-changes.outputs.lint == 'true'
+        run: python3 docs/diagnostics/generate.py --check
+
       - name: Check acceptance tool source bindings when CLI checks are unrelated
         if: needs.ci-changes.outputs.cli != 'true' && needs.ci-changes.outputs.lint == 'true'
         run: >-

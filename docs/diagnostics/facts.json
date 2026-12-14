@@ -1,0 +1,696 @@
+{
+  "host": {
+    "source": "proxy/src/host_doctor.rs",
+    "scope": "selected instance at observed_at",
+    "checks": [
+      {
+        "id": "config",
+        "label": "Configuration"
+      },
+      {
+        "id": "policy",
+        "label": "Saved policy"
+      },
+      {
+        "id": "active_policy",
+        "label": "Active policy"
+      },
+      {
+        "id": "certificate",
+        "label": "TLS certificate"
+      },
+      {
+        "id": "trust",
+        "label": "Upstream CA trust"
+      },
+      {
+        "id": "tokens",
+        "label": "Local API tokens"
+      },
+      {
+        "id": "linux",
+        "label": "Linux runtime and namespaces"
+      },
+      {
+        "id": "guest",
+        "label": "Guest inputs"
+      },
+      {
+        "id": "storage",
+        "label": "Local storage"
+      },
+      {
+        "id": "resources",
+        "label": "Host resources"
+      },
+      {
+        "id": "sandbox",
+        "label": "Sandbox connectivity"
+      },
+      {
+        "id": "logs",
+        "label": "Local logs"
+      },
+      {
+        "id": "flows",
+        "label": "Retained flow store"
+      },
+      {
+        "id": "process",
+        "label": "Proxy process"
+      },
+      {
+        "id": "admin",
+        "label": "Admin API and runtime identity"
+      },
+      {
+        "id": "pipeline",
+        "label": "Request pipeline and egress controls"
+      },
+      {
+        "id": "coord",
+        "label": "Coord message plane"
+      },
+      {
+        "id": "credentials",
+        "label": "Credential store"
+      },
+      {
+        "id": "approvals",
+        "label": "Pending approvals"
+      },
+      {
+        "id": "traffic",
+        "label": "Live traffic view"
+      },
+      {
+        "id": "agents",
+        "label": "Agent runtimes"
+      },
+      {
+        "id": "helper",
+        "label": "Virtualization helper"
+      },
+      {
+        "id": "helper_identity",
+        "label": "Virtualization helper identity"
+      },
+      {
+        "id": "terminal",
+        "label": "Interactive terminal"
+      },
+      {
+        "id": "serving",
+        "label": "Proxy availability for running agents"
+      }
+    ]
+  },
+  "recovery": {
+    "source": "proxy/src/host_doctor/recovery.rs",
+    "scope": "live review and recheck",
+    "default": null,
+    "offers": [
+      {
+        "owned": false,
+        "admin_failure": "connection_refused",
+        "listener_responsive": null,
+        "offer": "start"
+      },
+      {
+        "owned": false,
+        "admin_failure": "missing_readiness",
+        "listener_responsive": null,
+        "offer": "start"
+      },
+      {
+        "owned": true,
+        "admin_failure": "connection_refused",
+        "listener_responsive": false,
+        "offer": "restart"
+      },
+      {
+        "owned": true,
+        "admin_failure": "missing_readiness",
+        "listener_responsive": false,
+        "offer": "restart"
+      },
+      {
+        "owned": true,
+        "admin_failure": "timeout",
+        "listener_responsive": false,
+        "offer": "restart"
+      }
+    ]
+  },
+  "request": {
+    "source": "proxy/src/audit/diagnostic.rs",
+    "scope": [
+      "instance_id",
+      "runtime_id",
+      "request_id"
+    ],
+    "optional_scope": [
+      "agent",
+      "sandbox_run_id"
+    ],
+    "time": "ts",
+    "provenance": "source",
+    "findings": [
+      {
+        "id": "missing_context",
+        "next": "Check the required test context."
+      },
+      {
+        "id": "malformed_context",
+        "next": "Correct the test context format."
+      },
+      {
+        "id": "auth_missing",
+        "next": "Check that the client sends Bearer authorization to the Agent API."
+      },
+      {
+        "id": "auth_rejected",
+        "next": "Check the Agent API authorization for this instance."
+      },
+      {
+        "id": "admin_denied",
+        "next": "Check the destination and port."
+      },
+      {
+        "id": "gateway_denied",
+        "next": "Inspect the local service gateway decision."
+      },
+      {
+        "id": "circuit_blocked",
+        "next": "Check the current circuit state and the preceding failures for this destination."
+      },
+      {
+        "id": "gateway_unavailable",
+        "next": "Inspect the local gateway condition before considering another attempt."
+      },
+      {
+        "id": "coord_send_received",
+        "next": "The authenticated request reached the local handler. Check publication progress for this request before drawing conclusions about delivery."
+      },
+      {
+        "id": "coord_publication",
+        "next": "Compare the message ID and sequence with retained room history. An acknowledgement cannot confirm peer visibility."
+      },
+      {
+        "id": "agent_unavailable",
+        "next": "Check the local Agent API operation and its dependencies."
+      },
+      {
+        "id": "proxy_error",
+        "next": "Check the first failure and whether the proxy received upstream headers."
+      },
+      {
+        "id": "policy_unresolved",
+        "next": "Check which named policy check could not complete."
+      },
+      {
+        "id": "denied",
+        "next": "Inspect the named local control and its decision."
+      },
+      {
+        "id": "approval",
+        "next": "Check current approval state before retrying."
+      },
+      {
+        "id": "budget",
+        "next": "Check the named control's budget and retry delay."
+      },
+      {
+        "id": "failure",
+        "next": "Inspect the first recorded failure stage and category."
+      },
+      {
+        "id": "upstream",
+        "next": "Compare upstream and prepared status for this attempt."
+      },
+      {
+        "id": "prepared",
+        "next": "Find the scoped decision. Prepared status alone cannot identify the cause."
+      },
+      {
+        "id": "progress",
+        "next": "Compare body and protocol state with client completion evidence."
+      },
+      {
+        "id": "unknown",
+        "next": "Check pending traffic and available client evidence."
+      }
+    ],
+    "progress": {
+      "source": "proxy/src/audit/diagnostic/progress.json",
+      "rules": {
+        "pending.request": {
+          "conclusion": "The request was pending. Its upstream stage was unknown.",
+          "next": "Check the client's upload and the current approvals for this agent."
+        },
+        "pending.connection": {
+          "conclusion": "Connection setup was observed. HTTP sending had yet to start.",
+          "next": "Check the route and connection timing for this request. A connection attempt cannot confirm origin receipt."
+        },
+        "pending.headers": {
+          "conclusion": "HTTP sending began. No response headers had been observed.",
+          "next": "Check whether the upload finished and compare the upstream log with the client deadline."
+        },
+        "pending.body": {
+          "conclusion": "Response headers arrived. The response body was still pending.",
+          "next": "Compare the recorded body progress with the client's last received event."
+        },
+        "waiting.body": {
+          "conclusion": "The proxy was waiting for the first upstream body bytes at the recorded time.",
+          "next": "Check the latest traffic for this request and the upstream time to first data."
+        },
+        "waiting.stream": {
+          "conclusion": "Upstream data arrived, then the proxy waited for more at the recorded time.",
+          "next": "Check for later progress and compare the stream's expected pauses with the client timeout."
+        },
+        "response.empty": {
+          "conclusion": "HTTP 200 completed with zero observed body bytes. Application completion is unknown.",
+          "next": "Check whether the request expected a body and whether the client recorded a completion event."
+        },
+        "response.aborted": {
+          "conclusion": "The upstream HTTP response ended before protocol completion.",
+          "next": "Check the upstream stream ending and the client's last event before repeating the operation."
+        },
+        "response.downstream_released": {
+          "conclusion": "The downstream body was released before its end. Client receipt is unknown.",
+          "next": "Check for a client disconnect, cancellation or deadline and reconcile the operation before retrying."
+        },
+        "response.body_error": {
+          "conclusion": "The proxy encountered a body error while serving the client.",
+          "next": "Compare upstream protocol completion with the last event the client received."
+        },
+        "unresolved.progress": {
+          "conclusion": "The recorded progress leaves HTTP completion uncertain.",
+          "next": "Check the scoped flow and the client's last event before retrying."
+        },
+        "conflict.progress": {
+          "conclusion": "The recorded progress conflicts with other evidence for this attempt.",
+          "next": "Inspect the scoped request, connection identity and response records before drawing conclusions."
+        }
+      }
+    },
+    "server": {
+      "source": "proxy/src/audit/diagnostic/server.json",
+      "rules": {
+        "upstream.502": {
+          "conclusion": "SafeYOLO received HTTP 502 upstream. An intermediary may have sent it.",
+          "next": "Check the upstream gateway's connection to its next hop. Verify the operation's outcome before repeating a write."
+        },
+        "upstream.503": {
+          "conclusion": "SafeYOLO received HTTP 503 upstream. An intermediary may have sent it.",
+          "next": "Check upstream availability and any Retry-After header. Verify the operation's outcome before repeating a write."
+        },
+        "upstream.504": {
+          "conclusion": "SafeYOLO received HTTP 504 upstream. An intermediary may have sent it.",
+          "next": "Compare the upstream gateway's timeout with the operation's duration. Verify the outcome before repeating a write."
+        },
+        "circuit.open": {
+          "conclusion": "SafeYOLO's circuit breaker blocked this request while the circuit was open.",
+          "next": "Check the destination's current circuit state and the failures that preceded this request."
+        },
+        "circuit.half_open": {
+          "conclusion": "SafeYOLO's circuit breaker blocked this request while the circuit was half-open.",
+          "next": "Check the destination's current circuit state and its limit on half-open requests."
+        },
+        "agent_api.unavailable": {
+          "conclusion": "SafeYOLO's local Agent API returned an error for this operation.",
+          "next": "Check the Agent API configuration and the proxy diagnostics for this instance."
+        },
+        "coord.unavailable": {
+          "conclusion": "The local Agent API reported that Coord was unavailable for this request.",
+          "next": "Check the selected instance with safeyolo coord status and safeyolo doctor."
+        },
+        "coord.publish_conflict": {
+          "conclusion": "The recorded send and request evidence disagree. A final HTTP error cannot rule out an earlier publication.",
+          "next": "Compare the scoped publication records with retained room history. Do not resend automatically."
+        },
+        "coord.publish_interrupted": {
+          "conclusion": "The local send was interrupted before the proxy started publishing.",
+          "next": "Check the sender for separate attempts before deciding whether to send again."
+        },
+        "coord.acknowledged": {
+          "conclusion": "JetStream acknowledged the message before processing was interrupted.",
+          "next": "Check retained room history by sequence and message ID. Confirm peer visibility separately. Do not resend automatically."
+        },
+        "coord.attention_incomplete": {
+          "conclusion": "JetStream acknowledged the message but attention processing was incomplete.",
+          "next": "Check the retained message and attention state separately. Do not resend the message to repair attention."
+        },
+        "coord.publish_unknown": {
+          "conclusion": "The local Agent API could not confirm whether Coord accepted the message.",
+          "next": "Check the room's retained history for the message and its sender. Do not resend automatically."
+        },
+        "proxy.response_failed": {
+          "conclusion": "SafeYOLO received upstream response headers, then prepared a local HTTP 502 error.",
+          "next": "Check response progress and verify the operation's outcome before repeating a write."
+        },
+        "gateway.configuration": {
+          "conclusion": "SafeYOLO's service gateway reported a configuration error.",
+          "next": "Check the service definition and the catalog loaded by this proxy."
+        },
+        "gateway.compatibility": {
+          "conclusion": "SafeYOLO's service gateway reported a compatibility error.",
+          "next": "Compare the request's method and path with the active service contract."
+        },
+        "gateway.identity_unavailable": {
+          "conclusion": "SafeYOLO's service gateway could not establish the caller's identity.",
+          "next": "Check the caller's agent identity in the active service configuration."
+        },
+        "gateway.approval_identity": {
+          "conclusion": "SafeYOLO could not establish the identity needed for gateway approval.",
+          "next": "Check this agent's identity and the approval records for this request."
+        },
+        "gateway.body_unavailable": {
+          "conclusion": "SafeYOLO's service gateway lacked the complete body required by the service contract.",
+          "next": "Check how the client sends the request body and which body fields the contract requires."
+        },
+        "gateway.docker_reconciliation": {
+          "conclusion": "SafeYOLO's service gateway found a pending Docker project operation.",
+          "next": "Compare the pending operation with the project's Docker resources before making another change."
+        },
+        "gateway.docker_outcome_unknown": {
+          "conclusion": "SafeYOLO's service gateway could not confirm the Docker operation's outcome.",
+          "next": "Inspect the affected Docker resources and reconcile the original operation before repeating it."
+        },
+        "policy.unresolved": {
+          "conclusion": "SafeYOLO could not resolve a named policy check.",
+          "next": "Compare the named check's evidence with the active policy and this agent's current authorization."
+        },
+        "parent.http_refusal": {
+          "conclusion": "The parent proxy refused the CONNECT request.",
+          "next": "Check the parent's recorded HTTP status and its CONNECT policy for this destination and port."
+        },
+        "transport.timeout": {
+          "conclusion": "SafeYOLO recorded a transport timeout.",
+          "next": "Check reachability and elapsed time at the recorded failure stage. Verify the outcome before repeating a write."
+        },
+        "transport.refused": {
+          "conclusion": "SafeYOLO recorded a refused connection.",
+          "next": "Check the address, port and listening service at the recorded hop."
+        },
+        "transport.unreachable": {
+          "conclusion": "The proxy host reported an unreachable host or network during TCP connection setup.",
+          "next": "Check the route from the proxy host to the recorded hop. For a parent connection, check the parent proxy address."
+        },
+        "transport.reset": {
+          "conclusion": "SafeYOLO recorded a connection reset.",
+          "next": "Check the peer's connection records at the failure stage. Verify the outcome before repeating a write."
+        },
+        "transport.dns": {
+          "conclusion": "SafeYOLO recorded a failure during name resolution.",
+          "next": "Check the configured route and whether the proxy host can resolve the next hop's name."
+        },
+        "transport.parent": {
+          "conclusion": "SafeYOLO recorded a failure connecting to the parent proxy.",
+          "next": "Check the configured parent proxy address and port from the proxy host."
+        },
+        "transport.connect": {
+          "conclusion": "SafeYOLO recorded a failure opening a direct connection.",
+          "next": "Check the destination address and port from the proxy host."
+        },
+        "transport.certificate": {
+          "conclusion": "SafeYOLO could not validate the upstream TLS certificate.",
+          "next": "Compare the certificate name and chain at the recorded hop with the name and trusted issuers used by the proxy."
+        },
+        "transport.client_trust": {
+          "conclusion": "The client sent an unknown certificate authority alert during TLS negotiation with SafeYOLO.",
+          "next": "Compare the trust store used by this client with the public CA certificate for this SafeYOLO instance."
+        },
+        "transport.proxy_ca": {
+          "conclusion": "SafeYOLO could not use its certificate authority (CA) to prepare the client connection.",
+          "next": "Check this instance's configured CA and compare its validity dates with the proxy host clock."
+        },
+        "transport.certificate_setup": {
+          "conclusion": "SafeYOLO could not prepare the TLS certificate or server settings for the client.",
+          "next": "Check the requested hostname and the proxy's certificate issuance errors for this CONNECT request."
+        },
+        "transport.client_tls": {
+          "conclusion": "TLS negotiation between the client and SafeYOLO failed. The cause is uncertain.",
+          "next": "Compare the client's TLS error and requested hostname with the proxy records for this CONNECT request."
+        },
+        "transport.tls": {
+          "conclusion": "SafeYOLO recorded a failure during TLS negotiation.",
+          "next": "Check the TLS settings and handshake records for the affected hop."
+        },
+        "transport.http": {
+          "conclusion": "SafeYOLO recorded an HTTP transport error.",
+          "next": "Compare the protocol and connection records at the failure stage. Verify the operation's outcome before repeating a write."
+        },
+        "transport.provider": {
+          "conclusion": "SafeYOLO recorded a failure connecting to the service provider.",
+          "next": "Check the configured provider endpoint and the provider's availability."
+        },
+        "unresolved.server": {
+          "conclusion": "The recorded evidence is insufficient to identify the cause.",
+          "next": "Check the upstream status, first failure and local decisions for this request. Verify the outcome before repeating a write."
+        },
+        "conflict.server": {
+          "conclusion": "The request records conflict. The cause is uncertain.",
+          "next": "Compare the flow, decisions and first failure for this request. Verify the outcome before repeating a write."
+        }
+      }
+    },
+    "access": {
+      "source": "proxy/src/audit/diagnostic/access.json",
+      "rules": {
+        "context.missing": {
+          "conclusion": "SafeYOLO required test context for this request and found none.",
+          "next": "Supply X-SafeYolo-Test-Context with the run and agent identifiers. The test identifier is optional."
+        },
+        "context.malformed": {
+          "conclusion": "SafeYOLO rejected malformed test context.",
+          "next": "Use the format run=R1;agent=A1 for X-SafeYolo-Test-Context, substituting the actual identifiers. The test field is optional."
+        },
+        "network.approval": {
+          "conclusion": "SafeYOLO's network guard required approval for this destination.",
+          "next": "Check current approvals for this agent, destination and port."
+        },
+        "credential.approval": {
+          "conclusion": "SafeYOLO's credential guard required approval for this request.",
+          "next": "Check current approvals for this agent, credential type and destination."
+        },
+        "gateway.approval": {
+          "conclusion": "SafeYOLO's service gateway required approval for a risky route.",
+          "next": "Check current approvals for this agent, service, method and path."
+        },
+        "admin.denied": {
+          "conclusion": "SafeYOLO refused access to a protected local port.",
+          "next": "Check the destination, port and configured parent proxy route."
+        },
+        "network.denied": {
+          "conclusion": "SafeYOLO's network guard denied this request.",
+          "next": "Verify the destination spelling and port against the agent's network policy."
+        },
+        "credential.denied": {
+          "conclusion": "SafeYOLO's credential guard denied this request.",
+          "next": "Check the guard's decision and the credential policy for this destination."
+        },
+        "scanner.request": {
+          "conclusion": "SafeYOLO's pattern scanner blocked a match in the request.",
+          "next": "Check the matching request rule and the location it flagged."
+        },
+        "scanner.request_error": {
+          "conclusion": "SafeYOLO blocked the request because the pattern scanner could not inspect it.",
+          "next": "Check the scanner failure and the request encoding."
+        },
+        "scanner.response": {
+          "conclusion": "SafeYOLO's pattern scanner blocked a match in the upstream response.",
+          "next": "Check the matching response rule. Verify the operation's outcome before repeating a write."
+        },
+        "scanner.response_error": {
+          "conclusion": "SafeYOLO blocked the upstream response because the pattern scanner could not inspect it.",
+          "next": "Check the response encoding. Verify the operation's outcome before repeating a write."
+        },
+        "gateway.denied": {
+          "conclusion": "SafeYOLO's service gateway denied this request.",
+          "next": "Compare the requested service, method and path with the agent's capability and contract."
+        },
+        "gateway.challenge": {
+          "conclusion": "SafeYOLO's service gateway challenged a route that lacked permission.",
+          "next": "Review the route challenge and its current status before requesting an exception."
+        },
+        "gateway.auth_required": {
+          "conclusion": "SafeYOLO's service gateway required gateway authentication.",
+          "next": "Check the service endpoint and this agent's gateway authorization."
+        },
+        "gateway.invalid_token": {
+          "conclusion": "SafeYOLO's service gateway rejected the gateway token selection.",
+          "next": "Check that the client selects one scoped gateway token for this service."
+        },
+        "gateway.credential_missing": {
+          "conclusion": "SafeYOLO's service gateway could not find the selected credential in the vault.",
+          "next": "Check the service's credential reference against the host instance's vault entries."
+        },
+        "gateway.injection_failed": {
+          "conclusion": "SafeYOLO's service gateway could not inject the service credential.",
+          "next": "Check the service authentication settings and the selected credential on the host."
+        },
+        "gateway.vault_locked": {
+          "conclusion": "The host credential vault was locked when SafeYOLO tried to access it.",
+          "next": "Check the selected instance's vault on the host. If still locked, use safeyolo credentials unlock."
+        },
+        "gateway.vault_absent": {
+          "conclusion": "SafeYOLO's service gateway found no credential vault for this instance.",
+          "next": "Check the host instance and its credential storage configuration."
+        },
+        "gateway.vault_unavailable": {
+          "conclusion": "SafeYOLO's service gateway could not load the vault. Its lock state is unknown.",
+          "next": "Check the selected instance's credential storage and host diagnostics."
+        },
+        "gateway.provider_failed": {
+          "conclusion": "SafeYOLO's service gateway could not resolve the external credential.",
+          "next": "Check the credential reference and the provider's availability on the host."
+        },
+        "gateway.refresh_failed": {
+          "conclusion": "SafeYOLO's service gateway could not complete credential refresh.",
+          "next": "Check the service account's authorization and refresh configuration on the host."
+        },
+        "agent_api.missing": {
+          "conclusion": "SafeYOLO's local Agent API did not receive the required Bearer authentication.",
+          "next": "Check that the client uses the Agent API token for this instance."
+        },
+        "agent_api.rejected": {
+          "conclusion": "SafeYOLO's local Agent API rejected the supplied token.",
+          "next": "Check that the client uses the current Agent API token for this instance."
+        },
+        "agent_api.denied": {
+          "conclusion": "SafeYOLO's local Agent API returned HTTP 403.",
+          "next": "Check the caller's identity and permissions for this Agent API operation."
+        },
+        "parent.407": {
+          "conclusion": "The parent proxy returned HTTP 407 during CONNECT.",
+          "next": "Check the parent proxy's authentication requirements and the configured proxy route."
+        },
+        "upstream.401": {
+          "conclusion": "SafeYOLO received HTTP 401 upstream. An intermediary may have sent it.",
+          "next": "Check which upstream hop requested authentication and which account the request used."
+        },
+        "upstream.403": {
+          "conclusion": "SafeYOLO received HTTP 403 upstream. An intermediary may have sent it.",
+          "next": "Check the upstream access policy for this account and operation."
+        },
+        "upstream.407": {
+          "conclusion": "SafeYOLO received HTTP 407 upstream. The record does not identify which proxy requested authentication.",
+          "next": "Check the upstream proxy route and its authentication requirements."
+        },
+        "upstream.428": {
+          "conclusion": "SafeYOLO received HTTP 428 upstream. An intermediary may have sent it.",
+          "next": "Check the upstream precondition for this operation. Verify the outcome before repeating a write."
+        },
+        "unresolved.access": {
+          "conclusion": "The recorded evidence is insufficient to identify the cause.",
+          "next": "Check the upstream status, first failure and local decisions for this request."
+        },
+        "conflict.access": {
+          "conclusion": "The request records conflict. The cause is uncertain.",
+          "next": "Compare the flow, decisions and first failure for this request before retrying."
+        }
+      }
+    },
+    "http_429": {
+      "source": "proxy/src/audit/diagnostic/http429.json",
+      "rules": {
+        "guards": {
+          "security.network_guard": {
+            "id": "network.budget",
+            "guard": "network_guard",
+            "conclusion": "SafeYOLO's network guard blocked this request.",
+            "kinds": [
+              "network_request",
+              "network_connect"
+            ]
+          },
+          "security.credential_guard": {
+            "id": "credential.budget",
+            "guard": "credential_guard",
+            "conclusion": "SafeYOLO's credential guard blocked this request.",
+            "kinds": [
+              "credential_use",
+              "network_request"
+            ]
+          }
+        },
+        "budgets": {
+          "network_request": {
+            "global": {
+              "conclusion": "The global network request limit was exceeded.",
+              "next": "Compare request rates across destinations with the global request budget."
+            },
+            "destination": {
+              "conclusion": "The network request limit for this destination was exceeded.",
+              "next": "Check the request budget and recent calls to this destination."
+            },
+            "destination_port": {
+              "conclusion": "The network request limit for this destination and port was exceeded.",
+              "next": "Compare calls to this destination and port with the matching request budget."
+            }
+          },
+          "network_connect": {
+            "global": {
+              "conclusion": "The global CONNECT limit was exceeded.",
+              "next": "Check for repeated tunnel attempts across destinations."
+            },
+            "destination": {
+              "conclusion": "The CONNECT limit for this destination was exceeded.",
+              "next": "Compare tunnel attempts to this destination with its CONNECT budget."
+            },
+            "destination_port": {
+              "conclusion": "The CONNECT limit for this destination and port was exceeded.",
+              "next": "Check the CONNECT budget and tunnel attempts for this destination and port."
+            }
+          },
+          "credential_use": {
+            "destination_credential_type": {
+              "conclusion": "The credential-use limit for this destination and credential type was exceeded.",
+              "next": "Compare recent uses of this credential type at this destination with its budget."
+            }
+          }
+        },
+        "upstream": {
+          "id": "upstream.429",
+          "conclusion": "SafeYOLO received HTTP 429 upstream and prepared HTTP 429. An intermediary may have sent it.",
+          "next": "Check the upstream response for Retry-After. Verify the original outcome before repeating a write."
+        },
+        "unresolved": {
+          "id": "unresolved.429",
+          "conclusion": "SafeYOLO prepared HTTP 429. The available evidence does not identify the cause.",
+          "next": "Check the upstream status and local decisions for this request."
+        },
+        "missing_budget": {
+          "id": "unresolved.429",
+          "conclusion": "The record does not identify the exhausted budget.",
+          "next": "Check the matching guard's budget details for this request."
+        },
+        "conflict": {
+          "id": "conflict.429",
+          "conclusion": "The records for this HTTP 429 conflict. The cause is uncertain.",
+          "next": "Compare the flow, decisions and first failure for this request before retrying."
+        }
+      }
+    }
+  },
+  "trace": {
+    "source": "proxy/src/request_trace/triage.rs",
+    "scope": "single request trace",
+    "nodes": [
+      "cls.credguard_trace_detected",
+      "cls.credguard_trace_error",
+      "cls.credguard_trace_no_detection",
+      "cls.credguard_trace_not_loaded",
+      "cls.credguard_trace_policy_disabled",
+      "cls.credguard_trace_prior_response",
+      "cls.trace_bypassed_control_disabled",
+      "cls.trace_bypassed_policy_disabled",
+      "cls.trace_bypassed_prior_response",
+      "cls.trace_error",
+      "cls.trace_evaluated_normal",
+      "cls.trace_not_loaded",
+      "cls.trace_truncated"
+    ]
+  }
+}

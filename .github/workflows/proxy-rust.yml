@@ -645,7 +645,7 @@ jobs:
           if [ "$CLI_TESTS" = true ]; then
             tests+=(tests/proxy_contracts/test_native_human_cli.py tests/proxy_contracts/test_native_help.py)
           fi
-          if [ "$HOST_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_cli.py); fi
+          if [ "$HOST_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_cli.py tests/proxy_contracts/test_offline_recovery.py); fi
           if [ "$HOST_JOURNEY_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_journeys.py); fi
           if [ "$DESKTOP_TESTS" = true ] && [ "$RUNNER_OS" = Linux ]; then
             tests+=(tests/proxy_contracts/test_native_desktop.py tests/proxy_contracts/test_native_desktop_approvals.py
@@ -2494,6 +2494,7 @@ jobs:
           export SAFEYOLO_COORD_NATS_BINARY=$(PYTHONPATH=tests/reference uv run --frozen python -c 'from safeyolo.coord.nats_runtime import ensure_binary; print(ensure_binary())')
           uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py \
             tests/proxy_contracts/test_native_help.py tests/proxy_contracts/test_native_host_cli.py \
+            tests/proxy_contracts/test_offline_recovery.py \
             --basetemp "$RUNNER_TEMP/native-process"
       - name: Record the qualified macOS host process inputs
         id: process_inputs

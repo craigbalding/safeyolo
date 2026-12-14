@@ -2580,6 +2580,22 @@ impl Proxy {
             self.publish_policy(&previous, candidate)?;
             Ok(true)
         })();
+        // Native compilation emits policy_loaded before activation. A later
+        // failure must remain visible without recording policy or error text.
+        if lifecycle_configured
+            && result.is_err()
+            && let Ok(current) = self.runtime.read()
+        {
+            let mut event = audit::Event::new(
+                "ops.policy_error",
+                audit::Kind::Ops,
+                audit::Severity::High,
+                "Native policy watcher reload failed",
+            );
+            event.details =
+                json!({"native_watcher":"failed","runtime_id":current.instance_id}).into();
+            let _ = current.audit.emit(event);
+        }
         // Every reached attempt owns its next deadline, including a poisoned
         // Runtime lock or rejected candidate. Catalog checks have their own wait.
         self.policy_check_at = self

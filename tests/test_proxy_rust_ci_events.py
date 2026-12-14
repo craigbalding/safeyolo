@@ -1651,6 +1651,7 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("tests/proxy_contracts/test_native_human_cli.py", {"cli_tests": "true"}, "available"),
     ("tests/proxy_contracts/test_native_help.py", {"cli_tests": "true"}, "available"),
     ("tests/proxy_contracts/test_native_host_cli.py", {"host_tests": "true"}, "available"),
+    ("tests/proxy_contracts/test_offline_recovery.py", {"host_tests": "true"}, "available"),
     (("tests/proxy_contracts/test_native_host_cli.py", "proxy/src/http.rs"),
      {"host_tests": "true", "rust": "true"}, "available"),
     ("tests/proxy_contracts/test_first_agent_launch.py", {"rust": "true"}, "available"),
@@ -1682,7 +1683,7 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("proxy/src/host_platform.rs", {}, "missing"),
     ("proxy/src/host_platform.rs", {}, "failing"),
 ], ids=["linux-only", "mac-only", "shared-native", "boot-component", "private-boot-tests", "flow-component", "private-trace-tests", "component-with-caller", "shared-executor",
-        "executor-shared-fixture", "executor-builder", "shared-package-builder", "shared-build-identity", "executor-compiler", "executor-guide", "executor-agent-helper", "executor-archive-control", "executor-license", "shared-cargo-config", "root-compiler", "native-policy-only", "native-human-only", "native-help-only", "native-host-only", "native-host-mixed", "first-agent-only", "readiness-only",
+        "executor-shared-fixture", "executor-builder", "shared-package-builder", "shared-build-identity", "executor-compiler", "executor-guide", "executor-agent-helper", "executor-archive-control", "executor-license", "shared-cargo-config", "root-compiler", "native-policy-only", "native-human-only", "native-help-only", "native-host-only", "offline-recovery-only", "native-host-mixed", "first-agent-only", "readiness-only",
         "docs-only", "dispatch-content", "dispatch-workflow",
         "executor-workflow", "native-profile-workflow", "shared-profile-workflow", "python-profile-workflow", "rust-cache-command", "incremental-cache-pruning", "cargo-source-times",
         "cargo-wrapper-only", "coord-fixture-only", "workflow-controls-only", "blackbox-only", "guest-only", "guest-command-recipe",
@@ -2324,7 +2325,9 @@ raise SystemExit(int(os.environ['TEST_EXIT']))
                  "test_native_desktop_optional.py", "test_native_web_publication.py"]
                 if mode == "DESKTOP_TESTS" else [filename])
     if mode == "CLI_TESTS":
-        expected += ["test_native_help.py", "test_native_host_cli.py"]
+        expected += ["test_native_help.py", "test_native_host_cli.py", "test_offline_recovery.py"]
+    elif mode == "HOST_TESTS":
+        expected += ["test_offline_recovery.py"]
     assert selected == ["tests/proxy_contracts/" + name for name in expected]
     assert observed["cli"] == "/same-run/safeyolo"
     assert observed["proxy"] == "/same-run/safeyolo-proxy"

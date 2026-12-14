@@ -1050,6 +1050,8 @@ def test_native_routing_keeps_component_and_shared_consumers(history, paths, exp
     ("project-consumer", ["project-contracts"]),
     ("project-interpreter", ["project-contracts"]),
     ("process-setup", ["native-process-contracts"]),
+    ("process-recovery", ["native-process-contracts"]),
+    ("process-recovery-unknown", None),
     ("process-scheduling", None),
     ("process-condition", None),
     ("process-dimension", None),
@@ -1088,6 +1090,10 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
     workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    if change.startswith("process-recovery"):
+        step = next(step for step in workflow["jobs"]["native-process-contracts"]["steps"]
+                    if step.get("name") == "Run changed public CLI and host assertions")
+        step["run"] = step["run"].replace(" tests/proxy_contracts/test_offline_recovery.py", "", 1)
     if change.startswith("policy-dispatch"):
         inputs = workflow[True]["workflow_dispatch"]["inputs"]
         inputs.pop("policy_proxy_only")
@@ -1134,6 +1140,13 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
         if change == "process-setup":
             step = next(step for step in job["steps"] if step.get("name") == "Install the candidate process tests")
             step["run"] = step["run"].replace('echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"\n', '')
+        elif change.startswith("process-recovery"):
+            step = next(step for step in job["steps"]
+                        if step.get("name") == "Run changed public CLI and host assertions")
+            step["run"] = step["run"].replace("test_native_host_cli.py)",
+                                            "test_native_host_cli.py tests/proxy_contracts/test_offline_recovery.py)", 1)
+            if change == "process-recovery-unknown":
+                step["run"] += "\nunclassified-command\n"
         elif change == "process-scheduling":
             job["strategy"]["matrix"]["os"] = '${{ fromJSON(\'["ubuntu-latest", "macos-latest"]\') }}'
         elif change == "process-condition":
@@ -1212,6 +1225,8 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
         assert "policy_unit_tests" not in selected and "circuit_unit_tests" not in selected
     if change == "project-interpreter":
         assert selected["project_source"] == "false"
+    if change == "process-recovery":
+        assert not {"rust", "guest", "macos", "guest_command_tests", "coord"} & selected.keys()
     if change in {"policy-and-project-consumers", "mixed-project-fixtures"}:
         tests = []
         for job in producers:
@@ -1628,6 +1643,7 @@ def test_site_only_keeps_required_contexts_without_product_setup(history, event,
     ("test_work_timeline.py", "coord-client"),
     ("test_native_help.py", "native-process-contracts"),
     ("test_native_host_cli.py", "native-process-contracts"),
+    ("test_offline_recovery.py", "native-process-contracts"),
     ("test_native_human_cli.py", "native-process-contracts"),
     ("test_native_host_journeys.py", "native-process-contracts"),
     ("test_native_desktop_approvals.py", "native-process-contracts"),
@@ -1658,6 +1674,7 @@ def test_focused_native_contract_does_not_run_general_product_suites(history, ev
     ("test_native_human_cli.py", "proxy/src/policy/budgets.rs", "policy-control"),
     ("test_native_help.py", "proxy/coord-client/src/coord_tools.rs", "coord-client"),
     ("test_native_host_cli.py", "proxy/project/src/adoption.rs", "project-contracts"),
+    ("test_offline_recovery.py", "proxy/project/src/adoption.rs", "project-contracts"),
     ("test_native_host_journeys.py", "proxy/component-tests/flow-store/store.rs", "storage-components"),
     ("test_native_desktop_approvals.py", "proxy/src/main.rs", "focused-pr"),
     ("test_native_desktop.py", "proxy/src/desktop_present.rs", "focused-pr"),
@@ -3047,3 +3064,55 @@ def test_policy_builds_for_changed_inputs_or_an_explicit_production_request(even
         assert "Locate verified host executables for policy test-only changes" not in admitted
         assert "Retain the verified policy test proxy" in admitted
         assert "Retain the verified policy CLI and proxy" not in admitted
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("name", ["facts.json", "graph.md", "generate.py"])
+def test_diagnostic_references_only_select_lint(history, name, event):
+    root, base = history
+    changed = root / "docs/diagnostics" / name
+    changed.parent.mkdir(parents=True)
+    write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "Update diagnostic reference")
+    native = run_native(root, base, event)
+    assert native == {}
+    assert_no_native_producers(native, event)
+    selected, _ = run_general(root, base, event)
+    assert {key for key, value in selected.items() if value == "true"} == {"lint"}
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    steps = workflow["jobs"]["lint"]["steps"]
+    step = next(s for s in steps if s.get("name") == "Check generated diagnostic references")
+    assert step["if"] == "needs.ci-changes.outputs.lint == 'true'"
+    assert step["run"] == "python3 docs/diagnostics/generate.py --check"
+
+
+def test_diagnostic_generation_rejects_stale_or_ambiguous_offers(tmp_path):
+    generator = "docs/diagnostics/generate.py"
+    recovery = "proxy/src/host_doctor/recovery.rs"
+    for relative in (generator, recovery, "proxy/src/host_doctor.rs", "proxy/src/audit/diagnostic.rs",
+                     "proxy/src/audit/diagnostic/access.json",
+                     "proxy/src/audit/diagnostic/server.json",
+                     "proxy/src/audit/diagnostic/progress.json",
+                     "proxy/src/audit/diagnostic/http429.json", "proxy/src/request_trace/triage.rs"):
+        target = tmp_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / relative, target)
+
+    def generate(*args):
+        return subprocess.run([sys.executable, generator, *args], cwd=tmp_path, capture_output=True, text=True)
+
+    assert generate().returncode == 0
+    assert generate("--check").returncode == 0
+    for name in ("facts.json", "graph.md"):
+        target = tmp_path / "docs/diagnostics" / name
+        assert target.read_bytes() == (ROOT / "docs/diagnostics" / name).read_bytes()
+        target.write_text("stale")
+        check = generate("--check")
+        assert check.returncode and name in check.stderr and target.read_text() == "stale"
+        assert generate().returncode == 0
+    path = tmp_path / recovery
+    rule = next(line for line in path.read_text().splitlines() if "=> Offer::Restart," in line)
+    path.write_text(path.read_text().replace(rule, rule + "\n" + rule.replace("Restart", "Start")))
+    result = generate()
+    assert result.returncode and "ambiguous recovery rule" in result.stderr
