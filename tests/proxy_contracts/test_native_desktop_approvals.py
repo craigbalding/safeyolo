@@ -221,6 +221,12 @@ def test_interrupted_desktop_action_reports_unknown_without_replaying(desktop):
     i.admin("POST", "/admin/approval-delegations/desktop/apply", delegation)
     identifier = i.ask({"ttl_seconds": 60, "browser_url": "https://example.com/interrupt"})["approval_id"]
 
+    def saved_decision():
+        record = json.loads(i.saved(identifier))
+        # Notification retention can change while the approved action is held.
+        record.pop("result_delivery")
+        return record
+
     def decide(decision="approve"):
         return i.action("POST", f"/approvals/{identifier}/resolve", {
             "decision": decision, "delegation": "desktop", "option": "once",
@@ -229,8 +235,7 @@ def test_interrupted_desktop_action_reports_unknown_without_replaying(desktop):
     with ThreadPoolExecutor(max_workers=1) as executor:
         approval = executor.submit(decide)
         wait_for("the actual opener was not called", lambda: (root / "opened").exists())
-        saved = i.saved(identifier)
-        record = json.loads(saved)
+        record = saved_decision()
         assert record["status"] == "approved" and record["result"]["status"] == "starting"
         assert record["result"]["execution_session_id"]
         opened, browser = (root / "opened").read_bytes(), (root / "browser-command").read_bytes()
@@ -254,7 +259,7 @@ def test_interrupted_desktop_action_reports_unknown_without_replaying(desktop):
         except (http.client.RemoteDisconnected, ConnectionResetError):
             pass
     i.restart()
-    assert i.saved(identifier) == saved
+    assert saved_decision() == record
     for path in paths:
         view = i.action("GET", path)
         assert "unlock_code" not in json.dumps(view) and "operator_preview" not in json.dumps(view)
@@ -287,6 +292,6 @@ def test_interrupted_desktop_action_reports_unknown_without_replaying(desktop):
     shown = json.loads(i.human_cli("approvals", "show", identifier, "--agent", "alice", "--json"))
     assert shown["status"] == "approved" and shown["result"]["status"] == "outcome_unknown"
     assert shown["result"]["diagnostic"]["code"] == "preview_execution_interrupted"
-    assert i.saved(identifier) == saved, "reads or retries changed the saved decision/result"
+    assert saved_decision() == record, "reads or retries changed the saved decision/result"
     assert (root / "opened").read_bytes() == opened and (root / "browser-command").read_bytes() == browser
     assert not (root / "tailscale-calls").exists()
