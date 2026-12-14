@@ -173,8 +173,8 @@ def same_runtime_source(producer: str, candidate: str, kind: str) -> bool:
                 "cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.yaml",
                 "cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.mmd",
                 "tools/reuse_native_validation.py", "proxy/component-tests")
-    # The assurance checker consumes this map separately; binaries do not embed it.
-    excluded += ("docs/assurance-map.toml",)
+    # The assurance checker consumes these records; binaries do not embed them.
+    excluded += ("docs/assurance-map.toml", "tools/assurance/accepted.json")
     if kind == "policy-proxy":
         # This producer builds only the proxy with its renderer feature disabled.
         # Combined CLI/proxy artifacts retain renderer and command inputs.
