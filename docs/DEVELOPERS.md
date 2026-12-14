@@ -1400,8 +1400,9 @@ uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py tests/p
 ```
 
 These cases use temporary instances and require only the selected CLI and tmux.
-Public host lifecycle, mount, ownership and terminal contracts also use the
-matching `safeyolo-proxy` executable. Select it with `SAFEYOLO_RUST_PROXY` and run
+Credential input, storage, host lifecycle, mount, ownership and terminal
+contracts use the matching `safeyolo-proxy` executable. Select it with
+`SAFEYOLO_RUST_PROXY` and run
 `tests/proxy_contracts/test_native_host_cli.py`. On Linux, that group also needs a
 C compiler for its controlled runsc fixture, `uidmap`, and owned subordinate IDs.
 Proxy startup uses the pinned NATS test binary and isolated test ports.
@@ -1414,9 +1415,11 @@ successful qualification, and archive and executable digests must match.
 An old passing test does not qualify changed assertions. If no eligible input
 exists, the job builds only the required production executables. Shared and mixed
 source changes keep the wider build and affected process tests. Full contract
-runs discover the same Python cases. Private vault assertions, rootfs staging
-and remapping, the foreground fixture and direct desktop checks retain their
-qualified Rust routes.
+runs discover the same Python cases. Private vault and runtime logic retains
+its Rust tests. The opt-in rootfs remapping case and direct desktop checks retain
+their Rust routes. Credential command adapters select CLI and host process
+contracts. The main entrypoint,
+shared dispatcher and launcher keep broader qualification.
 
 For lab recovery, external-ingress reloads and ephemeral-instance cleanup,
 select matching `safeyolo`, `safeyolo-proxy` and `safeyolo-coord` binaries in

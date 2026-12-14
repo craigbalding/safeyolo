@@ -1,7 +1,7 @@
 """Installed host commands consume matching CLI and proxy executables.
 
-These public process assertions do not compile Rust. Private vault assertions,
-rootfs staging/remapping and the foreground fixture retain their Rust route.
+These public process assertions do not compile Rust. Private vault and runtime
+logic retains its Rust owners. Rootfs remapping has an opt-in Rust contract.
 """
 
 from __future__ import annotations
@@ -21,14 +21,17 @@ import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import tomlkit
 
 from tests.blackbox.harness.process_identity import child_exited, process_start_token
 from tests.blackbox.native_credentials import native_cli
-from tests.proxy_contracts.harness import child_process, request
-from tests.proxy_contracts.owned_run import install_runtime, owned_run
+from tests.proxy_contracts.harness import child_process, connection, request
+from tests.proxy_contracts.owned_run import install_runtime, owned_run, subordinate_bases
+from tests.proxy_contracts.scenarios import origin_server
+from tests.proxy_contracts.test_native_coord_operator import terminal
 from tests.proxy_contracts.test_native_human_cli import selected_cli
 
 REPO = Path(__file__).resolve().parents[2]
@@ -108,6 +111,428 @@ def unknown_agent_runtimes(result):
     row = next(check for check in json.loads(result.stdout)["checks"] if check["name"] == "Agent runtimes")
     assert row["status"] == "unknown"
     return row["details"]
+
+
+def credential_terminal(root, *arguments):
+    instance = SimpleNamespace(root=root, environment={
+        **os.environ, "SAFEYOLO_DANGEROUSLY_ALLOW_ROOT": "1",
+        "SAFEYOLO_CONFIG_DIR": str(root / "conflicting selection"),
+    })
+    return terminal(instance, ["credentials", *arguments])
+
+
+def assert_credential_delivery(root, workspace, name, expected):
+    """Observe exact stored bytes through the real gateway and an owned origin."""
+    create(root, workspace, "alice")
+    policy = document(root / "policy.toml")
+    policy["hosts"]["*"]["unknown_creds"] = "deny"
+    # Permit the synthetic terminal value only at this owned origin.
+    policy["hosts"]["127.0.0.1"] = {"allow": ["terminal-fixture:*"]}
+    policy["credential"] = {"gateway-fixture": {
+        "match": [r"\Asgw_[0-9a-f]{64}\Z"], "headers": ["authorization"], "allowed_hosts": ["127.0.0.1"],
+    }, "terminal-fixture": {
+        "match": [r"\Aq(?: secret value)?\Z"], "headers": ["authorization"], "allowed_hosts": ["127.0.0.1"],
+    }}
+    save(root / "policy.toml", policy)
+    services = root / "services"
+    services.mkdir(exist_ok=True)
+    (services / "notes.yaml").write_text(json.dumps({
+        "schema_version": 1, "name": "notes", "default_host": "127.0.0.1",
+        "auth": {"type": "bearer", "allow_http": True},
+        "capabilities": {"reader": {"routes": [{"methods": ["GET"], "path": "/notes/*"}]}},
+    }))
+    path = root / "alice.sock"
+    config = document(root / "config.toml")
+    config["agent_api_enabled"] = True
+    config["listeners"] = [{"agent_id": "alice", "source_id": "10.0.0.2", "socket_path": str(path)}]
+    save(root / "config.toml", config)
+    with origin_server(capture_heads=True) as origin, running(root):
+        status, _, body = request(str(path), "http://_safeyolo.proxy.internal/policy/capabilities", headers={
+            "Authorization": "Bearer " + (root / "data/agent_token").read_text().strip(),
+        })
+        assert status == 200, body
+        # Compare the complete public CLI result with its native library owner.
+        assert value(cli(root, "policy", "capabilities")) == json.loads(body)
+        value(cli(root, "services", "authorize", "alice", "notes", "--credential", name,
+                  "--capability", "reader", "--account", "owned", "--host", "127.0.0.1", "--allow-agent-egress"))
+        token = value(cli(root, "services", "authorized", "alice"))["services"]["notes"]["token"]
+        client = connection(str(path))
+        try:
+            client.request("GET", f"http://127.0.0.1:{origin.server_address[1]}/notes/one",
+                           headers={"Authorization": "Bearer " + token})
+            response = client.getresponse()
+            body = response.read()
+            assert response.status == 200, body
+        finally:
+            client.close()
+        assert b"Authorization: Bearer " + expected.encode() in origin.request_heads[-1].splitlines()
+        assert token.encode() not in origin.request_heads[-1]
+
+
+def test_approved_key_entry_sequence_keeps_secret_bytes_and_commits_only_after_storage_choice(tmp_path, root):
+    config = document(root / "config.toml")
+    config["preferred_credential_source"] = "local"
+    save(root / "config.toml", config)
+    spec = json.loads((REPO / "proxy/operator-cli.json").read_text())
+    with credential_terminal(root, "add") as (process, descriptor, until):
+        until(b"Credential name: ")
+        os.write(descriptor, b"docs\r\n")
+        shown = until(b"Kind [1/2/3/s/q]: ")
+        assert spec["outputs"]["credentials"]["kind"].encode() in shown.replace(b"\r", b"")
+        os.write(descriptor, b"perhaps\n")
+        until(b"Choose 1, 2, 3, s or q.")
+        os.write(descriptor, b" 1 \r")
+        until(b"API key (input hidden): ")
+        os.write(descriptor, b" q secret value \r\n")
+        assert b"q secret value" not in until(b"Storage [1/2/d/q]: ")
+        assert not (root / "data/credentials.enc").exists()
+        assert not (root / "data/credentials.key").exists()
+        os.write(descriptor, b"d\n")
+        until(b"Anyone with both files can decrypt the credentials.")
+        os.write(descriptor, b"1\n")
+        until(b"Stored docs (API key).")
+        assert process.wait(timeout=5) == 0
+    for name in ("credentials.enc", "credentials.key"):
+        assert (root / "data" / name).stat().st_mode & 0o777 == 0o600
+    sequence = next(row["transcript"] for row in spec["examples"] if "Stored docs (API key)." in row["transcript"])
+    expected = sequence.rsplit("$ safeyolo credentials list\n", 1)[1].split("$\n", 1)[0]
+    result = cli(root, "credentials", "list", human=True)
+    assert result.returncode == 0 and result.stdout == expected
+    assert_credential_delivery(root, tmp_path, "docs", " q secret value ")
+
+
+def test_unavailable_reference_source_and_name_cancellation_create_no_store_or_preference(root):
+    config = document(root / "config.toml")
+    config["onepassword_executable"] = str(root / "absent-op")
+    save(root / "config.toml", config)
+    before = (root / "config.toml").read_bytes()
+    with credential_terminal(root, "reference") as (process, descriptor, until):
+        shown = until(b"Source [1]: ")
+        assert b"Host credential source" in shown
+        assert b"1Password - unavailable (op CLI not installed)" in shown
+        os.write(descriptor, b"2\n")
+        until(b"Choice [q]: ")
+        os.write(descriptor, b" Q \r\n")
+        shown = until(b"No source or vault was created.")
+        # until consumes its buffer, so read the remaining recovery command too.
+        if b"credentials reference" not in shown:
+            until(b"credentials reference")
+        assert process.wait(timeout=5) == 0
+    with credential_terminal(root, "reference") as (process, descriptor, until):
+        until(b"Source [1]: ")
+        os.write(descriptor, b"1\n")
+        shown = until(b"Credential name: ")
+        os.write(descriptor, b"docs\n")
+        shown += until(b"Kind [1/2/3/s/q]: ")
+        assert b"Source: SafeYOLO local vault (selected for this operation)." in shown
+        os.write(descriptor, b"q\n")
+        assert process.wait(timeout=5) == 0
+    with credential_terminal(root, "add") as (process, descriptor, until):
+        until(b"Credential name: ")
+        os.write(descriptor, b" Q \n")
+        assert process.wait(timeout=5) == 0
+    assert (root / "config.toml").read_bytes() == before
+    assert not (root / "data/credentials.enc").exists()
+    assert not (root / "data/credentials.key").exists()
+
+
+def test_credential_hidden_q_is_a_value_and_cancellation_discards_pending_writes(tmp_path, root):
+    config = document(root / "config.toml")
+    config["preferred_credential_source"] = "local"
+    save(root / "config.toml", config)
+    with credential_terminal(root, "add", "docs", "--type", "api_key", "--storage", "local") as (process, descriptor, until):
+        until(b"API key (input hidden):")
+        os.write(descriptor, b"q\r\n")
+        until(b"Stored docs (API key).")
+        assert process.wait(timeout=5) == 0
+    assert_credential_delivery(root, tmp_path, "docs", "q")
+    fresh = tmp_path / "fresh"
+    initialize(fresh)
+    config = document(fresh / "config.toml")
+    config["preferred_credential_source"] = "local"
+    save(fresh / "config.toml", config)
+    with credential_terminal(fresh, "add", "cancelled", "--type", "api_key") as (process, descriptor, until):
+        until(b"API key (input hidden):")
+        os.write(descriptor, b"private fixture value\r\n")
+        assert b"private fixture value" not in until(b"Storage [1/2/d/q]:")
+        os.write(descriptor, b"q\r\n")
+        assert process.wait(timeout=5) == 0
+    with credential_terminal(fresh, "add", "interrupted", "--type", "api_key") as (process, descriptor, until):
+        until(b"API key (input hidden):")
+        os.write(descriptor, b"\x03")
+        assert process.wait(timeout=5) == 130
+    assert not (fresh / "data/credentials.enc").exists()
+    assert not (fresh / "data/credentials.key").exists()
+
+
+def test_service_capabilities_without_descriptions_do_not_look_unavailable(root):
+    definition = {"schema_version": 1, "name": "notes", "default_host": "notes.safeyolo.internal",
+                  "capabilities": {"reader": {"routes": [{"methods": ["GET"], "path": "/notes"}]},
+                                   "writer": {"description": "Write saved notes", "routes": [{"methods": ["POST"], "path": "/notes"}]}}}
+    (root / "services").mkdir(exist_ok=True)
+    (root / "services/notes.yaml").write_text(json.dumps(definition))
+    with running(root):
+        human = cli(root, "services", "show", "notes", human=True)
+        assert human.returncode == 0
+        assert "  reader\n" in human.stdout and "  writer  Write saved notes\n" in human.stdout
+        assert "unavailable" not in human.stdout
+        assert value(cli(root, "services", "show", "notes"))["definition"] == definition
+
+
+def test_publication_failure_preserves_context_and_recovers_to_real_empty_results(tmp_path, root):
+    create(root, tmp_path, "builder")
+    assert "agent publish NAME" in cli(root, "agent", "publish", "--help", human=True).stdout
+    assert "builder" in cli(root, "agent", "list", human=True).stdout
+    assert str(root) in cli(root, "status", human=True).stdout
+    config = (root / "config.toml").read_bytes()
+    for arguments, human in (
+        (("agent", "publications", "builder"), True),
+        (("agent", "publications", "builder"), False),
+        (("agent", "publish", "builder", "--port", "3000", "--audience", "local"), True),
+        (("agent", "unpublish", "builder", "--port", "3000", "--audience", "local"), True),
+    ):
+        failed = cli(root, *arguments, human=human)
+        assert failed.returncode == 1
+        if human:
+            assert failed.stdout == ""
+        else:
+            report = json.loads(failed.stdout)
+            assert report["command"] == "agent publications" and report["ok"] is False
+            assert "agent builder" in report["error"]
+        for text in ("agent builder", str(root), "--instance-dir ", " status", "agent publications builder", "before repeating a change"):
+            assert text in failed.stderr
+        assert "No web publications" not in failed.stderr
+        assert not (root / "data/ready.json").exists()
+        assert (root / "config.toml").read_bytes() == config
+    with running(root):
+        assert "No web publications for this agent." in cli(root, "agent", "publications", "builder", human=True).stdout
+        assert value(cli(root, "agent", "publications", "builder"))["publications"] == []
+
+
+@pytest.mark.parametrize("storage", ["local", "passphrase"])
+def test_host_subscription_import_keeps_provider_files_outside_agent_state(tmp_path, root, storage):
+    passphrase = tmp_path / "storage-passphrase"
+    passphrase.write_text("synthetic-subscription-storage-passphrase")
+    source = tmp_path / "host-login.json"
+    source.write_bytes(b'{"private": "synthetic-not-json')
+    assert cli(root, "credentials", "import-client", "account", "--client", "codex", "--auth-file", source).returncode
+    assert not (root / "data/credentials.key").exists()
+    for client, login in (
+        ("codex", {"auth_mode": "chatgpt", "tokens": {"access_token": "header.eyJleHAiOjIwMDAwMDAwMDB9.signature",
+                                                   "refresh_token": "synthetic-host-codex-refresh", "account_id": "host-account"}}),
+        ("claude", {"claudeAiOauth": {"accessToken": "synthetic-host-claude-access", "refreshToken": "synthetic-host-claude-refresh",
+                                     "expiresAt": 2000000000000, "scopes": ["user:inference"]}}),
+    ):
+        source.write_text(json.dumps(login))
+        before = source.read_bytes()
+        arguments = ["credentials", "import-client", client, "--client", client, "--auth-file", source,
+                     "--expires-at", "2020-01-01T00:00:00Z"]
+        if not (root / "data/credentials.key").exists():
+            refused = cli(root, *arguments)
+            assert refused.returncode and "--storage" in refused.stderr
+            assert not (root / "data/credentials.key").exists()
+            assert not (root / "data/credentials.enc").exists()
+        arguments += ["--storage", storage]
+        unlock = ["--passphrase-file", passphrase] if storage == "passphrase" else []
+        imported = cli(root, *arguments, *unlock)
+        assert imported.returncode == 0, imported.stderr
+        assert source.read_bytes() == before and not (root / "agents").exists()
+        if storage == "passphrase":
+            assert cli(root, "credentials", "list").returncode
+            ciphertext = (root / "data/credentials.enc").read_bytes()
+            wrong = tmp_path / "wrong-passphrase"
+            wrong.write_text("synthetic-wrong-passphrase")
+            assert cli(root, *arguments, "--passphrase-file", wrong).returncode
+            assert (root / "data/credentials.enc").read_bytes() == ciphertext
+            assert "credentials unlock" in imported.stderr
+        listing = cli(root, "credentials", "list", *unlock)
+        rows = value(listing)
+        stored = next(row for row in rows if row["name"] == client)
+        assert stored["type"] == "oauth2" and stored["expires_at"] == "2020-01-01T00:00:00Z"
+        assert "synthetic-host" not in listing.stdout + imported.stdout
+    for service in ("codex", "claude"):
+        assert (root / f"builtin-services/{service}.yaml").is_file()
+
+
+@LINUX
+@pytest.mark.parametrize("code,keep_running", [(0, False), (0, True), (9, False)])
+def test_foreground_exit_stops_only_its_successful_owned_run_and_retains_saved_files(tmp_path, root, code, keep_running):
+    created = create(root, tmp_path, "alice", "--command", "true")
+    home = root / "agents/alice/home"
+    home.mkdir(parents=True, mode=0o700)
+    (home / "session").write_text("retained login fixture")
+    environment = {"PATH": f"{root / 'bin'}:/usr/bin:/bin"}
+    # An ambient runsc root must not replace this fixture's selected root.
+    with pytest.MonkeyPatch.context() as settings:
+        settings.delenv("SAFEYOLO_RUNSC_ROOT", raising=False)
+        with owned_run(root, name="alice", generation=uuid.uuid4().hex) as process:
+            runtime = root / "agents/alice/runtime.json"
+            record(runtime, {**json.loads(runtime.read_bytes()), "agent_id": created["configuration"]["id"], "state": "running"})
+            install_runtime(root, f'''#!/bin/bash
+case "$3" in
+  state)
+    state=running
+    [ ! -e '{root}/stopped' ] || state=stopped
+    printf '{{"id":"%s","status":"%s"}}\\n' "$4" "$state";;
+  exec)
+    case "${{@: -1}}" in
+      *'observe check') printf stopped;;
+      *'observe exec'*) exit {code};;
+      *) exit 2;;
+    esac;;
+  kill|delete) /usr/bin/touch '{root}/stopped';;
+  *) exit 2;;
+esac
+''')
+            # The foreground command must also start its selected proxy.
+            try:
+                result = cli(root, "agent", "start", "alice", "--foreground",
+                             *(["--keep-running"] if keep_running else []), human=True, environment=environment)
+                assert result.returncode == code, result.stderr
+                observed = value(cli(root, "agent", "status", "alice", environment=environment))
+                assert observed["exit_code"] == code
+                if code == 0 and not keep_running:
+                    process.wait(timeout=5)
+                    assert observed["runtime_state"] == "stopped" and result.stdout == ""
+                else:
+                    assert process.poll() is None and observed["runtime_state"] == "running"
+                    assert not (root / "stopped").exists()
+                assert observed["agent_id"] == created["configuration"]["id"]
+                assert (home / "session").read_text() == "retained login fixture"
+                assert (root / "policy.toml").is_file()
+            finally:
+                value(cli(root, "stop", environment=environment))
+
+
+@LINUX
+def test_failed_preboot_start_retires_only_its_run_and_preserves_peer_listeners(tmp_path, root):
+    install_runtime(root, "#!/bin/sh\nexit 17\n")
+    for name in ("alice", "marker"):
+        create(root, tmp_path, name, "--launcher", "supervisor")
+    policy = document(root / "policy.toml")
+    for slot, name in enumerate(("alice", "marker")):
+        policy["agents"][name]["network_slot"] = slot
+    save(root / "policy.toml", policy)
+    assets = root / "assets/guest"
+    assets.mkdir(parents=True)
+    for name in ("guest-init", "guest-init-static", "guest-init-per-run", "guest-proxy-forwarder", "guest-shell-bridge", "guest-desktop"):
+        (assets / name).write_bytes(b"#!/bin/sh\n")
+    (assets / "safeyolo-guest").write_bytes(b"\x7fELF" + b"\x00" * 16)
+    (root / "assets/skills/safeyolo").mkdir(parents=True)
+    (root / "assets/skills/safeyolo/SKILL.md").write_text("staging fixture")
+    # Only the small rootfs needs genuine subordinate ownership. The original
+    # Rust fixture uses the same guest sudo and /var/tmp boundary.
+    with tempfile.TemporaryDirectory(dir="/var/tmp", prefix="native-preboot-") as temporary:
+        rootfs = Path(temporary) / "rootfs-tree"
+        (root / "share").mkdir()
+        (root / "share/rootfs-tree").symlink_to(rootfs)
+        for path in ("etc", "workspace", "safeyolo", "safeyolo-status", "home/agent", "usr/local/share/ca-certificates"):
+            (rootfs / path).mkdir(parents=True, exist_ok=True)
+        (rootfs / "usr/local/share/ca-certificates/safeyolo.crt").touch()
+        rootfs.chmod(0o777)
+        uid, gid = subordinate_bases()
+        subprocess.run(["sudo", "-n", "chown", f"{uid}:{gid}", str(rootfs)], check=True, timeout=10)
+        assert (rootfs.stat().st_uid, rootfs.stat().st_gid) == (uid, gid)
+        environment = {"PATH": f"{root / 'bin'}:/usr/bin:/bin"}
+        with owned_run(root, name="alice", generation=uuid.uuid4().hex):
+            runtime = root / "agents/alice/runtime.json"
+            peer = json.loads(runtime.read_bytes())
+            peer.update(agent_id=policy["agents"]["alice"]["agent_id"], ip="10.200.0.1", state="running")
+            record(runtime, peer)
+            context = root / "agents/alice/config-share/host-launch-context.json"
+            record(context, {**json.loads(context.read_bytes()), "agent_id": peer["agent_id"], "ip": peer["ip"]})
+            peer_runtime = runtime.read_bytes()
+            launch = root / "agents/alice/current-launch.json"
+            launch.write_bytes(b'{"state":"exited","launch_id":"retained-peer"}\n')
+            peer_launch = launch.read_bytes()
+            retired_map = root / "data/agent_map.json"
+            retired_map.write_bytes(b"retired-map-must-not-be-read")
+            with running(root, environment):
+                proxy_process = (root / "data/proxy-process.json").read_bytes()
+                peer_socket = root / "agents/alice/proxy/proxy.sock"
+                peer_inode = peer_socket.stat().st_ino
+                marker = root / "agents/marker/proxy/proxy.sock"
+                marker.parent.write_bytes(b"occupied directory")
+
+                def stopped_after_failure(result, message):
+                    assert result.returncode and message in result.stderr, result.stderr
+                    assert not (root / "agents/marker/runtime.json").exists()
+                    assert value(cli(root, "agent", "status", "marker"))["runtime_state"] == "stopped"
+
+                def preserve_peer():
+                    assert retired_map.read_bytes() == b"retired-map-must-not-be-read"
+                    assert runtime.read_bytes() == peer_runtime and launch.read_bytes() == peer_launch
+                    assert (root / "data/proxy-process.json").read_bytes() == proxy_process
+                    assert peer_socket.stat().st_ino == peer_inode
+                    with socket.socket(socket.AF_UNIX) as client:
+                        client.connect(str(peer_socket))
+
+                def sandbox_start():
+                    return cli(root, "agent", "start", "marker", "--sandbox-only", environment=environment)
+
+                stopped_after_failure(sandbox_start(), "listener update was not acknowledged")
+                lock = root / "data/native-listeners.lock"
+                lock.unlink()
+                lock.mkdir()
+                stopped_after_failure(sandbox_start(), "preboot rollback failed")
+                preserve_peer()
+                lock.rmdir()
+                marker.parent.unlink()
+                marker.parent.mkdir()
+                with socket.socket(socket.AF_UNIX) as foreign:
+                    foreign.bind(str(marker))
+                    foreign.listen()
+                    stopped_after_failure(sandbox_start(), "listener update was not acknowledged")
+                    failed = cli(root, "agent", "start", "marker")
+                    stopped_after_failure(failed, "listener update was not acknowledged")
+                    assert "API 500" in failed.stderr
+                    assert "configuration reload failed: listener already active" in (root / "logs/proxy.log").read_text()
+                    preserve_peer()
+                marker.unlink()
+                entry = root / "host/namespace-entry"
+                entry.parent.mkdir(parents=True)
+                executable(entry, '#!/bin/sh\nexec "$@"\n')
+                namespace_attempt = root / "namespace-attempted"
+                executable(root / "bin/unshare", f"#!/bin/sh\nprintf attempted > '{namespace_attempt}'\nexit 17\n")
+                acl = root / "bin/setfacl"
+                executable(acl, "#!/bin/sh\nexit 17\n")
+                retried = sandbox_start()
+                stopped_after_failure(retried, "setfacl failed on runsc state directory")
+                assert "not acknowledged" not in retried.stderr
+                assert not namespace_attempt.exists() and not marker.exists()
+                preserve_peer()
+                for fault in ("none", "listener", "admin-listener"):
+                    executable(acl, "#!/bin/sh\n" + (
+                        f"/bin/rm '{lock}'\n/bin/mkdir '{lock}'\n" if fault != "none" else ""
+                    ) + "exit 17\n")
+                    failed = (cli(root, "agent", "start", "marker", environment=environment)
+                              if fault == "admin-listener" else sandbox_start())
+                    stopped_after_failure(failed, "setfacl failed on runsc state directory")
+                    assert ("preboot rollback failed" in failed.stderr) == (fault != "none")
+                    if fault == "admin-listener":
+                        assert "API 500 Internal Server Error: Agent operation failed:" in failed.stderr
+                    assert not namespace_attempt.exists()
+                    with socket.socket(socket.AF_UNIX) as client:
+                        try:
+                            client.connect(str(marker))
+                        except FileNotFoundError:
+                            assert fault == "none"
+                        else:
+                            assert fault != "none"
+                    preserve_peer()
+                    if lock.is_dir():
+                        lock.rmdir()
+                executable(acl, "#!/bin/sh\nexit 0\n")
+                failed = sandbox_start()
+                assert failed.returncode and "user namespace holder" in failed.stderr
+                assert namespace_attempt.exists()
+                uncertain = (root / "agents/marker/runtime.json").read_bytes()
+                assert value(cli(root, "agent", "status", "marker"))["runtime_state"] == "unknown"
+                assert not marker.exists()
+                for operation in ("stop", "start"):
+                    assert cli(root, "agent", operation, "marker").returncode
+                    assert (root / "agents/marker/runtime.json").read_bytes() == uncertain
+                preserve_peer()
 
 
 def test_initialization_makes_only_the_public_ca_world_readable(tmp_path):

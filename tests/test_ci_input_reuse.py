@@ -503,6 +503,8 @@ def test_guest_producer_zip_members_allow_reuse_or_legacy_build(inputs, tmp_path
     ("proxy", "proxy/component-tests/circuits/config.rs", True),
     ("proxy", "proxy/src/circuits/config.rs", False),
     ("proxy", "docs/AGENTS.md", False),
+    ("proxy", "docs/assurance-map.toml", True),
+    ("proxy", "tools/assurance/accepted.json", True),
     ("proxy", "scripts/select_native_checks.sh", True),
     ("proxy", "scripts/build_host_packages.sh", True),
     ("proxy", "scripts/build_host_packages.py", True),

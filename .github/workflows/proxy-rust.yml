@@ -1951,7 +1951,7 @@ jobs:
       - name: Test native desktop presentation and host entry
         if: needs.native-changes.outputs.rust == 'true'
         working-directory: proxy
-        run: ../scripts/cargo_with_space.sh test --release --locked --test desktop_native --test native_host_cli --test native_human_cli
+        run: ../scripts/cargo_with_space.sh test --release --locked --test desktop_native
 
       - name: Test changed Linux platform boundaries
         if: needs.native-changes.outputs.linux == 'true' && needs.native-changes.outputs.rust == 'true'
@@ -2481,7 +2481,7 @@ jobs:
         working-directory: proxy
         run: |
           uv run --project .. --frozen pytest -q ../tests/test_native_runtime_dependency.py
-          ../scripts/cargo_with_space.sh test --release --locked --test native_host_cli --test native_host_identity
+          ../scripts/cargo_with_space.sh test --release --locked --test native_host_identity
       - name: Test public native CLI and host process contracts on macOS
         if: needs.native-changes.outputs.rust == 'true'
         env:
