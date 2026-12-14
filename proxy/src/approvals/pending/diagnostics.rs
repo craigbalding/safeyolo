@@ -318,7 +318,9 @@ pub(crate) fn grant_subset(selected: &Grant, original: &Grant) -> bool {
 
 pub(crate) fn is_subset(selected: &Scope, original: &Scope) -> bool {
     use crate::policy::support::diagnostics::timestamp;
-    selected.snapshot == original.snapshot
+    selected.validate().is_ok()
+        && original.validate().is_ok()
+        && selected.snapshot == original.snapshot
         && selected.traffic.as_ref().is_none_or(|selected| {
             let original = original.traffic.as_ref();
             (!selected.metadata || original.is_some_and(|o| o.metadata))
@@ -373,6 +375,57 @@ mod traffic_tests {
     use super::*;
     use crate::policy::support::diagnostics::{History, Traffic};
     use std::collections::BTreeMap;
+    #[test]
+    fn disclosure_approval_binds_identity_runs_expiry_and_selection() {
+        let mut grant: Grant = serde_json::from_value(json!({
+            "instance_id":"local",
+            "support":{"name":"reader","agent_id":"ag-reader"},
+            "targets":[{"name":"producer","agent_id":"ag-original"}],
+            "guest_admin":false,"guest_logs":[],"lifecycle":[],
+            "diagnostics":{
+                "audit":false,"runtime":false,"rooms":[],"system_categories":[],
+                "history":{"since":null,"until":null,"future":true},
+                "runs":{"ag-original":["a".repeat(32)]},"snapshot":false,
+                "traffic":{"metadata":true,"headers":true}
+            }
+        }))
+        .unwrap();
+        grant.validate().unwrap();
+        assert!(!grant.active());
+        grant.acknowledgment = Some(grant.revision());
+        assert!(grant.active());
+        assert!(grant_subset(&grant, &grant));
+        let mut narrowed = grant.clone();
+        narrowed
+            .diagnostics
+            .as_mut()
+            .unwrap()
+            .traffic
+            .as_mut()
+            .unwrap()
+            .headers = false;
+        assert!(grant_subset(&narrowed, &grant));
+        assert!(!narrowed.active());
+        assert!(!grant_subset(&grant, &narrowed));
+        let mut changed = grant.clone();
+        changed.diagnostics.as_mut().unwrap().runs.clear();
+        assert!(!grant_subset(&changed, &grant));
+        changed.targets[0].agent_id = "ag-replacement".into();
+        assert!(!grant_subset(&changed, &grant));
+        assert!(!changed.active());
+        changed.targets.clear();
+        assert!(changed.validate().is_err());
+        let mut expired = grant.clone();
+        expired.expires_at = Some("2000-01-01T00:00:00Z".into());
+        expired.acknowledgment = Some(expired.revision());
+        assert!(!expired.active());
+        assert!(!grant_subset(&grant, &expired));
+        let mut malformed = grant.clone();
+        malformed.diagnostics.as_mut().unwrap().history.since = Some("invalid".into());
+        assert!(!grant_subset(&grant, &malformed));
+        assert!(!grant_subset(&malformed, &grant));
+    }
+
     #[test]
     fn legacy_scope_cannot_gain_websocket_access_by_narrowing() {
         let mut value = json!({"audit":true,"runtime":false,"rooms":[],"system_categories":[],
