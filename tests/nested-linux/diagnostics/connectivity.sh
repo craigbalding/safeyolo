@@ -31,7 +31,7 @@ server.socket=ctx.wrap_socket(server.socket,server_side=True)
 pathlib.Path("port").write_text(str(server.server_port))
 server.serve_forever()
 PY
-sudo -n systemd-run --quiet --unit="$unit" --uid=lab --working-directory="$run" /usr/bin/python3 "$run/server.py"
+sudo -n systemd-run --quiet --unit="$unit" --uid="$(id -un)" --working-directory="$run" /usr/bin/python3 "$run/server.py"
 for i in {1..20}; do [[ -s port ]] && break; sleep 1; done
 port=$(cat port)
 net=$(SAFEYOLO_EXPECT_BUDGET="8 calls" approve "$(printf '{"target":{"kind":"connectivity","host":"127.0.0.1","port":%s,"checks":["tcp","ping","tls","http"],"http_path":"/health","https":true},"ttl_seconds":300,"grant":{"mode":"timed","calls":8}}' "$port")" "HTTPS HEAD port $port /health" | tail -1)
@@ -51,7 +51,7 @@ passive=$(approve '{"target":{"kind":"connectivity","host":"localhost","checks":
 guest GET "/operator-actions/$passive/connectivity_resolve" > dns.json
 guest GET "/operator-actions/$passive/connectivity_ping" > ping-denied.json && exit 1
 python3 - "$unit" "$port" "$net" "$cert" "$account" "$binding" "$passive" <<'PY'
-import collections,json,os,pathlib,sys
+import collections,json,os,pathlib,pwd,sys
 def load(name): return json.load(open(name+".json"))
 def obs(name): return load(name)["observation"]
 unit,port,*approvals=sys.argv[1:]
@@ -63,7 +63,7 @@ assert obs("tls")["verified"] and obs("tls")["expires_at"]
 assert obs("tls")==obs("certificate")
 assert obs("http")=={"peer":f"127.0.0.1:{port}","status":302,"redirect":True}
 assert pathlib.Path("requests").read_text().splitlines()==["HEAD /health"]
-assert obs("account")["configured_account"]=="lab" and obs("account")["unit"]==unit
+assert obs("account")["configured_account"]==pwd.getpwuid(os.getuid()).pw_name and obs("account")["unit"]==unit
 assert obs("binding")["listeners"]==[{"address":"127.0.0.1","port":int(port),"loopback":True,"socket_creation_service":unit}]
 for entry in ("tcp-denied","bind-denied","ping-denied","query-denied"):
     assert "error" in load(entry),load(entry)
