@@ -1314,3 +1314,58 @@ async fn measure_diagnostic_query_and_continuation() {
     }
     f.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn diagnostic_permission_review_requires_a_decision_and_respects_revocation() {
+    // Exercise grant state only. No traffic source or reader is involved.
+    async fn visible(f: &Fixture, id: &str) -> Option<Value> {
+        let reply = f.agent("helper", "GET", "/support/diagnostics", None).await;
+        assert_eq!(reply.status, 200);
+        reply.json()["readable"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["grant"] == id && row["readable"] == true)
+            .map(|row| row["disclosure"].clone())
+    }
+    let f = Fixture::with_installed_settings().await;
+    let _runs = runs(&f);
+    let mut input = request("scope-rejected", false, vec!["worker"]);
+    input["scope"]["audit"] = json!(false);
+    input["scope"]["traffic"] = json!({"metadata":true,"headers":true});
+    let rejected = submit(&f, input.clone()).await;
+    let id = rejected["approval_id"].as_str().unwrap();
+    assert!(visible(&f, id).await.is_none());
+    let result = f
+        .admin(
+            "POST",
+            &format!("/admin/approvals/{id}"),
+            Some(json!({"decision":"reject"})),
+        )
+        .await;
+    assert_eq!(result.status, 200);
+    assert!(visible(&f, id).await.is_none());
+
+    input["operation_id"] = json!("scope-restricted");
+    let pending = submit(&f, input.clone()).await;
+    let id = pending["approval_id"].as_str().unwrap();
+    input["scope"]["traffic"] = json!({"metadata":true});
+    let narrowed=f.admin("POST",&format!("/admin/approvals/{id}/diagnostic-selection"),
+        Some(json!({"expected_authority_digest":pending["authority_digest"],"expected_selection_revision":null,
+            "subject_ids":[WORKER_ID],"scope":input["scope"],"expires_at":null}))).await;
+    assert_eq!(narrowed.status, 200, "{}", narrowed.json());
+    assert!(visible(&f, id).await.is_none());
+    approve(&f, id).await;
+    let grant = visible(&f, id).await.unwrap();
+    assert_eq!(grant["diagnostics"]["traffic"], json!({"metadata":true}));
+    let revoked = f
+        .admin(
+            "POST",
+            &format!("/admin/support-grants/{id}/revoke"),
+            Some(json!({"expected_revision":grant["acknowledgment"]})),
+        )
+        .await;
+    assert_eq!(revoked.status, 200, "{}", revoked.json());
+    assert!(visible(&f, id).await.is_none());
+    f.stop().await;
+}
