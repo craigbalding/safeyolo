@@ -1686,7 +1686,7 @@ def test_human_renderer_keeps_component_and_cli_process_proof(history, event, ot
 @pytest.mark.parametrize("command", ["safeyolo.rs", "safeyolo/handlers.rs", "safeyolo/credential_commands.rs",
                                      "safeyolo/credential_guidance.rs", "safeyolo/share_launcher.rs"])
 @pytest.mark.parametrize("other", [None, "proxy/src/policy/budgets.rs", "proxy/src/http.rs"])
-def test_operator_entry_keeps_cli_process_proof_without_unrelated_builds(history, event, command, other):
+def test_mixed_operator_commands_retain_credential_and_host_contracts(history, event, command, other):
     root, base = history
     for path in [f"proxy/src/bin/{command}", *([other] if other else [])]:
         changed = root / path
@@ -1697,17 +1697,13 @@ def test_operator_entry_keeps_cli_process_proof_without_unrelated_builds(history
     general, _ = run_general(root, base, event)
     assert general["lint"] == "true"
     native = run_native(root, base, event)
-    assert native["cli_tests"] == "true"
-    if other == "proxy/src/http.rs":
-        assert "focused-pr" in native_producers(native, event)
-    else:
-        expected = {"cli_tests": "true"}
-        if other:
-            expected.update(policy="true", policy_source="true", policy_tests="true", policy_unit_tests="true")
-        assert native == expected
-        assert set(native_producers(native, event)) == (
-            {"native-process-contracts", "policy-control"} if other else {"native-process-contracts"}
-        )
+    assert native["rust"] == "true"
+    assert native_producers(native, event) == ["focused-pr"]
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    step = next(step for step in workflow["jobs"]["focused-pr"]["steps"]
+                if step.get("name") == "Test native desktop presentation and host entry")
+    assert step["if"] == "needs.native-changes.outputs.rust == 'true'"
+    assert {"native_human_cli", "native_host_cli"} <= set(re.findall(r"--test (\w+)", step["run"]))
     assert_no_native_producers(native, event, selector_failed=True)
 
 
