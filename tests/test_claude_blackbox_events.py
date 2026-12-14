@@ -413,7 +413,10 @@ def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, public
     git("init", "-q")
     git("config", "user.name", "CI fixture")
     git("config", "user.email", "fixture@example.invalid")
-    git("commit", "--allow-empty", "-qm", "base")
+    (tmp_path / "proxy").mkdir()
+    shutil.copyfile(ROOT / "proxy/Cargo.lock", tmp_path / "proxy/Cargo.lock")
+    git("add", ".")
+    git("commit", "-qm", "base")
     base = git("rev-parse", "HEAD")
     for path in paths:
         changed = tmp_path / path
@@ -463,8 +466,10 @@ def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, public
     process_paths = {f"tests/proxy_contracts/test_native_{name}.py"
                      for name in ("human_cli", "help", "host_cli", "host_journeys", "desktop_approvals")}
     changed = set(paths)
-    assert ("gateway_tests=true" in flags) == (bool(changed & gateway_paths) and changed <= gateway_paths | process_paths)
+    assert ("gateway_tests=true" in flags) == bool(changed & gateway_paths)
     assert ("gateway_tests_only_merge=true" in flags) == (changed <= gateway_paths)
+    if changed & gateway_paths and not changed <= gateway_paths | process_paths:
+        assert "rust=true" in flags
     process_only = changed <= process_paths
     assert ("process_only_merge=linux" in flags) == (changed == {"tests/proxy_contracts/test_native_desktop_approvals.py"})
     assert ("process_only_merge=linux-macos" in flags) == (process_only and changed != {"tests/proxy_contracts/test_native_desktop_approvals.py"})
