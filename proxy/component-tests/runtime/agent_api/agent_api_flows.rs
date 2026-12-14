@@ -1,13 +1,13 @@
 //! Actual facade/store composition; only synthetic owned records and token files.
-use bytes::Bytes;
-use http_body_util::Full;
-use hyper::body::{Body, Frame};
-use safeyolo_proxy::{
+use crate::{
     agent_api::{self, Controls, PolicyState, Request, RequestBody},
     flow_store::{BodyInput, FlowRecord, FlowStore, Settings},
     network_guard::Identity,
     tasks::Registry,
 };
+use bytes::Bytes;
+use http_body_util::Full;
+use hyper::body::{Body, Frame};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
@@ -32,7 +32,8 @@ impl Fixture {
             FlowStore::open(&directory.path().join("flows.sqlite"), Settings::default()).unwrap(),
         );
         let source: Value =
-            serde_json::from_str(include_str!("agent_api_flows_source.json")).unwrap();
+            serde_json::from_str(include_str!("../../../tests/agent_api_flows_source.json"))
+                .unwrap();
         for record in source["records"].as_array().unwrap() {
             store
                 .record(
@@ -146,7 +147,8 @@ fn body(outcome: &agent_api::Outcome<'_>) -> Value {
 #[tokio::test]
 async fn actual_source_dispatch_and_body_projection() {
     let fixture = Fixture::new();
-    let source: Value = serde_json::from_str(include_str!("agent_api_flows_source.json")).unwrap();
+    let source: Value =
+        serde_json::from_str(include_str!("../../../tests/agent_api_flows_source.json")).unwrap();
     for row in source["rows"].as_array().unwrap() {
         let name = row["name"].as_str().unwrap();
         let path = row["path"].as_str().unwrap();
@@ -563,12 +565,12 @@ fn live_source_flow_facade_oracle() {
     let status = std::process::Command::new(python)
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/tests/agent_api_flows_oracle.py"
+            "/../tests/agent_api_flows_oracle.py"
         ))
         .arg("--check")
         .arg(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/tests/agent_api_flows_source.json"
+            "/../tests/agent_api_flows_source.json"
         ))
         .env("SAFEYOLO_SOURCE_ROOT", root)
         .status()

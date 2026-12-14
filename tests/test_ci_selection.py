@@ -552,6 +552,10 @@ def native_process_platforms(selected, event):
 @pytest.mark.parametrize("paths,required,absent", [
     (["tests/proxy_contracts/test_native_oauth_refresh.py"], {"gateway_refresh_tests"},
      {"rust", "runtime_private_tests", "component_tests", "guest", "coord"}),
+    (["proxy/component-tests/runtime/agent_api/agent_api.rs"], {"runtime_private_tests"},
+     {"rust", "component_tests", "guest", "coord"}),
+    (["proxy/component-tests/runtime/agent_api/agent_api_flows.rs", "proxy/src/project/reconciliation.rs"],
+     {"runtime_private_tests", "project", "project_tests"}, {"rust", "guest", "coord"}),
     (["proxy/component-tests/runtime/agent_api_audit.rs"], {"runtime_private_tests"},
      {"rust", "component_tests", "guest", "coord"}),
     (["proxy/component-tests/runtime/tls.rs"], {"runtime_private_tests"},
@@ -604,7 +608,7 @@ def test_remaining_focused_commands_run_only_selected_crates_and_propagate_failu
     commands = tmp_path / "scripts"
     commands.mkdir()
     cargo = commands / "cargo_with_space.sh"
-    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nexit "$RESULT"\n')
+    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nexit "$RESULT"\n')
     cargo.chmod(0o755)
     calls = tmp_path / "calls"
     names = {step["name"] for step in select_ci_checks.focused_runtime_steps()}
@@ -2761,7 +2765,7 @@ def test_source_bindings_follow_lint_without_cli_or_site_setup(history, path, ch
 
 
 @pytest.mark.parametrize("caller_change", [False, True])
-@pytest.mark.parametrize("failure", ["", "component", "caller"])
+@pytest.mark.parametrize("failure", ["", "component", "caller", "process"])
 def test_storage_route_runs_components_and_only_affected_callers(tmp_path, caller_change, failure):
     jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
     job = jobs["storage-components"]
@@ -2776,7 +2780,7 @@ def test_storage_route_runs_components_and_only_affected_callers(tmp_path, calle
 with open(os.environ["CALLS"], "a") as calls:
     calls.write(json.dumps(sys.argv[1:]) + "\\n")
 if sys.argv[1] == "test":
-    kind = "caller" if "safeyolo-proxy" in sys.argv else "component"
+    kind = "caller" if "safeyolo-proxy-runtime" in sys.argv else "process" if "safeyolo-proxy" in sys.argv else "component"
     if kind == os.environ["FAILURE"]:
         raise SystemExit(29)
 ''')
@@ -2801,12 +2805,15 @@ if sys.argv[1] == "test":
     observed = [json.loads(line) for line in calls.read_text().splitlines()]
     assert [arguments[0] for arguments in observed[:3]] == ["fmt", "clippy", "test"]
     caller_selected = caller_change and failure != "component"
-    assert len(observed) == (3 if failure == "component" else 5 if caller_selected else 4)
+    assert len(observed) == (3 if failure == "component" else (5 if failure == "caller" else 6) if caller_selected else 4)
     if caller_selected:
-        assert observed[-1] == ["test", "--locked", "--manifest-path", "proxy/Cargo.toml",
-                                "-p", "safeyolo-proxy", "--test", "agent_api_flows", "--test", "agent_api_flow_details",
-                                "--test", "agent_api_trace", "--test", "network_trace", "--test", "flow_lookup_installed"]
-    assert result.returncode == (29 if failure == "component" or failure == "caller" and caller_change else 0)
+        assert observed[4] == ["test", "--locked", "--manifest-path", "proxy/Cargo.toml",
+                               "-p", "safeyolo-proxy-runtime", "--lib", "--", "agent_api::flows_tests",
+                               "agent_api::flow_details_tests", "agent_api::trace_tests"]
+        if failure != "caller":
+            assert observed[5] == ["test", "--locked", "--manifest-path", "proxy/Cargo.toml",
+                                   "-p", "safeyolo-proxy", "--test", "network_trace", "--test", "flow_lookup_installed"]
+    assert result.returncode == (29 if failure == "component" or failure in {"caller", "process"} and caller_change else 0)
     assert not any("build_guest_command" in step.get("run", "") or "build_host_packages" in step.get("run", "")
                    for step in job["steps"])
 

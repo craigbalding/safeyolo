@@ -507,7 +507,7 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
         "tests/proxy_contracts/test_first_agent_launch.py",
         "cli/tests/test_host_setup_scripts.py::test_claude_host_state_choice_controls_auth_preferences_and_extensions",
         "cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links",
-        "-p safeyolo-proxy-runtime --lib -- agent_api::audit_tests tls::tests",
+        "-p safeyolo-proxy-runtime --lib -- agent_api:: tls::tests",
         "native_configuration_tests host_commands::boot_tests",
         "tests/proxy_contracts/test_native_oauth_refresh.py",
         "cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-audit-log",
@@ -631,7 +631,7 @@ def test_focused_native_boundaries_preserve_component_and_caller_failures(tmp_pa
                    "--test native_boot" in step.get("run", "") for step in steps)
     (tmp_path / "scripts").mkdir()
     cargo = tmp_path / "scripts/cargo_with_space.sh"
-    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nexit "$FIXTURE_EXIT"\n')
+    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nexit "$FIXTURE_EXIT"\n')
     cargo.chmod(0o755)
     calls = tmp_path / "calls"
     result = subprocess.run(
@@ -648,13 +648,13 @@ def test_focused_native_boundaries_preserve_component_and_caller_failures(tmp_pa
 
 
 @pytest.mark.parametrize("missing", [
-    "agent_api::audit_tests", "tls::tests", "native_configuration_tests", "host_commands::boot_tests", "host_lifecycle::service_process::tests", "summary",
+    "agent_api::audit_tests", "agent_api::read_tests", "agent_api::agents_tests", "agent_api::declarations_tests", "agent_api::explain_tests", "agent_api::flow_details_tests", "agent_api::flows_tests", "agent_api::memory_tests", "agent_api::trace_tests", "tls::tests", "native_configuration_tests", "host_commands::boot_tests", "host_lifecycle::service_process::tests", "summary",
 ])
 def test_private_runtime_step_refuses_missing_test_witnesses(tmp_path, missing):
     step = next(step for step in rust_workflow()["jobs"]["focused-pr"]["steps"]
                 if step.get("name") == "Test focused runtime logic")
     output = [f"test {module}::case ... ok" for module in (
-        "agent_api::audit_tests", "tls::tests", "native_configuration_tests", "host_commands::boot_tests", "host_lifecycle::service_process::tests",
+        "agent_api::audit_tests", "agent_api::read_tests", "agent_api::agents_tests", "agent_api::declarations_tests", "agent_api::explain_tests", "agent_api::flow_details_tests", "agent_api::flows_tests", "agent_api::memory_tests", "agent_api::trace_tests", "tls::tests", "native_configuration_tests", "host_commands::boot_tests", "host_lifecycle::service_process::tests",
     ) if module != missing]
     output.append(f"test result: ok. {0 if missing == 'summary' else 29} passed; 0 failed;")
     report = tmp_path / "cargo-output"
@@ -1023,7 +1023,7 @@ def test_overnight_compilation_prepares_shared_outputs_then_keeps_all_release_ta
     steps = {step.get("name"): step for step in job["steps"]}
     library = steps["Compile Rust library contract target"]
     binaries = steps["Compile Rust binary contract targets"]
-    integration = steps["Compile Rust agent API and native contract targets"]
+    integration = steps["Compile Rust native contract targets"]
     complete = steps["Compile Rust contract executables"]
     assert library["run"] == (
         f"../scripts/cargo_with_space.sh {MAC_TEST_CONFIG} test --release --locked "
@@ -1035,7 +1035,7 @@ def test_overnight_compilation_prepares_shared_outputs_then_keeps_all_release_ta
     )
     assert integration["run"] == (
         f"../scripts/cargo_with_space.sh {MAC_TEST_CONFIG} test --release --locked "
-        "--test 'agent_api*' --test 'native*' --no-run --timings --verbose"
+        "-p safeyolo-proxy --test 'native*' --no-run --timings --verbose"
     )
     assert complete["run"] == (
         f"../scripts/cargo_with_space.sh {MAC_TEST_CONFIG} test --release --locked --no-run --timings --verbose"
@@ -1058,7 +1058,7 @@ def test_overnight_compilation_prepares_shared_outputs_then_keeps_all_release_ta
     ordered = [steps[name] for name in (
         "Select the matching host executables", "Compile Rust library contract target",
         "Compile Rust binary contract targets",
-        "Compile Rust agent API and native contract targets",
+        "Compile Rust native contract targets",
         "Compile Rust contract executables", "Retain Rust compilation timings",
         "Start the native Coord fixture", "Test the Rust proxy",
     )]

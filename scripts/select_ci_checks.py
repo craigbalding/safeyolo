@@ -245,6 +245,10 @@ PROXY_LIBRARY_TEST_INPUTS = {
     "proxy/src/http/traffic/upgrade_stats_tests.rs",
 }
 RUNTIME_PRIVATE_TEST_INPUTS = {
+    *(f"proxy/component-tests/runtime/agent_api/{name}.rs" for name in (
+        "agent_api", "agent_api_agents", "agent_api_declarations", "agent_api_explain",
+        "agent_api_flow_details", "agent_api_flows", "agent_api_memory", "agent_api_trace",
+    )),
     "proxy/component-tests/runtime/agent_api_audit.rs", "proxy/tests/agent_api_audit_source.json",
     "proxy/component-tests/runtime/tls.rs", "proxy/tests/fixtures/emsign-distrusted-spki.pem",
     "proxy/component-tests/runtime/native_configuration.rs", "proxy/component-tests/runtime/native_boot.rs",
@@ -983,10 +987,10 @@ def focused_runtime_steps() -> list[dict]:
         "timeout-minutes": 10,
         "run": "set -o pipefail\n"
                "scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n"
-               "  -p safeyolo-proxy-runtime --lib -- agent_api::audit_tests tls::tests \\\n"
+               "  -p safeyolo-proxy-runtime --lib -- agent_api:: tls::tests \\\n"
                '  native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests | tee "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
                'grep -Eq \'^test result: ok[.] [1-9][0-9]* passed; 0 failed;\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
-               "for module in agent_api::audit_tests tls::tests native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests; do\n"
+               "for module in agent_api::audit_tests agent_api::read_tests agent_api::agents_tests agent_api::declarations_tests agent_api::explain_tests agent_api::flow_details_tests agent_api::flows_tests agent_api::memory_tests agent_api::trace_tests tls::tests native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests; do\n"
                '  grep -Eq "^test ${module}::.* [.]{3} ok$" "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
                "done\n",
     }, {

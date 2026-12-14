@@ -1,5 +1,5 @@
-use safeyolo_proxy::tasks::Registry;
-use safeyolo_proxy::{
+use crate::tasks::Registry;
+use crate::{
     agent_api::*,
     network_guard::Identity,
     policy::{Effect, Format, NetworkRequest, Policy},
@@ -46,7 +46,8 @@ async fn sensor_config_reads_the_shared_authorized_snapshot_with_source_bytes() 
         "scan_patterns":[{"name":"base","pattern":"fixture-é"}],
         "addons":{"credential_guard":{"enabled":false,"settings":{"use_default_credential_rules":false},"custom":"preserved"}}
     }));
-    let source: Value = serde_json::from_str(include_str!("sensor_config_source.json")).unwrap();
+    let source: Value =
+        serde_json::from_str(include_str!("../../../tests/sensor_config_source.json")).unwrap();
     let expected = source["rows"]
         .as_array()
         .unwrap()
@@ -1138,7 +1139,11 @@ async fn exact_read_responses_match_actual_python_handlers() {
         io::Write,
         process::{Command, Stdio},
     };
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
     let rows = oracle_cases();
     let document = json!({"permissions":[
         {"action":"network:request","resource":"scoped.invalid/*","effect":"allow","condition":{"agent":"alice"}},
@@ -1300,7 +1305,11 @@ async fn policy_method_unicode_version_matches_source() {
         {"action":"network:request","resource":"*","effect":"allow","condition":{"method":"\u{1c89}"}},
         {"action":"network:request","resource":"*","effect":"deny"}
     ]});
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
     let script = r#"
 import json,os,tempfile
 from pathlib import Path

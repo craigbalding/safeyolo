@@ -1143,8 +1143,12 @@ jobs:
       - name: Test affected flow and trace API callers
         if: needs.native-changes.outputs.storage_callers == 'true'
         run: >-
+          scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime
+          --lib -- agent_api::flows_tests agent_api::flow_details_tests agent_api::trace_tests
+      - name: Test affected flow and trace process callers
+        if: needs.native-changes.outputs.storage_callers == 'true'
+        run: >-
           scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy
-          --test agent_api_flows --test agent_api_flow_details --test agent_api_trace
           --test network_trace --test flow_lookup_installed
 
   project-contracts:
@@ -2051,10 +2055,10 @@ jobs:
         run: |
           set -o pipefail
           scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \
-            -p safeyolo-proxy-runtime --lib -- agent_api::audit_tests tls::tests \
+            -p safeyolo-proxy-runtime --lib -- agent_api:: tls::tests \
             native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests | tee "$RUNNER_TEMP/runtime-unit-tests.txt"
           grep -Eq '^test result: ok[.] [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/runtime-unit-tests.txt"
-          for module in agent_api::audit_tests tls::tests native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests; do
+          for module in agent_api::audit_tests agent_api::read_tests agent_api::agents_tests agent_api::declarations_tests agent_api::explain_tests agent_api::flow_details_tests agent_api::flows_tests agent_api::memory_tests agent_api::trace_tests tls::tests native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests; do
             grep -Eq "^test ${module}::.* [.]{3} ok$" "$RUNNER_TEMP/runtime-unit-tests.txt"
           done
 
@@ -2293,14 +2297,13 @@ jobs:
           SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
         run: ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1 --config profile.release.package.safeyolo-proxy-runtime.opt-level=1' || '' }} test --release --locked --bins --test version --no-run --timings --verbose
 
-      - name: Compile Rust agent API and native contract targets
-        # These integration targets took over ten minutes in the Mac timeout.
-        # Prepare them separately so the complete selection reuses their outputs.
+      - name: Compile Rust native contract targets
+        # Prepare native process contracts separately. The runtime crate owns Agent API tests.
         timeout-minutes: ${{ matrix.os == 'macos-latest' && 20 || 25 }}
         working-directory: proxy
         env:
           SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
-        run: ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1 --config profile.release.package.safeyolo-proxy-runtime.opt-level=1' || '' }} test --release --locked --test 'agent_api*' --test 'native*' --no-run --timings --verbose
+        run: ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1 --config profile.release.package.safeyolo-proxy-runtime.opt-level=1' || '' }} test --release --locked -p safeyolo-proxy --test 'native*' --no-run --timings --verbose
 
       - name: Compile Rust contract executables
         # Keep the complete default target selection, including examples.
