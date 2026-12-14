@@ -673,6 +673,8 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
     desktop_checks = desktop_process_workflow_checks(key, old, new)
     if desktop_checks is not None:
         return desktop_checks
+    if key == "storage-components":
+        return dict.fromkeys(("component_tests", "flow_tests", "trace_tests", "storage_components_only", "storage_callers"), True)
     if key == "host-executor":
         condition = old.get("if", "")
         if isinstance(condition, str):

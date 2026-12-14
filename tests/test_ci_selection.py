@@ -1198,6 +1198,8 @@ def test_focused_workspace_cache_additions_select_consumers_and_refuse_unknown_i
     ("process-new-action", None),
     ("process-job-setting", None),
     ("selector", []),
+    ("storage-consumer", ["storage-components"]),
+    ("unknown-storage-step", None),
     ("removed-duplicate", []),
     ("linux-build", ["focused-pr", "macos-pr"]),
     ("unknown-linux-step", None),
@@ -1267,6 +1269,10 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
             workflow["env"]["RUSTFLAGS"] = "--cfg fixture_build"
         elif change == "policy-and-project-consumers":
             workflow["jobs"]["project-contracts"]["timeout-minutes"] = 25
+    elif change == "storage-consumer":
+        step = next(step for step in workflow["jobs"]["storage-components"]["steps"]
+                    if step.get("name") == "Test affected flow and trace API callers")
+        step["run"] += "\n# Changed storage caller recipe\n"
     elif change == "project-consumer":
         workflow["jobs"]["project-contracts"]["timeout-minutes"] = 25
     elif change == "project-interpreter":
@@ -1310,10 +1316,10 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
                     if step.get("name") == "Build Linux production inputs")
         step["run"] += "\nprintf 'changed producer recipe'\n"
     elif change in {"unknown-linux-step", "unknown-macos-step", "duplicate-linux-step",
-                    "unknown-coord-step", "unknown-project-step", "unknown-policy-step", "unknown-selector-step"}:
+                    "unknown-coord-step", "unknown-project-step", "unknown-policy-step", "unknown-selector-step", "unknown-storage-step"}:
         job = {"unknown-macos-step": "macos-pr", "unknown-coord-step": "coord-client",
                "unknown-project-step": "project-contracts", "unknown-policy-step": "policy-control",
-               "unknown-selector-step": "native-changes"}.get(change, "focused-pr")
+               "unknown-selector-step": "native-changes", "unknown-storage-step": "storage-components"}.get(change, "focused-pr")
         steps = workflow["jobs"][job]["steps"]
         if change == "duplicate-linux-step":
             steps.append(next(step for step in steps if step.get("name") == "Build Linux production inputs").copy())
