@@ -487,6 +487,9 @@ pub(crate) struct Runtime {
     tasks: tasks::Registry,
     service_mutations: admin_api::ServiceMutationOwner,
     admin_address: Option<std::net::SocketAddr>,
+    operator_event_address: Option<std::net::SocketAddr>,
+    operator_feed_health: Arc<std::sync::Mutex<operator_events::Health>>,
+    configuration_revision: uuid::Uuid,
     admin_shield: admin_shield::AdminShield,
     network_guard: network_guard::NetworkGuard,
     circuits: circuits::CircuitBreaker,
@@ -903,6 +906,12 @@ impl Runtime {
                 tasks,
                 service_mutations,
                 admin_address,
+                operator_event_address: event_address
+                    .or_else(|| previous.and_then(|runtime| runtime.operator_event_address)),
+                operator_feed_health: previous
+                    .map(|runtime| runtime.operator_feed_health.clone())
+                    .unwrap_or_default(),
+                configuration_revision: uuid::Uuid::new_v4(),
                 admin_shield,
                 network_guard,
                 circuits,
