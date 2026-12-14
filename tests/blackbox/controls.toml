@@ -1749,6 +1749,13 @@ scope = "Native Linux CLI/proxy processes and real owned namespaces; no installe
 adapter = "Controlled guest commands and opener; real PTY, authority, HTTP/WebSocket transport, source revocation, expiry and canonical interrupted-outcome recovery"
 
 [[witnesses]]
+paths = ["tests/proxy_contracts/test_native_agent_lifecycle.py"]
+controls = ["BB-05"]
+kind = "pytest"
+scope = "Native Linux Admin API, matching CLI/proxy processes and real owned namespaces; no installed guest or graphical Command Centre"
+adapter = "Controlled guest observation and stop acknowledgement; real launch reuse, unknown-state refusal, host PID and writable-launcher refusal, audit, cleanup and optional tmux scripts"
+
+[[witnesses]]
 paths = ["tests/proxy_contracts/test_native_desktop_optional.py"]
 controls = ["BB-05", "BB-19", "BB-23"]
 kind = "pytest"

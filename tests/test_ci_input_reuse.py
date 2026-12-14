@@ -10,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
@@ -665,7 +666,7 @@ def test_coord_lane_split_retains_producer_inputs_and_successful_tests(monkeypat
 
 @pytest.mark.parametrize("input_template", ["host"], indirect=True)
 @pytest.mark.parametrize("case", ["matching", "changed-assertion-fails", "missing", "launcher", "failed-producer"])
-@pytest.mark.parametrize("contract", ["host_cli", "host_journeys", "desktop_approvals"])
+@pytest.mark.parametrize("contract", ["host_cli", "host_journeys", "desktop_approvals", "agent_lifecycle"])
 def test_host_process_workflow_runs_candidate_assertions_without_cargo_or_builds_missing_inputs(inputs, case, contract):
     data = inputs
     source, environment = data["source"], data["environment"]
@@ -683,12 +684,12 @@ def test_host_process_workflow_runs_candidate_assertions_without_cargo_or_builds
         test.with_name("test_offline_recovery.py").write_text(
             test.read_text().replace("    assert False\n", "    assert True\n")
         )
-    if contract == "desktop_approvals":
+    if contract in {"desktop_approvals", "agent_lifecycle"}:
         # The real desktop consumer runs the complete process suite. Populate
         # its other unchanged fixture modules, while only the edited assertion
         # above can fail. Every module still executes the staged binary pair.
         source_text = test.read_text().replace("    assert False\n", "    assert True\n")
-        for name in ("desktop", "desktop_delegation", "desktop_optional", "web_publication"):
+        for name in {"desktop", "desktop_approvals", "desktop_delegation", "desktop_optional", "web_publication", "agent_lifecycle"} - {contract}:
             test.with_name(f"test_native_{name}.py").write_text(source_text)
     if case == "launcher":
         launcher = source / "cli/src/safeyolo/launchers/tmux-common.sh"
@@ -701,7 +702,7 @@ def test_host_process_workflow_runs_candidate_assertions_without_cargo_or_builds
     candidate = run("git", "rev-parse", "HEAD", cwd=source).stdout.strip()
     environment.update(SAFEYOLO_BUILD_REVISION=candidate, CLI_TESTS="false", HOST_TESTS=str(contract == "host_cli").lower(),
                        HOST_JOURNEY_TESTS=str(contract == "host_journeys").lower(),
-                       DESKTOP_TESTS=str(contract == "desktop_approvals").lower(), RUNNER_OS="Linux",
+                       DESKTOP_TESTS=str(contract in {"desktop_approvals", "agent_lifecycle"}).lower(), RUNNER_OS="Linux",
                        SAFEYOLO_NATIVE_CLI=str(source / "proxy/target/release/safeyolo"),
                        SAFEYOLO_RUST_PROXY=str(source / "proxy/target/release/safeyolo-proxy"),
                        EXPECTED_BUILD=data["receipt"]["source_revision"],
@@ -741,7 +742,7 @@ def test_host_process_workflow_runs_candidate_assertions_without_cargo_or_builds
         result = run("bash", "-eo", "pipefail", "-c", build["run"], cwd=source, env=environment)
         assert result.returncode == 77
         assert "--bin safeyolo --bin safeyolo-proxy" in calls.read_text()
-        assert ("--bin safeyolo-coord" in calls.read_text()) == (contract == "host_journeys")
+        assert ("--bin safeyolo-coord" in calls.read_text()) == (contract in {"host_cli", "host_journeys"})
         assert not Path(environment["ASSERTIONS_RUN"]).exists()
         return
     result = run("bash", "-eo", "pipefail", "-c", steps["Select the verified executable identity"]["run"],
@@ -755,8 +756,11 @@ def test_host_process_workflow_runs_candidate_assertions_without_cargo_or_builds
                  cwd=source, env=environment)
     assert result.returncode == (1 if case == "changed-assertion-fails" else 0), result.stdout + result.stderr
     assert Path(environment["ASSERTIONS_RUN"]).read_text() == "candidate assertions ran"
-    assert (source / "proxy/target/release/safeyolo-coord").exists() == (contract == "host_journeys")
+    assert (source / "proxy/target/release/safeyolo-coord").exists() == (contract in {"host_cli", "host_journeys"})
     assert not calls.exists(), "Reused executables invoked Cargo"
+    report = ET.parse(Path(environment["RUNNER_TEMP"]) / "native-process.xml").getroot()
+    assert bool(report.findall(".//failure")) == (case == "changed-assertion-fails")
+    assert report.findall(".//testcase"), "Candidate assertions have no retained result"
 
 
 
@@ -1102,7 +1106,7 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
         data["job"]["run_attempt"] = 1
         data["routes"]["repos/craigbalding/safeyolo/actions/jobs/100/logs"] = (
             '##[group]Run binaries=(--bin safeyolo-proxy)\n'
-            f'  POLICY_MATCHING: {str(matching).lower()}\n  PROCESS_TESTS: false\n  HOST_JOURNEY_TESTS: false\n##[endgroup]\n'
+            f'  POLICY_MATCHING: {str(matching).lower()}\n  PROCESS_TESTS: false\n  HOST_TESTS: false\n  HOST_JOURNEY_TESTS: false\n##[endgroup]\n'
             if availability != "missing-build-header" else "no build header")
     for arguments in (("git", "add", "."), ("git", "-c", "user.name=Fixture",
                       "-c", "user.email=fixture@example.test", "commit", "-qm", "candidate")):
@@ -1315,7 +1319,8 @@ def test_policy_contracts_share_only_qualified_matching_proxy_bytes(inputs, alte
     (True, True, False, False, True),
     (False, False, False, False, False),
 ])
-def test_policy_recipe_matches_the_actual_production_argument_blocks(tmp_path, old_matching, new_matching, process, journey, equivalent):
+@pytest.mark.parametrize("host", [False, True])
+def test_policy_recipe_matches_the_actual_production_argument_blocks(tmp_path, old_matching, new_matching, process, journey, equivalent, host):
     from scripts.select_ci_checks import native_job_recipe
 
     workflow = yaml.safe_load((ROOT / selection.HOST_WORKFLOW).read_text())
@@ -1332,7 +1337,7 @@ def test_policy_recipe_matches_the_actual_production_argument_blocks(tmp_path, o
     old_build["run"] = old_build["run"].replace('; else binaries+=(--no-default-features); fi', '; fi').replace(
         'if [ "$POLICY_MATCHING" = true ] || [ "$PROCESS_TESTS" = true ];',
         'if [ "$POLICY_MATCHING" = true ];',
-    ).replace('if [ "$PROCESS_TESTS" = true ] && [ "$HOST_JOURNEY_TESTS" = true ]; then\n'
+    ).replace('if [ "$PROCESS_TESTS" = true ] && { [ "$HOST_TESTS" = true ] || [ "$HOST_JOURNEY_TESTS" = true ]; }; then\n'
               '  binaries+=(-p safeyolo-coord --bin safeyolo-coord -p safeyolo-proxy)\nfi\n', '')
     old_receipt = next(step for step in old_job["steps"] if step.get("id") == "policy_receipt")
     old_receipt["run"] = old_receipt["run"].replace(' || [ "$PROCESS_TESTS" = true ]', '')
@@ -1342,8 +1347,9 @@ def test_policy_recipe_matches_the_actual_production_argument_blocks(tmp_path, o
         if step.get("name") == "Retain the verified policy CLI and proxy":
             step["if"] = step["if"].replace("(needs.native-changes.outputs.policy_matching_tests == 'true' || env.PROCESS_TESTS == 'true')",
                                           "needs.native-changes.outputs.policy_matching_tests == 'true'")
-    flags = ({"POLICY_MATCHING": old_matching, "PROCESS_TESTS": False, "HOST_JOURNEY_TESTS": False},
-             {"POLICY_MATCHING": new_matching, "PROCESS_TESTS": process, "HOST_JOURNEY_TESTS": journey})
+    flags = ({"POLICY_MATCHING": old_matching, "PROCESS_TESTS": False, "HOST_TESTS": False, "HOST_JOURNEY_TESTS": False},
+             {"POLICY_MATCHING": new_matching, "PROCESS_TESTS": process, "HOST_TESTS": host, "HOST_JOURNEY_TESTS": journey})
+    equivalent = equivalent and not (process and host)
     recipes = [selection.policy_production_recipe(native_job_recipe(definition, "policy-control", include_tests=True), values)
                for definition, values in zip((before, workflow), flags, strict=True)]
     assert recipes[0] is not None and (recipes[0] == recipes[1]) == equivalent

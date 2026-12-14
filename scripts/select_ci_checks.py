@@ -101,6 +101,8 @@ FOCUSED_NATIVE_CONTRACTS = {
     "tests/proxy_contracts/test_native_desktop_delegation.py",
     "tests/proxy_contracts/test_native_desktop_optional.py",
     "tests/proxy_contracts/test_native_web_publication.py",
+    "tests/proxy_contracts/test_native_agent_lifecycle.py",
+    "tests/fixtures/agent-lifecycle-runsc.sh",
     "tests/proxy_contracts/desktop_transport.py",
     "tests/proxy_contracts/desktop.py",
     "tests/fixtures/desktop-runsc.sh",
@@ -239,6 +241,7 @@ PROXY_LIBRARY_TEST_INPUTS = {
 }
 NATIVE_FILES = {
     "tests/fixtures/desktop-runsc.sh",
+    "tests/fixtures/agent-lifecycle-runsc.sh",
     # Explicit admission for the new proxy crates. Shared inputs stay guarded.
     "proxy/operator-output/Cargo.toml",
     "proxy/operator-output/src/help.rs",
@@ -351,7 +354,7 @@ DESKTOP_PROCESS_STEP = {
     "env": {"SAFEYOLO_BUILD_PROFILE": "production"},
     "run": "uv run --frozen pytest -q tests/proxy_contracts/test_native_desktop.py "
            "tests/proxy_contracts/test_native_desktop_approvals.py tests/proxy_contracts/test_native_desktop_delegation.py "
-           "tests/proxy_contracts/test_native_desktop_optional.py tests/proxy_contracts/test_native_web_publication.py "
+           "tests/proxy_contracts/test_native_desktop_optional.py tests/proxy_contracts/test_native_web_publication.py tests/proxy_contracts/test_native_agent_lifecycle.py "
            '--basetemp "$RUNNER_TEMP/native-desktop"',
 }
 
@@ -373,10 +376,30 @@ def desktop_process_step_moved(old: dict, new: dict) -> bool:
                for index in range(len(steps) - 1))
 
 
+def agent_lifecycle_process_step_moved(old: dict, new: dict) -> bool:
+    """Recognize the complete Admin journey moving to the existing process step."""
+    path = "tests/proxy_contracts/test_native_agent_lifecycle.py"
+    command = "../scripts/cargo_with_space.sh test --release --locked --test command_centre_lifecycle\n"
+    steps = []
+    changed = set()
+    for step in old.get("steps", []):
+        if step.get("name") == "Test focused native boundaries" and step.get("run", "").count(command) == 1:
+            step = step | {"run": step["run"].replace(command, "")}
+            changed.add("compiled")
+        elif step.get("name") == DESKTOP_PROCESS_STEP["name"]:
+            expected = DESKTOP_PROCESS_STEP | {"run": DESKTOP_PROCESS_STEP["run"].replace(f" {path}", "")}
+            if step != expected:
+                return False
+            step = DESKTOP_PROCESS_STEP
+            changed.add("process")
+        steps.append(step)
+    return changed == {"compiled", "process"} and old | {"steps": steps} == new
+
+
 def desktop_process_workflow_checks(key: str, old: dict, new: dict) -> dict[str, bool] | None:
     """Classify the desktop assertion move and its shared Linux prerequisite."""
     if key == "focused-pr":
-        return {"desktop_tests": True} if desktop_process_step_moved(old, new) else None
+        return {"desktop_tests": True} if (desktop_process_step_moved(old, new) or agent_lifecycle_process_step_moved(old, new)) else None
     if key not in {"native-process-contracts", "policy-control"}:
         return None
     old_steps, new_steps = old.get("steps", []), new.get("steps", [])
@@ -396,8 +419,24 @@ def desktop_process_workflow_checks(key: str, old: dict, new: dict) -> dict[str,
             before = "  tests+=(tests/proxy_contracts/test_native_desktop_approvals.py)\n"
             after = ("  tests+=(tests/proxy_contracts/test_native_desktop.py tests/proxy_contracts/test_native_desktop_approvals.py\n"
                      "          tests/proxy_contracts/test_native_desktop_delegation.py tests/proxy_contracts/test_native_desktop_optional.py\n"
-                     "          tests/proxy_contracts/test_native_web_publication.py)\n")
+                     "          tests/proxy_contracts/test_native_web_publication.py tests/proxy_contracts/test_native_agent_lifecycle.py)\n")
+            lifecycle_before = "tests/proxy_contracts/test_native_web_publication.py)\n"
+            lifecycle_after = "tests/proxy_contracts/test_native_web_publication.py tests/proxy_contracts/test_native_agent_lifecycle.py)\n"
+            if run.count(lifecycle_before) == 1:
+                before, after = lifecycle_before, lifecycle_after
             flags = ("desktop_tests",)
+        elif left.get("name") in {
+            "Reuse the matching CLI and proxy", "Stage verified process executables",
+            "Build unmatched production process executables",
+            "Locate verified host executables for policy test-only changes",
+            "Stage the verified host executables", "Build only the required proxy and CLI",
+        }:
+            before = 'if [ "$HOST_JOURNEY_TESTS" = true ]'
+            after = 'if [ "$HOST_TESTS" = true ] || [ "$HOST_JOURNEY_TESTS" = true ]'
+            if key == "policy-control" and left["name"] != "Locate verified host executables for policy test-only changes":
+                before = 'if [ "$PROCESS_TESTS" = true ] && ' + before.removeprefix("if ")
+                after = 'if [ "$PROCESS_TESTS" = true ] && { ' + after.removeprefix("if ") + '; }'
+            flags = ("host_tests",)
         else:
             return None
         if run.count(before) != 1 or right != left | {"run": run.replace(before, after, 1)}:
@@ -757,7 +796,8 @@ def macos_coord_steps(coord: dict) -> list[dict]:
         return []
     transferred = []
     for name, macos_name in names:
-        condition = MACOS_COORD_GUARD
+        condition = ("needs.native-changes.outputs.rust == 'true'"
+                     if name == "Build Coord and its affected host API callers" else MACOS_COORD_GUARD)
         if "policy implementation" in name:
             condition += " && needs.native-changes.outputs.policy_unit_tests == 'true'"
         transferred.append(steps[name] | {"name": macos_name, "if": condition})

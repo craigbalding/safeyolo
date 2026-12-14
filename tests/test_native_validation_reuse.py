@@ -311,6 +311,8 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
 
 @pytest.mark.parametrize(("platform", "witness_name"), [
     ("linux", "Test workflow, fixture, deletion, and blackbox runner boundaries"),
+    ("linux", "Test native desktop and approval process contracts"),
+    ("linux", "Test focused native boundaries"),
     ("linux", "Test the affected policy implementation after a shared build"),
     ("linux", "Test affected Coord implementation and direct MCP contracts"),
     ("linux", "Test real MCP, work authority and host supervision without Rust test compilation"),

@@ -1408,25 +1408,28 @@ C compiler for its controlled runsc fixture, `uidmap`, and owned subordinate IDs
 Proxy startup uses the pinned NATS test binary and isolated test ports.
 
 A change to only these Python suites selects the process contract job on Linux
-and macOS. It reuses qualified source-matched CLI or CLI/proxy inputs and runs
-the candidate assertions again, without Cargo. The source comparison includes
+and macOS. It reuses qualified source-matched CLI, CLI/proxy or host CLI/Coord/proxy
+inputs and runs the candidate assertions again, without Cargo. The source comparison includes
 the shipped tmux launch scripts. Build settings, platform, producer attempt,
 successful qualification, and archive and executable digests must match.
+Recovery and host journeys require matching `safeyolo-coord` with the CLI and
+proxy. CLI-only and desktop consumers keep their narrower inputs.
 An old passing test does not qualify changed assertions. If no eligible input
 exists, the job builds only the required production executables. Shared and mixed
 source changes keep the wider build and affected process tests. Full contract
 runs discover the same Python cases. Private vault and runtime logic retains
 its Rust tests. The opt-in rootfs remapping case retains its Rust route.
-Desktop presentation, delegation and web publication use the matching CLI/proxy
-processes and the existing Linux namespace fixture. Run their assertions without
+Admin agent lifecycle, desktop presentation, delegation and web publication
+use the matching CLI/proxy processes and the existing Linux namespace fixture. Run their assertions without
 Cargo:
 
 ```bash
-uv run --frozen pytest -v tests/proxy_contracts/test_native_desktop.py tests/proxy_contracts/test_native_desktop_approvals.py tests/proxy_contracts/test_native_desktop_delegation.py tests/proxy_contracts/test_native_web_publication.py tests/proxy_contracts/test_native_desktop_optional.py
+uv run --frozen pytest -v tests/proxy_contracts/test_native_desktop.py tests/proxy_contracts/test_native_desktop_approvals.py tests/proxy_contracts/test_native_desktop_delegation.py tests/proxy_contracts/test_native_web_publication.py tests/proxy_contracts/test_native_desktop_optional.py tests/proxy_contracts/test_native_agent_lifecycle.py
 ```
 
-These tests also require `socat` and a C compiler. Test-only changes select the
-Linux process job and reuse matching qualified executables. Production desktop
+These tests also require `socat` and a C compiler. The optional lifecycle tmux
+case requires `tmux`; pytest reports a skip when tmux is absent. Test-only
+changes select the Linux process job and reuse matching qualified executables. Production desktop
 changes retain runtime, private Rust logic, platform and independent security
 checks. The browser case requires the explicit `SAFEYOLO_DESKTOP_BROWSER_PYTHON`
 opt-in, Playwright, noVNC 1.6 assets, the native guest helper, Xvfb, x11vnc and

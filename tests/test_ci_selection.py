@@ -1268,7 +1268,7 @@ def test_desktop_workflow_move_selects_shared_process_consumers(history, event, 
     previous = copy.deepcopy(current)
     desktop_arguments = ("tests/proxy_contracts/test_native_desktop.py tests/proxy_contracts/test_native_desktop_approvals.py\n"
                          "          tests/proxy_contracts/test_native_desktop_delegation.py tests/proxy_contracts/test_native_desktop_optional.py\n"
-                         "          tests/proxy_contracts/test_native_web_publication.py")
+                         "          tests/proxy_contracts/test_native_web_publication.py tests/proxy_contracts/test_native_agent_lifecycle.py")
     for key in ("native-process-contracts", "policy-control"):
         steps = previous["jobs"][key]["steps"]
         if change != "desktop-assertions":
@@ -1334,6 +1334,42 @@ def test_desktop_workflow_move_selects_shared_process_consumers(history, event, 
     assert native_schedule_outputs(selected)["shared_linux_process"] == "true"
     _, general_output = run_general(root, base, event)
     assert json.loads(general_output.splitlines()[-1])["native_workflow_changed"] is True
+
+
+@pytest.mark.parametrize("event", ["pull_request", "push"])
+@pytest.mark.parametrize("unknown", [False, True])
+def test_agent_lifecycle_workflow_move_selects_process_consumers(history, event, unknown):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    current = select_ci_checks.parse_workflow_yaml((ROOT / path.relative_to(root)).read_text())
+    previous = copy.deepcopy(current)
+    lifecycle = " tests/proxy_contracts/test_native_agent_lifecycle.py"
+    for key in ("focused-pr", "native-process-contracts", "policy-control"):
+        for step in previous["jobs"][key]["steps"]:
+            if lifecycle in step.get("run", ""):
+                step["run"] = step["run"].replace(lifecycle, "")
+            if step.get("name") == "Test focused native boundaries":
+                step["run"] += "../scripts/cargo_with_space.sh test --release --locked --test command_centre_lifecycle\n"
+    path.write_text(yaml.safe_dump(previous, sort_keys=False))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "compiled Admin lifecycle journey")
+    base = git(root, "rev-parse", "HEAD")
+    if unknown:
+        step = next(step for step in current["jobs"]["focused-pr"]["steps"]
+                    if step.get("name") == "Test focused native boundaries")
+        step["run"] += "echo unknown-command\n"
+    path.write_text(yaml.safe_dump(current, sort_keys=False))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "process Admin lifecycle journey")
+    general, _ = run_general(root, base, event)
+    assert general["lint"] == general["native_input_tests"] == "true"
+    selected = run_native(root, base, event)
+    assert selected["desktop_tests"] == "true"
+    assert (selected.get("rust") == "true") == unknown
+    assert ("focused-pr" in native_producers(selected, event)) == unknown
+    if not unknown:
+        assert native_producers(selected, event) == ["policy-control"]
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -1651,6 +1687,8 @@ def test_site_only_keeps_required_contexts_without_product_setup(history, event,
     ("test_native_desktop_delegation.py", "native-process-contracts"),
     ("test_native_desktop_optional.py", "native-process-contracts"),
     ("test_native_web_publication.py", "native-process-contracts"),
+    ("test_native_agent_lifecycle.py", "native-process-contracts"),
+    ("../fixtures/agent-lifecycle-runsc.sh", "native-process-contracts"),
     ("desktop_transport.py", "native-process-contracts"),
     ("desktop.py", "native-process-contracts"),
     ("../fixtures/desktop-runsc.sh", "native-process-contracts"),
@@ -1679,6 +1717,8 @@ def test_focused_native_contract_does_not_run_general_product_suites(history, ev
     ("test_native_desktop_approvals.py", "proxy/src/main.rs", "focused-pr"),
     ("test_native_desktop.py", "proxy/src/desktop_present.rs", "focused-pr"),
     ("test_native_web_publication.py", "proxy/src/policy/budgets.rs", "policy-control"),
+    ("test_native_agent_lifecycle.py", "proxy/src/command_centre.rs", "focused-pr"),
+    ("test_native_agent_lifecycle.py", "proxy/src/policy/budgets.rs", "policy-control"),
     ("test_native_host_cli.py", "proxy/src/host_execution/gateway/tests.rs", "gateway-tests"),
 ])
 def test_process_assertions_keep_the_union_without_broadening_other_components(history, event, process_path, other, producer):
@@ -1693,7 +1733,7 @@ def test_process_assertions_keep_the_union_without_broadening_other_components(h
     expected = {"focused-pr"} if producer == "focused-pr" else {"native-process-contracts", producer}
     if other == "proxy/src/desktop_present.rs":
         expected.add("macos-pr")
-    if process_path == "test_native_web_publication.py" and producer == "policy-control":
+    if process_path in {"test_native_web_publication.py", "test_native_agent_lifecycle.py"} and producer == "policy-control":
         expected = {"policy-control"}  # The existing shared Linux runner owns both consumers.
     if producer == "coord-client":
         expected.add("coord-client-macos")
