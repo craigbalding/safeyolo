@@ -247,3 +247,54 @@ fn instance_limit_counts_encoded_blocks_across_flows_and_releases_on_delete() {
     assert_eq!(store.websocket_usage().unwrap(), (2 * size, None));
     store.append_ws_block(missing, "owner", 1, &batch).unwrap();
 }
+
+#[test]
+fn startup_rebuilds_missing_block_accounting() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite");
+    let open = || FlowStore::open(&path, Settings::default()).unwrap();
+    let store = open();
+    seed(&store, 1, true);
+    let block = vec![sample(0), sample(1)];
+    store.append_ws_block(1, "owner", 0, &block).unwrap();
+    let expected = store.websocket_usage().unwrap().0;
+    store
+        .lock()
+        .unwrap()
+        .execute("DROP TABLE websocket_usage", [])
+        .unwrap();
+    drop(store);
+
+    let store = open();
+    assert_eq!(store.websocket_usage().unwrap(), (expected, None));
+    assert_eq!(
+        store.read_ws_block(1, "owner", 0).unwrap(),
+        Some((0, block.clone()))
+    );
+    store.append_ws_block(1, "owner", 2, &[sample(2)]).unwrap();
+    assert!(store.websocket_usage().unwrap().0 > expected);
+}
+
+#[test]
+fn reopening_after_an_uncommitted_delete_preserves_block_and_charge() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store.sqlite");
+    let store = FlowStore::open(&path, Settings::default()).unwrap();
+    seed(&store, 1, true);
+    let block = vec![sample(0), sample(1)];
+    store.append_ws_block(1, "owner", 0, &block).unwrap();
+    let expected = store.websocket_usage().unwrap();
+    store
+        .lock()
+        .unwrap()
+        .execute_batch("BEGIN IMMEDIATE; DELETE FROM flows WHERE id=1;")
+        .unwrap();
+    assert_eq!(store.websocket_usage().unwrap().0, 0);
+    drop(store);
+    let reopened = FlowStore::open(&path, Settings::default()).unwrap();
+    assert_eq!(reopened.websocket_usage().unwrap(), expected);
+    assert_eq!(
+        reopened.read_ws_block(1, "owner", 1).unwrap(),
+        Some((0, block))
+    );
+}

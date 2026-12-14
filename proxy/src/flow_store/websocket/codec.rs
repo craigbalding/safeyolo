@@ -2,10 +2,20 @@
 
 use super::StoredMessage;
 
-const MAGIC: &[u8; 4] = b"WSM1";
+const LEGACY: &[u8; 4] = b"WSM1";
+const MAGIC: &[u8; 4] = b"WSM2";
 const MAX_MESSAGES: usize = 1024;
 const MAX_PAYLOAD: usize = 16 * 1024 * 1024;
 pub(super) const MAX_WIRE: usize = MAX_PAYLOAD + MAX_MESSAGES * 24 + 16;
+
+// Detect accidental corruption of the frame header, descriptors or payload.
+// A four-byte SHA-256 prefix checks accidental damage, not authenticity.
+fn checksum(bytes: &[u8]) -> [u8; 4] {
+    let digest = ring::digest::digest(&ring::digest::SHA256, bytes);
+    digest.as_ref()[..4]
+        .try_into()
+        .expect("SHA-256 has 32 bytes")
+}
 
 pub(super) fn encode(messages: &[StoredMessage]) -> Result<Vec<u8>, ()> {
     if messages.len() > MAX_MESSAGES
@@ -41,6 +51,7 @@ pub(super) fn encode(messages: &[StoredMessage]) -> Result<Vec<u8>, ()> {
     out.push(kind);
     put_varint(raw.len() as u64, &mut out);
     out.extend_from_slice(body);
+    out.extend_from_slice(&checksum(&out));
     if out.len() > MAX_WIRE {
         return Err(());
     }
@@ -48,9 +59,20 @@ pub(super) fn encode(messages: &[StoredMessage]) -> Result<Vec<u8>, ()> {
 }
 
 pub(super) fn decode(data: &[u8]) -> Result<Vec<StoredMessage>, ()> {
-    if data.len() > MAX_WIRE || data.len() < 5 || &data[..4] != MAGIC {
+    if data.len() > MAX_WIRE || data.len() < 5 {
         return Err(());
     }
+    let data = if data.starts_with(MAGIC) && data.len() >= 9 {
+        let (frame, expected_checksum) = data.split_at(data.len() - 4);
+        if checksum(frame) != expected_checksum {
+            return Err(());
+        }
+        frame
+    } else if data.starts_with(LEGACY) {
+        data
+    } else {
+        return Err(());
+    };
     let kind = data[4];
     let mut pos = 5;
     let expected = get_varint(data, &mut pos)? as usize;
@@ -169,6 +191,13 @@ mod tests {
             let bytes = encode(&m).unwrap();
             assert_eq!(bytes[4], u8::from(m[0].payload.len() == 4096));
             assert_eq!(decode(&bytes).unwrap(), m);
+            let mut corrupted = bytes.clone();
+            let last_payload = corrupted.len() - 5;
+            corrupted[last_payload] ^= 1;
+            assert!(decode(&corrupted).is_err());
+            let mut old = bytes[..bytes.len() - 4].to_vec();
+            old[..4].copy_from_slice(LEGACY);
+            assert_eq!(decode(&old).unwrap(), m);
             for end in 0..bytes.len() {
                 assert!(decode(&bytes[..end]).is_err());
             }
