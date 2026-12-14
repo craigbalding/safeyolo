@@ -1127,7 +1127,7 @@ def test_native_routing_keeps_component_and_shared_consumers(history, paths, exp
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("job_name", ["native-process-contracts", "policy-control", "project-contracts"])
-@pytest.mark.parametrize("defect", [None, "guard", "command", "path", "action", "key"])
+@pytest.mark.parametrize("defect", [None, "guard", "command", "path", "action", "key", "preparation-guard", "preparation-command"])
 def test_focused_workspace_cache_additions_select_consumers_and_refuse_unknown_inputs(history, event, job_name, defect):
     root, _ = history
     path = root / ".github/workflows/proxy-rust.yml"
@@ -1136,11 +1136,12 @@ def test_focused_workspace_cache_additions_select_consumers_and_refuse_unknown_i
     previous = copy.deepcopy(candidate)
     names = {"Restore focused workspace outputs", "Restore matching source times and enable incremental compilation",
              "Prune superseded focused incremental sessions", "Save focused workspace outputs"}
-    for job in previous["jobs"].values():
+    for key, job in previous["jobs"].items():
+        if key == "policy-control":
+            prepare = next(step for step in job["steps"] if step.get("name") == "Restore matching source times and enable incremental compilation")
+            prepare["name"] = "Use the runner CPUs and warm incremental outputs"
+            prepare["run"] = prepare["run"].removeprefix("python3 scripts/cargo_cache_source_times.py restore proxy/target\n")
         job["steps"] = [step for step in job.get("steps", []) if step.get("name") not in names]
-        for step in job["steps"]:
-            if step.get("name") == "Use the runner CPUs and warm incremental outputs":
-                step["run"] = step["run"].removeprefix("python3 scripts/cargo_cache_source_times.py restore proxy/target\n")
     path.write_text(yaml.safe_dump(previous))
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow before focused workspace caching")
@@ -1157,16 +1158,23 @@ def test_focused_workspace_cache_additions_select_consumers_and_refuse_unknown_i
         next(step for step in steps if step.get("id") == "workspace_cache")["uses"] = "actions/cache/restore@" + "0" * 40
     elif defect == "key":
         next(step for step in steps if step.get("id") == "workspace_cache")["with"]["key"] += "-unclassified"
+    elif defect == "preparation-guard":
+        next(step for step in steps if step.get("name") == "Restore matching source times and enable incremental compilation")["if"] = "true"
+    elif defect == "preparation-command":
+        next(step for step in steps if step.get("name") == "Restore matching source times and enable incremental compilation")["run"] += "printf '%s\\n' unclassified-cache-command > \"$RUNNER_TEMP/extra-command\"\n"
     path.write_text(yaml.safe_dump(changed))
     git(root, "add", ".")
     git(root, "commit", "-qm", "focused workspace cache change")
     if defect:
-        with pytest.raises(subprocess.CalledProcessError):
-            run_native(root, base, event)
-        assert not (root / ".git/native-selection").exists()
+        for selector, output in ((run_native, "native-selection"), (run_general, "selection")):
+            with pytest.raises(subprocess.CalledProcessError) as failed:
+                selector(root, base, event)
+            assert "unclassified" in failed.value.stderr
+            assert not (root / ".git" / output).exists()
     else:
         selected = run_native(root, base, event)
         assert native_producers(selected, event) == [job_name]
+        assert run_general(root, base, event)[0]
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -3207,10 +3215,13 @@ def test_policy_builds_for_changed_inputs_or_an_explicit_production_request(even
     outcomes = {"proof": {"outputs": {"reused": str(proof_reused).lower()}},
                 "policy_runtime": {"outputs": {"reused": str(runtime_reused).lower()}},
                 "policy_build": {"outcome": "success" if not proof_reused and not runtime_reused else "skipped"},
+                "workspace_cache": {"outcome": "success" if not proof_reused and not runtime_reused else "skipped",
+                                    "outputs": {"cache-hit": "false"}},
                 "policy_receipt": {"outcome": "skipped"}}
     admitted = []
     for step in job["steps"]:
-        condition = step.get("if", "true")
+        condition = step.get("if", "true").removeprefix("${{").removesuffix("}}").strip()
+        condition = condition.replace("!cancelled()", "True")
         for key in sorted(selected, key=len, reverse=True):
             condition = condition.replace(f"needs.native-changes.outputs.{key}", repr(selected[key]))
         for key, settings in outcomes.items():
@@ -3230,6 +3241,7 @@ def test_policy_builds_for_changed_inputs_or_an_explicit_production_request(even
     assert ("Build only the required proxy and CLI" in admitted) == (not proof_reused and not runtime_reused)
     assert ("Record the new policy test proxy" in admitted) == (event in {"push", "workflow_dispatch"} and not proof_reused and not runtime_reused)
     assert ("Test budget enforcement and Agent API boundaries" in admitted) == (not proof_reused)
+    assert ("Save focused workspace outputs" in admitted) == (not proof_reused and not runtime_reused)
     if policy_proxy:
         assert "Check equivalent successful proof" not in admitted
         assert "Locate verified host executables for policy test-only changes" not in admitted

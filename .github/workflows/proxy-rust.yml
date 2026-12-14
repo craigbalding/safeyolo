@@ -800,13 +800,10 @@ jobs:
         steps.proof.outputs.reused != 'true' && (steps.policy_runtime.outputs.reused != 'true' || needs.native-changes.outputs.circuit_unit_tests == 'true' || needs.native-changes.outputs.policy_unit_tests == 'true')
       uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
       with: *focused_workspace_cache
-    - name: Use the runner CPUs and warm incremental outputs
+    - name: Restore matching source times and enable incremental compilation
       if: >-
         steps.proof.outputs.reused != 'true' && (steps.policy_runtime.outputs.reused != 'true' || needs.native-changes.outputs.circuit_unit_tests == 'true' || needs.native-changes.outputs.policy_unit_tests == 'true')
-      run: |
-        python3 scripts/cargo_cache_source_times.py restore proxy/target
-        if [[ "$RUNNER_OS" == macOS ]]; then cpus=$(sysctl -n hw.logicalcpu); else cpus=$(nproc); fi
-        printf 'CARGO_BUILD_JOBS=%s\nCARGO_INCREMENTAL=1\n' "${CARGO_BUILD_JOBS:-$cpus}" >> "$GITHUB_ENV"
+      run: *focused_incremental
     - name: Test the affected proxy library
       if: steps.proof.outputs.reused != 'true' && needs.native-changes.outputs.proxy_dependency_tests == 'true'
       env:
