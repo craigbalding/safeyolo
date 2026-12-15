@@ -1,0 +1,67 @@
+name: Commander clients
+
+on:
+  pull_request:
+    branches: [master, main]
+    paths:
+      - command-centre/android/**
+      - command-centre/windows/**
+      - .github/workflows/commander.yml
+  push:
+    branches: [master, main]
+    paths:
+      - command-centre/android/**
+      - command-centre/windows/**
+      - .github/workflows/commander.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Build Android Commander
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Select Java 17 and Android SDK 35
+        run: |
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/commander-gradle" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Install verified Gradle 8.11.1
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 2 -o gradle.zip https://services.gradle.org/distributions/gradle-8.11.1-bin.zip
+          echo 'f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  gradle.zip' | sha256sum --check
+          unzip -q gradle.zip
+          echo "$RUNNER_TEMP/gradle-8.11.1/bin" >> "$GITHUB_PATH"
+      - name: Build debug APK and check Android lint
+        working-directory: command-centre/android
+        run: |
+          if ! gradle --no-daemon :app:assembleDebug :app:lintDebug; then
+            cat app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+            exit 1
+          fi
+
+  windows:
+    name: Build Windows Commander
+    runs-on: windows-2022
+    env:
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 8.0.416
+      - name: Build portable Windows x64 client
+        working-directory: ${{ runner.temp }}
+        run: |
+          '{"sdk":{"version":"8.0.416","rollForward":"disable"}}' | Set-Content global.json
+          dotnet --version
+          dotnet publish "$env:GITHUB_WORKSPACE/command-centre/windows/Commander.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None --output commander-windows

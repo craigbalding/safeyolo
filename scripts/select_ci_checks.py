@@ -1402,6 +1402,25 @@ def is_general_test_input(path: str) -> bool:
     )
 
 
+def is_commander_client_input(path: str) -> bool:
+    """Match inputs consumed by the Android and Windows client builds."""
+    name = Path(path)
+    if path == ".github/workflows/commander.yml":
+        return True
+    if path.startswith("command-centre/android/"):
+        return path.removeprefix("command-centre/android/") in {
+            ".gitignore", "README.md", "settings.gradle", "gradle.properties", "app/build.gradle",
+            "app/src/main/AndroidManifest.xml",
+        } or (path.startswith("command-centre/android/app/src/main/java/") and name.suffix == ".java"
+              or path.startswith("command-centre/android/app/src/main/res/") and name.suffix in {".xml", ".png"})
+    return path.startswith("command-centre/windows/") and (
+        name.parent == Path("command-centre/windows") and name.suffix == ".cs"
+        or path.removeprefix("command-centre/windows/") in {
+            ".gitignore", "README.md", "Commander.csproj", "Resources/AppIcon.ico", "Resources/TrayIcon.ico",
+        }
+    )
+
+
 def select(paths: list[str]) -> dict[str, bool]:
     """Select known consumers and reject a path whose impact is unclassified."""
     selected = dict.fromkeys(CHECKS, False)
@@ -1413,7 +1432,7 @@ def select(paths: list[str]) -> dict[str, bool]:
             raise ValueError(f"unclassified CI input {path!r}; changed-path records require one line per path")
         if path in FOCUSED_NATIVE_CONTRACTS or path in PROJECT_CONTRACTS or path in CIRCUIT_CONTRACTS or path in CLUSTERFUZZLITE_INPUTS or (
             path.endswith("_fuzzer.py") and Path(path).parent == Path("fuzz")
-        ) or path in COMMAND_CENTRE_INPUTS or path in NESTED_LINUX_INPUTS:
+        ) or path in COMMAND_CENTRE_INPUTS or path in NESTED_LINUX_INPUTS or is_commander_client_input(path):
             # Separate workflows and documented acceptance lanes own runtime
             # checks. General lint must not request unrelated Rust producers.
             selected["lint"] = True
