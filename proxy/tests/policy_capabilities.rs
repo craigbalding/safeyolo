@@ -180,7 +180,7 @@ async fn current_permissions_readiness_and_undisclosed_targets_remain_distinct()
     );
     grant(&fixture, false).await;
     let mut request = json!({"definition_version":capabilities::discover()["definition_version"],"request":{
-        "operation_id":"observation-only","grant":"incident","target_id":WORKER_ID,"expected_run":null,
+        "purpose":"Inspect target support state","operation_id":"observation-only","grant":"incident","target_id":WORKER_ID,"expected_run":null,
         "operation":{"action":"guest_command","command":"touch must-not-execute","timeout_seconds":1}}});
     let read = fixture
         .agent(
@@ -326,6 +326,23 @@ fn compiled_definition_version_tracks_operation_source_and_schema_changes() {
     let paths = definition_inputs::paths(root);
     assert!(paths.iter().any(|path| path.starts_with("coord-client/")));
     assert!(!paths.iter().any(|path| path.starts_with("coord/")));
+    for rules in ["http429", "access", "server", "progress"] {
+        let file = format!("audit/diagnostic/{rules}.json");
+        assert!(paths.iter().any(|path| path.ends_with(&file)), "{file}");
+    }
+    assert!(!paths.iter().any(|path| path.starts_with("src/bin/")));
+    for path in [
+        "src/lib.rs",
+        "src/main.rs",
+        "src/policy/budgets.rs",
+        "src/coord_work_schema.sql",
+        "src/desktop_page.html",
+        "records/src/lib.rs",
+        "records/src/schema.sql",
+        "../docs/AGENTS.md",
+    ] {
+        assert!(paths.iter().any(|input| input == Path::new(path)));
+    }
     let fingerprint = |change: bool| {
         let mut context = Context::new(&SHA256);
         for path in &paths {

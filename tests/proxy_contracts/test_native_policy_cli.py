@@ -1283,7 +1283,7 @@ token="synthetic-vault-reference"
         assert authorization.returncode == 0, authorization.stderr
         assert json.loads(authorization.stdout)["services"]["github"]["routes"] == []
 
-        routes = [{"methods": ["GET"], "path": "/repos/owner/repository/issues/*"}]
+        routes = [{"endpoint": "api", "methods": ["GET"], "path": "/repos/owner/repository/issues/*"}]
         service["capabilities"]["read_example_issues"] = {"routes": routes}
         (user / "github.yaml").write_text(json.dumps(service))
         deadline = time.monotonic() + 4
@@ -1303,7 +1303,8 @@ token="synthetic-vault-reference"
         github = json.loads(authorization.stdout)["services"]["github"]
         assert {key: github[key] for key in ("host", "capability", "credential", "routes")} == {
             "host": "api.github.com", "capability": "read_example_issues",
-            "credential": "synthetic-vault-reference", "routes": routes,
+            "credential": "synthetic-vault-reference",
+            "routes": [{"methods": ["GET"], "path": "/repos/owner/repository/issues/*"}],
         }
 
 

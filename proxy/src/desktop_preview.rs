@@ -723,6 +723,18 @@ impl Preview {
         }
     }
 
+    pub(crate) async fn open_existing(&mut self) -> Option<serde_json::Value> {
+        if !self.is_running() {
+            return None;
+        }
+        let mut unlock = self.access.unlock.lock().await;
+        let item = self.expiring_access()?;
+        Some(json!({
+            "id": item.id, "agent_id": self.access.agent_id, "url": self.url,
+            "unlock_code": unlock.renew()
+        }))
+    }
+
     pub(crate) async fn issue_unlock_code(&self) -> String {
         self.access.unlock.lock().await.renew()
     }

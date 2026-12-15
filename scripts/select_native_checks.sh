@@ -3,12 +3,25 @@
 set -e
 
 full_selection() {
-  for check in rust guest macos linux policy_tests policy_unit_tests coord_tests project_tests project_launch_tests; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
+  python3 -c 'from scripts.select_ci_checks import FULL_NATIVE_CHECKS; print("".join(f"{name}=true\n" for name in FULL_NATIVE_CHECKS), end="")' >> "$GITHUB_OUTPUT"
 }
 fail_selection() {
   echo "Cannot select native checks: $*" >&2
   exit 1
 }
+if [ "$EVENT" = workflow_dispatch ]; then
+  if [ "$POLICY_PROXY_ONLY" != true ] || [ "$PACKAGES_ONLY" = true ]; then
+    fail_selection 'select policy_proxy_only without packages_only for a scoped proxy build'
+  fi
+  if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+    fail_selection 'policy_proxy_only requires the default branch'
+  fi
+  if [[ ! "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ || "$SOURCE_REVISION" != "$GITHUB_SHA" ]]; then
+    fail_selection 'source_revision must be the full SHA of the dispatched default-branch head'
+  fi
+  printf 'policy=true\npolicy_tests=true\n' >> "$GITHUB_OUTPUT"
+  exit 0
+fi
 if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
   fail_selection 'missing comparison base for a change-triggered run'
 fi
@@ -19,6 +32,29 @@ if ! projection=$(python3 scripts/select_ci_checks.py --event "$EVENT" --base "$
     --output /dev/null --native-paths "$native_paths"); then
   fail_selection 'cannot determine complete, classified native inputs'
 fi
+# Publish flags only after every matcher succeeds. Keep their existing order
+# when workflow flags and changed source select the same consumer.
+native_output=$GITHUB_OUTPUT
+native_output_buffer="$RUNNER_TEMP/native-selection-$$"
+: > "$native_output_buffer"
+export GITHUB_OUTPUT=$native_output_buffer
+finish_native_selection() {
+  python3 - "$1" "$native_output_buffer" "$native_output" <<'PY'
+import sys
+from pathlib import Path
+
+status = int(sys.argv[1])
+buffer = Path(sys.argv[2])
+try:
+    if status == 0:
+        with Path(sys.argv[3]).open("a") as output:
+            output.write(buffer.read_text())
+finally:
+    buffer.unlink()
+sys.exit(status)
+PY
+}
+trap 'finish_native_selection "$?"' EXIT
 python3 -c 'import json, sys; scope=json.load(sys.stdin); print("".join(f"{key}={str(value).lower()}\n" for key,value in scope["native_workflow_checks"].items()), end="")' <<< "$projection" >> "$GITHUB_OUTPUT"
 if [ ! -s "$native_paths" ]; then
   recheck_workflow=.github/workflows/native-validation-recheck.yml
@@ -28,11 +64,44 @@ if [ ! -s "$native_paths" ]; then
   fi
   exit 0
 fi
-# These two integration targets belong to the operator CLI component, not the
-# production proxy. Keep other changed inputs in their ordinary selectors.
-operator_cli_fixtures='^proxy/component-tests/operator_cli_(contract|terminal)[.]rs$'
+# Credential adapters use the real PTY, gateway and host process contracts.
+# The entrypoint, shared dispatcher and launcher retain their broader proof.
+process_selected=false
+process_requires_macos=false
+credential_command_sources='^proxy/src/bin/safeyolo/credential_(commands|guidance)[.]rs$'
+if grep -Eq "$credential_command_sources" "$native_paths"; then
+  printf '%s\n' 'cli_tests=true' 'host_tests=true' >> "$GITHUB_OUTPUT"
+  process_selected=true; process_requires_macos=true
+  if grep -Ev "$credential_command_sources" "$native_paths" > "$RUNNER_TEMP/native-without-credential-commands"; then
+    native_paths="$RUNNER_TEMP/native-without-credential-commands"
+  elif [ "$?" -eq 1 ]; then
+    exit 0
+  else
+    echo 'ERROR: changed-path matcher failed' >&2; exit 2
+  fi
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
+# Human rendering uses the public CLI and component contracts.
+operator_cli_sources='^proxy/operator-output/src/.*[.]rs$'
+if grep -Eq "$operator_cli_sources" "$native_paths"; then
+  printf '%s\n' 'cli_tests=true' 'operator_cli_component_tests=true' >> "$GITHUB_OUTPUT"
+  process_selected=true; process_requires_macos=true
+  if grep -Ev "$operator_cli_sources" "$native_paths" > "$RUNNER_TEMP/native-without-cli"; then
+    native_paths="$RUNNER_TEMP/native-without-cli"
+  elif [ "$?" -eq 1 ]; then
+    exit 0
+  else
+    echo 'ERROR: changed-path matcher failed' >&2; exit 2
+  fi
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
+# Direct tests of the operator CLI component do not change production inputs.
+# Retain the component's ordinary feature and no-default-feature checks.
+operator_cli_fixtures='^(proxy/component-tests/operator_cli_(contract|terminal)[.]rs|proxy/src/operator_cli/tests/.*[.]rs|proxy/operator-output/tests/.*[.]rs)$'
 if fixture_count=$(grep -Ec "$operator_cli_fixtures" "$native_paths"); then
-  echo 'operator_cli_component_tests=true' >> "$GITHUB_OUTPUT"
+  printf '%s\n' 'operator_cli_component_tests=true' 'operator_cli_no_default_tests=true' >> "$GITHUB_OUTPUT"
   if grep -Ev "$operator_cli_fixtures" "$native_paths" > "$RUNNER_TEMP/native-without-cli-fixtures"; then
     native_paths="$RUNNER_TEMP/native-without-cli-fixtures"
   elif [ "$?" -eq 1 ]; then
@@ -50,22 +119,22 @@ elif [ "$?" -ne 1 ]; then
 fi
 # Public process journeys consume qualified runtime executables. Their changed
 # assertions must run again; an old test result cannot qualify the candidate.
-process_selected=false
-process_requires_macos=false
 while IFS= read -r path; do
   case "$path" in
+    tests/proxy_contracts/test_native_oauth_refresh.py)
+      echo 'gateway_refresh_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true ;;
     tests/proxy_contracts/test_native_human_cli.py|tests/proxy_contracts/test_native_help.py)
       echo 'cli_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true; process_requires_macos=true ;;
-    tests/proxy_contracts/test_native_host_cli.py)
+    tests/proxy_contracts/test_native_host_cli.py|tests/proxy_contracts/test_offline_recovery.py)
       echo 'host_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true; process_requires_macos=true ;;
     tests/proxy_contracts/test_native_host_journeys.py)
       echo 'host_journey_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true; process_requires_macos=true ;;
-    tests/proxy_contracts/test_native_desktop_approvals.py)
+    tests/proxy_contracts/test_native_desktop.py|tests/proxy_contracts/test_native_desktop_approvals.py|tests/proxy_contracts/test_native_desktop_delegation.py|tests/proxy_contracts/test_native_desktop_optional.py|tests/proxy_contracts/test_native_web_publication.py|tests/proxy_contracts/test_native_agent_lifecycle.py|tests/fixtures/agent-lifecycle-runsc.sh|tests/proxy_contracts/desktop_transport.py|tests/proxy_contracts/desktop.py|tests/fixtures/desktop-runsc.sh)
       echo 'desktop_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true ;;
   esac
 done < "$native_paths"
 if [ "$process_selected" = true ]; then
-  if grep -Ev '^tests/proxy_contracts/test_native_(human_cli|help|host_cli|host_journeys|desktop_approvals)[.]py$' "$native_paths" > "$RUNNER_TEMP/native-without-process-tests"; then
+  if grep -Ev '^tests/proxy_contracts/(test_native_(human_cli|help|host_cli|host_journeys|desktop|desktop_approvals|desktop_delegation|desktop_optional|web_publication|agent_lifecycle|oauth_refresh)|test_offline_recovery|desktop_transport|desktop)[.]py$|^tests/fixtures/(desktop-runsc|agent-lifecycle-runsc)[.]sh$' "$native_paths" > "$RUNNER_TEMP/native-without-process-tests"; then
     native_paths="$RUNNER_TEMP/native-without-process-tests"
   elif [ "$?" -eq 1 ]; then
     if [ "$EVENT" = push ] && [ "$fixture_count" = 0 ] &&
@@ -90,8 +159,8 @@ elif [ "$?" -ne 1 ]; then
 fi
 # These files are reachable only through the Linux gateway's cfg(test) module.
 if gateway_tests=$(grep -Ec '^proxy/src/host_execution/gateway/(tests|task_action_tests)[.]rs$' "$native_paths"); then
+  echo 'gateway_tests=true' >> "$GITHUB_OUTPUT"
   if [ "$gateway_tests" = "$(grep -c '^' "$native_paths")" ]; then
-    echo 'gateway_tests=true' >> "$GITHUB_OUTPUT"
     if [ "$EVENT" = push ] &&
       python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["changed_paths"] != int(sys.argv[1]))' \
         "$gateway_tests" <<< "$projection"; then
@@ -161,7 +230,7 @@ elif [ "$?" -ne 1 ]; then
   exit 2
 fi
 # Match test fixtures that use the same host CLI and proxy.
-# A project fixture also needs its existing scoped Coord inputs.
+# Reconciliation also needs the existing scoped Coord inputs.
 matching_fixtures='tests/proxy_contracts/test_(native_network_policy|gateway_scope)[.]py'
 project_fixtures='tests/proxy_contracts/test_(native_project_cli|project_reconciliation|project_adoption|project_lifecycle)[.]py'
 if grep -Eq "^($matching_fixtures)$" "$native_paths"; then
@@ -171,6 +240,7 @@ if grep -Eq "^($matching_fixtures)$" "$native_paths"; then
   elif [ "$?" -eq 1 ]; then
     if grep -Eq "^($project_fixtures)$" "$native_paths"; then
       printf '%s\n' 'project=true' 'project_source=false' 'project_tests=true' >> "$GITHUB_OUTPUT"
+      if grep -Fxq 'tests/proxy_contracts/test_project_reconciliation.py' "$native_paths"; then echo 'project_coord_tests=true' >> "$GITHUB_OUTPUT"; fi
     elif [ "$?" -eq 1 ]; then
       echo 'policy=true' >> "$GITHUB_OUTPUT"
     else
@@ -187,6 +257,17 @@ policy_paths='proxy/src/policy/(budgets|evaluation|error|matching|values)\.rs$|p
 policy_unit_paths='proxy/src/policy/(budgets|evaluation|error|matching|values|tests)\.rs$'
 coord_source_paths='proxy/coord(-client)?/'
 coord_paths="$coord_source_paths|cli/tests/test_coord_mcp_adapter\.py$|tests/proxy_contracts/test_work_timeline\.py$"
+# The timeline suite runs on Linux. A workflow change can select other
+# witnesses even when the timeline file is the only native source input.
+if [[ $(<"$native_paths") == 'tests/proxy_contracts/test_work_timeline.py' ]] &&
+  python3 -c 'import json, sys; sys.exit(bool(json.load(sys.stdin)["native_workflow_checks"]))' <<< "$projection"; then
+  echo 'coord_timeline_only=true' >> "$GITHUB_OUTPUT"
+fi
+if grep -Eq '^(proxy/(src/project|project)/|tests/proxy_contracts/test_project_reconciliation[.]py$)' "$native_paths"; then
+  echo 'project_coord_tests=true' >> "$GITHUB_OUTPUT"
+elif [ "$?" -ne 1 ]; then
+  echo 'ERROR: changed-path matcher failed' >&2; exit 2
+fi
 focused_controls=true
 policy_selected=false
 policy_source=false
@@ -228,7 +309,7 @@ while IFS= read -r path; do
     *) project_only=false ;;
   esac
   case "$path" in
-    proxy/src/flow_store/*|proxy/src/trace/*) storage_callers=true ;;
+    proxy/src/flow_store/*|proxy/src/trace/*|tests/proxy_contracts/test_native_flow_lookup.py) storage_callers=true ;;
     proxy/component-tests/flow-store/*|proxy/component-tests/request-trace/*) ;;
     *) storage_components_only=false ;;
   esac
@@ -285,7 +366,7 @@ if [ "$storage_components_only" = true ]; then
   echo "storage_callers=$storage_callers" >> "$GITHUB_OUTPUT"
   exit 0
 fi
-if grep -Eq '^(tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/|tests/test_proxy_rust_coord_fixture\.py$|scripts/((cargo_with_space|rust_cache_command|build_host_packages)\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py|(acquire_runsc|build_runsc|qualify_runsc_host_uds|qualify_runsc_nofollow)\.sh|(check_runsc_sentry|probe_runsc_nofollow)\.py)$|scripts/gvisor/(portforward|host-uds-paths)\.patch$|\.github/workflows/(proxy-rust|guest-test-inputs)\.yml$)' "$native_paths"; then
+if grep -Eq '^(install\.sh$|contrib/(codex-command|safeyolo-coord-mcp-launcher)\.sh$|tests/blackbox/(installed_guest_proxy_relay\.py|fixtures/relay_h2_client\.go)$|proxy/|host-executor/|jobs/|scripts/build_hyperlight_jobs\.py$|tests/proxy_contracts/|tests/test_proxy_rust_coord_fixture\.py$|scripts/((cargo_with_space|rust_cache_command|build_host_packages)\.sh|prune_ci_cargo_cache\.py|cargo_cache_source_times\.py|(acquire_runsc|build_runsc|qualify_runsc_host_uds|qualify_runsc_nofollow)\.sh|(check_runsc_sentry|probe_runsc_nofollow)\.py)$|scripts/gvisor/(portforward|host-uds-paths)\.patch$|\.github/workflows/(proxy-rust|guest-test-inputs)\.yml$)' "$native_paths"; then
   echo 'rust=true' >> "$GITHUB_OUTPUT"
 elif [ "$?" -ne 1 ]; then
   echo 'ERROR: changed-path matcher failed' >&2

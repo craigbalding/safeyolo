@@ -45,10 +45,29 @@ def test_guest_desktop_reports_missing_rootfs_capabilities(tmp_path: Path) -> No
     assert "noVNC web assets" in result.stderr
 
 
+
+def test_tigervnc_satisfies_display_capability_without_legacy_servers(tmp_path: Path) -> None:
+    executable = tmp_path / "Xvnc"
+    executable.write_text("#!/bin/sh\nexit 0\n")
+    executable.chmod(0o755)
+    result = subprocess.run(
+        ["/bin/bash", str(LAUNCHER), "check"],
+        env={"PATH": str(tmp_path), "HOME": str(tmp_path)},
+        capture_output=True, text=True,
+    )
+
+    assert result.returncode == 127
+    assert "window manager" in result.stderr
+    assert "Xvfb" not in result.stderr
+    assert "x11vnc" not in result.stderr
+
+
 def test_guest_desktop_binds_vnc_and_novnc_to_loopback() -> None:
     source = LAUNCHER.read_text()
 
     assert "-listen 127.0.0.1" in source
+    assert "-localhost -interface 127.0.0.1" in source
+    assert "-nolisten tcp" in source
     assert '"127.0.0.1:${NOVNC_PORT}"' in source
     assert '"127.0.0.1:${VNC_PORT}"' in source
     assert "hostname -I" not in source
@@ -58,9 +77,9 @@ def test_fluxbox_uses_quiet_isolated_configuration() -> None:
     source = LAUNCHER.read_text()
 
     assert 'FLUXBOX_CONFIG_DIR=/tmp/safeyolo-fluxbox' in source
-    assert "'background: unset'" in source
+    assert "background: unset" in source
     assert 'fluxbox -rc "$FLUXBOX_CONFIG_DIR/init"' in source
-    assert "session.screen0.workspaceNames: Apps: right-click desktop," in source
+    assert "session.screen0.workspaceNames: Workspace 1," in source
     assert "session.screen0.toolbar.visible: true" in source
     assert '$HOME/.fluxbox/overlay' not in source
 

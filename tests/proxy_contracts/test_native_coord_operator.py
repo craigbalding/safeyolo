@@ -20,6 +20,7 @@ import pty
 import select
 import shlex
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -32,7 +33,7 @@ from pathlib import Path
 import nats
 import pytest
 
-from tests.proxy_contracts.harness import request
+from tests.proxy_contracts.harness import connection, request
 from tests.proxy_contracts.test_native_policy_cli import native_instance
 
 REPO = Path(__file__).resolve().parents[2]
@@ -461,10 +462,229 @@ def test_empty_retained_ranges_finish_and_watch_follows(instance, retained):
     assert asyncio.run(stream_control(instance)) == len(sequences) + 2
 
 
+def publication_facts(instance, dest):
+    result = instance.cli("doctor", "--capture", str(dest))
+    report = json.loads(result.stdout)
+    assert report["troubleshooting"]["action"] is None
+    capture = json.loads((dest / "before.json").read_text())
+    facts = [row for row in capture["audit"]["traffic"] if row["source"] == "coord.publish_progress"]
+    return facts, report["audit"]["diagnoses"]
+
+
+def test_publish_evidence_scoped_and_distinct_from_sender_receipt(instance, tmp_path):
+    sent = agent_send(instance, "private-room-payload")
+    # An ordinary validation failure has no publish progress or server conflict.
+    status, _, _ = request(instance.paths["alice"], f"http://_safeyolo.proxy.internal/api/coord/rooms/{ROOM}/send",
+                           method="POST", body=b"{}",
+                           headers={"Authorization": f"Bearer {(instance.root / 'data/agent_token').read_text().strip()}"})
+    assert status == 400
+    facts, diagnoses = publication_facts(instance, tmp_path / "success")
+    item, = facts
+    assert not diagnoses
+    assert item["stage"] == "complete" and not item["cancelled"]
+    assert item["message_id"] == sent["envelope"]["msg_id"]
+    assert item["sequence"] == sent["sequence"] and item["attention"] == sent["attention_status"]
+    assert item["prepared_ms"] <= item["publishing_ms"] <= item["submitted_ms"] <= item["acknowledged_ms"] <= item["elapsed_ms"]
+    assert item["client_receipt"] == item["peer_visibility"] == "unknown"
+    assert "private-room-payload" not in (tmp_path / "success/before.json").read_text()
+    path = f"/explain?request_id={item['request_id']}"
+    assert item in instance.agent_api("alice", path)["facts"]
+    assert not instance.agent_api("bob", path).get("facts")
+    args = ("logs", "request", item["request_id"], "--instance", item["instance_id"],
+            "--runtime", item["runtime_id"], "--agent", "alice", "--lines", "1000")
+    records = json.loads(instance.cli(*args).stdout)["records"]
+    progress, = [e["record"]["details"] for e in records if e["record"]["event"] == "coord.publish_progress"]
+    assert progress["message_id"] == item["message_id"] and progress["sequence"] == item["sequence"]
+    output = instance.cli(*args, json_output=False).stdout
+    assert item["message_id"] in output and f"Broker acknowledged sequence {sent['sequence']}" in output
+
+
+def test_native_coord_send_attempt_is_scoped_and_queryable(instance, tmp_path):
+    environment = dict(instance.environment, SAFEYOLO_COORD_SOCKET=str(instance.paths["alice"]),
+                       SAFEYOLO_COORD_TOKEN_PATH=str(instance.root / "data/agent_token"))
+    sent = subprocess.run([instance.root / "bin/safeyolo-coord", "call", "send"],
+                          input=json.dumps({"room_name": ROOM, "body": "private-attempt-text", "notify": "none"}),
+                          text=True, capture_output=True, check=True, timeout=15, env=environment)
+    receipt = json.loads(sent.stdout)
+    facts, diagnoses = publication_facts(instance, tmp_path / "attempt")
+    item, = facts
+    assert not diagnoses and item["message_id"] == receipt["envelope"]["msg_id"]
+    attempt = item["attempt_id"]
+    assert len(attempt) == 32 and int(attempt, 16)
+    path = f"/explain?attempt_id={attempt}"
+    doc = instance.agent_api("alice", path)
+    assert doc["correlation"] == "observed" and doc["request_id"] == item["request_id"]
+    assert [e["event"] for e in doc["events"]] == ["coord.send_received", "coord.publish_progress"]
+    assert item in doc["facts"] and "private-attempt-text" not in json.dumps(doc)
+    other = instance.agent_api("bob", path)
+    assert other["correlation"] == "unavailable" and not other["events"] and other["request_id"] is None
+    for invalid in (path + "&request_id=" + item["request_id"], path + "&attempt_id=" + attempt,
+                    "/explain?attempt_id=invalid", "/explain?attempt_id=" + "A" * 32):
+        instance.agent_api("alice", invalid, status=400)
+    # Reuse is ambiguous and never changes the identity of either write.
+    headers = {"Authorization": f"Bearer {(instance.root / 'data/agent_token').read_text().strip()}",
+               "X-SafeYolo-Attempt-Id": attempt}
+    status, _, raw = request(instance.paths["alice"], f"http://_safeyolo.proxy.internal/api/coord/rooms/{ROOM}/send",
+                             method="POST", body=b'{"body":"another","notify":"none"}', headers=headers)
+    assert status == 200 and json.loads(raw)["sequence"] != item["sequence"]
+    duplicate = instance.agent_api("alice", path)
+    assert duplicate["correlation"] == "ambiguous" and duplicate["request_id"] is None
+    assert not any(duplicate.get(key) for key in ("events", "facts", "diagnoses"))
+    assert item in instance.agent_api("alice", f"/explain?request_id={item['request_id']}")["facts"]
+
+
+def test_coord_attempt_record_precedes_body_and_survives_disconnect(instance, tmp_path):
+    attempt = "12" * 16
+    path = f"/explain?attempt_id={attempt}"
+    client = connection(instance.paths["alice"])
+    try:
+        client.putrequest("POST", f"http://_safeyolo.proxy.internal/api/coord/rooms/{ROOM}/send")
+        client.putheader("Authorization", f"Bearer {(instance.root / 'data/agent_token').read_text().strip()}")
+        client.putheader("X-SafeYolo-Attempt-Id", attempt)
+        client.putheader("Content-Length", "200")
+        client.endheaders(b"{")
+        deadline = time.monotonic() + 4
+        while True:
+            doc = instance.agent_api("alice", path)
+            if doc["events"]:
+                break
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        assert [f["source"] for f in doc["facts"]] == ["coord.send_received"]
+        assert not doc.get("diagnoses")
+    finally:
+        client.close()
+    deadline = time.monotonic() + 4
+    while True:
+        after = instance.agent_api("alice", path)
+        if after.get("diagnoses"):
+            break
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+    diagnosis, = after["diagnoses"]
+    assert diagnosis["request_id"] == doc["request_id"] and diagnosis["attempt_id"] == attempt
+    assert diagnosis["id"] == "coord.publish_interrupted" and not diagnosis["service_recovery"]
+    assert diagnosis["stage"] in ("read_body", "authorize") and "message_id" not in diagnosis
+    _, diagnoses = publication_facts(instance, tmp_path / "early")
+    assert diagnoses == [diagnosis]
+    assert attempt in instance.cli("doctor", json_output=False).stdout
+    assert not history(instance)
+
+
+def test_coord_attempt_requires_authentication_and_local_send_route(instance):
+    attempt = "cd" * 16
+    room = f"http://_safeyolo.proxy.internal/api/coord/rooms/{ROOM}"
+    status, _, _ = request(instance.paths["alice"], room + "/send", method="POST",
+                           headers={"X-SafeYolo-Attempt-Id": attempt}, body=b"{}")
+    assert status == 401
+    status, _, _ = request(instance.paths["alice"], room + "/messages",
+                           headers={"X-SafeYolo-Attempt-Id": attempt,
+                                    "Authorization": f"Bearer {(instance.root / 'data/agent_token').read_text().strip()}"})
+    assert status == 200
+    report = instance.agent_api("alice", f"/explain?attempt_id={attempt}")
+    assert report["correlation"] == "unavailable" and not report["events"]
+
+
+def test_invalid_or_duplicate_attempt_headers_are_ignored(instance, tmp_path):
+    for ids in (["bad-attempt"], ["a" * 32, "b" * 32]):
+        client = connection(instance.paths["alice"])
+        try:
+            client.putrequest("POST", f"http://_safeyolo.proxy.internal/api/coord/rooms/{ROOM}/send")
+            client.putheader("Authorization", f"Bearer {(instance.root / 'data/agent_token').read_text().strip()}")
+            for identifier in ids:
+                client.putheader("X-SafeYolo-Attempt-Id", identifier)
+            body = b'{"body":"sample","notify":"none"}'
+            client.putheader("Content-Length", str(len(body)))
+            client.endheaders(body)
+            response = client.getresponse()
+            assert response.status == 200
+            response.read()
+        finally:
+            client.close()
+    facts, diagnoses = publication_facts(instance, tmp_path / "ignored")
+    assert len(facts) == 2 and not diagnoses and all("attempt_id" not in fact for fact in facts)
+    assert "bad-attempt" not in (tmp_path / "ignored/before.json").read_text()
+
+
+def test_disconnect_while_waiting_for_publish_ack(instance, tmp_path):
+    agent_send(instance, "setup")
+    asyncio.run(stream_control(instance, no_ack=True))
+    client = connection(instance.paths["alice"])
+    try:
+        client.request("POST", f"http://_safeyolo.proxy.internal/api/coord/rooms/{ROOM}/send",
+                       body=json.dumps({"body": "interrupted", "notify": "none"}).encode(),
+                       headers={"X-SafeYolo-Attempt-Id": "c" * 32,
+                                "Authorization": f"Bearer {(instance.root / 'data/agent_token').read_text().strip()}"})
+        # The broker has retained the message. Drop the waiting connection before
+        # the missing PubAck expires. Do not retry the write.
+        deadline = time.monotonic() + 2
+        while asyncio.run(stream_control(instance)) != 2:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+    finally:
+        client.close()
+        asyncio.run(stream_control(instance, no_ack=False))
+    messages = instance.agent_api("bob", f"/api/coord/rooms/{ROOM}/messages")["messages"]
+    found, = [m for m in messages if m["body"] == "interrupted"]
+    facts, diagnoses = publication_facts(instance, tmp_path / "cancelled")
+    item, = [f for f in facts if f["message_id"] == found["msg_id"]]
+    assert item["stage"] == "ack" and item["cancelled"] and "sequence" not in item
+    diagnosis, = diagnoses
+    assert diagnosis["id"] == "coord.publish_unknown" and not diagnosis["service_recovery"]
+    assert diagnosis["message_id"] == found["msg_id"]
+    lookup = instance.agent_api("alice", "/explain?attempt_id=" + "c" * 32)
+    assert lookup["diagnoses"] == diagnoses and lookup["request_id"] == item["request_id"]
+    assert instance.agent_api("alice", f"/explain?request_id={item['request_id']}")["diagnoses"] == diagnoses
+    pivot = instance.cli("logs", "request", item["request_id"], "--instance", item["instance_id"],
+                         "--runtime", item["runtime_id"], "--agent", "alice", "--lines", "1000")
+    assert json.loads(pivot.stdout)["diagnoses"] == diagnoses
+    assert not instance.agent_api("bob", f"/explain?request_id={item['request_id']}").get("diagnoses")
+
+
+def test_doctor_reconciles_withheld_publish_ack_against_peer_history(instance, tmp_path):
+    agent_send(instance, "before")
+    asyncio.run(stream_control(instance, no_ack=True))
+    try:
+        status, _, raw = request(
+            instance.paths["alice"], f"http://_safeyolo.proxy.internal/api/coord/rooms/{ROOM}/send",
+            method="POST", body=json.dumps({"body": "withheld", "notify": "none"}).encode(),
+            headers={"Authorization": f"Bearer {(instance.root / 'data/agent_token').read_text().strip()}"},
+            timeout=15,
+        )
+        assert status == 503 and json.loads(raw)["send_outcome"] == "unknown"
+    finally:
+        asyncio.run(stream_control(instance, no_ack=False))
+    dest = tmp_path / "uncertain"
+    report = json.loads(instance.cli("doctor", "--capture", str(dest)).stdout)
+    assert report["troubleshooting"]["action"] is None
+    checks = {row["id"]: row for row in report["checks"]}
+    assert checks["coord"]["status"] == "pass" and "delivery was not tested" in checks["coord"]["message"]
+    item, = [d for d in report["audit"]["diagnoses"] if d["id"] == "coord.publish_unknown"]
+    assert not item["service_recovery"] and "Do not resend" in item["next"]
+    assert item["stage"] == "ack" and item["prepared_status"] == 503
+    assert not item["cancelled"] and "sequence" not in item
+    assert item["message_id"] in instance.cli("doctor", json_output=False).stdout
+    assert item in json.loads((dest / "before.json").read_text())["audit"]["diagnoses"]
+    path = f"/explain?request_id={item['request_id']}"
+    assert instance.agent_api("alice", path)["diagnoses"] == [item]
+    assert not instance.agent_api("bob", path).get("diagnoses")
+    messages = instance.agent_api("bob", f"/api/coord/rooms/{ROOM}/messages")["messages"]
+    assert [m["body"] for m in messages] == ["before", "withheld"]
+    assert messages[-1]["msg_id"] == item["message_id"]
+
+
 def test_history_provider_failure_remains_an_error(instance):
     agent_send(instance, "before-provider-stop")
     assert instance.cli("coord", "stop").returncode == 0
     assert read_page(instance, expected_status=503)["error"] == "coordination substrate unavailable"
+    report = json.loads(instance.cli("doctor").stdout)
+    item, = [d for d in report["audit"]["diagnoses"] if d["id"] == "coord.unavailable"]
+    assert item["agent"] == "alice" and not item["service_recovery"]
+    rid = item["request_id"]
+    assert instance.agent_api("alice", f"/explain?request_id={rid}")["diagnoses"] == [item]
+    detail = instance.cli("logs", "request", rid, "--instance", item["instance_id"],
+                          "--runtime", item["runtime_id"], "--agent", "alice", "--lines", "1000")
+    assert json.loads(detail.stdout)["diagnoses"] == [item]
     watched = cli(instance, "watch", ROOM, "--once", "--json")
     assert watched.returncode != 0 and not watched.stdout
     assert "coordination substrate unavailable" in watched.stderr
@@ -1221,3 +1441,116 @@ def test_retained_membership_lookups_stay_bounded_after_bootstrap(instance):
             assert db.execute(query, (selected,)).fetchall() == [(selected,)]
         assert db.execute("SELECT EXISTS(SELECT 1 FROM coord_collaboration_grants WHERE room_id=?)",
                           ("unrelated",)).fetchone() == (0,)
+
+
+@pytest.mark.skipif(not Path("/proc/self/exe").exists(), reason="requires verified Linux broker identity")
+def test_doctor_checks_broker_response_and_changed_endpoint(instance):
+    def health():
+        report = json.loads(instance.cli("doctor").stdout)
+        assert report["troubleshooting"]["action"] is None
+        checks = {row["id"]: row for row in report["checks"]}
+        assert checks["pipeline"]["status"] == "pass"
+        return checks["coord"]
+
+    agent_send(instance, "before")
+    record = instance.root / "data/coord/nats/process.json"
+    previous = json.loads(record.read_text())
+    pid = previous["pid"]
+    assert Path(f"/proc/{pid}/exe").resolve() == (instance.root / "data/coord/nats/bin/2.14.5/nats-server").resolve()
+    assert health()["status"] == "pass"
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        paused = health()
+        assert paused["status"] == "fail"
+        assert paused["details"]["local_connection"] == "Connected"
+        assert paused["details"]["broker_response"] == "timeout"
+        assert paused["details"].get("jetstream_disabled") is None
+        assert paused["details"]["recorded_process"] == "matching"
+        assert paused["details"]["endpoint_matches_saved"] is True
+        assert "coord history ROOM" in paused["next_action"]
+    finally:
+        os.kill(pid, signal.SIGCONT)
+    assert health()["status"] == "pass"
+    instance.cli("coord", "stop").check_returncode()
+    stopped = health()
+    assert stopped["status"] == "warn"
+    assert stopped["details"]["recorded_process"] == "absent"
+    assert stopped["details"]["broker_response"] == "unverified"
+    # This fixture allocates a fresh client port on each start.
+    instance.cli("coord", "start").check_returncode()
+    assert json.loads(record.read_text())["client_port"] != previous["client_port"]
+    agent_send(instance, "after")
+    page = instance.agent_api("bob", f"/api/coord/rooms/{ROOM}/messages")
+    assert [m["body"] for m in page["messages"]].count("after") == 1
+    restored = health()
+    assert restored["status"] == "pass"
+    assert restored["details"]["endpoint_matches_saved"] is True
+
+
+def test_doctor_distinguishes_saved_policy_from_broker_and_active_policy(instance):
+    agent_send(instance, "initial")
+    source = instance.policy.read_bytes()
+    try:
+        instance.policy.write_text("invalid toml")
+        report = json.loads(instance.cli("doctor").stdout)
+        checks = {row["id"]: row for row in report["checks"]}
+        assert checks["policy"]["status"] == "fail"
+        assert checks["active_policy"]["details"]["saved_matches_active"] is False
+        assert checks["pipeline"]["status"] == "pass"
+        assert checks["coord"]["status"] == "warn"
+        assert checks["coord"]["details"]["broker_response"] == "responded"
+        assert "identity lookup" in checks["coord"]["next_action"]
+        assert report["troubleshooting"]["action"] is None
+        status, _, _ = request(instance.paths["bob"],
+                               f"http://_safeyolo.proxy.internal/api/coord/rooms/{ROOM}/messages",
+                               headers={"Authorization": f"Bearer {(instance.root / 'data/agent_token').read_text().strip()}"})
+        assert status == 403
+    finally:
+        instance.policy.write_bytes(source)
+    agent_send(instance, "restored")
+    messages = instance.agent_api("bob", f"/api/coord/rooms/{ROOM}/messages")["messages"]
+    assert [m["body"] for m in messages] == ["initial", "restored"]
+
+
+@pytest.mark.skipif(not Path("/proc/self/exe").exists(), reason="requires verified Linux broker identity")
+def test_doctor_checks_jetstream_when_the_connected_client_cannot_read_it(instance, tmp_path):
+    from urllib.request import urlopen
+
+    def wait_for_jetstream(disabled):
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            with urlopen(f"http://127.0.0.1:{instance.nats['monitor_port']}/jsz", timeout=1) as response:
+                if (json.load(response).get("disabled") is True) == disabled:
+                    return
+            time.sleep(0.05)
+        pytest.fail("the fixture broker did not apply its JetStream setting")
+
+    agent_send(instance, "before")
+    nats_dir = instance.root / "data/coord/nats"
+    pid = json.loads((nats_dir / "process.json").read_text())["pid"]
+    assert Path(f"/proc/{pid}/exe").resolve() == (nats_dir / "bin/2.14.5/nats-server").resolve()
+    config = nats_dir / "server.conf"
+    original = config.read_text()
+    assert original.splitlines()[-1].startswith("jetstream {")
+    try:
+        # Keep the existing listener and client connection while JetStream is offline.
+        config.write_text("".join(original.splitlines(keepends=True)[:-1]) + "jetstream: disabled\n")
+        os.kill(pid, signal.SIGHUP)
+        wait_for_jetstream(True)
+        read_page(instance, expected_status=503)
+        dest = tmp_path / "capture"
+        report = json.loads(instance.cli("doctor", "--capture", str(dest)).stdout)
+        checks = {row["id"]: row for row in report["checks"]}
+        coord = checks["coord"]
+        assert coord["status"] == "fail" and "JetStream is disabled" in coord["message"]
+        assert coord["details"]["local_connection"] == "Connected"
+        assert coord["details"]["jetstream_disabled"] is True
+        assert report["troubleshooting"]["action"] is None and checks["pipeline"]["status"] == "pass"
+        saved = json.loads((dest / "before.json").read_text())
+        assert next(row for row in saved["checks"] if row["id"] == "coord")["jetstream_disabled"] is True
+    finally:
+        config.write_text(original)
+        os.kill(pid, signal.SIGHUP)
+        wait_for_jetstream(False)
+    agent_send(instance, "after")
+    assert [message["body"] for message in read_page(instance)["messages"]].count("after") == 1

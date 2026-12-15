@@ -54,6 +54,27 @@ def test_component_private_tests_resolve_from_the_declared_library_path(tmp_path
         "nsm::tests::strict_envelope"]
 
 
+def test_workspace_library_keeps_private_tests_with_the_selected_package(tmp_path):
+    proxy = tmp_path / "proxy"
+    (proxy / "runtime").mkdir(parents=True)
+    (proxy / "src").mkdir()
+    (proxy / "Cargo.toml").write_text('[workspace]\nmembers=["runtime"]\n')
+    (proxy / "runtime/Cargo.toml").write_text(
+        '[package]\nname="safeyolo-proxy-runtime"\n[lib]\npath="../src/lib.rs"\n')
+    (proxy / "src/lib.rs").write_text("mod authority;\n")
+    source = proxy / "src/authority.rs"
+    source.write_text("#[cfg(test)]\nmod tests {\n#[test]\nfn refuses_untrusted_input() {}\n}\n")
+    witness = {"kind": "cargo", "target": "lib", "module": "authority::tests",
+               "package": "safeyolo-proxy-runtime", "owner": "proxy/src/authority.rs",
+               "paths": ["proxy/src/authority.rs"]}
+    catalogue.validate_cargo_source(witness, tmp_path)
+    node, = catalogue.resolve(witness, witness["paths"][0], tmp_path)
+    for package, selected in [("safeyolo-proxy-runtime", True), ("safeyolo-policy", False)]:
+        command = {"tokens": ["scripts/cargo_with_space.sh", "test", "--manifest-path",
+                              "proxy/Cargo.toml", "-p", package, "--lib"]}
+        assert catalogue.cargo_selected(witness, node, command) is selected
+
+
 @pytest.fixture
 def catalogue_root(tmp_path, monkeypatch):
     for path in ("tests/blackbox/host/identity", "docs", ".github/workflows"):

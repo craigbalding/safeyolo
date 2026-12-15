@@ -940,7 +940,10 @@ async fn cancelled_buffered_request_before_driver_records_one_error() {
 fn production_container_source_dispatch_stays_reproducible() {
     let python = std::env::var_os("SAFEYOLO_SOURCE_PYTHON")
         .expect("set SAFEYOLO_SOURCE_PYTHON to the retained source environment");
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("tests");
     let output = std::process::Command::new(python)
         .arg(tests.join("production_dispatch.py"))
         .arg("--check")

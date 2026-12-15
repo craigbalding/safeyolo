@@ -15,23 +15,26 @@ from pathlib import Path
 import pytest
 import yaml
 
-from scripts import diagnose_ci_apt
+from scripts import diagnose_ci_apt, select_ci_checks
 from tools.assurance.blackbox_changes import referenced_helpers
+
+# Use the safe C emitter for large workflow fixtures when available.
+WORKFLOW_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "proxy-rust.yml"
 
 
-MAC_TEST_CONFIG = "${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1' || '' }}"
+MAC_TEST_CONFIG = "${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1 --config profile.release.package.safeyolo-proxy-runtime.opt-level=1' || '' }}"
 
 
 def rust_workflow() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    return select_ci_checks.parse_workflow_yaml(WORKFLOW.read_text(encoding="utf-8"))
 
 
 def test_native_workflow_contracts_use_required_general_ci_without_a_native_duplicate():
     native = rust_workflow()["jobs"]["focused-pr"]["steps"]
     assert not any("tests/test_proxy_rust_ci_events.py" in step.get("run", "") for step in native)
-    general = yaml.safe_load(WORKFLOW.with_name("ci.yml").read_text())["jobs"]["test-addons"]["steps"]
+    general = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("ci.yml").read_text())["jobs"]["test-addons"]["steps"]
     selected = [step for step in general if "tests/test_proxy_rust_ci_events.py" in step.get("run", "")]
     assert {step["name"] for step in selected} == {
         "Test changed CI selectors without a product build", "Quick runner and workflow checks",
@@ -40,7 +43,7 @@ def test_native_workflow_contracts_use_required_general_ci_without_a_native_dupl
 
 
 def executor_workflow() -> dict:
-    return yaml.safe_load(WORKFLOW.with_name("host-executor.yml").read_text(encoding="utf-8"))
+    return select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("host-executor.yml").read_text(encoding="utf-8"))
 
 
 def test_native_workflow_can_be_read_by_the_trusted_assurance_checker():
@@ -361,7 +364,7 @@ def test_ready_transition_does_not_cancel_the_same_head_focused_run() -> None:
     workflow = rust_workflow()
     assert workflow["concurrency"]["group"] == (
         "${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-"
-        "${{ inputs.packages_only && inputs.package_architecture || '' }}"
+        "${{ inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '') }}"
     )
     assert workflow["concurrency"]["cancel-in-progress"] == "${{ github.event.action != 'ready_for_review' }}"
     assert "ready_for_review" in workflow[True]["pull_request"]["types"]
@@ -379,7 +382,7 @@ def cancels_run(workflow: dict, running_event: str, incoming_event: str,
         rendered = concurrency["group"]
         for key, value in (("workflow", workflow["name"]), ("ref", ref), ("event_name", event)):
             rendered = rendered.replace("${{ github." + key + " }}", value)
-        rendered = rendered.replace("${{ inputs.packages_only && inputs.package_architecture || '' }}", packages)
+        rendered = rendered.replace("${{ inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '') }}", packages)
         assert "${{" not in rendered, rendered
         return rendered
 
@@ -399,6 +402,11 @@ def test_package_dispatch_does_not_cancel_contracts_or_another_package_group():
                            running_packages="amd64", incoming_packages="arm64")
     assert cancels_run(workflow, "workflow_dispatch", "workflow_dispatch",
                        running_packages="amd64", incoming_packages="amd64")
+    for other in ("", "all", "amd64", "arm64"):
+        assert not cancels_run(workflow, "workflow_dispatch", "workflow_dispatch",
+                               running_packages=other, incoming_packages="policy-proxy")
+        assert not cancels_run(workflow, "workflow_dispatch", "workflow_dispatch",
+                               running_packages="policy-proxy", incoming_packages=other)
 
 
 @pytest.mark.parametrize("workflow_name,full_event", [
@@ -409,7 +417,7 @@ def test_package_dispatch_does_not_cancel_contracts_or_another_package_group():
     ("codeql.yml", "schedule"),
 ])
 def test_full_admissions_and_quick_updates_do_not_cancel_each_other(workflow_name, full_event):
-    workflow = yaml.safe_load(WORKFLOW.with_name(workflow_name).read_text())
+    workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name(workflow_name).read_text())
     assert full_event in workflow[True]
     assert not cancels_run(workflow, full_event, "push")
     assert not cancels_run(workflow, "push", full_event)
@@ -421,7 +429,7 @@ def test_full_admissions_and_quick_updates_do_not_cancel_each_other(workflow_nam
     ("pull_request", "refs/pull/123/merge"),
 ])
 def test_superseded_quick_runs_still_cancel(workflow_name, event, ref):
-    workflow = yaml.safe_load(WORKFLOW.with_name(workflow_name).read_text())
+    workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name(workflow_name).read_text())
     assert cancels_run(workflow, event, event, ref, "synchronize")
 
 
@@ -431,7 +439,6 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     assert "github.event.action != 'ready_for_review'" in job["if"]
     for changed in ("rust", "guest", "linux"):
         assert f"needs.native-changes.outputs.{changed} == 'true'" in job["if"]
-    assert job["runs-on"] == "ubuntu-latest"
     assert "CARGO_BUILD_JOBS" not in job["env"]
     assert job["needs"] == ["native-changes", "recheck-ubuntu"]
     checkout = job["steps"][0]
@@ -439,20 +446,24 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     classification = rust_workflow()["jobs"]["native-changes"]
     assert " ".join(classification["if"].split()) == (
         "github.event_name == 'push' || "
-        "(github.event_name == 'pull_request' && github.event.action != 'ready_for_review')"
+        "(github.event_name == 'pull_request' && github.event.action != 'ready_for_review') || "
+        "(github.event_name == 'workflow_dispatch' && inputs.policy_proxy_only)"
     )
     assert "git rev-parse HEAD" in classification["steps"][1]["run"]
     steps = {step["name"]: step for step in job["steps"] if "name" in step}
     assert "socat" in steps["Install preview test system dependency"]["run"]
     step_names = list(steps)
     assert step_names.index("Install preview test system dependency") < step_names.index(
-        "Test native desktop presentation and host entry"
+        "Test native desktop and approval process contracts"
     )
-    native = steps["Test focused native boundaries"]
-    assert native["if"] == "needs.native-changes.outputs.rust == 'true'"
-    assert steps["Check Rust formatting and lint"]["if"] == "needs.native-changes.outputs.rust == 'true'"
+    native = steps["Test focused runtime logic"]
+    assert native["if"] == "needs.native-changes.outputs.runtime_private_tests == 'true'"
+    assert steps["Check Rust formatting and lint"]["if"] == (
+        "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || "
+        "needs.native-changes.outputs.component_tests == 'true'")
     assert steps["Install the pinned Rust toolchain"]["if"] == (
-        "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'"
+        "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || "
+        "needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'"
     )
     cli_build = steps["Build Linux production inputs"]
     cli_check = steps["Record the native CLI contract witness"]
@@ -489,18 +500,22 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
         "cli/tests/test_sockets.py",
         "tests/test_proxy_rust_coord_fixture.py",
         "tests/test_proxy_cutover_deletion_map.py",
-        "--test desktop_native --test native_host_cli",
+        "tests/proxy_contracts/test_native_desktop.py",
+        "tests/proxy_contracts/test_native_desktop_delegation.py",
+        "tests/proxy_contracts/test_native_web_publication.py",
+        "tests/proxy_contracts/test_native_agent_lifecycle.py",
         "tests/test_native_runtime_dependency.py",
         "tests/test_blackbox_harness.py",
         "tests/proxy_contracts/test_readiness.py",
         "tests/proxy_contracts/test_first_agent_launch.py",
         "cli/tests/test_host_setup_scripts.py::test_claude_host_state_choice_controls_auth_preferences_and_extensions",
         "cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links",
-        "cargo_with_space.sh test --release --locked --test agent_api_audit",
-        "cargo_with_space.sh test --release --locked --test gateway_workflow oauth_refresh_reaches_origin_once_and_shared_flight_reuses_token -- --exact",
-        "cargo_with_space.sh test --release --locked --manifest-path src/audit/Cargo.toml",
-        "cargo_with_space.sh test --release --locked -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-boot -p safeyolo-flow-store -p safeyolo-request-trace",
-        "cargo_with_space.sh test --release --locked -p safeyolo-proxy --test native_configuration --test native_boot",
+        "-p safeyolo-proxy-runtime --lib -- agent_api:: tls::tests",
+        "native_configuration_tests host_commands::boot_tests",
+        "tests/proxy_contracts/test_native_oauth_refresh.py",
+        "cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-audit-log",
+        "cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-circuits",
+        "cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-boot",
     ):
         assert required in runs
     assert "../scripts/cargo_with_space.sh test --release --locked --lib" not in native["run"].splitlines()
@@ -605,43 +620,57 @@ def test_production_diagnostics_check_the_retained_executable_and_panic(tmp_path
         assert not (tmp_path / "python-call").exists()
 
 
-@pytest.mark.parametrize("failure", [None, "component", "integration"])
-def test_focused_native_boundaries_preserve_component_and_caller_failures(tmp_path, failure):
+@pytest.mark.parametrize("name,target", [
+    ("Test focused runtime logic", "-p safeyolo-proxy-runtime --lib"),
+    ("Test the affected audit component", "-p safeyolo-audit-log"),
+    ("Test the affected boot component", "-p safeyolo-boot"),
+])
+@pytest.mark.parametrize("failure", [False, True])
+def test_focused_native_boundaries_preserve_component_and_caller_failures(tmp_path, name, target, failure):
     steps = rust_workflow()["jobs"]["focused-pr"]["steps"]
-    focused = next(step for step in steps if step.get("name") == "Test focused native boundaries")
-    runs = "\n".join(step.get("run", "") for step in steps)
-    assert "--lib --no-run" not in runs
-    assert "test --release --locked --lib" not in runs
-    assert not any(step.get("id") == "linux_share_test" for step in steps)
-    assert not any(step.get("with", {}).get("name") == "linux-share-test-amd64-production" for step in steps)
-    for artifact in ("linux-host-amd64-production", "linux-guest-amd64-production"):
-        retained = next(step for step in steps if step.get("with", {}).get("name") == artifact)
-        producer = next(step for step in steps if step.get("id") == "linux_host_inputs")
-        assert steps.index(producer) < steps.index(retained) < steps.index(focused)
+    focused = next(step for step in steps if step.get("name") == name)
+    assert not any("--test agent_api_audit" in step.get("run", "") or
+                   "--test native_configuration" in step.get("run", "") or
+                   "--test native_boot" in step.get("run", "") for step in steps)
     (tmp_path / "scripts").mkdir()
-    (tmp_path / "proxy").mkdir()
     cargo = tmp_path / "scripts/cargo_with_space.sh"
-    cargo.write_text(
-        '#!/bin/sh\nprintf "%s\n" "$*" >> "$FIXTURE_CALLS"\n'
-        'case "$*" in\n'
-        '  *src/audit/Cargo.toml*) [ "$FIXTURE_FAILURE" != component ] || exit 17 ;;\n'
-        '  *native_configuration*) [ "$FIXTURE_FAILURE" != integration ] || exit 23 ;;\n'
-        'esac\n'
-    )
+    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest network_guard::trace_tests::case ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nexit "$FIXTURE_EXIT"\n')
     cargo.chmod(0o755)
     calls = tmp_path / "calls"
     result = subprocess.run(
         ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", focused["run"]],
-        cwd=tmp_path / "proxy", capture_output=True, text=True,
-        env=dict(os.environ, BASH_ENV=os.devnull, FIXTURE_CALLS=str(calls),
-                 FIXTURE_FAILURE=failure or ""), timeout=10,
+        cwd=tmp_path, capture_output=True, text=True,
+        env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path), FIXTURE_CALLS=str(calls), FIXTURE_EXIT="23" if failure else "0"),
+        timeout=10,
     )
-    assert result.returncode == {None: 0, "component": 17, "integration": 23}[failure], result.stderr
-    executed = calls.read_text().splitlines()
-    assert any("agent_api_audit" in line for line in executed)
-    assert any("src/audit/Cargo.toml" in line for line in executed)
-    assert any("native_configuration" in line for line in executed) == (failure != "component")
-    assert any("command_centre_lifecycle" in line for line in executed) == (failure is None)
+    assert result.returncode == (23 if failure else 0), result.stderr
+    assert target in calls.read_text()
+    assert len(calls.read_text().splitlines()) == (1 if failure or "runtime" in target else 2)
+    process = next(step for step in steps if step.get("name") == "Test native OAuth refresh process contracts")
+    assert "cargo" not in process["run"] and "test_native_oauth_refresh.py" in process["run"]
+
+
+@pytest.mark.parametrize("missing", [
+    "agent_api::audit_tests", "agent_api::read_tests", "agent_api::agents_tests", "agent_api::declarations_tests", "agent_api::explain_tests", "agent_api::flow_details_tests", "agent_api::flows_tests", "agent_api::memory_tests", "agent_api::trace_tests", "tls::tests", "native_configuration_tests", "host_commands::boot_tests", "host_lifecycle::service_process::tests", "network_guard::trace_tests", "summary",
+])
+def test_private_runtime_step_refuses_missing_test_witnesses(tmp_path, missing):
+    step = next(step for step in rust_workflow()["jobs"]["focused-pr"]["steps"]
+                if step.get("name") == "Test focused runtime logic")
+    output = [f"test {module}::case ... ok" for module in (
+        "agent_api::audit_tests", "agent_api::read_tests", "agent_api::agents_tests", "agent_api::declarations_tests", "agent_api::explain_tests", "agent_api::flow_details_tests", "agent_api::flows_tests", "agent_api::memory_tests", "agent_api::trace_tests", "tls::tests", "native_configuration_tests", "host_commands::boot_tests", "host_lifecycle::service_process::tests", "network_guard::trace_tests",
+    ) if module != missing]
+    output.append(f"test result: ok. {0 if missing == 'summary' else 29} passed; 0 failed;")
+    report = tmp_path / "cargo-output"
+    report.write_text("\n".join(output) + "\n")
+    (tmp_path / "scripts").mkdir()
+    cargo = tmp_path / "scripts/cargo_with_space.sh"
+    cargo.write_text(f"#!/bin/sh\ncat {shlex.quote(str(report))}\n")
+    cargo.chmod(0o755)
+    result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path,
+                            env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path)),
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 1, (result.stdout, result.stderr)
+
 
 
 @pytest.mark.parametrize("failure", [None, "preparation", "build", "project", "package", "policy", "factory", "host", "cancelled"])
@@ -664,7 +693,7 @@ def run_installed_group_controls(tmp_path, failure, retained_reports=None):
     assert sum("time scripts/build_host_packages.sh --directory" in step.get("run", "") for step in steps) == 1
     assert steps.index(build) < steps.index(tests)
     diagnostics = next(step for step in steps if step.get("name") == "Retain runtime preparation and installed policy diagnostics")
-    native_tests = next(step for step in steps if step.get("name") == "Test native desktop presentation and host entry")
+    native_tests = next(step for step in steps if step.get("name") == "Test native desktop and approval process contracts")
     assert steps.index(tests) < steps.index(diagnostics) < steps.index(native_tests)
     discovery = next(step for step in steps if step.get("name") == "Test native human CLI contracts")
     cli_build = next(step for step in steps if step.get("id") == "linux_host_inputs")
@@ -815,7 +844,7 @@ def test_quick_coord_fixture_preserves_producer_and_consumer_failures(tmp_path, 
     tools.mkdir()
     shutil.copyfile(WORKFLOW.parents[2] / "tools/review_evidence.py", tools / "review_evidence.py")
     (tmp_path / ".gitignore").write_text("*\n")
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "init", "-q", "--template="], cwd=tmp_path, check=True)
     subprocess.run(["git", "add", "-f", ".gitignore"], cwd=tmp_path, check=True)
     subprocess.run(["git", "-c", "user.name=CI test", "-c", "user.email=ci@example.invalid",
                     "commit", "-qm", "fixture"], cwd=tmp_path, check=True)
@@ -885,6 +914,7 @@ def test_package_dispatch_keeps_existing_producer_identity_profile_and_retention
     workflow = rust_workflow()
     inputs = workflow[True]["workflow_dispatch"]["inputs"]
     assert inputs["packages_only"]["default"] is False
+    assert inputs["policy_proxy_only"]["default"] is False
     assert inputs["package_architecture"]["options"] == ["all", "amd64", "arm64"]
     job = workflow["jobs"]["guest-inputs"]
     assert job["needs"] == "package-inputs"
@@ -902,12 +932,12 @@ def test_package_dispatch_keeps_existing_producer_identity_profile_and_retention
 
 @pytest.mark.parametrize("workflow_name", ["ci.yml", "proxy-rust.yml"])
 def test_linux_input_callers_pin_the_supported_ubuntu_runtime_baseline(workflow_name):
-    workflow = yaml.safe_load(WORKFLOW.with_name(workflow_name).read_text())
+    workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name(workflow_name).read_text())
     caller = workflow["jobs"]["guest-inputs"]
     assert caller["uses"] == "./.github/workflows/guest-test-inputs.yml"
     assert caller["with"]["architecture"] == "${{ matrix.architecture }}"
     assert caller["with"]["profile"] == "production"
-    shared = yaml.safe_load(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
+    shared = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
     assert shared[True]["workflow_call"]["inputs"]["architecture"]["default"] == "amd64"
     build = shared["jobs"]["build"]
     assert build["runs-on"] == (
@@ -922,10 +952,23 @@ def test_linux_input_callers_pin_the_supported_ubuntu_runtime_baseline(workflow_
     assert '--hyperlight-artifacts "$RUNNER_TEMP/hyperlight" --profile production' in package
 
 
+def test_coord_input_publisher_uses_the_documented_linux_baseline() -> None:
+    jobs = rust_workflow()["jobs"]
+    assert jobs["coord-client"]["runs-on"] == "${{ matrix.os }}"
+    for name in ("Record the required host and guest Coord inputs", "Retain the required host and guest Coord inputs"):
+        scoped = next(step for step in jobs["coord-client"]["steps"] if step.get("name") == name)
+        shared = next(step for step in jobs["focused-pr"]["steps"] if step.get("name") == name)
+        scoped_guard = scoped["if"]
+        assert "github.ref_name == github.event.repository.default_branch" in scoped_guard
+        assert "needs.native-changes.outputs.coord_source == 'true'" in scoped_guard
+        assert shared == scoped | {"if": scoped_guard.replace(
+            "runner.os == 'Linux'", "needs.native-changes.outputs.shared_linux_coord == 'true'")}
+
+
 def test_full_matrix_is_overnight_or_explicit_and_uses_the_exact_head() -> None:
     job = rust_workflow()["jobs"]["contracts"]
     assert " ".join(job["if"].split()) == (
-        "github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only)"
+        "github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only)"
     )
     assert job["strategy"]["matrix"]["os"] == ["ubuntu-latest", "macos-latest"]
     checkout = job["steps"][0]
@@ -995,7 +1038,7 @@ def test_overnight_compilation_prepares_shared_outputs_then_keeps_all_release_ta
     )
     assert integration["run"] == (
         f"../scripts/cargo_with_space.sh {MAC_TEST_CONFIG} test --release --locked "
-        "--test 'agent_api*' --test 'native*' --no-run --timings --verbose"
+        "-p safeyolo-proxy --test 'native*' --no-run --timings --verbose"
     )
     assert complete["run"] == (
         f"../scripts/cargo_with_space.sh {MAC_TEST_CONFIG} test --release --locked --no-run --timings --verbose"
@@ -1128,8 +1171,8 @@ def test_overnight_host_selection_exports_the_downloaded_coord(tmp_path):
 
 
 def test_existing_graph_integrity_check_runs_for_quick_cli_and_before_guest_compilation():
-    ci = yaml.safe_load(WORKFLOW.with_name("ci.yml").read_text())
-    inputs = yaml.safe_load(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
+    ci = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("ci.yml").read_text())
+    inputs = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
     for job, check_name, following in (
         (ci["jobs"]["test-cli"], "Check acceptance tool source bindings", "Quick CLI checks"),
         (inputs["jobs"]["build"], "Check acceptance tool source bindings before compilation", "Build Linux guest executables and receipts"),
@@ -1202,7 +1245,8 @@ def test_quick_native_runner_preparation_preserves_cargo_admission(tmp_path, fai
         command.chmod(0o755)
     env = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", BASH_ENV=os.devnull,
                FIXTURE_FAILURE=failure or "", FIXTURE_SDK=str(sdk), FIXTURE_CARGO_CALLS=str(calls),
-               CARGO_TARGET_DIR=str(target), SAFEYOLO_CARGO_SPACE_POLL_SECONDS="1")
+               CARGO_TARGET_DIR=str(target), SAFEYOLO_CARGO_SPACE_POLL_SECONDS="1",
+               RUST_SOURCE="true", COMPONENT_TESTS="false", RUNTIME_PRIVATE_TESTS="false")
     env.pop("SAFEYOLO_CARGO_RESERVE_GIB", None)
     # Unspecified Linux Actions steps run Bash -e, without pipefail or nounset.
     preparation = subprocess.run(["bash", "-e", "-c", prepare["run"]], cwd=tmp_path,
@@ -1232,10 +1276,10 @@ def test_quick_native_runner_preparation_preserves_cargo_admission(tmp_path, fai
 
 def test_native_producers_and_consumers_share_the_existing_compatible_dependency_cache():
     """The pinned action's shared-key replaces its automatic per-job prefix."""
-    shared = yaml.safe_load(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
+    shared = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
     executor = executor_workflow()
     for workflow in (rust_workflow(), shared, executor):
-        for job in workflow["jobs"].values():
+        for job_id, job in workflow["jobs"].items():
             for step in job.get("steps", []):
                 if not str(step.get("uses", "")).startswith("Swatinem/rust-cache@"):
                     continue
@@ -1246,8 +1290,13 @@ def test_native_producers_and_consumers_share_the_existing_compatible_dependency
                     assert "key" not in options
                     assert options["cache-bin"] is False
                     continue
-                focused = next((name for name in ("policy-control", "coord-client", "storage-components", "project-contracts")
-                                if job is workflow["jobs"].get(name)), None)
+                focused = {
+                    "policy-control": "policy-control",
+                    "coord-client": "coord-client",
+                    "coord-client-macos": "coord-client",
+                    "storage-components": "storage-components",
+                    "project-contracts": "project-contracts",
+                }.get(job_id)
                 profile = "development" if focused == "storage-components" else "production"
                 expected = (f"{profile}-{focused}" if focused else "production-focused-pr") if workflow is not shared else "${{ inputs.profile }}-focused-pr"
                 assert options["shared-key"] == expected
@@ -1265,7 +1314,7 @@ def test_native_producers_and_consumers_share_the_existing_compatible_dependency
 
 def test_rust_caches_use_the_selected_compiler_without_disabling_compatibility_hashes():
     for path in WORKFLOW.parent.glob("*.yml"):
-        workflow = yaml.safe_load(path.read_text())
+        workflow = select_ci_checks.parse_workflow_yaml(path.read_text())
         for job in workflow["jobs"].values():
             for index, step in enumerate(job.get("steps", [])):
                 if not str(step.get("uses", "")).startswith("Swatinem/rust-cache@"):
@@ -1282,7 +1331,10 @@ def test_rust_caches_use_the_selected_compiler_without_disabling_compatibility_h
                 assert selection["working-directory"] == "proxy"
                 assert "rustup show active-toolchain" in selection["run"]
                 assert "RUSTUP_TOOLCHAIN=%s" in selection["run"]
-                assert selection.get("if") in (None, step.get("if"))
+                compiler_condition, cache_condition = selection.get("if"), step.get("if")
+                assert compiler_condition in (None, cache_condition) or (
+                    isinstance(cache_condition, str) and cache_condition.startswith(f"{compiler_condition} && (")
+                )
 
 
 @pytest.mark.parametrize("ambient", ["1.98.1", "1.99.0"])
@@ -1335,7 +1387,7 @@ def test_hyperlight_adapter_proof_preserves_both_platforms_without_other_builds(
     assert caller["needs"] == "native-changes"
     assert "outputs.hyperlight == 'true'" in caller["if"]
     assert "outputs.reuse_hyperlight != 'true'" in caller["if"]
-    workflow = yaml.safe_load(WORKFLOW.with_name("hyperlight-adapter.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("hyperlight-adapter.yml").read_text())
     assert workflow[True] == {"workflow_call": None}
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["env"] == {"SAFEYOLO_CARGO_SPACE_POLL_SECONDS": "1"}
@@ -1370,11 +1422,15 @@ def test_operator_cli_fixture_job_runs_both_external_component_targets():
     assert "outputs.rust != 'true'" in job["if"]
     assert job["permissions"] == {"contents": "read"}
     assert job["steps"][0]["with"]["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
-    step = job["steps"][-1]
+    step = next(s for s in job["steps"] if s.get("name") == "Test the operator CLI component fixtures")
     assert step["working-directory"] == "proxy"
-    command = shlex.split(step["run"].replace("\\\n", " ").splitlines()[-1])
-    assert command == ["../scripts/cargo_with_space.sh", "test", "--locked", "--manifest-path",
-                       "src/operator_cli/Cargo.toml", "--test", "operator_contract", "--test", "terminal_input"]
+    commands = [shlex.split(line) for line in step["run"].splitlines() if "cargo_with_space.sh" in line]
+    component = ["../scripts/cargo_with_space.sh", "test", "--locked", "--manifest-path", "src/operator_cli/Cargo.toml"]
+    assert commands == [component, component[:-1] + ["operator-output/Cargo.toml"]]
+    shared = job["steps"][-1]
+    assert shared["if"] == "needs.native-changes.outputs.operator_cli_no_default_tests == 'true'"
+    assert shared["working-directory"] == "proxy"
+    assert shlex.split(shared["run"]) == [*component, "--no-default-features"]
     manifest = tomllib.loads((root / "proxy/src/operator_cli/Cargo.toml").read_text())
     assert {target["name"]: target["path"] for target in manifest["test"]} == {
         "terminal_input": "../../component-tests/operator_cli_terminal.rs",
@@ -1394,16 +1450,21 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert set(jobs["native-changes"]["outputs"]) == {
         "rust", "linux", "macos", "guest", "guest_command_tests", "executor", "hyperlight", "storage_components_only", "storage_callers", "policy",
         "coord", "coord_source", "policy_tests", "policy_unit_tests", "policy_source", "policy_matching_tests", "circuit_tests", "circuit_unit_tests",
-        "coord_tests", "project", "cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "operator_cli_component_tests",
-        "shared_linux_process",
-        "project_source", "project_tests", "project_launch_tests", "guest_verifier", "gateway_tests",
-        "reuse_linux", "reuse_macos", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
+        "coord_tests", "coord_timeline_only", "project", "cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "operator_cli_component_tests", "operator_cli_no_default_tests",
+        "shared_linux_process", "shared_linux_coord",
+        "project_source", "project_tests", "project_launch_tests", "project_coord_tests", "guest_verifier", "gateway_tests",
+        "proxy_dependency_tests", "runtime_private_tests", "component_tests", "gateway_refresh_tests",
+        "inspection_tests", "audit_tests", "archive_tests", "boot_tests", "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests",
+        "reuse_linux", "reuse_macos", "reuse_macos_coord", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
+        "reuse_policy", "reuse_project", "reuse_process_linux", "reuse_process_macos",
+        "pending_policy", "pending_project", "pending_process_linux", "pending_process_macos",
     }
     assert not any("download-artifact@" in step.get("uses", "") for step in job["steps"])
     assert job["runs-on"] == "macos-latest"
     runs = "\n".join(step.get("run", "") for step in job["steps"])
     assert "test_vm_control.py" in runs
-    assert "--test native_host_identity" in runs
+    assert "--test native_host_identity" not in runs
+    assert "tests/proxy_contracts/test_native_host_cli.py" in runs
     assert "test_vm_diagnostics.py" in runs
     assert "tests/test_native_runtime_dependency.py" in runs
     assert "tests/proxy_contracts --proxy-backend rust" not in runs
@@ -1491,7 +1552,7 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     shutil.copyfile(WORKFLOW.parents[2] / "scripts/cargo_cache_source_times.py", scripts / "cargo_cache_source_times.py")
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "init", "-q", "--template="], cwd=tmp_path, check=True)
     result = subprocess.run(["bash", "-e", "-c", enable["run"]], cwd=tmp_path, capture_output=True, text=True,
                             env=dict(os.environ, GITHUB_ENV=str(environment), RUNNER_TEMP=str(tmp_path),
                                      CARGO_TARGET_DIR=str(tmp_path / "target"), CARGO_INCREMENTAL="0"))
@@ -1501,11 +1562,69 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
 
 def test_native_build_jobs_use_available_cpus():
     jobs = rust_workflow()["jobs"]
-    shared = yaml.safe_load(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
+    shared = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
     for job in [executor_workflow()["jobs"]["host-executor"], jobs["focused-pr"], jobs["macos-pr"],
                 jobs["contracts"], shared["jobs"]["macos-host"]]:
         assert "CARGO_BUILD_JOBS" not in job["env"]
         assert all("CARGO_BUILD_JOBS" not in step.get("env", {}) for step in job["steps"])
+
+
+@pytest.mark.parametrize("job_name,build_id", [
+    ("native-process-contracts", "process_build"),
+    ("policy-control", "policy_build"),
+    ("project-contracts", "project_build"),
+])
+def test_focused_runtime_cache_keeps_outputs_and_only_restores_matching_source_times(tmp_path, job_name, build_id):
+    steps = rust_workflow()["jobs"][job_name]["steps"]
+    restore = next(step for step in steps if step.get("id") == "workspace_cache")
+    dependency = steps[steps.index(restore) - 1]
+    prepare = steps[steps.index(restore) + 1]
+    build = next(step for step in steps if step.get("id") == build_id)
+    prune, save = steps[-2:]
+    assert dependency["uses"].startswith("Swatinem/rust-cache@")
+    # Preserve the build and unit-test guard when executable inputs are reused.
+    assert dependency["if"] == restore["if"] == prepare["if"]
+    assert steps.index(prepare) < steps.index(build) < steps.index(prune)
+    assert restore["with"]["path"] == save["with"]["path"] == "proxy/target"
+    key = restore["with"]["key"]
+    assert key.startswith(restore["with"]["restore-keys"].strip())
+    assert key.endswith("-${{ env.SAFEYOLO_BUILD_REVISION }}")
+    assert all(value in key for value in ("${{ github.job }}", "${{ runner.os }}", "${{ runner.arch }}",
+                                          "${{ env.RUSTUP_TOOLCHAIN }}", "'scripts/cargo_cache_source_times.py'"))
+    assert save["with"]["key"] == "${{ steps.workspace_cache.outputs.cache-primary-key }}"
+    assert prune["if"] == save["if"]
+    for cancelled, outcome, hit, expected in (
+        (False, "success", "false", True), (False, "success", "true", False),
+        (False, "skipped", "", False), (True, "success", "false", False),
+    ):
+        condition = save["if"].removeprefix("${{").removesuffix("}}").strip()
+        condition = condition.replace("!cancelled()", str(not cancelled).lower())
+        condition = condition.replace("steps.workspace_cache.outcome", repr(outcome))
+        condition = condition.replace("steps.workspace_cache.outputs.cache-hit", repr(hit))
+        assert eval(condition.replace("&&", " and "), {"__builtins__": {}, "true": True, "false": False}) == expected
+
+    (tmp_path / "scripts").symlink_to(WORKFLOW.parents[2] / "scripts", target_is_directory=True)
+    subprocess.run(["git", "init", "-q", "--template="], cwd=tmp_path, check=True)
+    unchanged, changed = (tmp_path / name for name in ("unchanged.rs", "changed.rs"))
+    for source in (unchanged, changed):
+        source.write_text("original source")
+        os.utime(source, ns=(1_000_000_000, 1_000_000_001))
+    subprocess.run(["git", "add", "unchanged.rs", "changed.rs"], cwd=tmp_path, check=True)
+    environment = tmp_path / "job-env"
+    environment.write_text("CARGO_INCREMENTAL=0\n")
+    command_env = dict(os.environ, GITHUB_ENV=str(environment), RUNNER_OS="Linux", CARGO_BUILD_JOBS="7")
+    result = subprocess.run(["bash", "-e", "-c", prune["run"]], cwd=tmp_path,
+                            capture_output=True, text=True, env=command_env)
+    assert result.returncode == 0, result.stderr
+    changed.write_text("changed implementation")
+    os.utime(unchanged, None)
+    result = subprocess.run(["bash", "-e", "-c", prepare["run"]], cwd=tmp_path,
+                            capture_output=True, text=True, env=command_env)
+    assert result.returncode == 0, result.stderr
+    assert unchanged.stat().st_mtime_ns == 1_000_000_001
+    assert changed.stat().st_mtime_ns > 1_000_000_001
+    assert changed.read_text() == "changed implementation"
+    assert environment.read_text().splitlines()[-2:] == ["CARGO_BUILD_JOBS=7", "CARGO_INCREMENTAL=1"]
 
 
 @pytest.mark.parametrize("event,selected,packages,cancelled,failed,expected", [
@@ -1519,8 +1638,9 @@ def test_native_build_jobs_use_available_cpus():
     ("schedule", "", False, True, False, False),
     ("push", "true", False, False, True, False),
 ])
+@pytest.mark.parametrize("policy_proxy", [False, True])
 def test_executor_selection_preserves_full_triggers_and_package_only_dispatch(
-    event, selected, packages, cancelled, failed, expected,
+    event, selected, packages, cancelled, failed, expected, policy_proxy,
 ):
     job = rust_workflow()["jobs"]["host-executor"]
     assert job["needs"] == "native-changes"
@@ -1529,11 +1649,12 @@ def test_executor_selection_preserves_full_triggers_and_package_only_dispatch(
     for key, value in (("github.event_name", repr(event)), ("github.event.action", "''"),
                        ("needs.native-changes.outputs.executor", repr(selected)),
                        ("inputs.packages_only", str(packages)), ("cancelled()", str(cancelled)),
+                       ("inputs.policy_proxy_only", str(policy_proxy)),
                        ("failure()", str(failed))):
         condition = condition.replace(key, value)
     condition = condition.replace("!True", "False").replace("!False", "True")
     condition = condition.replace("&&", "and").replace("||", "or")
-    assert eval(condition, {"__builtins__": {}}, {}) == expected
+    assert eval(condition, {"__builtins__": {}}, {}) == (expected and not policy_proxy)
     workflow = executor_workflow()
     assert workflow[True] == "workflow_call"
     steps = workflow["jobs"]["host-executor"]["steps"]
@@ -1591,43 +1712,44 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
 @pytest.mark.parametrize("path,expected,matcher", [
     ("tests/reference/safeyolo/platform/linux.py", {"linux": "true"}, "available"),
     ("tests/reference/safeyolo/platform/darwin.py", {"macos": "true"}, "available"),
-    ("proxy/src/host_platform.rs", {"rust": "true", "linux": "true", "macos": "true"}, "available"),
-    ("proxy/src/host_boot/lib.rs", {"rust": "true", "linux": "true", "macos": "true"}, "available"),
-    ("proxy/component-tests/boot.rs", {"rust": "true"}, "available"),
+    ("proxy/src/host_platform.rs", {"rust": "true", "linux": "true", "macos": "true", "runtime_private_tests": "true"}, "available"),
+    ("proxy/src/host_boot/lib.rs", {"rust": "true", "linux": "true", "macos": "true", "component_tests": "true", "boot_tests": "true"}, "available"),
+    ("proxy/component-tests/boot.rs", {"component_tests": "true", "boot_tests": "true"}, "available"),
     ("proxy/src/flow_store/query.rs", {"storage_components_only": "true", "storage_callers": "true"}, "available"),
     ("proxy/component-tests/request-trace/tests.rs", {"storage_components_only": "true", "storage_callers": "false"}, "available"),
-    (("proxy/src/trace/lib.rs", "proxy/src/http.rs"), {"rust": "true"}, "available"),
+    (("proxy/src/trace/lib.rs", "proxy/src/http.rs"), {"rust": "true", "runtime_private_tests": "true", "component_tests": "true", "trace_tests": "true"}, "available"),
     ("host-executor/src/package.rs", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("proxy/tests/fixtures/host_execution/package.json", {"rust": "true", "executor": "true"}, "available"),
     ("scripts/build_host_executor.py", {"executor": "true"}, "available"),
-    ("scripts/build_host_packages.py", {"executor": "true"}, "available"),
-    ("scripts/rust_build_identity.rs", dict.fromkeys(("rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
-    ("proxy/rust-toolchain.toml", dict.fromkeys(("hyperlight", "rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    ("scripts/build_host_packages.py", {}, "available"),
+    ("scripts/rust_build_identity.rs", dict.fromkeys((*select_ci_checks.FULL_NATIVE_CHECKS, 'guest_command_tests', 'executor',), "true"), "available"),
+    ("proxy/rust-toolchain.toml", dict.fromkeys((*select_ci_checks.FULL_NATIVE_CHECKS, 'hyperlight', 'guest_command_tests', 'executor',), "true"), "available"),
     ("docs/host-operations.md", {"executor": "true"}, "available"),
     ("cli/src/safeyolo/agent_context/skills/safeyolo/scripts/host-operation.py", {"executor": "true"}, "available"),
     ("tests/test_host_executor_archive.py", {"executor": "true"}, "available"),
     ("LICENSE", {"executor": "true"}, "available"),
-    (".cargo/config.toml", dict.fromkeys(("hyperlight", "rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
-    ("rust-toolchain.toml", dict.fromkeys(("hyperlight", "rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    (".cargo/config.toml", dict.fromkeys((*select_ci_checks.FULL_NATIVE_CHECKS, 'hyperlight', 'guest_command_tests', 'executor',), "true"), "available"),
+    ("rust-toolchain.toml", dict.fromkeys((*select_ci_checks.FULL_NATIVE_CHECKS, 'hyperlight', 'guest_command_tests', 'executor',), "true"), "available"),
     ("tests/proxy_contracts/test_native_policy_cli.py", {"rust": "true"}, "available"),
     ("tests/proxy_contracts/test_native_human_cli.py", {"cli_tests": "true"}, "available"),
     ("tests/proxy_contracts/test_native_help.py", {"cli_tests": "true"}, "available"),
     ("tests/proxy_contracts/test_native_host_cli.py", {"host_tests": "true"}, "available"),
+    ("tests/proxy_contracts/test_offline_recovery.py", {"host_tests": "true"}, "available"),
     (("tests/proxy_contracts/test_native_host_cli.py", "proxy/src/http.rs"),
-     {"host_tests": "true", "rust": "true"}, "available"),
+     {"host_tests": "true", "rust": "true", "runtime_private_tests": "true"}, "available"),
     ("tests/proxy_contracts/test_first_agent_launch.py", {"rust": "true"}, "available"),
     ("tests/proxy_contracts/test_readiness.py", {"rust": "true"}, "available"),
     ("docs/DEVELOPERS.md", {}, "available"),
     ("site/index.md", {}, "available"),
     (".github/workflows/pages.yml", {}, "available"),
     (".github/workflows/host-executor.yml", {"executor": "true"}, "available"),
-    (".github/workflows/proxy-rust.yml", dict.fromkeys(("rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
-    (".github/workflows/guest-test-inputs.yml", dict.fromkeys(("hyperlight", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    (".github/workflows/proxy-rust.yml", dict.fromkeys((*select_ci_checks.FULL_NATIVE_CHECKS,), "true"), "available"),
+    (".github/workflows/guest-test-inputs.yml", dict.fromkeys((*select_ci_checks.FULL_NATIVE_CHECKS, 'hyperlight',), "true"), "available"),
     (".github/workflows/ci.yml", {}, "available"),
     ("scripts/rust_cache_command.sh", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/prune_ci_cargo_cache.py", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
     ("scripts/cargo_cache_source_times.py", {"rust": "true", "macos": "true", "executor": "true"}, "available"),
-    ("scripts/cargo_with_space.sh", dict.fromkeys(("hyperlight", "rust", "guest", "guest_command_tests", "macos", "linux", "executor", "policy_tests", "policy_unit_tests", "coord_tests", "project_tests", "project_launch_tests"), "true"), "available"),
+    ("scripts/cargo_with_space.sh", dict.fromkeys((*select_ci_checks.FULL_NATIVE_CHECKS, 'hyperlight', 'guest_command_tests', 'executor',), "true"), "available"),
     ("tests/test_proxy_rust_coord_fixture.py", {"rust": "true"}, "available"),
     ("tests/test_proxy_rust_ci_events.py", {}, "available"),
     ("tests/test_blackbox_harness.py", {}, "available"),
@@ -1640,11 +1762,11 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     (("proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway/task_action_tests.rs"),
      {"gateway_tests": "true"}, "available"),
     (("proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway.rs"),
-     {"rust": "true"}, "available"),
+     {"rust": "true", "gateway_tests": "true", "runtime_private_tests": "true"}, "available"),
     ("proxy/src/host_platform.rs", {}, "missing"),
     ("proxy/src/host_platform.rs", {}, "failing"),
 ], ids=["linux-only", "mac-only", "shared-native", "boot-component", "private-boot-tests", "flow-component", "private-trace-tests", "component-with-caller", "shared-executor",
-        "executor-shared-fixture", "executor-builder", "shared-package-builder", "shared-build-identity", "executor-compiler", "executor-guide", "executor-agent-helper", "executor-archive-control", "executor-license", "shared-cargo-config", "root-compiler", "native-policy-only", "native-human-only", "native-help-only", "native-host-only", "native-host-mixed", "first-agent-only", "readiness-only",
+        "executor-shared-fixture", "executor-builder", "shared-package-builder", "shared-build-identity", "executor-compiler", "executor-guide", "executor-agent-helper", "executor-archive-control", "executor-license", "shared-cargo-config", "root-compiler", "native-policy-only", "native-human-only", "native-help-only", "native-host-only", "offline-recovery-only", "native-host-mixed", "first-agent-only", "readiness-only",
         "docs-only", "dispatch-content", "dispatch-workflow",
         "executor-workflow", "native-profile-workflow", "shared-profile-workflow", "python-profile-workflow", "rust-cache-command", "incremental-cache-pruning", "cargo-source-times",
         "cargo-wrapper-only", "coord-fixture-only", "workflow-controls-only", "blackbox-only", "guest-only", "guest-command-recipe",
@@ -1655,13 +1777,15 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
         return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
 
     paths = (path,) if isinstance(path, str) else path
-    git("init", "-q")
+    git("init", "-q", "--template=")
     (tmp_path / "base").touch()
+    (tmp_path / "proxy").mkdir()
+    (tmp_path / "proxy/Cargo.lock").write_bytes((WORKFLOW.parents[2] / "proxy/Cargo.lock").read_bytes())
     if ".github/workflows/proxy-rust.yml" in paths:
-        workflow = yaml.safe_load(WORKFLOW.read_text())
+        workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.read_text())
         native_workflow = tmp_path / ".github/workflows/proxy-rust.yml"
         native_workflow.parent.mkdir(parents=True)
-        native_workflow.write_text(yaml.safe_dump(workflow))
+        native_workflow.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     git("add", ".")
     git("-c", "user.name=Runner test", "-c", "user.email=runner@example.invalid",
         "commit", "-qm", "base")
@@ -1672,7 +1796,7 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
         changed.parent.mkdir(parents=True, exist_ok=True)
         if selected_path == ".github/workflows/proxy-rust.yml":
             workflow["env"]["RUSTFLAGS"] = "--cfg fixture_build"
-            changed.write_text(yaml.safe_dump(workflow))
+            changed.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
         else:
             changed.touch()
     git("add", *paths)
@@ -1750,7 +1874,7 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
         prerequisite = next(step for step in steps if step.get("name") == name)
         assert steps.index(prerequisite) <= steps.index(installed)
         condition = prerequisite.get("if", "true")
-        for key in ("rust", "guest"):
+        for key in sorted(rust_workflow()["jobs"]["native-changes"]["outputs"], key=len, reverse=True):
             condition = condition.replace(f"needs.native-changes.outputs.{key}", shlex.quote(actual.get(key, "")))
         # A first run has no restored runtime, so it needs the cold-build tools.
         condition = condition.replace("steps.runsc_cache.outputs.cache-hit", "''")
@@ -1759,6 +1883,10 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
         admission = subprocess.run(["bash", "-e", "-c", f"[[ {condition} ]]"],
                                    capture_output=True, text=True, env=dict(os.environ, BASH_ENV=os.devnull))
         selected = expected.get("rust") == "true" or "if" not in prerequisite
+        if name in {"Install the pinned Rust toolchain", "Restore Rust dependency cache"}:
+            selected = any(expected.get(flag) == "true" for flag in ("rust", "guest", "runtime_private_tests", "component_tests"))
+        if name in {"Install uv", "Install the native CLI test environment"}:
+            selected = any(expected.get(flag) == "true" for flag in ("rust", "guest", "linux"))
         assert admission.returncode == (0 if selected else 1), (name, condition, admission.stderr)
 
 
@@ -1777,7 +1905,7 @@ def test_guest_verifier_job_uses_its_standalone_manifest():
 
 @pytest.mark.parametrize("count, cargo_exit, expected", [(25, 0, 0), (0, 0, 1), (25, 2, 2)])
 def test_gateway_fixture_check_requires_passing_tests(tmp_path, count, cargo_exit, expected):
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "init", "-q", "--template=", str(tmp_path)], check=True)
     subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid",
                     "commit", "-qm", "base", "--allow-empty"], check=True)
     checkout = subprocess.check_output(["git", "-C", str(tmp_path), "rev-parse", "HEAD"], text=True).strip()
@@ -1798,7 +1926,7 @@ def test_pr_change_selection_keeps_both_paths_of_a_renamed_executor_input(tmp_pa
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
 
-    git("init", "-q")
+    git("init", "-q", "--template=")
     original = tmp_path / "host-executor/examples/windows-starter.json"
     original.parent.mkdir(parents=True)
     original.write_bytes((WORKFLOW.parents[2] / "host-executor/examples/windows-starter.json").read_bytes())
@@ -1834,7 +1962,7 @@ def test_pr_change_selection_keeps_both_paths_of_a_renamed_executor_input(tmp_pa
     ("push", 15), ("pull_request", 15), ("schedule", 10), ("workflow_dispatch", 10),
 ])
 def test_general_python_workflow_uses_quick_pr_and_full_overnight_selections(event, timeout_minutes):
-    workflow = yaml.safe_load(WORKFLOW.with_name("ci.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("ci.yml").read_text())
     for job_name, quick_name, all_name, matrix_key in (
         ("test-addons", "Quick runner and workflow checks", "All retained Python tests overnight", "python-version"),
         ("test-cli", "Quick CLI checks", "All retained CLI tests overnight", "os"),
@@ -1844,7 +1972,10 @@ def test_general_python_workflow_uses_quick_pr_and_full_overnight_selections(eve
         output = "addons" if job_name == "test-addons" else "cli"
         selected = f"needs.ci-changes.outputs.{output} == 'true' && "
         assert steps[all_name]["if"] == selected + "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"
-        assert steps[quick_name]["if"] == selected + "(github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')"
+        quick_selected = selected
+        if job_name == "test-cli":
+            quick_selected += "(needs.ci-changes.outputs.shell_contract_tests != 'true' || needs.ci-changes.outputs.general_cli_tests == 'true') && "
+        assert steps[quick_name]["if"] == quick_selected + "(github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')"
         assert "schedule" in job["strategy"]["matrix"][matrix_key]
         assert "install.sh" not in steps[quick_name]["run"]
 
@@ -1856,9 +1987,41 @@ def test_general_python_workflow_uses_quick_pr_and_full_overnight_selections(eve
     assert eval(timeout, {"__builtins__": {}}, {}) == timeout_minutes
 
 
-@pytest.mark.parametrize("packages_status,workflows_status", [(0, 0), (23, 0), (0, 37), (23, 37)])
-def test_parallel_quick_checks_wait_for_both_groups_and_preserve_failures(tmp_path, packages_status, workflows_status):
-    workflow = yaml.safe_load(WORKFLOW.with_name("ci.yml").read_text())
+@pytest.mark.parametrize("event", ["push", "pull_request", "schedule", "workflow_dispatch"])
+@pytest.mark.parametrize("shell_contracts", [False, True])
+@pytest.mark.parametrize("selected", [False, True])
+@pytest.mark.parametrize("runner_os", ["Linux", "macOS"])
+def test_cli_preparation_matches_the_selected_consumers(event, shell_contracts, selected, runner_os):
+    workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("ci.yml").read_text())
+    job = workflow["jobs"]["test-cli"]
+    values = {
+        "github.event_name": event,
+        "needs.ci-changes.outputs.cli": str(selected).lower(),
+        "needs.ci-changes.outputs.shell_contract_tests": str(shell_contracts).lower(),
+        "runner.os": runner_os,
+    }
+    real_journey = shell_contracts or event in {"schedule", "workflow_dispatch"}
+    expressions = [
+        (step["if"], selected and real_journey and runner_os == os_name)
+        for step in job["steps"]
+        for os_name, name in [("Linux", "Install CLI test system dependencies"),
+                              ("macOS", "Install Mac CLI test dependencies")]
+        if step.get("name") == name
+    ]
+    checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
+    expressions.append((checkout["with"]["fetch-depth"], "0" if real_journey else "1"))
+    assert len(expressions) == 3
+    for expression, expected in expressions:
+        condition = expression.removeprefix("${{").removesuffix("}}")
+        for name, value in values.items():
+            condition = condition.replace(name, repr(value))
+        assert eval(condition.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {}) == expected
+
+
+@pytest.mark.parametrize("failed", [None, "package_tests", "harness_tests", "workflow_tests"])
+@pytest.mark.parametrize("selected", ["all", "package_tests", "harness_tests", "workflow_tests"])
+def test_parallel_quick_checks_run_only_selected_groups_and_preserve_failures(tmp_path, failed, selected):
+    workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("ci.yml").read_text())
     step = next(step for step in workflow["jobs"]["test-addons"]["steps"]
                 if step.get("name") == "Quick runner and workflow checks")
     commands = tmp_path / "bin"
@@ -1867,38 +2030,39 @@ def test_parallel_quick_checks_wait_for_both_groups_and_preserve_failures(tmp_pa
     uv.write_text(f"#!{sys.executable}\n" + '''import json, os, sys, time
 from pathlib import Path
 root = Path(os.environ["RUNNER_TEMP"])
-group = "packages" if "tests/test_host_packages.py" in sys.argv else "workflows"
-other = "workflows" if group == "packages" else "packages"
+group = ("package_tests" if "tests/test_host_packages.py" in sys.argv else
+         "harness_tests" if "tests/test_blackbox_harness.py" in sys.argv else "workflow_tests")
 (root / (group + ".json")).write_text(json.dumps(sys.argv[1:]))
-deadline = time.monotonic() + 5
-while not (root / (other + ".json")).is_file():
-    if time.monotonic() > deadline:
-        raise SystemExit("The two groups did not run concurrently")
-    time.sleep(0.01)
+if os.environ["SELECTED"] == "all":
+    deadline = time.monotonic() + 5
+    while len(list(root.glob("*_tests.json"))) != 3:
+        if time.monotonic() > deadline:
+            raise SystemExit("The selected groups did not run concurrently")
+        time.sleep(0.01)
 (root / (group + ".finished")).touch()
-sys.exit(int(os.environ[group.upper() + "_STATUS"]))
+sys.exit(23 if os.environ["FAILED"] == group else 0)
 ''')
     uv.chmod(0o755)
+    groups = {"package_tests", "harness_tests", "workflow_tests"}
+    active = groups if selected == "all" else {selected}
     result = subprocess.run(
-        ["bash", "--noprofile", "--norc", "-e", "-c", step["run"]],
+        ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step["run"]],
         env=dict(os.environ, BASH_ENV=os.devnull, PATH=str(commands) + os.pathsep + os.environ["PATH"],
-                 RUNNER_TEMP=str(tmp_path), PACKAGES_STATUS=str(packages_status),
-                 WORKFLOWS_STATUS=str(workflows_status)),
+                 RUNNER_TEMP=str(tmp_path), SELECTED=selected, FAILED=failed or "",
+                 **{group.upper(): str(group in active).lower() for group in groups}),
         text=True, capture_output=True, timeout=10,
     )
-    assert result.returncode == (packages_status or workflows_status), result.stderr
+    assert result.returncode == (23 if failed in active else 0), result.stderr
     selections = []
-    for group in ("packages", "workflows"):
-        assert (tmp_path / f"{group}.finished").is_file()
-        arguments = json.loads((tmp_path / f"{group}.json").read_text())
-        assert arguments[arguments.index("--basetemp") + 1] == str(tmp_path / f"quick-{group}")
-        assert "--durations=20" in arguments
-        selections.extend(argument for argument in arguments if argument.endswith(".py"))
+    for group in groups:
+        assert (tmp_path / f"{group}.finished").is_file() == (group in active)
+        assert (tmp_path / f"{group}-passed").is_file() == (group in active and group != failed)
+        if group in active:
+            arguments = json.loads((tmp_path / f"{group}.json").read_text())
+            selections.extend(argument for argument in arguments if argument.endswith(".py"))
     assert len(selections) == len(set(selections))
-    assert {"tests/test_host_packages.py", "tests/test_public_installer.py",
-            "tests/test_blackbox_harness.py", "tests/test_proxy_rust_ci_events.py",
-            "tests/test_native_runtime_dependency.py"} <= set(selections)
-    assert not {"tests/test_ci_input_reuse.py", "tests/test_review_evidence.py"} & set(selections)
+    expected = set().union(*(select_ci_checks.GENERAL_ADDON_TESTS[group] for group in active))
+    assert set(selections) == expected
 
 
 @pytest.mark.parametrize("step_name", [
@@ -2002,7 +2166,7 @@ def test_windows_compiler_preparation_preserves_failure_before_contracts(tmp_pat
     ("install", 0), ("install", 23), ("install", 124),
 ])
 def test_cli_apt_failure_keeps_original_error_and_status(tmp_path, failure, diagnostic_status):
-    workflow = yaml.safe_load(WORKFLOW.with_name("ci.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("ci.yml").read_text())
     step = next(step for step in workflow["jobs"]["test-cli"]["steps"]
                 if step.get("name") == "Install CLI test system dependencies")
     commands = tmp_path / "bin"
@@ -2153,6 +2317,7 @@ def test_executor_metadata_records_installed_packages_without_assuming_target_na
     ("policy-control", "Build only the required proxy and CLI", "journey"),
     ("policy-control", "Build only the required proxy and CLI", "desktop"),
     ("coord-client", "Build Coord and its affected host API callers", ""),
+    ("coord-client", "Build Coord and its affected host API callers", "caller-failure"),
     ("coord-client", "Build the changed guest Coord without a guest command", ""),
 ])
 @pytest.mark.parametrize("build_status", [0, 31])
@@ -2164,15 +2329,18 @@ def test_focused_cargo_summaries_keep_actual_targets_bounds_and_build_failures(t
     name = "build_guest_command.sh" if guest else "cargo_with_space.sh"
     build = scripts / name
     build.write_text(f"#!{sys.executable}\n" + '''import json, os, sys
-with open(os.environ["CALLS"], "w") as calls:
-    json.dump(sys.argv[1:], calls)
+from pathlib import Path
+calls = Path(os.environ["CALLS"])
+arguments = json.loads(calls.read_text()) if calls.exists() else []
+arguments.append(sys.argv[1:])
+calls.write_text(json.dumps(arguments))
 for index in range(70):
     print(json.dumps({"reason":"compiler-artifact", "package_id":"path+file:///fixture",
                       "target":{"kind":["bin"], "name":f"fixture-{index}"}, "fresh":index % 2 == 0}))
 print(json.dumps({"reason":"build-finished", "success":True}))
 if os.environ["GUEST"] == "true":
     print("guest/command/target/release/safeyolo-coord")
-raise SystemExit(int(os.environ["BUILD_STATUS"]))
+raise SystemExit(int(os.environ["BUILD_STATUS"]) if len(arguments) == int(os.environ["FAIL_AT"]) else 0)
 ''')
     build.chmod(0o755)
     calls = tmp_path / "calls.json"
@@ -2180,20 +2348,29 @@ raise SystemExit(int(os.environ["BUILD_STATUS"]))
                             capture_output=True, text=True,
                             env=dict(os.environ, RUNNER_TEMP=str(tmp_path), CALLS=str(calls),
                                      GUEST=str(guest).lower(), BUILD_STATUS=str(build_status), BASH_ENV=os.devnull,
+                                     FAIL_AT="2" if process_mode == "caller-failure" else "1",
                                      PROCESS_TESTS=str(bool(process_mode)).lower(),
                                      HOST_JOURNEY_TESTS=str(process_mode == "journey").lower()))
     assert result.returncode == build_status, result.stderr
-    arguments = json.loads(calls.read_text())
+    invocations = json.loads(calls.read_text())
+    arguments = invocations[-1]
     assert ("--coord-only" in arguments) == guest
+    separate_coord = job_name == "coord-client" and not guest
+    assert len(invocations) == (2 if separate_coord and (not build_status or process_mode == "caller-failure") else 1)
+    if separate_coord:
+        assert invocations[0][invocations[0].index("-p") + 1] == "safeyolo-coord"
+        if len(invocations) == 2:
+            assert invocations[1][invocations[1].index("-p") + 1] == "safeyolo-proxy"
     if job_name == "policy-control":
         binaries = [right for left, right in zip(arguments, arguments[1:]) if left == "--bin"]
         assert binaries == (["safeyolo-proxy"] + (["safeyolo"] if process_mode else []) +
                             (["safeyolo-coord"] if process_mode == "journey" else []))
+        assert ("--no-default-features" in arguments) == (not process_mode)
     if build_status:
         assert not result.stdout
     else:
         summary = json.loads(result.stdout)
-        assert summary["total"] == 70
+        assert summary["total"] == (140 if separate_coord else 70)
         assert len(summary["targets"]) == 64
         assert summary["targets"][:2] == [
             {"kind":["bin"], "name":"fixture-0", "fresh":True},
@@ -2211,7 +2388,7 @@ raise SystemExit(int(os.environ["BUILD_STATUS"]))
 ])
 def test_component_unit_checks_gate_production_builds(job, unit_checks, build):
     """The expensive steps must keep GitHub's default success gate after a unit failure."""
-    workflow = yaml.safe_load(WORKFLOW.read_text())
+    workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.read_text())
     steps = workflow["jobs"][job]["steps"]
     indexes = {step.get("name"): index for index, step in enumerate(steps)}
     for unit in unit_checks:
@@ -2269,9 +2446,14 @@ raise SystemExit(int(os.environ['TEST_EXIT']))
     assert result.returncode == test_exit, result.stderr
     observed = json.loads(calls.read_text())
     selected = [value for value in observed["args"] if value.startswith("tests/proxy_contracts/")]
-    assert selected == ["tests/proxy_contracts/" + filename] + (
-        ["tests/proxy_contracts/test_native_help.py", "tests/proxy_contracts/test_native_host_cli.py"]
-        if mode == "CLI_TESTS" else [])
+    expected = (["test_native_desktop.py", "test_native_desktop_approvals.py", "test_native_desktop_delegation.py",
+                 "test_native_desktop_optional.py", "test_native_web_publication.py", "test_native_agent_lifecycle.py"]
+                if mode == "DESKTOP_TESTS" else [filename])
+    if mode == "CLI_TESTS":
+        expected += ["test_native_help.py", "test_native_host_cli.py", "test_offline_recovery.py"]
+    elif mode == "HOST_TESTS":
+        expected += ["test_offline_recovery.py"]
+    assert selected == ["tests/proxy_contracts/" + name for name in expected]
     assert observed["cli"] == "/same-run/safeyolo"
     assert observed["proxy"] == "/same-run/safeyolo-proxy"
 
@@ -2282,14 +2464,22 @@ raise SystemExit(int(os.environ['TEST_EXIT']))
     ("true", "false", "proxy", ["safeyolo-proxy", "safeyolo"], False),
     ("true", "true", "host", ["safeyolo-proxy", "safeyolo", "safeyolo-coord"], False),
 ])
-def test_shared_policy_runtime_reuse_keeps_process_qualification_and_staging(tmp_path, process, journey, kind, names, narrow_cli):
+@pytest.mark.parametrize("host", ["false", "true"])
+def test_shared_policy_runtime_reuse_keeps_process_qualification_and_staging(tmp_path, process, journey, kind, names, narrow_cli, host):
+    if process == host == "true":
+        kind, names = "host", ["safeyolo-proxy", "safeyolo", "safeyolo-coord"]
     jobs = rust_workflow()["jobs"]
     steps = jobs["policy-control"]["steps"]
     lookup = next(step for step in steps if step.get("id") == "policy_runtime")
     build = next(step for step in steps if step.get("id") == "policy_build")
     stage = next(step for step in steps if step.get("name") == "Stage the verified host executables")
     assert "steps.policy_runtime.outputs.reused != 'true'" in build["if"]
-    assert stage["if"] == "steps.policy_runtime.outputs.reused == 'true'"
+    for reused in ("true", "false"):
+        for proved in ("true", "false"):
+            condition = stage["if"].replace("steps.policy_runtime.outputs.reused", repr(reused))
+            condition = condition.replace("steps.proof.outputs.reused", repr(proved))
+            admitted = subprocess.run(["bash", "-e", "-c", f"[[ {condition} ]]"], capture_output=True).returncode == 0
+            assert admitted == (reused == "true" and proved != "true")
     commands = tmp_path / "commands"
     commands.mkdir()
     python = commands / "python3"
@@ -2308,7 +2498,7 @@ with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
     calls = tmp_path / "calls.json"
     environment = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", BASH_ENV=os.devnull,
                        RUNNER_TEMP=str(tmp_path), CALLS=str(calls), PROCESS_TESTS=process,
-                       HOST_JOURNEY_TESTS=journey, POLICY_MATCHING="false",
+                       HOST_JOURNEY_TESTS=journey, HOST_TESTS=host, POLICY_MATCHING="false",
                        SAFEYOLO_BUILD_REVISION="a" * 40, DEFAULT_BRANCH="master",
                        GITHUB_OUTPUT=str(tmp_path / "reuse-outputs"), NARROW_ONLY=str(narrow_cli).lower())
     result = subprocess.run(["bash", "-e", "-c", lookup["run"]], cwd=tmp_path, env=environment,
@@ -2354,3 +2544,42 @@ with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         assert (outputs / "safeyolo").read_bytes() == b"qualified standalone CLI"
         process_build = next(step for step in process_steps if step.get("id") == "process_build")
         assert "steps.cli_input.outputs.reused != 'true'" in process_build["if"]
+
+
+@pytest.mark.parametrize("rust,coord", [(False, False), (False, True), (True, False), (True, True)])
+def test_macos_recovery_inputs_follow_the_public_process_consumer(tmp_path, rust, coord):
+    steps = rust_workflow()["jobs"]["macos-pr"]["steps"]
+    build = next(step for step in steps if step.get("name") == "Build the shared macOS Coord and host callers")
+    consumer = next(step for step in steps if step.get("name") == "Test public native CLI and host process contracts on macOS")
+    def selected(step):
+        expression = step["if"].replace("needs.native-changes.outputs.rust", repr(str(rust).lower())).replace(
+            "needs.native-changes.outputs.coord", repr(str(coord).lower()))
+        return eval(expression.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {})
+    assert selected(build) == selected(consumer) == rust
+    assert "tests/proxy_contracts/test_offline_recovery.py" in consumer["run"]
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    cargo = scripts / "cargo_with_space.sh"
+    cargo.write_text(f"#!{sys.executable}\n" + '''import json, pathlib, sys
+args = sys.argv[1:]
+for index, value in enumerate(args[:-1]):
+    if value == '--bin':
+        name = args[index + 1]
+        (pathlib.Path('proxy/target/release') / name).write_text('matching candidate binary')
+        print(json.dumps({'reason':'compiler-artifact','package_id':'path+fixture',
+                          'target':{'kind':['bin'],'name':name},'fresh':False}))
+''')
+    cargo.chmod(0o755)
+    binaries = tmp_path / "proxy/target/release"
+    binaries.mkdir(parents=True)
+    # A restored host pair does not establish that the Coord input exists.
+    for name in ("safeyolo", "safeyolo-proxy"):
+        (binaries / name).write_text("restored host pair")
+    if selected(build):
+        result = subprocess.run(["bash", "-eo", "pipefail", "-c", build["run"]], cwd=tmp_path,
+                                env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path)),
+                                capture_output=True, text=True, timeout=10)
+        assert result.returncode == 0, result.stderr
+        assert all((binaries / name).is_file() for name in ("safeyolo", "safeyolo-proxy", "safeyolo-coord"))
+    else:
+        assert not (binaries / "safeyolo-coord").exists()

@@ -16,9 +16,9 @@ import zipfile
 from pathlib import Path
 
 import pytest
-import yaml
 
 from scripts import claude_blackbox_events as events
+from scripts import select_ci_checks
 from tests import test_trusted_claude_blackbox as caller_tests
 
 SOURCE = "a" * 40
@@ -356,7 +356,7 @@ def test_skipped_merge_notification_does_not_become_a_claude_attempt(transport, 
 
 @pytest.mark.parametrize("kind", ["schedule", "workflow_dispatch", "workflow_run"])
 def test_literal_workflow_event_emission(tmp_path, kind):
-    workflow = yaml.safe_load((ROOT / ".github/workflows/blackbox.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/blackbox.yml").read_text())
     job = workflow["jobs"]["claude-event"]
     script = job["steps"][0]["run"]
     payload = tmp_path / "event.json"
@@ -413,7 +413,10 @@ def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, public
     git("init", "-q")
     git("config", "user.name", "CI fixture")
     git("config", "user.email", "fixture@example.invalid")
-    git("commit", "--allow-empty", "-qm", "base")
+    (tmp_path / "proxy").mkdir()
+    shutil.copyfile(ROOT / "proxy/Cargo.lock", tmp_path / "proxy/Cargo.lock")
+    git("add", ".")
+    git("commit", "-qm", "base")
     base = git("rev-parse", "HEAD")
     for path in paths:
         changed = tmp_path / path
@@ -425,7 +428,7 @@ def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, public
     scripts.mkdir()
     for name in ("select_ci_checks.py", "select_codeql_checks.py", "select_native_checks.sh"):
         shutil.copyfile(ROOT / "scripts" / name, scripts / name)
-    workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
     steps = workflow["jobs"]["native-changes"]["steps"]
     scope = next(step for step in steps if step.get("id") == "merge-smoke-scope")
     marker = next(step for step in steps if step.get("name") == "Static publication needs no native smoke")
@@ -463,8 +466,10 @@ def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, public
     process_paths = {f"tests/proxy_contracts/test_native_{name}.py"
                      for name in ("human_cli", "help", "host_cli", "host_journeys", "desktop_approvals")}
     changed = set(paths)
-    assert ("gateway_tests=true" in flags) == (bool(changed & gateway_paths) and changed <= gateway_paths | process_paths)
+    assert ("gateway_tests=true" in flags) == bool(changed & gateway_paths)
     assert ("gateway_tests_only_merge=true" in flags) == (changed <= gateway_paths)
+    if changed & gateway_paths and not changed <= gateway_paths | process_paths:
+        assert "rust=true" in flags
     process_only = changed <= process_paths
     assert ("process_only_merge=linux" in flags) == (changed == {"tests/proxy_contracts/test_native_desktop_approvals.py"})
     assert ("process_only_merge=linux-macos" in flags) == (process_only and changed != {"tests/proxy_contracts/test_native_desktop_approvals.py"})
@@ -532,7 +537,7 @@ def test_native_merge_smoke_scope_uses_complete_git_diff(tmp_path, paths, public
     ("success", "process-both", "failure", ["success", "success"], "false"),
 ])
 def test_blackbox_checks_attested_native_push_before_skipping(tmp_path, selector, marker, consumer, checks, expected):
-    workflow = yaml.safe_load((ROOT / ".github/workflows/blackbox.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/blackbox.yml").read_text())
     jobs = workflow["jobs"]
     witness = jobs["merge-scope"]["steps"][0]
     notification = jobs["claude-event"]

@@ -141,6 +141,8 @@ pub struct PdpDecision {
     pub reason_codes: Vec<&'static str>,
     pub required_checks: Vec<&'static str>,
     pub budget_remaining: Option<u64>,
+    #[serde(skip)]
+    pub exhausted_budget: Option<safeyolo_policy::ExhaustedBudget>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -585,6 +587,10 @@ impl NetworkGuard {
                 )
             }
         };
+        let mut details = details;
+        if let Some(budget) = output.pdp.as_ref().and_then(|pdp| pdp.exhausted_budget) {
+            details["budget"] = json!(budget);
+        }
         let intent = audit(
             request,
             if block { decision } else { AuditDecision::Warn },
@@ -680,6 +686,7 @@ fn evaluate_policy(
             reason_codes: vec!["INTERNAL_PIPELINE_PROBE"],
             required_checks: vec![],
             budget_remaining: None,
+            exhausted_budget: None,
         };
     }
     let decision = match policy.evaluate_for_run(
@@ -727,6 +734,7 @@ fn evaluate_policy(
         reason_codes: codes,
         required_checks: vec!["rate_limit"],
         budget_remaining: decision.budget_remaining,
+        exhausted_budget: decision.exhausted_budget,
     }
 }
 fn pdp_error(reason: String) -> PdpDecision {
@@ -736,6 +744,7 @@ fn pdp_error(reason: String) -> PdpDecision {
         reason_codes: vec!["PDP_ERROR", "INTERNAL_ERROR"],
         required_checks: vec![],
         budget_remaining: None,
+        exhausted_budget: None,
     }
 }
 
@@ -824,6 +833,8 @@ mod tests {
     fn unicode_tables_match_every_python_scalar() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
+            .unwrap()
+            .parent()
             .unwrap();
         let python =
             std::env::var_os("SAFEYOLO_POLICY_PYTHON").expect("set SAFEYOLO_POLICY_PYTHON");
@@ -875,3 +886,7 @@ print(json.dumps({'sha256':hashlib.sha256(payload).hexdigest(),'count':count}))
         );
     }
 }
+
+#[cfg(test)]
+#[path = "../component-tests/runtime/network_trace.rs"]
+mod trace_tests;

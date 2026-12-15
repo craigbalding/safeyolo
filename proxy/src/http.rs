@@ -314,6 +314,9 @@ fn record_pattern_decision(
         "connection_id": identity.connection_id,
     })
     .into();
+    if let Some(events) = &runtime.connection_events {
+        events.bind_request(identity, &mut audit);
+    }
     runtime.audit.emit(audit)?;
     Ok(())
 }
@@ -528,6 +531,29 @@ pub(crate) struct Tunnel {
 }
 
 impl Destination {
+    fn service_origin<B>(&self, request: &Request<B>) -> String {
+        let websocket = request
+            .headers()
+            .get_all(hyper::header::UPGRADE)
+            .iter()
+            .any(|value| {
+                value
+                    .to_str()
+                    .is_ok_and(|value| value.eq_ignore_ascii_case("websocket"))
+            });
+        let scheme = match (self.scheme.as_str(), websocket) {
+            ("http", true) => "ws",
+            ("https", true) => "wss",
+            (scheme, _) => scheme,
+        };
+        let host = &self.policy_host;
+        if host.contains(':') && !host.starts_with('[') {
+            format!("{scheme}://[{host}]:{}", self.port)
+        } else {
+            format!("{scheme}://{host}:{}", self.port)
+        }
+    }
+
     /// Docker's raw dialer does not use HTTP_PROXY. The ordinary client can
     /// instead connect to the proxy itself and select one fixed service with
     /// its configured HttpHeaders. All admission still uses the real endpoint.
@@ -747,12 +773,17 @@ struct AllowedRequest<'a> {
 }
 
 fn transport_error_category(error: &Error) -> &'static str {
+    if error.is::<RefreshPhaseTimeout>() {
+        return "timed_out";
+    }
     let Some(io) = error.downcast_ref::<std::io::Error>() else {
         return "transport_error";
     };
-    if let Some(rustls::Error::InvalidCertificate(cert)) =
-        io.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>())
-    {
+    let tls = io.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>());
+    if let Some(rustls::Error::AlertReceived(rustls::AlertDescription::UnknownCA)) = tls {
+        return "unknown_ca_alert";
+    }
+    if let Some(rustls::Error::InvalidCertificate(cert)) = tls {
         return match cert {
             rustls::CertificateError::UnknownIssuer => "unknown_issuer",
             rustls::CertificateError::NotValidForName
@@ -765,6 +796,8 @@ fn transport_error_category(error: &Error) -> &'static str {
     match io.kind() {
         std::io::ErrorKind::ConnectionRefused => "connection_refused",
         std::io::ErrorKind::ConnectionReset => "connection_reset",
+        std::io::ErrorKind::HostUnreachable => "host_unreachable",
+        std::io::ErrorKind::NetworkUnreachable => "network_unreachable",
         std::io::ErrorKind::TimedOut => "timed_out",
         _ => "transport_error",
     }
@@ -1953,7 +1986,10 @@ fn record_agent_api(
             "status": outcome.response.status, "blocked_by": outcome.blocked_by,
             "handler_owned": outcome.handler_owned,
             "audit_event": outcome.audit.as_ref().map(|audit| audit.event),
-            "failure": outcome.failure.map(|failure| format!("{failure:?}")),
+            "failure": outcome.failure.map(|failure| match failure {
+                crate::agent_api::Failure::CoordUnavailable => "coord_unavailable".to_owned(),
+                _ => format!("{failure:?}"),
+            }),
             "policy_evaluations": outcome.policy_evaluations,
         }),
     );
@@ -2047,6 +2083,16 @@ where
             .as_ref()
             .map_or(PolicyState::Unavailable, PolicyState::Ready);
         let mut random = rand::random::<f64>;
+        let attempt_id = {
+            let mut values = request.headers().get_all("x-safeyolo-attempt-id").iter();
+            values
+                .next()
+                .and_then(|v| v.to_str().ok())
+                .filter(|id| {
+                    values.next().is_none() && safeyolo_audit_log::diagnostic::valid_attempt_id(id)
+                })
+                .map(str::to_owned)
+        };
         agent_api::respond_with_body_and_audit_id_with_state(
             api_request,
             &token_path,
@@ -2090,6 +2136,8 @@ where
                         now: declaration_time,
                     }),
                 coord: Some(agent_api::CoordContext {
+                    source: Some((runtime, identity)),
+                    attempt_id: attempt_id.as_deref(),
                     client: &runtime.coord,
                     cancellation: upgrades.cancellation_receiver.clone(),
                     runtime: Some(state),
@@ -2338,6 +2386,9 @@ fn circuit_admission(
         security.decision = Some(crate::audit::Decision::Deny);
         security.attribution = Some(identity.audit_attribution());
         security.details = CircuitValue::Object(details);
+        if let Some(events) = &runtime.connection_events {
+            events.bind_request(identity, &mut security);
+        }
         runtime.audit.emit(security)?;
         let body = crate::python_json::encode(&json!({
             "error": format!("Service temporarily unavailable: {host}"),
@@ -2650,6 +2701,11 @@ async fn resolve_refresh(
     pending.resume_for_gateway(outcome).map_err(Into::into)
 }
 
+// Only local producers can set this marker. Never infer a refusal from
+// response headers or a JSON body supplied by the next hop.
+#[derive(Clone, Copy)]
+struct GatewayRefusal(&'static str);
+
 fn gateway_response(
     status: u16,
     code: &str,
@@ -2672,6 +2728,19 @@ fn gateway_response(
         .body(full(
             json!({"error":code,"addon":"service-gateway"}).to_string(),
         ))?;
+    let refusal = match (status.as_u16(), code) {
+        (403, "GATEWAY_AUTH_REQUIRED") => Some("GATEWAY_AUTH_REQUIRED"),
+        (403, "INVALID_TOKEN") => Some("INVALID_TOKEN"),
+        (403 | 428, "GATEWAY_RISKY_ROUTE") => Some("GATEWAY_RISKY_ROUTE"),
+        (403, _) => Some("GATEWAY_DENIED"),
+        (503, "GATEWAY_INJECTION_ERROR") => Some("GATEWAY_INJECTION_ERROR"),
+        (503, "GATEWAY_REFRESH_UNAVAILABLE") => Some("GATEWAY_REFRESH_UNAVAILABLE"),
+        (503, code) => safeyolo_audit_log::diagnostic::gateway_unavailable(code),
+        _ => None,
+    };
+    if let Some(code) = refusal {
+        response.extensions_mut().insert(GatewayRefusal(code));
+    }
     strip_hop_headers(response.headers_mut());
     Ok(response)
 }
@@ -2701,7 +2770,9 @@ where
         .policy
         .as_deref()
         .and_then(crate::policy::Policy::gateway)
-        .and_then(|gateway| gateway.provider_for_host(&destination.policy_host))
+        .and_then(|gateway| {
+            gateway.provider_for_authority(&destination.policy_host, destination.port)
+        })
         .is_some()
     {
         // CONNECT has no authorized application route yet. Never open a
@@ -2839,7 +2910,7 @@ where
                     return Err(AdminPortAccess.into());
                 }
                 if runtime.policy.as_deref().and_then(crate::policy::Policy::gateway)
-                    .and_then(|gateway| gateway.provider_for_host(&destination.policy_host)).is_some() {
+                    .and_then(|gateway| gateway.provider_for_authority(&destination.policy_host, destination.port)).is_some() {
                     return Err("provider destination cannot use an ordinary selected-IP tunnel".into());
                 }
                 let decision = decide(&runtime, &identity, &PolicyRequest {
@@ -2930,11 +3001,19 @@ where
             }
             let (client, http2, scheme): (BoxStream, bool, &str) = if protocol == Protocol::Tls
             {
-                let config = runtime
-                    .certificate_authority
-                    .as_ref()
-                    .ok_or("TLS CA is not configured")?
-                    .server_config(&destination.host, time::OffsetDateTime::now_utc())?;
+                let Some(ca) = runtime.certificate_authority.as_ref() else {
+                    recording.failure("client_tls", "proxy_ca_unavailable", None);
+                    return Err("TLS CA is not configured".into());
+                };
+                let now = time::OffsetDateTime::now_utc();
+                let config = ca.server_config(&destination.host, now).inspect_err(|_| {
+                    let category = if ca.valid_at(now) {
+                        "certificate_setup_failed"
+                    } else {
+                        "proxy_ca_invalid_time"
+                    };
+                    recording.failure("client_tls", category, None);
+                })?;
                 let handshake=descendants.ingress.get().and_then(|network|network.source().key_log());
                 let mut config=(*config).clone();
                 if let Some(handshake)=&handshake {config.key_log=handshake.logger();}
@@ -3317,6 +3396,7 @@ where
             let reply = gateway_response(403, "INVALID_TOKEN", request_id, gateway_trace.as_ref())?;
             return Ok(ServiceGatewayStep::Reply(prior_block(reply), "deny".into()));
         }
+        let service_origin = destination.service_origin(request);
         let gateway_decision = snapshot.map(|snapshot| {
             snapshot.select(crate::services::GatewayRequest {
                 identity: match identity.request_identity() {
@@ -3334,6 +3414,7 @@ where
                     }
                 },
                 host: &destination.policy_host,
+                origin: Some(&service_origin),
                 request: crate::contracts::ContractRequest {
                     method: request.method().as_str(),
                     target: &destination.path,
@@ -4403,6 +4484,7 @@ where
             )
         })
         .collect();
+    let service_origin = destination.service_origin(&request);
     let gateway_request = crate::services::GatewayRequest {
         identity: match identity.request_identity() {
             crate::network_guard::Identity::Resolved(agent) => {
@@ -4417,6 +4499,7 @@ where
             }
         },
         host: &destination.policy_host,
+        origin: Some(&service_origin),
         request: crate::contracts::ContractRequest {
             method: request.method().as_str(),
             target: &destination.path,
@@ -4890,7 +4973,11 @@ where
             .headers_mut()
             .insert(header::UPGRADE, "tcp".parse()?);
     }
-    for name in ["x-safeyolo-request-id", "x-safeyolo-trace"] {
+    for name in [
+        "x-safeyolo-request-id",
+        "x-safeyolo-trace",
+        "x-safeyolo-attempt-id",
+    ] {
         request.headers_mut().remove(name);
     }
     request
@@ -5235,6 +5322,9 @@ where
             if let Some(transport) = upgrades.publication_transport.get() {
                 transport.dispatch();
             }
+            if let Some(live) = &live {
+                live.send_started();
+            }
             (
                 sender.send_request(request).await.inspect_err(|_| {
                     recording.failure("http_send_or_headers", "http_error", None)
@@ -5301,6 +5391,9 @@ where
             }
             if let Some(transport) = upgrades.publication_transport.get() {
                 transport.dispatch();
+            }
+            if let Some(live) = &live {
+                live.send_started();
             }
             (
                 sender.send_request(request).await.inspect_err(|error| {
@@ -6087,6 +6180,12 @@ pub(crate) fn serve_request(
             if let Some(denied) = error.downcast_ref::<policy_checks::Denied>() {
                 return (prior_block(denied.response()), "deny".into());
             }
+            if error
+                .downcast_ref::<crate::approvals::ApprovalError>()
+                .is_some_and(|e| e.kind == crate::approvals::ErrorKind::GatewayRequesterUnavailable)
+            {
+                recording.failure("gateway_approval", "identity_unavailable", None);
+            }
             // Errors contain no application headers/body. A transport/adapter error never retries another route.
             eprintln!("request {request_id} failed: {error}");
             (
@@ -6249,6 +6348,16 @@ pub(crate) fn serve_request(
                 "temporary_network_policy_only"
             },
         });
+        if reply
+            .extensions()
+            .get::<policy_checks::Unresolved>()
+            .is_some()
+        {
+            record["policy_unresolved"] = json!(true);
+        }
+        if let Some(refusal) = reply.extensions().get::<GatewayRefusal>() {
+            record["gateway_code"] = json!(refusal.0);
+        }
         if admin_blocked {
             record["blocked_by"] = json!(crate::admin_shield::REJECTION.blocked_by);
             record["block_reason"] = json!(crate::admin_shield::REJECTION.block_reason);
@@ -6305,6 +6414,20 @@ mod tests {
         io::{AsyncReadExt, AsyncWriteExt},
         net::{TcpListener, TcpStream, UnixStream},
     };
+
+    #[test]
+    fn transport_failure_categories_use_typed_errors() {
+        use std::io::ErrorKind;
+        for (kind, category) in [
+            (ErrorKind::NetworkUnreachable, "network_unreachable"),
+            (ErrorKind::HostUnreachable, "host_unreachable"),
+            (ErrorKind::TimedOut, "timed_out"),
+            (ErrorKind::Other, "transport_error"),
+        ] {
+            let error = std::io::Error::new(kind, "untrusted description").into();
+            assert_eq!(transport_error_category(&error), category);
+        }
+    }
 
     #[test]
     fn request_uri_uses_selected_form_and_preserves_http2_authority() {

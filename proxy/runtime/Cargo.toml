@@ -1,0 +1,94 @@
+[package]
+name = "safeyolo-proxy-runtime"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../../LICENSE"
+
+[lib]
+name = "safeyolo_proxy"
+path = "../src/lib.rs"
+
+[dependencies]
+safeyolo-dispatch = { path = "../src/dispatch" }
+safeyolo-coord-client = { path = "../coord-client" }
+safeyolo-flow-store = { path = "../src/flow_store" }
+safeyolo-request-trace = { path = "../src/trace" }
+safeyolo-github-checks = { path = "../github-checks" }
+safeyolo-inspection = { path = "../src/inspection" }
+safeyolo-operator-cli = { path = "../src/operator_cli" }
+safeyolo-boot = { path = "../src/host_boot" }
+safeyolo-guest-archive = { path = "../src/guest_acquisition" }
+safeyolo-policy = { path = "../src/policy" }
+safeyolo-circuits = { path = "../src/circuits" }
+safeyolo-audit-log = { path = "../src/audit" }
+safeyolo-project = { path = "../project" }
+safeyolo-python-json = { path = "../python-json", features = ["toml"] }
+safeyolo-coord-timeline = { path = "../coord-timeline" }
+safeyolo-records = { path = "../records" }
+safeyolo-host-executor = { path = "../../host-executor" }
+async-nats = { version = "0.47", default-features = false, features = ["jetstream", "kv", "ring", "nuid", "server_2_10", "server_2_11", "server_2_12"] }
+base64 = "0.23"
+brotli-decompressor = "=5.0.3"
+bzip2 = "=0.6.1"
+bytes = "1"
+encoding_rs = "0.8.41"
+fernet = { version = "0.2.2", default-features = false, features = ["rustcrypto"] }
+fancy-regex = "0.19.2"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+h2 = "=0.4.19"
+http-body-util = "0.1"
+hyper = { version = "1.11", features = ["client", "server", "http1", "http2"] }
+hyper-util = { version = "0.1.20", features = ["tokio"] }
+indexmap = "=2.14.2"
+libc = "0.2"
+memmap2 = "0.9"
+num-bigint = "0.4"
+oci-client = { version = "=0.18.0", default-features = false, features = ["rustls-tls-no-provider"] }
+pkcs8 = { version = "0.10", features = ["std"] }
+percent-encoding = "2"
+pulldown-cmark = { version = "=0.13.6", default-features = false }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "x509-parser"] }
+rand = "=0.10.2"
+regex = "1"
+rustyline = { version = "=18.0.1", default-features = false }
+ring = "0.17"
+qrcode = { version = "0.14", default-features = false }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+rusqlite = { version = "=0.41.0", default-features = false, features = ["bundled"] }
+schemars = "1.2.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
+shlex = "2"
+subtle = "2.6.1"
+tempfile = "3"
+toml_edit = "0.25"
+tree-sitter = "=0.25.10"
+tree-sitter-python = "=0.25.0"
+time = { version = "0.3", features = ["parsing", "formatting"] }
+socket2 = "0.6"
+tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+futures-util = "0.3"
+tokio-rustls = { version = "0.26.5", default-features = false, features = ["ring", "tls12"] }
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+uuid = { version = "1", features = ["v4"] }
+unicode-normalization = "0.1"
+unicode-width = "0.2"
+x509-parser = "0.18"
+zeroize = "1"
+zstd = { version = "=0.14.3", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Observe exit-status, exit-signal and missing status independently over SSH.
+russh = { version = "=0.65.1", default-features = false, features = ["ring"] }
+
+[build-dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+
+[dev-dependencies]
+rusqlite = { version = "=0.41.0", default-features = false, features = ["trace"] }
+toml = { version = "1.1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["test-util"] }

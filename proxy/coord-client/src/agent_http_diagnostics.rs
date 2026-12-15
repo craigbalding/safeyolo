@@ -15,6 +15,7 @@ const COLLECTION_TIME: Duration = Duration::from_secs(2);
 /// preview. An HTTP failure remains distinct from an absent response.
 #[derive(Debug)]
 pub struct ApiError {
+    pub(super) attempt_id: Option<String>,
     pub status: u16,
     pub body: Value,
     request_id: Option<String>,
@@ -64,6 +65,7 @@ impl ApiError {
             message
         };
         Self {
+            attempt_id: None,
             status: status.as_u16(),
             body,
             request_id,
@@ -78,7 +80,7 @@ impl ApiError {
     }
 
     fn details(&self) -> Value {
-        json!({
+        let mut details = json!({
             "message": self.message, "response_received": true,
             "http_status": self.status,
             "http_reason": StatusCode::from_u16(self.status).ok().and_then(|s| s.canonical_reason()),
@@ -88,13 +90,25 @@ impl ApiError {
             "body_state": self.body_state, "error_details": self.body,
             "details_limited": self.details_limited, "diagnostic": self.diagnostic,
             "timed_out": self.timed_out,
-        })
+        });
+        if let Some(id) = &self.attempt_id {
+            details["attempt_id"] = json!(id);
+            if self.request_id.is_none() {
+                details["diagnostic_reference"] = json!(format!(
+                    "http://_safeyolo.proxy.internal/explain?attempt_id={id}"
+                ));
+            }
+        }
+        details
     }
 }
 
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)?;
+        if let Some(id) = &self.attempt_id {
+            write!(f, " attempt_id={id}")?;
+        }
         if let Some(identifier) = &self.request_id {
             write!(f, "; request_id={identifier}")?;
         }
@@ -119,6 +133,12 @@ impl Drop for ApiError {
 }
 
 pub fn tool_failure(error: &Error) -> Value {
+    if let Some(e) = error.downcast_ref::<super::attempt::Failure>() {
+        return json!({"message":e.to_string(), "response_received":false,
+          "http_status":null,"request_id":null,"correlation":"unavailable","attempt_id":e.attempt_id,
+          "sender_stage":e.stage,"elapsed_ms":e.elapsed_ms,"timed_out":e.timed_out,
+          "diagnostic_reference":format!("http://_safeyolo.proxy.internal/explain?attempt_id={}",e.attempt_id)});
+    }
     if let Some(error) = error.downcast_ref::<ApiError>() {
         return error.details();
     }

@@ -1262,15 +1262,22 @@
     },
     {
       "path": "stop",
-      "purpose": "Stop the proxy. Running agent sandboxes continue.",
-      "args": "",
+      "purpose": "Stop the proxy and managed NATS. Running agent sandboxes continue.",
+      "args": "[--all] [--force]",
       "options": [
         [
           [
             "--all"
           ],
           null,
-          "Also stop the instance’s agent sandboxes."
+          "Also stop the instance’s agent sandboxes first."
+        ],
+        [
+          [
+            "--force"
+          ],
+          null,
+          "Immediately kill the verified proxy and managed NATS for this instance. In-flight requests and unsaved messages can be lost. Does not force-stop sandboxes."
         ]
       ],
       "aliases": [],
@@ -1298,16 +1305,45 @@
     },
     {
       "path": "doctor",
-      "purpose": "Check whether this host and proxy are ready to run agents.",
-      "args": "",
-      "options": [],
+      "purpose": "Check host and proxy health, save evidence or review a recovery.",
+      "args": "[OPTIONS]",
+      "options": [
+        [
+          [
+            "--recover"
+          ],
+          null,
+          "In a terminal, review recovery, save evidence and recheck. If graceful shutdown times out, Doctor asks separately before forcing a proxy restart. Press Enter to decline."
+        ],
+        [
+          [
+            "--capture"
+          ],
+          "DIRECTORY",
+          "Save checks and recent traffic failure and progress metadata in a new private directory. Review instance paths and agent names before sharing."
+        ],
+        [
+          [
+            "--symptom"
+          ],
+          "TEXT",
+          "Describe the symptom without secrets. The built-in CPU classifier selects a fixed inspection tip. It is non-generative and cannot run commands or authorize recovery."
+        ]
+      ],
       "aliases": [],
-      "example": "doctor",
+      "example": "doctor --recover",
       "json": true,
       "handler": "Doctor",
       "positionals": [
         0,
         0
+      ],
+      "effects": "Checks run without remote inference. Plain doctor is read-only. Recovery can start or gracefully restart the proxy and start managed NATS. A forced restart kills only the verified proxy and leaves NATS running. It leaves sandboxes running. Without --capture, recovery saves evidence under the instance logs directory. Use logs --help for offline jq examples.",
+      "conflicts": [
+        [
+          "--recover",
+          "--json"
+        ]
       ]
     },
     {
@@ -1392,7 +1428,7 @@
             "-e"
           ],
           "PREFIX",
-          "Filter by event type prefix."
+          "Match a case-sensitive event prefix. Families are admin., agent., coord., gateway., network., ops., security. and traffic. Full names such as traffic.flow also work."
         ],
         [
           [
@@ -1429,7 +1465,7 @@
         ]
       ],
       "aliases": [],
-      "effects": "Read the selected instance’s local audit file or supply --file for offline input. Use logs list to find recorded instance, runtime, connection and request IDs. Select --json for original records. A guard evaluation describes one stage of a decision. See the Operator Guide, Follow local NSM evidence, for retention and attribution limits. With --raw and --json together, --json selects the complete structured result.",
+      "effects": "Read the selected instance’s local audit file or supply --file for offline input. Use logs list to find recorded instance, runtime, connection and request IDs. Select --json for original records. A guard evaluation describes one stage of a decision. See the Operator Guide, Follow local NSM evidence, for retention and attribution limits. With --raw and --json together, --json selects the complete structured result.\n\nFilters apply to the selected tail. Increase --tail to look further back. With jq installed, run these offline queries to count event names, find setup failures or follow reply progress.\n\nsafeyolo logs --raw --tail 500 | jq -s 'group_by(.event)[] | [.[0].event,length]'\n\nsafeyolo logs --raw -e traffic.flow | jq '.details.first_failure // empty'\n\nsafeyolo logs --raw -e traffic.response_progress | jq '[.request_id,.details.phase]'",
       "example": "logs --tail 20",
       "json": true,
       "handler": "Logs",
@@ -2011,7 +2047,7 @@
     {
       "path": "services authorize",
       "purpose": "Grant an agent one service capability through the running gateway.",
-      "args": "AGENT SERVICE --capability NAME [--credential NAME] [--account NAME] [--host HOST] [--allow-host-network] [--json]",
+      "args": "AGENT SERVICE --capability NAME [--credential NAME] [--account NAME] [--host HOST] [--allow-agent-egress] [--json]",
       "options": [
         [
           [
@@ -2043,14 +2079,14 @@
             "--host"
           ],
           "HOST",
-          "Use this destination host. The default comes from the service definition."
+          "Set the destination when the service uses default_host. Explicit endpoints come from the selected capability."
         ],
         [
           [
-            "--allow-host-network"
+            "--allow-agent-egress"
           ],
           null,
-          "Also allow host-wide network access for this destination."
+          "Also allow this agent network access to the selected destinations."
         ]
       ],
       "aliases": [],
@@ -8593,6 +8629,59 @@
       ]
     },
     {
+      "path": "configure commander-qr",
+      "args": "",
+      "purpose": "Display a token-free Android Commander setup QR for the selected Tailnet instance.",
+      "options": [],
+      "aliases": [],
+      "example": "configure commander-qr",
+      "json": false,
+      "handler": "ConfigureCommanderQr",
+      "positionals": [0, 0]
+    },
+    {
+      "path": "configure commander-pair",
+      "args": "",
+      "purpose": "Show a one-use QR to pair Android Commander with this instance.",
+      "options": [],
+      "aliases": [],
+      "example": "configure commander-pair",
+      "json": false,
+      "handler": "ConfigureCommanderPair",
+      "positionals": [
+        0,
+        0
+      ]
+    },
+    {
+      "path": "configure commander-devices",
+      "args": "",
+      "purpose": "List devices paired to this instance.",
+      "options": [],
+      "aliases": [],
+      "example": "configure commander-devices",
+      "json": false,
+      "handler": "ConfigureCommanderDevices",
+      "positionals": [
+        0,
+        0
+      ]
+    },
+    {
+      "path": "configure commander-revoke",
+      "args": "DEVICE_ID",
+      "purpose": "Revoke a paired Commander device and its sessions.",
+      "options": [],
+      "aliases": [],
+      "example": "configure commander-revoke DEVICE_ID",
+      "json": false,
+      "handler": "ConfigureCommanderRevoke",
+      "positionals": [
+        1,
+        1
+      ]
+    },
+    {
       "path": "configure connection",
       "args": "",
       "purpose": "Set up or verify an operator connection.",
@@ -10284,10 +10373,10 @@
       "proxy_ready": "Proxy ready.",
       "proxy_already_ready": "Proxy already ready.",
       "proxy_stopped": "Proxy stopped. Agent sandboxes remain running.",
-      "all_stopped": "Proxy and saved agent sandboxes stopped.",
+      "all_stopped": "Proxy, managed NATS and saved agent sandboxes stopped.",
       "already_ready": "Proxy already ready.",
       "ready": "Proxy ready.",
-      "stopped": "Proxy stopped. Agent sandboxes remain running.",
+      "stopped": "Proxy stopped. Managed NATS stopped. Agent sandboxes remain running.",
       "temporary": "Instance: temporary private instance\nProxy: {proxy}\nAgents: {agents}"
     },
     "diagnostic": {
@@ -10308,7 +10397,9 @@
       "revoked": "{service} access revoked for {agent}. Stored credentials kept.",
       "empty": "No services available.",
       "no_access": "No service access for {agent}.",
-      "host_network": "Host-wide network access was explicitly permitted. Gateway and credential controls still apply.",
+      "endpoint": "  {name}: {origin} (credential: {credential})",
+      "endpoint_route": "    {service_endpoint}  {methods} {path}",
+      "host_network": "Network access to the selected destinations was permitted for this agent. Gateway and credential controls still apply.",
       "valid": "Service definition valid: {service}. No adoption or access changed.",
       "host_valid": "Host package valid: {package} ({count} operation{plural}).\nNo access granted; executable behavior unverified.",
       "projections_valid": "Host projections match package {package}. No adoption or access changed.",
@@ -10437,8 +10528,21 @@
       "cancelled": "Demo cancelled."
     },
     "doctor": {
+      "pending": "Checking {check}…",
+      "offer": "Review recovery with {command} doctor --recover.",
+      "capture": "Save private evidence with {command} doctor --capture DIRECTORY.",
+      "saved": "Saved before.json in {path}. Review paths and agent names before sharing.",
+      "no_action": "Doctor has no automatic recovery for these findings.",
+      "preview": "Instance {instance}. Startup loads saved settings and starts managed NATS if needed. It may download the pinned NATS binary. Sandboxes stay running. Private evidence in {path} includes instance paths, agent names and recent traffic metadata and stays until you delete it.",
+      "recover_prompt": "Proceed with proxy {label}? [y/N, q to cancel] ",
+      "force_warning": "The proxy did not stop in time. Forcing a restart can lose in-flight requests. NATS and agent sandboxes will stay running.",
+      "force_prompt": "Force-restart only this proxy? [y/N, q to cancel] ",
+      "force_declined": "No force applied. The earlier shutdown request may still take effect. Run {command} doctor to recheck.",
+      "declined": "Recovery declined. No service changed.",
+      "verified": "Verified the proxy process and Admin API. See after.json in {path} for the recheck. Remote inference remains untested.",
+      "symptom": "Local classifier suggestion only. {next}",
       "instance": "Instance: {path}",
-      "row": "{status}  {check}  {message}",
+      "row": "{status} {check}  {message}",
       "guidance": "{indent}{next}",
       "summary": "\n{passed} passed, {warnings} warnings, {failed} failed, {skipped} skipped, {unknown} unknown. Overall: {verdict}.",
       "configuration_loaded": "Loaded",
@@ -10669,6 +10773,26 @@
     }
   },
   "decisions": {
+    "doctor": {
+      "recover": {
+        "prompt": "recover_prompt",
+        "keys": [
+          "y",
+          "n"
+        ],
+        "default": "n",
+        "invalid": "Enter y, n or q."
+      },
+      "force": {
+        "prompt": "force_prompt",
+        "keys": [
+          "y",
+          "n"
+        ],
+        "default": "n",
+        "invalid": "Enter y, n or q."
+      }
+    },
     "watch": {
       "approve": "a",
       "reject": "d",
@@ -11631,6 +11755,8 @@
     }
   ],
   "bindings": {
+    "service_endpoint": "Endpoint name referenced by this capability route.",
+    "origin": "Canonical origin of a configured service endpoint.",
     "access": "Selected read-only or read/write mount access.",
     "account": "Safe account label from inspected supported source; unknown stays unknown.",
     "agent": "Selected canonical requesting agent human name or observed coding-agent state.",

@@ -195,7 +195,31 @@ impl Writer {
         request_id: &str,
         agent: &str,
     ) -> std::result::Result<CircuitValue, super::ExplainError> {
-        super::explain::explain(self, &self.path, &self.settings.backups, request_id, agent)
+        super::explain::explain(
+            self,
+            &self.path,
+            &self.settings.backups,
+            request_id,
+            agent,
+            None,
+        )
+    }
+
+    /// Look up only local send observations for this authenticated caller and run.
+    pub fn explain_attempt(
+        &self,
+        id: &str,
+        agent: &str,
+        scope: &super::RequestScope,
+    ) -> std::result::Result<CircuitValue, super::ExplainError> {
+        super::explain::explain(
+            self,
+            &self.path,
+            &self.settings.backups,
+            id,
+            agent,
+            Some(scope),
+        )
     }
 
     pub fn new(path: PathBuf, settings: Settings) -> Self {

@@ -578,6 +578,7 @@ paths = ["proxy/src/policy_adoption_tests.rs"]
 controls = ["BB-38"]
 kind = "cargo"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "policy_adoption_tests"
 owner = "proxy/src/lib.rs"
 scope = "Controlled saved/runtime catalogue and gateway binding adoption"
@@ -588,6 +589,7 @@ paths = ["proxy/src/host_execution/gateway/tests.rs"]
 controls = ["BB-38"]
 kind = "cargo"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "host_execution::gateway::tests"
 owner = "proxy/src/host_execution/gateway.rs"
 scope = "Controlled gateway authentication, scope, dispatch and reply-loss fixtures"
@@ -598,6 +600,7 @@ paths = ["proxy/src/host_execution/gateway/task_action_tests.rs"]
 controls = ["BB-38"]
 kind = "cargo"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "host_execution::gateway::tests::configured_task_action"
 owner = "proxy/src/host_execution/gateway/tests.rs"
 scope = "Configured task/action admission and bounded checker fixtures"
@@ -752,11 +755,11 @@ scope = "Native process; Linux/macOS; host identity"
 adapter = "Owned HTTP origins; real native executable"
 
 [[out_of_scope]]
-paths = ["tests/proxy_contracts/test_event_log_reader.py", "tests/proxy_contracts/test_heap_release.py", "tests/proxy_contracts/test_native_skill_trace.py", "tests/proxy_contracts/test_observability_contract.py", "tests/proxy_contracts/test_doctor_cli.py", "tests/proxy_contracts/test_native_human_cli.py", "tests/proxy_contracts/test_native_help.py"]
+paths = ["tests/proxy_contracts/test_event_log_reader.py", "tests/proxy_contracts/test_native_flow_lookup.py", "tests/proxy_contracts/test_heap_release.py", "tests/proxy_contracts/test_native_skill_trace.py", "tests/proxy_contracts/test_observability_contract.py", "tests/proxy_contracts/test_doctor_cli.py", "tests/proxy_contracts/test_native_human_cli.py", "tests/proxy_contracts/test_native_help.py"]
 reason = "Harness, presentation, reporting or diagnostic behavior; no additional BB control assertion is claimed. Existing tests remain selected by the native-contract runner."
 
 [[out_of_scope]]
-paths = ["tests/proxy_contracts/test_native_host_journeys.py", "tests/proxy_contracts/test_native_host_cli.py"]
+paths = ["tests/proxy_contracts/test_native_host_journeys.py", "tests/proxy_contracts/test_native_host_cli.py", "tests/proxy_contracts/test_offline_recovery.py"]
 reason = "Host CLI selection, ingress reload, lab recovery and ephemeral-instance process cleanup. These tests do not create an agent sandbox or assert an additional BB control."
 
 [[witnesses]]
@@ -885,6 +888,7 @@ kind = "cargo"
 scope = "Native delegated proxy byte transport; host process"
 adapter = "Real proxy and owned origin; no guest client or VM execution"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "jobs::proxy_stream::tests"
 owner = "proxy/src/jobs/proxy_stream.rs"
 
@@ -1137,6 +1141,7 @@ kind = "cargo"
 scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
 adapter = "Unit fixtures for node/interface/route validation; not a live tailnet witness"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "coord_rooms::federation::tailscale::tests"
 owner = "proxy/src/coord_rooms/federation/tailscale.rs"
 
@@ -1147,6 +1152,7 @@ kind = "cargo"
 scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
 adapter = "Real wire; independently owned local endpoints"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "external_ingress::tests"
 owner = "proxy/src/external_ingress.rs"
 
@@ -1157,6 +1163,7 @@ kind = "cargo"
 scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
 adapter = "Real native request/gateway; owned assessment service and origin"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "http::policy_checks::execution_tests"
 owner = "proxy/src/http/policy_checks.rs"
 
@@ -1167,6 +1174,7 @@ kind = "cargo"
 scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
 adapter = "Controlled executable-helper supervisor and real job/check/admission pipeline; no VM or Python checker execution"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "jobs::hyperlight::tests"
 owner = "proxy/src/jobs/hyperlight.rs"
 
@@ -1431,6 +1439,7 @@ kind = "cargo"
 scope = "Native mediated job capabilities; host process"
 adapter = "Controlled runtime, artifact and credential fixtures; real native capability enforcement"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "jobs::mediated::tests"
 owner = "proxy/src/jobs/mediated.rs"
 
@@ -1448,6 +1457,7 @@ kind = "cargo"
 scope = "Native evaluator; process fixtures"
 adapter = "Composition, three-valued results, type/subject/version/freshness binding and offline preview; actual HTTP enforcement is separate"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "policy::checks::tests"
 owner = "proxy/src/policy/checks.rs"
 
@@ -1458,6 +1468,7 @@ kind = "cargo"
 scope = "Native recorded-evidence and candidate preview; process fixtures"
 adapter = "Recorded allow/deny/unknown/expiry, effective native controls and no preview budget charge"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "policy::checks::fixture_tests"
 owner = "proxy/src/policy/checks.rs"
 
@@ -1468,6 +1479,7 @@ kind = "cargo"
 scope = "Native numeric composition; process fixture"
 adapter = "Non-finite aggregation cannot create a positive finding"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "policy::checks::composition_edge_tests"
 owner = "proxy/src/policy/checks.rs"
 
@@ -1478,6 +1490,7 @@ kind = "cargo"
 scope = "Native typed-result and captured-input boundary; process fixtures"
 adapter = "Exact captured GitHub evidence, adopted input mapping and caller-supplied provenance refusal; no live engine"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "policy::checks::execution::tests"
 owner = "proxy/src/policy/checks/execution.rs"
 
@@ -1505,6 +1518,7 @@ kind = "cargo"
 scope = "Native Work and HTTP service boundaries; process fixtures"
 adapter = "Real proxy/SQLite with independent helper-launch and service/effect counters; crash child and restart; uncertain dispatch is never automatically replayed"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "coord_rooms::work::tests::automatic_tests"
 owner = "proxy/src/coord_rooms/work/tests.rs"
 
@@ -1603,6 +1617,7 @@ paths = ["proxy/src/http/flow_recording/tests.rs"]
 controls = ["BB-40"]
 kind = "cargo"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "http::flow_recording::tests"
 owner = "proxy/src/http/flow_recording.rs"
 scope = "Stored flow recording"
@@ -1613,6 +1628,7 @@ paths = ["proxy/src/observations/tests.rs"]
 controls = ["BB-41"]
 kind = "cargo"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "observations::tests"
 owner = "proxy/src/observations.rs"
 scope = "Transport observation receivers and limits"
@@ -1623,6 +1639,7 @@ paths = ["proxy/src/packet_capture/tests.rs"]
 controls = ["BB-41"]
 kind = "cargo"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "packet_capture::tests"
 owner = "proxy/src/packet_capture.rs"
 scope = "Packet capture collectors and sinks"
@@ -1644,6 +1661,7 @@ paths = ["proxy/src/connection_events/novelty/tests.rs"]
 controls = ["BB-41"]
 kind = "cargo"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "connection_events::novelty::tests"
 owner = "proxy/src/connection_events/novelty.rs"
 scope = "Connection-history and TLS fingerprint changes"
@@ -1654,6 +1672,7 @@ paths = ["proxy/src/signals/control_updates/tests.rs"]
 controls = ["BB-42"]
 kind = "cargo"
 target = "lib"
+package = "safeyolo-proxy-runtime"
 module = "signals::control_updates::tests"
 owner = "proxy/src/signals/control_updates.rs"
 scope = "Signal receipt and response adoption"
@@ -1723,11 +1742,25 @@ scope = "Production resolver component; Linux/macOS host filesystem"
 adapter = "Private resolver tests; real selected roots, symlinks, fixed content and local values"
 
 [[witnesses]]
-paths = ["tests/proxy_contracts/test_native_desktop_approvals.py"]
+paths = ["tests/proxy_contracts/test_native_desktop_approvals.py", "tests/proxy_contracts/test_native_desktop.py", "tests/proxy_contracts/test_native_desktop_delegation.py", "tests/proxy_contracts/test_native_web_publication.py"]
 controls = ["BB-05", "BB-19", "BB-23"]
 kind = "pytest"
 scope = "Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation"
-adapter = "Controlled guest commands and opener; real PTY, authority, expiry and interrupted-outcome observations"
+adapter = "Controlled guest commands and opener; real PTY, authority, HTTP/WebSocket transport, source revocation, expiry and canonical interrupted-outcome recovery"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_agent_lifecycle.py"]
+controls = ["BB-05"]
+kind = "pytest"
+scope = "Native Linux Admin API, matching CLI/proxy processes and real owned namespaces; no installed guest or graphical Command Centre"
+adapter = "Controlled guest observation and stop acknowledgement; real launch reuse, unknown-state refusal, host PID and writable-launcher refusal, audit, cleanup and optional tmux scripts"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_desktop_optional.py"]
+controls = ["BB-05", "BB-19", "BB-23"]
+kind = "pytest"
+scope = "Explicit Linux browser/model opt-ins; controlled backend, not an installed guest or operator-device journey; absent tools remain skipped"
+adapter = "Existing Chromium/noVNC/native bridge/X11 journey or one bounded model requester; real native processes and typed approval owner"
 
 [[witnesses]]
 paths = ["tests/proxy_contracts/test_native_expiry.py"]
@@ -1771,3 +1804,10 @@ module = "lifecycle::tests"
 owner = "proxy/project/src/lifecycle.rs"
 scope = "Production project component; read-only settings and readiness classification"
 adapter = "Private identity, fixed-model and authentication/readiness controls; no runtime claim"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_oauth_refresh.py"]
+controls = ["BB-08"]
+kind = "pytest"
+scope = "Native Linux CLI/proxy processes, owned HTTP origins and encrypted credential state; no installed guest or external provider"
+adapter = "Real service approval, held OAuth response, shared refresh across reload, concurrent health/Admin requests, stale-token refusal and persisted-token restart"

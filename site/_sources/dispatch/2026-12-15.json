@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-15",
+    "end": "2026-12-15"
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Faster test feedback",
+          "title": "Remove a 15-minute macOS test build",
+          "body": "One macOS CI step went from 15 minutes 34 seconds to one second. In the earlier run, the step spent 15 minutes 29 seconds compiling a separate Rust test binary for three checks of how the host identifies itself. SafeYOLO moved those checks into an existing suite that uses the real command-line tool and proxy. That removed the separate build. The timing covers this single step. The macOS job still runs its other checks.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Remove the separate test build",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2044"
+            },
+            {
+              "kind": "runtime",
+              "label": "Earlier macOS run",
+              "url": "https://github.com/craigbalding/safeyolo/actions/runs/49373507919/job/151952657522"
+            },
+            {
+              "kind": "runtime",
+              "label": "Revised macOS run",
+              "url": "https://github.com/craigbalding/safeyolo/actions/runs/49409665944/job/152081367347"
+            },
+            {
+              "kind": "pr",
+              "label": "Independent review of the three checks",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2044#pullrequestreview-6340953709"
+            }
+          ]
+        },
+        {
+          "theme": "Faster test feedback",
+          "title": "Cut 22 seconds from a quick test job",
+          "body": "A smaller change took one Linux command-line test job from 36 seconds to 14 seconds. The quick checks now fetch one commit and skip package installation. The revised job passed all 191 checks. Full tests still get the packages and history they use. Independent review confirmed that the quick checks ran from a one-commit checkout without a package manager or a build tool. The two job times come from one Linux comparison. The wider work to shorten CI feedback, and a separate assurance check failure, remain open.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Merged preparation change",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2050"
+            },
+            {
+              "kind": "pr",
+              "label": "Independent review and timing limits",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2050#pullrequestreview-6344548570"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

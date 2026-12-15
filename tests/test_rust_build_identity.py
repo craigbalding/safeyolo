@@ -1,9 +1,10 @@
-"""Guest build identity and optimized backtraces without the proxy package."""
+"""Binary source identity, library profiles and optimized backtraces."""
 
 from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -64,12 +65,26 @@ def test_guest_builder_selects_coord_without_building_guest_command(tmp_path, co
 
 @unittest.skipUnless(shutil.which("rustc"), "Rust compiler is required for build identity checks")
 class RustBuildIdentityTests(unittest.TestCase):
-    def test_guest_build_script_stamps_identity_without_proxy_dependencies(self):
-        for crate in (REPO / "guest/command", REPO / "proxy/coord"):
-            with self.subTest(crate=crate):
-                self.check_build_script(crate)
+    def test_runtime_sources_do_not_embed_binary_revision(self):
+        revision = re.compile(r'(?:option_)?env!\s*\(\s*"SAFEYOLO_BUILD_REVISION"')
+        sources = [
+            *(REPO / "proxy/src").rglob("*.rs"),
+            *(REPO / "proxy/component-tests/runtime").rglob("*.rs"),
+        ]
+        for source in sources:
+            relative = source.relative_to(REPO / "proxy")
+            if relative == Path("src/main.rs") or Path("src/bin") in relative.parents:
+                continue
+            assert not revision.search(source.read_text()), relative
 
-    def check_build_script(self, crate):
+    def test_build_scripts_keep_binary_revisions_out_of_library_inputs(self):
+        for crate, include_revision in ((REPO / "guest/command", True),
+                                        (REPO / "proxy/coord", True),
+                                        (REPO / "host-executor", False)):
+            with self.subTest(crate=crate):
+                self.check_build_script(crate, include_revision)
+
+    def check_build_script(self, crate, include_revision):
         with tempfile.TemporaryDirectory(prefix="safeyolo-build-identity-") as temporary:
             executable = Path(temporary) / "guest-build-script"
             compiled = subprocess.run(
@@ -83,10 +98,14 @@ class RustBuildIdentityTests(unittest.TestCase):
                 with self.subTest(profile=profile):
                     result = subprocess.run(
                         [str(executable)], cwd=crate, capture_output=True, text=True,
-                        env=dict(os.environ, SAFEYOLO_BUILD_REVISION=revision, PROFILE=profile),
+                        env=dict(os.environ, SAFEYOLO_BUILD_REVISION=revision, PROFILE=profile, TARGET="fixture-target"),
                     )
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn(f"cargo:rustc-env=SAFEYOLO_BUILD_REVISION={revision}", result.stdout)
+                    if include_revision:
+                        self.assertIn(f"cargo:rustc-env=SAFEYOLO_BUILD_REVISION={revision}", result.stdout)
+                    else:
+                        self.assertNotIn("SAFEYOLO_BUILD_REVISION", result.stdout)
+                        self.assertIn("cargo:rustc-env=SAFEYOLO_HOST_EXECUTOR_TARGET=fixture-target", result.stdout)
                     self.assertIn(f"cargo:rustc-env=SAFEYOLO_BUILD_PROFILE={expected}", result.stdout)
                     self.assertNotIn("SAFEYOLO_DEFINITION_VERSION", result.stdout)
                     tracked = [line.removeprefix("cargo:rerun-if-changed=")
@@ -95,10 +114,14 @@ class RustBuildIdentityTests(unittest.TestCase):
                     self.assertTrue(all((crate / path).is_file() for path in tracked), tracked)
             invalid = subprocess.run(
                 [str(executable)], cwd=crate, capture_output=True, text=True,
-                env=dict(os.environ, SAFEYOLO_BUILD_REVISION="short-id", PROFILE="debug"),
+                env=dict(os.environ, SAFEYOLO_BUILD_REVISION="short-id", PROFILE="debug", TARGET="fixture-target"),
             )
-            self.assertNotEqual(invalid.returncode, 0)
-            self.assertIn("must be a full Git object ID", invalid.stderr)
+            if include_revision:
+                self.assertNotEqual(invalid.returncode, 0)
+                self.assertIn("must be a full Git object ID", invalid.stderr)
+            else:
+                self.assertEqual(invalid.returncode, 0, invalid.stderr)
+                self.assertNotIn("SAFEYOLO_BUILD_REVISION", invalid.stdout)
 
     def test_panic_backtrace_has_function_file_and_line(self):
         source = REPO / "tests/fixtures/build_identity_panic.rs"

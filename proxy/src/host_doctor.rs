@@ -1,36 +1,209 @@
 //! Diagnose actual native request execution through each configured agent UDS.
 
-use rustls::pki_types::pem::PemObject;
-use std::path::Path;
-
-use hyper::Method;
-use serde_json::{Value, json};
-
 use crate::{
-    Error, native_client, native_config, policy::native::control_label, trace::REQUEST_CONTROLS,
+    Error, cli_spec, native_client, native_config,
+    operator_output::{json_requested, path as display_path, text},
+    policy::native::control_label,
+    request_trace::triage::{self, Execution},
+    trace::REQUEST_CONTROLS,
 };
+use hyper::Method;
+use rustls::pki_types::pem::PemObject;
+use serde_json::{Value, json};
+use std::{io::Write, path::Path};
+// Stable diagnostic keys are independent of operator-facing labels.
+macro_rules! checks {
+    ($($kind:ident => ($id:literal, $label:literal)),+ $(,)?) => {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Check { $($kind),+ }
+        impl Check {
+            fn id(self) -> &'static str { match self { $(Self::$kind => $id),+ } }
+            fn from_id(id: &str) -> Option<Self> {
+                match id { $($id => Some(Self::$kind)),+, _ => None }
+            }
+            fn label(self) -> &'static str { match self { $(Self::$kind => $label),+ } }
+        }
+    };
+}
+checks! {
+    Config => ("config", "Configuration"),
+    Policy => ("policy", "Saved policy"),
+    ActivePolicy => ("active_policy", "Active policy"),
+    Certificate => ("certificate", "TLS certificate"),
+    Trust => ("trust", "Upstream CA trust"),
+    Tokens => ("tokens", "Local API tokens"),
+    Linux => ("linux", "Linux runtime and namespaces"),
+    Guest => ("guest", "Guest inputs"),
+    Storage => ("storage", "Local storage"),
+    Resources => ("resources", "Host resources"),
+    Sandbox => ("sandbox", "Sandbox connectivity"),
+    Logs => ("logs", "Local logs"),
+    Flows => ("flows", "Retained flow store"),
+    Process => ("process", "Proxy process"),
+    Admin => ("admin", "Admin API and runtime identity"),
+    Pipeline => ("pipeline", "Request pipeline and egress controls"),
+    Coord => ("coord", "Coord message plane"),
+    Credentials => ("credentials", "Credential store"),
+    Approvals => ("approvals", "Pending approvals"),
+    Traffic => ("traffic", "Live traffic view"),
+    Agents => ("agents", "Agent runtimes"),
+    Helper => ("helper", "Virtualization helper"),
+    HelperIdentity => ("helper_identity", "Virtualization helper identity"),
+    Terminal => ("terminal", "Interactive terminal"),
+    Serving => ("serving", "Proxy availability for running agents"),
+}
+
+mod evidence;
+mod local;
+mod recovery;
+mod symptom;
+pub(crate) use recovery::run;
+
+fn has_active_sandbox(observed: &Value) -> bool {
+    observed["agents"].as_array().is_some_and(|agents| {
+        agents.iter().any(|agent| {
+            matches!(
+                agent["runtime_state"].as_str(),
+                Some("running" | "starting" | "degraded")
+            )
+        })
+    })
+}
+
+fn pending(name: &str) {
+    if !json_requested() {
+        println!(
+            "{}",
+            cli_spec::template("doctor", "pending", &[("check", name)])
+        );
+        let _ = std::io::stdout().flush();
+    }
+}
 
 fn check(
     checks: &mut Vec<Value>,
-    name: &str,
+    name: Check,
     status: &str,
     message: impl ToString,
     next: &str,
     details: Value,
 ) {
-    checks.push(json!({"name":name,"status":status,"message":message.to_string(),"next_action":next,"details":details}));
+    let row = json!({"id":name.id(),"name":name.label(),"status":status,"message":message.to_string(),"next_action":next,"details":details});
+    if !json_requested() {
+        show_check(&row);
+        let _ = std::io::stdout().flush();
+    }
+    checks.push(row);
+}
+
+// A recorded process can outlive its ability to answer JetStream. Keep its
+// birth identity and saved endpoint separate from the proxy client's snapshot.
+async fn coord_health(root: &Path, value: &mut Value) -> (&'static str, &'static str) {
+    let record = crate::coord_rooms::record(root);
+    let process = match &record {
+        Ok(Some(saved)) => match crate::host_lifecycle::service_process::same_process(saved) {
+            Ok(true) => "matching",
+            Ok(false) => "absent",
+            Err(_) => "unknown",
+        },
+        Ok(None) => "absent",
+        Err(_) => "unknown",
+    };
+    let saved = record.ok().flatten();
+    let matches = saved.as_ref().and_then(|saved| {
+        let endpoint = saved["local_endpoint"].as_object()?;
+        Some(endpoint == value["local_endpoint"].as_object()?)
+    });
+    let result = coord_verdict(value, process, matches);
+    if value.is_object() {
+        value["recorded_process"] = json!(process);
+        value["endpoint_matches_saved"] = json!(matches);
+        let disabled = if result.0 == "fail"
+            && process == "matching"
+            && matches == Some(true)
+            && let Some(saved) = saved
+        {
+            crate::coord_rooms::jetstream_disabled(root, &saved).await
+        } else {
+            None
+        };
+        value["jetstream_disabled"] = json!(disabled);
+        if disabled == Some(true) {
+            return (
+                "fail",
+                "The verified NATS broker reports that JetStream is disabled. Room delivery is unverified.",
+            );
+        }
+    }
+    result
+}
+
+fn coord_verdict(
+    value: &Value,
+    process: &str,
+    matches: Option<bool>,
+) -> (&'static str, &'static str) {
+    let connection = value["local_connection"].as_str();
+    let response = value["broker_response"].as_str();
+    match (connection, response) {
+        (Some("Connected"), Some("timeout")) => (
+            "fail",
+            "The NATS client reported connected but the JetStream query timed out.",
+        ),
+        (Some("Connected"), Some("unavailable")) => (
+            "fail",
+            "The connected NATS client could not read JetStream state.",
+        ),
+        _ if process == "matching" && matches == Some(false) => (
+            "warn",
+            "The proxy's NATS endpoint differs from the process record. Check a fresh room read.",
+        ),
+        (Some("Connected"), Some("responded")) => {
+            ("pass", "JetStream responded. Room delivery was not tested.")
+        }
+        (None | Some("Disconnected" | "Pending"), Some("unverified")) if process == "absent" => (
+            "warn",
+            "No matching NATS process record or connected proxy client was observed. Room delivery is unverified.",
+        ),
+        (Some("Disconnected" | "Pending"), Some("unverified")) => (
+            "warn",
+            "The proxy's NATS client is disconnected or pending. JetStream was not tested.",
+        ),
+        (None, Some("unverified")) => (
+            "warn",
+            "No local NATS client was observed. JetStream and room delivery are unverified.",
+        ),
+        _ => (
+            "unknown",
+            "NATS connection and JetStream evidence is incomplete or inconsistent.",
+        ),
+    }
 }
 
 /// Diagnose prerequisites before their dependents. These are observations;
-/// doctor never starts a service, unlocks a store or rewrites host state.
-pub(crate) async fn report(path: &Path) -> Value {
+/// collecting a report never starts services or applies a recovery.
+async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
     use std::{
         fs,
         os::unix::fs::{MetadataExt, PermissionsExt},
         time::Duration,
     };
     let root = path.parent().unwrap_or(Path::new("."));
-    let command = crate::host_lifecycle::current_instance_command().unwrap_or_else(|_| {
+    let build = json!({"definition_version":env!("SAFEYOLO_DEFINITION_VERSION"),"version":env!("CARGO_PKG_VERSION"),"commit":crate::build_revision(),"profile":env!("SAFEYOLO_BUILD_PROFILE")});
+    if !json_requested() {
+        println!(
+            "safeyolo {} commit={} profile={}",
+            text(&build["version"]),
+            text(&build["commit"]),
+            text(&build["profile"])
+        );
+        println!(
+            "{}",
+            cli_spec::template("doctor", "instance", &[("path", &display_path(root))])
+        );
+        pending("configuration");
+    }
+    let command = crate::host_lifecycle::recovery_command().unwrap_or_else(|_| {
         format!(
             "the installed CLI with --config {}",
             crate::host_lifecycle::shell_quote(&path.to_string_lossy())
@@ -41,7 +214,7 @@ pub(crate) async fn report(path: &Path) -> Value {
         Ok(config) => {
             check(
                 &mut checks,
-                "Configuration",
+                Check::Config,
                 "pass",
                 crate::cli_spec::template("doctor", "configuration_loaded", &[]),
                 "",
@@ -50,11 +223,12 @@ pub(crate) async fn report(path: &Path) -> Value {
             Some(config)
         }
         Err(error) => {
+            let missing = path.try_exists().is_ok_and(|exists| !exists);
             check(
                 &mut checks,
-                "Configuration",
+                Check::Config,
                 "fail",
-                if !path.exists() {
+                if missing {
                     crate::cli_spec::template(
                         "doctor",
                         "configuration_missing",
@@ -65,14 +239,14 @@ pub(crate) async fn report(path: &Path) -> Value {
                 },
                 &crate::cli_spec::template(
                     "doctor",
-                    if !path.exists() {
+                    if missing {
                         "install_missing"
                     } else {
                         "configuration_repair"
                     },
                     &[(
                         "path",
-                        &crate::operator_output::path(if !path.exists() { root } else { path }),
+                        &crate::operator_output::path(if missing { root } else { path }),
                     )],
                 ),
                 Value::Null,
@@ -93,7 +267,7 @@ pub(crate) async fn report(path: &Path) -> Value {
         match policy {
             Ok(()) => check(
                 &mut checks,
-                "Saved policy",
+                Check::Policy,
                 "pass",
                 crate::cli_spec::template("doctor", "policy_valid", &[]),
                 "",
@@ -101,7 +275,7 @@ pub(crate) async fn report(path: &Path) -> Value {
             ),
             Err(error) => check(
                 &mut checks,
-                "Saved policy",
+                Check::Policy,
                 "fail",
                 error,
                 &format!(
@@ -118,11 +292,16 @@ pub(crate) async fn report(path: &Path) -> Value {
             .tls_ca_file
             .as_deref()
             .ok_or_else(|| "TLS CA path is absent".into())
-            .and_then(crate::tls::CertificateAuthority::load);
+            .and_then(crate::tls::CertificateAuthority::load)
+            .and_then(|ca| {
+                ca.valid_at(time::OffsetDateTime::now_utc())
+                    .then_some(())
+                    .ok_or_else(|| "The selected proxy CA is not currently valid. Check the host clock and certificate dates.".into())
+            });
         match ca {
             Ok(_) => check(
                 &mut checks,
-                "TLS certificate",
+                Check::Certificate,
                 "pass",
                 crate::cli_spec::template("doctor", "certificate_ready", &[]),
                 "",
@@ -130,7 +309,7 @@ pub(crate) async fn report(path: &Path) -> Value {
             ),
             Err(error) => check(
                 &mut checks,
-                "TLS certificate",
+                Check::Certificate,
                 "fail",
                 error,
                 &format!(
@@ -157,7 +336,7 @@ pub(crate) async fn report(path: &Path) -> Value {
             match certificates {
                 Ok(()) => check(
                     &mut checks,
-                    "Upstream CA trust",
+                    Check::Trust,
                     "pass",
                     path.display(),
                     "",
@@ -165,7 +344,7 @@ pub(crate) async fn report(path: &Path) -> Value {
                 ),
                 Err(error) => check(
                     &mut checks,
-                    "Upstream CA trust",
+                    Check::Trust,
                     "fail",
                     error,
                     &format!(
@@ -177,7 +356,7 @@ pub(crate) async fn report(path: &Path) -> Value {
         } else {
             check(
                 &mut checks,
-                "Upstream CA trust",
+                Check::Trust,
                 "pass",
                 crate::cli_spec::template("doctor", "packaged_roots", &[]),
                 "",
@@ -208,7 +387,7 @@ pub(crate) async fn report(path: &Path) -> Value {
         match token_result {
             Ok(()) => check(
                 &mut checks,
-                "Local API tokens",
+                Check::Tokens,
                 "pass",
                 crate::cli_spec::template("doctor", "tokens_ready", &[]),
                 "",
@@ -216,7 +395,7 @@ pub(crate) async fn report(path: &Path) -> Value {
             ),
             Err(error) => check(
                 &mut checks,
-                "Local API tokens",
+                Check::Tokens,
                 "fail",
                 error,
                 "Inspect the named file's ownership and mode; restore its original token before retrying.",
@@ -225,6 +404,7 @@ pub(crate) async fn report(path: &Path) -> Value {
         }
         #[cfg(target_os = "linux")]
         {
+            pending(Check::Linux.label());
             let mut runtime = crate::linux_host::runsc_report();
             if runtime["state"] != "ready" {
                 runtime["next_action"] = json!(format!(
@@ -233,7 +413,7 @@ pub(crate) async fn report(path: &Path) -> Value {
             }
             check(
                 &mut checks,
-                "Linux runtime and namespaces",
+                Check::Linux,
                 if runtime["state"] == "ready" {
                     "pass"
                 } else {
@@ -255,11 +435,15 @@ pub(crate) async fn report(path: &Path) -> Value {
             );
         }
         #[cfg(target_os = "macos")]
-        checks.extend(macos_runtime_checks(root, &command).await);
+        {
+            pending("macOS runtime");
+            checks.extend(macos_runtime_checks(root, &command).await);
+        }
+        pending("guest inputs");
         match crate::guest_acquisition::inspect_boot_inputs(root) {
             Ok(_inputs) => check(
                 &mut checks,
-                "Guest inputs",
+                Check::Guest,
                 "pass",
                 crate::cli_spec::template("doctor", "guest_ready", &[]),
                 "",
@@ -267,7 +451,7 @@ pub(crate) async fn report(path: &Path) -> Value {
             ),
             Err(error) => check(
                 &mut checks,
-                "Guest inputs",
+                Check::Guest,
                 "fail",
                 error,
                 &format!(
@@ -277,12 +461,13 @@ pub(crate) async fn report(path: &Path) -> Value {
                 Value::Null,
             ),
         }
+        pending("local storage");
         let storage_config = config.clone();
         match tokio::task::spawn_blocking(move || storage_checks(&storage_config)).await {
             Ok(storage) => checks.extend(storage),
             Err(error) => check(
                 &mut checks,
-                "Local storage",
+                Check::Storage,
                 "unknown",
                 error,
                 "Retry doctor; local storage was not inspected.",
@@ -291,14 +476,14 @@ pub(crate) async fn report(path: &Path) -> Value {
         }
     } else {
         for name in [
-            "Saved policy",
-            "TLS certificate",
-            "Upstream CA trust",
-            "Local API tokens",
-            "Guest inputs",
-            "Sandbox runtime",
-            "Local logs",
-            "Retained flow store",
+            Check::Policy,
+            Check::Certificate,
+            Check::Trust,
+            Check::Tokens,
+            Check::Guest,
+            Check::Sandbox,
+            Check::Logs,
+            Check::Flows,
         ] {
             check(
                 &mut checks,
@@ -310,73 +495,103 @@ pub(crate) async fn report(path: &Path) -> Value {
             );
         }
     }
-    let live = config.is_some() && crate::host_commands::proxy_live();
-    let start = format!("Inspect the checks above, then run {command} start when ready.");
+    let owned = if config.is_some() {
+        crate::host_commands::owned_proxy()
+    } else {
+        Ok(None)
+    };
+    let live = matches!(owned, Ok(Some(_)));
+    if let Some(config) = &config {
+        local::resources(
+            &mut checks,
+            config,
+            owned.as_ref().ok().and_then(Option::as_ref),
+            &command,
+        );
+    }
+    let mut failure = None;
+    let inspect = format!("Inspect {command} status and the Admin check before starting a proxy.");
     check(
         &mut checks,
-        "Proxy process",
+        Check::Process,
         if config.is_none() {
             "skip"
+        } else if owned.is_err() {
+            "unknown"
         } else if live {
             "pass"
         } else {
             "warn"
         },
-        if live {
+        if owned.is_err() {
+            "Cannot verify the recorded proxy process"
+        } else if live {
             "Owned current process verified; this does not prove agent readiness"
         } else {
-            "No verified running proxy"
+            "No verified running proxy. A stop and an unexpected exit can leave the same record."
         },
-        if live { "" } else { &start },
-        Value::Null,
+        if owned.is_err() {
+            "Inspect data/proxy-process.json and the selected configuration before retrying."
+        } else if live {
+            ""
+        } else {
+            &inspect
+        },
+        owned
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+            .map_or(Value::Null, |v| json!({"pid":v["pid"]})),
     );
     // Probe the authenticated API even when the launch record is unavailable.
     // A record is ownership evidence, not a substitute for capability health.
-    let admin = if config.is_some() {
-        match native_client::admin(
-            path,
-            "/admin/runtime-identity",
-            Method::GET,
-            Value::Null,
-            Duration::from_secs(5),
-        )
-        .await
-        {
-            Ok(value) if value["state"] == "active" => {
+    let admin = if let Some(config) = &config {
+        pending(Check::Admin.label());
+        let record = owned.as_ref().ok().and_then(Option::as_ref);
+        match recovery::admin_identity(path, config, record).await {
+            Ok(value) => {
+                let acknowledged = value["listener_update_acknowledged"] != false;
+                let next = if acknowledged {
+                    String::new()
+                } else {
+                    format!(
+                        "Run {command} doctor --json after reload to check each listener. If the mismatch persists, inspect {} before retrying.",
+                        crate::host_lifecycle::shell_quote(
+                            &root.join("logs/proxy.log").to_string_lossy()
+                        )
+                    )
+                };
                 check(
                     &mut checks,
-                    "Admin API and runtime identity",
-                    "pass",
-                    "Authenticated current runtime responded",
-                    "",
+                    Check::Admin,
+                    if acknowledged { "pass" } else { "warn" },
+                    if acknowledged {
+                        "Authenticated current runtime responded"
+                    } else {
+                        "Admin responded, but readiness does not confirm the saved listener update"
+                    },
+                    &next,
                     value,
                 );
                 true
             }
-            Ok(value) => {
+            Err((kind, error)) => {
+                failure = kind;
                 check(
                     &mut checks,
-                    "Admin API and runtime identity",
-                    "unknown",
-                    "Runtime did not confirm its identity",
-                    &format!("Inspect {command} logs before retrying."),
-                    value,
-                );
-                false
-            }
-            Err(error) => {
-                check(
-                    &mut checks,
-                    "Admin API and runtime identity",
+                    Check::Admin,
                     if live { "fail" } else { "warn" },
                     error,
                     &format!(
-                        "Inspect {} and the selected configuration's Admin API endpoint. No service was started.",
+                        "Check the selected Admin port, token file and {}. Inspect {} if startup failed.",
+                        crate::host_lifecycle::shell_quote(
+                            &config.readiness_file.to_string_lossy()
+                        ),
                         crate::host_lifecycle::shell_quote(
                             &root.join("logs/proxy.log").to_string_lossy()
                         )
                     ),
-                    Value::Null,
+                    json!({"failure":failure}),
                 );
                 false
             }
@@ -384,7 +599,7 @@ pub(crate) async fn report(path: &Path) -> Value {
     } else {
         check(
             &mut checks,
-            "Admin API and runtime identity",
+            Check::Admin,
             "skip",
             "Requires a verified running proxy",
             "",
@@ -393,12 +608,13 @@ pub(crate) async fn report(path: &Path) -> Value {
         false
     };
     if admin {
+        pending("request pipeline and egress controls");
         let result = pipeline(path).await;
         let verdict = result["verdict"].as_str().unwrap_or("unknown").to_owned();
         let no_listeners = result["agents"].as_array().is_some_and(Vec::is_empty);
         check(
             &mut checks,
-            "Request pipeline and egress controls",
+            Check::Pipeline,
             &verdict,
             if no_listeners {
                 "No agent proxy listeners are configured; no requests were probed"
@@ -417,11 +633,13 @@ pub(crate) async fn report(path: &Path) -> Value {
             result,
         );
         for (name, endpoint) in [
-            ("Coord message plane", "/admin/coord/diagnostics"),
-            ("Credential store", "/admin/credentials/status"),
-            ("Pending approvals", "/admin/approvals"),
-            ("Live traffic view", "/admin/traffic/flows"),
+            (Check::ActivePolicy, "/admin/policy/baseline"),
+            (Check::Coord, "/admin/coord/diagnostics"),
+            (Check::Credentials, "/admin/credentials/status"),
+            (Check::Approvals, "/admin/approvals"),
+            (Check::Traffic, "/admin/traffic/flows?filter="),
         ] {
+            pending(name.label());
             match native_client::admin(
                 path,
                 endpoint,
@@ -432,7 +650,54 @@ pub(crate) async fn report(path: &Path) -> Value {
             .await
             {
                 Ok(value) => {
-                    if name == "Pending approvals" {
+                    if name == Check::ActivePolicy {
+                        local::active_policy(&mut checks, &value, &command);
+                        continue;
+                    }
+                    if name == Check::Traffic {
+                        let Some(flows) = value["flows"].as_array() else {
+                            check(
+                                &mut checks,
+                                name,
+                                "unknown",
+                                "The live traffic response has no flow list",
+                                &format!("Retry {command} traffic list."),
+                                Value::Null,
+                            );
+                            continue;
+                        };
+                        let waiting: Vec<_> = flows
+                            .iter()
+                            .filter_map(safeyolo_audit_log::diagnostic::pending)
+                            .collect();
+                        let count = flows.iter().filter(|row| row["state"] == "pending").count();
+                        let mut message = format!("{count} pending in the live traffic view");
+                        if let Some(first) = waiting.first() {
+                            message.push_str(&format!(
+                                ". {} ({}) {} {} Inspect with {command} traffic show {} --agent {} --json",
+                                text(&first["agent"]),
+                                text(&first["request_id"]),
+                                text(&first["conclusion"]),
+                                text(&first["next"]),
+                                text(&first["request_id"]),
+                                text(&first["agent"])
+                            ));
+                        }
+                        if count > waiting.len() {
+                            message
+                                .push_str(". Some pending requests lack agent or request scope.");
+                        }
+                        check(
+                            &mut checks,
+                            name,
+                            "pass",
+                            message,
+                            "",
+                            json!({"count":count,"pending":waiting}),
+                        );
+                        continue;
+                    }
+                    if name == Check::Approvals {
                         match value["approvals"].as_array() {
                             Some(approvals) => check(
                                 &mut checks,
@@ -449,27 +714,41 @@ pub(crate) async fn report(path: &Path) -> Value {
                                 name,
                                 "unknown",
                                 "The current approvals response has no decision list",
-                                &format!("Retry {command} approvals; an unavailable list is not an empty queue."),
+                                &format!("Retry {command} approvals list; an unavailable list is not an empty queue."),
                                 Value::Null,
                             ),
                         }
                         continue;
                     }
-                    if name == "Coord message plane" {
-                        let connected = value["local_connection"] == "Connected";
-                        let next = format!(
-                            "Inspect {command} coord status and its current endpoints before sending messages."
-                        );
+                    if name == Check::Coord {
+                        let mut value = value;
+                        let (status, message) = coord_health(root, &mut value).await;
+                        let invalid = checks
+                            .iter()
+                            .any(|r| r["id"] == Check::Policy.id() && r["status"] != "pass");
+                        let guidance = if invalid {
+                            format!(
+                                "Repair the saved policy before checking room access. Agent identity lookup reads the saved file. Inspect {command} policy show."
+                            )
+                        } else if value["jetstream_disabled"] == true {
+                            format!(
+                                "Inspect {command} coord status and restore JetStream on this broker. Check {command} coord history ROOM before repeating an unconfirmed send."
+                            )
+                        } else {
+                            format!(
+                                "Inspect {command} coord status. If the managed broker is stopped, run {command} coord start. Check {command} coord history ROOM before repeating an unconfirmed send."
+                            )
+                        };
                         check(
                             &mut checks,
                             name,
-                            if connected { "pass" } else { "warn" },
-                            if connected {
-                                "Local NATS connection is connected"
+                            if invalid && status == "pass" {
+                                "warn"
                             } else {
-                                "No connected local NATS client observed; saved room records are separate"
+                                status
                             },
-                            if connected { "" } else { &next },
+                            message,
+                            &guidance,
                             value,
                         );
                         continue;
@@ -490,7 +769,7 @@ pub(crate) async fn report(path: &Path) -> Value {
                         name,
                         status,
                         availability,
-                        if name == "Credential store" && status == "warn" {
+                        if name == Check::Credentials && status == "warn" {
                             "Only operations needing stored credentials require selection or unlock; other traffic remains available."
                         } else {
                             ""
@@ -511,12 +790,57 @@ pub(crate) async fn report(path: &Path) -> Value {
             }
         }
     } else {
+        if let Some(config) = config.as_ref().filter(|_| live) {
+            pending("independent local request path");
+            let result = recovery::listener_health(config).await;
+            let (status, message) = match result["responsive"].as_bool() {
+                Some(true)
+                    if result["agents"].as_array().is_some_and(|agents| {
+                        agents.iter().any(|a| a["probe_outcome"] != "responded")
+                    }) =>
+                {
+                    (
+                        "warn",
+                        "Only some listeners returned HTTP. Inspect each agent separately. Remote inference remains unverified.",
+                    )
+                }
+                Some(true) => (
+                    "pass",
+                    "Configured listeners returned HTTP independently of the Admin check. Control traces and remote inference remain unverified.",
+                ),
+                Some(false) => (
+                    "fail",
+                    "No configured listener replied to the local request probe.",
+                ),
+                None => (
+                    "skip",
+                    "No configured listener could independently confirm request handling.",
+                ),
+            };
+            check(
+                &mut checks,
+                Check::Pipeline,
+                status,
+                message,
+                &format!("Inspect {command} doctor --json for individual listener observations."),
+                result,
+            );
+        } else {
+            check(
+                &mut checks,
+                Check::Pipeline,
+                "skip",
+                "Requires an owned proxy or authenticated Admin API",
+                "",
+                Value::Null,
+            );
+        }
         for name in [
-            "Request pipeline and egress controls",
-            "Coord message plane",
-            "Credential store",
-            "Pending approvals",
-            "Live traffic view",
+            Check::ActivePolicy,
+            Check::Coord,
+            Check::Credentials,
+            Check::Approvals,
+            Check::Traffic,
         ] {
             check(
                 &mut checks,
@@ -529,8 +853,10 @@ pub(crate) async fn report(path: &Path) -> Value {
         }
     }
     if config.is_some() {
+        pending("agent runtimes");
         match crate::host_lifecycle::operate("list", None).await {
             Ok(value) => {
+                local::sandboxes(&mut checks, root, &value, &command);
                 let uncertain = value["agents"].as_array().is_none_or(|agents| {
                     agents.iter().any(|agent| {
                         agent["runtime_state"] == "unknown" || !agent["runtime_error"].is_null()
@@ -558,7 +884,7 @@ pub(crate) async fn report(path: &Path) -> Value {
                 };
                 check(
                     &mut checks,
-                    "Agent runtimes",
+                    Check::Agents,
                     if uncertain { "unknown" } else { "pass" },
                     "Current backend observations; stopped agents do not need to be started",
                     if uncertain { &next } else { "" },
@@ -567,7 +893,7 @@ pub(crate) async fn report(path: &Path) -> Value {
             }
             Err(error) => check(
                 &mut checks,
-                "Agent runtimes",
+                Check::Agents,
                 "unknown",
                 error,
                 &format!("Inspect {command} agent list and {command} policy show."),
@@ -577,10 +903,27 @@ pub(crate) async fn report(path: &Path) -> Value {
     } else {
         check(
             &mut checks,
-            "Agent runtimes",
+            Check::Agents,
             "skip",
             "Configuration prerequisite failed",
             "",
+            Value::Null,
+        );
+    }
+    if !live
+        && !admin
+        && checks
+            .iter()
+            .any(|c| c["id"] == Check::Agents.id() && has_active_sandbox(&c["details"]))
+    {
+        check(
+            &mut checks,
+            Check::Serving,
+            "fail",
+            "Agent sandboxes are active but no serving proxy could be verified.",
+            &format!(
+                "Inspect {command} status and the proxy checks above. Leave the sandboxes running."
+            ),
             Value::Null,
         );
     }
@@ -599,8 +942,13 @@ pub(crate) async fn report(path: &Path) -> Value {
         })
         .collect();
     let failed = counts["fail"].as_u64().unwrap_or(0) + counts["unknown"].as_u64().unwrap_or(0) > 0;
-    json!({"root":root,"checks":checks,"counts":counts,"exit_code":i32::from(failed),
-        "verdict":if failed { "fail" } else if counts["warn"].as_u64().unwrap_or(0) > 0 { "warn" } else { "pass" }})
+    let mut report = json!({"observed_at": time::OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).ok(), "root":root,"config":path,"build":build,"checks":checks,"counts":counts,"exit_code":i32::from(failed),
+        "verdict":if failed { "fail" } else if counts["warn"].as_u64().unwrap_or(0) > 0 { "warn" } else { "pass" }});
+    let action = recovery::diagnose(&mut report, owned, failure, &command);
+    if !json_requested() {
+        show_summary(&report);
+    }
+    (report, action)
 }
 
 #[cfg(target_os = "macos")]
@@ -660,7 +1008,7 @@ async fn macos_runtime_checks(root: &Path, command: &str) -> Vec<Value> {
         };
         check(
             &mut checks,
-            "Virtualization helper",
+            Check::Helper,
             status,
             message,
             if status == "pass" { "" } else { &recovery },
@@ -727,7 +1075,7 @@ async fn macos_runtime_checks(root: &Path, command: &str) -> Vec<Value> {
                 );
                 check(
                     &mut checks,
-                    "Virtualization helper identity",
+                    Check::HelperIdentity,
                     if warnings.is_empty() { "pass" } else { "warn" },
                     message,
                     if warnings.is_empty() { "" } else { &recovery },
@@ -736,7 +1084,7 @@ async fn macos_runtime_checks(root: &Path, command: &str) -> Vec<Value> {
             }
             Ok(_) => check(
                 &mut checks,
-                "Virtualization helper identity",
+                Check::HelperIdentity,
                 "unknown",
                 "Helper returned an incomplete build identity",
                 &recovery,
@@ -744,7 +1092,7 @@ async fn macos_runtime_checks(root: &Path, command: &str) -> Vec<Value> {
             ),
             Err(error) => check(
                 &mut checks,
-                "Virtualization helper identity",
+                Check::HelperIdentity,
                 "unknown",
                 error,
                 &recovery,
@@ -754,7 +1102,7 @@ async fn macos_runtime_checks(root: &Path, command: &str) -> Vec<Value> {
     } else {
         check(
             &mut checks,
-            "Virtualization helper",
+            Check::Helper,
             "fail",
             format!("Packaged helper absent at {}", helper.display()),
             &recovery,
@@ -762,7 +1110,7 @@ async fn macos_runtime_checks(root: &Path, command: &str) -> Vec<Value> {
         );
         check(
             &mut checks,
-            "Virtualization helper identity",
+            Check::HelperIdentity,
             "skip",
             "Requires the installed virtualization helper",
             "",
@@ -779,7 +1127,7 @@ async fn macos_runtime_checks(root: &Path, command: &str) -> Vec<Value> {
     );
     check(
         &mut checks,
-        "Interactive terminal",
+        Check::Terminal,
         if executable { "pass" } else { "fail" },
         if executable {
             format!(
@@ -833,7 +1181,7 @@ fn storage_checks(config: &crate::Config) -> Vec<Value> {
     match logs {
         Ok(value) if value["enabled"] == false => check(
             &mut checks,
-            "Local logs",
+            Check::Logs,
             "pass",
             "Audit file output is disabled",
             "",
@@ -844,7 +1192,7 @@ fn storage_checks(config: &crate::Config) -> Vec<Value> {
             let large = value["bytes"].as_u64().unwrap_or(0) > 100_000_000;
             check(
                 &mut checks,
-                "Local logs",
+                Check::Logs,
                 if low {
                     "fail"
                 } else if large {
@@ -873,7 +1221,7 @@ fn storage_checks(config: &crate::Config) -> Vec<Value> {
         }
         Err(error) => check(
             &mut checks,
-            "Local logs",
+            Check::Logs,
             "unknown",
             error,
             "Inspect the configured audit path and its parent permissions; unavailable logs are not an empty history.",
@@ -904,7 +1252,7 @@ fn storage_checks(config: &crate::Config) -> Vec<Value> {
             let large = value["bytes"].as_u64().unwrap_or(0) > 500_000_000;
             check(
                 &mut checks,
-                "Retained flow store",
+                Check::Flows,
                 if large { "warn" } else { "pass" },
                 format!(
                     "{} flows, {} bytes at {}; capture {}",
@@ -927,7 +1275,7 @@ fn storage_checks(config: &crate::Config) -> Vec<Value> {
         }
         Ok(None) => check(
             &mut checks,
-            "Retained flow store",
+            Check::Flows,
             "pass",
             if config.flow_store_enabled {
                 "No retained database yet; it is created when capture starts"
@@ -939,7 +1287,7 @@ fn storage_checks(config: &crate::Config) -> Vec<Value> {
         ),
         Err(error) => check(
             &mut checks,
-            "Retained flow store",
+            Check::Flows,
             "unknown",
             format!("{}: {error}", path.display()),
             "Inspect the configured flow database and its permissions; doctor did not create or repair it.",
@@ -949,53 +1297,36 @@ fn storage_checks(config: &crate::Config) -> Vec<Value> {
     checks
 }
 
-pub(crate) fn show(report: &Value) {
-    use crate::{
-        cli_spec,
-        operator_output::{path, text},
-    };
+fn show_check(check: &Value) {
+    let status = text(&check["status"]).to_uppercase();
     println!(
         "{}",
         cli_spec::template(
             "doctor",
-            "instance",
-            &[(
-                "path",
-                &path(std::path::Path::new(report["root"].as_str().unwrap_or(".")))
-            )]
+            "row",
+            &[
+                ("status", &format!("{status:<5}")),
+                ("check", &format!("{:<30}", text(&check["name"]))),
+                ("message", &text(&check["message"]))
+            ]
         )
     );
-    if let Some(checks) = report["checks"].as_array() {
-        for check in checks {
-            let status = text(&check["status"]).to_uppercase();
-            println!(
-                "{}",
-                cli_spec::template(
-                    "doctor",
-                    "row",
-                    &[
-                        ("status", &status),
-                        ("check", &format!("{:<30}", text(&check["name"]))),
-                        ("message", &text(&check["message"]))
-                    ]
-                )
-            );
-            if check["status"] != "pass" && check["status"] != "skip" && check["next_action"] != ""
-            {
-                println!(
-                    "{}",
-                    cli_spec::template(
-                        "doctor",
-                        "guidance",
-                        &[
-                            ("indent", &" ".repeat(status.len() + 2)),
-                            ("next", &text(&check["next_action"]))
-                        ]
-                    )
-                );
-            }
-        }
+    if check["status"] != "pass" && check["status"] != "skip" && check["next_action"] != "" {
+        println!(
+            "{}",
+            cli_spec::template(
+                "doctor",
+                "guidance",
+                &[
+                    ("indent", &" ".repeat(status.len() + 2)),
+                    ("next", &text(&check["next_action"]))
+                ]
+            )
+        );
     }
+}
+
+fn show_summary(report: &Value) {
     let counts = &report["counts"];
     println!(
         "{}",
@@ -1014,6 +1345,17 @@ pub(crate) fn show(report: &Value) {
     );
 }
 
+fn probe_outcome(error: &Error) -> &'static str {
+    use std::io::ErrorKind;
+    match error.downcast_ref::<std::io::Error>().map(|e| e.kind()) {
+        Some(ErrorKind::NotFound) => "socket_missing",
+        Some(ErrorKind::ConnectionRefused) => "socket_refused",
+        Some(ErrorKind::PermissionDenied) => "socket_denied",
+        _ if error.is::<tokio::time::error::Elapsed>() => "timeout",
+        _ => "unverified",
+    }
+}
+
 pub(crate) async fn pipeline(config_path: &Path) -> Value {
     let config = match native_config::read(config_path) {
         Ok(config) => config,
@@ -1023,10 +1365,16 @@ pub(crate) async fn pipeline(config_path: &Path) -> Value {
     };
     let mut agents = Vec::new();
     for listener in &config.listeners {
+        pending(&format!("listener for {}", text(&json!(listener.agent_id))));
         let mut result = match probe(listener, &config.data_dir().join("agent_token")).await {
-            Ok(result) => result,
+            Ok(mut result) => {
+                result["probe_outcome"] = json!("responded");
+                result
+            }
             Err(error) => {
-                json!({"verdict":"fail", "findings":[format!("Pipeline probe unavailable: {error}")]})
+                let outcome = probe_outcome(&error);
+                json!({"verdict":"fail", "probe_outcome":outcome,
+                    "findings":[format!("Pipeline probe unavailable: {error}")]})
             }
         };
         result["agent"] = json!(listener.agent_id);
@@ -1084,7 +1432,8 @@ fn classify(trace: &Value, agent: &str, request_id: &str) -> Value {
     let mut findings = Vec::new();
     let mut failed = false;
     let mut warned = false;
-    if trace["agent_id"] != agent || trace["request_id"] != request_id {
+    let owned = trace["agent_id"] == agent && trace["request_id"] == request_id;
+    if !owned {
         failed = true;
         findings.push("Trace identity does not match the probed agent and request".to_owned());
     }
@@ -1106,7 +1455,8 @@ fn classify(trace: &Value, agent: &str, request_id: &str) -> Value {
             findings.push("Trace step has no control name".to_owned());
             continue;
         };
-        if step["state"] == "error" {
+        let execution = triage::execution(step);
+        if execution == Execution::Error {
             failed = true;
             findings.push(format!(
                 "{control}: execution failed ({})",
@@ -1118,30 +1468,29 @@ fn classify(trace: &Value, agent: &str, request_id: &str) -> Value {
             continue;
         }
         observed.push(control);
-        match step["state"].as_str() {
-            Some("evaluated") if step["outcome"].as_str().is_some() => {}
-            Some("bypassed") => match step["reason"].as_str() {
-                Some("control_disabled" | "policy_disabled") => {}
-                Some("prior_response") => {
-                    warned = true;
-                    let responder = step["details"]["preempted_by"]
-                        .as_str()
-                        .unwrap_or("an earlier control");
-                    findings.push(format!(
-                        "{control}: not reached because an earlier response exists ({responder})"
-                    ));
-                }
-                _ => {
-                    failed = true;
-                    findings.push(format!("{control}: unrecognised bypass reason"));
-                }
-            },
-            Some("not_loaded") => {
+        match execution {
+            Execution::Evaluated(_)
+            | Execution::ControlDisabled
+            | Execution::PolicyDisabled
+            | Execution::Error => {}
+            Execution::PriorResponse => {
+                warned = true;
+                let responder = step["details"]["preempted_by"]
+                    .as_str()
+                    .unwrap_or("an earlier control");
+                findings.push(format!(
+                    "{control}: not reached because an earlier response exists ({responder})"
+                ));
+            }
+            Execution::UnknownBypass => {
+                failed = true;
+                findings.push(format!("{control}: unrecognised bypass reason"));
+            }
+            Execution::NotLoaded => {
                 failed = true;
                 findings.push(format!("{control}: not loaded"));
             }
-            Some("error") => {}
-            _ => {
+            Execution::Unknown => {
                 failed = true;
                 findings.push(format!("{control}: execution state is unavailable"));
             }
@@ -1182,7 +1531,8 @@ fn classify(trace: &Value, agent: &str, request_id: &str) -> Value {
         findings.push("Local probe sink was not reached".to_owned());
     }
     json!({"verdict":if failed {"fail"} else if warned {"warn"} else {"pass"},
-        "findings":findings, "steps":steps, "not_loaded":absent})
+        "findings":findings, "steps":steps, "not_loaded":absent,
+        "triage":if owned { &trace["triage"] } else { &Value::Null }})
 }
 
 #[cfg(test)]

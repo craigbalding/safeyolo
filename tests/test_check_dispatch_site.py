@@ -16,6 +16,18 @@ from tests.legacy_dispatch import check_site as check_dispatch_site
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
+
+def publication_admits(patterns: list[str], changed_paths: tuple[str, ...]) -> bool:
+    for path in changed_paths:
+        selected = False
+        for pattern in patterns:
+            if fnmatch.fnmatchcase(path, pattern.removeprefix("!")):
+                selected = not pattern.startswith("!")
+        if selected:
+            return True
+    return False
+
+
 def copy_site(tmp_path: Path) -> Path:
     destination = tmp_path / "site"
     shutil.copytree(REPO_ROOT / "site", destination)
@@ -103,9 +115,10 @@ def test_publication_build_profile_matches_consumers_and_preserves_failures(
         "proxy/src/operator_cli/src/cli_spec.rs", "tools/site/Cargo.toml",
         "tools/site/Cargo.lock", "proxy/rust-toolchain.toml",
     ):
-        assert any(fnmatch.fnmatchcase(source, pattern) for pattern in paths), source
+        assert publication_admits(paths, (source,)), source
     for unrelated in ("proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/src/policy/budgets.rs"):
-        assert not any(fnmatch.fnmatchcase(unrelated, pattern) for pattern in paths), unrelated
+        assert not publication_admits(paths, (unrelated,)), unrelated
+    assert publication_admits(paths, ("tests/test_check_dispatch_site.py",)) == (workflow_name == "dispatch-publication.yml")
     job = workflow["jobs"][job_name]
     steps = job["steps"]
     cache = next(step for step in steps if step.get("uses", "").startswith("Swatinem/rust-cache@"))
@@ -113,6 +126,18 @@ def test_publication_build_profile_matches_consumers_and_preserves_failures(
     assert "key" not in cache["with"]
     assert cache["with"]["workspaces"] == "tools/site -> target"
     build = next(step for step in steps if step.get("name") == "Build the site validation and reference tool")
+    contracts = next((step for step in steps if step.get("name") == "Test site publication contracts"), None)
+    assert (contracts is not None) == (workflow_name == "dispatch-publication.yml")
+    if contracts:
+        assert steps.index(contracts) < steps.index(build)
+        assert shlex.split(contracts["run"]) == [
+            "uv", "run", "--frozen", "--python", "3.12", "--only-group", "guest-tests",
+            "--only-group", "ci-selection", "pytest", "-q", "tests/test_check_dispatch_site.py",
+            "tests/test_workflow_action_pins.py::test_workflows_parse_as_yaml",
+            "tests/test_workflow_action_pins.py::test_external_actions_use_documented_full_sha_pins",
+        ]
+        assert not contracts.get("if")
+        assert not contracts.get("continue-on-error")
     assert steps.index(cache) < steps.index(build)
     environment = {**job.get("env", {}), **build.get("env", {})}
     assert "CARGO_BUILD_JOBS" not in environment
@@ -134,6 +159,7 @@ def test_publication_build_profile_matches_consumers_and_preserves_failures(
     wrapper.parent.mkdir()
     wrapper.write_text('#!/bin/bash\nset -eu\n'
                        'test "$CARGO_INCREMENTAL" = 1\ntest "$CARGO_PROFILE_DEV_DEBUG" = 0\n'
+                       'test "$SAFEYOLO_CARGO_SPACE_POLL_SECONDS" = 1\n'
                        'exit "$BUILD_STATUS"\n')
     wrapper.chmod(0o755)
     result = subprocess.run(
@@ -143,6 +169,41 @@ def test_publication_build_profile_matches_consumers_and_preserves_failures(
     )
     assert result.returncode == build_status, result.stderr
     assert not build.get("continue-on-error")
+
+    if contracts:
+        uv = tmp_path / "bin/uv"
+        uv.parent.mkdir()
+        uv.write_text('#!/bin/sh\nexit "$BUILD_STATUS"\n')
+        uv.chmod(0o755)
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", contracts["run"]],
+            cwd=tmp_path, capture_output=True, text=True,
+            env={**os.environ, "PATH": f"{uv.parent}{os.pathsep}{os.environ['PATH']}",
+                 "BUILD_STATUS": str(build_status), "BASH_ENV": os.devnull},
+        )
+        assert result.returncode == build_status, result.stderr
+
+
+@pytest.mark.parametrize("workflow_name,event", [
+    ("dispatch-publication.yml", "pull_request"),
+    ("pages.yml", "push"),
+])
+@pytest.mark.parametrize("other,expected", [
+    (None, False),
+    ("website/how-it-works/coord/index.html", True),
+    ("proxy/src/operator_cli/src/cli_spec.rs", True),
+    ("proxy/src/operator_cli/Cargo.toml", True),
+    ("proxy/src/operator_cli/build.rs", True),
+    ("proxy/src/policy/budgets.rs", False),
+])
+def test_publication_skips_renderer_and_direct_tests_but_keeps_consumed_inputs(
+    workflow_name: str, event: str, other: str | None, expected: bool,
+) -> None:
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows" / workflow_name).read_text())
+    paths = ("proxy/src/operator_cli/src/operator_output.rs", "proxy/src/operator_cli/tests/coord_output.rs")
+    if other:
+        paths = (*paths, other)
+    assert publication_admits(workflow[True][event]["paths"], paths) == expected
 
 
 @pytest.mark.parametrize(("workflow_name", "job_name"), [

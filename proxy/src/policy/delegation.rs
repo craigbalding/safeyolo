@@ -828,6 +828,11 @@ impl IssuedAccess {
             "service_authorize" => "service_grants",
             "contract_binding" => "binding_grants",
             "coord_access" => "coord_grants",
+            "operator_action"
+                if crate::operator_actions::diagnostic_action(&self.action["action_id"]) =>
+            {
+                crate::operator_actions::service_triage::COLLECTION
+            }
             "operator_action" => "desktop_grants",
             _ => return None,
         })
@@ -854,7 +859,8 @@ impl IssuedAccess {
 
     pub(crate) fn active_snapshot(&self, policy: &Policy) -> bool {
         if self.validate().is_err()
-            || !self.beneficiary.current(policy)
+            || (!crate::operator_actions::diagnostic_lifetime::standing_action(&self.action)
+                && !self.beneficiary.current(policy))
             || !self.source_applicable(policy)
         {
             return false;
@@ -979,7 +985,7 @@ impl Policy {
             return vec![];
         };
         native.authored["agents"].as_object().into_iter().flat_map(|agents| agents.keys())
-            .flat_map(|agent| ["network_grants","credential_grants","service_grants","binding_grants","coord_grants","desktop_grants"].into_iter().flat_map(move |kind| {
+            .flat_map(|agent| ["network_grants","credential_grants","service_grants","binding_grants","coord_grants","desktop_grants",crate::operator_actions::service_triage::COLLECTION].into_iter().flat_map(move |kind| {
                 self.issued_access(agent,kind).into_iter().map(move |grant| json!({"kind":kind,"active":grant.active(self),"permission":grant}))
             })).collect()
     }
@@ -999,6 +1005,8 @@ impl IssuedAccess {
                 "parameters",
                 "presentation",
                 "configuration_revision",
+                "diagnostic_lifetime",
+                "process_identity",
             ],
             "coord_access" => &[
                 "kind",
@@ -1036,6 +1044,7 @@ impl IssuedAccess {
                 "service",
                 "capability",
                 "host",
+                "endpoints",
                 "account",
                 "credential",
                 "credential_binding",
@@ -1097,7 +1106,12 @@ impl IssuedAccess {
             || !crate::approvals::pending::valid_id(&self.approval_id)
             || self.policy_revision.len() != 64
             || !(matches!(self.option.as_str(), "run" | "delegated_once")
-                || (kind == "operator_action" && self.option == "once"))
+                || (kind == "operator_action" && self.option == "once")
+                || (crate::operator_actions::diagnostic_action(&self.action["action_id"])
+                    && matches!(
+                        self.option.as_str(),
+                        "diagnostic_one_off" | "diagnostic_standing"
+                    )))
             || (self.option == "delegated_once" && kind != "gateway_route")
             || self
                 .expires_at
@@ -1109,7 +1123,41 @@ impl IssuedAccess {
             ));
         }
         if kind == "operator_action" {
+            let triage = crate::operator_actions::diagnostic_action(&self.action["action_id"]);
             match self.action["action_id"].as_str() {
+                Some(crate::operator_actions::service_triage::ACTION) => {
+                    crate::operator_actions::service_triage::Parameters::parse(
+                        self.action["parameters"].clone(),
+                    )
+                    .map_err(|error| invalid(error.to_string()))?;
+                    if !self.delegation.is_empty() || self.action.get("presentation").is_some() {
+                        return Err(invalid("invalid service triage grant"));
+                    }
+                }
+                Some(crate::operator_actions::host_health::ACTION) => {
+                    crate::operator_actions::host_health::Parameters::parse(
+                        self.action["parameters"].clone(),
+                    )
+                    .map_err(|error| invalid(error.to_string()))?;
+                    if !self.delegation.is_empty() || self.action.get("presentation").is_some() {
+                        return Err(invalid("invalid host health grant"));
+                    }
+                }
+                Some(crate::operator_actions::host_inspect::ACTION) => {
+                    let parameters = crate::operator_actions::host_inspect::Parameters::parse(
+                        self.action["parameters"].clone(),
+                    )
+                    .map_err(|error| invalid(error.to_string()))?;
+                    if !self.delegation.is_empty()
+                        || self.action.get("presentation").is_some()
+                        || !crate::operator_actions::host_inspect::validate_pin(
+                            &parameters,
+                            &self.action["process_identity"],
+                        )
+                    {
+                        return Err(invalid("invalid host inspection grant"));
+                    }
+                }
                 Some(crate::operator_actions::DESKTOP_PRESENT) => {
                     let parameters: crate::desktop_present::Parameters =
                         serde_json::from_value(self.action["parameters"].clone())
@@ -1129,15 +1177,27 @@ impl IssuedAccess {
                 }
                 _ => return Err(invalid("unsupported operator action")),
             }
-            if self.option != "once"
-                || serde_json::from_value::<crate::desktop_present::Route>(
-                    self.action["presentation"].clone(),
+            let lifetime = if triage {
+                crate::operator_actions::diagnostic_lifetime::Lifetime::parse(
+                    &self.action["diagnostic_lifetime"],
                 )
-                .is_err()
+                .map_err(|error| invalid(error.to_string()))?
+            } else {
+                if self.action.get("diagnostic_lifetime").is_some() {
+                    return Err(invalid("unexpected diagnostic lifetime"));
+                }
+                crate::operator_actions::diagnostic_lifetime::Lifetime::Timed { calls: None }
+            };
+            if self.option != lifetime.option()
+                || (!triage
+                    && serde_json::from_value::<crate::desktop_present::Route>(
+                        self.action["presentation"].clone(),
+                    )
+                    .is_err())
                 || self.action["configuration_revision"]
                     .as_str()
                     .is_none_or(|value| value.len() != 64)
-                || self.expires_at.is_none()
+                || self.expires_at.is_some() == lifetime.standing()
                 || (self.reviewer.instance_id.is_none()
                     && self.reviewer.agent_id == self.beneficiary.agent_id)
             {
@@ -1147,6 +1207,19 @@ impl IssuedAccess {
             }
         }
         if kind == "service_authorize" {
+            if let Some(endpoints) = self.action.get("endpoints") {
+                let endpoints: BTreeMap<String, crate::services::ServiceEndpoint> =
+                    serde_json::from_value(endpoints.clone())
+                        .map_err(|_| invalid("invalid service endpoints"))?;
+                if endpoints.is_empty()
+                    || endpoints.values().any(|endpoint| {
+                        !crate::services::canonical_origin(&endpoint.origin)
+                            .is_ok_and(|origin| origin == endpoint.origin)
+                    })
+                {
+                    return Err(invalid("invalid service endpoints"));
+                }
+            }
             let text = |key: &str| self.action[key].as_str();
             if ["service", "capability", "account", "host"]
                 .iter()
@@ -1254,6 +1327,10 @@ pub(crate) fn validate_grants(document: &Value) -> Result<()> {
             ("binding_grants", "contract_binding"),
             ("coord_grants", "coord_access"),
             ("desktop_grants", "operator_action"),
+            (
+                crate::operator_actions::service_triage::COLLECTION,
+                "operator_action",
+            ),
         ] {
             if let Some(values) = fields.get(collection) {
                 for (id, value) in super::object(values, collection)? {
@@ -1264,6 +1341,7 @@ pub(crate) fn validate_grants(document: &Value) -> Result<()> {
                         .map_err(|e| invalid(format!("{collection}: {e}")))?;
                     issued.validate()?;
                     if issued.action["kind"] != kind
+                        || issued.collection() != Some(collection)
                         || issued.beneficiary.agent != *agent
                         || issued.approval_id != *id
                     {

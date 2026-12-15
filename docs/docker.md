@@ -103,7 +103,7 @@ names. Copy only after `services check` succeeds; wait until `services show`
 reports the adopted endpoint and bounds. The commands activate a definition,
 store the endpoint bearer without terminal echo, and grant the capability.
 Choose an unused credential name: adding the same name replaces its value.
-`--allow-host-network` also permits host-wide network access to the endpoint
+`--allow-agent-egress` also permits the selected agent network access to the endpoint
 hostname; service authorization remains specific to the selected agent.
 `services authorized` contains a gateway token; keep its output private. The
 first secret write asks for local random-key or passphrase-protected storage.
@@ -115,7 +115,7 @@ safeyolo services check docker-external.yaml
 cp docker-external.yaml "$HOME/.safeyolo/data/services/docker-external.yaml"
 safeyolo services show docker-external
 safeyolo credentials add docker-endpoint
-safeyolo services authorize alice docker-external --capability workloads --credential docker-endpoint --account operator --allow-host-network
+safeyolo services authorize alice docker-external --capability workloads --credential docker-endpoint --account operator --allow-agent-egress
 safeyolo services authorized alice
 ```
 

@@ -70,6 +70,38 @@ fn assert_reaped(root: &Path) {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn copied_helpers_start_during_concurrent_staging() {
+    let root = tempfile::tempdir().unwrap();
+    let script = b"#!/bin/sh\nexit 0\n";
+    let source = root.path().join("helper-source");
+    fs::write(&source, script).unwrap();
+    let mut tasks = tokio::task::JoinSet::new();
+    for index in 0..32 {
+        let artifact = PinnedArtifact {
+            path: source.clone(),
+            sha256: digest(script),
+        };
+        let destination = root.path().join(format!("helper-{index}"));
+        tasks.spawn(async move {
+            copy(&artifact, &destination, true, "helper").await.unwrap();
+            let mut command = command(&destination);
+            assert!(
+                spawn_helper(&mut command)
+                    .await
+                    .unwrap()
+                    .wait()
+                    .await
+                    .unwrap()
+                    .success()
+            );
+        });
+    }
+    while let Some(result) = tasks.join_next().await {
+        result.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn live_console_precedes_completion_and_survives_cancellation() {
     let marker = b"template-spin-entered\n";
@@ -704,7 +736,9 @@ async fn exited_helper_recovery_does_not_accept_a_live_helper() {
 async fn denied_group_kill_waits_for_delayed_helper_exit() {
     // EOF stands in for closing the host-call bridge. The child remains live
     // during cleanup, then exits; an immediate try_wait cannot prove this.
-    let (root, _, _) = fixture("/bin/cat >/dev/null\nexit 7");
+    // Use the shell's built-in read so this fixture owns one delayed process.
+    // Separate controls cover disposal of surviving descendants.
+    let (root, _, _) = fixture("read release\nexit 7");
     let mut child = command(&root.path().join("helper-source"))
         .stdin(Stdio::piped())
         .spawn()

@@ -194,6 +194,7 @@ fn real_claude_catalog_selection_identifies_only_authenticated_messages() {
             services::GatewayRequest {
                 identity: TrustedIdentity::Agent(agent),
                 host: "api.anthropic.com",
+                origin: Some("https://api.anthropic.com:443"),
                 route_mode: RouteMode::LocalFallback,
                 request: crate::contracts::ContractRequest {
                     method: "POST",
@@ -252,9 +253,13 @@ async fn native_gateway_messages_exposure_uses_the_selected_binding_and_content_
     for name in ["data", "builtin", "services"] {
         std::fs::create_dir_all(directory.path().join(name)).unwrap();
     }
+    let (origin, address) = crate::test_owned_endpoint::bind().await;
     std::fs::write(
         directory.path().join("builtin/claude.yaml"),
-        include_str!("../../../../cli/src/safeyolo/services/claude.yaml"),
+        include_str!("../../../../cli/src/safeyolo/services/claude.yaml").replace(
+            "origin: https://api.anthropic.com",
+            &format!("origin: https://api.anthropic.com:{}", address.port()),
+        ),
     )
     .unwrap();
     configuration.gateway_builtin_services_dir = Some(directory.path().join("builtin"));
@@ -293,7 +298,6 @@ async fn native_gateway_messages_exposure_uses_the_selected_binding_and_content_
         policy.to_string(),
     )
     .unwrap();
-    let (origin, address) = crate::test_owned_endpoint::bind().await;
     configuration.target_ip_mappings = serde_json::from_value(
         json!([{"host":"api.anthropic.com","ip":address.ip(),"port":address.port()}]),
     )

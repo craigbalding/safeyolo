@@ -22,14 +22,25 @@ jobs:
   ci-changes:
     name: Select affected CLI, add-on and repository checks
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
       cli: ${{ steps.select.outputs.cli }}
-      addons: ${{ steps.select.outputs.addons }}
+      # Addons reuse does not qualify Quick CLI checks.
+      general_cli_tests: ${{ steps.select.outputs.addons == 'true' && steps.select.outputs.focused_addons != 'true' }}
+      shell_contract_tests: ${{ steps.select.outputs.shell_contract_tests == 'true' }}
+      dispatch_tests: ${{ steps.select.outputs.dispatch_tests == 'true' }}
+      package_tests: ${{ steps.select.outputs.addons == 'true' && (steps.select.outputs.focused_addons != 'true' || steps.select.outputs.package_tests == 'true') && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.pr-validation.outputs.reuse_general != 'true') }}
+      harness_tests: ${{ steps.select.outputs.addons == 'true' && (steps.select.outputs.focused_addons != 'true' || steps.select.outputs.harness_tests == 'true') && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.pr-validation.outputs.reuse_general != 'true') }}
+      workflow_tests: ${{ steps.select.outputs.addons == 'true' && (steps.select.outputs.focused_addons != 'true' || steps.select.outputs.workflow_tests == 'true') && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.pr-validation.outputs.reuse_general != 'true') }}
+      addons: ${{ steps.select.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.pr-validation.outputs.reuse_general != 'true') }}
       lint: ${{ steps.select.outputs.lint }}
       site: ${{ steps.select.outputs.site }}
       codeql_tests: ${{ steps.select.outputs.codeql_tests }}
-      native_input_tests: ${{ steps.select.outputs.native_input_tests == 'true' || steps.selector-controls.outputs.changed == 'true' }}
-      selector_controls: ${{ steps.selector-controls.outputs.changed }}
+      native_input_tests: ${{ (steps.select.outputs.native_input_tests == 'true' || steps.selector-controls.outputs.changed == 'true') && steps.pr-validation.outputs.reuse_general != 'true' }}
+      selector_controls: ${{ steps.selector-controls.outputs.changed == 'true' && steps.pr-validation.outputs.reuse_general != 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,7 +66,7 @@ jobs:
         run: |
           test -n "$EXPECTED_HEAD" && test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
           selection=$(python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output /dev/null)
-          python3 -c 'import json, sys; print("changed=" + str(json.load(sys.stdin)["native_workflow_changed"]).lower())' <<< "$selection" >> "$GITHUB_OUTPUT"
+          python3 -c 'import json, sys; selected = json.load(sys.stdin); print("changed=" + str(selected["native_workflow_changed"] or selected["ci_workflow_changed"]).lower())' <<< "$selection" >> "$GITHUB_OUTPUT"
 
       - name: Install uv for workflow selection
         if: steps.workflow-parser.outputs.changed == 'true'
@@ -93,7 +104,7 @@ jobs:
           comparison=("$BASE" "$EXPECTED_HEAD")
           if [[ "$EVENT" == pull_request ]]; then comparison=("$BASE...$EXPECTED_HEAD"); fi
           if git diff --quiet --no-ext-diff --no-textconv "${comparison[@]}" -- \
-            .github/workflows/proxy-rust.yml .github/workflows/host-executor.yml \
+            .github/workflows/ci.yml .github/workflows/proxy-rust.yml .github/workflows/host-executor.yml \
             .github/workflows/native-validation-recheck.yml \
             .github/workflows/hyperlight-adapter.yml \
             scripts/select_ci_checks.py scripts/select_native_checks.sh \
@@ -106,6 +117,24 @@ jobs:
           else
             echo 'Cannot compare the selector control inputs.' >&2
             exit 1
+          fi
+
+      - name: Reuse equivalent selector and evidence proof
+        id: pr-validation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          VALIDATION_WORKFLOW: .github/workflows/ci.yml
+          NATIVE_SELECTION: >-
+            {"general":"true","quick_addons":"${{ steps.select.outputs.addons == 'true' && steps.select.outputs.focused_addons != 'true' && (github.event_name == 'push' || github.event_name == 'pull_request') }}","package_tests":"${{ steps.select.outputs.addons == 'true' && steps.select.outputs.focused_addons == 'true' && steps.select.outputs.package_tests == 'true' }}","harness_tests":"${{ steps.select.outputs.addons == 'true' && steps.select.outputs.focused_addons == 'true' && steps.select.outputs.harness_tests == 'true' }}","workflow_tests":"${{ steps.select.outputs.addons == 'true' && steps.select.outputs.focused_addons == 'true' && steps.select.outputs.workflow_tests == 'true' }}","native_input_tests":"${{ steps.select.outputs.native_input_tests == 'true' || steps.selector-controls.outputs.changed == 'true' }}","selector_controls":"${{ steps.selector-controls.outputs.changed == 'true' && steps.select.outputs.addons != 'true' }}"}
+        run: |
+          if ! timeout 60s python3 tools/reuse_native_validation.py; then
+            echo 'Equivalent selector proof unavailable; retain the selected checks.'
+            echo 'reuse_general=false' >> "$GITHUB_OUTPUT"
           fi
 
   guest-inputs:
@@ -145,30 +174,30 @@ jobs:
           SELECTION: ${{ needs.ci-changes.result }}
           SELECTED: ${{ needs.ci-changes.outputs.addons }}
           CODEQL_TESTS_SELECTED: ${{ needs.ci-changes.outputs.codeql_tests }}
-          NATIVE_INPUT_TESTS_SELECTED: ${{ needs.ci-changes.outputs.native_input_tests }}
+          SELECTOR_CONTROLS_SELECTED: ${{ needs.ci-changes.outputs.selector_controls }}
         run: |
           test "$SELECTION" = success
-          for selected in "$SELECTED" "$CODEQL_TESTS_SELECTED" "$NATIVE_INPUT_TESTS_SELECTED"; do
+          for selected in "$SELECTED" "$CODEQL_TESTS_SELECTED" "$SELECTOR_CONTROLS_SELECTED"; do
             case "$selected" in
               true) echo "Selected this check and its existing proof" ;;
-              false) echo "No inputs for this check changed; affected proof runs in the selected workflows" ;;
+              false) echo "This check needs no additional execution; affected proof is selected or reused above" ;;
               *) echo "Invalid CI selection" >&2; exit 1 ;;
             esac
           done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true' || needs.ci-changes.outputs.native_input_tests == 'true'
+        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true' || needs.ci-changes.outputs.selector_controls == 'true'
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Install uv
-        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true' || needs.ci-changes.outputs.native_input_tests == 'true'
+        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true' || needs.ci-changes.outputs.selector_controls == 'true'
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.9.24"
           prune-cache: true
 
       - name: Set up Python ${{ matrix.python-version }}
-        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true' || needs.ci-changes.outputs.native_input_tests == 'true'
+        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true' || needs.ci-changes.outputs.selector_controls == 'true'
         run: uv python install ${{ matrix.python-version }}
 
       - name: Install Mac package, archive and coding-client fixture dependencies
@@ -180,16 +209,12 @@ jobs:
             "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
 
       - name: Install dependencies
-        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true' || needs.ci-changes.outputs.native_input_tests == 'true'
+        if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true' || needs.ci-changes.outputs.selector_controls == 'true'
         run: uv sync --frozen --group dev
 
       - name: Test CodeQL selection and tooling
         if: needs.ci-changes.outputs.codeql_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
         run: uv run --frozen pytest -q tests/test_codeql_selection.py tests/test_check_codeql.py --basetemp "$RUNNER_TEMP/quick-codeql" --durations=20
-
-      - name: Test native input selection and evidence
-        if: needs.ci-changes.outputs.native_input_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
-        run: uv run --frozen pytest -q tests/test_ci_input_reuse.py tests/test_review_evidence.py tests/test_native_validation_reuse.py --basetemp "$RUNNER_TEMP/quick-native-input"
 
       - name: Test changed CI selectors without a product build
         if: needs.ci-changes.outputs.selector_controls == 'true' && needs.ci-changes.outputs.addons != 'true'
@@ -210,28 +235,74 @@ jobs:
 
       - name: Quick runner and workflow checks
         if: needs.ci-changes.outputs.addons == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        env:
+          PACKAGE_TESTS: ${{ needs.ci-changes.outputs.package_tests }}
+          HARNESS_TESTS: ${{ needs.ci-changes.outputs.harness_tests }}
+          WORKFLOW_TESTS: ${{ needs.ci-changes.outputs.workflow_tests }}
         run: |
-          # Package fixtures own separate roots. Run their real installer and
-          # retry controls alongside the other quick checks on this runner.
-          uv run --frozen pytest -q tests/test_host_packages.py tests/test_public_installer.py \
-            --basetemp "$RUNNER_TEMP/quick-packages" --durations=20 &
-          packages_pid=$!
+          pids=()
+          if [ "$PACKAGE_TESTS" = true ]; then
+            rm -f "$RUNNER_TEMP/package_tests-passed"
+            (uv run --frozen pytest -q \
+              tests/test_host_packages.py \
+              tests/test_public_installer.py \
+              --basetemp "$RUNNER_TEMP/quick-packages" --durations=20 && touch "$RUNNER_TEMP/package_tests-passed") &
+            pids+=("$!")
+          fi
+          if [ "$HARNESS_TESTS" = true ]; then
+            rm -f "$RUNNER_TEMP/harness_tests-passed"
+            (uv run --frozen pytest -q \
+              tests/test_blackbox_containment.py \
+              tests/test_blackbox_guest_exec.py \
+              tests/test_blackbox_harness.py \
+              tests/test_blackbox_listener_restart.py \
+              tests/test_blackbox_sinkhole.py \
+              tests/test_claude_smoke.py \
+              tests/test_installed_host_smoke.py \
+              tests/test_kvm_p1_route.py \
+              tests/test_native_runtime_dependency.py \
+              tests/test_p2_installed_fixture.py \
+              tests/test_retained_hardware.py \
+              tests/test_trusted_claude_blackbox.py \
+              --basetemp "$RUNNER_TEMP/quick-harness" --durations=20 && touch "$RUNNER_TEMP/harness_tests-passed") &
+            pids+=("$!")
+          fi
+          if [ "$WORKFLOW_TESTS" = true ]; then
+            rm -f "$RUNNER_TEMP/workflow_tests-passed"
+            (uv run --frozen pytest -q \
+              tests/test_blackbox_cadence_contract.py \
+              tests/test_blackbox_catalogue.py \
+              tests/test_blackbox_changes.py \
+              tests/test_blackbox_execution_receipt.py \
+              tests/test_ci_selection.py \
+              tests/test_claude_blackbox_events.py \
+              tests/test_proxy_rust_ci_events.py \
+              tests/test_workflow_action_pins.py \
+              --basetemp "$RUNNER_TEMP/quick-workflows" --durations=20 && touch "$RUNNER_TEMP/workflow_tests-passed") &
+            pids+=("$!")
+          fi
           status=0
-          uv run --frozen pytest -q tests/test_blackbox_harness.py tests/test_blackbox_sinkhole.py \
-            tests/test_blackbox_containment.py \
-            tests/test_blackbox_catalogue.py tests/test_blackbox_execution_receipt.py \
-            tests/test_blackbox_guest_exec.py tests/test_blackbox_listener_restart.py tests/test_retained_hardware.py \
-            tests/test_claude_smoke.py \
-            tests/test_blackbox_changes.py \
-            tests/test_trusted_claude_blackbox.py \
-            tests/test_claude_blackbox_events.py \
-            tests/test_kvm_p1_route.py tests/test_p2_installed_fixture.py \
-            tests/test_installed_host_smoke.py tests/test_blackbox_cadence_contract.py \
-            tests/test_proxy_rust_ci_events.py tests/test_ci_selection.py tests/test_workflow_action_pins.py \
-            tests/test_native_runtime_dependency.py \
-            --basetemp "$RUNNER_TEMP/quick-workflows" --durations=20 || status=$?
-          wait "$packages_pid" || status=$?
+          for pid in "${pids[@]}"; do
+            if wait "$pid"; then
+              :
+            else
+              code=$?
+              if [ "$status" = 0 ]; then status=$code; fi
+            fi
+          done
           exit "$status"
+
+      - name: Quick package and installer checks
+        if: needs.ci-changes.outputs.package_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        run: test -f "$RUNNER_TEMP/package_tests-passed"
+
+      - name: Quick blackbox harness checks
+        if: needs.ci-changes.outputs.harness_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        run: test -f "$RUNNER_TEMP/harness_tests-passed"
+
+      - name: Quick workflow and artifact checks
+        if: needs.ci-changes.outputs.workflow_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        run: test -f "$RUNNER_TEMP/workflow_tests-passed"
 
       - name: Download production native test inputs
         if: needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
@@ -303,6 +374,13 @@ jobs:
       matrix:
         os: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      GH_TOKEN: ${{ github.token }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
 
     steps:
       - name: Check affected-work selection
@@ -319,11 +397,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.ci-changes.outputs.cli == 'true'
         with:
-          # Stage-0 coord acceptance extracts the exact PR base revision and
-          # runs the exact candidate head (not GitHub's synthetic PR merge)
-          # against the same SQLite + JetStream stores.
+          # Retained Coord and shell journeys need comparison history.
+          # Quick Python checks use only the selected source tree.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
+          fetch-depth: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.ci-changes.outputs.shell_contract_tests == 'true') && '0' || '1' }}
 
       - name: Install uv
         if: needs.ci-changes.outputs.cli == 'true'
@@ -337,7 +414,7 @@ jobs:
         run: uv python install 3.12
 
       - name: Install CLI test system dependencies
-        if: needs.ci-changes.outputs.cli == 'true' && (runner.os == 'Linux')
+        if: needs.ci-changes.outputs.cli == 'true' && (needs.ci-changes.outputs.shell_contract_tests == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (runner.os == 'Linux')
         run: |
           apt_status=0
           sudo apt-get update -qq &&
@@ -348,7 +425,7 @@ jobs:
           fi
 
       - name: Install Mac CLI test dependencies
-        if: needs.ci-changes.outputs.cli == 'true' && (runner.os == 'macOS')
+        if: needs.ci-changes.outputs.cli == 'true' && (needs.ci-changes.outputs.shell_contract_tests == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (runner.os == 'macOS')
         run: |
           brew install socat tmux coreutils bash
           printf '%s\n' "$(brew --prefix bash)/bin" \
@@ -382,10 +459,47 @@ jobs:
           path: ${{ runner.temp }}/stage0-acceptance.json
 
       - name: Quick CLI checks
-        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        if: needs.ci-changes.outputs.cli == 'true' && (needs.ci-changes.outputs.shell_contract_tests != 'true' || needs.ci-changes.outputs.general_cli_tests == 'true') && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
         run: |
           uv run --frozen pytest -q cli/tests/test_config.py cli/tests/test_api.py \
             cli/tests/test_sockets.py cli/tests/test_rust_proxy.py
+
+      - name: Reuse the qualified standalone CLI
+        id: cli_input
+        if: needs.ci-changes.outputs.shell_contract_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/cli-shell-input
+        run: |
+          source scripts/native_package.sh
+          python3 tools/review_evidence.py stage-cli --head "$SAFEYOLO_BUILD_REVISION" \
+            --platform "$(host_platform)" --profile production --scratch "$RUNNER_TEMP" \
+            --output "$SAFEYOLO_NATIVE_ARTIFACTS"
+
+      - name: Reuse the matching production CLI
+        if: needs.ci-changes.outputs.shell_contract_tests == 'true' && steps.cli_input.outputs.reused != 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/cli-shell-input
+        run: |
+          source scripts/native_package.sh
+          python3 scripts/select_blackbox_artifacts.py --native-input proxy --matching-runtime --require-successful-run \
+            --platform "$(host_platform)" --profile production --revision "$SAFEYOLO_BUILD_REVISION" \
+            --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/cli-shell-host-input"
+          if [ ! -x "$RUNNER_TEMP/cli-shell-host-input/safeyolo" ]; then
+            echo 'No qualified matching CLI is available for the test-only shell contracts.' >&2
+            exit 1
+          fi
+          mkdir -p "$SAFEYOLO_NATIVE_ARTIFACTS"
+          install -m 0755 "$RUNNER_TEMP/cli-shell-host-input/safeyolo" "$SAFEYOLO_NATIVE_ARTIFACTS/safeyolo"
+
+      - name: Test guest environment and real tmux contracts
+        if: needs.ci-changes.outputs.shell_contract_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/cli-shell-input
+        run: |
+          "$SAFEYOLO_NATIVE_ARTIFACTS/safeyolo" --version
+          sha256sum "$SAFEYOLO_NATIVE_ARTIFACTS/safeyolo"
+          uv run --frozen pytest -q cli/tests/test_guest_proxy_environment.py cli/tests/test_launcher_tmux_socket.py \
+            --basetemp "$RUNNER_TEMP/cli-shell-contracts"
 
       - name: Download production native test inputs
         if: needs.ci-changes.outputs.cli == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
@@ -421,7 +535,7 @@ jobs:
   lint:
     name: Lint
     needs: ci-changes
-    if: ${{ !cancelled() && (needs.ci-changes.result != 'success' || needs.ci-changes.outputs.lint != 'false' || needs.ci-changes.outputs.site != 'false') }}
+    if: ${{ !cancelled() && (needs.ci-changes.result != 'success' || needs.ci-changes.outputs.lint != 'false' || needs.ci-changes.outputs.site != 'false' || needs.ci-changes.outputs.native_input_tests != 'false') }}
     runs-on: ubuntu-latest
 
     steps:
@@ -429,38 +543,52 @@ jobs:
         env:
           SELECTION: ${{ needs.ci-changes.result }}
           SELECTED: ${{ needs.ci-changes.outputs.lint == 'true' && 'true' || needs.ci-changes.outputs.lint == 'false' && needs.ci-changes.outputs.site || '' }}
+          NATIVE_INPUT_TESTS_SELECTED: ${{ needs.ci-changes.outputs.native_input_tests }}
         run: |
           test "$SELECTION" = success
-          case "$SELECTED" in
-            true) echo "Selected this check and its existing proof" ;;
-            false) echo "No inputs for this check changed; affected proof runs in the selected workflows" ;;
-            *) echo "Invalid CI selection" >&2; exit 1 ;;
-          esac
+          for selected in "$SELECTED" "$NATIVE_INPUT_TESTS_SELECTED"; do
+            case "$selected" in
+              true) echo "Selected this check and its existing proof" ;;
+              false) echo "No inputs for this check changed; affected proof runs in the selected workflows" ;;
+              *) echo "Invalid CI selection" >&2; exit 1 ;;
+            esac
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true'
+        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true' || needs.ci-changes.outputs.native_input_tests == 'true'
         with:
           # The skill-marker drift check diffs against the PR base or the
           # previous push. `fetch-depth: 0` gives it the history it needs.
           fetch-depth: 0
 
       - name: Install uv
-        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true'
+        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true' || needs.ci-changes.outputs.native_input_tests == 'true'
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.9.24"
           prune-cache: true
 
       - name: Set up Python 3.12
-        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true'
+        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true' || needs.ci-changes.outputs.native_input_tests == 'true'
         run: uv python install 3.12
 
       - name: Install dependencies
-        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true'
+        if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true' || needs.ci-changes.outputs.native_input_tests == 'true'
         run: uv sync --frozen --group dev
+
+      - name: Test Dispatch generation and command contracts
+        if: needs.ci-changes.outputs.dispatch_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        run: >-
+          uv run --frozen pytest -q cli/tests/test_coord_dispatch.py
+          cli/tests/test_coord_dispatch_schedule.py tests/test_check_dispatch_site.py
+          --basetemp "$RUNNER_TEMP/dispatch-contracts" --durations=10
 
       - name: Check Python syntax
         if: needs.ci-changes.outputs.lint == 'true'
         run: find cli/src -name "*.py" -exec uv run python -m py_compile {} \;
+
+      - name: Check generated diagnostic references
+        if: needs.ci-changes.outputs.lint == 'true'
+        run: python3 docs/diagnostics/generate.py --check
 
       - name: Check acceptance tool source bindings when CLI checks are unrelated
         if: needs.ci-changes.outputs.cli != 'true' && needs.ci-changes.outputs.lint == 'true'
@@ -562,3 +690,8 @@ jobs:
       - name: Website claims grounding check
         if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true'
         run: uv run python scripts/check_website_claims.py
+
+      - name: Test native input selection and evidence
+        if: needs.ci-changes.outputs.native_input_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        timeout-minutes: 15
+        run: uv run --frozen pytest -q tests/test_ci_input_reuse.py tests/test_review_evidence.py tests/test_native_validation_reuse.py --basetemp "$RUNNER_TEMP/quick-native-input"

@@ -24,7 +24,7 @@ from types import SimpleNamespace
 import pytest
 from websockets.sync.client import connect
 
-from tests.proxy_contracts.harness import launch_proxy, request
+from tests.proxy_contracts.harness import launch_proxy, read_events, request
 from tests.proxy_contracts.test_native_coord_operator import terminal
 from tests.proxy_contracts.test_native_policy_cli import native_inputs
 
@@ -197,54 +197,63 @@ def test_watch_reports_stream_failure_episodes_and_keeps_retrying(tmp_path, inte
     def exercise(until, process):
         nonlocal started
         # The selected port has no listener, matching a stopped proxy.
-        output = until(b"Operator stream unavailable;")
+        output = until(b"Operator stream unavailable (")
         time.sleep(2.2)
         peer.server_bind()
         peer.server_activate()
         threading.Thread(target=peer.serve_forever, daemon=True).start()
         started = True
-        output += until(b"Operator stream interrupted;")
+        # A handshake with no event does not end this outage or merit a new warning.
         wait_for(lambda: peer.attachments >= 3 and peer.reads["approvals"] >= 3)
         peer.mode = "live"
-        output += until(b"Operator stream recovered;")
+        output += until(b"Operator stream recovered.")
         if interactive:
             current = b"No pending requests."
             if current not in output:
                 output += until(current)
             assert output.count(current) == 1, output
-        assert output.count(b"Operator stream unavailable;") == 1, output
-        assert output.count(b"Operator stream interrupted;") == 1, output
-        assert output.count(b"Operator stream recovered;") == 1, output
+        assert output.count(b"Operator stream unavailable (") == 1, output
+        assert b"Operator stream interrupted" not in output
+        assert output.count(b"Watch is retrying.") == 1 and b"doctor" in output
+        assert output.count(b"Operator stream recovered.") == 1, output
         assert peer.reads["signals"] >= 3, peer.reads
         # The same interruption is visible again after actual recovery.
         peer.mode = "interrupt"
         peer.actions.put("close")
-        repeated = until(b"Operator stream interrupted;")
+        repeated = until(b"Operator stream interrupted (")
+        peer.approval_error = "approvals also unavailable"
         before = peer.attachments
         wait_for(lambda: peer.attachments >= before + 2)
+        # A current empty snapshot can arrive on a short-lived reconnect
+        # before the first live event. Reattach once more in the same outage.
+        peer.approval_error = None
+        repeated += until(b"Pending approvals recovered;")
+        before = peer.attachments
+        wait_for(lambda: peer.attachments > before)
         peer.mode = "live"
-        repeated += until(b"Operator stream recovered;")
+        repeated += until(b"Operator stream recovered.")
+        assert repeated.count(b"Pending approvals recovered;") == 1, repeated
         if interactive:
             if current not in repeated:
                 repeated += until(current)
             assert repeated.count(current) == 1, repeated
-        assert repeated.count(b"Operator stream interrupted;") == 1, repeated
-        assert repeated.count(b"Operator stream recovered;") == 1, repeated
+        assert repeated.count(b"Operator stream interrupted (") == 1, repeated
+        assert repeated.count(b"Operator stream recovered.") == 1, repeated
         # Repeated state controls retain log status and the last gap. Neither
         # is a new notice, but a distinct same-reason gap must remain visible.
         state = {"type": "operator_state", "log": "unavailable", "history_gap": "invalid record", "history_gap_id": "one"}
         for value in [state, state, {**state, "history_gap_id": "two"},
                       {**state, "history_gap_id": "two", "log": "following"}]:
             peer.actions.put(value)
-        notices = until(b"Recorded event feed recovered;")
-        assert notices.count(b"Recorded event feed unavailable;") == 1, notices
+        notices = until(b"Recorded event feed recovered. Following new records. Earlier history is still unverified.")
+        assert notices.count(b"Recorded event feed unavailable.") == 1, notices
         assert notices.count(b"Recorded event history gap:") == 2, notices
-        assert notices.count(b"Recorded event feed recovered;") == 1, notices
+        assert notices.count(b"Recorded event feed recovered.") == 1, notices
         for value in [{**state, "history_gap_id": "two"},
                       {**state, "history_gap_id": "two", "log": "following"}]:
             peer.actions.put(value)
-        notices = until(b"Recorded event feed recovered;")
-        assert notices.count(b"Recorded event feed unavailable;") == 1, notices
+        notices = until(b"Recorded event feed recovered. Following new records. Earlier history is still unverified.")
+        assert notices.count(b"Recorded event feed unavailable.") == 1, notices
         assert b"Recorded event history gap:" not in notices, notices
         # An approvals-only read outage must recover independently. It must
         # not leave the view waiting for a nonexistent stream-failure reset.
@@ -374,3 +383,99 @@ def test_native_feed_distinguishes_new_gaps_with_the_same_reason(tmp_path):
             second = gap(first["history_gap_id"])
             assert second["history_gap"] == first["history_gap"]
             assert second["history_gap_id"] != first["history_gap_id"]
+
+
+def operator_record(index, event="agent.api_response", **fields):
+    return {"schema_version": 2, "event_id": f"evt-{index:032x}",
+            "ts": "2026-12-13T00:00:00Z", "event": event,
+            "kind": event.split(".")[0], "severity": "low",
+            "summary": "Synthetic operator-feed control", "details": {}, **fields}
+
+
+def events_through(events, last):
+    """Use a later audit record to bound the ordered delivery assertion."""
+    received = []
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        record = json.loads(events.recv(timeout=max(0.01, deadline - time.monotonic())))
+        if "event" in record:
+            received.append(record)
+        if record.get("event_id") == last["event_id"]:
+            return received
+    pytest.fail(f"native operator feed did not reach {last['event_id']}")
+
+
+def test_native_feed_omits_successful_api_responses_but_keeps_audit(tmp_path):
+    token_file = tmp_path / "admin-token"
+    token_file.write_text("synthetic-operator-feed")
+    agent_token = b"synthetic-operator-feed-agent"
+    with launch_proxy("rust", tmp_path / "feed", "", native_product=True,
+                      agent_api=True, agent_api_token=agent_token,
+                      admin_port=0, admin_api_token_file=token_file) as proxy:
+        port = json.loads(proxy.readiness_file.read_text())["admin_port"]
+        with connect(f"ws://127.0.0.1:{port}/admin/events",
+                     additional_headers={"Authorization": f"Bearer {token_file.read_text()}"},
+                     proxy=None) as events:
+            url = "http://_safeyolo.proxy.internal/health"
+            assert request(proxy.paths["alice"], url,
+                           headers={"Authorization": f"Bearer {agent_token.decode()}"})[0] == 200
+            assert request(proxy.paths["alice"], url)[0] == 401
+            wait_for(lambda: len(proxy.events("agent.api_response")) == 2)
+            audit = proxy.events("agent.api_response")
+            assert [record["details"]["status"] for record in audit] == [200, 401]
+            marker = operator_record(1, "agent.filter_boundary")
+            with proxy.audit_log.open("a") as output:
+                output.write(json.dumps(marker) + "\n")
+            delivered = events_through(events, marker)
+            assert [record for record in delivered if record["event"] == "agent.api_response"] == audit[1:]
+            assert proxy.events("agent.api_response") == audit
+
+
+def test_native_feed_filters_retained_complete_lines_without_replaying_old_events(tmp_path):
+    token_file = tmp_path / "admin-token"
+    token_file.write_text("synthetic-operator-feed")
+    with launch_proxy("rust", tmp_path / "feed", "", native_product=True,
+                      admin_port=0, admin_api_token_file=token_file) as proxy:
+        port = json.loads(proxy.readiness_file.read_text())["admin_port"]
+        options = {"additional_headers": {"Authorization": f"Bearer {token_file.read_text()}"},
+                   "proxy": None}
+        records = [operator_record(10, details={"status": 200})]
+        records += [operator_record(index, details={"status": status})
+                    for index, status in enumerate((201, 401, 500), 11)]
+        records += [operator_record(14),
+                    operator_record(15, details={"status": 200}, approval={
+                        "required": True, "approval_type": "diagnostic", "key": "synthetic",
+                        "target": "synthetic", "scope_hint": {},
+                    }),
+                    operator_record(16, "agent.started", details={"status": 200}),
+                    operator_record(17, "ops.proxy_stop", details={"status": 200})]
+        old = operator_record(9, "agent.before_attachment")
+        with connect(f"ws://127.0.0.1:{port}/admin/events", **options) as previous:
+            with proxy.audit_log.open("a") as output:
+                output.write(json.dumps(old) + "\n")
+            assert events_through(previous, old) == [old]
+        with connect(f"ws://127.0.0.1:{port}/admin/events", **options) as events:
+            # The handshake fixes the attachment before these complete lines arrive.
+            # Keep the last line unfinished until the reader has delivered its predecessor.
+            with proxy.audit_log.open("a") as output:
+                for record in records[:-1]:
+                    output.write(json.dumps(record) + "\n")
+                output.write(json.dumps(records[-1]))
+            delivered = events_through(events, records[-2])
+            assert delivered == records[1:-1]
+            deadline = time.monotonic() + 0.2
+            while time.monotonic() < deadline:
+                try:
+                    state = json.loads(events.recv(timeout=max(0.01, deadline - time.monotonic())))
+                except TimeoutError:
+                    break
+                assert "event" not in state, "an incomplete audit line became an event"
+            with proxy.audit_log.open("a") as output:
+                output.write("\n")
+            assert events_through(events, records[-1]) == records[-1:]
+            assert read_events(proxy.audit_log)[-len(records):] == records
+        with connect(f"ws://127.0.0.1:{port}/admin/events", **options) as events:
+            marker = operator_record(18, "agent.after_reconnect")
+            with proxy.audit_log.open("a") as output:
+                output.write(json.dumps(marker) + "\n")
+            assert events_through(events, marker) == [marker]

@@ -261,6 +261,7 @@ async fn qualified_identity_peer_epochs_and_membership_replay_preserve_authority
     expected["acceptance_status"] = json!({
         "state": "not_selected",
         "target_generation": 0,
+        "context": {"generation": 0, "reference": null},
         "reason": "no acceptance requirements selected; execution and attestations do not imply acceptance",
     });
     assert_eq!(current, expected);
