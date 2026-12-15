@@ -85,24 +85,5 @@ final class SavedInstances {
         if (!edit.commit()) throw new IOException("Could not remove the saved connection.");
     }
 
-    static synchronized void migrate(Context context) throws Exception {
-        var legacy = settings(context);
-        if (!legacy.contains("profile")) return;
-        JSONObject data = new JSONObject(legacy.getString("profile", "{}"));
-        InstanceConnection connection = new InstanceConnection(data, "validate");
-        var target = profile(context, connection.instance);
-        if (!target.contains("profile")) {
-            var edit = target.edit();
-            for (String field : new String[]{"profile", "token", "iv", "device_id", "device_key", "firebase"})
-                if (legacy.contains(field)) edit.putString(field, legacy.getString(field, null));
-            edit.putBoolean("paired", legacy.getBoolean("paired", false));
-            if (!edit.commit()) throw new IOException("Could not migrate the saved connection.");
-        }
-        remember(context, connection.instance);
-        if (!legacy.edit().remove("profile").remove("token").remove("iv").remove("device_id")
-                .remove("device_key").remove("firebase").remove("paired").commit())
-            throw new IOException("Could not finish migrating the saved connection.");
-    }
-
     private SavedInstances() {}
 }

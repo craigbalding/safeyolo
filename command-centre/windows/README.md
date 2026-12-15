@@ -5,8 +5,27 @@ SafeYOLO instance. The portable Windows x64 build includes the .NET runtime.
 
 ## Connect
 
+Connect Windows to the host's Tailnet. The selected instance must have its
+private Commander routes running. See
+[Commander connection setup](../../docs/federation-setup.md#supervise-saved-instances-in-command-centre)
+if those routes are not configured.
+
+On the SafeYOLO host, run `safeyolo --instance-dir INSTANCE_ROOT configure commander-pair`.
+Replace `INSTANCE_ROOT` with the intended instance's directory. Copy a screenshot
+of just the pairing Quick Response (QR) code. In Commander, select **Pair device…**.
+Windows stores the signing key with its current-user key provider. After
+verification, Commander opens **Approvals**. Paired hosts reconnect when
+Commander starts.
+
 Use the instance selector to switch between connected hosts. **Add instance…**
 opens setup for a second host. The tray monitors all connected instances.
+
+### Use an Admin-token connection
+
+To send the host Admin token over Tailnet, the host operator must first set
+`allow_remote_admin_token = true` under `[command_centre]` and restart the
+selected instance. Device pairing keeps that token on the host. An existing
+loopback SSH tunnel also supports Admin-token connections.
 
 Use the **Connection** tab to select a Tailnet host, import a profile, or
 enter endpoints manually. After verification, Commander opens **Approvals**.
@@ -68,7 +87,7 @@ scope and available decision options in the same window. The labelled approval
 buttons submit their respective options directly. **Review…** opens the full
 evidence. **Deny** and **Decide later** are also available.
 Use the search field to find pending requests by agent, action, target or ID.
-The tab count shows all pending requests for the connected instance.
+The tab count shows pending requests across the selected instances.
 
 In **Events**, search the retained activity by event type, severity, agent,
 target, summary or request ID. Each group shows first and last seen, a count,
@@ -82,7 +101,7 @@ their group in this tab. **Ctrl+F** focuses the current search in Approvals or E
 clears the search when the field has focus.
 The host labels events that merit a notification. Routine outcomes are hidden in the default view. Use **Show routine events**
 or search to reveal retained routine events. The filter guide describes which
-events the host sends. Legacy connections use the host’s approval attention
+events the host sends. Admin-token connections use the host’s approval attention
 claims. Paired connections deduplicate pending approval alerts locally. Repeated incidents update their group in place.
 
 The matching host can replay recent events after a short disconnect, using
@@ -95,7 +114,7 @@ from **Active shares**. Paste the copied unlock code into the preview page.
 
 ## Build
 
-From the repository root with the .NET 8 SDK:
+From the repository root with the .NET 8 software development kit (SDK):
 
 ```powershell
 dotnet publish command-centre/windows/Commander.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None
@@ -110,11 +129,8 @@ Use **Add instance…** to connect another host. Approvals, Events, and Agents o
 deliver tray alerts while another host is selected. Closing the window keeps the
 tray running. Exiting Commander or locking it pauses alerts.
 
-For a host with Commander device sessions, run `safeyolo configure commander-pair`
-on the host, copy a screenshot of just the QR, and select **Pair device…**.
-Windows stores the signing key with its current-user key provider. Paired hosts
-reconnect when Commander starts. For older hosts, paste the Admin token from
-1Password. You can opt to remember it with Windows current-user data protection.
+On an Admin-token connection, you can opt to remember the token with Windows
+current-user data protection.
 Otherwise, the host and verified instance ID are saved and the token is kept in
 memory until disconnect or lock. **Forget…** removes the local connection.
 Use `safeyolo configure commander-devices` and `safeyolo configure commander-revoke <device-id>`

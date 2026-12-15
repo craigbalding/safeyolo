@@ -1,19 +1,32 @@
 # SafeYOLO Commander for Android
 
 Android Commander connects to an existing SafeYOLO instance over Tailscale.
-The app supports an instance pinned by QR code, push-driven approval
+The app supports an instance pinned by Quick Response (QR) code, push-driven approval
 notifications, and desktop previews in the Android browser.
 
 ## Connect and work without push
 
-1. Join the Tailnet on Android and open **Connection** in Commander.
-2. Scan a token-free QR from `safeyolo --instance-dir INSTANCE_ROOT configure commander-qr`,
-   import a token-free connection profile, or enter HTTPS Admin and WSS events
-   URLs for the same host. For manual Tailnet entry, the default events port is
-   9444 and the Admin URL may include its custom port.
-3. Paste that instance's Admin token from 1Password and select **Connect**.
-   Commander verifies the instance, pins its identity, and encrypts the token
-   with Android Keystore. **Enable background alerts** is optional.
+The selected instance must have its private Commander Tailnet routes running.
+See [Commander connection setup](../../docs/federation-setup.md#supervise-saved-instances-in-command-centre)
+if those routes are not configured. Replace `INSTANCE_ROOT` in the commands
+below with the intended instance's directory.
+
+1. Join the Tailnet on Android and set a device screen lock. On the host, run
+   `safeyolo --instance-dir INSTANCE_ROOT configure commander-pair`.
+2. In Commander, open **Connection → Scan setup QR** and scan the pairing QR.
+   Commander verifies the instance and keeps its signing key in Android Keystore.
+   The QR expires after five minutes and can enroll one device.
+3. After pairing, Commander opens **Approvals**. **Enable background alerts**
+   is optional.
+
+For a deliberate Admin-token connection, the host operator must first enable
+`allow_remote_admin_token` as described under [device pairing](#pair-this-device).
+Then scan a token-free QR from `safeyolo --instance-dir INSTANCE_ROOT configure commander-qr`,
+import a token-free connection profile, or enter HTTPS Admin and WSS events
+URLs for the same host. For manual Tailnet entry, the default events port is
+9444 and the Admin URL may include its custom port. Paste that instance's
+Admin token from 1Password and select **Connect**. Commander verifies the
+instance, pins its identity, and encrypts the token with Android Keystore.
 
 Pull down or select **Refresh** to refresh approvals and agents. Commander also
 refreshes when you return to the app. **Approvals** supports search and review,
@@ -22,9 +35,8 @@ sandbox status and opens desktop previews in the Android browser. Paste the
 copied unlock code on the preview page.
 
 **Events** uses the foreground WebSocket and supports search, grouped
-occurrences, and **Show related events**. Earlier proxy releases can supply live
-events without recent history. A matching host can replay its bounded buffer on
-reconnect. The app shows unavailable feeds and possible gaps. **Connection →
+occurrences, and **Show related events**. The host can replay its bounded buffer
+on reconnect. The app shows unavailable feeds and possible gaps. **Connection →
 Diagnostics** shows recent HTTP and event connection outcomes for copying.
 
 ### Switch between SafeYOLO instances
@@ -32,7 +44,7 @@ Diagnostics** shows recent HTTP and event connection outcomes for copying.
 In **Connection**, use **Add or update connection** to scan a QR, import a
 profile, or enter another host manually. Commander saves each verified instance
 with its own credentials. Use **Switch SafeYOLO instance** to select a saved
-host. Upgrading from a single-instance build imports the existing connection.
+host.
 
 Approvals, Events, and Agents open across all saved instances. **Filters and
 sort** narrows the view to an instance or agent. Events also support time and
@@ -109,7 +121,7 @@ unlock code.
 
 ## Build
 
-With JDK 17 or newer, Gradle 8.11.1, and Android SDK 35 installed, run
+With Java Development Kit (JDK) 17 or newer, Gradle 8.11.1, and Android SDK 35 installed, run
 `gradle :app:assembleDebug` from this directory. The test APK is
 `app/build/outputs/apk/debug/app-debug.apk`. This is a debug build for
 sideloading. Firebase app configuration is supplied by the paired host at
@@ -117,11 +129,9 @@ runtime.
 
 ### Pair this device
 
-With the instance's private Commander Tailnet routes running, run
-`safeyolo configure commander-pair` on its host and scan the QR in Android
-Commander. The QR expires after five minutes and can enroll one device.
-Commander keeps its private key in Android Keystore and automatically exchanges
-a signed challenge for a five-minute session.
+With the instance's private Commander Tailnet routes running, use the pairing
+steps under [Connect and work without push](#connect-and-work-without-push).
+Commander automatically exchanges a signed challenge for a five-minute session.
 
 In **Connection**, Commander lock settings offer 5 minutes to 24 hours of
 inactivity, with a one-hour default. Locking with the device defaults on.
@@ -130,11 +140,11 @@ the host's trust in a device, use `safeyolo configure commander-devices` and
 `safeyolo configure commander-revoke DEVICE_ID`. Revocation also removes the
 device's push registration.
 
-Native Tailnet publication requires device credentials by default. During
-migration, an operator can deliberately set
+Tailnet publication requires device credentials by default. To use the
+Admin-token connection instead, an operator can deliberately set
 `allow_remote_admin_token = true` under `[command_centre]` and restart the
-instance to permit older Commander builds to send the host Admin token over
-Tailnet. Remove the setting after migration to close that access.
+selected instance. This permits the host Admin token over Tailnet. Device
+pairing keeps that token on the host.
 
 **Agents → Active shares** shows running web and desktop shares. **Open**
 issues a fresh unlock code for the selected Tailnet share. **Extend…** displays

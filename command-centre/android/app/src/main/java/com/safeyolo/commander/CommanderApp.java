@@ -24,8 +24,6 @@ public final class CommanderApp extends Application {
             }
         }, new android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF));
         CommanderNotifications.setup(this);
-        try { SavedInstances.migrate(this); }
-        catch (Exception error) { InstanceConnection.diagnostic("Could not migrate the saved connection"); }
         for (SavedInstances.Entry entry : SavedInstances.list(this)) {
             var saved = SavedInstances.registered(this, entry.id());
             if (saved == null) continue;
