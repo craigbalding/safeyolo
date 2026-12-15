@@ -30,6 +30,7 @@ case "$3" in
         if [ -n "$SAFEYOLO_DESKTOP_GUEST" ]; then exec "$SAFEYOLO_DESKTOP_GUEST" desktop-probe; fi
         printf '%s\n' '{"schema_version":1,"tcp":"refused","greeting":"not_checked","duration_ms":0}'
         ;;
+      *"guest-desktop status --display"*) [ -e "$SAFEYOLO_CONFIG_DIR/display-ready" ] || [ -e "$SAFEYOLO_CONFIG_DIR/desktop-ready" ];;
       *"guest-desktop status"*) [ -e "$SAFEYOLO_CONFIG_DIR/desktop-ready" ];;
       *"guest-desktop check"*) [ ! -e "$SAFEYOLO_CONFIG_DIR/desktop-missing" ];;
       *"guest-desktop browser"*)

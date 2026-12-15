@@ -481,7 +481,7 @@ async fn desktop_command_status(name: &str, command: &str) -> std::io::Result<i3
         tokio::io::copy(&mut stdout, &mut output_sink),
         tokio::io::copy(&mut stderr, &mut error_sink)
     )?;
-    Ok(status.code().unwrap_or(1))
+    Ok(status.code().unwrap_or(-1))
 }
 
 async fn desktop_readiness(name: &str) -> Result<(), Diagnostic> {
@@ -551,6 +551,63 @@ pub(crate) async fn present(agent_id: String, allow_listener_name: bool) -> Resu
     .map(|(result, _)| result)
 }
 
+async fn start_desktop(name: &str, geometry: &str) -> (bool, &'static str) {
+    let status = if host_platform::guest_exec_available(name).await {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(8),
+            desktop_command_status(name, "/safeyolo/guest-desktop status >/dev/null 2>&1"),
+        )
+        .await
+    } else {
+        Ok(Err(std::io::Error::other("runtime unavailable")))
+    };
+    if matches!(status, Ok(Ok(0))) {
+        return (
+            false,
+            "Existing X display. Application state was not checked.",
+        );
+    }
+    // Only an explicit presentation repairs an incomplete guest stack. The
+    // waiting page and its health checks remain observations. A live bridge
+    // does not imply that VNC is healthy.
+    let incomplete = matches!(status, Ok(Ok(1)));
+    let display_status = if incomplete {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            desktop_command_status(
+                name,
+                "/safeyolo/guest-desktop status --display >/dev/null 2>&1",
+            ),
+        )
+        .await
+    } else {
+        Ok(Err(std::io::Error::other("desktop state unavailable")))
+    };
+    let started = if incomplete {
+        tokio::time::timeout(
+            std::time::Duration::from_secs(35),
+            desktop_command_status(
+                name,
+                &format!("SAFEYOLO_PREVIEW_MANAGED=1 /safeyolo/guest-desktop start {geometry}"),
+            ),
+        )
+        .await
+    } else {
+        Ok(Err(std::io::Error::other("runtime unavailable")))
+    };
+    let created = matches!(display_status, Ok(Ok(1))) && matches!(started, Ok(Ok(0)));
+    let session = if created {
+        "A new X display was started. Applications from an earlier display are not restored."
+    } else if matches!(display_status, Ok(Ok(0))) && matches!(started, Ok(Ok(0))) {
+        "Existing X display reused. Application state was not checked."
+    } else if matches!(started, Ok(Ok(0))) {
+        "Desktop transport started. Earlier application state is unknown."
+    } else {
+        "Desktop recovery did not complete. Inspect the desktop diagnostics."
+    };
+    (created, session)
+}
+
 async fn present_locked(
     agent_id: String,
     allow_listener_name: bool,
@@ -584,17 +641,26 @@ async fn present_locked(
         {
             return Err(Error::Failed);
         }
+        let prepared = async {
+            let (preferred_size, _) = settings()?;
+            let geometry = geometry(&preferred_size).await?;
+            stage_guest_desktop(&name, &geometry)?;
+            Ok::<_, Error>(start_desktop(&name, &geometry).await)
+        }
+        .await;
+        let (display_created, session) = prepared.unwrap_or((
+            false,
+            "Preview reused. Desktop recovery could not prepare the current settings.",
+        ));
         let code = presentation.preview.issue_unlock_code().await;
         presentation.preview.add_authority(authority);
-        return Ok((
-            response(&id, &name, &presentation.preview, code, true),
-            false,
-        ));
+        let mut result = response(&id, &name, &presentation.preview, code, true);
+        result["desktop_session"] = json!(session);
+        return Ok((result, display_created));
     }
     if let Some(mut presentation) = presentations.remove(&id) {
         presentation.preview.close().await;
     }
-    let guest_available = host_platform::guest_exec_available(&name).await;
     let (preferred_size, host_port) = settings()?;
     let geometry = geometry(&preferred_size).await?;
     stage_guest_desktop(&name, &geometry)?;
@@ -622,32 +688,7 @@ async fn present_locked(
     } else {
         None
     };
-    let already_ready = guest_available
-        && matches!(
-            tokio::time::timeout(
-                std::time::Duration::from_secs(5),
-                desktop_command_status(&name, "/safeyolo/guest-desktop status >/dev/null 2>&1")
-            )
-            .await,
-            Ok(Ok(0))
-        );
-    // The explicit presentation action retains initial desktop startup. The
-    // diagnostic page and later retries never start or repair an agent/service.
-    let desktop_absent = guest_available
-        && !already_ready
-        && crate::desktop_diagnostics::guest_check(&name).await["tcp"] == "refused";
-    let started = if desktop_absent {
-        tokio::time::timeout(
-            std::time::Duration::from_secs(35),
-            desktop_command_status(
-                &name,
-                &format!("SAFEYOLO_PREVIEW_MANAGED=1 /safeyolo/guest-desktop start {geometry}"),
-            ),
-        )
-        .await
-    } else {
-        Ok(Err(std::io::Error::other("runtime unavailable")))
-    };
+    let (display_created, session) = start_desktop(&name, &geometry).await;
     let shared = presentations
         .values()
         .find_map(|presentation| presentation.preview.shared_listener(host_port));
@@ -664,9 +705,9 @@ async fn present_locked(
     let preview = match preview {
         Ok(preview) => preview,
         Err(error) => {
-            // Preserve an already-running desktop. Only the guest newly
-            // started by this attempt needs rollback when preview setup fails.
-            if !already_ready && matches!(started, Ok(Ok(0))) {
+            // A repaired transport can belong to a live application session.
+            // Roll back only a display this attempt created from known absence.
+            if display_created {
                 let _ = tokio::time::timeout(
                     std::time::Duration::from_secs(8),
                     desktop_command_status(&name, "/safeyolo/guest-desktop stop >/dev/null 2>&1"),
@@ -689,9 +730,10 @@ async fn present_locked(
         }
     };
     let code = preview.unlock_code().await;
-    let result = response(&id, &name, &preview, code, false);
+    let mut result = response(&id, &name, &preview, code, false);
+    result["desktop_session"] = json!(session);
     presentations.insert(id, Presentation { preview });
-    Ok((result, !already_ready && matches!(started, Ok(Ok(0)))))
+    Ok((result, display_created))
 }
 
 /// The approved action uses the same preview, guest launcher and access gate.

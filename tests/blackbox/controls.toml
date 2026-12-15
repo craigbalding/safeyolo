@@ -1759,8 +1759,8 @@ adapter = "Controlled guest observation and stop acknowledgement; real launch re
 paths = ["tests/proxy_contracts/test_native_desktop_optional.py"]
 controls = ["BB-05", "BB-19", "BB-23"]
 kind = "pytest"
-scope = "Explicit Linux browser/model opt-ins; controlled backend, not an installed guest or operator-device journey; absent tools remain skipped"
-adapter = "Existing Chromium/noVNC/native bridge/X11 journey or one bounded model requester; real native processes and typed approval owner"
+scope = "Real disposable Linux X/VNC/bridge processes and explicit browser/model opt-ins; controlled backend, not an installed guest or operator-device journey; absent tools remain skipped"
+adapter = "Real application/component identities across proxy restart, transport repair, display replacement and presentation failure; bounded viewer/health descriptor observations; existing browser/model journeys and typed approval owner"
 
 [[witnesses]]
 paths = ["tests/proxy_contracts/test_native_expiry.py"]

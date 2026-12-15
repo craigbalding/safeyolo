@@ -152,7 +152,7 @@ def test_silent_listener_recovers_in_same_page_with_live_history(browser):
         wait_status(page, "The desktop isn’t responding")
         assert page.title() == "SafeYolo Desktop — Development — selected-agent"
         assert "Development / selected-agent" == page.inner_text("#identity")
-        assert "restart its desktop" in page.inner_text("#explanation")
+        assert "repair its desktop transport" in page.inner_text("#explanation")
         open_diagnostics(page)
         assert "Guest-local VNC greeting: timeout" in page.inner_text("#log")
         state["greeting"] = "valid"
@@ -549,7 +549,7 @@ def native_browser_journey():
                 worker.join(timeout=5)
                 vnc = start(["/usr/bin/x11vnc", "-display", display, "-nopw", "-listen", "127.0.0.1",
                              "-rfbport", "5900", "-forever", "-shared", "-noxdamage", "-noxfixes",
-                             "-noscr", "-nowf", "-threads"])
+                             "-noscr", "-nowf"])
                 port_ready(5900, vnc)
                 wait_status(page, "Desktop connected", 30000)
                 assert page.url == url
