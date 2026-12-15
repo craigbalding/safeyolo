@@ -114,6 +114,9 @@ def run_native(root, base, event="pull_request"):
 def admitted_addon_steps(selected, event):
     jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     steps = jobs["test-addons"]["steps"]
+    selected = dict(selected)
+    for flag in select_ci_checks.GENERAL_ADDON_TESTS:
+        selected.setdefault(flag, str(selected.get("addons") == "true" and selected.get("focused_addons") != "true").lower())
     admitted = []
     for step in steps[1:]:
         condition = step["if"]
@@ -138,7 +141,7 @@ def test_general_quick_reuse_skips_preparation_and_preserves_other_checks(event,
         "steps.selector-controls.outputs.changed": "false",
     }
     substitutions.update({f"steps.select.outputs.{key}": selection.get(key, "false")
-                          for key in jobs["ci-changes"]["outputs"]})
+                          for key in (*jobs["ci-changes"]["outputs"], "focused_addons")})
 
     def resolve(expression):
         if not expression.startswith("${{"):
@@ -3049,7 +3052,8 @@ def test_package_assembly_selects_package_controls_without_native_builds(history
     git(root, "commit", "-qm", "assembly only")
     selected, _ = run_general(root, base, event)
     assert selected == {"cli": "false", "addons": "true", "lint": "true", "site": "false",
-                        "codeql_tests": "false", "native_input_tests": "false"}
+                        "codeql_tests": "false", "native_input_tests": "false", "focused_addons": "true",
+                        "package_tests": "true", "workflow_tests": "true", "harness_tests": "false"}
     assert run_native(root, base, event) == {}
     assert native_producers({}, event) == []
 
@@ -3530,7 +3534,8 @@ def test_real_dispatch_change_preserves_mixed_consumers_and_unknown_refusal(hist
         return
     selected, _ = run_general(root, base, event)
     assert selected["dispatch_tests"] == selected["lint"] == selected["site"] == "true"
-    assert selected["addons"] == selected["cli"] == str(other is not None).lower()
+    assert selected["addons"] == str(other is not None).lower()
+    assert selected["cli"] == str(other == "install.sh").lower()
     assert ("Quick runner and workflow checks" in admitted_addon_steps(selected, event)) == (other is not None)
     assert run_native(root, base, event)["rust"] == "true"
 
@@ -3554,3 +3559,60 @@ def test_dispatch_contract_step_runs_the_direct_oracles_and_propagates_failure(t
                                      RUNNER_TEMP=str(tmp_path), BASH_ENV=os.devnull))
     assert result.returncode == 23
     assert not step.get("continue-on-error")
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("paths,expected", [
+    (["tests/test_public_installer.py"], {"package_tests"}),
+    (["scripts/build_host_packages.py"], {"package_tests", "workflow_tests"}),
+    (["tests/test_blackbox_harness.py"], {"harness_tests"}),
+    (["tests/blackbox/run-tests.sh"], {"harness_tests", "workflow_tests"}),
+    (["tests/blackbox/run-lane.sh"], {"package_tests", "harness_tests", "workflow_tests"}),
+    (["tests/test_blackbox_catalogue.py"], {"workflow_tests"}),
+    ([".github/workflows/scorecard.yml"], {"workflow_tests"}),
+    (["tests/test_public_installer.py", "tests/test_blackbox_harness.py", ".github/workflows/scorecard.yml"],
+     {"package_tests", "harness_tests", "workflow_tests"}),
+])
+def test_shared_classification_family_selects_only_actual_quick_consumers(history, event, paths, expected):
+    root, base = history
+    for path in paths:
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "consumer-family change")
+    selected, _ = run_general(root, base, event)
+    assert selected["addons"] == selected["lint"] == selected["focused_addons"] == "true"
+    assert selected["cli"] == "false"
+    assert {name for name in ("package_tests", "harness_tests", "workflow_tests") if selected[name] == "true"} == expected
+    names = {"package_tests": "Quick package and installer checks", "harness_tests": "Quick blackbox harness checks",
+             "workflow_tests": "Quick workflow and artifact checks"}
+    admitted = admitted_addon_steps(selected, event)
+    assert {name for name in names.values() if name in admitted} == {names[flag] for flag in expected}
+
+
+def test_quick_suites_keep_all_retained_tests_and_distinct_reuse_witnesses():
+    from tools import reuse_native_validation as reuse
+
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())
+    step = next(step for step in workflow["jobs"]["test-addons"]["steps"] if step.get("name") == "Quick runner and workflow checks")
+    paths = re.findall(r"tests/test_\w+[.]py", step["run"])
+    assert len(paths) == len(set(paths))
+    assert set(paths) == set().union(*select_ci_checks.GENERAL_ADDON_TESTS.values())
+    all_witnesses = reuse.required_witnesses({"quick_addons": "true"}, "general")
+    assert len(all_witnesses) == 3
+    for flag in ("package_tests", "harness_tests", "workflow_tests"):
+        witnesses = reuse.required_witnesses({flag: "true"}, "general")
+        assert len(witnesses) == 1 and witnesses < all_witnesses
+        witness = next(step for step in workflow["jobs"]["test-addons"]["steps"] if step.get("name") in witnesses)
+        assert witness["run"] == f'test -f "$RUNNER_TEMP/{flag}-passed"'
+        assert not witness.get("continue-on-error")
+
+
+@pytest.mark.parametrize("path", [
+    "cli/src/safeyolo/agent_context/skills/safeyolo/references/bad\nreference.md",
+    "tests/proxy_contracts/fixtures/bad\rfixture.json",
+])
+def test_general_consumer_families_still_refuse_multiline_path_records(path):
+    with pytest.raises(ValueError, match="one line per path"):
+        select_ci_checks.select([path])

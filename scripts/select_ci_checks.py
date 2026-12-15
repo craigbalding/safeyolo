@@ -97,8 +97,23 @@ DISPATCH_PYTHON_TEST_INPUTS = {
     "cli/tests/test_coord_dispatch.py",
     "cli/tests/test_coord_dispatch_schedule.py",
 }
-DISPATCH_GENERATION_REFERENCE = "cli/src/safeyolo/agent_context/skills/safeyolo/references/dispatch-generation.md"
-DISPATCH_RENDERING_FIXTURE = "tests/proxy_contracts/fixtures/dispatch-inert.json"
+# These are the existing quick suites. A changed assertion selects the suite
+# that executes it; shared setup keeps the complete retained integration lane.
+GENERAL_ADDON_TESTS = {
+    "package_tests": {"tests/test_host_packages.py", "tests/test_public_installer.py"},
+    "harness_tests": {
+        "tests/test_blackbox_harness.py", "tests/test_blackbox_sinkhole.py", "tests/test_blackbox_containment.py",
+        "tests/test_blackbox_guest_exec.py", "tests/test_blackbox_listener_restart.py", "tests/test_retained_hardware.py",
+        "tests/test_claude_smoke.py", "tests/test_trusted_claude_blackbox.py", "tests/test_kvm_p1_route.py",
+        "tests/test_p2_installed_fixture.py", "tests/test_installed_host_smoke.py", "tests/test_native_runtime_dependency.py",
+    },
+    "workflow_tests": {
+        "tests/test_blackbox_catalogue.py", "tests/test_blackbox_execution_receipt.py", "tests/test_blackbox_changes.py",
+        "tests/test_claude_blackbox_events.py", "tests/test_blackbox_cadence_contract.py",
+        "tests/test_proxy_rust_ci_events.py", "tests/test_ci_selection.py", "tests/test_workflow_action_pins.py",
+    },
+}
+PACKAGE_TEST_INPUTS = {"scripts/build_host_packages.sh", "scripts/build_host_packages.py", "tests/blackbox/run-lane.sh"}
 
 CLI_SHELL_CONTRACTS = {
     "cli/tests/test_guest_proxy_environment.py",
@@ -1414,24 +1429,44 @@ def is_general_test_input(path: str) -> bool:
     )
 
 
+def general_addon_tests_for_path(path: str) -> set[str]:
+    """Match the retained quick suites to changed tests and their shared inputs."""
+    groups = {name for name, tests in GENERAL_ADDON_TESTS.items() if path in tests}
+    if path in PACKAGE_TEST_INPUTS:
+        groups.update(("package_tests", "workflow_tests"))
+    if path.startswith("tests/blackbox/"):
+        groups.update(("harness_tests", "workflow_tests"))
+    if (Path(path).parent == Path(".github/workflows") and Path(path).suffix == ".yml"
+            and Path(path).stem in GENERAL_WORKFLOWS and path != ".github/workflows/ci.yml"):
+        groups.add("workflow_tests")
+    return groups
+
+
 def select(paths: list[str]) -> dict[str, bool]:
     """Select known consumers and reject a path whose impact is unclassified."""
     selected = dict.fromkeys(CHECKS, False)
+    addon_tests = set()
     for path in paths:
+        if "\n" in path or "\r" in path:
+            raise ValueError(f"unclassified CI input {path!r}; changed-path records require one line per path")
         if path in DISPATCH_PYTHON_TEST_INPUTS:
             # These retained oracles have direct generation and command tests.
             # They do not consume installer or blackbox-harness fixtures.
             selected.update(lint=True, dispatch_tests=True)
             continue
-        if path in {DISPATCH_GENERATION_REFERENCE, DISPATCH_RENDERING_FIXTURE}:
-            # The native selector retains the rendering fixture's consumers.
+        if (path.startswith("cli/src/safeyolo/agent_context/skills/") and path.endswith(".md")) or path.startswith("tests/proxy_contracts/fixtures/"):
+            # Guidance uses documentation checks. Native fixture consumers keep
+            # their existing native selection rather than general runner tests.
+            selected["lint"] = True
+            continue
+        groups = general_addon_tests_for_path(path)
+        if groups and path not in NATIVE_INPUT_TESTS and path not in PUBLICATION_WORKFLOW_INPUTS:
+            addon_tests.update(groups)
             selected["lint"] = True
             continue
         if path in CLI_SHELL_CONTRACTS:
             selected.update(cli=True, lint=True, shell_contract_tests=True)
             continue
-        if "\n" in path or "\r" in path:
-            raise ValueError(f"unclassified CI input {path!r}; changed-path records require one line per path")
         if path in FOCUSED_NATIVE_CONTRACTS or path in PROJECT_CONTRACTS or path in CIRCUIT_CONTRACTS or path in CLUSTERFUZZLITE_INPUTS or (
             path.endswith("_fuzzer.py") and Path(path).parent == Path("fuzz")
         ) or path in COMMAND_CENTRE_INPUTS or path in NESTED_LINUX_INPUTS:
@@ -1442,9 +1477,6 @@ def select(paths: list[str]) -> dict[str, bool]:
         if path in NATIVE_INPUT_TESTS:
             selected["native_input_tests"] = True
             selected["lint"] = True
-            continue
-        if path in {"scripts/build_host_packages.sh", "scripts/build_host_packages.py"}:
-            selected.update(addons=True, lint=True)
             continue
         if path in EMBEDDED_PROXY_INPUTS:
             selected.update(dict.fromkeys(GENERAL_CHECKS, True))
@@ -1474,6 +1506,9 @@ def select(paths: list[str]) -> dict[str, bool]:
             selected.update(dict.fromkeys(GENERAL_CHECKS, True))
         else:
             raise ValueError(f"unclassified CI input {path!r}; identify its consumers before retrying")
+    if addon_tests and not selected["addons"]:
+        selected.update(addons=True, focused_addons=True)
+        selected.update({name: name in addon_tests for name in GENERAL_ADDON_TESTS})
     return selected
 
 

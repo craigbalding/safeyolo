@@ -90,7 +90,10 @@ WITNESSES = {
     },
     "general": {
         # DOC: docs/DEVELOPERS.md
-        "quick_addons": ("Quick runner and workflow checks",),
+        "quick_addons": ("Quick package and installer checks", "Quick blackbox harness checks", "Quick workflow and artifact checks"),
+        "package_tests": ("Quick package and installer checks",),
+        "harness_tests": ("Quick blackbox harness checks",),
+        "workflow_tests": ("Quick workflow and artifact checks",),
         "native_input_tests": ("Test native input selection and evidence",),
         "selector_controls": ("Test changed CI selectors without a product build",),
     },
