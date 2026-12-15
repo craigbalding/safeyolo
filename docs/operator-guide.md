@@ -630,6 +630,17 @@ Opening a presentation does not start the agent.
 safeyolo agent present work
 ```
 
+Run the same command to repair a failed VNC server or preview bridge. Recovery
+reuses a healthy X display and does not reopen or verify its applications.
+Restarting the host proxy closes its previews and leaves the guest display
+running. A failed preview setup also preserves a pre-existing display.
+
+TigerVNC owns both the X display and its VNC server. If that process exits,
+the old application session is lost. Presentation starts a new display and
+reports that earlier applications are not restored. With Xvfb and x11vnc,
+replacing only x11vnc preserves the X display. An explicit guest-side
+`/safeyolo/guest-desktop stop` stops the display and closes its applications.
+
 The command returns a `url` and an `unlock_code`. Open that URL in your browser
 and enter the code. Command Centre copies the unlock code and reports whether
 macOS accepted the browser open request. Paste the code into the unlock page.
@@ -662,7 +673,8 @@ unlock codes, cookies, URLs, clipboard text and screen content.
 
 If the desktop service accepts connections but sends no VNC greeting on two
 fresh guest-local checks, the page reports a suspected stuck service. Ask your
-agent to restart the guest desktop. A failed guest or runtime inspection remains unknown.
+agent to repair the desktop transport, or run the presentation command again.
+A failed guest or runtime inspection remains unknown.
 The page does not restart a service or agent, or repair saved agent state.
 When the service recovers, the page reconnects without a reload and retains
 its diagnostic history. Browser network events and a return to a visible page

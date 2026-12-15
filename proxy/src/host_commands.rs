@@ -522,6 +522,7 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
         field("Agent", &value["agent"]);
         field("Guest port", &value["guest_port"]);
         field("Audience", &value["audience"]);
+        field("Desktop", &value["desktop_session"]);
         field("URL", &value["url"]);
         field("Unlock code", &value["unlock_code"]);
         field("Lifetime (seconds)", &value["ttl_seconds"]);

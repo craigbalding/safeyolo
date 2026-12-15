@@ -263,6 +263,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-agent-lifecycle-py).
 - [tests/proxy_contracts/test_native_desktop_optional.py](../tests/proxy_contracts/test_native_desktop_optional.py#L31) — Explicit Linux browser/model opt-ins; controlled backend, not an installed guest or operator-device journey; absent tools remain skipped. Evidence: Existing Chromium/noVNC/native bridge/X11 journey or one bounded model requester; real native processes and typed approval owner.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-optional-py).
+- [tests/proxy_contracts/test_desktop_session_recovery.py](../tests/proxy_contracts/test_desktop_session_recovery.py#L125) — Disposable Linux X/VNC/bridge and native CLI/proxy processes; controlled backend, not an installed guest or operator-device journey; missing graphical tools skip. Evidence: Real application and component birth identities across proxy restart, transport repair, display replacement and presentation failure; separate viewer-reset and health-check descriptor/socket/thread observations.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-desktop-session-recovery-py).
 - [tests/proxy_contracts/test_native_expiry.py](../tests/proxy_contracts/test_native_expiry.py#L47) — Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI. Evidence: Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-expiry-py).
 
@@ -759,6 +761,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-web-publication-py).
 - [tests/proxy_contracts/test_native_desktop_optional.py](../tests/proxy_contracts/test_native_desktop_optional.py#L31) — Explicit Linux browser/model opt-ins; controlled backend, not an installed guest or operator-device journey; absent tools remain skipped. Evidence: Existing Chromium/noVNC/native bridge/X11 journey or one bounded model requester; real native processes and typed approval owner.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-optional-py).
+- [tests/proxy_contracts/test_desktop_session_recovery.py](../tests/proxy_contracts/test_desktop_session_recovery.py#L125) — Disposable Linux X/VNC/bridge and native CLI/proxy processes; controlled backend, not an installed guest or operator-device journey; missing graphical tools skip. Evidence: Real application and component birth identities across proxy restart, transport repair, display replacement and presentation failure; separate viewer-reset and health-check descriptor/socket/thread observations.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-desktop-session-recovery-py).
 - [tests/proxy_contracts/test_native_expiry.py](../tests/proxy_contracts/test_native_expiry.py#L47) — Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI. Evidence: Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-expiry-py).
 
@@ -855,6 +859,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-web-publication-py).
 - [tests/proxy_contracts/test_native_desktop_optional.py](../tests/proxy_contracts/test_native_desktop_optional.py#L31) — Explicit Linux browser/model opt-ins; controlled backend, not an installed guest or operator-device journey; absent tools remain skipped. Evidence: Existing Chromium/noVNC/native bridge/X11 journey or one bounded model requester; real native processes and typed approval owner.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-desktop-optional-py).
+- [tests/proxy_contracts/test_desktop_session_recovery.py](../tests/proxy_contracts/test_desktop_session_recovery.py#L125) — Disposable Linux X/VNC/bridge and native CLI/proxy processes; controlled backend, not an installed guest or operator-device journey; missing graphical tools skip. Evidence: Real application and component birth identities across proxy restart, transport repair, display replacement and presentation failure; separate viewer-reset and health-check descriptor/socket/thread observations.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-desktop-session-recovery-py).
 - [tests/proxy_contracts/test_native_expiry.py](../tests/proxy_contracts/test_native_expiry.py#L47) — Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI. Evidence: Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-expiry-py).
 
@@ -4308,6 +4314,15 @@ Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.ym
 
 - [`tests/proxy_contracts/test_native_desktop_optional.py::test_native_desktop_real_browser`](../tests/proxy_contracts/test_native_desktop_optional.py#L31)
 - [`tests/proxy_contracts/test_native_desktop_optional.py::test_injected_requester_cannot_turn_untrusted_page_text_into_preview_authority`](../tests/proxy_contracts/test_native_desktop_optional.py#L88)
+
+<a id="witness-tests-proxy-contracts-test-desktop-session-recovery-py"></a>
+### [`tests/proxy_contracts/test_desktop_session_recovery.py`](../tests/proxy_contracts/test_desktop_session_recovery.py)
+
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only)`).
+
+- [`tests/proxy_contracts/test_desktop_session_recovery.py::test_transport_recovery_preserves_application`](../tests/proxy_contracts/test_desktop_session_recovery.py#L125)
+- [`tests/proxy_contracts/test_desktop_session_recovery.py::test_vnc_reconnect_and_health_cycles_are_bounded`](../tests/proxy_contracts/test_desktop_session_recovery.py#L179)
+- [`tests/proxy_contracts/test_desktop_session_recovery.py::test_proxy_restart_and_presentation_failures_preserve_application`](../tests/proxy_contracts/test_desktop_session_recovery.py#L205)
 
 <a id="witness-tests-proxy-contracts-test-native-expiry-py"></a>
 ### [`tests/proxy_contracts/test_native_expiry.py`](../tests/proxy_contracts/test_native_expiry.py)

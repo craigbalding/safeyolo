@@ -28,7 +28,8 @@ def test_guest_desktop_reports_missing_rootfs_capabilities(tmp_path: Path) -> No
     launcher.write_text(LAUNCHER.read_text().replace(
         "if ! /safeyolo/safeyolo-guest desktop-bridge check",
         f"if ! {missing_helper} desktop-bridge check",
-    ))
+    ).replace("for candidate in /usr/share/novnc /usr/share/webapps/novnc; do",
+              f"for candidate in {shlex.quote(str(tmp_path / 'missing-web-root'))}; do"))
     result = subprocess.run(
         ["/bin/bash", str(launcher), "check"],
         env={"PATH": str(tmp_path), "HOME": str(tmp_path)},
@@ -99,15 +100,15 @@ def test_desktop_menu_exposes_available_terminal_and_browser() -> None:
 def test_ready_desktop_refreshes_discovered_applications() -> None:
     source = LAUNCHER.read_text()
     ready_branch = source[
-        source.index('if _is_ready && [ "$current" = "${width}x${height}" ]') :
-        source.index('web_root="$(_find_web_root)"')
+        source.index('_start_window_manager()') :
+        source.index('_start_x11vnc()')
     ]
 
     assert 'WINDOW_MANAGER_FILE=/tmp/safeyolo-window-manager' in source
     assert "_configure_fluxbox" in ready_branch
     assert "_configure_openbox" in ready_branch
     assert "openbox --reconfigure" in ready_branch
-    assert "legacy window-manager configuration; restarting" in ready_branch
+    assert "_stop_window_manager" in ready_branch
 
 
 def test_guest_desktop_reads_staged_host_geometry_preference() -> None:

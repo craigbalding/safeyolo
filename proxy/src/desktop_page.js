@@ -388,7 +388,7 @@
         } else if (guest.tcp === 'timeout') {
             status('The desktop took too long to respond', 'SafeYolo will try again.');
         } else if (noGreetingCount >= 2) {
-            status('The desktop isn’t responding', 'Ask your agent to restart its desktop, then choose Check again.');
+            status('The desktop isn’t responding', 'Present this agent again to repair its desktop transport, then choose Check again.');
         } else if (guest.tcp === 'accepted' && guest.greeting !== 'valid') {
             status('The desktop didn’t finish connecting', 'SafeYolo will try again.');
         } else if (guest.greeting !== 'valid') {

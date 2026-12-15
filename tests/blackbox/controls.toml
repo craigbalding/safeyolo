@@ -1763,6 +1763,13 @@ scope = "Explicit Linux browser/model opt-ins; controlled backend, not an instal
 adapter = "Existing Chromium/noVNC/native bridge/X11 journey or one bounded model requester; real native processes and typed approval owner"
 
 [[witnesses]]
+paths = ["tests/proxy_contracts/test_desktop_session_recovery.py"]
+controls = ["BB-05", "BB-19", "BB-23"]
+kind = "pytest"
+scope = "Disposable Linux X/VNC/bridge and native CLI/proxy processes; controlled backend, not an installed guest or operator-device journey; missing graphical tools skip"
+adapter = "Real application and component birth identities across proxy restart, transport repair, display replacement and presentation failure; separate viewer-reset and health-check descriptor/socket/thread observations"
+
+[[witnesses]]
 paths = ["tests/proxy_contracts/test_native_expiry.py"]
 controls = ["BB-05", "BB-19", "BB-23", "BB-32"]
 kind = "pytest"
