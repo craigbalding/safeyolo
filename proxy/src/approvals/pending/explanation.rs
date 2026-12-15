@@ -8,6 +8,26 @@ use crate::{
     policy::Policy,
 };
 
+fn diagnostic_authority(action: &Value) -> Value {
+    use crate::operator_actions::diagnostic_lifetime::Lifetime;
+
+    match Lifetime::parse(&action["diagnostic_lifetime"]) {
+        Ok(Lifetime::Standing { .. }) => {
+            json!("Verified runs of the approved agent share one total call budget.")
+        }
+        Ok(Lifetime::OneOff { .. }) => json!(
+            "The original run can investigate until the call budget or time limit is reached."
+        ),
+        Ok(Lifetime::Timed { calls: Some(calls) }) => json!(format!(
+            "The original run can recheck the approved scope until expiry or {calls} calls total."
+        )),
+        Ok(Lifetime::Timed { calls: None }) => {
+            json!("The original run can recheck the approved scope until the grant expires.")
+        }
+        Err(_) => json!("The diagnostic lifetime is unavailable."),
+    }
+}
+
 pub(crate) fn explain(
     writer: &Writer,
     policy: &Policy,
@@ -42,6 +62,9 @@ pub(super) fn explain_view(
         _ => "[custom method omitted]",
     };
     let kind = action["kind"].as_str().unwrap_or("");
+    let inspect = action["action_id"] == crate::operator_actions::host_inspect::ACTION;
+    let health = action["action_id"] == crate::operator_actions::host_health::ACTION;
+    let triage = action["action_id"] == crate::operator_actions::service_triage::ACTION;
     let (stopped, mut non_grants, graph_node) = match kind {
         "policy_change" => (
             "The requester explicitly submitted an immutable complete local policy candidate for the human operator's decision.",
@@ -60,6 +83,34 @@ pub(super) fn explain_view(
                 "Only the original current requester/run can read the approved retained snapshot. Disclosure cannot be undone.",
             ],
             "sym.accept_policy_assurance",
+        ),
+        "operator_action" if inspect => (
+            "The agent requested inspection of a selected Linux host target.",
+            vec![
+                "The process grant covers the approved process incarnation and verified descendants.",
+                "An endpoint bind check is available only if the approval explicitly includes it.",
+                "A disk path grant covers file metadata, bounded tree usage and the requested account’s permissions.",
+                "Incident access covers the approved unit, time window and per-read byte limit.",
+                "Runtime metadata covers named components. Timer run evidence requires systemd activation provenance for the approved pair.",
+                "Hardware covers the named component. Instance health exposes status and aggregate counts.",
+            ],
+            "ev.approval_read_type_field",
+        ),
+        "operator_action" if health => (
+            "The agent requested access to host capacity and resource pressure.",
+            vec![
+                "Aggregate capacity and bounded process resource counters.",
+                "Process arguments, environments, logs and files require separate access.",
+            ],
+            "ev.approval_read_type_field",
+        ),
+        "operator_action" if triage => (
+            "The agent requested read access to one host service.",
+            vec![
+                "Only service status, recent journal messages, process metadata and TCP/UDP listeners.",
+                "No service changes or access to other units. Logs already disclosed cannot be recalled.",
+            ],
+            "ev.approval_read_type_field",
         ),
         "operator_action" => (
             "Presenting an agent desktop requires the operator's approval for this target, route, browser URL and preview lifetime.",
@@ -226,7 +277,29 @@ pub(super) fn explain_view(
         facts["review_content"] = view["review_content"].clone();
         unknowns.clear();
     }
-    if kind == "operator_action" {
+    if inspect {
+        facts["action_id"] = action["action_id"].clone();
+        facts["target"] = action["parameters"]["target"].clone();
+        facts["authority_delta"] = diagnostic_authority(action);
+        unknowns = vec!["Process and socket visibility depend on the host account's access."];
+    } else if health {
+        facts["action_id"] = action["action_id"].clone();
+        facts["ttl_seconds"] = action["parameters"]["ttl_seconds"].clone();
+        facts["instance_id"] = action["instance_id"].clone();
+        facts["diagnostic_lifetime"] = action["diagnostic_lifetime"].clone();
+        facts["authority_delta"] = diagnostic_authority(action);
+        unknowns = vec!["Process counters describe the processes visible to the SafeYOLO account."];
+    } else if triage {
+        facts["action_id"] = action["action_id"].clone();
+        facts["unit"] = action["parameters"]["unit"].clone();
+        facts["ttl_seconds"] = action["parameters"]["ttl_seconds"].clone();
+        facts["instance_id"] = action["instance_id"].clone();
+        facts["diagnostic_lifetime"] = action["diagnostic_lifetime"].clone();
+        facts["authority_delta"] = diagnostic_authority(action);
+        unknowns = vec![
+            "The host account's journal and process permissions determine what evidence is available.",
+        ];
+    } else if kind == "operator_action" {
         facts["action_id"] = action["action_id"].clone();
         facts["presentation"] = action["presentation"].clone();
         facts["ttl_seconds"] = action["parameters"]["ttl_seconds"].clone();

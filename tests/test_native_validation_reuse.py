@@ -11,16 +11,27 @@ import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
+from scripts import select_ci_checks
 from tools import reuse_native_validation as reuse
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
-RECHECK_WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/native-validation-recheck.yml").read_text())
+WORKFLOW = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+RECHECK_WORKFLOW = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/native-validation-recheck.yml").read_text())
 FLAGS = dict.fromkeys(
     (
         "rust",
+        "runtime_private_tests",
+        "component_tests",
+        "inspection_tests",
+        "audit_tests",
+        "archive_tests",
+        "boot_tests",
+        "flow_tests",
+        "trace_tests",
+        "client_tests",
+        "dispatch_component_tests",
+        "operator_cli_component_tests",
         "guest",
         "guest_command_tests",
         "linux",
@@ -64,7 +75,7 @@ def push(tmp_path):
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=source, text=True).strip()
 
-    git("init", "-q")
+    git("init", "-q", "--template=")
     git("config", "user.name", "CI fixture")
     git("config", "user.email", "fixture@example.invalid")
     git("add", ".")
@@ -83,6 +94,7 @@ def push(tmp_path):
         "path": reuse.HOST_WORKFLOW,
         "event": "pull_request",
         "head_sha": pr_head,
+        "head_branch": "feature/proof",
         "head_repository": repository,
         "workflow_id": 30,
         "status": "completed",
@@ -105,7 +117,7 @@ def push(tmp_path):
         "merge_commit_sha": head,
         "merged_at": "2026-12-11T00:03:00Z",
         "base": {"ref": "master", "sha": base, "repo": repository},
-        "head": {"sha": pr_head, "repo": repository},
+        "head": {"sha": pr_head, "ref": "feature/proof", "repo": repository},
     }
     jobs = []
     for key in ("native-changes", "focused-pr", "macos-pr"):
@@ -129,7 +141,7 @@ def push(tmp_path):
         "actions/runs/10/attempts/1": current,
         "actions/jobs/40/logs": f"2026-12-11T00:00:00Z ##[group]Run bash scripts/select_native_checks.sh\n2026-12-11T00:00:00Z   BASE: {base}\n2026-12-11T00:00:00Z   EVENT: pull_request\n2026-12-11T00:00:00Z ##[endgroup]\n",
         f"commits/{head}/pulls?per_page=100": [pr],
-        f"actions/workflows/proxy-rust.yml/runs?event=pull_request&head_sha={pr_head}&per_page=10": {
+        "actions/workflows/proxy-rust.yml/runs?event=pull_request&branch=feature%2Fproof&per_page=10": {
             "workflow_runs": [prior]
         },
         "actions/runs/20/attempts/2": prior,
@@ -186,10 +198,7 @@ print(value if isinstance(value, str) else json.dumps(value))
         return outputs, result
 
     def replace_pr_head(revision):
-        old = pr["head"]["sha"]
         pr["head"]["sha"] = prior["head_sha"] = revision
-        routes[f"actions/workflows/proxy-rust.yml/runs?event=pull_request&head_sha={revision}&per_page=10"] = routes.pop(
-            f"actions/workflows/proxy-rust.yml/runs?event=pull_request&head_sha={old}&per_page=10")
 
     return {
         "routes": routes,
@@ -311,6 +320,18 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
 
 @pytest.mark.parametrize(("platform", "witness_name"), [
     ("linux", "Test workflow, fixture, deletion, and blackbox runner boundaries"),
+    ("linux", "Test native desktop and approval process contracts"),
+    ("linux", "Test the retained-flow process contract after a shared build"),
+    ("linux", "Test native OAuth refresh process contracts"),
+    ("linux", "Test focused runtime logic"),
+    ("linux", "Test the affected inspection component"),
+    ("linux", "Test the affected audit component"),
+    ("linux", "Test the affected guest archive component"),
+    ("linux", "Test the affected boot component"),
+    ("linux", "Test the affected Dispatch component"),
+    ("linux", "Test the affected flow store component"),
+    ("linux", "Test the affected request trace component"),
+    ("linux", "Test the affected operator CLI component after a shared build"),
     ("linux", "Test the affected policy implementation after a shared build"),
     ("linux", "Test affected Coord implementation and direct MCP contracts"),
     ("linux", "Test real MCP, work authority and host supervision without Rust test compilation"),
@@ -453,7 +474,7 @@ def test_reuse_wiring_keeps_producers_and_unknown_diff_refusal():
     assert "reuse_macos != 'true'" in jobs["macos-pr"]["if"]
     assert "reuse_hyperlight != 'true'" in jobs["hyperlight-adapter"]["if"]
     adapter = jobs["hyperlight-adapter"]
-    called = yaml.safe_load((ROOT / adapter["uses"]).read_text())["jobs"]["check"]
+    called = select_ci_checks.parse_workflow_yaml((ROOT / adapter["uses"]).read_text())["jobs"]["check"]
     assert not any("upload-artifact" in step.get("uses", "") for step in called["steps"])
     assert reuse.HYPERLIGHT_JOBS == tuple(
         f"{adapter['name']} / {called['name'].replace('${{ matrix.os }}', platform)}"
@@ -475,7 +496,11 @@ def test_reuse_wiring_keeps_producers_and_unknown_diff_refusal():
             if step.get("name", "").startswith(("Test ", "Check ", "Verify ", "Compile ", "Qualify "))
         }
         actual -= {"Check space for patched runtime", "Verify stock installed Linux guest proxy relay"}
-        assert reuse.required_witnesses(FLAGS, platform) == actual
+        # Full selections use the existing shared Coord steps. Other component
+        # selections reach the standalone client and circuit steps instead.
+        expected = reuse.required_witnesses(FLAGS, platform)
+        expected |= reuse.required_witnesses(FLAGS | {"coord_tests": "false", "coord": "false"}, platform)
+        assert expected == actual
 
 
 @pytest.mark.parametrize("lookup_exit", [0, 124, 17])
@@ -717,8 +742,9 @@ def test_command_output_cannot_replace_the_actions_selector_header(push):
     assert push["run"]()[0] == {"reuse_linux": "true", "reuse_macos": "true"}
 
 
+@pytest.mark.parametrize("event", ["pull_request", "push"])
 @pytest.mark.parametrize("defect", [None, "test", "fixture", "production", "recipe", "base", "failed", "wrong-pr", "attempt", "broad"])
-def test_same_pr_correction_uses_executed_head_and_unchanged_native_inputs(push, defect):
+def test_same_pr_correction_uses_executed_head_and_unchanged_native_inputs(push, event, defect):
     git = push["git"]
     git("checkout", "-q", push["pr_head"])
     source = Path(git("rev-parse", "--show-toplevel"))
@@ -741,12 +767,24 @@ def test_same_pr_correction_uses_executed_head_and_unchanged_native_inputs(push,
     push["prior"].update(head_branch="feature/proof", pull_requests=[{"number": 1975, "head": {"sha": corrected}}])
     push["routes"]["pulls/1975"] = push["pr"]
     push["routes"]["actions/workflows/proxy-rust.yml/runs?event=pull_request&branch=feature%2Fproof&per_page=10"] = {"workflow_runs": [push["prior"]]}
+    if event == "push":
+        merge = git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-p", push["base"], "-m", "corrected merge")
+        git("update-ref", "HEAD", merge)
+        push["environment"].update(GITHUB_SHA=merge, EVENT="push")
+        push["current"].update(event="push", head_sha=merge, head_branch="master")
+        push["pr"]["merge_commit_sha"] = merge
+        push["prior"]["pull_requests"] = []
+        push["routes"][f"commits/{merge}/pulls?per_page=100"] = [push["pr"]]
+        push["routes"][f"commits/{push['pr_head']}/pulls?per_page=100"] = [copy.deepcopy(push["pr"])]
     if defect == "base":
         push["environment"]["BASE"] = push["pr_head"]
     elif defect == "failed":
         policy["conclusion"] = "failure"
     elif defect == "wrong-pr":
-        push["prior"]["pull_requests"][0]["number"] = 9999
+        if event == "push":
+            push["routes"][f"commits/{push['pr_head']}/pulls?per_page=100"][0]["number"] = 9999
+        else:
+            push["prior"]["pull_requests"][0]["number"] = 9999
     elif defect == "attempt":
         push["routes"]["actions/runs/20/attempts/2"] = dict(push["prior"], run_attempt=3)
     elif defect == "broad":
@@ -756,6 +794,56 @@ def test_same_pr_correction_uses_executed_head_and_unchanged_native_inputs(push,
     assert actual["reuse_linux"] == actual["reuse_macos"] == "false"
     assert push["prior"]["head_sha"] == push["pr_head"]
     if defect is None:
+        assert "/actions/runs/20/attempts/2" in result.stdout
+
+
+@pytest.mark.parametrize("defect", [
+    None, "native-test", "recipe", "production", "branch", "association", "other-merge",
+    "merge-tree", "failed-linux", "missing-linux-witness", "running-linux",
+])
+def test_merge_finds_direct_platform_proof_before_a_selector_correction(push, defect):
+    git = push["git"]
+    git("checkout", "-q", push["pr_head"])
+    source = Path(git("rev-parse", "--show-toplevel"))
+    for path in ("tools/reuse_native_validation.py", "tests/test_native_validation_reuse.py"):
+        (source / path).parent.mkdir(parents=True, exist_ok=True)
+        with (source / path).open("a") as output:
+            output.write("\n# selector correction\n")
+    if defect in {"native-test", "recipe", "production"}:
+        path = {"native-test": "tests/proxy_contracts/test_work_timeline.py",
+                "recipe": ".github/workflows/proxy-rust.yml", "production": "control.rs"}[defect]
+        (source / path).parent.mkdir(parents=True, exist_ok=True)
+        (source / path).write_text("changed native input\n")
+    git("add", ".")
+    git("commit", "-qm", "selector correction")
+    corrected = git("rev-parse", "HEAD")
+    merged_tree = push["tree"] if defect == "merge-tree" else git("rev-parse", "HEAD^{tree}")
+    merge = git("commit-tree", merged_tree, "-p", push["base"], "-m", "corrected merge")
+    git("update-ref", "HEAD", merge)
+    push["environment"]["GITHUB_SHA"] = merge
+    push["current"]["head_sha"] = merge
+    push["pr"]["head"]["sha"] = corrected
+    push["pr"]["merge_commit_sha"] = merge
+    push["routes"][f"actions/workflows/proxy-rust.yml/runs?event=pull_request&head_sha={corrected}&per_page=10"] = {"workflow_runs": []}
+    push["routes"][f"commits/{merge}/pulls?per_page=100"] = [push["pr"]]
+    associated = copy.deepcopy(push["pr"])
+    push["routes"][f"commits/{push['pr_head']}/pulls?per_page=100"] = [] if defect == "association" else [associated]
+    if defect == "branch":
+        push["prior"]["head_branch"] = "other-branch"
+    elif defect == "other-merge":
+        associated["merge_commit_sha"] = "e" * 40
+    linux = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
+    if defect == "failed-linux":
+        linux["conclusion"] = "failure"
+    elif defect == "missing-linux-witness":
+        next(step for step in linux["steps"] if step["name"] == "Test focused runtime logic")["conclusion"] = "skipped"
+    elif defect == "running-linux":
+        linux.update(status="in_progress", conclusion=None, completed_at=None, started_at="2026-12-11T00:01:00Z")
+    values, result = push["run"]()
+    expected = defect is None or defect in {"failed-linux", "missing-linux-witness", "running-linux"}
+    assert values == {"reuse_linux": str(defect is None).lower(), "reuse_macos": str(expected).lower()}, result.stderr
+    if expected:
+        assert push["pr_head"] in result.stdout
         assert "/actions/runs/20/attempts/2" in result.stdout
 
 
@@ -772,7 +860,7 @@ def add_focused_job(push, platform, selection):
             step["conclusion"] = "skipped"
     push["jobs"].append(job)
     push["environment"]["NATIVE_SELECTION"] = json.dumps(selection)
-    flags = "\n".join(f"  {name.upper()}: {selection.get(name, '')}" for name in ("cli_tests", "host_tests", "host_journey_tests", "desktop_tests"))
+    flags = "\n".join(f"  {name.upper()}: {selection.get(name, '')}" for name in ("cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "gateway_refresh_tests"))
     push["routes"]["actions/jobs/80/logs"] = (
         '##[group]Run tests=()\n  time uv run --frozen pytest -v "${tests[@]}" --basetemp "$RUNNER_TEMP/native-process"\n'
         + flags + '\n##[endgroup]\n')
@@ -818,7 +906,7 @@ def test_focused_jobs_reuse_only_the_selected_successful_attempt(push, platform,
 
 
 @pytest.mark.parametrize("defect", [
-    None, "quick-only", "selectors-only", "missing-quick", "skipped-quick", "failed-quick",
+    None, "quick-only", "selectors-only", "failed-cli", "missing-quick", "skipped-quick", "failed-quick",
     "ambiguous", "missing", "head", "base", "skipped", "late", "workflow", "attempt",
     "unmatched-push", "api-failure", "missing-lint", "failed-lint", "duplicate-lint",
     "lint-attempt", "late-lint", "missing-native-witness", "duplicate-native-witness",
@@ -830,7 +918,7 @@ def test_general_selector_and_evidence_proof_uses_its_unique_actual_header(push,
     push["environment"].update(VALIDATION_WORKFLOW=reuse.GENERAL_WORKFLOW,
                                NATIVE_SELECTION=json.dumps(selection))
     push["prior"]["path"] = push["current"]["path"] = reuse.GENERAL_WORKFLOW
-    push["routes"][f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={push['pr_head']}&per_page=10"] = {"workflow_runs": [push["prior"]]}
+    push["routes"]["actions/workflows/ci.yml/runs?event=pull_request&branch=feature%2Fproof&per_page=10"] = {"workflow_runs": [push["prior"]]}
     push["jobs"][0]["steps"] = [{"name": "Select affected checks", "conclusion": "success", "completed_at": "2026-12-11T00:01:00Z"}]
     push["jobs"][:] = push["jobs"][:1]
     job = {"id": 80, "name": reuse.JOB_NAMES["general"], "run_attempt": 2,
@@ -850,7 +938,20 @@ def test_general_selector_and_evidence_proof_uses_its_unique_actual_header(push,
               'python3 scripts/select_ci_checks.py --event "$EVENT" --base "$BASE" --head "$EXPECTED_HEAD" --output "$GITHUB_OUTPUT"\n'
               f'  EVENT: pull_request\n  BASE: {push["base"]}\n  EXPECTED_HEAD: {push["pr_head"]}\n##[endgroup]\n')
     push["routes"]["actions/jobs/40/logs"] = '##[group]Run test -n "$EXPECTED_HEAD"\nother command\n##[endgroup]\n' + header
-    if defect == "ambiguous":
+    if defect == "failed-cli":
+        push["git"]("checkout", "-q", push["pr_head"])
+        push["environment"].update(GITHUB_SHA=push["pr_head"], EVENT="pull_request", PR_NUMBER="1975")
+        push["current"].update(event="pull_request", head_sha=push["pr_head"], head_branch="feature/proof",
+                               created_at="2026-12-11T00:03:00Z")
+        push["pr"]["head"]["ref"] = "feature/proof"
+        push["prior"].update(head_branch="feature/proof", pull_requests=[{"number": 1975}], conclusion="failure")
+        push["routes"]["pulls/1975"] = push["pr"]
+        push["routes"]["actions/workflows/ci.yml/runs?event=pull_request&branch=feature%2Fproof&per_page=10"] = {"workflow_runs": [push["prior"]]}
+        push["jobs"].append({"id": 82, "name": "Test CLI", "run_attempt": 2,
+                            "status": "completed", "conclusion": "failure", "completed_at": "2026-12-11T00:02:00Z",
+                            "steps": [{"name": "Quick CLI checks", "conclusion": "failure",
+                                       "completed_at": "2026-12-11T00:01:00Z"}]})
+    elif defect == "ambiguous":
         push["routes"]["actions/jobs/40/logs"] += header
     elif defect == "missing":
         push["routes"]["actions/jobs/40/logs"] = "no selector group"
@@ -860,9 +961,9 @@ def test_general_selector_and_evidence_proof_uses_its_unique_actual_header(push,
             push["head"] if defect == "head" else push["pr_head"],
         )
     elif defect == "missing-quick":
-        job["steps"] = [step for step in job["steps"] if step["name"] != "Quick runner and workflow checks"]
+        job["steps"] = [step for step in job["steps"] if step["name"] != "Quick workflow and artifact checks"]
     elif defect in {"skipped", "skipped-quick", "failed-quick"}:
-        witness = "Test native input selection and evidence" if defect == "skipped" else "Quick runner and workflow checks"
+        witness = "Test native input selection and evidence" if defect == "skipped" else "Quick workflow and artifact checks"
         owner = lint if defect == "skipped" else job
         next(step for step in owner["steps"] if step["name"] == witness)["conclusion"] = (
             "failure" if defect == "failed-quick" else "skipped")
@@ -891,5 +992,39 @@ def test_general_selector_and_evidence_proof_uses_its_unique_actual_header(push,
     elif defect == "api-failure":
         push["environment"]["API_FAILURE"] = "true"
     actual, result = push["run"]()
-    assert actual["reuse_general"] == str(defect in {None, "quick-only", "selectors-only"}).lower(), result.stderr
+    assert actual["reuse_general"] == str(defect in {None, "quick-only", "selectors-only", "failed-cli"}).lower(), result.stderr
     assert not any(name.startswith("pending_") for name in actual)
+    if defect == "failed-cli":
+        selected = select_ci_checks.select(["cli/tests/test_guest_proxy_environment.py", "cli/tests/test_config.py"])
+        workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())
+        values = {f"steps.select.outputs.{key}": str(value).lower() for key, value in selected.items()}
+        for flag in ("focused_addons", "package_tests", "harness_tests", "workflow_tests", "dispatch_tests"):
+            values.setdefault(f"steps.select.outputs.{flag}", "false")
+        values.update({"github.event_name": "pull_request", "steps.selector-controls.outputs.changed": "false",
+                       "steps.pr-validation.outputs.reuse_general": actual["reuse_general"]})
+
+        def resolve(expression):
+            expression = expression.removeprefix("${{").removesuffix("}}")
+            for key, value in values.items():
+                expression = expression.replace(key, repr(value))
+            return str(eval(expression.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {})).lower()
+
+        outputs = {key: resolve(value) for key, value in workflow["jobs"]["ci-changes"]["outputs"].items()}
+        assert outputs["addons"] == "false"
+        assert outputs["cli"] == outputs["shell_contract_tests"] == "true"
+        values.update({f"needs.ci-changes.outputs.{key}": value for key, value in outputs.items()})
+        steps = {step["name"]: step for step in workflow["jobs"]["test-cli"]["steps"] if "name" in step}
+        assert resolve(steps["Quick CLI checks"]["if"]) == "true"
+        assert resolve(steps["Test guest environment and real tmux contracts"]["if"]) == "true"
+
+
+@pytest.mark.parametrize("group", ["package_tests", "harness_tests", "workflow_tests"])
+def test_general_reuse_cannot_substitute_an_unrelated_successful_suite(group):
+    selected = {group: "true"}
+    witnesses = reuse.required_witnesses(selected, "general")
+    job = {"name": reuse.JOB_NAMES["general"], "steps": [
+        {"name": name, "conclusion": "success"} for name in witnesses]}
+    assert reuse.matching_witness_selection([job], selected, "general")
+    assert not reuse.matching_witness_selection([job], {"quick_addons": "true"}, "general")
+    for other in {"package_tests", "harness_tests", "workflow_tests"} - {group}:
+        assert not reuse.matching_witness_selection([job], {other: "true"}, "general")

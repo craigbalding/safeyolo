@@ -24,7 +24,8 @@
 #     - from: node-id
 #       to: node-id
 #       kind: next_check | implies | rules_out | escalates_to
-#       when: short condition string (evidence-shape or classification)
+#       when: triage means /trace triage[].node equals the edge target for
+#             the selected step or the whole trace. Other conditions are prose.
 #
 #   entries:
 #     - symptom: node-id       # nodes I can bind an observed symptom to
@@ -51,10 +52,10 @@ see_also:
 
 nodes:
   # ---- Symptoms (what I observed) --------------------------------------
-  - id: sym.upstream_401
+  - id: sym.status_401
     kind: symptom
-    label: "Upstream returned 401"
-    detail: "Client received a 401 from a normal-looking response; no SafeYolo block markers."
+    label: "Response was 401"
+    detail: "The local Agent API or an upstream hop may have returned the challenge."
     keywords: [401, unauthorized, "auth failed", "bad token", "invalid credentials", upstream]
     source: authored
 
@@ -64,9 +65,15 @@ nodes:
     keywords: [403, forbidden, denied, "policy denied", "not allowed"]
     source: authored
 
+  - id: sym.status_407
+    kind: symptom
+    label: "Response was 407 or a parent proxy refused CONNECT"
+    keywords: [407, "proxy authentication", "CONNECT refused"]
+    source: authored
+
   - id: sym.status_428
     kind: symptom
-    label: "Response was 428 (approval / self-correct)"
+    label: "Response was 428 (context, approval or upstream)"
     keywords: [428, "precondition required", "wait_for_approval", "self-correct", "approval required"]
     source: authored
 
@@ -76,10 +83,22 @@ nodes:
     keywords: [429, "too many requests", "rate limit", budget, "Retry-After"]
     source: authored
 
+  - id: sym.status_502
+    kind: symptom
+    label: "Response was 502"
+    keywords: [502, "bad gateway", "CONNECT failed", "response blocked"]
+    source: authored
+
   - id: sym.status_503
     kind: symptom
     label: "Response was 503 (dependency / circuit)"
     keywords: [503, "service unavailable", "circuit breaker", "circuit tripped", dependency, "PDP down"]
+    source: authored
+
+  - id: sym.status_504
+    kind: symptom
+    label: "Response was 504"
+    keywords: [504, "gateway timeout"]
     source: authored
 
   - id: sym.native_tool_503
@@ -114,6 +133,12 @@ nodes:
     keywords: [GOAWAY, PROTOCOL_ERROR, "HTTP/2 protocol error", "header value", whitespace, "RFC 9113", "connection reset"]
     source: authored
 
+  - id: sym.unfinished_turn
+    kind: symptom
+    label: "An inference turn is waiting or ended without a completion event"
+    keywords: [stream, empty, incomplete, stalled, disconnected, inference]
+    source: authored
+
   - id: sym.request_timeout_no_response
     kind: symptom
     label: "Client timed out before it received an HTTP response"
@@ -136,12 +161,6 @@ nodes:
     label: "GET /lookup?host=HOST — network:request effect for that host"
     source: authored
 
-  - id: ev.check_policy_credential_use
-    kind: evidence
-    label: "GET /policy — look for credential:use permission on the target host"
-    detail: "policy-plane rule that fires only when detection classified a credential"
-    source: authored
-
   - id: ev.check_config_credential_rules
     kind: evidence
     label: "GET /config — read credential_rules array"
@@ -156,6 +175,11 @@ nodes:
   - id: ev.check_explain_request_id
     kind: evidence
     label: "Read returned own-request evidence, or GET /explain with the validated response request_id"
+    detail: |
+      Select diagnoses for the original request and execution
+      scope. A linked CONNECT can have a separate diagnosis. Read next.
+      Without a matching diagnosis, preserve uncertainty. Retry-After
+      alone cannot identify the source.
     source: authored
 
   - id: ev.native_tool_evidence
@@ -192,6 +216,11 @@ nodes:
       Requires opt-in tracing: the request must have carried
       `X-SafeYolo-Trace: 1`. Response payload documents state, reason,
       control, hook and outcome — see the shipped wire-vocabulary reference.
+      Read triage first. Follow cls.trace_truncated before considering any
+      step. Otherwise use each cls.trace_* node for its zero-based steps
+      index and follow that node's outgoing edges. A normal step says
+      nothing about later controls or delivery. For an unmatched step,
+      describe the raw observations and report the graph gap.
     source: authored
 
   - id: ev.check_budgets
@@ -211,7 +240,7 @@ nodes:
 
   - id: ev.retry_timeout_with_bounded_curl
     kind: evidence
-    label: "Send one bounded curl request through the configured proxy to the exact timed-out URL; record status, headers, body, and duration"
+    label: "For a repeatable read, check the same URL once through the configured proxy with a bounded timeout. Record status and duration."
     source: authored
 
   - id: ev.read_flow_query_result
@@ -273,14 +302,44 @@ nodes:
     label: "Policy-plane approval-required (safeyolo watch)"
     source: authored
 
+  - id: con.access_check
+    kind: conclusion
+    label: "Follow the matched diagnosis and its next check"
+    detail: |
+      Supply actual run and agent identifiers for test context. Check
+      current approval state before waiting. A route challenge can
+      precede an approval request. A parent CONNECT refusal can appear
+      as a client 502. Verify completion before repeating a write.
+    source: proxy/src/audit/diagnostic/access.json
+
   - id: cls.budget_exhausted
     kind: classification
-    label: "Policy-plane budget exhausted"
-    source: authored
+    label: "SafeYOLO blocked the request on a budget check"
+    detail: "Read budget_kind and budget_scope. The credential guard can also enforce a network limit."
+    source: proxy/src/audit/diagnostic/http429.json
+
+  - id: con.request_progress
+    kind: conclusion
+    label: "Compare the observed stage with the client's completion event"
+    detail: |
+      Read pending_request.next for a current observation. Check approvals
+      separately. A recorded waiting phase can precede a terminal record.
+      HTTP completion cannot establish application completion. Reconcile
+      an interrupted operation before repeating it.
+    source: proxy/src/audit/diagnostic/progress.json
+
+  - id: con.server_check
+    kind: conclusion
+    label: "Follow the scoped server diagnosis and its next check"
+    detail: |
+      Read the first failure stage and the parent hop status when available.
+      Verify completion before repeating a write. If message acceptance
+      is unknown, check retained room history before sending again.
+    source: proxy/src/audit/diagnostic/server.json
 
   - id: cls.circuit_open
     kind: classification
-    label: "Circuit-breaker tripped for this host"
+    label: "The circuit breaker blocked this attempt"
     source: authored
 
   - id: cls.header_wire_format_violation
@@ -298,9 +357,9 @@ nodes:
     label: "SafeYolo/mitmproxy re-encoded a header in a way the upstream rejects"
     source: authored
 
-  - id: cls.timeout_not_policy
+  - id: cls.timeout_current_checks_clear
     kind: classification
-    label: "SafeYolo health and policy allow the route; the timeout produced no policy response"
+    label: "Current checks allow the route. The cause of the earlier timeout is unknown."
     source: authored
 
   # Trace-derived classifications. Key on the full state+outcome+reason
@@ -311,43 +370,43 @@ nodes:
     kind: classification
     label: "Control ran and reported a normal outcome (state=evaluated, control-specific outcome)"
     detail: "A selected control found nothing to enforce (no_detection / no_match / allowed / not_a_gateway_request / not_target_host). Check other steps and the final response before attributing the failure upstream."
-    source: authored
+    source: proxy/src/request_trace/triage.rs
 
   - id: cls.trace_bypassed_control_disabled
     kind: classification
     label: "Control's runtime enable setting is off (state=bypassed, reason=control_disabled)"
     detail: "Inspect controls.<name>.enabled in the effective native policy and /config. If enforcement was expected, the disablement explains this step."
-    source: authored
+    source: proxy/src/request_trace/triage.rs
 
   - id: cls.trace_bypassed_policy_disabled
     kind: classification
     label: "Control bypassed by policy for this scope (state=bypassed, reason=policy_disabled)"
     detail: "Inspect the effective control and matching host/agent exceptions. A network permission or credential grant does not enable a bypassed control."
-    source: authored
+    source: proxy/src/request_trace/triage.rs
 
   - id: cls.trace_bypassed_prior_response
     kind: classification
     label: "Control deferred to an earlier responder (state=bypassed, reason=prior_response)"
     detail: "An earlier operation produced a response first. Inspect the block markers and preceding trace steps to identify that decision."
-    source: authored
+    source: proxy/src/request_trace/triage.rs
 
   - id: cls.trace_not_loaded
     kind: classification
     label: "Expected control is unavailable at its native call site (state=not_loaded)"
     detail: "The native call site explicitly reported that its control was unavailable. Retain this observation and check the native diagnostic logs. An absent step without this state means incomplete evidence instead."
-    source: authored
+    source: proxy/src/request_trace/triage.rs
 
   - id: cls.trace_error
     kind: classification
     label: "Reached operation reported an error (state=error, reason=<diagnostic>)"
     detail: "Retain the exact native reason and request ID; correlate them with native logs. Do not assume a Python exception or mitmproxy traceback."
-    source: authored
+    source: proxy/src/request_trace/triage.rs
 
   - id: cls.trace_truncated
     kind: classification
     label: "Trace is incomplete (incomplete=true or truncated=true)"
     detail: "The retained trace is incomplete. Inspect the recorded step distribution and configured step cap; do not infer the missing steps or a successful pipeline from this record."
-    source: authored
+    source: proxy/src/request_trace/triage.rs
 
   - id: cls.trace_unavailable
     kind: classification
@@ -363,7 +422,7 @@ nodes:
 
   - id: con.honor_retry_after
     kind: conclusion
-    label: "Honor Retry-After, back off, retry once budget resets"
+    label: "Honor Retry-After and check the original outcome before any retry"
     source: authored
 
   - id: con.upstream_auth_issue
@@ -372,9 +431,9 @@ nodes:
     detail: "Common flavours: bad token, OAuth SSO not authorized for org, token scope insufficient, revoked."
     source: authored
 
-  - id: con.timeout_was_transient
+  - id: con.read_responded
     kind: conclusion
-    label: "The exact URL now responds through the proxy; classify the earlier timeout as transient and retry the original operation once"
+    label: "The read responded within the limit. The earlier cause and any prior operation outcome remain unknown."
     source: authored
 
   - id: ask.watch_for_approval
@@ -465,11 +524,22 @@ nodes:
 
 edges:
   # From symptoms to first-cut evidence checks
-  - {from: sym.upstream_401, to: ev.check_x_blocked_by, kind: next_check}
-  - {from: sym.status_403,   to: ev.check_x_blocked_by, kind: next_check}
-  - {from: sym.status_428,   to: ev.check_x_blocked_by, kind: next_check}
-  - {from: sym.status_429,   to: ev.check_x_blocked_by, kind: next_check}
-  - {from: sym.status_503,   to: ev.check_x_blocked_by, kind: next_check, when: "failure is not from the local Agent API"}
+  - {from: sym.status_401, to: ev.check_explain_request_id, kind: next_check, when: "validated response request_id and Agent API available"}
+  - {from: sym.status_401, to: ask.logs_request_id, kind: escalates_to, when: "request_id or Agent API unavailable"}
+  - {from: sym.status_403, to: ev.check_explain_request_id, kind: next_check, when: "validated response request_id and Agent API available"}
+  - {from: sym.status_403, to: ask.logs_request_id, kind: escalates_to, when: "request_id or Agent API unavailable"}
+  - {from: sym.status_407, to: ev.check_explain_request_id, kind: next_check, when: "validated response request_id and Agent API available"}
+  - {from: sym.status_407, to: ask.logs_request_id, kind: escalates_to, when: "request_id or Agent API unavailable"}
+  - {from: sym.status_428, to: ev.check_explain_request_id, kind: next_check, when: "validated response request_id and Agent API available"}
+  - {from: sym.status_428, to: ask.logs_request_id, kind: escalates_to, when: "request_id or Agent API unavailable"}
+  - {from: sym.status_429, to: ev.check_explain_request_id, kind: next_check, when: "validated response request_id available"}
+  - {from: sym.status_429, to: ask.logs_request_id, kind: escalates_to, when: "no validated response request_id"}
+  - {from: sym.status_502, to: ev.check_explain_request_id, kind: next_check, when: "validated response request_id and Agent API available"}
+  - {from: sym.status_502, to: ask.logs_request_id, kind: escalates_to, when: "request_id or Agent API unavailable"}
+  - {from: sym.status_503, to: ev.check_explain_request_id, kind: next_check, when: "validated response request_id and Agent API available"}
+  - {from: sym.status_503, to: ask.logs_request_id, kind: escalates_to, when: "request_id or Agent API unavailable"}
+  - {from: sym.status_504, to: ev.check_explain_request_id, kind: next_check, when: "validated response request_id and Agent API available"}
+  - {from: sym.status_504, to: ask.logs_request_id, kind: escalates_to, when: "request_id or Agent API unavailable"}
   - {from: sym.status_503, to: ev.native_tool_evidence, kind: next_check, when: "local Agent API tool failure"}
   - {from: sym.native_tool_503, to: ev.native_tool_evidence, kind: next_check}
   - {from: ev.native_tool_evidence, to: ev.local_api_health, kind: next_check, when: "a local health observation is needed and permitted"}
@@ -477,25 +547,38 @@ edges:
   - {from: ev.local_api_health, to: con.local_failure_observed, kind: implies}
   - {from: sym.status_508,   to: ev.check_x_blocked_by, kind: next_check}
   - {from: sym.gh_error_after_ok_polls, to: ev.check_status_security_events, kind: next_check}
-  - {from: sym.request_timeout_no_response, to: ev.check_timeout_route, kind: next_check}
-  - {from: ev.check_timeout_route, to: cls.timeout_not_policy, kind: implies, when: "Agent API healthy; proxy variables present; lookup allows; budget remains; circuit is closed"}
-  - {from: cls.timeout_not_policy, to: ev.retry_timeout_with_bounded_curl, kind: next_check}
-  - {from: ev.retry_timeout_with_bounded_curl, to: con.timeout_was_transient, kind: implies, when: "the exact URL returns a normal HTTP response within the bound"}
+  - {from: sym.unfinished_turn, to: ev.check_explain_request_id, kind: next_check, when: "validated request ID and Agent API available"}
+  - {from: sym.unfinished_turn, to: ask.diag_agent, kind: escalates_to, when: "no request ID or Agent API unavailable, ask the operator to check live traffic in Doctor"}
+  - {from: sym.request_timeout_no_response, to: ev.check_explain_request_id, kind: next_check, when: "validated request ID and Agent API available"}
+  - {from: sym.request_timeout_no_response, to: ev.check_timeout_route, kind: next_check, when: "no validated request ID or Agent API unavailable"}
+  - {from: ev.check_explain_request_id, to: con.request_progress, kind: implies, when: "matching pending_request, waiting.* or response.* diagnosis, or completed progress with application_completion unknown"}
+  - {from: ev.check_explain_request_id, to: con.server_check, kind: implies, when: "matched transport.* diagnosis, including a failure after CONNECT 200"}
+  - {from: ev.check_timeout_route, to: ask.diag_agent, kind: escalates_to, when: "the Agent API or current route evidence is unavailable"}
+  - {from: ev.check_timeout_route, to: ask.logs_request_id, kind: escalates_to, when: "a current route check failed, confirm the earlier decision from the matching records"}
+  - {from: ev.check_timeout_route, to: cls.timeout_current_checks_clear, kind: implies, when: "Agent API healthy; proxy variables present; lookup allows; budget remains; circuit is closed"}
+  - {from: cls.timeout_current_checks_clear, to: ev.retry_timeout_with_bounded_curl, kind: next_check, when: "repeatable read within existing authority"}
+  - {from: cls.timeout_current_checks_clear, to: ask.diag_agent, kind: escalates_to, when: "outcome uncertain or unsafe to repeat"}
+  - {from: ev.retry_timeout_with_bounded_curl, to: con.read_responded, kind: implies, when: "the exact URL returns a normal HTTP response within the bound"}
   - {from: ev.retry_timeout_with_bounded_curl, to: ask.diag_agent, kind: escalates_to, when: "the exact URL also times out or the proxy route is unavailable"}
 
-  # X-Blocked-By presence classifies plane
+  # Headers are hints. Confirm the owner with scoped evidence.
   - {from: ev.check_x_blocked_by, to: ev.check_response_body_json, kind: next_check, when: "header present"}
-  - {from: ev.check_x_blocked_by, to: cls.upstream_only,            kind: implies,     when: "header absent AND status is upstream-shaped (401/403/404/5xx)"}
-  - {from: ev.check_x_blocked_by, to: cls.upstream_only,            kind: implies,     when: "header absent AND local audit records the response without blocked_by, including an upstream 428"}
+  - {from: ev.check_x_blocked_by, to: ev.check_explain_request_id, kind: next_check, when: "header absent and validated response request_id available"}
+  - {from: ev.check_x_blocked_by, to: ask.logs_request_id, kind: escalates_to, when: "header and request_id unavailable"}
+  - {from: ev.check_explain_request_id, to: con.access_check, kind: implies, when: "matched local access diagnosis or parent.407"}
+  - {from: ev.check_explain_request_id, to: cls.upstream_only, kind: implies, when: "matched upstream.401, upstream.403, upstream.407 or upstream.428"}
 
   # Body JSON drives the exact policy branch
-  - {from: ev.check_response_body_json, to: cls.policy_block,     kind: implies, when: "type refers to network_guard or credential_guard route"}
-  - {from: ev.check_response_body_json, to: cls.approval_gate,    kind: implies, when: "action == wait_for_approval"}
-  - {from: ev.check_response_body_json, to: cls.budget_exhausted, kind: implies, when: "type mentions budget or Retry-After present"}
-  - {from: ev.check_response_body_json, to: cls.circuit_open,     kind: implies, when: "X-Blocked-By == circuit-breaker"}
+  - {from: ev.check_response_body_json, to: cls.policy_block,     kind: implies, when: "scoped decision confirms a network or credential guard denial"}
+  - {from: ev.check_response_body_json, to: cls.approval_gate,    kind: implies, when: "scoped decision requires approval and the current approval is pending"}
+  - {from: ev.check_explain_request_id, to: cls.budget_exhausted, kind: implies, when: "matched diagnosis.id is network.budget or credential.budget"}
+  - {from: ev.check_explain_request_id, to: cls.upstream_only, kind: implies, when: "matched diagnosis.id is upstream.429"}
+  - {from: cls.upstream_only, to: con.honor_retry_after, kind: implies, when: "matched diagnosis.id is upstream.429"}
+  - {from: ev.check_explain_request_id, to: cls.circuit_open, kind: implies, when: "matched circuit.open or circuit.half_open"}
+  - {from: ev.check_explain_request_id, to: con.server_check, kind: implies, when: "other conclusive server diagnosis for 502, 503 or 504, including parent.http_refusal"}
 
   # Upstream_only leads to the actual upstream diagnosis path
-  - {from: cls.upstream_only, to: ev.check_policy_credential_use, kind: rules_out, when: "confirming no credential:use policy would have caught it silently"}
+  - {from: cls.upstream_only, to: con.access_check, kind: implies, when: "matched upstream.403, upstream.407 or upstream.428"}
   - {from: cls.upstream_only, to: con.upstream_auth_issue,        kind: implies,    when: "status == 401"}
 
   # Policy_block branch has plane-specific verification
@@ -508,7 +591,7 @@ edges:
   - {from: cls.budget_exhausted, to: ev.check_budgets, kind: next_check}
   - {from: ev.check_budgets,     to: con.honor_retry_after, kind: implies}
   - {from: cls.circuit_open,     to: ev.check_circuits, kind: next_check}
-  - {from: ev.check_circuits,    to: con.honor_retry_after, kind: implies}
+  - {from: ev.check_circuits, to: con.server_check, kind: implies, when: "current state or the limit on observing it is known"}
 
   # Approval gate → operator ask
   - {from: cls.approval_gate, to: ask.watch_for_approval, kind: escalates_to}
@@ -527,17 +610,16 @@ edges:
   # ran vs which recorded) escalate to /trace. Requires the request to
   # have carried X-SafeYolo-Trace: 1; if not, this edge terminates and the
   # skill's ask is "retry the request with the trace header".
-  - {from: ev.check_explain_request_id, to: ev.check_trace_request_id, kind: next_check, when: "/explain empty/ambiguous OR failure is about which control ran, not which recorded"}
+  - {from: ev.check_explain_request_id, to: ev.check_trace_request_id, kind: next_check, when: "unresolved or conflicting diagnosis, empty or ambiguous evidence, or a question about which control ran"}
 
-  # Trace evidence fans out per state+outcome+reason. Literals below MUST
-  # match the native literals described in references/agent-api.md.
-  - {from: ev.check_trace_request_id, to: cls.trace_evaluated_normal,        kind: implies, when: "selected control/hook step has state=evaluated with a normal outcome (no_detection, no_match, allowed, ...)"}
-  - {from: ev.check_trace_request_id, to: cls.trace_bypassed_control_disabled, kind: implies, when: "selected control/hook step has state=bypassed AND reason=control_disabled"}
-  - {from: ev.check_trace_request_id, to: cls.trace_bypassed_policy_disabled,kind: implies, when: "selected control/hook step has state=bypassed AND reason=policy_disabled"}
-  - {from: ev.check_trace_request_id, to: cls.trace_bypassed_prior_response, kind: implies, when: "selected control/hook step has state=bypassed AND reason=prior_response"}
-  - {from: ev.check_trace_request_id, to: cls.trace_not_loaded,              kind: implies, when: "not_loaded[] contains the selected control AND truncated=false"}
-  - {from: ev.check_trace_request_id, to: cls.trace_error,                   kind: implies, when: "selected control/hook step has state=error"}
-  - {from: ev.check_trace_request_id, to: cls.trace_truncated,               kind: implies, when: "incomplete=true OR truncated=true in the /trace payload"}
+  # The native trace classifier selects these edges. A failed lookup has no trace.
+  - {from: ev.check_trace_request_id, to: cls.trace_evaluated_normal, kind: implies, when: triage}
+  - {from: ev.check_trace_request_id, to: cls.trace_bypassed_control_disabled, kind: implies, when: triage}
+  - {from: ev.check_trace_request_id, to: cls.trace_bypassed_policy_disabled, kind: implies, when: triage}
+  - {from: ev.check_trace_request_id, to: cls.trace_bypassed_prior_response, kind: implies, when: triage}
+  - {from: ev.check_trace_request_id, to: cls.trace_not_loaded, kind: implies, when: triage}
+  - {from: ev.check_trace_request_id, to: cls.trace_error, kind: implies, when: triage}
+  - {from: ev.check_trace_request_id, to: cls.trace_truncated, kind: implies, when: triage}
   - {from: ev.check_trace_request_id, to: cls.trace_unavailable,             kind: implies, when: "/trace returned 404 or 5xx, or the request wasn't traced (no X-SafeYolo-Trace: 1 header), or the trace expired"}
 
   # Trace classifications resolve to conclusions or asks
@@ -552,8 +634,8 @@ edges:
   - {from: cls.trace_unavailable,             to: ask.native_trace_diagnostics,    kind: escalates_to, when: "the endpoint returned 5xx or the request cannot be reissued; report unavailable evidence"}
 
   # Security-events check drives the gh-flavored branch
-  - {from: ev.check_status_security_events, to: cls.upstream_only, kind: implies, when: "no security events on the target host in the failing window"}
-  - {from: ev.check_status_security_events, to: cls.policy_block,  kind: implies, when: "any security event fired on the target host"}
+  - {from: ev.check_status_security_events, to: ev.check_explain_request_id, kind: next_check, when: "a validated request_id is available"}
+  - {from: ev.check_status_security_events, to: ask.logs_request_id, kind: escalates_to, when: "no validated request_id is available"}
 
   # HTTP/2 wire-format branch (client reports GOAWAY with a header value in debug)
   - {from: sym.http2_goaway_header_value, to: ev.check_goaway_debug_string, kind: next_check}
@@ -585,14 +667,18 @@ edges:
 
 
 entries:
-  - symptom: sym.upstream_401
+  - symptom: sym.status_401
   - symptom: sym.status_403
+  - symptom: sym.status_407
   - symptom: sym.status_428
   - symptom: sym.status_429
+  - symptom: sym.status_502
   - symptom: sym.status_503
+  - symptom: sym.status_504
   - symptom: sym.native_tool_503
   - symptom: sym.status_508
   - symptom: sym.flow_search_empty
   - symptom: sym.gh_error_after_ok_polls
   - symptom: sym.http2_goaway_header_value
+  - symptom: sym.unfinished_turn
   - symptom: sym.request_timeout_no_response

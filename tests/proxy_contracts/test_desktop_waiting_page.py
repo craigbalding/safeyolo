@@ -473,9 +473,9 @@ def test_unusable_origin_observation_is_distinct_from_no_response(browser):
 
 
 def native_browser_journey():
-    """Called by the Rust desktop fixture; controls and port transport are real.
+    """Called by the native process fixture; controls and port transport are real.
 
-    The Rust fixture supplies owned runtime handles and a controlled runsc
+    The process fixture supplies owned runtime handles and a controlled runsc
     adapter. This is browser/desktop integration evidence, not a runsc boot.
     """
     root = Path(os.environ["SAFEYOLO_DESKTOP_FIXTURE"])

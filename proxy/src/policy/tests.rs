@@ -540,3 +540,48 @@ impl Evaluation {
         self.evaluate_credential_with(request, now_ms, None, false, || false)
     }
 }
+
+#[test]
+fn exhausted_limit_identifies_the_first_refusal_without_exposing_a_key() {
+    for (condition, scope) in [
+        (json!({}), BudgetScope::Destination),
+        (json!({"port":443}), BudgetScope::DestinationPort),
+    ] {
+        let policy = rules(
+            json!([{"action":"network:request","resource":"*","effect":"budget",
+                    "budget":1,"condition":condition}]),
+            Some(1),
+        );
+        let first = request("first.invalid");
+        for _ in 0..2 {
+            assert!(
+                policy
+                    .evaluate(first, 0., true)
+                    .unwrap()
+                    .exhausted_budget
+                    .is_none()
+            );
+        }
+        let before = policy.budgets.lock().unwrap().clone();
+        for (host, expected) in [
+            ("first.invalid", scope),
+            ("other.invalid", BudgetScope::Global),
+        ] {
+            let rejected = policy.evaluate(request(host), 0., true).unwrap();
+            assert_eq!(rejected.effect, Effect::BudgetExceeded);
+            assert_eq!(
+                rejected.exhausted_budget,
+                Some(ExhaustedBudget {
+                    kind: BudgetKind::NetworkRequest,
+                    scope: expected,
+                })
+            );
+            assert!(
+                !serde_json::to_string(&rejected.exhausted_budget)
+                    .unwrap()
+                    .contains(host)
+            );
+        }
+        assert_eq!(*policy.budgets.lock().unwrap(), before);
+    }
+}

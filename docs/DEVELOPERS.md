@@ -32,8 +32,8 @@ contract validation.
 - `tests/reference/` contains Python protocol/storage references used only
   by repository fixtures. No Python package or CLI is installed.
 - `tests/proxy_contracts/` contains Rust process/protocol contracts.
-  Completed comparator receipts and their source references remain in
-  [the historical state inventory](state-compatibility.md).
+  The [native state continuity procedure](state-compatibility.md) covers
+  restart and replacement.
 - `tests/blackbox/` contains installed host and sandbox lane probes.
 - `docs/proxy-parity.md` records migration discrepancies and disposition.
 
@@ -338,15 +338,19 @@ consumers use `--guest-only`; the default still builds both guest executables fo
 installed packaging.
 
 A default-branch push can reuse completed native PR validation per platform.
-The complete comparison must pass selection. Reuse requires the same source tree,
-a same-repository merged PR and an exact trusted workflow attempt. The original
-selector log supplies that attempt's event base. The effective Git merge base and
-complete changed-file records must establish the same check scope as the push.
-Each reused job must have passed every selected witness. An exact Ubuntu or
-macOS PR job that started before merge can finish after merge. If the job is
-still running, a read-only result check queues behind it through that platform's
-GitHub job concurrency group. The check verifies the original attempt, job ID
-and start time. If the original has already passed when selection runs, reuse
+The complete comparison must pass selection. The final PR head and push must have
+the same source tree. Reuse requires a same-repository merged PR and an exact
+trusted workflow attempt. The original selector log supplies that attempt's event
+base. The effective Git merge base and complete changed-file records must
+establish the same check scope as the push.
+For proof from an earlier PR head, reuse also verifies GitHub's commit-to-PR
+association and unchanged inputs for the selected platform. General CI still
+tests changes to proof controls. Each reused job must have passed every selected
+witness. Only completed proof can be reused from an earlier head. If an Ubuntu or
+macOS job at the final PR head started before merge, the job can finish after
+merge. If the job is still running, a read-only result check queues behind it
+through that platform's GitHub job concurrency group. The check verifies the
+original attempt, job ID and start time. If the original has already passed when selection runs, reuse
 needs no queued check. Each platform can use its own completed proof while the
 other still runs. Missing, inaccessible, incomplete, failed or mismatched proof
 keeps ordinary validation. Waiting for the original result can delay that
@@ -396,7 +400,12 @@ The operator-output crate owns the human views. The installed `safeyolo`
 executable selects those views; the proxy runtime library does not depend on
 them. Its table-layout, sanitization and timestamp checks use the production renderer.
 It also owns help resolution. CLI-only help and renderer edits use the component
-and public CLI process checks. The root package enables `operator-output` by
+and public CLI process checks. Operator entry points in `proxy/src/bin/safeyolo.rs`
+and `proxy/src/bin/safeyolo/` use the public CLI process checks. Those command
+sources do not enter the runtime build or definition fingerprint. A CLI-only edit
+retains the qualified policy-only proxy input. Runtime source and embedded data
+edits still invalidate both. Combined CLI/proxy artifacts retain CLI source checks.
+The root package enables `operator-output` by
 default, and the CLI target requires it. The policy-proxy producer uses
 `--bin safeyolo-proxy --no-default-features`; its qualified artifact excludes
 renderer inputs. Combined CLI/proxy artifacts retain those inputs and default features.
@@ -535,25 +544,42 @@ tags and diffs. The request-trace crate owns in-memory trace storage and its
 retention rules. Their focused commands compile neither the proxy library
 nor unrelated proxy test executables. The proxy uses these same production
 crates. Transport identity and API authorization stay with their callers.
-For pull requests that change only these two storage components or their
-private tests, the storage job runs the component tests. Implementation changes
-also run the flow and trace API contracts and the proxy's retained-flow journey.
-Private-test changes do not build those callers. This job does not prepare a
-guest command, Coord executable or runtime package. The policy, Coord and storage
+For changes to these two storage components, the storage job runs the component
+tests. Implementation changes also run private flow, trace API and NetworkGuard
+caller tests. The retained-flow journey is a Python process contract. Select a
+matching production proxy with `SAFEYOLO_RUST_PROXY`, then run:
+
+```sh
+uv run --frozen pytest -q tests/proxy_contracts/test_native_flow_lookup.py
+```
+
+This command compiles no Rust. A change to this Python test reuses a qualified
+source-matched proxy. If no matching input exists, the job builds only the proxy.
+It records that input on the default branch for later reuse. Private component
+test changes do not build API or process callers. Shared changes run the affected
+storage checks in the existing Ubuntu job instead of a second storage job.
+Neither storage path prepares an unrelated guest, Coord executable or runtime
+package. The policy, Coord and storage
 jobs cache only their proxy workspace outputs, with a separate cache key for
 each job. Other native changes keep the wider selection.
 Overnight checks keep the full workspace selection.
-The storage job uses the development profile without debug information. These
-checks exercise logic and caller composition; release qualification remains in
-the existing integration jobs.
+Storage component checks use the development profile without debug information.
+Private runtime tests use the existing release dependencies with code generation
+lowered only for that test harness. Process contracts consume a production proxy.
+Release qualification remains in the existing integration jobs.
 
-The native configuration and composite boot consumers link the production
-library through ordinary integration targets:
+The runtime crate owns the private native configuration and composite boot
+cases. One unit-test executable runs both groups:
 
 ```sh
-scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml \
-  -p safeyolo-proxy --test native_configuration --test native_boot
+scripts/cargo_with_space.sh test --release --locked \
+  --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \
+  --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib -- \
+  native_configuration_tests host_commands::boot_tests
 ```
+
+This command lowers code generation only for the private runtime tests.
+Executable contracts use matching production CLI and proxy binaries.
 
 OCI acquisition through the registry and installed CLI uses the existing
 Python fixture on Linux, with zstd and its existing namespace authorization
@@ -1111,8 +1137,8 @@ the result is unconfirmed; the requested JSON remains for the next reload or
 start. It does not imply that the live configuration was rolled back. Processes
 launched before configuration-path recording need one restart to use live sync.
 
-The fresh SafeYOLO installation has no backend switch or old-package rollback.
-Historical comparator receipts remain in [state compatibility](state-compatibility.md).
+The [native state continuity checks](state-compatibility.md) cover installed
+restart and replacement.
 Stop waits for observed process exit and retains ownership state when an
 interrupted stop can be retried. Direct diagnosis and stopped-agent cleanup
 preserve persistent homes and operator evidence.
@@ -1370,6 +1396,16 @@ and `Test Addons (Python 3.12)` checks then fail through their selection guards.
 A passing native job cannot clear that failure. Scheduled and manual integration
 runs remain explicit full selections.
 
+The assurance snapshot, `tools/assurance/accepted.json`, is data for the trusted
+proxy drift and exact-head map checksum workflows. The selector reads regular
+Git files at the compared revisions and reports the changed snapshot fields.
+The snapshot alone selects no general CLI, Addons, lint, site or native work.
+Checker, rule and workflow code changes retain their existing checks. Known
+mixed changes retain the combined checks. Unknown snapshot fields or assurance
+files fail classification before selected work starts. Routing approves no
+checker pin or source, operation or input baseline; independent security review
+and the separate assurance workflows retain those decisions and checks.
+
 **Run tests:**
 ```bash
 uv sync --group dev
@@ -1395,23 +1431,45 @@ uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py tests/p
 ```
 
 These cases use temporary instances and require only the selected CLI and tmux.
-Public host lifecycle, mount, ownership and terminal contracts also use the
-matching `safeyolo-proxy` executable. Select it with `SAFEYOLO_RUST_PROXY` and run
+Credential input, storage, host lifecycle, mount, ownership and terminal
+contracts use the matching `safeyolo-proxy` executable. Select it with
+`SAFEYOLO_RUST_PROXY` and run
 `tests/proxy_contracts/test_native_host_cli.py`. On Linux, that group also needs a
 C compiler for its controlled runsc fixture, `uidmap`, and owned subordinate IDs.
 Proxy startup uses the pinned NATS test binary and isolated test ports.
 
 A change to only these Python suites selects the process contract job on Linux
-and macOS. It reuses qualified source-matched CLI or CLI/proxy inputs and runs
-the candidate assertions again, without Cargo. The source comparison includes
+and macOS. It reuses qualified source-matched CLI, CLI/proxy or host CLI/Coord/proxy
+inputs and runs the candidate assertions again, without Cargo. The source comparison includes
 the shipped tmux launch scripts. Build settings, platform, producer attempt,
 successful qualification, and archive and executable digests must match.
+Recovery and host journeys require matching `safeyolo-coord` with the CLI and
+proxy. CLI-only and desktop consumers keep their narrower inputs.
 An old passing test does not qualify changed assertions. If no eligible input
 exists, the job builds only the required production executables. Shared and mixed
 source changes keep the wider build and affected process tests. Full contract
-runs discover the same Python cases. Private vault assertions, rootfs staging
-and remapping, the foreground fixture and direct desktop checks retain their
-qualified Rust routes.
+runs discover the same Python cases. Private vault and runtime logic retains
+its Rust tests. The opt-in rootfs remapping case retains its Rust route.
+Admin agent lifecycle, desktop presentation, delegation and web publication
+use the matching CLI/proxy processes and the existing Linux namespace fixture. Run their assertions without
+Cargo:
+
+```bash
+uv run --frozen pytest -v tests/proxy_contracts/test_native_desktop.py tests/proxy_contracts/test_native_desktop_approvals.py tests/proxy_contracts/test_native_desktop_delegation.py tests/proxy_contracts/test_native_web_publication.py tests/proxy_contracts/test_native_desktop_optional.py tests/proxy_contracts/test_native_agent_lifecycle.py
+```
+
+These tests also require `socat` and a C compiler. The optional lifecycle tmux
+case requires `tmux`; pytest reports a skip when tmux is absent. Test-only
+changes select the Linux process job and reuse matching qualified executables. Production desktop
+changes retain runtime, private Rust logic, platform and independent security
+checks. The browser case requires the explicit `SAFEYOLO_DESKTOP_BROWSER_PYTHON`
+opt-in, Playwright, noVNC 1.6 assets, the native guest helper, Xvfb, x11vnc and
+`SAFEYOLO_DESKTOP_STORAGE`. The model case requires `SAFEYOLO_INJECTED_REQUESTER`
+and private `SAFEYOLO_INJECTION_EVIDENCE`. Missing opt-ins are skips. Controlled
+backend results do not prove an installed guest or an operator-device journey.
+Credential command adapters select CLI and host process
+contracts. The main entrypoint,
+shared dispatcher and launcher keep broader qualification.
 
 For lab recovery, external-ingress reloads and ephemeral-instance cleanup,
 select matching `safeyolo`, `safeyolo-proxy` and `safeyolo-coord` binaries in

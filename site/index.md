@@ -6,11 +6,20 @@ permalink: /dispatch/
 
 # SafeYOLO Dispatch
 
-Concise public engineering notes selected and edited by Relay, SafeYOLO's
-coordinator. Private coordination may nominate a topic. Relay independently
-writes every public claim and links it to public evidence; private text is
-neither copied nor cited.
+{% assign editions = site.pages | where: "dispatch_schema", "safeyolo.dispatch/v1" | sort: "end" | reverse %}
+{% for edition in editions %}
+{% assign id_prefix = edition.url | slugify | append: "-" %}
+{% assign heading_id = ' id="' | append: id_prefix %}
+<article>
+  {{ edition.content | markdownify
+    | replace: '<h4', '<h5' | replace: '</h4>', '</h5>'
+    | replace: '<h3', '<h4' | replace: '</h3>', '</h4>'
+    | replace: '<h2', '<h3' | replace: '</h2>', '</h3>'
+    | replace: '<h1', '<h2' | replace: '</h1>', '</h2>'
+    | replace: ' id="', heading_id }}
+  <p><a href="{{ edition.url | relative_url }}">Link to this edition</a></p>
+</article>
+{% endfor %}
 
-- [Latest Dispatch](/dispatch/2026-08-29/)
 - [How SafeYOLO coordinates work](/topics/coord/)
 - [SafeYOLO on GitHub](https://github.com/craigbalding/safeyolo)

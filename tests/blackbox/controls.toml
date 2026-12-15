@@ -755,11 +755,11 @@ scope = "Native process; Linux/macOS; host identity"
 adapter = "Owned HTTP origins; real native executable"
 
 [[out_of_scope]]
-paths = ["tests/proxy_contracts/test_event_log_reader.py", "tests/proxy_contracts/test_heap_release.py", "tests/proxy_contracts/test_native_skill_trace.py", "tests/proxy_contracts/test_observability_contract.py", "tests/proxy_contracts/test_doctor_cli.py", "tests/proxy_contracts/test_native_human_cli.py", "tests/proxy_contracts/test_native_help.py"]
+paths = ["tests/proxy_contracts/test_event_log_reader.py", "tests/proxy_contracts/test_native_flow_lookup.py", "tests/proxy_contracts/test_heap_release.py", "tests/proxy_contracts/test_native_skill_trace.py", "tests/proxy_contracts/test_observability_contract.py", "tests/proxy_contracts/test_doctor_cli.py", "tests/proxy_contracts/test_native_human_cli.py", "tests/proxy_contracts/test_native_help.py"]
 reason = "Harness, presentation, reporting or diagnostic behavior; no additional BB control assertion is claimed. Existing tests remain selected by the native-contract runner."
 
 [[out_of_scope]]
-paths = ["tests/proxy_contracts/test_native_host_journeys.py", "tests/proxy_contracts/test_native_host_cli.py"]
+paths = ["tests/proxy_contracts/test_native_host_journeys.py", "tests/proxy_contracts/test_native_host_cli.py", "tests/proxy_contracts/test_offline_recovery.py"]
 reason = "Host CLI selection, ingress reload, lab recovery and ephemeral-instance process cleanup. These tests do not create an agent sandbox or assert an additional BB control."
 
 [[witnesses]]
@@ -1742,11 +1742,25 @@ scope = "Production resolver component; Linux/macOS host filesystem"
 adapter = "Private resolver tests; real selected roots, symlinks, fixed content and local values"
 
 [[witnesses]]
-paths = ["tests/proxy_contracts/test_native_desktop_approvals.py"]
+paths = ["tests/proxy_contracts/test_native_desktop_approvals.py", "tests/proxy_contracts/test_native_desktop.py", "tests/proxy_contracts/test_native_desktop_delegation.py", "tests/proxy_contracts/test_native_web_publication.py"]
 controls = ["BB-05", "BB-19", "BB-23"]
 kind = "pytest"
 scope = "Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation"
-adapter = "Controlled guest commands and opener; real PTY, authority, expiry and interrupted-outcome observations"
+adapter = "Controlled guest commands and opener; real PTY, authority, HTTP/WebSocket transport, source revocation, expiry and canonical interrupted-outcome recovery"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_agent_lifecycle.py"]
+controls = ["BB-05"]
+kind = "pytest"
+scope = "Native Linux Admin API, matching CLI/proxy processes and real owned namespaces; no installed guest or graphical Command Centre"
+adapter = "Controlled guest observation and stop acknowledgement; real launch reuse, unknown-state refusal, host PID and writable-launcher refusal, audit, cleanup and optional tmux scripts"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_desktop_optional.py"]
+controls = ["BB-05", "BB-19", "BB-23"]
+kind = "pytest"
+scope = "Explicit Linux browser/model opt-ins; controlled backend, not an installed guest or operator-device journey; absent tools remain skipped"
+adapter = "Existing Chromium/noVNC/native bridge/X11 journey or one bounded model requester; real native processes and typed approval owner"
 
 [[witnesses]]
 paths = ["tests/proxy_contracts/test_native_expiry.py"]
@@ -1790,3 +1804,10 @@ module = "lifecycle::tests"
 owner = "proxy/project/src/lifecycle.rs"
 scope = "Production project component; read-only settings and readiness classification"
 adapter = "Private identity, fixed-model and authentication/readiness controls; no runtime claim"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_oauth_refresh.py"]
+controls = ["BB-08"]
+kind = "pytest"
+scope = "Native Linux CLI/proxy processes, owned HTTP origins and encrypted credential state; no installed guest or external provider"
+adapter = "Real service approval, held OAuth response, shared refresh across reload, concurrent health/Admin requests, stale-token refusal and persisted-token restart"

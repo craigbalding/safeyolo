@@ -36,12 +36,39 @@ pub enum Effect {
     Budget,
 }
 
+/// Identifies the first limit to reject the attempted charge. Never carry
+/// bucket keys (which may contain destinations or credential types) into diagnostics.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BudgetKind {
+    NetworkRequest,
+    NetworkConnect,
+    CredentialUse,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BudgetScope {
+    Global,
+    Destination,
+    DestinationPort,
+    DestinationCredentialType,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+pub struct ExhaustedBudget {
+    pub kind: BudgetKind,
+    pub scope: BudgetScope,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Decision {
     pub effect: Effect,
     /// The actual authored rule, rather than Python's synthetic simple-rule '*'.
     pub matched_resource: Option<String>,
     pub budget_remaining: Option<u64>,
+    #[serde(skip)]
+    pub exhausted_budget: Option<ExhaustedBudget>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -577,6 +604,7 @@ impl Evaluation {
                 effect: Effect::Deny,
                 matched_resource: Some(format!("${name}")),
                 budget_remaining: None,
+                exhausted_budget: None,
             });
         }
         let context = Context {
@@ -599,6 +627,7 @@ impl Evaluation {
                 effect: Effect::Deny,
                 matched_resource: None,
                 budget_remaining: None,
+                exhausted_budget: None,
             });
         };
         let delegated = matches!(rule.effect, RuleEffect::Prompt) && delegated(request);
@@ -610,14 +639,15 @@ impl Evaluation {
             },
             matched_resource: Some(rule.resource.clone()),
             budget_remaining: None,
+            exhausted_budget: None,
         };
         if !delegated && !matches!(rule.effect, RuleEffect::Allow | RuleEffect::Budget(_)) {
             return Ok(decision);
         }
-        let action = if request.method.eq_ignore_ascii_case("CONNECT") {
-            "network:connect"
+        let (action, kind) = if request.method.eq_ignore_ascii_case("CONNECT") {
+            ("network:connect", BudgetKind::NetworkConnect)
         } else {
-            "network:request"
+            ("network:request", BudgetKind::NetworkRequest)
         };
         let mut limits = Vec::new();
         if let RuleEffect::Budget(rate) = rule.effect {
@@ -631,18 +661,24 @@ impl Evaluation {
             } else {
                 request.host.to_owned()
             };
-            limits.push((format!("{action}:{host}"), rate));
+            let scope = if rule.condition.ports.is_some() {
+                BudgetScope::DestinationPort
+            } else {
+                BudgetScope::Destination
+            };
+            limits.push((format!("{action}:{host}"), rate, scope));
         }
         if let Some(rate) = self.effective_network_budget(task) {
-            limits.push((format!("{action}:__global__"), rate));
+            limits.push((format!("{action}:__global__"), rate, BudgetScope::Global));
         }
-        self.charge(decision, limits, now_ms, consume)
+        self.charge(decision, kind, limits, now_ms, consume)
     }
 
     fn charge(
         &self,
         mut decision: Decision,
-        limits: Vec<(String, u64)>,
+        kind: BudgetKind,
+        limits: Vec<(String, u64, BudgetScope)>,
         now_ms: f64,
         consume: bool,
     ) -> Result<Decision> {
@@ -658,7 +694,7 @@ impl Evaluation {
             .map_err(|_| invalid("budget state lock poisoned"))?;
         let mut planned = IndexMap::new();
         let mut remaining = u64::MAX;
-        for (key, rate) in limits {
+        for (key, rate, scope) in limits {
             let tat = *planned
                 .get(&key)
                 .or_else(|| budgets.get(&key))
@@ -669,6 +705,7 @@ impl Evaluation {
             if now_ms < tat - offset {
                 decision.effect = Effect::BudgetExceeded;
                 decision.budget_remaining = Some(0);
+                decision.exhausted_budget = Some(ExhaustedBudget { kind, scope });
                 return Ok(decision);
             }
             let new_tat = tat.max(now_ms) + interval;
@@ -732,12 +769,14 @@ impl Evaluation {
             decision.effect = Effect::Allow;
             return self.charge(
                 decision,
+                BudgetKind::CredentialUse,
                 vec![(
                     format!(
                         "credential:use:{}:{}",
                         request.destination, request.credential_type
                     ),
                     *rate,
+                    BudgetScope::DestinationCredentialType,
                 )],
                 now_ms,
                 true,
@@ -908,6 +947,7 @@ fn raw_decision(rule: Option<&Rule>, default: Effect) -> Decision {
         }),
         matched_resource: rule.map(|rule| rule.resource.clone()),
         budget_remaining: None,
+        exhausted_budget: None,
     }
 }
 

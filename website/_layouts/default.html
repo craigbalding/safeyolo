@@ -44,7 +44,7 @@
 {% if page.full_width or layout.full_width %}
 {{ content }}
 {% else %}
-<article class="wrap prose">
+<article class="wrap prose{% if page.url == '/dispatch/' or page.dispatch_schema == 'safeyolo.dispatch/v1' %} dispatch-prose{% endif %}">
 {{ content }}
 </article>
 {% endif %}

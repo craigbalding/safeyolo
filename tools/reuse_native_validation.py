@@ -27,9 +27,22 @@ WITNESSES = {
             "Test Python-compatible JSON component", "Test native human CLI contracts",
             "Test current native Coord fixture boundaries", "Test installed native policy commands",
             "Test installed native factory commands", "Test installed native host commands",
-            "Test native approval process contracts", "Test native desktop presentation and host entry",
-            "Test focused native boundaries",
+            "Test native desktop and approval process contracts",
+            "Test the retained-flow process contract after a shared build",
+            "Test native OAuth refresh process contracts",
         ),
+        "runtime_private_tests": ("Check Rust formatting and lint", "Test focused runtime logic"),
+        "component_tests": ("Check Rust formatting and lint",),
+        "inspection_tests": ("Test the affected inspection component",),
+        "audit_tests": ("Test the affected audit component",),
+        "archive_tests": ("Test the affected guest archive component",),
+        "boot_tests": ("Test the affected boot component",),
+        "flow_tests": ("Test the affected flow store component",),
+        "trace_tests": ("Test the affected request trace component",),
+        "client_tests": ("Test the affected Coord client component",),
+        "dispatch_component_tests": ("Test the affected Dispatch component",),
+        "rust operator_cli_component_tests": ("Test the affected operator CLI component after a shared build",),
+        "rust circuit_unit_tests": ("Test the affected circuit component after a shared build",),
         "guest": ("Test guest command staging and bounded native recovery",),
         "guest_command_tests": ("Check native guest command operations",),
         "rust proxy_dependency_tests": ("Test the affected proxy library after a shared build",),
@@ -78,7 +91,10 @@ WITNESSES = {
     },
     "general": {
         # DOC: docs/DEVELOPERS.md
-        "quick_addons": ("Quick runner and workflow checks",),
+        "quick_addons": ("Quick package and installer checks", "Quick blackbox harness checks", "Quick workflow and artifact checks"),
+        "package_tests": ("Quick package and installer checks",),
+        "harness_tests": ("Quick blackbox harness checks",),
+        "workflow_tests": ("Quick workflow and artifact checks",),
         "native_input_tests": ("Test native input selection and evidence",),
         "selector_controls": ("Test changed CI selectors without a product build",),
     },
@@ -102,6 +118,16 @@ HYPERLIGHT_WITNESS = "Check the Hyperlight host adapter"
 def required_witnesses(selection: dict, platform: str) -> set[str]:
     witnesses = {name for flags, names in WITNESSES[platform].items()
                  if all(selection.get(flag) == "true" for flag in flags.split()) for name in names}
+    if platform == "linux":
+        if not any(selection.get(flag) == "true" for flag in ("rust", "guest", "linux")):
+            witnesses.discard("Test workflow, fixture, deletion, and blackbox runner boundaries")
+        if selection.get("coord_tests") == "true":
+            witnesses.discard("Test the affected Coord client component")
+        if selection.get("coord") == "true":
+            witnesses.discard("Test the affected circuit component after a shared build")
+        if selection.get("storage_components_only") == "true":
+            witnesses.discard("Test the affected flow store component")
+            witnesses.discard("Test the affected request trace component")
     if platform == "policy" and selection.get("project") == "true":
         # The existing Project job owns this step in a mixed selection.
         witnesses.discard("Test native policy matching and gateway boundaries")
@@ -173,35 +199,34 @@ def selector_base(logs: str, workflow: str = HOST_WORKFLOW, head: str | None = N
     return bases[0]
 
 
-def same_comparison(context: dict, jobs: list[dict], run: dict, cutoff: str) -> bool:
+def same_comparison(context: dict, jobs: list[dict], run: dict, cutoff: str, pr_head: str) -> bool:
     workflow = context.get("workflow", HOST_WORKFLOW)
     witnesses = {"Select relevant native and platform checks" if workflow == HOST_WORKFLOW else "Select affected checks"}
     selectors = [job for job in jobs if successful_job([job], job["name"], witnesses, cutoff, attempt=run["run_attempt"])]
     if len(selectors) != 1:
         return False
     original_base = selector_base(job_logs(selectors[0]["id"]), workflow, run["head_sha"])
-    revisions = (original_base, run["head_sha"])
+    revisions = (original_base, run["head_sha"], pr_head)
     missing = [revision for revision in revisions
                if subprocess.run(["git", "cat-file", "-e", f"{revision}^{{commit}}"],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode]
     if missing:
         capture("git", "fetch", "--no-tags", "origin", *missing)
-    effective_base = capture("git", "merge-base", *revisions).decode().strip()
+    effective_base = capture("git", "merge-base", original_base, run["head_sha"]).decode().strip()
     if context.get("event", "push") == "pull_request":
         return effective_base == capture("git", "merge-base", context["base"], context["head"]).decode().strip()
-    if capture("git", "rev-parse", f"{run['head_sha']}^{{tree}}") != capture("git", "rev-parse", "HEAD^{tree}"):
+    if capture("git", "rev-parse", f"{pr_head}^{{tree}}") != capture("git", "rev-parse", "HEAD^{tree}"):
         return False
     if capture("git", "show", "-s", "--format=%P", context["head"]).decode().strip() != context["base"]:
         return False
     # Raw, unabridged records compare every changed path, mode and blob. Equal
     # final trees and complete diffs bind the actual PR and push check scope.
+    # Per-platform input checks below bind proof from an earlier PR head.
     arguments = ("git", "diff", "--raw", "--no-abbrev", "--no-renames", "-z")
-    return capture(*arguments, effective_base, run["head_sha"]) == capture(*arguments, context["base"], context["head"])
+    return capture(*arguments, effective_base, pr_head) == capture(*arguments, context["base"], context["head"])
 
 
 def same_proof_inputs(context: dict, run: dict, platform: str) -> bool:
-    if context.get("event", "push") != "pull_request":
-        return True
     excluded = set()
     if platform in {"policy", "project", "process_linux", "process_macos"}:
         from scripts.select_ci_checks import NATIVE_INPUT_TESTS
@@ -230,16 +255,17 @@ def job_started_before(jobs: list[dict], platform: str, merged_at: str, attempt:
 def selected_checks(selection: dict) -> set[str]:
     if selection.get("general") == "true":
         return {"general"} if any(selection.get(flag) == "true" for flag in WITNESSES["general"]) else set()
-    flags_by_platform = {"linux": ("rust", "guest", "linux"), "macos": ("macos",), "hyperlight": ("hyperlight",)}
+    flags_by_platform = {"linux": ("rust", "guest", "linux", "runtime_private_tests", "component_tests"), "macos": ("macos",), "hyperlight": ("hyperlight",)}
     selected = {platform for platform, flags in flags_by_platform.items()
-                if any(selection.get(flag) == "true" for flag in flags)}
+                if any(selection.get(flag) == "true" and not (flag == "component_tests" and
+                       selection.get("storage_components_only") == "true") for flag in flags)}
     if selection.get("rust") != "true":
         if selection.get("policy") == "true" and selection.get("coord") != "true":
             selected.add("policy")
         if selection.get("project") == "true":
             selected.add("project")
         process_flags = ("cli_tests", "host_tests", "host_journey_tests")
-        if any(selection.get(flag) == "true" for flag in (*process_flags, "desktop_tests")):
+        if any(selection.get(flag) == "true" for flag in (*process_flags, "desktop_tests", "gateway_refresh_tests")):
             if selection.get("shared_linux_process") != "true":
                 selected.add("process_linux")
             if any(selection.get(flag) == "true" for flag in process_flags):
@@ -289,7 +315,7 @@ def matching_process_selection(jobs: list[dict], selection: dict, platform: str)
         return False
     return all([(value or "false") for value in re.findall(rf"^.*?\s{flag.upper()}: ?(true|false)?[ \t]*$", groups[0], re.M)]
                == [selection.get(flag, "false") or "false"]
-               for flag in ("cli_tests", "host_tests", "host_journey_tests", "desktop_tests"))
+               for flag in ("cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "gateway_refresh_tests"))
 
 
 def reused_platform_proof(platform: str, jobs: list[dict], selection: dict, run: dict, link: str) -> dict:
@@ -370,8 +396,7 @@ def reusable_validation(
             return {}, {}
         candidates = [deferred]
     else:
-        scope = (f"branch={quote(pr['head']['ref'], safe='')}" if event == "pull_request"
-                 else f"head_sha={pr['head']['sha']}")
+        scope = f"branch={quote(pr['head']['ref'], safe='')}"
         runs = gh(f"actions/workflows/{workflow.rsplit('/', 1)[-1]}/runs?event=pull_request&{scope}&per_page=10")
         candidates = runs["workflow_runs"][:10]
     return reuse_matching_attempts(context, selection, current, pr, candidates, platforms, deferred_platform)
@@ -391,7 +416,7 @@ def reuse_matching_attempts(context: dict, selection: dict, current: dict, pr: d
         if not matching_attempt(current, run, candidate, pr):
             continue
         jobs = pages(f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100", "jobs")
-        if not same_comparison(context, jobs, run, cutoff):
+        if not same_comparison(context, jobs, run, cutoff, pr["head"]["sha"]):
             continue
         if deferred_platform is not None:
             if (matching_process_selection(jobs, selection, deferred_platform)
@@ -401,7 +426,7 @@ def reuse_matching_attempts(context: dict, selection: dict, current: dict, pr: d
             return {}, {}
         eligible = {platform for platform in platforms - result.keys() if same_proof_inputs(context, run, platform)}
         proved, waiting = validation_results(jobs, selection, cutoff, run, eligible)
-        if event == "pull_request":
+        if event == "pull_request" or run["head_sha"] != pr["head"]["sha"]:
             # A correction does not wait for an older head. Only an already
             # successful job can replace its current proof.
             waiting = {}
@@ -423,7 +448,19 @@ def matching_attempt(current: dict, run: dict, candidate: dict, pr: dict) -> boo
     if current["event"] == "pull_request":
         return (run["head_branch"] == pr["head"]["ref"]
                 and [item["number"] for item in run["pull_requests"]] == [pr["number"]])
-    return run["head_sha"] == pr["head"]["sha"]
+    if run["head_sha"] == pr["head"]["sha"]:
+        return True
+    if run["head_branch"] != pr["head"]["ref"]:
+        return False
+    # Actions can clear pull_requests after a squash merge. Read the commit's
+    # canonical PR association instead of following a reuse report in logs.
+    associated = gh(f"commits/{run['head_sha']}/pulls?per_page=100")
+    matches = [item for item in associated if item["number"] == pr["number"]
+               and item["merge_commit_sha"] == pr["merge_commit_sha"]
+               and item["base"]["ref"] == pr["base"]["ref"]
+               and item["base"]["repo"]["full_name"] == REPOSITORY
+               and item["head"]["repo"]["full_name"] == REPOSITORY]
+    return len(associated) <= 5 and len(matches) == 1
 
 
 def main() -> None:
@@ -446,7 +483,7 @@ def main() -> None:
                 selection.get("rust") != "true" and selection.get("coord") != "true"
                 and selection.get("policy") == "true"
                 and any(selection.get(flag) == "true" for flag in ("policy_tests", "circuit_tests", "policy_matching_tests"))
-                and any(selection.get(flag) == "true" for flag in ("host_tests", "host_journey_tests", "desktop_tests"))
+                and any(selection.get(flag) == "true" for flag in ("host_tests", "host_journey_tests", "desktop_tests", "gateway_refresh_tests"))
             ).lower()
         result, pending = reusable_validation(
             context, selection, json.loads(deferred) if deferred else None,

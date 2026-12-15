@@ -870,6 +870,8 @@ pub(crate) async fn forward_support(
     forward(
         request,
         &CoordContext {
+            source: None,
+            attempt_id: None,
             client: &client,
             cancellation,
             runtime: Some(state),
@@ -1213,6 +1215,8 @@ async fn receive(
         Box::pin(respond_as(
             request,
             CoordContext {
+                source: None,
+                attempt_id: None,
                 client: &scoped,
                 cancellation,
                 runtime: Some(runtime),
@@ -1220,6 +1224,7 @@ async fn receive(
             payload.as_deref(),
             &remote.principal_id,
             &remote.display_name,
+            &mut super::publication::Progress::unobserved(),
         ))
         .await
     };

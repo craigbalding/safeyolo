@@ -166,7 +166,7 @@ def test_detach_keys_return_to_controls_and_preserve_outer_viewer(servers, nativ
                             capture_output=True, text=True, check=True).stdout
     advice = " ".join(advice.split())
     assert "Ctrl-b then d" in advice
-    assert "existing tmux session, press Ctrl-b twice then d instead" in advice
+    assert "In a nested tmux session, press Ctrl-b twice then d." in advice
     record, sockets = servers
     env = viewer_environment(record, sockets, other_server=False)
     command = shlex.join([record["launcher"]["script"], "attach"])
