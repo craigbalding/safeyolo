@@ -418,6 +418,133 @@ def test_workflow_apt_acquisition_retries_before_runtime_preparation(
         }
 
 
+@pytest.mark.parametrize("setup", ["resolve", "amd64", "arm64"])
+@pytest.mark.parametrize("failure", [None, "source", "signature", "package", "archive", "source-file"])
+def test_guest_staging_uses_only_ubuntu_sources_and_preserves_apt_failures(tmp_path, setup, failure):
+    import yaml
+
+    if not shutil.which("apt-get"):
+        pytest.skip("the staging source check requires apt-get")
+    workflow = yaml.safe_load((REPO / ".github/workflows/guest-oci.yml").read_text())
+    job = workflow["jobs"]["resolve" if setup == "resolve" else "build"]
+    names = {"Install input resolver tools from Ubuntu"} if setup == "resolve" else {
+        "Install maintained builder and archive prerequisites",
+    }
+    if setup == "arm64":
+        names.add("Install ARM kernel and initramfs prerequisites")
+    steps = [step for step in job["steps"] if step.get("name") in names]
+    assert len(steps) == len(names)
+    assert "defaults" not in workflow and "defaults" not in job
+    assert all("shell" not in step for step in steps)
+    if setup != "resolve":
+        assert workflow["jobs"]["build"]["strategy"]["matrix"]["architecture"] == ["amd64", "arm64"]
+        arm = next(step for step in job["steps"] if step.get("name") == "Install ARM kernel and initramfs prerequisites")
+        assert arm["if"] == "matrix.architecture == 'arm64'"
+    commands = "\n".join(step["run"] for step in steps)
+    packages = set()
+    for line in commands.replace("\\\n", "").splitlines():
+        if " install " in line:
+            arguments = shlex.split(line)
+            packages.update(arg for arg in arguments[arguments.index("install") + 1:] if not arg.startswith("-"))
+    assert packages
+    selected_package = sorted(packages)[0]
+    payloads = {name: f"controlled archive for {name}\n".encode() for name in packages}
+
+    def package_index(version):
+        return "".join(
+            f"Package: {name}\nVersion: {version}\nArchitecture: all\nFilename: ./{name}.deb\n"
+            f"Size: {len(payloads[name])}\nSHA256: {hashlib.sha256(payloads[name]).hexdigest()}\n"
+            "Description: controlled acquisition input\n\n"
+            for name in sorted(packages) if failure != "package" or name != selected_package
+        ).encode()
+
+    requests = []
+    broken = False
+
+    class AptSources(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            path = self.path.replace("/./", "/")
+            requests.append(path)
+            vendor = path.startswith("/vendor/")
+            body = None
+            if path.endswith("/Packages") and not (broken and failure == "source" and not vendor):
+                body = package_index("9" if vendor else "1")
+            elif path.endswith(".deb") and not (failure == "archive" and path.endswith(f"/{selected_package}.deb")):
+                body = payloads.get(Path(path).stem)
+            elif path == "/ubuntu/Release" and broken and failure == "signature":
+                body = b"Origin: unsigned Ubuntu fixture\n"
+            status = 403 if broken and vendor else (200 if body is not None else 404)
+            body = b"vendor feed forbidden" if status == 403 else body or b""
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), AptSources)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    for directory in ("etc/sources.list.d", "state/lists/partial", "cache/archives/partial", "log", "tools"):
+        (tmp_path / directory).mkdir(parents=True, exist_ok=True)
+    (tmp_path / "state/status").touch()
+    sources = tmp_path / "etc/sources.list.d/ubuntu.sources"
+    # Trust applies only to these unsigned local fixtures. The signature case
+    # removes it and requires the actual workflow to refuse the unsigned source.
+    sources.write_text(f"Types: deb\nURIs: http://127.0.0.1:{server.server_port}/ubuntu/\nSuites: ./\nTrusted: yes\n")
+    (sources.parent / "vendor.list").write_text(
+        f"deb [trusted=yes] http://127.0.0.1:{server.server_port}/vendor/ ./\n",
+    )
+    config = tmp_path / "apt.conf"
+    config.write_text(
+        f'Dir::Etc "{tmp_path}/etc";\nDir::Etc::parts "-";\nDir::Etc::main "-";\n'
+        f'Dir::State "{tmp_path}/state";\nDir::State::status "{tmp_path}/state/status";\n'
+        f'Dir::Cache "{tmp_path}/cache";\nDir::Log "{tmp_path}/log";\n'
+        'Acquire::Retries "0";\nAcquire::Languages "none";\nAPT::Get::Download-Only "true";\n',
+    )
+    sudo = tmp_path / "tools/sudo"
+    sudo.write_text('#!/bin/sh\n[ "$1" = apt-get ] || exit 2\nprintf "%s\\n" "$*" >> "$APT_TEST_ARGUMENTS"\nexec "$@"\n')
+    sudo.chmod(0o755)
+    arguments = tmp_path / "apt-arguments"
+    environment = dict(os.environ, APT_CONFIG=str(config), APT_TEST_ARGUMENTS=str(arguments),
+                       PATH=f"{sudo.parent}:{os.environ['PATH']}", BASH_ENV=os.devnull)
+    try:
+        # Retain a higher-version vendor index. Installation must ignore it too.
+        prime = run("apt-get", "-o", "APT::Update::Error-Mode=any", "update", "-qq", env=environment)
+        assert prime.returncode == 0, prime.stderr
+        broken = True
+        unscoped = run("apt-get", "-o", "APT::Update::Error-Mode=any", "update", "-qq", env=environment)
+        assert unscoped.returncode == 100 and "403" in unscoped.stderr
+        requests.clear()
+        if failure == "signature":
+            sources.write_text(sources.read_text().replace("Trusted: yes\n", ""))
+        elif failure == "source-file":
+            sources.unlink()
+        # Substitute only the runner's source-file location. Execute the actual
+        # workflow with its implicit Bash -e shell and real download-only APT.
+        commands = commands.replace("/etc/apt/sources.list.d/ubuntu.sources", shlex.quote(str(sources)))
+        result = run("bash", "-e", "-c", commands + '\nprintf "staging setup reached\\n"', env=environment)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert not any(path.startswith("/vendor/") for path in requests), requests
+    assert ("staging setup reached" in result.stdout) == (failure is None), result.stderr
+    assert result.returncode == (0 if failure is None else 1 if failure == "source-file" else 100), result.stderr
+    if failure is None:
+        assert {path.name for path in (tmp_path / "cache/archives").glob("*.deb")} == {
+            f"{name}_1_all.deb" for name in packages
+        }
+    elif failure == "signature":
+        assert "not signed" in result.stderr
+    elif failure == "package":
+        assert f"Unable to locate package {selected_package}" in result.stderr
+    if failure == "source-file":
+        assert not arguments.exists()
+
+
 @pytest.mark.parametrize("workflow_name,job,consumer", [
     ("proxy-rust.yml", "focused-pr", "Test installed native policy commands"),
     ("guest-test-inputs.yml", "build", "Retain complete Linux production bundle"),
