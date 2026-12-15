@@ -55,8 +55,30 @@ jobs:
           if [[ -n "$BASE" ]] && ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$BASE"
           fi
-          python3 scripts/select_ci_checks.py --event push \
-            --base "$BASE" --head "$HEAD" --output /dev/null
+          selection=$(python3 scripts/select_ci_checks.py --event push \
+            --base "$BASE" --head "$HEAD" --output /dev/null)
+          native_workflow_changed=$(python3 -c 'import json,sys; print(str(json.load(sys.stdin)["native_workflow_changed"]).lower())' <<< "$selection")
+          printf 'native_workflow_changed=%s\n' "$native_workflow_changed" >> "$GITHUB_OUTPUT"
+          if [ "$native_workflow_changed" != true ]; then
+            python3 scripts/select_ci_checks.py --event push \
+              --base "$BASE" --head "$HEAD" --output /dev/null --native-paths /dev/null
+          fi
+      - name: Install uv for native workflow classification
+        if: steps.classify-change.outputs.native_workflow_changed == 'true'
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.9.24"
+          enable-cache: false
+          prune-cache: true
+      - name: Classify changed native workflow inputs
+        if: steps.classify-change.outputs.native_workflow_changed == 'true'
+        env:
+          BASE: ${{ github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: >-
+          uv run --frozen --python 3.12 --only-group ci-selection python
+          scripts/select_ci_checks.py --event push --base "$BASE" --head "$HEAD"
+          --output /dev/null --native-paths /dev/null
       - name: Install the pinned Rust toolchain
         working-directory: proxy
         run: |
