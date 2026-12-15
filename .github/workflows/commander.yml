@@ -43,7 +43,11 @@ jobs:
           echo "$RUNNER_TEMP/gradle-8.11.1/bin" >> "$GITHUB_PATH"
       - name: Build debug APK and check Android lint
         working-directory: command-centre/android
-        run: gradle --no-daemon :app:assembleDebug :app:lintDebug
+        run: |
+          if ! gradle --no-daemon :app:assembleDebug :app:lintDebug; then
+            cat app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+            exit 1
+          fi
 
   windows:
     name: Build Windows Commander

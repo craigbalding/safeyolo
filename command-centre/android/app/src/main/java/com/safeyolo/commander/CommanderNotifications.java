@@ -1,11 +1,13 @@
 package com.safeyolo.commander;
 
+import android.Manifest;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
@@ -47,8 +49,14 @@ final class CommanderNotifications {
     }
 
     static void message(Context context, String body) {
-        context.getSystemService(NotificationManager.class).notify("commander", NOTICE_ID,
+        postNotification(context, "commander",
                 basic(context, "SafeYOLO Commander", body).build());
+    }
+
+    private static void postNotification(Context context, String tag, Notification notification) {
+        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) return;
+        context.getSystemService(NotificationManager.class).notify(tag, NOTICE_ID, notification);
     }
 
     static void category(Context context, String instance, String kind) {
@@ -63,7 +71,7 @@ final class CommanderNotifications {
                 .putExtra("alert_category", kind).putExtra("instance", instance);
         PendingIntent target = PendingIntent.getActivity(context, 0, open,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        context.getSystemService(NotificationManager.class).notify("commander:" + instance + ":" + kind, NOTICE_ID,
+        postNotification(context, "commander:" + instance + ":" + kind,
                 basic(context, "SafeYOLO Commander", title).setContentIntent(target)
                         .setVisibility(Notification.VISIBILITY_PUBLIC).build());
     }
@@ -110,7 +118,7 @@ final class CommanderNotifications {
             }
             notification.addAction(new Notification.Action.Builder(
                     Icon.createWithResource(context, android.R.drawable.ic_menu_view), "Review…", review).build());
-            manager.notify(tag, NOTICE_ID, notification.build());
+            postNotification(context, tag, notification.build());
         }
         for (StatusBarNotification notification : manager.getActiveNotifications()) {
             String tag = notification.getTag();
