@@ -1318,6 +1318,20 @@ async fn measure_diagnostic_query_and_continuation() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn diagnostic_permission_review_requires_a_decision_and_respects_revocation() {
     // Exercise grant state only. No traffic source or reader is involved.
+    fn assert_metadata_only_effect(shown: &str) {
+        assert!(
+            shown.contains("enumerate retained HTTP metadata"),
+            "{shown}"
+        );
+        for unselected in [
+            "read selected request and response headers",
+            "WebSocket metadata and raw payloads",
+            "read selected request bodies",
+            "read selected response bodies",
+        ] {
+            assert!(!shown.contains(unselected), "{unselected}: {shown}");
+        }
+    }
     async fn visible(f: &Fixture, id: &str) -> Option<Value> {
         let reply = f.agent("helper", "GET", "/support/diagnostics", None).await;
         assert_eq!(reply.status, 200);
@@ -1349,6 +1363,10 @@ async fn diagnostic_permission_review_requires_a_decision_and_respects_revocatio
     input["operation_id"] = json!("scope-restricted");
     let pending = submit(&f, input.clone()).await;
     let id = pending["approval_id"].as_str().unwrap();
+    let original = f
+        .admin("GET", &format!("/admin/approvals/{id}"), None)
+        .await
+        .json();
     input["scope"]["traffic"] = json!({"metadata":true});
     let narrowed=f.admin("POST",&format!("/admin/approvals/{id}/diagnostic-selection"),
         Some(json!({"expected_authority_digest":pending["authority_digest"],"expected_selection_revision":null,
@@ -1363,25 +1381,84 @@ async fn diagnostic_permission_review_requires_a_decision_and_respects_revocatio
         ),
     )
     .unwrap();
+    let root = f.root.path().to_owned();
+    let approval_id = id.to_owned();
+    let views = tokio::task::spawn_blocking(move || {
+        [
+            vec!["approvals", "show", &approval_id, "--json"],
+            vec!["approvals", "show", &approval_id],
+            vec![
+                "approvals",
+                "explain",
+                &approval_id,
+                "--option",
+                "diagnostics",
+            ],
+        ]
+        .map(|args| {
+            let executable = std::env::var_os("SAFEYOLO_NATIVE_CLI")
+                .unwrap_or_else(|| env!("CARGO_BIN_EXE_safeyolo").into());
+            let output = std::process::Command::new(executable)
+                .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
+                .arg("--instance-dir")
+                .arg(&root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap()
+        })
+    })
+    .await
+    .unwrap();
+    let shown: Value = serde_json::from_str(&views[0]).unwrap();
+    assert_eq!(shown["authority"], original["authority"]);
+    assert_eq!(shown["authority_digest"], original["authority_digest"]);
+    assert_eq!(
+        shown["result"]["diagnostic_selection"]["diagnostics"]["traffic"],
+        json!({"metadata":true})
+    );
+    let effect = shown["effect"].as_str().unwrap();
+    assert_metadata_only_effect(effect);
+    assert_eq!(shown["options"][0]["effect"], effect);
+    assert_eq!(shown["summary"], effect);
+    for view in &views[1..] {
+        assert_metadata_only_effect(view);
+    }
     let mut terminal = operator_pty::Terminal::start(f.root.path(), &["watch", "--no-follow"]);
     let primary = terminal.until(0, "Choice [l]:").await;
     assert!(primary.contains("Subjects: worker"), "{primary}");
-    assert!(
-        primary.contains("enumerate retained HTTP metadata"),
-        "{primary}"
-    );
-    for unselected in [
-        "read selected request and response headers",
-        "WebSocket metadata and raw payloads",
-        "read selected request bodies",
-        "read selected response bodies",
-    ] {
-        assert!(!primary.contains(unselected), "{unselected}: {primary}");
-    }
+    assert_metadata_only_effect(&primary);
+    let after = terminal.mark();
+    terminal.send("e\r");
+    let details = terminal.until(after, "Details [b]:").await;
+    assert_metadata_only_effect(&details[after..]);
+    let after = terminal.mark();
+    terminal.send("b\r");
+    terminal.until(after, "Choice [l]:").await;
     terminal.send("a\r");
     terminal.wait_success().await;
     let grant = visible(&f, id).await.unwrap();
     assert_eq!(grant["diagnostics"]["traffic"], json!({"metadata":true}));
+    let approved = f
+        .admin("GET", &format!("/admin/approvals/{id}"), None)
+        .await
+        .json();
+    assert_eq!(approved["authority"], original["authority"]);
+    assert_eq!(approved["authority_digest"], original["authority_digest"]);
+    assert_eq!(
+        approved["result"]["disclosure"]["diagnostics"]["traffic"],
+        json!({"metadata":true})
+    );
+    assert_eq!(approved["effect"], shown["effect"]);
+    assert_eq!(
+        approved["options"][0]["effect"],
+        shown["options"][0]["effect"]
+    );
     let revoked = f
         .admin(
             "POST",
