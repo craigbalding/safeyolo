@@ -5,6 +5,40 @@ use crate::{
     policy::support::{Grant, diagnostics::Scope},
 };
 
+pub(crate) fn disclosure_effect(scope: &Scope) -> String {
+    let traffic_effect = scope.traffic.as_ref().map(|traffic| {
+        let mut permissions = Vec::new();
+        if traffic.metadata {
+            permissions.push("enumerate retained HTTP metadata");
+        }
+        if traffic.websocket {
+            permissions.push(
+                "enumerate and read WebSocket metadata and raw payloads in both directions (until eviction or proxy restart)",
+            );
+        }
+        if traffic.headers {
+            permissions.push("read selected request and response headers by explicit request ID");
+        }
+        if traffic.request_body {
+            permissions.push("read selected request bodies by explicit request ID");
+        }
+        if traffic.response_body {
+            permissions.push("read selected response bodies by explicit request ID");
+        }
+        if permissions.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " Includes permission to {}. This approval records scope for future reads. This build has no traffic read routes. Traffic may contain sensitive data. Retained HTTP captures can survive proxy restarts.",
+                permissions.join("; ")
+            )
+        }
+    }).unwrap_or_default();
+    format!(
+        "Read only the selected local diagnostic subjects, sources and historical range.{traffic_effect} A snapshot freezes one bounded collection; retained results expire after seven days. Temporary and until-revoked access may include future records only when selected. Every read checks current host-held authority. No room send, policy change, lifecycle or guest administration permission is added. Already disclosed bytes cannot be recalled. Narrow or revoke through this owner's existing support grant controls."
+    )
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Request {
@@ -88,34 +122,7 @@ pub(crate) fn submit(
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    let traffic_effect = input.scope.traffic.as_ref().map(|traffic| {
-        let mut permissions = Vec::new();
-        if traffic.metadata {
-            permissions.push("enumerate retained HTTP metadata");
-        }
-        if traffic.websocket {
-            permissions.push(
-                "enumerate and read WebSocket metadata and raw payloads in both directions (until eviction or proxy restart)",
-            );
-        }
-        if traffic.headers {
-            permissions.push("read selected request and response headers by explicit request ID");
-        }
-        if traffic.request_body {
-            permissions.push("read selected request bodies by explicit request ID");
-        }
-        if traffic.response_body {
-            permissions.push("read selected response bodies by explicit request ID");
-        }
-        if permissions.is_empty() {
-            String::new()
-        } else {
-            format!(
-                " Includes permission to {}. This approval records scope for future reads. This build has no traffic read routes. Traffic may contain sensitive data. Retained HTTP captures can survive proxy restarts.",
-                permissions.join("; ")
-            )
-        }
-    }).unwrap_or_default();
+    let effect = disclosure_effect(&input.scope);
     let grant = Grant {
         instance_id: input.instance_id,
         support: crate::policy::delegation::Agent {
@@ -160,9 +167,7 @@ pub(crate) fn submit(
             id: "diagnostics".into(),
             session_id: None,
             parameters: Value::Null,
-            effect: format!(
-                "Read only the selected local diagnostic subjects, sources and historical range.{traffic_effect} A snapshot freezes one bounded collection; retained results expire after seven days. Temporary and until-revoked access may include future records only when selected. Every read checks current host-held authority. No room send, policy change, lifecycle or guest administration permission is added. Already disclosed bytes cannot be recalled. Narrow or revoke through this owner's existing support grant controls."
-            ),
+            effect,
         }],
         expires_at: None,
         credential_bindings: Default::default(),

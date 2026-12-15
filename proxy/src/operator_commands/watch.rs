@@ -181,6 +181,15 @@ fn choices(view: &Value) -> Vec<(&str, &str)> {
 fn scope_label(view: &Value, id: &str) -> String {
     let agent = safe(text(&view["agent"]));
     let state = match (view["action"]["kind"].as_str(), id) {
+        (Some("diagnostic_disclosure"), "diagnostics") => {
+            let grant = view["result"]
+                .get("diagnostic_selection")
+                .filter(|value| !value.is_null())
+                .unwrap_or(&view["action"]["grant"]);
+            return serde_json::from_value(grant["diagnostics"].clone())
+                .map(|scope| safe(&crate::approvals::pending::diagnostics::disclosure_effect(&scope)))
+                .unwrap_or_else(|_| "Permission unavailable".into());
+        }
         (Some("credential_allow"), "run") => "allow_credential_run",
         (Some("credential_allow"), "persistent") => "allow_credential_persistent",
         (_, "run") => "allow_run",
@@ -1050,10 +1059,15 @@ mod tests {
         );
         approval["result"]["diagnostic_selection"] = json!({
             "targets":[{"name":"producer"}],
-            "diagnostics":{"traffic":{"metadata":true,"headers":true,"response_body":true},
-               "history":{"future":true},"snapshot":false}
+            "diagnostics":{"audit":false,"runtime":false,"rooms":[],"system_categories":[],
+               "traffic":{"metadata":true,"headers":true,"response_body":true},
+               "history":{"since":null,"until":null,"future":true},"snapshot":false}
         });
-        let shown = disclosure(&approval);
+        let shown = format!(
+            "{}\n{}",
+            disclosure(&approval),
+            scope_label(&approval, "diagnostics")
+        );
         assert!(shown.contains("enumerate retained HTTP metadata"));
         assert!(shown.contains("selected request and response headers"));
         assert!(shown.contains("selected response bodies"));
