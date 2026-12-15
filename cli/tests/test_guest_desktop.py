@@ -3,6 +3,7 @@
 import shlex
 import socket
 import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -28,6 +29,7 @@ def test_guest_desktop_shell_is_valid() -> None:
     (b"RFB 003.008\n", True), (b"RFB 003.008", False),
     (b"HTTP/1.1 200\n", False), (b"", False),
 ])
+@pytest.mark.skipif(sys.platform != "linux", reason="VNC readiness uses the Linux guest tools")
 def test_vnc_readiness_requires_a_complete_greeting(banner, ready):
     with socket.socket() as listener, ThreadPoolExecutor(max_workers=1) as worker:
         listener.bind(("127.0.0.1", 0))

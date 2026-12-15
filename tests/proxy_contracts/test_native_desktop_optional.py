@@ -13,6 +13,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -188,7 +189,8 @@ class GuestDisplay:
         source = source.replace('action="${1:-start}"', overrides + 'action="${1:-start}"')
         self.launcher.write_text(source)
         self.launcher.chmod(0o755)
-        self.environment = dict(os.environ, DISPLAY=f":{self.number}")
+        (root / "home").mkdir()
+        self.environment = dict(os.environ, DISPLAY=f":{self.number}", HOME=str(root / "home"))
         self.app = None
 
     def command(self, *args, **environment):
@@ -356,7 +358,9 @@ class PreviewVnc:
         return value
 
 
-def test_proxy_restart_and_presentation_failures_preserve_application(graphical_session, desktop):
+def test_proxy_restart_and_presentation_failures_preserve_application(graphical_session, request):
+    # Construct the graphical fixture before the native fixture narrows PATH.
+    desktop = request.getfixturevalue("desktop")
     i, root, s = desktop, desktop.root, graphical_session
     i.environment["SAFEYOLO_REAL_DESKTOP_LAUNCHER"] = str(s.launcher)
     # Like the real-browser fixture, keep graphical processes on this test's
@@ -425,7 +429,20 @@ esac
         for component in (["bridge", "vnc"] if s.server == "x11vnc" else ["bridge"]):
             previous = s.identities()
             s.kill(previous[component])
-            repaired = json.loads(i.human_cli("agent", "present", "alice", "--json"))
+            if component == "bridge" and (build := os.environ.get("SAFEYOLO_DESKTOP_REVIEW_BUILD")):
+                # Record the same real repair command through the maintained
+                # recorder when the owner supplies its matching build receipt.
+                output = Path(os.environ["SAFEYOLO_DESKTOP_REVIEW_OUTPUT"]) / f"desktop-{s.server}.json"
+                recorded = subprocess.run([
+                    sys.executable, str(REPO / "tools/review_evidence.py"), "test", "--build", build,
+                    "--output", str(output), "--", "{binary}", "--instance-dir", str(root),
+                    "agent", "present", "alice", "--json",
+                ], cwd=REPO, env=dict(i.environment, PATH=s.environment["PATH"]),
+                    capture_output=True, text=True, timeout=60)
+                assert recorded.returncode == 0, (recorded.stdout, recorded.stderr)
+                repaired = json.loads(output.with_suffix(".log").read_text())
+            else:
+                repaired = json.loads(i.human_cli("agent", "present", "alice", "--json"))
             current = s.identities()
             assert repaired["url"] == reshared["url"] and repaired["reused"] is True
             assert current[component] != previous[component]
@@ -455,5 +472,16 @@ esac
         assert approved["result"]["diagnostic"]["code"] == "local_opener_failed"
         assert s.identities()["application"] == original["application"]
         assert not (root / "desktop-stopped").exists()
+        human = i.human_cli("agent", "present", "alice")
+        assert "Desktop: Existing X display" in human
+        if s.server == "tigervnc":
+            s.kill(s.identities()["display"])
+            s.app.wait(timeout=5)
+            s.app_log.close()
+            s.app = None
+            replaced = json.loads(i.human_cli("agent", "present", "alice", "--json"))
+            assert "new X display" in replaced["desktop_session"]
+            assert "not restored" in replaced["desktop_session"]
+            assert s.identities()["display"] != original["display"]
         print(json.dumps({"server": s.server, "proxy_restart_before_reshare": original,
                           "after_repair_and_preview_failures": s.identities()}))
