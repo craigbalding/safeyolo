@@ -2145,7 +2145,8 @@ def test_explicit_integration_triggers_keep_full_coverage(history, event):
                                   "command-centre-input", "agent-skill", "nested-input", "diagnostic-input"] + [
     f"{owner}{suffix}" for owner in ("proxy-package", "proxy-root-rust", "proxy-runtime-unowned",
                                     "proxy-renderer-unclassified", "proxy-runtime-manifest-suffix",
-                                    "executor-package", "jobs-package", "vm-package", "guest-command-package")
+                                    "executor-package", "jobs-package", "vm-package", "guest-command-package",
+                                    "android-client-input", "windows-client-input")
     for suffix in ("", "-mixed")
 ])
 def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history, event, case):
@@ -2184,6 +2185,8 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
         "jobs-package": "jobs/unclassified-job/src/main.rs",
         "vm-package": "vm/unclassified/Sources/main.swift",
         "guest-command-package": "guest/command/unclassified/src/main.rs",
+        "android-client-input": "command-centre/android/app/src/main/res/Unclassified.java",
+        "windows-client-input": "command-centre/windows/unclassified.props",
     }
     if case in unknown_owned_directory:
         paths.extend(["fuzz/utils_fuzzer.py", unknown_owned_directory[case]])
@@ -2669,6 +2672,16 @@ def test_complete_empty_comparison_is_not_an_unknown_change(history):
     "fuzz/new_fixture_fuzzer.py", "command-centre/macos/Sources/UI.swift",
     "command-centre/macos/Tests/ConnectionTests.swift", "command-centre/macos/Resources/AppIcon.svg",
     "command-centre/macos/test.sh", "CLAUDE.md", "tests/README.md",
+    ".github/workflows/commander.yml", "command-centre/android/.gitignore",
+    "command-centre/android/settings.gradle", "command-centre/android/gradle.properties",
+    "command-centre/android/app/build.gradle", "command-centre/android/README.md",
+    "command-centre/android/app/src/main/AndroidManifest.xml",
+    "command-centre/android/app/src/main/java/com/safeyolo/commander/CommanderActivity.java",
+    "command-centre/android/app/src/main/res/mipmap-mdpi/commander_icon.png",
+    "command-centre/android/app/src/main/res/values/styles.xml",
+    "command-centre/windows/Commander.csproj", "command-centre/windows/.gitignore",
+    "command-centre/windows/CommanderWindow.cs", "command-centre/windows/README.md",
+    "command-centre/windows/Resources/AppIcon.ico", "command-centre/windows/Resources/TrayIcon.ico",
     ".agents/skills/operator-ux", ".claude/skills/human-acceptance",
     "tests/nested-linux/acceptance.sh", "tests/nested-linux/operator_coord_acceptance.py",
     "tests/nested-linux/diagnostics/README.md", "tests/nested-linux/diagnostics/budget.sh",
@@ -2697,21 +2710,41 @@ def test_separate_check_inputs_preserve_focused_native_consumers(history, event,
         assert_no_native_producers(native, event)
 
 
+@pytest.mark.parametrize("path", [
+    "command-centre/android/local.properties", "command-centre/android/private.key",
+    "command-centre/windows/private.key", "command-centre/windows/unclassified.props",
+    "command-centre/android/app/src/main/java/private.png",
+    "command-centre/android/app/src/main/res/Unclassified.java",
+])
+def test_unowned_commander_inputs_remain_unclassified(path):
+    with pytest.raises(ValueError, match="unclassified CI input"):
+        select_ci_checks.select([".github/workflows/commander.yml", path, "proxy/src/policy/budgets.rs"])
+
+
 @pytest.mark.parametrize("workflow_name,job_name", [("ci.yml", "ci-changes"), ("proxy-rust.yml", "native-changes")])
-def test_nested_linux_diagnostics_pass_the_trusted_pr_guard(history, workflow_name, job_name):
+@pytest.mark.parametrize("paths", [
+    pytest.param(select_ci_checks.NESTED_LINUX_INPUTS, id="nested-linux"),
+    pytest.param([
+        ".github/workflows/commander.yml",
+        "command-centre/android/app/build.gradle",
+        "command-centre/android/app/src/main/java/com/safeyolo/commander/CommanderActivity.java",
+        "command-centre/windows/Commander.csproj", "command-centre/windows/CommanderWindow.cs",
+    ], id="commander-clients"),
+])
+def test_separate_inputs_pass_the_trusted_pr_guard(history, workflow_name, job_name, paths):
     root, _ = history
     script = root / "scripts/select_ci_checks.py"
     script.parent.mkdir()
     shutil.copyfile(ROOT / "scripts/select_ci_checks.py", script)
     git(root, "add", ".")
-    git(root, "commit", "-qm", "trusted diagnostic fixture classification")
+    git(root, "commit", "-qm", "trusted separate input classification")
     base = git(root, "rev-parse", "HEAD")
-    for path in select_ci_checks.NESTED_LINUX_INPUTS:
+    for path in paths:
         changed = root / path
         changed.parent.mkdir(parents=True, exist_ok=True)
         write_candidate(changed)
     git(root, "add", ".")
-    git(root, "commit", "-qm", "nested Linux acceptance fixtures")
+    git(root, "commit", "-qm", "separate workflow inputs")
     workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows" / workflow_name).read_text())
     gate = next(step for step in workflow["jobs"][job_name]["steps"] if step.get("id") == "classify-trusted")
     result = subprocess.run(["bash", "-e", "-c", gate["run"]], cwd=root, capture_output=True, text=True,
