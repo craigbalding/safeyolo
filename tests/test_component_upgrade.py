@@ -1239,6 +1239,7 @@ def test_explicit_activation_reports_verified_result(
     root = tmp_path.parent / f"activation-{mode}"
     environment = {**environment, "HOME": str(guest_store.parents[3]),
                    "SAFEYOLO_NATS_TEST_INSTANCE": f"activation-output-{mode}", "TERM": "xterm-256color",
+                   "XDG_CACHE_HOME": str(tmp_path / "cache"),
                    "CURL_CA_BUNDLE": environment["SSL_CERT_FILE"]}
     installation(native_cli, root, first, guest_store, environment)
     config = root / "config.toml"
