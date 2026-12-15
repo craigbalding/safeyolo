@@ -1182,19 +1182,18 @@ def test_guided_activation_failure_reports_selected_pair_and_retained_rollback(
 
 @pytest.mark.parametrize("mode", ["redirected", "terminal"])
 def test_explicit_human_activation_failure_leads_with_result(
-        native_cli, host_pair, registry, guest_store, tmp_path, mode):
+        native_cli, host_pair, registry, guest_store, tmp_path, mode, _binary_cache):
     first, target = host_pair
     contents, _requests, _faults, environment = registry
     contents.update(release(compressed_archive()))
     root = tmp_path / "i"
     installation(native_cli, root, first, guest_store, environment)
     environment = {**environment, "SAFEYOLO_NATS_TEST_INSTANCE": f"activation-failure-{mode}"}
-    prepared = command(native_cli, root, environment, "coord", "start", "--binary",
-                       os.environ["SAFEYOLO_COORD_NATS_BINARY"])
-    assert prepared.returncode == 0, prepared.stderr
     arguments = [str(native_cli), "--instance-dir", str(root), "upgrade",
                  "--bundle", str(target), "--activate"]
     try:
+        prepared = command(native_cli, root, environment, "coord", "start", "--binary", str(_binary_cache))
+        assert prepared.returncode == 0, prepared.stderr
         if mode == "terminal":
             instance = SimpleNamespace(root=root, environment=environment)
             with terminal(instance, command=arguments) as (process, fd, _until):
@@ -1232,7 +1231,7 @@ def activation_host_release():
 @pytest.mark.parametrize("host_pair", ["production"], indirect=True)
 @pytest.mark.parametrize("mode", ["redirected", "terminal", "json", "restarted", "incomplete"])
 def test_explicit_activation_reports_verified_result(
-        native_cli, host_pair, registry, guest_store, tmp_path, activation_host_release, mode):
+        native_cli, host_pair, registry, guest_store, tmp_path, activation_host_release, mode, _binary_cache):
     """Verify a real proxy; control selected agent commands without booting guests."""
     first, _target = host_pair
     contents, _requests, _faults, environment = registry
@@ -1248,9 +1247,6 @@ def test_explicit_activation_reports_verified_result(
                       "--workspace", str(tmp_path))
     assert created.returncode == 0, created.stderr
     (root / "agents/unobserved/runtime.json").write_text("{damaged observation")
-    prepared = command(native_cli, root, environment, "coord", "start", "--binary",
-                       os.environ["SAFEYOLO_COORD_NATS_BINARY"])
-    assert prepared.returncode == 0, prepared.stderr
     host_contents, published = activation_host_release
     contents.update(host_contents)
     options = []
@@ -1283,6 +1279,8 @@ def test_explicit_activation_reports_verified_result(
     arguments = [str(native_cli), "--instance-dir", str(root), "upgrade",
                  "--release", release_id, "--activate", *options]
     try:
+        prepared = command(native_cli, root, environment, "coord", "start", "--binary", str(_binary_cache))
+        assert prepared.returncode == 0, prepared.stderr
         if mode == "json":
             result = command(native_cli, root, environment, "upgrade", "--release", release_id, "--activate")
             assert result.returncode == 0, result.stderr
