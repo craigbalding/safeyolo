@@ -960,9 +960,9 @@ def test_general_selector_and_evidence_proof_uses_its_unique_actual_header(push,
             push["head"] if defect == "head" else push["pr_head"],
         )
     elif defect == "missing-quick":
-        job["steps"] = [step for step in job["steps"] if step["name"] != "Quick runner and workflow checks"]
+        job["steps"] = [step for step in job["steps"] if step["name"] != "Quick workflow and artifact checks"]
     elif defect in {"skipped", "skipped-quick", "failed-quick"}:
-        witness = "Test native input selection and evidence" if defect == "skipped" else "Quick runner and workflow checks"
+        witness = "Test native input selection and evidence" if defect == "skipped" else "Quick workflow and artifact checks"
         owner = lint if defect == "skipped" else job
         next(step for step in owner["steps"] if step["name"] == witness)["conclusion"] = (
             "failure" if defect == "failed-quick" else "skipped")
@@ -997,6 +997,8 @@ def test_general_selector_and_evidence_proof_uses_its_unique_actual_header(push,
         selected = select_ci_checks.select(["cli/tests/test_guest_proxy_environment.py", "cli/tests/test_config.py"])
         workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())
         values = {f"steps.select.outputs.{key}": str(value).lower() for key, value in selected.items()}
+        for flag in ("focused_addons", "package_tests", "harness_tests", "workflow_tests", "dispatch_tests"):
+            values.setdefault(f"steps.select.outputs.{flag}", "false")
         values.update({"github.event_name": "pull_request", "steps.selector-controls.outputs.changed": "false",
                        "steps.pr-validation.outputs.reuse_general": actual["reuse_general"]})
 
@@ -1013,3 +1015,15 @@ def test_general_selector_and_evidence_proof_uses_its_unique_actual_header(push,
         steps = {step["name"]: step for step in workflow["jobs"]["test-cli"]["steps"] if "name" in step}
         assert resolve(steps["Quick CLI checks"]["if"]) == "true"
         assert resolve(steps["Test guest environment and real tmux contracts"]["if"]) == "true"
+
+
+@pytest.mark.parametrize("group", ["package_tests", "harness_tests", "workflow_tests"])
+def test_general_reuse_cannot_substitute_an_unrelated_successful_suite(group):
+    selected = {group: "true"}
+    witnesses = reuse.required_witnesses(selected, "general")
+    job = {"name": reuse.JOB_NAMES["general"], "steps": [
+        {"name": name, "conclusion": "success"} for name in witnesses]}
+    assert reuse.matching_witness_selection([job], selected, "general")
+    assert not reuse.matching_witness_selection([job], {"quick_addons": "true"}, "general")
+    for other in {"package_tests", "harness_tests", "workflow_tests"} - {group}:
+        assert not reuse.matching_witness_selection([job], {other: "true"}, "general")

@@ -29,8 +29,12 @@ jobs:
     outputs:
       cli: ${{ steps.select.outputs.cli }}
       # Addons reuse does not qualify Quick CLI checks.
-      general_cli_tests: ${{ steps.select.outputs.addons }}
+      general_cli_tests: ${{ steps.select.outputs.addons == 'true' && steps.select.outputs.focused_addons != 'true' }}
       shell_contract_tests: ${{ steps.select.outputs.shell_contract_tests == 'true' }}
+      dispatch_tests: ${{ steps.select.outputs.dispatch_tests == 'true' }}
+      package_tests: ${{ steps.select.outputs.addons == 'true' && (steps.select.outputs.focused_addons != 'true' || steps.select.outputs.package_tests == 'true') && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.pr-validation.outputs.reuse_general != 'true') }}
+      harness_tests: ${{ steps.select.outputs.addons == 'true' && (steps.select.outputs.focused_addons != 'true' || steps.select.outputs.harness_tests == 'true') && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.pr-validation.outputs.reuse_general != 'true') }}
+      workflow_tests: ${{ steps.select.outputs.addons == 'true' && (steps.select.outputs.focused_addons != 'true' || steps.select.outputs.workflow_tests == 'true') && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.pr-validation.outputs.reuse_general != 'true') }}
       addons: ${{ steps.select.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.pr-validation.outputs.reuse_general != 'true') }}
       lint: ${{ steps.select.outputs.lint }}
       site: ${{ steps.select.outputs.site }}
@@ -126,7 +130,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           VALIDATION_WORKFLOW: .github/workflows/ci.yml
           NATIVE_SELECTION: >-
-            {"general":"true","quick_addons":"${{ steps.select.outputs.addons == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request') }}","native_input_tests":"${{ steps.select.outputs.native_input_tests == 'true' || steps.selector-controls.outputs.changed == 'true' }}","selector_controls":"${{ steps.selector-controls.outputs.changed == 'true' && steps.select.outputs.addons != 'true' }}"}
+            {"general":"true","quick_addons":"${{ steps.select.outputs.addons == 'true' && steps.select.outputs.focused_addons != 'true' && (github.event_name == 'push' || github.event_name == 'pull_request') }}","package_tests":"${{ steps.select.outputs.addons == 'true' && steps.select.outputs.focused_addons == 'true' && steps.select.outputs.package_tests == 'true' }}","harness_tests":"${{ steps.select.outputs.addons == 'true' && steps.select.outputs.focused_addons == 'true' && steps.select.outputs.harness_tests == 'true' }}","workflow_tests":"${{ steps.select.outputs.addons == 'true' && steps.select.outputs.focused_addons == 'true' && steps.select.outputs.workflow_tests == 'true' }}","native_input_tests":"${{ steps.select.outputs.native_input_tests == 'true' || steps.selector-controls.outputs.changed == 'true' }}","selector_controls":"${{ steps.selector-controls.outputs.changed == 'true' && steps.select.outputs.addons != 'true' }}"}
         run: |
           if ! timeout 60s python3 tools/reuse_native_validation.py; then
             echo 'Equivalent selector proof unavailable; retain the selected checks.'
@@ -231,28 +235,74 @@ jobs:
 
       - name: Quick runner and workflow checks
         if: needs.ci-changes.outputs.addons == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        env:
+          PACKAGE_TESTS: ${{ needs.ci-changes.outputs.package_tests }}
+          HARNESS_TESTS: ${{ needs.ci-changes.outputs.harness_tests }}
+          WORKFLOW_TESTS: ${{ needs.ci-changes.outputs.workflow_tests }}
         run: |
-          # Package fixtures own separate roots. Run their real installer and
-          # retry controls alongside the other quick checks on this runner.
-          uv run --frozen pytest -q tests/test_host_packages.py tests/test_public_installer.py \
-            --basetemp "$RUNNER_TEMP/quick-packages" --durations=20 &
-          packages_pid=$!
+          pids=()
+          if [ "$PACKAGE_TESTS" = true ]; then
+            rm -f "$RUNNER_TEMP/package_tests-passed"
+            (uv run --frozen pytest -q \
+              tests/test_host_packages.py \
+              tests/test_public_installer.py \
+              --basetemp "$RUNNER_TEMP/quick-packages" --durations=20 && touch "$RUNNER_TEMP/package_tests-passed") &
+            pids+=("$!")
+          fi
+          if [ "$HARNESS_TESTS" = true ]; then
+            rm -f "$RUNNER_TEMP/harness_tests-passed"
+            (uv run --frozen pytest -q \
+              tests/test_blackbox_containment.py \
+              tests/test_blackbox_guest_exec.py \
+              tests/test_blackbox_harness.py \
+              tests/test_blackbox_listener_restart.py \
+              tests/test_blackbox_sinkhole.py \
+              tests/test_claude_smoke.py \
+              tests/test_installed_host_smoke.py \
+              tests/test_kvm_p1_route.py \
+              tests/test_native_runtime_dependency.py \
+              tests/test_p2_installed_fixture.py \
+              tests/test_retained_hardware.py \
+              tests/test_trusted_claude_blackbox.py \
+              --basetemp "$RUNNER_TEMP/quick-harness" --durations=20 && touch "$RUNNER_TEMP/harness_tests-passed") &
+            pids+=("$!")
+          fi
+          if [ "$WORKFLOW_TESTS" = true ]; then
+            rm -f "$RUNNER_TEMP/workflow_tests-passed"
+            (uv run --frozen pytest -q \
+              tests/test_blackbox_cadence_contract.py \
+              tests/test_blackbox_catalogue.py \
+              tests/test_blackbox_changes.py \
+              tests/test_blackbox_execution_receipt.py \
+              tests/test_ci_selection.py \
+              tests/test_claude_blackbox_events.py \
+              tests/test_proxy_rust_ci_events.py \
+              tests/test_workflow_action_pins.py \
+              --basetemp "$RUNNER_TEMP/quick-workflows" --durations=20 && touch "$RUNNER_TEMP/workflow_tests-passed") &
+            pids+=("$!")
+          fi
           status=0
-          uv run --frozen pytest -q tests/test_blackbox_harness.py tests/test_blackbox_sinkhole.py \
-            tests/test_blackbox_containment.py \
-            tests/test_blackbox_catalogue.py tests/test_blackbox_execution_receipt.py \
-            tests/test_blackbox_guest_exec.py tests/test_blackbox_listener_restart.py tests/test_retained_hardware.py \
-            tests/test_claude_smoke.py \
-            tests/test_blackbox_changes.py \
-            tests/test_trusted_claude_blackbox.py \
-            tests/test_claude_blackbox_events.py \
-            tests/test_kvm_p1_route.py tests/test_p2_installed_fixture.py \
-            tests/test_installed_host_smoke.py tests/test_blackbox_cadence_contract.py \
-            tests/test_proxy_rust_ci_events.py tests/test_ci_selection.py tests/test_workflow_action_pins.py \
-            tests/test_native_runtime_dependency.py \
-            --basetemp "$RUNNER_TEMP/quick-workflows" --durations=20 || status=$?
-          wait "$packages_pid" || status=$?
+          for pid in "${pids[@]}"; do
+            if wait "$pid"; then
+              :
+            else
+              code=$?
+              if [ "$status" = 0 ]; then status=$code; fi
+            fi
+          done
           exit "$status"
+
+      - name: Quick package and installer checks
+        if: needs.ci-changes.outputs.package_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        run: test -f "$RUNNER_TEMP/package_tests-passed"
+
+      - name: Quick blackbox harness checks
+        if: needs.ci-changes.outputs.harness_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        run: test -f "$RUNNER_TEMP/harness_tests-passed"
+
+      - name: Quick workflow and artifact checks
+        if: needs.ci-changes.outputs.workflow_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        run: test -f "$RUNNER_TEMP/workflow_tests-passed"
 
       - name: Download production native test inputs
         if: needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
@@ -524,6 +574,13 @@ jobs:
       - name: Install dependencies
         if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true' || needs.ci-changes.outputs.native_input_tests == 'true'
         run: uv sync --frozen --group dev
+
+      - name: Test Dispatch generation and command contracts
+        if: needs.ci-changes.outputs.dispatch_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        run: >-
+          uv run --frozen pytest -q cli/tests/test_coord_dispatch.py
+          cli/tests/test_coord_dispatch_schedule.py tests/test_check_dispatch_site.py
+          --basetemp "$RUNNER_TEMP/dispatch-contracts" --durations=10
 
       - name: Check Python syntax
         if: needs.ci-changes.outputs.lint == 'true'
