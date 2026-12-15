@@ -11,14 +11,13 @@ import sys
 from pathlib import Path
 
 import pytest
-import yaml
 
 from scripts import select_ci_checks
 from tools import reuse_native_validation as reuse
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
-RECHECK_WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/native-validation-recheck.yml").read_text())
+WORKFLOW = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+RECHECK_WORKFLOW = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/native-validation-recheck.yml").read_text())
 FLAGS = dict.fromkeys(
     (
         "rust",
@@ -76,7 +75,7 @@ def push(tmp_path):
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=source, text=True).strip()
 
-    git("init", "-q")
+    git("init", "-q", "--template=")
     git("config", "user.name", "CI fixture")
     git("config", "user.email", "fixture@example.invalid")
     git("add", ".")
@@ -475,7 +474,7 @@ def test_reuse_wiring_keeps_producers_and_unknown_diff_refusal():
     assert "reuse_macos != 'true'" in jobs["macos-pr"]["if"]
     assert "reuse_hyperlight != 'true'" in jobs["hyperlight-adapter"]["if"]
     adapter = jobs["hyperlight-adapter"]
-    called = yaml.safe_load((ROOT / adapter["uses"]).read_text())["jobs"]["check"]
+    called = select_ci_checks.parse_workflow_yaml((ROOT / adapter["uses"]).read_text())["jobs"]["check"]
     assert not any("upload-artifact" in step.get("uses", "") for step in called["steps"])
     assert reuse.HYPERLIGHT_JOBS == tuple(
         f"{adapter['name']} / {called['name'].replace('${{ matrix.os }}', platform)}"

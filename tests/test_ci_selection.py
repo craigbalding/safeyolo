@@ -15,6 +15,9 @@ import yaml
 
 from scripts import select_ci_checks
 
+# Use the safe C emitter for large workflow fixtures when available.
+WORKFLOW_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -43,12 +46,16 @@ def write_candidate(path):
 
 @pytest.mark.parametrize("filename", ["ci.yml", "proxy-rust.yml", "pages.yml", "dispatch-publication.yml"])
 @pytest.mark.parametrize("python_fallback", [False, True])
-def test_workflow_yaml_loader_preserves_standard_safe_values(monkeypatch, filename, python_fallback):
+@pytest.mark.parametrize("dumper", [yaml.SafeDumper, WORKFLOW_DUMPER])
+def test_workflow_yaml_loader_preserves_standard_safe_values(monkeypatch, filename, python_fallback, dumper):
     source = (ROOT / ".github/workflows" / filename).read_bytes()
     expected = yaml.safe_load(source)
+    dumped = yaml.dump(expected, Dumper=dumper)
+    assert yaml.safe_load(dumped) == expected
     if python_fallback:
         monkeypatch.delattr(yaml, "CSafeLoader", raising=False)
     assert select_ci_checks.parse_workflow_yaml(source) == expected
+    assert select_ci_checks.parse_workflow_yaml(dumped) == expected
 
 
 @pytest.mark.parametrize("source", [b"jobs: [unclosed", b"!!python/tuple [1, 2]"])
@@ -66,7 +73,7 @@ def git(root, *args):
 
 @pytest.fixture
 def history(tmp_path):
-    git(tmp_path, "init", "-q")
+    git(tmp_path, "init", "-q", "--template=")
     git(tmp_path, "config", "user.name", "CI selection test")
     git(tmp_path, "config", "user.email", "ci-test@example.invalid")
     (tmp_path / "website").mkdir()
@@ -385,7 +392,7 @@ def test_macos_coord_proof_command_records_only_its_matching_git_source(history,
         workflow["jobs"]["macos-pr"]["env"]["RUSTFLAGS"] = "different flags"
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
-    path.write_text(yaml.safe_dump(workflow))
+    path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     script = root / "scripts/select_ci_checks.py"
     script.parent.mkdir()
     shutil.copyfile(ROOT / "scripts/select_ci_checks.py", script)
@@ -437,7 +444,7 @@ def test_shared_macos_workflow_selects_the_transferred_library_and_platform_proo
         build["run"] = f'{prefix} --bin safeyolo-coord --bin safeyolo --bin safeyolo-proxy --message-format=json > "$RUNNER_TEMP/coord-build.json"\n' + "\n".join(lines[2:]) + "\n"
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
-    path.write_text(yaml.safe_dump(before))
+    path.write_text(yaml.dump(before, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "separate Mac producer base")
     base = git(root, "rev-parse", "HEAD")
@@ -445,7 +452,7 @@ def test_shared_macos_workflow_selects_the_transferred_library_and_platform_proo
         current["jobs"]["macos-pr"]["steps"].append({"name": "Unclassified Mac probe", "run": "false"})
     elif with_unknown == "output":
         current["jobs"]["macos-pr"]["outputs"]["unclassified"] = "${{ steps.unclassified.outputs.value }}"
-    path.write_text(yaml.safe_dump(current))
+    path.write_text(yaml.dump(current, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "shared Mac producer and fallback")
     if with_unknown:
@@ -501,7 +508,7 @@ def test_shared_linux_coord_workflow_preserves_transferred_proof(history, event,
                                         if step.get("name") not in {
                                             "Record the required host and guest Coord inputs",
                                             "Retain the required host and guest Coord inputs"}]
-    path.write_text(yaml.safe_dump(workflow))
+    path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "separate Linux producers")
     base = git(root, "rev-parse", "HEAD")
@@ -519,7 +526,7 @@ def test_shared_linux_coord_workflow_preserves_transferred_proof(history, event,
             step = next(step for step in candidate["jobs"][job]["steps"]
                         if step.get("name") == name)
             step["if"] = "false"
-    path.write_text(yaml.safe_dump(candidate))
+    path.write_text(yaml.dump(candidate, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "share the required Linux proof")
     if altered:
@@ -681,7 +688,7 @@ def test_ubuntu_coalescing_does_not_select_unchanged_macos_assertions(history, e
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
     candidate = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
-    before = select_ci_checks.parse_workflow_yaml(yaml.safe_dump(candidate))
+    before = copy.deepcopy(candidate)
     job = before["jobs"]["native-process-contracts"]
     job["if"] = (
         "needs.native-changes.outputs.rust != 'true' && "
@@ -698,11 +705,11 @@ def test_ubuntu_coalescing_does_not_select_unchanged_macos_assertions(history, e
     budget = next(step for step in before["jobs"]["policy-control"]["steps"]
                   if step.get("name") == "Test budget enforcement and Agent API boundaries")
     budget["run"] += " --maxfail=1"
-    path.write_text(yaml.safe_dump(before))
+    path.write_text(yaml.dump(before, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "separate Ubuntu process runner")
     base = git(root, "rev-parse", "HEAD")
-    path.write_text(yaml.safe_dump(candidate))
+    path.write_text(yaml.dump(candidate, Dumper=WORKFLOW_DUMPER))
     if filename:
         fixture = root / "tests/proxy_contracts" / filename
         fixture.parent.mkdir(parents=True)
@@ -802,7 +809,7 @@ def test_independent_path_conditions_require_complete_change(history, workflow_n
             step["run"] += " --strict-markers"
         elif case == "mixed-native-unknown":
             candidate["jobs"]["macos-pr"]["steps"].append({"name": "Unmapped preparation", "run": "true"})
-        native.write_text(yaml.safe_dump(candidate))
+        native.write_text(yaml.dump(candidate, Dumper=WORKFLOW_DUMPER))
     elif case == "mixed-native-lock":
         lock = root / "proxy/Cargo.lock"
         lock.write_text(lock.read_text() + '\n[[package]]\nname = "unclassified-local-root"\nversion = "0.1.0"\n')
@@ -968,12 +975,12 @@ def test_shared_workflow_changes_only_select_hyperlight_for_a_producer(history, 
     changed.parent.mkdir(parents=True)
     if path == ".github/workflows/proxy-rust.yml":
         workflow = select_ci_checks.parse_workflow_yaml((ROOT / path).read_text())
-        changed.write_text(yaml.safe_dump(workflow))
+        changed.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
         git(root, "add", ".")
         git(root, "commit", "-qm", "classified native workflow base")
         base = git(root, "rev-parse", "HEAD")
         workflow["env"]["RUSTFLAGS"] = "--cfg fixture_build"
-        changed.write_text(yaml.safe_dump(workflow))
+        changed.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     else:
         changed.write_text("# workflow fixture\n")
     git(root, "add", ".")
@@ -1186,7 +1193,7 @@ def test_focused_workspace_cache_additions_select_consumers_and_refuse_unknown_i
     root, _ = history
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
-    candidate = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    candidate = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
     previous = copy.deepcopy(candidate)
     names = {"Restore focused workspace outputs", "Restore matching source times and enable incremental compilation",
              "Prune superseded focused incremental sessions", "Save focused workspace outputs"}
@@ -1196,7 +1203,7 @@ def test_focused_workspace_cache_additions_select_consumers_and_refuse_unknown_i
             prepare["name"] = "Use the runner CPUs and warm incremental outputs"
             prepare["run"] = prepare["run"].removeprefix("python3 scripts/cargo_cache_source_times.py restore proxy/target\n")
         job["steps"] = [step for step in job.get("steps", []) if step.get("name") not in names]
-    path.write_text(yaml.safe_dump(previous))
+    path.write_text(yaml.dump(previous, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow before focused workspace caching")
     base = git(root, "rev-parse", "HEAD")
@@ -1216,7 +1223,7 @@ def test_focused_workspace_cache_additions_select_consumers_and_refuse_unknown_i
         next(step for step in steps if step.get("name") == "Restore matching source times and enable incremental compilation")["if"] = "true"
     elif defect == "preparation-command":
         next(step for step in steps if step.get("name") == "Restore matching source times and enable incremental compilation")["run"] += "printf '%s\\n' unclassified-cache-command > \"$RUNNER_TEMP/extra-command\"\n"
-    path.write_text(yaml.safe_dump(changed))
+    path.write_text(yaml.dump(changed, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "focused workspace cache change")
     if defect:
@@ -1299,7 +1306,7 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
             "name": "Validate native workflow contracts before build preparation",
             "run": "uv run --frozen pytest -q tests/test_proxy_rust_ci_events.py",
         })
-    path.write_text(yaml.safe_dump(workflow))
+    path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow comparison base")
     base = git(root, "rev-parse", "HEAD")
@@ -1383,7 +1390,7 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
         workflow["env"]["RUSTFLAGS"] = "--cfg fixture_build"
     if change == "new-job":
         workflow["jobs"]["unclassified-consumer"] = {"runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}
-    path.write_text(yaml.safe_dump(workflow))
+    path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     if change == "malformed":
         path.write_text("jobs: [\n")
     elif change == "unreadable":
@@ -1483,7 +1490,7 @@ def test_desktop_workflow_move_selects_shared_process_consumers(history, event, 
             {"name": "Test native desktop presentation and host entry", "if": "needs.native-changes.outputs.rust == 'true'",
              "working-directory": "proxy", "run": "../scripts/cargo_with_space.sh test --release --locked --test desktop_native"},
         ]
-    path.write_text(yaml.safe_dump(previous))
+    path.write_text(yaml.dump(previous, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "desktop Rust and approval process consumers")
     base = git(root, "rev-parse", "HEAD")
@@ -1504,7 +1511,7 @@ def test_desktop_workflow_move_selects_shared_process_consumers(history, event, 
         process["if"] = "false"
     elif change == "unknown-step":
         process["steps"].append({"name": "Unmapped preparation", "run": "true"})
-    path.write_text(yaml.safe_dump(current))
+    path.write_text(yaml.dump(current, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "desktop executable consumers and shared prerequisites")
     if change.startswith("unknown-"):
@@ -1548,7 +1555,7 @@ def test_agent_lifecycle_workflow_move_selects_process_consumers(history, event,
                 step["run"] = step["run"].replace(lifecycle, "")
             if step.get("name") == "Test focused native boundaries":
                 step["run"] += "../scripts/cargo_with_space.sh test --release --locked --test command_centre_lifecycle\n"
-    path.write_text(yaml.safe_dump(previous, sort_keys=False))
+    path.write_text(yaml.dump(previous, sort_keys=False, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "compiled Admin lifecycle journey")
     base = git(root, "rev-parse", "HEAD")
@@ -1556,7 +1563,7 @@ def test_agent_lifecycle_workflow_move_selects_process_consumers(history, event,
         step = next(step for step in current["jobs"]["focused-pr"]["steps"]
                     if step.get("name") == "Test focused native boundaries")
         step["run"] += "echo unknown-command\n"
-    path.write_text(yaml.safe_dump(current, sort_keys=False))
+    path.write_text(yaml.dump(current, sort_keys=False, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "process Admin lifecycle journey")
     general, _ = run_general(root, base, event)
@@ -1581,7 +1588,7 @@ def test_native_checkout_keeps_action_identity(history, event, replacement, reus
         fallback = workflow["jobs"]["coord-client-macos"]
         fallback["needs"].remove("recheck-macos")
         fallback["if"] = select_ci_checks.MACOS_COORD_PRIMARY_FALLBACK_IF
-    path.write_text(yaml.safe_dump(workflow))
+    path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "before checkout change")
     base = git(root, "rev-parse", "HEAD")
@@ -1594,7 +1601,7 @@ def test_native_checkout_keeps_action_identity(history, event, replacement, reus
                             else "./.github/actions/unclassified-fixture")
         if replacement == "renamed-action":
             checkout["name"] = "Unclassified checkout"
-    path.write_text(yaml.safe_dump(workflow))
+    path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "change checkout")
     if replacement != "new-pin":
@@ -1615,13 +1622,13 @@ def test_actual_selection_installs_yaml_only_for_workflow_changes(history, event
     native = root / ".github/workflows/proxy-rust.yml"
     native.parent.mkdir(parents=True)
     definition = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
-    native.write_text(yaml.safe_dump(definition))
+    native.write_text(yaml.dump(definition, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow parser base")
     base = git(root, "rev-parse", "HEAD")
     if change == "workflow":
         definition["env"]["RUSTFLAGS"] = "--cfg fixture_build"
-        native.write_text(yaml.safe_dump(definition))
+        native.write_text(yaml.dump(definition, Dumper=WORKFLOW_DUMPER))
     elif change == "general-workflow":
         (native.parent / "ci.yml").write_text("candidate\n")
     else:
@@ -2378,7 +2385,7 @@ def test_ci_input_move_selects_its_controls_and_keeps_other_workflow_changes_bro
     root, _ = history
     target = root / ".github/workflows/ci.yml"
     target.parent.mkdir(parents=True)
-    target.write_text(yaml.safe_dump(ci_before_input_move()))
+    target.write_text(yaml.dump(ci_before_input_move(), Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "serial proof consumer")
     base = git(root, "rev-parse", "HEAD")
@@ -2395,7 +2402,7 @@ def test_ci_input_move_selects_its_controls_and_keeps_other_workflow_changes_bro
         lint["name"] = "Other checks"
     elif change == "cli-command":
         after["jobs"]["test-cli"]["steps"][-1]["run"] = "true"
-    target.write_text(yaml.safe_dump(after))
+    target.write_text(yaml.dump(after, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "independent proof budgets")
     selected, _ = run_general(root, base, event)
@@ -2505,7 +2512,7 @@ def test_required_selector_tests_follow_the_git_diff(history, event, path, selec
         budget = next(step for step in workflow["jobs"]["policy-control"]["steps"]
                       if step.get("name") == "Test budget enforcement and Agent API boundaries")
         budget["run"] += " --maxfail=1"
-        changed.write_text(yaml.safe_dump(workflow))
+        changed.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     else:
         write_candidate(changed)
     git(root, "add", ".")
@@ -3180,7 +3187,7 @@ def test_existing_library_steps_allow_only_the_runtime_package_move(history, eve
             else "Test the Linux host gateway")
     previous_step = next(step for step in before["jobs"][job_key]["steps"] if step.get("name") == name)
     previous_step["run"] = previous_step["run"].replace("-p safeyolo-proxy-runtime --lib", "-p safeyolo-proxy --lib")
-    path.write_text(yaml.safe_dump(before))
+    path.write_text(yaml.dump(before, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "existing library consumer")
     base = git(root, "rev-parse", "HEAD")
@@ -3193,7 +3200,7 @@ def test_existing_library_steps_allow_only_the_runtime_package_move(history, eve
     elif change == "unknown-position":
         steps.remove(step)
         steps.insert(0, step)
-    path.write_text(yaml.safe_dump(candidate))
+    path.write_text(yaml.dump(candidate, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "move library command to runtime package")
     if change != "runtime-target":
@@ -3247,7 +3254,7 @@ def test_native_admission_additions_preserve_other_triggers(history, event, chan
     triggers = workflow.get("on", workflow.get(True))
     embedded = {"install.sh", "contrib/codex-command.sh", "contrib/safeyolo-coord-mcp-launcher.sh", "scripts/native_package.sh"}
     triggers["pull_request"]["paths"] = [item for item in triggers["pull_request"]["paths"] if item not in embedded]
-    path.write_text(yaml.safe_dump(workflow))
+    path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "native admission base")
     base = git(root, "rev-parse", "HEAD")
@@ -3267,7 +3274,7 @@ def test_native_admission_additions_preserve_other_triggers(history, event, chan
         triggers["schedule"] = [{"cron": "0 12 * * *"}]
     else:
         triggers["workflow_dispatch"] = {"inputs": {"extra": {"type": "boolean"}}}
-    path.write_text(yaml.safe_dump(workflow))
+    path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "native admission change")
     if change == "owned-paths":
@@ -3289,7 +3296,7 @@ def test_proxy_dependency_workflow_checks_select_their_actual_consumers(history,
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
     candidate = select_ci_checks.parse_workflow_yaml((ROOT / path.relative_to(root)).read_text())
-    before = select_ci_checks.parse_workflow_yaml(yaml.safe_dump(candidate))
+    before = copy.deepcopy(candidate)
     name = ("Test the affected proxy library after a shared build" if job_key == "focused-pr"
             else "Test the changed macOS proxy dependency closure")
     job = before["jobs"][job_key]
@@ -3300,7 +3307,7 @@ def test_proxy_dependency_workflow_checks_select_their_actual_consumers(history,
         for step in job["steps"]:
             if step.get("name") in setup:
                 step["if"] = "needs.native-changes.outputs.rust == 'true'"
-    path.write_text(yaml.safe_dump(before))
+    path.write_text(yaml.dump(before, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow before scoped proxy checks")
     base = git(root, "rev-parse", "HEAD")
@@ -3315,7 +3322,7 @@ def test_proxy_dependency_workflow_checks_select_their_actual_consumers(history,
         source = root / "proxy/src/http.rs"
         source.parent.mkdir(parents=True)
         source.write_text("changed native source\n")
-    path.write_text(yaml.safe_dump(candidate))
+    path.write_text(yaml.dump(candidate, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "scoped proxy checks")
     if change.startswith("unknown-"):
@@ -3397,7 +3404,7 @@ def test_diagnostic_references_only_select_lint(history, name, event):
     assert_no_native_producers(native, event)
     selected, _ = run_general(root, base, event)
     assert {key for key, value in selected.items() if value == "true"} == {"lint"}
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())
     steps = workflow["jobs"]["lint"]["steps"]
     step = next(s for s in steps if s.get("name") == "Check generated diagnostic references")
     assert step["if"] == "needs.ci-changes.outputs.lint == 'true'"

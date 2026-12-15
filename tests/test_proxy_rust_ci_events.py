@@ -18,6 +18,9 @@ import yaml
 from scripts import diagnose_ci_apt, select_ci_checks
 from tools.assurance.blackbox_changes import referenced_helpers
 
+# Use the safe C emitter for large workflow fixtures when available.
+WORKFLOW_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "proxy-rust.yml"
 
 
@@ -841,7 +844,7 @@ def test_quick_coord_fixture_preserves_producer_and_consumer_failures(tmp_path, 
     tools.mkdir()
     shutil.copyfile(WORKFLOW.parents[2] / "tools/review_evidence.py", tools / "review_evidence.py")
     (tmp_path / ".gitignore").write_text("*\n")
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "init", "-q", "--template="], cwd=tmp_path, check=True)
     subprocess.run(["git", "add", "-f", ".gitignore"], cwd=tmp_path, check=True)
     subprocess.run(["git", "-c", "user.name=CI test", "-c", "user.email=ci@example.invalid",
                     "commit", "-qm", "fixture"], cwd=tmp_path, check=True)
@@ -1549,7 +1552,7 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     shutil.copyfile(WORKFLOW.parents[2] / "scripts/cargo_cache_source_times.py", scripts / "cargo_cache_source_times.py")
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "init", "-q", "--template="], cwd=tmp_path, check=True)
     result = subprocess.run(["bash", "-e", "-c", enable["run"]], cwd=tmp_path, capture_output=True, text=True,
                             env=dict(os.environ, GITHUB_ENV=str(environment), RUNNER_TEMP=str(tmp_path),
                                      CARGO_TARGET_DIR=str(tmp_path / "target"), CARGO_INCREMENTAL="0"))
@@ -1601,7 +1604,7 @@ def test_focused_runtime_cache_keeps_outputs_and_only_restores_matching_source_t
         assert eval(condition.replace("&&", " and "), {"__builtins__": {}, "true": True, "false": False}) == expected
 
     (tmp_path / "scripts").symlink_to(WORKFLOW.parents[2] / "scripts", target_is_directory=True)
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "init", "-q", "--template="], cwd=tmp_path, check=True)
     unchanged, changed = (tmp_path / name for name in ("unchanged.rs", "changed.rs"))
     for source in (unchanged, changed):
         source.write_text("original source")
@@ -1774,7 +1777,7 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
         return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
 
     paths = (path,) if isinstance(path, str) else path
-    git("init", "-q")
+    git("init", "-q", "--template=")
     (tmp_path / "base").touch()
     (tmp_path / "proxy").mkdir()
     (tmp_path / "proxy/Cargo.lock").write_bytes((WORKFLOW.parents[2] / "proxy/Cargo.lock").read_bytes())
@@ -1782,7 +1785,7 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
         workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.read_text())
         native_workflow = tmp_path / ".github/workflows/proxy-rust.yml"
         native_workflow.parent.mkdir(parents=True)
-        native_workflow.write_text(yaml.safe_dump(workflow))
+        native_workflow.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     git("add", ".")
     git("-c", "user.name=Runner test", "-c", "user.email=runner@example.invalid",
         "commit", "-qm", "base")
@@ -1793,7 +1796,7 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
         changed.parent.mkdir(parents=True, exist_ok=True)
         if selected_path == ".github/workflows/proxy-rust.yml":
             workflow["env"]["RUSTFLAGS"] = "--cfg fixture_build"
-            changed.write_text(yaml.safe_dump(workflow))
+            changed.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
         else:
             changed.touch()
     git("add", *paths)
@@ -1902,7 +1905,7 @@ def test_guest_verifier_job_uses_its_standalone_manifest():
 
 @pytest.mark.parametrize("count, cargo_exit, expected", [(25, 0, 0), (0, 0, 1), (25, 2, 2)])
 def test_gateway_fixture_check_requires_passing_tests(tmp_path, count, cargo_exit, expected):
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "init", "-q", "--template=", str(tmp_path)], check=True)
     subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=CI fixture", "-c", "user.email=ci@example.invalid",
                     "commit", "-qm", "base", "--allow-empty"], check=True)
     checkout = subprocess.check_output(["git", "-C", str(tmp_path), "rev-parse", "HEAD"], text=True).strip()
@@ -1923,7 +1926,7 @@ def test_pr_change_selection_keeps_both_paths_of_a_renamed_executor_input(tmp_pa
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
 
-    git("init", "-q")
+    git("init", "-q", "--template=")
     original = tmp_path / "host-executor/examples/windows-starter.json"
     original.parent.mkdir(parents=True)
     original.write_bytes((WORKFLOW.parents[2] / "host-executor/examples/windows-starter.json").read_bytes())
