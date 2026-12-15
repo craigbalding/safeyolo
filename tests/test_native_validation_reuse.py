@@ -94,6 +94,7 @@ def push(tmp_path):
         "path": reuse.HOST_WORKFLOW,
         "event": "pull_request",
         "head_sha": pr_head,
+        "head_branch": "feature/proof",
         "head_repository": repository,
         "workflow_id": 30,
         "status": "completed",
@@ -116,7 +117,7 @@ def push(tmp_path):
         "merge_commit_sha": head,
         "merged_at": "2026-12-11T00:03:00Z",
         "base": {"ref": "master", "sha": base, "repo": repository},
-        "head": {"sha": pr_head, "repo": repository},
+        "head": {"sha": pr_head, "ref": "feature/proof", "repo": repository},
     }
     jobs = []
     for key in ("native-changes", "focused-pr", "macos-pr"):
@@ -140,7 +141,7 @@ def push(tmp_path):
         "actions/runs/10/attempts/1": current,
         "actions/jobs/40/logs": f"2026-12-11T00:00:00Z ##[group]Run bash scripts/select_native_checks.sh\n2026-12-11T00:00:00Z   BASE: {base}\n2026-12-11T00:00:00Z   EVENT: pull_request\n2026-12-11T00:00:00Z ##[endgroup]\n",
         f"commits/{head}/pulls?per_page=100": [pr],
-        f"actions/workflows/proxy-rust.yml/runs?event=pull_request&head_sha={pr_head}&per_page=10": {
+        "actions/workflows/proxy-rust.yml/runs?event=pull_request&branch=feature%2Fproof&per_page=10": {
             "workflow_runs": [prior]
         },
         "actions/runs/20/attempts/2": prior,
@@ -197,10 +198,7 @@ print(value if isinstance(value, str) else json.dumps(value))
         return outputs, result
 
     def replace_pr_head(revision):
-        old = pr["head"]["sha"]
         pr["head"]["sha"] = prior["head_sha"] = revision
-        routes[f"actions/workflows/proxy-rust.yml/runs?event=pull_request&head_sha={revision}&per_page=10"] = routes.pop(
-            f"actions/workflows/proxy-rust.yml/runs?event=pull_request&head_sha={old}&per_page=10")
 
     return {
         "routes": routes,
@@ -743,8 +741,9 @@ def test_command_output_cannot_replace_the_actions_selector_header(push):
     assert push["run"]()[0] == {"reuse_linux": "true", "reuse_macos": "true"}
 
 
+@pytest.mark.parametrize("event", ["pull_request", "push"])
 @pytest.mark.parametrize("defect", [None, "test", "fixture", "production", "recipe", "base", "failed", "wrong-pr", "attempt", "broad"])
-def test_same_pr_correction_uses_executed_head_and_unchanged_native_inputs(push, defect):
+def test_same_pr_correction_uses_executed_head_and_unchanged_native_inputs(push, event, defect):
     git = push["git"]
     git("checkout", "-q", push["pr_head"])
     source = Path(git("rev-parse", "--show-toplevel"))
@@ -767,12 +766,24 @@ def test_same_pr_correction_uses_executed_head_and_unchanged_native_inputs(push,
     push["prior"].update(head_branch="feature/proof", pull_requests=[{"number": 1975, "head": {"sha": corrected}}])
     push["routes"]["pulls/1975"] = push["pr"]
     push["routes"]["actions/workflows/proxy-rust.yml/runs?event=pull_request&branch=feature%2Fproof&per_page=10"] = {"workflow_runs": [push["prior"]]}
+    if event == "push":
+        merge = git("commit-tree", git("rev-parse", "HEAD^{tree}"), "-p", push["base"], "-m", "corrected merge")
+        git("update-ref", "HEAD", merge)
+        push["environment"].update(GITHUB_SHA=merge, EVENT="push")
+        push["current"].update(event="push", head_sha=merge, head_branch="master")
+        push["pr"]["merge_commit_sha"] = merge
+        push["prior"]["pull_requests"] = []
+        push["routes"][f"commits/{merge}/pulls?per_page=100"] = [push["pr"]]
+        push["routes"][f"commits/{push['pr_head']}/pulls?per_page=100"] = [copy.deepcopy(push["pr"])]
     if defect == "base":
         push["environment"]["BASE"] = push["pr_head"]
     elif defect == "failed":
         policy["conclusion"] = "failure"
     elif defect == "wrong-pr":
-        push["prior"]["pull_requests"][0]["number"] = 9999
+        if event == "push":
+            push["routes"][f"commits/{push['pr_head']}/pulls?per_page=100"][0]["number"] = 9999
+        else:
+            push["prior"]["pull_requests"][0]["number"] = 9999
     elif defect == "attempt":
         push["routes"]["actions/runs/20/attempts/2"] = dict(push["prior"], run_attempt=3)
     elif defect == "broad":
@@ -782,6 +793,56 @@ def test_same_pr_correction_uses_executed_head_and_unchanged_native_inputs(push,
     assert actual["reuse_linux"] == actual["reuse_macos"] == "false"
     assert push["prior"]["head_sha"] == push["pr_head"]
     if defect is None:
+        assert "/actions/runs/20/attempts/2" in result.stdout
+
+
+@pytest.mark.parametrize("defect", [
+    None, "native-test", "recipe", "production", "branch", "association", "other-merge",
+    "merge-tree", "failed-linux", "missing-linux-witness", "running-linux",
+])
+def test_merge_finds_direct_platform_proof_before_a_selector_correction(push, defect):
+    git = push["git"]
+    git("checkout", "-q", push["pr_head"])
+    source = Path(git("rev-parse", "--show-toplevel"))
+    for path in ("tools/reuse_native_validation.py", "tests/test_native_validation_reuse.py"):
+        (source / path).parent.mkdir(parents=True, exist_ok=True)
+        with (source / path).open("a") as output:
+            output.write("\n# selector correction\n")
+    if defect in {"native-test", "recipe", "production"}:
+        path = {"native-test": "tests/proxy_contracts/test_work_timeline.py",
+                "recipe": ".github/workflows/proxy-rust.yml", "production": "control.rs"}[defect]
+        (source / path).parent.mkdir(parents=True, exist_ok=True)
+        (source / path).write_text("changed native input\n")
+    git("add", ".")
+    git("commit", "-qm", "selector correction")
+    corrected = git("rev-parse", "HEAD")
+    merged_tree = push["tree"] if defect == "merge-tree" else git("rev-parse", "HEAD^{tree}")
+    merge = git("commit-tree", merged_tree, "-p", push["base"], "-m", "corrected merge")
+    git("update-ref", "HEAD", merge)
+    push["environment"]["GITHUB_SHA"] = merge
+    push["current"]["head_sha"] = merge
+    push["pr"]["head"]["sha"] = corrected
+    push["pr"]["merge_commit_sha"] = merge
+    push["routes"][f"actions/workflows/proxy-rust.yml/runs?event=pull_request&head_sha={corrected}&per_page=10"] = {"workflow_runs": []}
+    push["routes"][f"commits/{merge}/pulls?per_page=100"] = [push["pr"]]
+    associated = copy.deepcopy(push["pr"])
+    push["routes"][f"commits/{push['pr_head']}/pulls?per_page=100"] = [] if defect == "association" else [associated]
+    if defect == "branch":
+        push["prior"]["head_branch"] = "other-branch"
+    elif defect == "other-merge":
+        associated["merge_commit_sha"] = "e" * 40
+    linux = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
+    if defect == "failed-linux":
+        linux["conclusion"] = "failure"
+    elif defect == "missing-linux-witness":
+        next(step for step in linux["steps"] if step["name"] == "Test focused runtime logic")["conclusion"] = "skipped"
+    elif defect == "running-linux":
+        linux.update(status="in_progress", conclusion=None, completed_at=None, started_at="2026-12-11T00:01:00Z")
+    values, result = push["run"]()
+    expected = defect is None or defect in {"failed-linux", "missing-linux-witness", "running-linux"}
+    assert values == {"reuse_linux": str(defect is None).lower(), "reuse_macos": str(expected).lower()}, result.stderr
+    if expected:
+        assert push["pr_head"] in result.stdout
         assert "/actions/runs/20/attempts/2" in result.stdout
 
 
@@ -856,7 +917,7 @@ def test_general_selector_and_evidence_proof_uses_its_unique_actual_header(push,
     push["environment"].update(VALIDATION_WORKFLOW=reuse.GENERAL_WORKFLOW,
                                NATIVE_SELECTION=json.dumps(selection))
     push["prior"]["path"] = push["current"]["path"] = reuse.GENERAL_WORKFLOW
-    push["routes"][f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={push['pr_head']}&per_page=10"] = {"workflow_runs": [push["prior"]]}
+    push["routes"]["actions/workflows/ci.yml/runs?event=pull_request&branch=feature%2Fproof&per_page=10"] = {"workflow_runs": [push["prior"]]}
     push["jobs"][0]["steps"] = [{"name": "Select affected checks", "conclusion": "success", "completed_at": "2026-12-11T00:01:00Z"}]
     push["jobs"][:] = push["jobs"][:1]
     job = {"id": 80, "name": reuse.JOB_NAMES["general"], "run_attempt": 2,
