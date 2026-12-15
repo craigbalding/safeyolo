@@ -195,35 +195,34 @@ def selector_base(logs: str, workflow: str = HOST_WORKFLOW, head: str | None = N
     return bases[0]
 
 
-def same_comparison(context: dict, jobs: list[dict], run: dict, cutoff: str) -> bool:
+def same_comparison(context: dict, jobs: list[dict], run: dict, cutoff: str, pr_head: str) -> bool:
     workflow = context.get("workflow", HOST_WORKFLOW)
     witnesses = {"Select relevant native and platform checks" if workflow == HOST_WORKFLOW else "Select affected checks"}
     selectors = [job for job in jobs if successful_job([job], job["name"], witnesses, cutoff, attempt=run["run_attempt"])]
     if len(selectors) != 1:
         return False
     original_base = selector_base(job_logs(selectors[0]["id"]), workflow, run["head_sha"])
-    revisions = (original_base, run["head_sha"])
+    revisions = (original_base, run["head_sha"], pr_head)
     missing = [revision for revision in revisions
                if subprocess.run(["git", "cat-file", "-e", f"{revision}^{{commit}}"],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode]
     if missing:
         capture("git", "fetch", "--no-tags", "origin", *missing)
-    effective_base = capture("git", "merge-base", *revisions).decode().strip()
+    effective_base = capture("git", "merge-base", original_base, run["head_sha"]).decode().strip()
     if context.get("event", "push") == "pull_request":
         return effective_base == capture("git", "merge-base", context["base"], context["head"]).decode().strip()
-    if capture("git", "rev-parse", f"{run['head_sha']}^{{tree}}") != capture("git", "rev-parse", "HEAD^{tree}"):
+    if capture("git", "rev-parse", f"{pr_head}^{{tree}}") != capture("git", "rev-parse", "HEAD^{tree}"):
         return False
     if capture("git", "show", "-s", "--format=%P", context["head"]).decode().strip() != context["base"]:
         return False
     # Raw, unabridged records compare every changed path, mode and blob. Equal
     # final trees and complete diffs bind the actual PR and push check scope.
+    # Per-platform input checks below bind proof from an earlier PR head.
     arguments = ("git", "diff", "--raw", "--no-abbrev", "--no-renames", "-z")
-    return capture(*arguments, effective_base, run["head_sha"]) == capture(*arguments, context["base"], context["head"])
+    return capture(*arguments, effective_base, pr_head) == capture(*arguments, context["base"], context["head"])
 
 
 def same_proof_inputs(context: dict, run: dict, platform: str) -> bool:
-    if context.get("event", "push") != "pull_request":
-        return True
     excluded = set()
     if platform in {"policy", "project", "process_linux", "process_macos"}:
         from scripts.select_ci_checks import NATIVE_INPUT_TESTS
@@ -393,8 +392,7 @@ def reusable_validation(
             return {}, {}
         candidates = [deferred]
     else:
-        scope = (f"branch={quote(pr['head']['ref'], safe='')}" if event == "pull_request"
-                 else f"head_sha={pr['head']['sha']}")
+        scope = f"branch={quote(pr['head']['ref'], safe='')}"
         runs = gh(f"actions/workflows/{workflow.rsplit('/', 1)[-1]}/runs?event=pull_request&{scope}&per_page=10")
         candidates = runs["workflow_runs"][:10]
     return reuse_matching_attempts(context, selection, current, pr, candidates, platforms, deferred_platform)
@@ -414,7 +412,7 @@ def reuse_matching_attempts(context: dict, selection: dict, current: dict, pr: d
         if not matching_attempt(current, run, candidate, pr):
             continue
         jobs = pages(f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100", "jobs")
-        if not same_comparison(context, jobs, run, cutoff):
+        if not same_comparison(context, jobs, run, cutoff, pr["head"]["sha"]):
             continue
         if deferred_platform is not None:
             if (matching_process_selection(jobs, selection, deferred_platform)
@@ -424,7 +422,7 @@ def reuse_matching_attempts(context: dict, selection: dict, current: dict, pr: d
             return {}, {}
         eligible = {platform for platform in platforms - result.keys() if same_proof_inputs(context, run, platform)}
         proved, waiting = validation_results(jobs, selection, cutoff, run, eligible)
-        if event == "pull_request":
+        if event == "pull_request" or run["head_sha"] != pr["head"]["sha"]:
             # A correction does not wait for an older head. Only an already
             # successful job can replace its current proof.
             waiting = {}
@@ -446,7 +444,19 @@ def matching_attempt(current: dict, run: dict, candidate: dict, pr: dict) -> boo
     if current["event"] == "pull_request":
         return (run["head_branch"] == pr["head"]["ref"]
                 and [item["number"] for item in run["pull_requests"]] == [pr["number"]])
-    return run["head_sha"] == pr["head"]["sha"]
+    if run["head_sha"] == pr["head"]["sha"]:
+        return True
+    if run["head_branch"] != pr["head"]["ref"]:
+        return False
+    # Actions can clear pull_requests after a squash merge. Read the commit's
+    # canonical PR association instead of following a reuse report in logs.
+    associated = gh(f"commits/{run['head_sha']}/pulls?per_page=100")
+    matches = [item for item in associated if item["number"] == pr["number"]
+               and item["merge_commit_sha"] == pr["merge_commit_sha"]
+               and item["base"]["ref"] == pr["base"]["ref"]
+               and item["base"]["repo"]["full_name"] == REPOSITORY
+               and item["head"]["repo"]["full_name"] == REPOSITORY]
+    return len(associated) <= 5 and len(matches) == 1
 
 
 def main() -> None:
