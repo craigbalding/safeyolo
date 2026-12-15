@@ -342,6 +342,8 @@ async fn run_inner(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
     let mut preview = false;
     let mut activate = false;
     let mut restarts = Vec::new();
+    let mut before = None;
+    let mut completed_restarts = Vec::new();
     let mut options = arguments.iter();
     while let Some(option) = options.next() {
         if option == "--preview" && !preview && !activate {
@@ -399,6 +401,7 @@ async fn run_inner(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
             let _lock = crate::host_platform::lock_host_state(&root.join("guest-install.lock"))?;
             prepare(root, bundle.as_deref(), release.as_deref(), index.as_deref(), Some(&mut discovered_index)).await?
         };
+        before = Some(prepared.before.clone());
         let mut view = report(root, Ok(prepared.before.clone()), observations(root).await);
         view["proposed"] = proposed(&prepared)?;
         view["release"] = json!(release);
@@ -435,7 +438,7 @@ async fn run_inner(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
             view["outcome"] = json!("preview_only");
             components::show_status(&view)?;
             return Ok(());
-        } else { display_preview(&view); }
+        }
         // Validate names before interrupting any component.
         if !restarts.is_empty() {
             let agents = crate::host_agents::list()?;
@@ -456,14 +459,15 @@ async fn run_inner(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
         if proxy["state"] != "running" || proxy["matches_selected_host"] != true {
             return Err("selected host could not be verified as the running proxy".into());
         }
-        for name in &restarts { restart_agent(root, name).await?; }
+        for name in &restarts {
+            restart_agent(root, name).await?;
+            completed_restarts.push(name.clone());
+        }
         let mut result = report(root, status(root), observations(root).await);
         result["outcome"] = json!("proxy_activated");
         result["agent_restart_commands_completed"] = json!(restarts);
         result["agent_activation"] = json!("inspect observed current-run inputs; other agents retain their inputs until restarted");
-        if interactive {
-            println!("The proxy at {} is running the selected host. Completed agent stop/start commands: {}. Other agents keep their existing inputs.", root.display(), if restarts.is_empty() { "none".to_owned() } else { restarts.join(", ") });
-        } else { components::show_status(&result)?; }
+        show_activation(&result, before.as_ref(), &completed_restarts)?;
         Ok::<_, Error>(())
     }.await;
     if let Err(error) = &result {
@@ -503,7 +507,11 @@ async fn run_inner(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
                 "rollback validates the previous host against retained Coord state and can refuse without changing selection; stop the proxy first if running. Run after_rollback only after rollback succeeds. If refused, keep the selected host and retained store; restart the selected host or use a newer compatible bundle. Rollback does not reverse later store or user-state changes"
             );
         }
-        components::show_status(&failure)?;
+        if activate {
+            show_activation(&failure, before.as_ref(), &completed_restarts)?;
+        } else {
+            components::show_status(&failure)?;
+        }
     }
     result
 }

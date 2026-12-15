@@ -796,6 +796,97 @@ fn select(root: &Path, prepared: &Prepared) -> Result<(), Error> {
     Ok(())
 }
 
+fn show_activation(
+    value: &Value,
+    before: Option<&Value>,
+    restarted: &[String],
+) -> Result<(), Error> {
+    use crate::operator_output::{field, text};
+    if crate::operator_output::json_requested() {
+        return crate::operator_output::json(value);
+    }
+    let succeeded = value["outcome"] == "proxy_activated";
+    if succeeded {
+        println!("Host upgrade succeeded. The proxy is running the selected release.");
+    } else {
+        println!("Host upgrade incomplete.");
+    }
+    field("Instance", &value["root"]);
+    let selected = &value["selected"]["current"];
+    if let Some(commit) = selected["host"]["source_commit"].as_str() {
+        println!(
+            "Selected release: host-{}",
+            commit.get(..12).unwrap_or(commit)
+        );
+    } else {
+        println!("Selected release: unavailable.");
+    }
+    if !succeeded {
+        if value["observed"]["proxy"]["state"] == "running"
+            && value["observed"]["proxy"]["matches_selected_host"] == true
+        {
+            println!(
+                "The proxy is running the selected release. The remaining upgrade steps did not complete."
+            );
+        } else {
+            println!("The selected release is not verified as the running proxy.");
+        }
+        field("Error", &value["error"]);
+        println!(
+            "Inspect this instance before retrying: {} upgrade status",
+            crate::host_lifecycle::recovery_command()?
+        );
+    }
+    match before.filter(|_| selected.is_object()) {
+        Some(before) => {
+            let change = if before["current"]["guest"] == selected["guest"] {
+                "unchanged"
+            } else {
+                "changed"
+            };
+            let guest = if selected["guest"].is_null() {
+                "no managed guest selected".to_owned()
+            } else {
+                text(&selected["guest"]["version"])
+            };
+            println!("Guest selection: {change} ({guest}).");
+        }
+        None => println!("Guest selection: unavailable."),
+    }
+    println!(
+        "Agent stop/start commands completed: {}.",
+        if restarted.is_empty() {
+            "none".to_owned()
+        } else {
+            restarted.join(", ")
+        }
+    );
+    if let Some(agents) = value["observed"]["agents"].as_array() {
+        for agent in agents
+            .iter()
+            .filter(|agent| agent["runtime"]["runtime_state"] != "stopped")
+        {
+            let inputs = if agent["runtime"]["runtime_state"] != "running" {
+                "runtime observation unavailable; input match unknown"
+            } else {
+                match agent["running_inputs"]["matches_selected_inputs"].as_bool() {
+                    Some(true) => "running with the selected inputs",
+                    Some(false) => "running with different inputs",
+                    None => "input observation unavailable; input match unknown",
+                }
+            };
+            println!("Agent {}: {inputs}.", text(&agent["name"]));
+        }
+    } else {
+        println!("Agent input observations unavailable.");
+    }
+    println!(
+        "Details: {} upgrade status --json",
+        crate::host_lifecycle::recovery_command()?
+    );
+    Ok(())
+}
+
 pub(super) fn show_status(value: &Value) -> Result<(), Error> {
     use crate::operator_output::{field, text};
     if crate::operator_output::json_requested() {
