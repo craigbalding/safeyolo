@@ -290,7 +290,7 @@ nodes:
         - path: tests/blackbox/claude_smoke.py
           sha256: e4bce6080e17ac3c1de52f6d7cbac54b4922be8c84c4a715dea2bade825d64bf
         - path: tests/blackbox/installed_sections.py
-          sha256: 569e2e4a94d4e7ea097ed20a9f3a70328fdbd8fd5fcd9f9340ded34f8f9493ee
+          sha256: cad0660ee41618aae3d656b305f6e59e5402d7eb6099728920a69c0ffdf40a65
         - path: tests/blackbox/installed_ingress_pair.py
           sha256: 5c2207f149e59a5821af87a16c4b068f9ee471ccd05713c627f681e6e96c5dad
         - path: tests/blackbox/installed_storage.py

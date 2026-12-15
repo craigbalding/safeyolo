@@ -48,6 +48,7 @@ if __package__:
         _pid_alive,
         _process_start_token,
         _runtime_observation,
+        _socket_accepting,
     )
     from .installed_sections import copy_prepared_nats, owned_processes, prepare_native_instance, surviving_processes
     from .native_credentials import native_cli, store_credential
@@ -61,6 +62,7 @@ else:
         _pid_alive,
         _process_start_token,
         _runtime_observation,
+        _socket_accepting,
     )
     from installed_sections import copy_prepared_nats, owned_processes, prepare_native_instance, surviving_processes
     from native_credentials import native_cli, store_credential
@@ -80,6 +82,97 @@ def check(value: bool, message: str) -> None:
 
 def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def runtime_marker_observation(root: Path, marker: str) -> dict:
+    """Inspect fixed owned paths without exporting configuration or credentials."""
+    path = root / "data" / marker
+    observation = {"path": str(path), "present": None}
+    try:
+        with path.open() as stream:
+            observation["present"] = True
+            content = stream.read(16385)
+        if len(content) > 16384:
+            raise ValueError("runtime marker exceeds observation limit")
+        saved = json.loads(content)
+        if not isinstance(saved, dict):
+            raise ValueError("runtime marker is not an object")
+    except FileNotFoundError:
+        return {"path": str(path), "present": False}
+    except (OSError, ValueError) as exc:
+        observation.update(identity="unavailable", observation_error=f"{type(exc).__name__}: {exc}")
+        return observation
+    try:
+        pid = saved.get("pid")
+        if type(pid) is not int or pid <= 1:
+            raise ValueError("runtime marker has no valid PID")
+        alive = _pid_alive(pid)
+        observation.update(pid=pid, pid_alive=alive)
+        observed_token = _process_start_token(pid) if alive else None
+        observation["observed_start_token"] = observed_token
+        receipt = saved
+        if marker == "ready.json":
+            receipt_path = root / "data/proxy-process.json"
+            observation["receipt_path"] = str(receipt_path)
+            with receipt_path.open() as stream:
+                receipt_content = stream.read(16385)
+            if len(receipt_content) > 16384:
+                raise ValueError("process receipt exceeds observation limit")
+            receipt = json.loads(receipt_content)
+            if not isinstance(receipt, dict):
+                raise ValueError("process receipt is not an object")
+        recorded_token = receipt.get("token")
+        observation["recorded_start_token"] = recorded_token[:256] if isinstance(recorded_token, str) else None
+        observation["receipt_pid"] = receipt.get("pid") if type(receipt.get("pid")) is int else None
+        if receipt.get("pid") != pid:
+            observation["identity"] = "mismatch"
+        elif not alive:
+            observation["identity"] = "stopped"
+        elif observed_token and recorded_token and observed_token != recorded_token:
+            observation["identity"] = "mismatch"
+        elif not observed_token or not recorded_token:
+            observation["identity"] = "unavailable"
+        else:
+            observation["identity"] = "live_matching"
+    except (OSError, ValueError) as exc:
+        observation.update(identity="unavailable", observation_error=f"{type(exc).__name__}: {exc}")
+    listeners = []
+    if marker == "ready.json":
+        listeners = [{"path": str(socket_for(root, agent)), "accepting": _socket_accepting(socket_for(root, agent))}
+                     for agent in ("alice", "bob")]
+    for key in (("admin_port",) if marker == "ready.json" else ("client_port", "monitor_port")):
+        port = saved.get(key)
+        if type(port) is not int or not 0 < port < 65536:
+            continue
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.25):
+                accepting = True
+        except OSError:
+            accepting = False
+        listeners.append({"listener": key, "host": "127.0.0.1", "port": port, "accepting": accepting})
+    observation["listeners"] = listeners
+    return observation
+
+
+def retain_cleanup_result(output: Path, report: dict, primary_error: BaseException | None) -> None:
+    """Retain both failures while the original exception keeps its exit meaning."""
+    errors = report["cleanup_failures"]
+    report["cleanup"] = "failed" if errors else "stopped"
+    if primary_error is None and not errors:
+        return
+    report["result"] = "installed_native_continuity_failed"
+    if primary_error is not None:
+        report.update(error_type=type(primary_error).__name__, error=str(primary_error)[:2000])
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(report, indent=2) + "\n")
+    except OSError as exc:
+        # The stderr fallback must not replace a failure already in flight.
+        print(f"Continuity report write failed: {exc}; {json.dumps(report)}", file=sys.stderr, flush=True)
+        if primary_error is None:
+            raise PreparationError(f"continuity report write failed: {exc}; cleanup: {errors}") from exc
+    if errors and primary_error is None:
+        raise PreparationError("owned cleanup failed: " + "; ".join(errors))
 
 
 def check_provider_lease(stage: str, socket_path: Path, token: str, snapshot: Path,
@@ -1305,6 +1398,7 @@ print(json.dumps({'native_grant_read':True,
               "native replacement reused a prior process identity")
         receipt.checkpoint('return')
     finally:
+        primary_error = sys.exception()
         cleanup_errors = []
         if active is not None:
             try:
@@ -1319,20 +1413,35 @@ print(json.dumps({'native_grant_read':True,
                 print(f"NATS cleanup failed: {type(exc).__name__}: {exc}", flush=True)
                 cleanup_errors.append(str(exc))
         for server, thread in zip((origin, oauth, tls_origin), threads, strict=True):
-            server.shutdown()
-            server.server_close()
-            thread.join(timeout=5)
-            if thread.is_alive():
-                cleanup_errors.append("owned origin is still live")
+            try:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+                if thread.is_alive():
+                    cleanup_errors.append("owned origin is still live")
+            except Exception as exc:
+                cleanup_errors.append(f"owned origin cleanup: {type(exc).__name__}: {exc}")
         for stage in stages:
-            if (_pid_alive(stage["pid"]) and _process_start_token(stage["pid"]) ==
-                    stage["runtime"]["receipt"]["start_token"]):
-                cleanup_errors.append(f"owned native process {stage['pid']} is still live")
-        if any((root / "data" / marker).exists() for marker in (
-                "ready.json", "coord/nats/process.json")):
-            cleanup_errors.append("owned runtime marker remains")
-        if cleanup_errors:
-            raise PreparationError("owned cleanup failed: " + "; ".join(cleanup_errors))
+            try:
+                if _pid_alive(stage["pid"]):
+                    token = _process_start_token(stage["pid"])
+                    if token is None:
+                        cleanup_errors.append(f"cannot verify owned native process {stage['pid']} stopped")
+                    elif token == stage["runtime"]["receipt"]["start_token"]:
+                        cleanup_errors.append(f"owned native process {stage['pid']} is still live")
+            except (OSError, ValueError) as exc:
+                cleanup_errors.append(f"owned process observation: {type(exc).__name__}: {exc}")
+        markers = [runtime_marker_observation(root, marker)
+                   for marker in ("ready.json", "coord/nats/process.json")]
+        cleanup_errors.extend(f"owned runtime marker remains: {row['path']}"
+                              for row in markers if row["present"])
+        cleanup_errors.extend(f"cannot inspect owned runtime marker: {row['path']}"
+                              for row in markers if row["present"] is None)
+        retain_cleanup_result(args.output or args.state_parent / "installed-continuity.json", {
+            "source_revision": args.rust_revision, "state": str(root),
+            "provider_checks": provider_checks, "runtimes": stages,
+            "cleanup_failures": cleanup_errors, "runtime_markers": markers,
+        }, primary_error)
     receipt.checkpoint("cleanup")
     report = {
         "result": "installed_native_continuity_passed", "source_revision": args.rust_revision,

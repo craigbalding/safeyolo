@@ -3216,6 +3216,7 @@ def test_installed_continuity_passes_only_vz_fixed_ports(
         "from selections import PROCEDURES\n"
         "receipt = ProcedureReceipt('continuity', pathlib.Path(args['--output']))\n"
         "for name in PROCEDURES['continuity'][1]: receipt.checkpoint(name)\n"
+        "pathlib.Path(args['--output']).write_text(json.dumps({'cleanup': 'stopped', 'cleanup_failures': []}))\n"
     )
     directory, artifacts = tmp_path / "installed", tmp_path / "artifacts"
     assert installed_sections.run_sections(
@@ -4233,3 +4234,57 @@ def test_installed_identity_probe_checks_selected_uid_and_gid_maps(tmp_path, mon
             module.TestRootlessUidMapping().test_sandbox_root_maps_to_subordinate_host_uid()
     else:
         module.TestRootlessUidMapping().test_sandbox_root_maps_to_subordinate_host_uid()
+
+
+@pytest.mark.parametrize("primary_exit", [1, 2])
+def test_continuity_inner_failure_survives_successful_outer_cleanup(
+    tmp_path, installed_section_commands, primary_exit
+):
+    repository = installed_section_commands
+    (repository / ".venv/bin").mkdir(parents=True)
+    (repository / ".venv/bin/python").symlink_to(sys.executable)
+    driver = repository / "tests/blackbox/installed_state_transition.py"
+    driver.write_text(
+        "import json, pathlib, sys\n"
+        "args = dict(zip(sys.argv[2::2], sys.argv[3::2], strict=True))\n"
+        "root = pathlib.Path(args['--config-dir'])\n"
+        "root.mkdir(parents=True)\n"
+        "pathlib.Path(args['--output']).write_text(json.dumps({\n"
+        f" 'error_type': {'AssertionError' if primary_exit == 1 else 'PreparationError'!r}, 'error': 'original failure',\n"
+        " 'cleanup': 'failed', 'cleanup_failures': ['inner owned marker remained'],\n"
+        " 'runtime_markers': [{'path': str(root / 'data/ready.json'), 'present': True, 'identity': 'stopped'}]}))\n"
+        f"sys.exit({primary_exit})\n"
+    )
+    directory, artifacts = tmp_path / "installed", tmp_path / "artifacts"
+    assert installed_sections.run_sections(
+        "systrap", ("continuity", "isolation"), repository, "a" * 40, directory, artifacts
+    ) == 2
+    report = json.loads((artifacts / "installed-sections.json").read_text())
+    row, = report["sections"]
+    assert row["exit"] == primary_exit and row["result"] == "cleanup_failure"
+    assert row["continuity"]["error"] == "original failure"
+    assert row["continuity"]["error_type"] == ("AssertionError" if primary_exit == 1 else "PreparationError")
+    assert row["continuity"]["runtime_markers"][0]["identity"] == "stopped"
+    assert row["cleanup_failures"] == ["inner owned marker remained"]
+    assert not (directory / "isolation").exists()
+
+
+@pytest.mark.parametrize("primary_exit", [0, 1, 2])
+def test_continuity_missing_report_is_an_observation_gap_with_clean_outer_state(
+    tmp_path, installed_section_commands, primary_exit
+):
+    repository = installed_section_commands
+    (repository / ".venv/bin").mkdir(parents=True)
+    (repository / ".venv/bin/python").symlink_to(sys.executable)
+    driver = repository / "tests/blackbox/installed_state_transition.py"
+    driver.write_text(f"import sys; sys.exit({primary_exit})\n")
+    directory, artifacts = tmp_path / "installed", tmp_path / "artifacts"
+    assert installed_sections.run_sections(
+        "systrap", ("continuity", "isolation"), repository, "a" * 40, directory, artifacts
+    ) == (primary_exit or 2)
+    report = json.loads((artifacts / "installed-sections.json").read_text())
+    first, second = report["sections"]
+    assert first["exit"] == (primary_exit or 2)
+    assert first["cleanup"] == "stopped" and not first["cleanup_failures"]
+    assert first["continuity"]["observation_error"]
+    assert second["result"] == "passed"
