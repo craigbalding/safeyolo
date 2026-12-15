@@ -51,7 +51,7 @@ def main() -> None:
     reason = "explicit integration trigger"
     if args.event == "push":
         # The isolated assurance caller loads only the standard-library predicate.
-        from select_ci_checks import select
+        from select_ci_checks import changed_assurance_fields, select
 
         if not args.base or set(args.base) == {"0"}:
             parser.exit(1, "Cannot select CodeQL checks: missing comparison base.\n")
@@ -65,8 +65,9 @@ def main() -> None:
             parser.exit(1, "Cannot select CodeQL checks: incomplete candidate diff.\n")
         paths = [path.decode("utf-8", errors="surrogateescape") for path in records[1::2]]
         try:
-            select(paths)
-        except ValueError as error:
+            fields = changed_assurance_fields(paths, args.base, args.head, args.event)
+            select(paths, assurance_fields=fields)
+        except (ValueError, subprocess.SubprocessError) as error:
             parser.exit(1, f"Cannot select CodeQL checks: {error}.\n")
         analyze = bool(diff) and select_codeql(diff, args.event)
         reason = "complete candidate diff"

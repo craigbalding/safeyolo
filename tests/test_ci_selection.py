@@ -3807,3 +3807,125 @@ def test_component_step_addition_preserves_mixed_scope_and_refusals(history, eve
             assert selected["rust"] == selected["dispatch_component_tests"] == "true"
         else:
             assert selected["rust"] == selected["guest"] == selected["macos"] == "true"
+
+
+@pytest.fixture
+def assurance_history(history):
+    root, _ = history
+    snapshot = json.loads((ROOT / select_ci_checks.ASSURANCE_SNAPSHOT).read_text())
+    path = root / select_ci_checks.ASSURANCE_SNAPSHOT
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(snapshot))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "trusted assurance snapshot")
+    return root, git(root, "rev-parse", "HEAD"), snapshot
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("field,value", [
+    ("checker_sha256", "0" * 64),
+    ("source_revision", "0" * 40),
+    ("source_files", ["proxy/src/new.rs"]),
+    ("mapped_functions", {"proxy/src/new.rs::authorize": "0" * 64}),
+    ("operations", [{"rule": "rust-network", "path": "proxy/src/new.rs", "symbol": "dial",
+                     "digest": "0" * 64, "text": "TcpStream::connect(address)"}]),
+    ("inputs", {"proxy/Cargo.toml": "0" * 64}),
+    ("map_sha256", "0" * 64),
+])
+def test_assurance_snapshot_fields_keep_independent_checks_without_general_work(assurance_history, event, field, value):
+    root, base, snapshot = assurance_history
+    snapshot[field] = value
+    (root / select_ci_checks.ASSURANCE_SNAPSHOT).write_text(json.dumps(snapshot))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", f"change assurance {field}")
+    selected, stdout = run_general(root, base, event)
+    assert selected == dict.fromkeys(select_ci_checks.CHECKS, "false")
+    assert json.loads(stdout.splitlines()[-1])["assurance_snapshot_fields"] == [field]
+    assert admitted_addon_steps(selected, event) == []
+    assert run_native(root, base, event) == {}
+    # These separate workflows still run. General selection does not approve
+    # the proposed snapshot or replace the checksum and trusted drift checks.
+    checksum = yaml.safe_load((ROOT / ".github/workflows/assurance-map-checksum.yml").read_text())
+    drift = yaml.safe_load((ROOT / ".github/workflows/proxy-assurance.yml").read_text())
+    assert "pull_request_target" in checksum[True]
+    assert "pull_request" in drift[True]
+    assert not checksum["jobs"]["checksum"].get("if")
+    assert not drift["jobs"]["source-drift"].get("if")
+    assert select_ci_checks.ASSURANCE_SNAPSHOT in (ROOT / "tools/assurance/check_map_checksum.py").read_text()
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("other", ["website/index.html", "proxy/src/policy/budgets.rs",
+                                  "tests/test_public_installer.py", "tools/assurance/check.py",
+                                  ".github/workflows/proxy-assurance.yml"])
+def test_assurance_snapshot_mixed_changes_keep_the_union(assurance_history, event, other):
+    root, base, snapshot = assurance_history
+    snapshot["checker_sha256"] = "0" * 64
+    (root / select_ci_checks.ASSURANCE_SNAPSHOT).write_text(json.dumps(snapshot))
+    changed = root / other
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "assurance and another consumer")
+    selected, _ = run_general(root, base, event)
+    assert selected == {key: str(value).lower() for key, value in select_ci_checks.select([other]).items()}
+    native = run_native(root, base, event)
+    if other == "proxy/src/policy/budgets.rs":
+        assert native["policy"] == native["policy_tests"] == native["policy_source"] == "true"
+        assert not native.get("coord") and not native.get("guest_command")
+    else:
+        assert native == {}
+
+
+@pytest.mark.parametrize("damage", ["unknown_field", "missing_field", "not_object", "malformed",
+                                    "symlink", "missing_file", "unknown_path"])
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+def test_unclassified_assurance_input_blocks_before_general_or_native_outputs(assurance_history, damage, event):
+    root, base, snapshot = assurance_history
+    path = root / select_ci_checks.ASSURANCE_SNAPSHOT
+    if damage == "unknown_field":
+        snapshot["unclassified_authority"] = True
+        path.write_text(json.dumps(snapshot))
+    elif damage == "missing_field":
+        del snapshot["checker_sha256"]
+        path.write_text(json.dumps(snapshot))
+    elif damage == "not_object":
+        path.write_text("[]")
+    elif damage == "malformed":
+        path.write_text("{")
+    elif damage == "symlink":
+        path.unlink()
+        path.symlink_to("../../website/index.html")
+    elif damage == "missing_file":
+        path.unlink()
+    else:
+        (path.parent / "unknown.py").write_text("raise RuntimeError('never execute candidate')")
+    # Known mixed work cannot clear an unknown input.
+    (root / "website/index.html").write_text("site also changed\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "unclassified assurance input")
+    for runner, output in ((run_general, "selection"), (run_native, "native-selection")):
+        with pytest.raises(subprocess.CalledProcessError):
+            runner(root, base, event)
+        assert not (root / ".git" / output).exists()
+
+
+def test_assurance_snapshot_comparison_uses_merge_base_and_never_working_files(assurance_history):
+    root, base, snapshot = assurance_history
+    git(root, "checkout", "-qb", "candidate")
+    snapshot["checker_sha256"] = "0" * 64
+    (root / select_ci_checks.ASSURANCE_SNAPSHOT).write_text(json.dumps(snapshot))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "candidate pin")
+    head = git(root, "rev-parse", "HEAD")
+    git(root, "checkout", "-qb", "advanced-base", base)
+    snapshot["source_revision"] = "1" * 40
+    (root / select_ci_checks.ASSURANCE_SNAPSHOT).write_text(json.dumps(snapshot))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "unrelated base baseline change")
+    advanced = git(root, "rev-parse", "HEAD")
+    git(root, "checkout", "--detach", head)
+    (root / select_ci_checks.ASSURANCE_SNAPSHOT).write_text("uncommitted and invalid")
+    selected, stdout = run_general(root, advanced)
+    assert selected == dict.fromkeys(select_ci_checks.CHECKS, "false")
+    assert json.loads(stdout.splitlines()[-1])["assurance_snapshot_fields"] == ["checker_sha256"]

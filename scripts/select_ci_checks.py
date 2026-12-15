@@ -20,6 +20,21 @@ PUBLICATION_WORKFLOW_INPUTS = {
     "tests/test_check_dispatch_site.py",
 }
 CHECKS = (*GENERAL_CHECKS, "native_input_tests")
+ASSURANCE_SNAPSHOT = "tools/assurance/accepted.json"
+# These fields are consumed by the trusted drift and exact-head checksum
+# workflows. Classification does not approve their values or promote a baseline.
+ASSURANCE_SNAPSHOT_FIELDS = {
+    "checker_sha256", "checker_version", "codeowners_sha256", "function_count",
+    "inputs", "map_sha256", "mapped_functions", "operations", "rules_sha256",
+    "schema", "semgrep_version", "source_files", "source_revision", "stale_symbols",
+    "tool_lock_sha256", "workflow_sha256",
+}
+ASSURANCE_CODE_INPUTS = {
+    "tools/assurance/check.py", "tools/assurance/check_map_checksum.py",
+    "tools/assurance/blackbox_changes.py", "tools/assurance/notify_blackbox.py",
+    "tools/assurance/rules.yml", "tools/assurance/rust_dependencies.py",
+    "tools/assurance/test_check.py", "tools/assurance/test_rust_dependencies.py",
+}
 GNU_PROOF_LOOKUP_COMMAND = ('export DEFERRED_PLATFORM="$VALIDATION_JOB"\n'
                         'if ! timeout 60s python3 tools/reuse_native_validation.py; then\n'
                         "  echo 'Queued proof unavailable; retain the selected checks.'\n"
@@ -1461,8 +1476,8 @@ def is_general_test_input(path: str) -> bool:
     """Identify the general test, packaging, lint and workflow consumers."""
     name = Path(path)
     return not path.startswith(("proxy/", "host-executor/", "jobs/", "vm/", "guest/command/", ".cargo/")) and (
-        path in GENERAL_TEST_FILES
-        or (path.startswith(GENERAL_TEST_PREFIXES) and not path.startswith("tools/site/"))
+        path in GENERAL_TEST_FILES or path in ASSURANCE_CODE_INPUTS
+        or (path.startswith(GENERAL_TEST_PREFIXES) and not path.startswith(("tools/site/", "tools/assurance/")))
         or (name.parent == Path("tests") and name.name.startswith("test_") and name.suffix == ".py")
         or (name.parent == Path(".github/workflows") and name.suffix == ".yml"
             and name.stem in GENERAL_WORKFLOWS)
@@ -1502,13 +1517,40 @@ def is_commander_client_input(path: str) -> bool:
     )
 
 
-def select(paths: list[str]) -> dict[str, bool]:
+def changed_assurance_fields(paths: list[str], base: str, head: str, event: str) -> list[str]:
+    """Classify the snapshot as Git data; never import candidate controls."""
+    if ASSURANCE_SNAPSHOT not in paths:
+        return []
+    if event == "pull_request":
+        base = subprocess.check_output(["git", "merge-base", base, head], text=True).strip()
+    snapshots = []
+    for revision in (base, head):
+        entry = subprocess.check_output(
+            ["git", "ls-tree", "-z", revision, "--", ASSURANCE_SNAPSHOT], text=True,
+        )
+        if not entry.startswith(("100644 blob ", "100755 blob ")):
+            raise ValueError(f"assurance snapshot must be a regular Git file at {revision}")
+        snapshot = json.loads(read_git_text(Path.cwd(), revision, ASSURANCE_SNAPSHOT))
+        if not isinstance(snapshot, dict) or set(snapshot) != ASSURANCE_SNAPSHOT_FIELDS:
+            raise ValueError("unclassified assurance snapshot fields; identify their consumers before retrying")
+        snapshots.append(snapshot)
+    before, after = snapshots
+    return sorted(key for key in ASSURANCE_SNAPSHOT_FIELDS if before[key] != after[key])
+
+
+def select(paths: list[str], *, assurance_fields: list[str] | None = None) -> dict[str, bool]:
     """Select known consumers and reject a path whose impact is unclassified."""
     selected = dict.fromkeys(CHECKS, False)
     addon_tests = set()
     for path in paths:
         if "\n" in path or "\r" in path:
             raise ValueError(f"unclassified CI input {path!r}; changed-path records require one line per path")
+        if path == ASSURANCE_SNAPSHOT:
+            if assurance_fields is None:
+                raise ValueError("assurance snapshot requires a complete field comparison")
+            # The independent assurance workflows consume this record. General
+            # CLI, package, harness, lint and site checks do not read its fields.
+            continue
         if path in DISPATCH_PYTHON_TEST_INPUTS:
             # These retained oracles have direct generation and command tests.
             # They do not consume installer or blackbox-harness fixtures.
@@ -1607,6 +1649,7 @@ def main() -> None:
                         help="Write only classified native inputs for the native selector")
     args = parser.parse_args()
     paths: list[str] = []
+    assurance_fields: list[str] = []
     if args.event in ("schedule", "workflow_dispatch"):
         result = dict.fromkeys(CHECKS, True)
         reason = "explicit full integration trigger"
@@ -1626,11 +1669,13 @@ def main() -> None:
             parser.exit(1, "Cannot select CI checks: incomplete changed-path records.\n")
         paths = comparison.stdout.decode("utf-8", errors="surrogateescape").split("\0")[:-1]
         try:
-            result = select(paths)
+            assurance_fields = changed_assurance_fields(paths, args.base, args.head, args.event)
+            result = select(paths, assurance_fields=assurance_fields)
             if ".github/workflows/ci.yml" in paths and ci_input_proof_moved(args.base, args.head, args.event):
-                result = select([path for path in paths if path != ".github/workflows/ci.yml"])
+                result = select([path for path in paths if path != ".github/workflows/ci.yml"],
+                                assurance_fields=assurance_fields)
                 result.update(lint=True, native_input_tests=True)
-        except ValueError as error:
+        except (ValueError, subprocess.SubprocessError) as error:
             parser.exit(1, f"Cannot select CI checks: {error}.\n")
         reason = "complete candidate diff"
     else:
@@ -1649,6 +1694,7 @@ def main() -> None:
         for name, enabled in result.items():
             output.write(f"{name}={str(enabled).lower()}\n")
     print(json.dumps({"reason": reason, "changed_paths": len(paths),
+                      "assurance_snapshot_fields": assurance_fields,
                       "native_paths": len(native_paths), "checks": result,
                       "native_workflow_changed": ".github/workflows/proxy-rust.yml" in paths,
                       "ci_workflow_changed": ".github/workflows/ci.yml" in paths,

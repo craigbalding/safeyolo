@@ -378,3 +378,31 @@ def test_codeql_workflow_keeps_protected_scans_and_existing_failure_semantics():
     }
     assert steps[3]["run"] == 'python3 scripts/check_codeql.py --verify-version "$ACTUAL_CODEQL_VERSION"'
     assert steps[4]["with"] == {"category": "/language:python"}
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("unknown", [False, True])
+def test_assurance_snapshot_keeps_codeql_analysis_and_unknown_input_failure(history, event, unknown):
+    root, _ = history
+    path = root / "tools/assurance/accepted.json"
+    path.parent.mkdir(parents=True)
+    snapshot = json.loads((ROOT / "tools/assurance/accepted.json").read_text())
+    path.write_text(json.dumps(snapshot))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "trusted snapshot")
+    base = git(root, "rev-parse", "HEAD")
+    snapshot["checker_sha256"] = "0" * 64
+    if unknown:
+        snapshot["unclassified_authority"] = True
+    path.write_text(json.dumps(snapshot))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "proposed snapshot")
+    result, selected = run_codeql(root, base, event)
+    if event == "push" and unknown:
+        assert result.returncode != 0 and not selected
+        assert "unclassified assurance snapshot fields" in result.stderr
+    else:
+        # Required PR analysis still runs, including for an unknown input.
+        # Its success cannot clear the separate failed general selection.
+        assert result.returncode == 0, result.stderr
+        assert selected == {"analyze": "true"}
