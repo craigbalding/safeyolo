@@ -822,7 +822,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
 
 **Current existence:** resolved witnesses listed below; no current run inferred.
 
-- [tests/nested-linux/live_mount_backend_proof.py::run_proof](../tests/nested-linux/live_mount_backend_proof.py#L107) — Linux nested installed live mount; user/root backend-specific probes. Evidence: Real nested guests; manual venue.
+- [tests/nested-linux/live_mount_backend_proof.py::run_proof](../tests/nested-linux/live_mount_backend_proof.py#L108) — Linux nested installed live mount; user/root backend-specific probes. Evidence: Real nested guests; manual venue.
   Selection: default `systrap` section `mounts`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections); default `kvm` section `mounts`; default `vz` section `mounts`.
 
 ### BB-23 — Desktop / service sharing
@@ -4613,8 +4613,9 @@ Run as the prepared host account. ROOT must be a fresh candidate installation
 with its proxy and Coord running. BASE must not exist and must be outside ROOT.
 On Mac, use the signed candidate helper, the approved VZ runner and a positive
 SAFEYOLO_VZ_TEST_TIMEOUT_SECONDS deadline. The guest helper must be this candidate.
-The driver creates two synthetic agents, starts no model, and stops its agents
-and proxy on every exit. It deliberately restarts the primary at the end to
+The full Linux proof creates three synthetic agents; other modes create two.
+The driver starts no model and stops its agents and proxy on every exit.
+It deliberately restarts the primary at the end to
 check saved versus live-only intent. The earlier same-session proof is retained.
 
     python3 tests/nested-linux/live_mount_backend_proof.py         --instance-dir /owned/fresh-instance --base /owned/new-result-directory         --candidate FULL_COMMIT
@@ -4623,8 +4624,8 @@ Use --saved-retirement for the focused saved add/update/remove, live change,
 explicit restart and retirement proof. It retains a home marker and checks the
 second agent and unrelated configuration throughout.
 
-The optional --native-test-binary retains the earlier Linux-only backend
-witness. Omit it for product acceptance through the public commands.
+The driver checks the installed candidate and uses its public commands.
+It does not need a Rust test executable.
 
 The live-mount journey builds tests/fixtures/live-mount-holder.c with the Linux
 host's cc and static C library. To supply a prepared executable, use --holder-probe.

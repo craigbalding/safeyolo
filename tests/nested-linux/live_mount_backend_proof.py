@@ -4,8 +4,9 @@ Run as the prepared host account. ROOT must be a fresh candidate installation
 with its proxy and Coord running. BASE must not exist and must be outside ROOT.
 On Mac, use the signed candidate helper, the approved VZ runner and a positive
 SAFEYOLO_VZ_TEST_TIMEOUT_SECONDS deadline. The guest helper must be this candidate.
-The driver creates two synthetic agents, starts no model, and stops its agents
-and proxy on every exit. It deliberately restarts the primary at the end to
+The full Linux proof creates three synthetic agents; other modes create two.
+The driver starts no model and stops its agents and proxy on every exit.
+It deliberately restarts the primary at the end to
 check saved versus live-only intent. The earlier same-session proof is retained.
 
     python3 tests/nested-linux/live_mount_backend_proof.py \
@@ -16,8 +17,8 @@ Use --saved-retirement for the focused saved add/update/remove, live change,
 explicit restart and retirement proof. It retains a home marker and checks the
 second agent and unrelated configuration throughout.
 
-The optional --native-test-binary retains the earlier Linux-only backend
-witness. Omit it for product acceptance through the public commands.
+The driver checks the installed candidate and uses its public commands.
+It does not need a Rust test executable.
 
 The live-mount journey builds tests/fixtures/live-mount-holder.c with the Linux
 host's cc and static C library. To supply a prepared executable, use --holder-probe.
@@ -104,14 +105,12 @@ def assert_mount_removed(target, before, after):
     )
 
 
-def run_proof(root: Path, base: Path, native_test: Path | None = None, candidate: str | None = None,
+def run_proof(root: Path, base: Path, candidate: str | None = None,
               saved_retirement: bool = False, receipt=None, holder_probe: Path | None = None):
     if root == base or root in base.parents or base in root.parents:
         raise ValueError("ROOT and BASE must be separate owned directories")
     if list((root / "agents").glob("*")):
         raise RuntimeError("ROOT has retained agent state; use a fresh disposable instance")
-    if saved_retirement and native_test is not None:
-        raise ValueError("saved retirement uses the public commands, without a native test binary")
     if not saved_retirement:
         if holder_probe is None and sys.platform != "linux":
             raise ValueError("live mount proof requires --holder-probe built from tests/fixtures/live-mount-holder.c for the Linux guest architecture")
@@ -131,17 +130,17 @@ def run_proof(root: Path, base: Path, native_test: Path | None = None, candidate
     def save():
         (base / "observed.json").write_text(json.dumps(report, indent=2) + "\n")
 
-    def command(argv, *, check=True, timeout=40, environment=None, drop_response=False):
+    def command(argv, *, check=True, timeout=40, drop_response=False):
         if drop_response:
             child = subprocess.Popen(list(map(str, argv)), stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, text=True, env=environment)
+                                     stderr=subprocess.PIPE, text=True)
             child.stdout.close()
             child.stdout = None
             _, stderr = child.communicate(timeout=timeout)
             result = subprocess.CompletedProcess(argv, child.returncode, "", stderr)
         else:
             result = subprocess.run(list(map(str, argv)), capture_output=True, text=True,
-                                    timeout=timeout, env=environment)
+                                    timeout=timeout)
         report["commands"].append({"argv": list(map(str, argv)), "exit": result.returncode,
                                    "stdout": result.stdout, "stderr": result.stderr})
         save()
@@ -171,35 +170,19 @@ def run_proof(root: Path, base: Path, native_test: Path | None = None, candidate
 
     def operation(kind, operand, *, generation=None):
         same_run()
-        if native_test is not None:
-            environment = dict(os.environ, SAFEYOLO_SHARE_TEST_ROOT=str(root),
-                               SAFEYOLO_SHARE_TEST_REVISION=report["candidate"],
-                               SAFEYOLO_SHARE_TEST_AGENT=agent,
-                               SAFEYOLO_SHARE_TEST_GENERATION=generation or initial[agent]["run_id"],
-                               SAFEYOLO_SHARE_TEST_OPERATION=kind,
-                               SAFEYOLO_SHARE_TEST_OPERAND=operand)
-            result = command([native_test, "--exact", "linux_host::shares::tests::installed_share_operation",
-                              "--ignored", "--nocapture"], environment=environment)
-            rows = [line.split("SHARE_RESULT=", 1)[1] for line in result.stdout.splitlines()
-                    if "SHARE_RESULT=" in line]
-            if len(rows) != 1:
-                raise RuntimeError("native share operation did not return exactly one result")
-            value = json.loads(rows[0])
-            assert value["commit"] == report["candidate"] and value["profile"] == "production"
+        if generation is not None:
+            result = guest("sudo -n /safeyolo/safeyolo-guest extra-mount " +
+                           shlex.quote(generation) + " inspect /mnt/stale", check=False)
+            value = {"success": result.returncode == 0, "error": result.stderr}
         else:
-            if generation is not None:
-                result = guest("sudo -n /safeyolo/safeyolo-guest extra-mount " +
-                               shlex.quote(generation) + " inspect /mnt/stale", check=False)
-                value = {"success": result.returncode == 0, "error": result.stderr}
-            else:
-                action = "mount" if kind == "add" else "unmount"
-                result = command([*cli, "agent", action, agent, operand], check=False)
-                value = json.loads(result.stdout) if result.stdout.strip() else {"ok": False, "error": result.stderr}
-                value["success"] = value["ok"]
-                assert value["success"] == (result.returncode == 0)
-                if "saved_configuration_changed" in value:
-                    assert value["saved_configuration_changed"] is False
-                    assert (root / "policy.toml").read_bytes() == saved_policy
+            action = "mount" if kind == "add" else "unmount"
+            result = command([*cli, "agent", action, agent, operand], check=False)
+            value = json.loads(result.stdout) if result.stdout.strip() else {"ok": False, "error": result.stderr}
+            value["success"] = value["ok"]
+            assert value["success"] == (result.returncode == 0)
+            if "saved_configuration_changed" in value:
+                assert value["saved_configuration_changed"] is False
+                assert (root / "policy.toml").read_bytes() == saved_policy
         report["operations"].append({"operation": kind, "operand": operand, "result": value})
         save()
         same_run()
@@ -287,7 +270,7 @@ def run_proof(root: Path, base: Path, native_test: Path | None = None, candidate
         report["host_before"] = {name: {"device": (base / name / "host.txt").stat().st_dev,
                                           "inode": (base / name / "host.txt").stat().st_ino}
                                  for name in sources}
-        if native_test is not None:
+        if sys.platform == "linux" and not saved_retirement:
             # First attach one share, then fail a second attachment at an existing
             # non-directory guest parent. This exercises cleanup of partial work.
             command([*cli, "agent", "create", failed, "--workspace", base / "failed-workspace", "--memory", "512",
@@ -330,7 +313,7 @@ def run_proof(root: Path, base: Path, native_test: Path | None = None, candidate
                  "--mount", f"{base}/startup-link:/mnt/proof1042startup",
                  "--mount", f"{base}/startup-ro:/mnt/proof1042startupro:ro",
                  "--mount", f"{base}/unrelated:/mnt/proof1042unrelated"]
-        if native_test is None and not saved_retirement:
+        if not saved_retirement:
             marker = base / "workspace/marker-holder"
             handles["marker"] = marker
             configure_primary.extend(["--launcher", "supervisor", "--command",
@@ -338,7 +321,7 @@ def run_proof(root: Path, base: Path, native_test: Path | None = None, candidate
                                                      Path("/workspace/marker-holder"))])
         command(configure_primary)
         created.append(agent)
-        command([*cli, "agent", "start", agent, *(["--sandbox-only"] if native_test or saved_retirement else [])], timeout=150)
+        command([*cli, "agent", "start", agent, *(["--sandbox-only"] if saved_retirement else [])], timeout=150)
         initial[agent] = runtime(agent)
         report["initial_runs"] = initial
         if sys.platform != "darwin":
@@ -427,13 +410,10 @@ def run_proof(root: Path, base: Path, native_test: Path | None = None, candidate
         refused = guest("printf forbidden > /mnt/proof1042startupro/forbidden", check=False)
         assert refused.returncode != 0 and not (base / "startup-ro/forbidden").exists()
         receipt.checkpoint("startup")
-        if native_test is None:
-            marker_identity = holder_ready(marker)
-            report["launch_before"] = json.loads(command([*cli, "agent", "status", agent]).stdout)
-            assert report["launch_before"]["agent_state"] == "running"
-            assert report["launch_before"]["launcher"]["kind"] == "supervisor"
-        else:
-            marker, marker_identity = holder("marker", "/workspace")
+        marker_identity = holder_ready(marker)
+        report["launch_before"] = json.loads(command([*cli, "agent", "status", agent]).stdout)
+        assert report["launch_before"]["agent_state"] == "running"
+        assert report["launch_before"]["launcher"]["kind"] == "supervisor"
         report["marker_before"] = marker_identity
         before_heartbeat = marker.with_suffix(".heartbeat").read_text()
         before_receipts = runtime(agent)
@@ -518,27 +498,26 @@ test "$(/mnt/proof1042live/ordinary)" = updated
         save()
         if sys.platform != "darwin":
             assert alias.returncode != 0, "a successful Linux alias needs a safe-removal assessment"
-        if native_test is None:
-            lost = command([*cli, "agent", "mount", agent, f"{base}/live:/mnt/proof1042lost"],
-                           check=False, drop_response=True)
-            report["lost_public_response"] = {"exit": lost.returncode, "stderr": lost.stderr}
-            retried = operation("add", f"{base}/live:/mnt/proof1042lost")
-            assert retried["success"]
-            matches = [entry for entry in runtime(agent)[receipt_backend]["extra_shares"]
-                       if entry["guest_path"] == "/mnt/proof1042lost" and entry["state"] != "removed"]
-            assert len(matches) == 1
-            assert operation("remove", "/mnt/proof1042lost")["success"]
-            socket = (root / "data/vm-control" / (agent + ".sock") if sys.platform == "darwin" else
-                      root / "run" / ("runsc-safeyolo-" + initial[agent]["run_id"] + ".sock"))
-            offline = socket.with_name(socket.name + ".proof-offline")
-            socket.rename(offline)
-            try:
-                failed_control = operation("add", f"{base}/live:/mnt/proof1042controlfailure")
-                report["failed_control"] = failed_control
-                assert not failed_control["success"]
-            finally:
-                offline.rename(socket)
-            same_run()
+        lost = command([*cli, "agent", "mount", agent, f"{base}/live:/mnt/proof1042lost"],
+                       check=False, drop_response=True)
+        report["lost_public_response"] = {"exit": lost.returncode, "stderr": lost.stderr}
+        retried = operation("add", f"{base}/live:/mnt/proof1042lost")
+        assert retried["success"]
+        matches = [entry for entry in runtime(agent)[receipt_backend]["extra_shares"]
+                   if entry["guest_path"] == "/mnt/proof1042lost" and entry["state"] != "removed"]
+        assert len(matches) == 1
+        assert operation("remove", "/mnt/proof1042lost")["success"]
+        socket = (root / "data/vm-control" / (agent + ".sock") if sys.platform == "darwin" else
+                  root / "run" / ("runsc-safeyolo-" + initial[agent]["run_id"] + ".sock"))
+        offline = socket.with_name(socket.name + ".proof-offline")
+        socket.rename(offline)
+        try:
+            failed_control = operation("add", f"{base}/live:/mnt/proof1042controlfailure")
+            report["failed_control"] = failed_control
+            assert not failed_control["success"]
+        finally:
+            offline.rename(socket)
+        same_run()
         for target in ("/mnt/proof1042live", "/mnt/proof1042ro", "/mnt/proof1042startup", "/mnt/proof1042startupro"):
             share = next(share for share in runtime(agent)[receipt_backend]["extra_shares"] if share["guest_path"] == target)
             processes = share_processes(share)
@@ -567,10 +546,9 @@ test "$(/mnt/proof1042live/ordinary)" = updated
             guest("sudo -n umount /mnt/proof1042alias")
         receipt.checkpoint("detach", mounts=report["removed"])
         capture_final()
-        if native_test is None:
-            report["launch_after"] = json.loads(command([*cli, "agent", "status", agent]).stdout)
-            assert report["launch_after"]["agent_state"] == "running"
-            assert report["launch_after"]["launch_id"] == report["launch_before"]["launch_id"]
+        report["launch_after"] = json.loads(command([*cli, "agent", "status", agent]).stdout)
+        assert report["launch_after"]["agent_state"] == "running"
+        assert report["launch_after"]["launch_id"] == report["launch_before"]["launch_id"]
         assert report["final"]["marker_heartbeat"] != before_heartbeat
         report["marker_after"] = release_holder(marker)
         assert report["marker_after"]["identity"] == marker_identity and report["marker_after"]["exit"] == 0
@@ -585,41 +563,40 @@ test "$(/mnt/proof1042live/ordinary)" = updated
                 assert observed["data"] == (name + ":host-before").ljust(4096, ".")
             else:
                 assert observed["data"] == report["live_before_removals"]
-        if native_test is None:
-            assert operation("add", f"{base}/live:/mnt/proof1042unsaved")["success"]
-            command([*cli, "agent", "configure", agent, "--mount", f"{base}/live:/mnt/proof1042saved"])
-            saved_policy = (root / "policy.toml").read_bytes()
-            assert guest("test -r /mnt/proof1042saved/host.txt", check=False).returncode != 0
-            assert guest("test -r /mnt/proof1042unsaved/host.txt").returncode == 0
-            overlap = []
-            for arguments in ([*cli, "agent", "mount", agent, f"{base}/live:/mnt/proof1042overlap"],
-                              [*cli, "agent", "stop", agent],
-                              [*cli, "agent", "start", agent, "--sandbox-only"]):
-                overlap.append((arguments, subprocess.Popen(list(map(str, arguments)),
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)))
-            report["overlap"] = []
-            for arguments, child in overlap:
-                try:
-                    stdout, stderr = child.communicate(timeout=180)
-                except subprocess.TimeoutExpired:
-                    child.kill()
-                    child.communicate()
-                    raise
-                observed = {"argv": list(map(str, arguments)), "exit": child.returncode,
-                            "stdout": stdout, "stderr": stderr}
-                report["overlap"].append(observed)
-                save()
-                if arguments[-2:] == ["stop", agent]:
-                    assert child.returncode == 0, observed
-            command([*cli, "agent", "start", agent, "--sandbox-only"], timeout=150)
-            replacement = runtime(agent)
-            report["persistence"] = {"old_run_id": initial[agent]["run_id"], "new_run": replacement}
-            assert replacement["run_id"] != initial[agent]["run_id"]
-            guest("test -r /mnt/proof1042saved/host.txt && test -r /mnt/proof1042startup/host.txt")
-            assert guest("test -r /mnt/proof1042unsaved/host.txt", check=False).returncode != 0
-            assert (root / "policy.toml").read_bytes() == saved_policy
-            same_run(second)
-            receipt.checkpoint("saved-live", persistence=report["persistence"])
+        assert operation("add", f"{base}/live:/mnt/proof1042unsaved")["success"]
+        command([*cli, "agent", "configure", agent, "--mount", f"{base}/live:/mnt/proof1042saved"])
+        saved_policy = (root / "policy.toml").read_bytes()
+        assert guest("test -r /mnt/proof1042saved/host.txt", check=False).returncode != 0
+        assert guest("test -r /mnt/proof1042unsaved/host.txt").returncode == 0
+        overlap = []
+        for arguments in ([*cli, "agent", "mount", agent, f"{base}/live:/mnt/proof1042overlap"],
+                          [*cli, "agent", "stop", agent],
+                          [*cli, "agent", "start", agent, "--sandbox-only"]):
+            overlap.append((arguments, subprocess.Popen(list(map(str, arguments)),
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)))
+        report["overlap"] = []
+        for arguments, child in overlap:
+            try:
+                stdout, stderr = child.communicate(timeout=180)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.communicate()
+                raise
+            observed = {"argv": list(map(str, arguments)), "exit": child.returncode,
+                        "stdout": stdout, "stderr": stderr}
+            report["overlap"].append(observed)
+            save()
+            if arguments[-2:] == ["stop", agent]:
+                assert child.returncode == 0, observed
+        command([*cli, "agent", "start", agent, "--sandbox-only"], timeout=150)
+        replacement = runtime(agent)
+        report["persistence"] = {"old_run_id": initial[agent]["run_id"], "new_run": replacement}
+        assert replacement["run_id"] != initial[agent]["run_id"]
+        guest("test -r /mnt/proof1042saved/host.txt && test -r /mnt/proof1042startup/host.txt")
+        assert guest("test -r /mnt/proof1042unsaved/host.txt", check=False).returncode != 0
+        assert (root / "policy.toml").read_bytes() == saved_policy
+        same_run(second)
+        receipt.checkpoint("saved-live", persistence=report["persistence"])
         report["backend_operations_completed"] = True
         save()
     finally:
@@ -663,7 +640,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--instance-dir", dest="root", type=Path, required=True)
     parser.add_argument("--base", type=Path, required=True)
-    parser.add_argument("--native-test-binary", type=Path)
     parser.add_argument("--candidate")
     parser.add_argument("--saved-retirement", action="store_true",
                         help="Run the focused saved mount/restart/retirement lifecycle, reusing prior live-mount proof")
@@ -671,5 +647,4 @@ if __name__ == "__main__":
                         help="Static Linux guest executable built from tests/fixtures/live-mount-holder.c; required on Mac, otherwise built with host cc")
     args = parser.parse_args()
     run_proof(args.root.resolve(strict=True), args.base.resolve(),
-              args.native_test_binary.resolve(strict=True) if args.native_test_binary else None, args.candidate,
-              args.saved_retirement, holder_probe=args.holder_probe)
+              candidate=args.candidate, saved_retirement=args.saved_retirement, holder_probe=args.holder_probe)
