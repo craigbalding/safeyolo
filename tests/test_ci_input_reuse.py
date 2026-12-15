@@ -19,10 +19,14 @@ import yaml
 
 from scripts import build_host_packages as packages
 from scripts import select_blackbox_artifacts as selection
+from scripts import select_ci_checks
 from tests.test_host_packages import executable
 
+# Use the safe C emitter for large workflow fixtures when available.
+WORKFLOW_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/guest-test-inputs.yml").read_text())
+WORKFLOW = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/guest-test-inputs.yml").read_text())
 
 
 def run(*args, **kwargs):
@@ -50,7 +54,7 @@ def input_template(tmp_path_factory, request):
     for workflow in ("proxy-rust.yml", "ci.yml", "guest-test-inputs.yml"):
         shutil.copy2(ROOT / ".github/workflows" / workflow, source / ".github/workflows" / workflow)
     (source / ".gitignore").write_text("__pycache__/\nproxy/target/\nguest/command/target/\n")
-    for command in (("git", "init", "-q"), ("git", "add", "."),
+    for command in (("git", "init", "-q", "--template="), ("git", "add", "."),
                     ("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
                      "commit", "-qm", "Controlled CI source")):
         result = run(*command, cwd=source)
@@ -359,7 +363,7 @@ def test_publisher_preparation_validates_inputs_before_exporting_paths(inputs, d
                          + ("42" if defect == "oras" else "0") + "\n")
     installer.chmod(0o755)
     environment = dict(data["environment"], GITHUB_ENV=str(directory.parent / "consumer-env"))
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())
     steps = workflow["jobs"]["test-addons"]["steps"]
     prepare = next(step for step in steps if step.get("name") == "Prepare Linux publisher tools")
     context = {"${{ github.sha }}": environment["SAFEYOLO_BUILD_REVISION"],
@@ -381,7 +385,7 @@ def test_publisher_preparation_validates_inputs_before_exporting_paths(inputs, d
 
 def test_reuse_keeps_independent_schedules_tests_and_package_assembly():
     for workflow_name in ("ci.yml", "proxy-rust.yml"):
-        workflow = yaml.safe_load((ROOT / ".github/workflows" / workflow_name).read_text())
+        workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows" / workflow_name).read_text())
         assert workflow["jobs"]["guest-inputs"]["permissions"] == {"contents": "read", "actions": "read"}
         assert "schedule" in workflow[True]
     for name, job in WORKFLOW["jobs"].items():
@@ -534,15 +538,15 @@ def test_fresh_candidate_tests_reuse_only_matching_runtime_inputs(inputs, kind, 
     changed = data["source"] / path
     changed.parent.mkdir(parents=True, exist_ok=True)
     if path == selection.HOST_WORKFLOW:
-        workflow = yaml.safe_load(changed.read_text())
+        workflow = select_ci_checks.parse_workflow_yaml(changed.read_text())
         step = next(step for step in workflow["jobs"]["policy-control"]["steps"]
                     if step.get("name") == "Test native policy matching and gateway boundaries")
         step["run"] += " --strict-markers"
-        changed.write_text(yaml.safe_dump(workflow))
+        changed.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     elif path == ".github/workflows/guest-test-inputs.yml":
-        workflow = yaml.safe_load(changed.read_text())
+        workflow = select_ci_checks.parse_workflow_yaml(changed.read_text())
         workflow["jobs"]["build"]["env"]["CARGO_PROFILE_RELEASE_LTO"] = "thin"
-        changed.write_text(yaml.safe_dump(workflow))
+        changed.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     elif path in {"tools/review_evidence.py", "scripts/build_host_packages.py"}:
         changed.write_text(changed.read_text() + "\n# Updated packaged verifier guidance.\n")
     else:
@@ -618,7 +622,7 @@ def test_coord_source_comparison_keeps_its_compiler_inputs(inputs, monkeypatch, 
 def test_coord_lane_split_retains_producer_inputs_and_successful_tests(monkeypatch, difference):
     from scripts.select_ci_checks import native_job_recipe
 
-    workflow = yaml.safe_load((ROOT / selection.HOST_WORKFLOW).read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / selection.HOST_WORKFLOW).read_text())
     candidate = native_job_recipe(workflow, "coord-client", include_tests=True)
     previous = copy.deepcopy(candidate)
     previous["job"]["strategy"]["matrix"]["os"] = "${{ fromJSON(needs.native-changes.outputs.shared_linux_coord == 'true' && '[\"macos-latest\"]' || '[\"ubuntu-24.04\",\"macos-latest\"]') }}"
@@ -718,7 +722,7 @@ def test_host_process_workflow_runs_candidate_assertions_without_cargo_or_builds
     elif case == "failed-producer":
         data["producer"]["conclusion"] = "failure"
     data["prepare"]()
-    job = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["native-process-contracts"]
+    job = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["native-process-contracts"]
     steps = {step["name"]: step for step in job["steps"] if "name" in step}
     reused = case in {"matching", "changed-assertion-fails"}
     result = run("bash", "-eo", "pipefail", "-c", steps["Reuse the matching CLI and proxy"]["run"],
@@ -795,13 +799,13 @@ def test_matching_runtime_skips_raw_pushes_and_keeps_qualified_producers(inputs,
                            if name in selection.native_input_files(kind)}
         if availability != "dedicated-push":
             path = data["source"] / selection.HOST_WORKFLOW
-            workflow = yaml.safe_load(path.read_text())
+            workflow = select_ci_checks.parse_workflow_yaml(path.read_text())
             step_name = ("Install the candidate contract tests" if availability.endswith("interpreter")
                          else "Build only the affected host API and CLI")
             step = next(step for step in workflow["jobs"]["project-contracts"]["steps"] if step.get("name") == step_name)
             step["run"] = (step["run"].replace('echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"\n', '')
                            if availability.endswith("interpreter") else step["run"] + "\nprintf 'changed producer recipe'\n")
-            path.write_text(yaml.safe_dump(workflow))
+            path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
             run("git", "add", ".", cwd=data["source"], check=True)
             run("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "consumer setup or producer change",
                 cwd=data["source"], check=True)
@@ -858,7 +862,7 @@ def test_project_caller_reuses_a_qualified_same_source_coord_pair(inputs, case, 
         {"artifacts": [] if case == "missing" else [data["artifact"]]}]
     if case == "lane-split":
         path = data["source"] / selection.HOST_WORKFLOW
-        workflow = yaml.safe_load(path.read_text())
+        workflow = select_ci_checks.parse_workflow_yaml(path.read_text())
         job = workflow["jobs"]["coord-client"]
         job["strategy"]["matrix"]["os"] = "${{ fromJSON(needs.native-changes.outputs.shared_linux_coord == 'true' && '[\"macos-latest\"]' || '[\"ubuntu-24.04\",\"macos-latest\"]') }}"
         names = {"Test Coord implementation without root integration targets",
@@ -867,7 +871,7 @@ def test_project_caller_reuses_a_qualified_same_source_coord_pair(inputs, case, 
         for step in job["steps"]:
             if step.get("name") in names:
                 step.pop("if")
-        path.write_text(yaml.safe_dump(workflow))
+        path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
         data["job"].update(run_attempt=1, labels=["ubuntu-24.04"],
                            steps=[{"name": name, "conclusion": "success"} for name in sorted(names)])
     if case in {"guest-recipe", "guest-command-lock", "source", "lane-split"}:
@@ -900,7 +904,7 @@ def test_project_caller_reuses_a_qualified_same_source_coord_pair(inputs, case, 
         data["artifact"]["digest"] = "sha256:" + packages.sha256(Path(environment["ARTIFACT_ZIP"]))
         Path(environment["API_ROUTES"]).write_text(json.dumps(data["routes"]))
     shutil.rmtree(guest)
-    steps = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["project-contracts"]["steps"]
+    steps = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["project-contracts"]["steps"]
     step = next(step for step in steps if step.get("id") == "reuse_coord")
     result = run("bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"],
                  cwd=data["source"], env=environment)
@@ -948,7 +952,7 @@ def test_project_test_edit_reuses_runtime_or_builds_only_its_host_callers(inputs
             assert run(*arguments, cwd=data["source"]).returncode == 0
         data["environment"]["SAFEYOLO_BUILD_REVISION"] = run("git", "rev-parse", "HEAD", cwd=data["source"]).stdout.strip()
     data["prepare"]()
-    jobs = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
     steps = jobs["project-contracts"]["steps"]
     reuse_id = "reuse_project"
     reuse = next(step for step in steps if step.get("id") == reuse_id)
@@ -986,7 +990,7 @@ def test_project_test_edit_reuses_runtime_or_builds_only_its_host_callers(inputs
 @pytest.mark.parametrize("proof_reused", [False, True])
 def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, contract, proof_reused):
     data = inputs
-    workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
     steps = workflow["jobs"]["policy-control"]["steps"]
     record = next(step for step in steps if step.get("id") == "policy_receipt")
     assert " ".join(record["if"].split()) == (
@@ -1058,7 +1062,7 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
                       "stage-guard", "stage-after-build", "identity-before-build", "consumer-guard"}
     if availability in recipe_changes:
         workflow_path = data["source"] / selection.HOST_WORKFLOW
-        candidate_workflow = yaml.safe_load(workflow_path.read_text())
+        candidate_workflow = select_ci_checks.parse_workflow_yaml(workflow_path.read_text())
         candidate_steps = candidate_workflow["jobs"]["policy-control"]["steps"]
         setup = next(step for step in candidate_steps if step.get("name") == "Prepare the pinned NATS test binary")
         # A known consumer can change its selection without changing produced bytes.
@@ -1105,7 +1109,7 @@ def test_policy_runtime_reuses_only_the_qualified_proxy(inputs, availability, co
         if availability == "test-command":
             assertion = next(step for step in candidate_steps if step.get("name") == "Test budget enforcement and Agent API boundaries")
             assertion["run"] += "printf '\\npostprocess-v2\\n' >> proxy/target/release/safeyolo-proxy\n"
-        workflow_path.write_text(yaml.safe_dump(candidate_workflow))
+        workflow_path.write_text(yaml.dump(candidate_workflow, Dumper=WORKFLOW_DUMPER))
         data["job"]["run_attempt"] = 1
         data["routes"]["repos/craigbalding/safeyolo/actions/jobs/100/logs"] = (
             '##[group]Run binaries=(--bin safeyolo-proxy)\n'
@@ -1224,7 +1228,7 @@ def test_runsc_reuse_reads_only_unchanged_trusted_default_branch_outputs(inputs,
     })
     Path(environment["API_ROUTES"]).write_text(json.dumps(data["routes"]))
     environment["ARTIFACT_ZIP"] = str(archive)
-    native = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["focused-pr"]
+    native = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["focused-pr"]
     step = next(step for step in native["steps"] if step.get("id") == "runsc_retained")
     assert step["continue-on-error"] is True
     output = Path(environment["RUNNER_TEMP"]) / "retained-gvisor"
@@ -1326,7 +1330,7 @@ def test_policy_contracts_share_only_qualified_matching_proxy_bytes(inputs, alte
 def test_policy_recipe_matches_the_actual_production_argument_blocks(tmp_path, old_matching, new_matching, process, journey, equivalent, host):
     from scripts.select_ci_checks import native_job_recipe
 
-    workflow = yaml.safe_load((ROOT / selection.HOST_WORKFLOW).read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / selection.HOST_WORKFLOW).read_text())
     before = copy.deepcopy(workflow)
     old_job = before["jobs"]["policy-control"]
     old_job["env"] = {"SAFEYOLO_BUILD_REVISION": old_job["env"]["SAFEYOLO_BUILD_REVISION"]}
@@ -1374,7 +1378,7 @@ def test_policy_recipe_matches_the_actual_production_argument_blocks(tmp_path, o
 def test_effective_policy_recipe_keeps_compiler_and_unknown_inputs(changed):
     from scripts.select_ci_checks import native_job_recipe
 
-    workflow = yaml.safe_load((ROOT / selection.HOST_WORKFLOW).read_text())
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / selection.HOST_WORKFLOW).read_text())
     old = native_job_recipe(workflow, "policy-control", include_tests=True)
     candidate = copy.deepcopy(workflow)
     job = candidate["jobs"]["policy-control"]
@@ -1441,7 +1445,7 @@ def test_cli_shell_job_acquires_matching_bytes_and_runs_candidate_assertions_wit
     compiler = Path(environment["PATH"].split(os.pathsep)[0]) / "cargo"
     compiler.write_text(f"#!/bin/sh\necho invoked > {shlex.quote(str(calls))}\nexit 77\n")
     compiler.chmod(0o755)
-    job = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["test-cli"]
+    job = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["test-cli"]
     steps = {step["name"]: step for step in job["steps"] if "name" in step}
     standalone = run("bash", "-eo", "pipefail", "-c", steps["Reuse the qualified standalone CLI"]["run"],
                      cwd=source, env=environment)
