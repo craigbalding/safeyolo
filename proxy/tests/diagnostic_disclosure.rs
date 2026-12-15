@@ -1355,6 +1355,14 @@ async fn diagnostic_permission_review_requires_a_decision_and_respects_revocatio
             "subject_ids":[WORKER_ID],"scope":input["scope"],"expires_at":null}))).await;
     assert_eq!(narrowed.status, 200, "{}", narrowed.json());
     assert!(visible(&f, id).await.is_none());
+    fs::write(
+        f.root.path().join("config.toml"),
+        format!(
+            "admin_port={}\nadmin_api_token_file='admin_token'\npolicy_file='policy.toml'\n",
+            f.admin
+        ),
+    )
+    .unwrap();
     let mut terminal = operator_pty::Terminal::start(f.root.path(), &["watch", "--no-follow"]);
     let primary = terminal.until(0, "Choice [l]:").await;
     assert!(primary.contains("Subjects: worker"), "{primary}");
