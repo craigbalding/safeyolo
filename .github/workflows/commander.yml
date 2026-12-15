@@ -60,4 +60,8 @@ jobs:
         with:
           dotnet-version: 8.0.416
       - name: Build portable Windows x64 client
-        run: dotnet publish command-centre/windows/Commander.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None --output "${{ runner.temp }}/commander-windows"
+        working-directory: ${{ runner.temp }}
+        run: |
+          '{"sdk":{"version":"8.0.416","rollForward":"disable"}}' | Set-Content global.json
+          dotnet --version
+          dotnet publish "$env:GITHUB_WORKSPACE/command-centre/windows/Commander.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None --output commander-windows

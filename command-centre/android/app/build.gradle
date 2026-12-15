@@ -37,6 +37,11 @@ android {
 }
 
 dependencies {
+    constraints {
+        implementation('androidx.fragment:fragment:1.8.5') {
+            because 'The barcode scanner brings Fragment 1.0.0; Activity Result requires 1.3.0 or newer.'
+        }
+    }
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
     implementation 'androidx.activity:activity:1.9.3'
