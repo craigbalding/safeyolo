@@ -767,46 +767,91 @@ def test_ubuntu_validation_preserves_immediate_reuse_and_event_boundaries():
     ("cflite_pr.yml", "PR", "pull_request", "fuzz/sample_fuzzer.py", "Build Fuzzers (${{ matrix.sanitizer }})"),
     ("gvisor-pin.yml", "verify", "pull_request", "scripts/check_gvisor_pin.py", "Print advisory and age findings"),
 ])
-@pytest.mark.parametrize("case", ["known", "mixed-unknown", "missing-base"])
+@pytest.mark.parametrize("case", [
+    "known", "mixed-unknown", "missing-base", "known-native-workflow",
+    "mixed-native-unknown", "missing-native-base", "mixed-native-lock",
+])
 def test_independent_path_conditions_require_complete_change(history, workflow_name, job_name, event,
                                                              path, consumer, case):
     root, base = history
     script = root / "scripts/select_ci_checks.py"
-    if event == "pull_request":
-        script.parent.mkdir()
-        shutil.copyfile(ROOT / "scripts/select_ci_checks.py", script)
-        git(root, "add", "scripts/select_ci_checks.py")
-        git(root, "commit", "-qm", "trusted classifier")
-        base = git(root, "rev-parse", "HEAD")
+    script.parent.mkdir()
+    shutil.copyfile(ROOT / "scripts/select_ci_checks.py", script)
+    native = root / ".github/workflows/proxy-rust.yml"
+    native.parent.mkdir(parents=True)
+    native_source = (ROOT / ".github/workflows/proxy-rust.yml").read_text()
+    if case in {"known-native-workflow", "mixed-native-unknown"}:
+        native.write_text(native_source)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "trusted classifier and native inputs")
+    base = git(root, "rev-parse", "HEAD")
     changed = root / path
     changed.parent.mkdir(parents=True, exist_ok=True)
     write_candidate(changed)
     if case == "mixed-unknown":
         (root / "unexpected-build-input").write_text("unclassified\n")
+    elif case in {"known-native-workflow", "mixed-native-unknown", "missing-native-base"}:
+        candidate = select_ci_checks.parse_workflow_yaml(native_source)
+        if case == "known-native-workflow":
+            step = next(step for step in candidate["jobs"]["policy-control"]["steps"]
+                        if step.get("name") == "Test native policy matching and gateway boundaries")
+            step["run"] += " --strict-markers"
+        elif case == "mixed-native-unknown":
+            candidate["jobs"]["macos-pr"]["steps"].append({"name": "Unmapped preparation", "run": "true"})
+        native.write_text(yaml.safe_dump(candidate))
+    elif case == "mixed-native-lock":
+        lock = root / "proxy/Cargo.lock"
+        lock.write_text(lock.read_text() + '\n[[package]]\nname = "unclassified-local-root"\nversion = "0.1.0"\n')
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow inputs")
-    if event == "push":
-        script.parent.mkdir()
-        shutil.copyfile(ROOT / "scripts/select_ci_checks.py", script)
 
     workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows" / workflow_name).read_text())
     steps = workflow["jobs"][job_name]["steps"]
     gate = next(step for step in steps if step.get("id") == "classify-change")
+    native_gate = next(step for step in steps if step.get("name") == "Classify changed native workflow inputs")
+    parser_condition = "steps.classify-change.outputs.native_workflow_changed == 'true'"
     assert steps[1] == gate
     assert steps.index(gate) < next(i for i, step in enumerate(steps) if step.get("name") == consumer)
     assert not gate.get("continue-on-error")
+    assert steps.index(native_gate) < next(i for i, step in enumerate(steps) if step.get("name") == consumer)
+    assert native_gate["if"] == parser_condition
+    assert not native_gate.get("continue-on-error")
+    parser_setup = next(step for step in steps if step.get("uses", "").startswith("astral-sh/setup-uv@"))
+    assert steps.index(gate) < steps.index(parser_setup) < steps.index(native_gate)
+    if workflow_name != "dispatch-publication.yml":
+        assert parser_setup["if"] == parser_condition
     if event == "push":
         assert gate["if"] == "github.event_name == 'push'"
     else:
         assert "if" not in gate
+    output = root / ".git/classification"
+    environment = dict(os.environ, BASE="" if case == "missing-base" else base,
+                       HEAD=git(root, "rev-parse", "HEAD"), GITHUB_OUTPUT=str(output), BASH_ENV=os.devnull)
     result = subprocess.run(["bash", "-e", "-c", gate["run"]], cwd=root, capture_output=True, text=True,
-                            env=dict(os.environ, BASE="" if case == "missing-base" else base,
-                                     HEAD=git(root, "rev-parse", "HEAD"), BASH_ENV=os.devnull))
-    if case == "known":
+                            env=environment)
+    parser_selected = output.exists() and "native_workflow_changed=true" in output.read_text()
+    assert parser_selected == (case in {"known-native-workflow", "mixed-native-unknown", "missing-native-base"})
+    if result.returncode == 0 and parser_selected:
+        commands = root / ".git/commands"
+        commands.mkdir()
+        uv = commands / "uv"
+        uv.write_text(f'#!{sys.executable}\nimport os,sys\n'
+                      'assert sys.argv[1:8] == ["run", "--frozen", "--python", "3.12", "--only-group", "ci-selection", "python"]\n'
+                      'os.execv(sys.executable, [sys.executable, *sys.argv[8:]])\n')
+        uv.chmod(0o755)
+        result = subprocess.run(["bash", "-e", "-c", native_gate["run"]], cwd=root, capture_output=True, text=True,
+                                env=environment | {"PATH": str(commands) + os.pathsep + os.environ["PATH"]})
+    if case in {"known", "known-native-workflow"}:
         assert result.returncode == 0, result.stderr
     else:
         assert result.returncode != 0
-        assert ("unclassified CI input" if case == "mixed-unknown" else "missing comparison base") in result.stderr
+        expected = {
+            "mixed-unknown": "unclassified CI input", "missing-base": "missing comparison base",
+            "mixed-native-unknown": "unclassified native workflow step addition",
+            "missing-native-base": "cannot read native workflow",
+            "mixed-native-lock": "changed local Cargo root needs an explicit owner",
+        }[case]
+        assert expected in result.stderr
 
 
 @pytest.mark.parametrize("workflow_name,job_name,step_id,next_step", [
@@ -837,7 +882,7 @@ def test_pr_candidate_cannot_classify_own_unknown_input(history, workflow_name, 
     def check_gate(run):
         return subprocess.run(["bash", "-e", "-c", run], cwd=root, capture_output=True, text=True,
                               env=dict(os.environ, BASE=base, HEAD=git(root, "rev-parse", "HEAD"),
-                                       BASH_ENV=os.devnull))
+                                       GITHUB_OUTPUT=os.devnull, BASH_ENV=os.devnull))
 
     passed = check_gate(gate["run"])
     assert passed.returncode == 0, passed.stderr
@@ -875,7 +920,7 @@ def test_pages_recovers_exact_base_for_a_multi_commit_push(history):
     gate = next(step for step in steps if step.get("id") == "classify-change")
     result = subprocess.run(["bash", "-e", "-c", gate["run"]], cwd=runner, capture_output=True, text=True,
                             env=dict(os.environ, BASE=base, HEAD=git(runner, "rev-parse", "HEAD"),
-                                     BASH_ENV=os.devnull))
+                                     GITHUB_OUTPUT=os.devnull, BASH_ENV=os.devnull))
     assert result.returncode == 0, result.stderr
     assert git(runner, "rev-parse", "--is-shallow-repository") == "true"
 
