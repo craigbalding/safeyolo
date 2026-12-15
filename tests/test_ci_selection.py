@@ -2275,7 +2275,14 @@ def test_general_only_inputs_pass_both_callers_and_required_guards(history, path
     assert native == {}
     assert_no_native_producers(native, event)
     selected, _ = run_general(root, base, event)
-    assert_complete_general_selection(selected)
+    if path == ".github/workflows/blackbox-changes.yml":
+        assert selected == {
+            "cli": "false", "addons": "true", "lint": "true", "site": "false",
+            "codeql_tests": "false", "native_input_tests": "false", "focused_addons": "true",
+            "package_tests": "false", "harness_tests": "false", "workflow_tests": "true",
+        }
+    else:
+        assert_complete_general_selection(selected)
     assert "Test native input selection and evidence" not in admitted_addon_steps(selected, event)
     jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     for lane in ("lint", "test-cli", "test-addons"):
@@ -3564,11 +3571,15 @@ def test_dispatch_contract_step_runs_the_direct_oracles_and_propagates_failure(t
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("paths,expected", [
     (["tests/test_public_installer.py"], {"package_tests"}),
+    pytest.param(["tests/test_host_packages.py"], {"package_tests", "workflow_tests"}, id="shared_package_helper"),
+    pytest.param(["tests/blackbox/run-installed-package.sh"], {"package_tests", "harness_tests", "workflow_tests"},
+                 id="installed_package_wrapper"),
     (["scripts/build_host_packages.py"], {"package_tests", "workflow_tests"}),
     (["tests/test_blackbox_harness.py"], {"harness_tests"}),
     (["tests/blackbox/run-tests.sh"], {"harness_tests", "workflow_tests"}),
     (["tests/blackbox/run-lane.sh"], {"package_tests", "harness_tests", "workflow_tests"}),
     (["tests/test_blackbox_catalogue.py"], {"workflow_tests"}),
+    ([".github/workflows/blackbox-changes.yml"], {"workflow_tests"}),
     ([".github/workflows/scorecard.yml"], {"workflow_tests"}),
     (["tests/test_public_installer.py", "tests/test_blackbox_harness.py", ".github/workflows/scorecard.yml"],
      {"package_tests", "harness_tests", "workflow_tests"}),

@@ -113,7 +113,11 @@ GENERAL_ADDON_TESTS = {
         "tests/test_proxy_rust_ci_events.py", "tests/test_ci_selection.py", "tests/test_workflow_action_pins.py",
     },
 }
-PACKAGE_TEST_INPUTS = {"scripts/build_host_packages.sh", "scripts/build_host_packages.py", "tests/blackbox/run-lane.sh"}
+# Workflow controls also import executable() from the package test module.
+PACKAGE_TEST_INPUTS = {
+    "scripts/build_host_packages.sh", "scripts/build_host_packages.py", "tests/blackbox/run-lane.sh",
+    "tests/blackbox/run-installed-package.sh", "tests/test_host_packages.py",
+}
 
 CLI_SHELL_CONTRACTS = {
     "cli/tests/test_guest_proxy_environment.py",
