@@ -744,8 +744,18 @@ def executable(path, identity, guest_exit=None, guest_assets=None):
         'if(!out)return 97;char *input=getenv("SAFEYOLO_CODEX_PACKAGE");if(input)fputs(input,out);fclose(out);}'
         'char *code=getenv("PACKAGE_LAUNCH_EXIT");return code?atoi(code):0;}'
     )
+    restart_command = (
+        'if(argc>5 && strcmp(argv[3],"agent")==0 && '
+        '(strcmp(argv[4],"stop")==0 || strcmp(argv[4],"start")==0)){'
+        'char *marker=getenv("PACKAGE_AGENT_COMMANDS");if(marker){'
+        'FILE *out=fopen(marker,"a");if(!out)return 98;'
+        'fprintf(out,"%s %s\\n",argv[4],argv[5]);fclose(out);'
+        'char *fail=getenv("PACKAGE_AGENT_START_FAILURE");'
+        'if(fail && strcmp(argv[4],"start")==0 && strcmp(argv[5],fail)==0)return 73;'
+        'return 0;}}'
+    )
     source.write_text('#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <unistd.h>\n'
-                      f'int main(int argc,char **argv){{{host_command}{guest_command}{launch_command}puts("{identity}");return 0;}}\n')
+                      f'int main(int argc,char **argv){{{host_command}{guest_command}{launch_command}{restart_command}puts("{identity}");return 0;}}\n')
     subprocess.run(["cc", "-g", str(source), "-o", str(path)], check=True, timeout=15)
     source.unlink()
 
