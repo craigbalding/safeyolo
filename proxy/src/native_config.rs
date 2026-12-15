@@ -39,6 +39,8 @@ pub struct Capture {
     pub max_response_body_bytes: i64,
     pub preview_text_chars: i64,
     pub compress_bodies: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_websocket_store_bytes: Option<u64>,
     pub queue_max: i64,
 }
 impl Default for Capture {
@@ -48,6 +50,7 @@ impl Default for Capture {
             max_response_body_bytes: 4_194_304,
             preview_text_chars: 8192,
             compress_bodies: true,
+            max_websocket_store_bytes: None,
             queue_max: 500,
         }
     }
@@ -58,6 +61,7 @@ impl Capture {
             max_request_body_bytes: self.max_request_body_bytes.into(),
             max_response_body_bytes: self.max_response_body_bytes.into(),
             preview_text_chars: self.preview_text_chars.into(),
+            max_websocket_store_bytes: self.max_websocket_store_bytes,
             compress_bodies: crate::circuits::CircuitValue::Bool(self.compress_bodies),
         }
     }

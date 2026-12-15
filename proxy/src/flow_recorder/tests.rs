@@ -152,3 +152,26 @@ fn python_queue_integer_forms_keep_unbounded_and_fallback_meaning() {
     }
     assert_eq!(queue_capacity(Some(&"9".repeat(4301))), 500);
 }
+
+#[test]
+fn websocket_storage_limit_is_optional_and_instance_wide() {
+    for limit in [None, Some(0_u64), Some(4_000_000_000)] {
+        let config = limit.map_or_else(String::new, |value| {
+            format!("[capture]\nmax_websocket_store_bytes = {value}\n")
+        });
+        let settings: crate::native_config::Settings = toml::from_str(&config).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("store.sqlite");
+        let recorder = FlowRecorder::start(true, &path, None, Some(&settings.capture));
+        assert_eq!(
+            recorder.store().unwrap().websocket_usage().unwrap(),
+            (0, limit)
+        );
+    }
+    assert!(
+        toml::from_str::<crate::native_config::Settings>(
+            "[capture]\nmax_websocket_store_bytes = -1\n"
+        )
+        .is_err()
+    );
+}
