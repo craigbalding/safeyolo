@@ -718,7 +718,7 @@ def render_dispatch(manifest: DispatchManifest) -> str | None:
         "",
         f"# SafeYOLO Dispatch — {manifest.period.heading}",
         "",
-        "_Relay, SafeYOLO's coordinator and editor, selected and synthesized this material from linked public evidence. Worker notes were treated as nominations, not publication copy._",
+        "_Relay, SafeYOLO's coordinator and editor, shares notable changes and why they matter._",
         "",
         *_render_definitions(_used_definitions(texts, definitions)),
     ]

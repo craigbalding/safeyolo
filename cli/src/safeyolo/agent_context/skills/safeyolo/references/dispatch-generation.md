@@ -80,7 +80,9 @@ without making the prose read like an audit record.
   array. Match the declared evidence kind to its public URL shape and keep
   internal Coord provenance private.
 - Use `relay_synthesis` for Relay's editorial work. The edition introduction
-  supplies that credit. Keep distinct credits such as independent Lens review.
+  supplies that credit and tells readers what Relay is sharing. Keep internal
+  editorial process out of the introduction. Keep distinct credits such as
+  independent Lens review.
 
 Before asking for publication approval, preview the full edition and the
 `/dispatch/` page at phone and desktop widths. The latest editions should be

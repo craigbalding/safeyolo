@@ -72,7 +72,9 @@ authored item, or Relay omits the material if it is not worth publishing.
 
 The resulting item establishes what SafeYOLO is doing and why before it
 introduces internal mechanisms. Public evidence and attribution remain
-traceable without structuring the prose like an audit record.
+traceable without structuring the prose like an audit record. The introduction
+tells readers that Relay shares notable SafeYOLO changes and why they matter.
+Keep the internal drafting and verification process out of the introduction.
 
 ## Edit and preview the edition
 
