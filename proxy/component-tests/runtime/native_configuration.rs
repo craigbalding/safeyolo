@@ -152,6 +152,7 @@ max_request_body_bytes=2
 max_response_body_bytes=3
 preview_text_chars=4
 compress_bodies=false
+max_websocket_store_bytes=8
 queue_max=6
 [observations]
 items=17
@@ -261,6 +262,7 @@ tailnet_port=8443
         assert_eq!(capture.max_request_body_bytes, 2);
         assert_eq!(capture.max_response_body_bytes, 3);
         assert_eq!(capture.preview_text_chars, 4);
+        assert_eq!(capture.max_websocket_store_bytes, Some(8));
         assert_eq!(
             capture.compress_bodies,
             crate::circuits::CircuitValue::Bool(false)
