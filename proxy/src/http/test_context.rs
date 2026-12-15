@@ -225,6 +225,9 @@ impl Provenance {
         let attribution = self.identity.audit_attribution();
         event.attribution = Some(attribution);
         event.details = details.into();
+        if let Some(events) = &self.runtime.connection_events {
+            events.bind_request(&self.identity, &mut event);
+        }
         self.runtime.audit.emit(event)?;
         Ok(())
     }

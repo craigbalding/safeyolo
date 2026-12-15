@@ -191,13 +191,15 @@ fn links<'a>(line: RecordLine, row: &'a Value, query: &Query<'a>) -> Vec<Link<'a
                 );
             }
         }
-        Some(name) if super::is_request_decision(name) => add(
-            "details.client_connection_id",
-            details["client_connection_id"].as_str(),
-            None,
-            None,
-            None,
-        ),
+        Some(name) if name == "traffic.response_progress" || super::is_request_decision(name) => {
+            add(
+                "details.client_connection_id",
+                details["client_connection_id"].as_str(),
+                None,
+                None,
+                None,
+            )
+        }
         _ => {}
     }
     if super::is_request_decision(row["event"].as_str().unwrap_or_default()) {
@@ -312,8 +314,10 @@ fn conflicting_lines(rows: &[&(RecordLine, Value)]) -> HashSet<RecordLine> {
                 .or_default()
                 .push((*line, owner.to_string()));
         }
-        if row["event"] == "traffic.flow"
-            || super::is_request_decision(row["event"].as_str().unwrap_or_default())
+        if matches!(
+            row["event"].as_str(),
+            Some("traffic.flow" | "traffic.response_progress")
+        ) || super::is_request_decision(row["event"].as_str().unwrap_or_default())
         {
             groups
                 .entry(
@@ -555,7 +559,9 @@ pub(crate) fn read(
             candidates
                 .entry((link.event, link.connection_id))
                 .or_insert_with(Vec::new);
-            let require_trusted_owner = decision || link.field == "details.connect_request_id";
+            let require_trusted_owner = decision
+                || row["event"] == "traffic.response_progress"
+                || link.field == "details.connect_request_id";
             requested.push((link, require_trusted_owner, trusted_agent(row)));
         }
     }
@@ -611,15 +617,52 @@ pub(crate) fn read(
             else if trusted_agent(row).is_some() { "recorded" } else { "unknown" };
         let mut entry = json!({"line":line,"selection":if related.contains(line) {"related"} else {"supporting"},"record":row,"conflicting":conflicts.contains(line),
             "sandbox_run":row["details"]["sandbox_run"],"run_context":run_context});
+        if !conflicts.contains(line) && let Some(fact) = safeyolo_audit_log::diagnostic::project(row) {
+            entry["fact"] = fact;
+        }
         if explicit {
             entry["locations"] = json!(copies[line]);
         }
         entry
     }).collect();
+    let conflicting = records.iter().any(|entry| entry["conflicting"] == true);
+    let omitted = search["omitted_rows"].as_u64().unwrap_or_default();
+    if conflicting {
+        search["notice"] = json!(
+            "Conflicting records prevent a reliable match. Compare the instance, runtime, agent and sandbox run before acting."
+        );
+    } else if omitted > 0
+        && (records.is_empty() || evidence.iter().any(|link| link.status != "available"))
+    {
+        search["notice"] = json!(format!(
+            "The search excluded {omitted} earlier rows. Repeat this lookup with a larger --lines value before concluding evidence is missing."
+        ));
+    } else if records.is_empty() {
+        search["notice"] = json!(
+            "No matching records in the selected files. Check the request scope and retained files."
+        );
+    } else if evidence.iter().any(|link| link.status != "available") {
+        search["notice"] = json!(
+            "Some linked records are unavailable. Check retained files for the same runtime and agent."
+        );
+    }
     let mut result = json!({
         "query":{"instance_id":query.instance,"runtime_id":query.runtime,"kind":query.kind,"id":query.id,"agent":query.agent,"sandbox_run_id":query.sandbox_run},
         "search":search,"records":records,"links":evidence,"correlations":correlations
     });
+    if query.kind == "request" && !conflicting {
+        let mut observations = safeyolo_audit_log::diagnostic::Observations::default();
+        for entry in &records {
+            let row = &entry["record"];
+            if row["request_id"] == query.id {
+                observations.push(row);
+            }
+        }
+        let diagnoses = observations.diagnoses();
+        if !diagnoses.is_empty() {
+            result["diagnoses"] = Value::Array(diagnoses);
+        }
+    }
     if explicit {
         result["inputs"] = json!(inputs);
     } else {

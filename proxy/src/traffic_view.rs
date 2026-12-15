@@ -97,6 +97,7 @@ struct Row {
     response_trailers: Vec<(String, String)>,
     request_body: Body,
     request_completed: Option<f64>,
+    send_started: bool,
     response_head_observed: Option<f64>,
     response_body: Body,
     response_completed: Option<f64>,
@@ -284,6 +285,7 @@ impl TrafficView {
                 response_trailers: Vec::new(),
                 request_body: Body::Pending,
                 request_completed: None,
+                send_started: false,
                 response_head_observed: None,
                 response_body: Body::Pending,
                 response_completed: None,
@@ -384,6 +386,18 @@ impl TrafficView {
             }
         }
         Ok(result.0.take())
+    }
+
+    /// A caller may observe only its own pending request, with no headers,
+    /// URLs, body content or sibling requests in the result.
+    pub(crate) fn pending_request(&self, id: &str, agent: &str) -> Option<Value> {
+        let state = self.lock();
+        let row = state.rows.get(id)?;
+        if row.request.agent.as_deref() != Some(agent) || row.state != "pending" {
+            return None;
+        }
+        let summary = filter::WipingValue(row.summary());
+        safeyolo_audit_log::diagnostic::pending(&summary.0)
     }
 
     /// Direct reads address all retained rows; pinned display scope is not an
@@ -516,6 +530,10 @@ impl Exchange {
                 change(row);
             }
         }
+    }
+
+    pub(crate) fn send_started(&self) {
+        self.update(|row| row.send_started = true);
     }
 
     pub fn request_headers(&self, headers: Vec<(String, String)>) {
@@ -735,7 +753,7 @@ impl Row {
     }
 
     fn summary(&self) -> Value {
-        json!({
+        let mut summary = json!({
             "id": self.request.id,
             "connection_id": self.request.connection_id,
             "agent": self.request.agent,
@@ -753,7 +771,13 @@ impl Row {
             "websocket": self.websocket.as_ref().map(websocket::Session::snapshot),
             "request_body": self.request_body.facts(),
             "response_body": self.response_body.facts(),
-        })
+        });
+        if self.state == "pending" {
+            summary["send_started"] = json!(self.send_started);
+            summary["sandbox_run_id"] =
+                json!(self.resource_subject.as_ref().map(|run| &run.run_id));
+        }
+        summary
     }
 }
 

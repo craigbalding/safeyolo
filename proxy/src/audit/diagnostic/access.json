@@ -1,0 +1,134 @@
+{
+  "context.missing": {
+    "conclusion": "SafeYOLO required test context for this request and found none.",
+    "next": "Supply X-SafeYolo-Test-Context with the run and agent identifiers. The test identifier is optional."
+  },
+  "context.malformed": {
+    "conclusion": "SafeYOLO rejected malformed test context.",
+    "next": "Use the format run=R1;agent=A1 for X-SafeYolo-Test-Context, substituting the actual identifiers. The test field is optional."
+  },
+  "network.approval": {
+    "conclusion": "SafeYOLO's network guard required approval for this destination.",
+    "next": "Check current approvals for this agent, destination and port."
+  },
+  "credential.approval": {
+    "conclusion": "SafeYOLO's credential guard required approval for this request.",
+    "next": "Check current approvals for this agent, credential type and destination."
+  },
+  "gateway.approval": {
+    "conclusion": "SafeYOLO's service gateway required approval for a risky route.",
+    "next": "Check current approvals for this agent, service, method and path."
+  },
+  "admin.denied": {
+    "conclusion": "SafeYOLO refused access to a protected local port.",
+    "next": "Check the destination, port and configured parent proxy route."
+  },
+  "network.denied": {
+    "conclusion": "SafeYOLO's network guard denied this request.",
+    "next": "Verify the destination spelling and port against the agent's network policy."
+  },
+  "credential.denied": {
+    "conclusion": "SafeYOLO's credential guard denied this request.",
+    "next": "Check the guard's decision and the credential policy for this destination."
+  },
+  "scanner.request": {
+    "conclusion": "SafeYOLO's pattern scanner blocked a match in the request.",
+    "next": "Check the matching request rule and the location it flagged."
+  },
+  "scanner.request_error": {
+    "conclusion": "SafeYOLO blocked the request because the pattern scanner could not inspect it.",
+    "next": "Check the scanner failure and the request encoding."
+  },
+  "scanner.response": {
+    "conclusion": "SafeYOLO's pattern scanner blocked a match in the upstream response.",
+    "next": "Check the matching response rule. Verify the operation's outcome before repeating a write."
+  },
+  "scanner.response_error": {
+    "conclusion": "SafeYOLO blocked the upstream response because the pattern scanner could not inspect it.",
+    "next": "Check the response encoding. Verify the operation's outcome before repeating a write."
+  },
+  "gateway.denied": {
+    "conclusion": "SafeYOLO's service gateway denied this request.",
+    "next": "Compare the requested service, method and path with the agent's capability and contract."
+  },
+  "gateway.challenge": {
+    "conclusion": "SafeYOLO's service gateway challenged a route that lacked permission.",
+    "next": "Review the route challenge and its current status before requesting an exception."
+  },
+  "gateway.auth_required": {
+    "conclusion": "SafeYOLO's service gateway required gateway authentication.",
+    "next": "Check the service endpoint and this agent's gateway authorization."
+  },
+  "gateway.invalid_token": {
+    "conclusion": "SafeYOLO's service gateway rejected the gateway token selection.",
+    "next": "Check that the client selects one scoped gateway token for this service."
+  },
+  "gateway.credential_missing": {
+    "conclusion": "SafeYOLO's service gateway could not find the selected credential in the vault.",
+    "next": "Check the service's credential reference against the host instance's vault entries."
+  },
+  "gateway.injection_failed": {
+    "conclusion": "SafeYOLO's service gateway could not inject the service credential.",
+    "next": "Check the service authentication settings and the selected credential on the host."
+  },
+  "gateway.vault_locked": {
+    "conclusion": "The host credential vault was locked when SafeYOLO tried to access it.",
+    "next": "Check the selected instance's vault on the host. If still locked, use safeyolo credentials unlock."
+  },
+  "gateway.vault_absent": {
+    "conclusion": "SafeYOLO's service gateway found no credential vault for this instance.",
+    "next": "Check the host instance and its credential storage configuration."
+  },
+  "gateway.vault_unavailable": {
+    "conclusion": "SafeYOLO's service gateway could not load the vault. Its lock state is unknown.",
+    "next": "Check the selected instance's credential storage and host diagnostics."
+  },
+  "gateway.provider_failed": {
+    "conclusion": "SafeYOLO's service gateway could not resolve the external credential.",
+    "next": "Check the credential reference and the provider's availability on the host."
+  },
+  "gateway.refresh_failed": {
+    "conclusion": "SafeYOLO's service gateway could not complete credential refresh.",
+    "next": "Check the service account's authorization and refresh configuration on the host."
+  },
+  "agent_api.missing": {
+    "conclusion": "SafeYOLO's local Agent API did not receive the required Bearer authentication.",
+    "next": "Check that the client uses the Agent API token for this instance."
+  },
+  "agent_api.rejected": {
+    "conclusion": "SafeYOLO's local Agent API rejected the supplied token.",
+    "next": "Check that the client uses the current Agent API token for this instance."
+  },
+  "agent_api.denied": {
+    "conclusion": "SafeYOLO's local Agent API returned HTTP 403.",
+    "next": "Check the caller's identity and permissions for this Agent API operation."
+  },
+  "parent.407": {
+    "conclusion": "The parent proxy returned HTTP 407 during CONNECT.",
+    "next": "Check the parent proxy's authentication requirements and the configured proxy route."
+  },
+  "upstream.401": {
+    "conclusion": "SafeYOLO received HTTP 401 upstream. An intermediary may have sent it.",
+    "next": "Check which upstream hop requested authentication and which account the request used."
+  },
+  "upstream.403": {
+    "conclusion": "SafeYOLO received HTTP 403 upstream. An intermediary may have sent it.",
+    "next": "Check the upstream access policy for this account and operation."
+  },
+  "upstream.407": {
+    "conclusion": "SafeYOLO received HTTP 407 upstream. The record does not identify which proxy requested authentication.",
+    "next": "Check the upstream proxy route and its authentication requirements."
+  },
+  "upstream.428": {
+    "conclusion": "SafeYOLO received HTTP 428 upstream. An intermediary may have sent it.",
+    "next": "Check the upstream precondition for this operation. Verify the outcome before repeating a write."
+  },
+  "unresolved.access": {
+    "conclusion": "The recorded evidence is insufficient to identify the cause.",
+    "next": "Check the upstream status, first failure and local decisions for this request."
+  },
+  "conflict.access": {
+    "conclusion": "The request records conflict. The cause is uncertain.",
+    "next": "Compare the flow, decisions and first failure for this request before retrying."
+  }
+}

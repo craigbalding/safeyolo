@@ -26,6 +26,7 @@ pub(crate) mod pending;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {
     Invalid,
+    GatewayRequesterUnavailable,
     Unsupported,
     Io,
     Activation,

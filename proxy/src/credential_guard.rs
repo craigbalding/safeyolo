@@ -655,6 +655,9 @@ impl CredentialGuard {
                     _ => (decision.reason.as_str(), AuditDecision::Deny),
                 };
                 details["reason"] = json!(reason);
+                if let Some(budget) = decision.exhausted_budget {
+                    details["budget"] = json!(budget);
+                }
                 if decision.effect == PdpEffect::Deny {
                     details["expected_hosts"] = json!(expected_hosts);
                 }
@@ -775,6 +778,7 @@ struct Decision {
     codes: Vec<&'static str>,
     checks: Vec<&'static str>,
     remaining: Option<u64>,
+    exhausted_budget: Option<safeyolo_policy::ExhaustedBudget>,
     legacy: bool,
     internal_error: bool,
 }
@@ -792,6 +796,7 @@ fn evaluate(
         codes,
         checks: vec![],
         remaining: None,
+        exhausted_budget: None,
         legacy,
         internal_error: !legacy,
     };
@@ -827,6 +832,7 @@ fn evaluate(
             codes: vec!["INTERNAL_PIPELINE_PROBE"],
             checks: vec![],
             remaining: None,
+            exhausted_budget: None,
             legacy: false,
             internal_error: false,
         };
@@ -939,6 +945,7 @@ fn evaluate(
             "credential_validation",
         ],
         remaining: decision.budget_remaining,
+        exhausted_budget: decision.exhausted_budget,
         legacy: false,
         internal_error: false,
     }

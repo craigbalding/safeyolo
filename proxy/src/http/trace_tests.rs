@@ -111,7 +111,11 @@ async fn origin() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
             let (mut stream, _) = timeout(LIMIT, listener.accept()).await.unwrap().unwrap();
             let request = head(&mut stream).await;
             let headers = String::from_utf8_lossy(&request).to_ascii_lowercase();
-            for internal in ["x-safeyolo-trace", "x-safeyolo-request-id"] {
+            for internal in [
+                "x-safeyolo-trace",
+                "x-safeyolo-request-id",
+                "x-safeyolo-attempt-id",
+            ] {
                 assert!(!headers.contains(internal), "{internal}");
             }
             stream.write_all(b"HTTP/1.1 200 Owned\r\nContent-Length: 10\r\nConnection: close\r\n\r\nowned-body").await.unwrap();
@@ -126,7 +130,7 @@ async fn fetch(directory: &Path, origin: std::net::SocketAddr, traced: bool) -> 
         ""
     };
     exchange(directory, "alice", &format!(
-        "GET http://{origin}/owned?trace-secret-query HTTP/1.1\r\nHost: {origin}\r\n{marker}X-SafeYolo-Agent: forged\r\nX-SafeYolo-Request-Id: forged-id\r\nConnection: close\r\n\r\n"
+        "GET http://{origin}/owned?trace-secret-query HTTP/1.1\r\nHost: {origin}\r\n{marker}X-SafeYolo-Attempt-Id: 0123456789abcdef0123456789abcdef\r\nX-SafeYolo-Agent: forged\r\nX-SafeYolo-Request-Id: forged-id\r\nConnection: close\r\n\r\n"
     )).await
 }
 

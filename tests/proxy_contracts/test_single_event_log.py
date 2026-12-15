@@ -119,7 +119,14 @@ def test_retired_setting_does_not_touch_historical_files_during_reload(tmp_path)
             config_path.write_text(json.dumps(config))
             proxy.process.send_signal(signal.SIGHUP)
             deadline = time.monotonic() + 5
-            while json.loads(proxy.readiness_file.read_text()).get("reload_id") != config["reload_id"]:
+            while True:
+                # Reload clears the marker before publishing the replacement.
+                try:
+                    marker = json.loads(proxy.readiness_file.read_text())
+                except FileNotFoundError:
+                    marker = {}
+                if marker.get("reload_id") == config["reload_id"] and marker.get("pid") == proxy.process.pid:
+                    break
                 assert time.monotonic() < deadline, (tmp_path / "process.log").read_text()
                 time.sleep(0.01)
             status, headers, _ = request(proxy.paths["alice"], f"http://127.0.0.1:{origin.server_address[1]}/after-reload")

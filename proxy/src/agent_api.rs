@@ -164,6 +164,7 @@ pub enum PolicyState<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
+    CoordUnavailable,
     HandlerUnavailable,
     TokenEncoding,
     TokenTask,
@@ -473,6 +474,9 @@ impl Outcome<'_> {
     pub(crate) fn name_trace_controls(&mut self) {
         if let ResponseBody::Json(body) = &mut self.response.body {
             crate::policy::native::name_control_fields(body);
+            if body["steps"].is_array() {
+                body["triage"] = crate::request_trace::triage::nodes(body);
+            }
         }
     }
     /// Native containment for an escaped authentication producer callback.
@@ -723,7 +727,7 @@ pub async fn respond_read_with_circuits<'p>(
         return outcome;
     }
     if route(request) == "/explain" {
-        return explain::respond(request, None).await;
+        return explain::respond(request, None, None, None).await;
     }
     if route(request) == "/trace" {
         return trace::respond(request, None);
@@ -1085,10 +1089,14 @@ fn query(request: Request<'_>) -> HashMap<String, Decoded> {
         if let Decoded::Scalar(key) = unquote(key)
             && matches!(
                 key.as_str(),
-                "host" | "scheme" | "port" | "method" | "path" | "request_id"
+                "host" | "scheme" | "port" | "method" | "path" | "request_id" | "attempt_id"
             )
         {
-            output.entry(key).or_insert_with(|| unquote(value));
+            if key == "attempt_id" && output.contains_key(&key) {
+                output.insert(key, Decoded::SurrogateEscape);
+            } else {
+                output.entry(key).or_insert_with(|| unquote(value));
+            }
         }
     }
     output
@@ -1524,3 +1532,32 @@ print(json.dumps({'upper':upper.hexdigest(),'decimal':decimal.hexdigest(),'repr'
         assert_eq!(count, 1_112_064);
     }
 }
+
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api_audit.rs"]
+mod audit_tests;
+
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_agents.rs"]
+mod agents_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_declarations.rs"]
+mod declarations_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_explain.rs"]
+mod explain_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_flow_details.rs"]
+mod flow_details_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_flows.rs"]
+mod flows_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_memory.rs"]
+mod memory_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api.rs"]
+mod read_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_trace.rs"]
+mod trace_tests;

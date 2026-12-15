@@ -20,15 +20,29 @@ pub enum ExplainFailure {
 pub(super) async fn respond(
     request: Request<'_>,
     writer: Option<&Arc<audit::Writer>>,
+    state: Option<&crate::RuntimeState>,
+    attempt_scope: Option<audit::RequestScope>,
 ) -> Outcome<'static> {
     let mut query = super::query(request);
-    let Some(Decoded::Scalar(request_id)) = query.remove("request_id") else {
-        return invalid_id();
+    let request_id = match (query.remove("request_id"), query.remove("attempt_id")) {
+        (Some(Decoded::Scalar(id)), None) if super::valid_request_id(&id) => id,
+        (None, Some(Decoded::Scalar(id)))
+            if safeyolo_audit_log::diagnostic::valid_attempt_id(&id) =>
+        {
+            if attempt_scope.is_none() {
+                return response(503, json!({"error":"Attempt scope unavailable"}));
+            }
+            id
+        }
+        (_, Some(_)) => {
+            return response(
+                400,
+                json!({"error":"Use one attempt_id of 32 lowercase hex digits without request_id"}),
+            );
+        }
+        _ => return invalid_id(),
     };
     let request_id = Zeroizing::new(request_id);
-    if !super::valid_request_id(&request_id) {
-        return invalid_id();
-    }
     let Some(agent) = agent(request.identity) else {
         return response(403, json!({"error":"Could not identify agent"}));
     };
@@ -42,13 +56,27 @@ pub(super) async fn respond(
     };
     let agent = Zeroizing::new(agent.to_owned());
     let writer = Arc::clone(writer);
+    let view = state.and_then(|state| {
+        state
+            .read()
+            .ok()
+            .map(|runtime| runtime.traffic_view.clone())
+    });
     // Blocking file reads/drain never run on Tokio's worker. A canceled caller
     // leaves wiping inputs and serialized output owned by this task until drop.
     let result = tokio::task::spawn_blocking(move || {
-        let value = writer
-            .explain(&request_id, &agent)
-            .map_err(|error| ExplainFailure::Reader(error.kind()))?;
-        let document = Document(value);
+        let value = match &attempt_scope {
+            Some(scope) => writer.explain_attempt(&request_id, &agent, scope),
+            None => writer.explain(&request_id, &agent),
+        }
+        .map_err(|error| ExplainFailure::Reader(error.kind()))?;
+        let mut document = Document(value);
+        if attempt_scope.is_none()
+            && let Some(pending) = view.and_then(|view| view.pending_request(&request_id, &agent))
+            && let CircuitValue::Object(fields) = &mut document.0
+        {
+            fields.insert("pending_request".into(), pending.into());
+        }
         document
             .0
             .render_json(false)

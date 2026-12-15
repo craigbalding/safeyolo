@@ -1,14 +1,14 @@
 //! Concrete source envelopes and submission ordering; no network or real token.
 
-use bytes::Bytes;
-use http_body_util::Full;
-use safeyolo_proxy::{
+use crate::{
     agent_api::{self, Controls, DeclarationContext, Failure, PolicyState, Request, RequestBody},
     audit::{ErrorKind, Settings, Submission, Writer},
     network_guard::Identity,
     tasks::Registry,
     test_context::{self, TestContext},
 };
+use bytes::Bytes;
+use http_body_util::Full;
 use serde_json::{Value, json};
 use std::time::Duration;
 use time::OffsetDateTime;
@@ -36,7 +36,8 @@ fn state(owner: &TestContext) -> Value {
 
 #[tokio::test]
 async fn current_envelopes_preserve_committed_mutations_and_failure_ownership() {
-    let source: Value = serde_json::from_str(include_str!("agent_api_audit_source.json")).unwrap();
+    let source: Value =
+        serde_json::from_str(include_str!("../../tests/agent_api_audit_source.json")).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let token = directory.path().join("agent_token");
     std::fs::write(&token, b"synthetic-producer-fixture").unwrap();
@@ -171,7 +172,7 @@ async fn current_envelopes_preserve_committed_mutations_and_failure_ownership() 
     let actual: Vec<_> = bytes
         .lines()
         .map(|line| {
-            let mut row = safeyolo_proxy::audit::parse_record(line).unwrap();
+            let mut row = crate::audit::parse_record(line).unwrap();
             assert_eq!(
                 row.as_object_mut().unwrap().remove("schema_version"),
                 Some(json!(2))

@@ -30,6 +30,7 @@ INPUT_WORKFLOWS = (HOST_WORKFLOW, ".github/workflows/ci.yml")
 INPUT_RECEIPT = "native-input.json"
 INPUT_PRODUCER_JOB_NAMES = {
     HOST_WORKFLOW: {
+        "storage-components": ("Flow store and request trace contracts",),
         "focused-pr": ("Native platform validation (Ubuntu)",),
         "macos-pr": ("Relevant macOS platform checks",),
         "policy-control": ("Affected proxy control contracts",),
@@ -94,13 +95,14 @@ POLICY_TEST_CONSUMERS = {
             'if [ "$CLI_TESTS" = true ]; then\n'
             '  tests+=(tests/proxy_contracts/test_native_human_cli.py tests/proxy_contracts/test_native_help.py)\n'
             'fi\n'
-            'if [ "$HOST_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_cli.py); fi\n'
+            'if [ "$HOST_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_cli.py tests/proxy_contracts/test_offline_recovery.py); fi\n'
             'if [ "$HOST_JOURNEY_TESTS" = true ]; then tests+=(tests/proxy_contracts/test_native_host_journeys.py); fi\n'
             'if [ "$DESKTOP_TESTS" = true ] && [ "$RUNNER_OS" = Linux ]; then\n'
             '  tests+=(tests/proxy_contracts/test_native_desktop.py tests/proxy_contracts/test_native_desktop_approvals.py\n'
             '          tests/proxy_contracts/test_native_desktop_delegation.py tests/proxy_contracts/test_native_desktop_optional.py\n'
-            '          tests/proxy_contracts/test_native_web_publication.py)\n'
+            '          tests/proxy_contracts/test_native_web_publication.py tests/proxy_contracts/test_native_agent_lifecycle.py)\n'
             'fi\n'
+            'if [ "$GATEWAY_REFRESH_TESTS" = true ] && [ "$RUNNER_OS" = Linux ]; then tests+=(tests/proxy_contracts/test_native_oauth_refresh.py); fi\n'
             'if [ "${#tests[@]}" -eq 0 ]; then exit 0; fi\n'
             "TIMEFORMAT='native-process candidate-execution seconds=%R'\n"
             'time uv run --frozen pytest -v "${tests[@]}" --basetemp "$RUNNER_TEMP/native-process" \\\n'
@@ -169,6 +171,7 @@ def same_runtime_source(producer: str, candidate: str, kind: str) -> bool:
     # These tools select and test binaries; they are not compiled or embedded.
     # Workflow build setup is compared separately for the recorded producer.
     excluded = (HOST_WORKFLOW, ".github/workflows/ci.yml", ".github/workflows/guest-test-inputs.yml",
+                ".github/workflows/pages.yml", ".github/workflows/dispatch-publication.yml",
                 "pyproject.toml", "uv.lock", "scripts/select_native_checks.sh",
                 "scripts/select_ci_checks.py", "scripts/select_blackbox_artifacts.py",
                 "scripts/build_host_packages.sh", "scripts/build_host_packages.py", "tools/review_evidence.py",
@@ -291,7 +294,7 @@ def same_policy_production(recipes: list[dict], producer_record: dict) -> bool:
     build = next((step for step in recipes[0]["job"]["steps"] if step.get("id") == "policy_build"), None)
     if build is None:
         return False
-    for name in ("POLICY_MATCHING", "PROCESS_TESTS", "HOST_JOURNEY_TESTS"):
+    for name in ("POLICY_MATCHING", "PROCESS_TESTS", "HOST_TESTS", "HOST_JOURNEY_TESTS"):
         values = re.findall(rf"^.*?\s{name}: ?(true|false)?[ \t]*$", groups[0], re.M)
         if len(values) > 1 or (f"${name}" in build["run"] and not values):
             return False
@@ -312,7 +315,7 @@ def policy_production_recipe(recipe: dict, flags: dict[str, bool]) -> dict | Non
     old_cli = 'if [ "$POLICY_MATCHING" = true ]; then binaries+=(--bin safeyolo); fi\n'
     new_cli = 'if [ "$POLICY_MATCHING" = true ] || [ "$PROCESS_TESTS" = true ]; then binaries+=(--bin safeyolo); fi\n'
     scoped_cli = new_cli.replace('; fi\n', '; else binaries+=(--no-default-features); fi\n')
-    coord = ('if [ "$PROCESS_TESTS" = true ] && [ "$HOST_JOURNEY_TESTS" = true ]; then\n'
+    coord = ('if [ "$PROCESS_TESTS" = true ] && { [ "$HOST_TESTS" = true ] || [ "$HOST_JOURNEY_TESTS" = true ]; }; then\n'
              '  binaries+=(-p safeyolo-coord --bin safeyolo-coord -p safeyolo-proxy)\nfi\n')
     command = 'scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml "${binaries[@]}" --message-format=json > "$RUNNER_TEMP/policy-build.json"\n'
     script = build.get("run", "")
@@ -326,13 +329,14 @@ def policy_production_recipe(recipe: dict, flags: dict[str, bool]) -> dict | Non
         binaries += ["--bin", "safeyolo"]
     elif scoped_cli in prefix:
         binaries += ["--no-default-features"]
-    if coord in prefix and flags["PROCESS_TESTS"] and flags["HOST_JOURNEY_TESTS"]:
+    if coord in prefix and flags["PROCESS_TESTS"] and (flags.get("HOST_TESTS", False) or flags["HOST_JOURNEY_TESTS"]):
         binaries += ["-p", "safeyolo-coord", "--bin", "safeyolo-coord", "-p", "safeyolo-proxy"]
     normalized = {key: value for key, value in job.items() if key not in {"steps", "concurrency", "env"}}
     consumer_environment = {
         **{name: "${{ needs.native-changes.outputs." + output + " }}" for name, output in (
             ("PROCESS_TESTS", "shared_linux_process"), ("CLI_TESTS", "cli_tests"), ("HOST_TESTS", "host_tests"),
             ("HOST_JOURNEY_TESTS", "host_journey_tests"), ("DESKTOP_TESTS", "desktop_tests"),
+            ("GATEWAY_REFRESH_TESTS", "gateway_refresh_tests"),
         )},
         "GH_TOKEN": "${{ github.token }}", "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
         "SAFEYOLO_NATIVE_CLI": "${{ github.workspace }}/proxy/target/release/safeyolo",
@@ -376,9 +380,16 @@ def policy_production_recipe(recipe: dict, flags: dict[str, bool]) -> dict | Non
                 'kind=proxy\n' + record_command, 'kind=policy-proxy\n' + record_command,
             ):
                 position = "receipt-after-build"
-        if (step.get("uses") == "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f"
+        if (step.get("uses") in {
+                "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
+                "actions/cache/save@caa296126883cff596d87d8935842f9db880ef25",
+            }
                 and index > next((position for position, item in enumerate(job["steps"]) if item.get("id") == "policy_receipt"), len(job["steps"]))):
-            position = "upload-after-receipt"
+            position = step["uses"] + "-after-receipt"
+        if (index > build_index and step.get("name") == "Prune superseded focused incremental sessions"
+                and step.get("run") == "python3 scripts/prune_ci_cargo_cache.py proxy/target\n"
+                "python3 scripts/cargo_cache_source_times.py save proxy/target\n"):
+            position = "cache-prune-after-build"
         if step is build or step.get("id") == "policy_receipt":
             selected["env"] = {key: value for key, value in selected.get("env", {}).items()
                                if key != "POLICY_MATCHING" or value != "${{ needs.native-changes.outputs.policy_matching_tests }}"}
@@ -449,7 +460,7 @@ def known_policy_consumer(step: dict, *, index: int, job: dict, build_index: int
             return False
         proxy = 'install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo-proxy" proxy/target/release/safeyolo-proxy\n'
         cli = ('; then\n  install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo" proxy/target/release/safeyolo\nfi\n')
-        coord = ('if [ "$PROCESS_TESTS" = true ] && [ "$HOST_JOURNEY_TESTS" = true ]; then\n'
+        coord = ('if [ "$PROCESS_TESTS" = true ] && { [ "$HOST_TESTS" = true ] || [ "$HOST_JOURNEY_TESTS" = true ]; }; then\n'
                  '  install -D -m 0755 "$RUNNER_TEMP/policy-input/safeyolo-coord" proxy/target/release/safeyolo-coord\nfi\n')
         return settings == {"env": policy_matching} and script in (
             proxy + 'if [ "$POLICY_MATCHING" = true ]' + cli,
@@ -475,7 +486,7 @@ def known_policy_consumer(step: dict, *, index: int, job: dict, build_index: int
     arguments = ('  --platform linux-amd64 --profile production --revision "$SAFEYOLO_BUILD_REVISION" \\\n'
                  '  --branch "$DEFAULT_BRANCH" --output "$RUNNER_TEMP/policy-input"\n')
     qualification = ('qualification=()\nif [ "$PROCESS_TESTS" = true ]; then\n  kind=proxy\n'
-                     '  if [ "$HOST_JOURNEY_TESTS" = true ]; then kind=host; fi\n'
+                     '  if [ "$HOST_TESTS" = true ] || [ "$HOST_JOURNEY_TESTS" = true ]; then kind=host; fi\n'
                      '  qualification+=(--require-successful-run)\nfi\n')
     return settings == {"id": "policy_runtime", "env": {
         "GH_TOKEN": "${{ github.token }}", "DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}", **policy_matching,

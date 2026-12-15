@@ -229,9 +229,14 @@ def test_interrupted_desktop_action_reports_unknown_without_replaying(desktop):
     with ThreadPoolExecutor(max_workers=1) as executor:
         approval = executor.submit(decide)
         wait_for("the actual opener was not called", lambda: (root / "opened").exists())
+        # The result-page worker persists notification retention separately
+        # from the decision. Observe its completed write before the baseline.
+        wait_for("approved result retention was not persisted", lambda:
+                 json.loads(i.saved(identifier))["result_delivery"]["expires_at"] is not None)
         saved = i.saved(identifier)
         record = json.loads(saved)
         assert record["status"] == "approved" and record["result"]["status"] == "starting"
+        assert record["result_delivery"]["expires_at"] == record["decided_at"] + 7 * 24 * 60 * 60
         assert record["result"]["execution_session_id"]
         opened, browser = (root / "opened").read_bytes(), (root / "browser-command").read_bytes()
         assert b"https://example.com/interrupt" in browser and not (root / "tailscale-calls").exists()

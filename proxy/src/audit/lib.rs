@@ -2,6 +2,8 @@
 //! one writer across runtime snapshots; this module performs no global setup.
 
 #[cfg(feature = "events")]
+pub mod diagnostic;
+#[cfg(feature = "events")]
 mod envelope;
 #[cfg(feature = "events")]
 mod explain;

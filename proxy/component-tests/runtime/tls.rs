@@ -1,5 +1,6 @@
 use std::{path::Path, process::Command, sync::Arc};
 
+use crate::tls::CertificateAuthority;
 use rcgen::{
     BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair, KeyUsagePurpose,
     SubjectPublicKeyInfo,
@@ -9,7 +10,6 @@ use rustls::{
     client::{WebPkiServerVerifier, danger::ServerCertVerifier},
     pki_types::{CertificateRevocationListDer, ServerName, UnixTime},
 };
-use safeyolo_proxy::tls::CertificateAuthority;
 use time::{Duration, OffsetDateTime};
 
 fn ca_pem(not_before: OffsetDateTime, not_after: OffsetDateTime, is_ca: bool) -> (String, KeyPair) {
@@ -178,9 +178,10 @@ fn compromised_emsign_public_key_is_rejected_even_with_a_configured_ca() {
     let (pem, key) = ca_pem(now - Duration::days(1), now + Duration::days(365), true);
     let ca = CertificateAuthority::from_pem(pem.as_bytes()).unwrap();
     let issuer = Issuer::from_ca_cert_der(ca.certificate(), key).unwrap();
-    let public_key =
-        SubjectPublicKeyInfo::from_pem(include_str!("fixtures/emsign-distrusted-spki.pem"))
-            .unwrap();
+    let public_key = SubjectPublicKeyInfo::from_pem(include_str!(
+        "../../tests/fixtures/emsign-distrusted-spki.pem"
+    ))
+    .unwrap();
     // RUSTSEC-2026-0382 rejects this key in any path position. A new certificate
     // under our own CA proves that rejection depends on the key, not its issuer.
     let leaf = CertificateParams::new(vec!["example.invalid".into()])

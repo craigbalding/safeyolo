@@ -1,6 +1,8 @@
 //! Trusted per-request facts shared by the concrete security trace call sites.
 //! This owns no dispatch, enforcement, completion decision or automatic step.
 
+pub(crate) mod triage;
+
 use std::{
     io::Write,
     sync::{
