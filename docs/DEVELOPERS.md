@@ -1396,6 +1396,16 @@ and `Test Addons (Python 3.12)` checks then fail through their selection guards.
 A passing native job cannot clear that failure. Scheduled and manual integration
 runs remain explicit full selections.
 
+The assurance snapshot, `tools/assurance/accepted.json`, is data for the trusted
+proxy drift and exact-head map checksum workflows. The selector reads regular
+Git files at the compared revisions and reports the changed snapshot fields.
+The snapshot alone selects no general CLI, Addons, lint, site or native work.
+Checker, rule and workflow code changes retain their existing checks. Known
+mixed changes retain the combined checks. Unknown snapshot fields or assurance
+files fail classification before selected work starts. Routing approves no
+checker pin or source, operation or input baseline; independent security review
+and the separate assurance workflows retain those decisions and checks.
+
 **Run tests:**
 ```bash
 uv sync --group dev
