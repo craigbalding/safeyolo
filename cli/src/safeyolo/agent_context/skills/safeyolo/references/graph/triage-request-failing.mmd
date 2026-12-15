@@ -7,21 +7,24 @@ flowchart TD
     classDef conclusion fill:#e0ffe0,stroke:#484
     classDef operator_ask fill:#f0d0ff,stroke:#748
 
-    sym.upstream_401(["Upstream returned 401"])
+    sym.status_401(["Response was 401"])
     sym.status_403(["Response was 403"])
-    sym.status_428(["Response was 428 (approval / self-correct)"])
+    sym.status_407(["Response was 407 or a parent proxy refused CONNECT"])
+    sym.status_428(["Response was 428 (context, approval or upstream)"])
     sym.status_429(["Response was 429 (rate / budget)"])
+    sym.status_502(["Response was 502"])
     sym.status_503(["Response was 503 (dependency / circuit)"])
+    sym.status_504(["Response was 504"])
     sym.native_tool_503(["A native Coord tool returned a local Agent API 503"])
     sym.status_508(["Response was 508 (loop guard)"])
     sym.flow_search_empty(["/api/flows/search returned count:0 for traffic I know happened"])
     sym.gh_error_after_ok_polls(["gh printed a transport-flavored error after OAuth polls returned 200s"])
     sym.http2_goaway_header_value(["Client HTTP/2 stack reported GOAWAY / PROTOCOL_ERROR with a specific header value in the debug field"])
+    sym.unfinished_turn(["An inference turn is waiting or ended without a completion event"])
     sym.request_timeout_no_response(["Client timed out before it received an HTTP response"])
     ev.check_x_blocked_by["Inspect X-Blocked-By header on the failing response"]
     ev.check_response_body_json["Parse response body for 'type', 'action', 'reflection', 'reason', 'Retry-After'"]
     ev.check_lookup_host["GET /lookup?host=HOST — network:request effect for that host"]
-    ev.check_policy_credential_use["GET /policy — look for credential:use permission on the target host"]
     ev.check_config_credential_rules["GET /config — read credential_rules array"]
     ev.check_status_security_events["Operator runs 'safeyolo logs --event security --tail 20' for the failing time window"]
     ev.check_explain_request_id["Read returned own-request evidence, or GET /explain with the validated response request_id"]
@@ -31,7 +34,7 @@ flowchart TD
     ev.check_budgets["GET /budgets — remaining for the target host"]
     ev.check_circuits["GET /circuits — state for the target host"]
     ev.check_timeout_route["Check Agent API health, proxy environment, host lookup, budgets, and circuits for the timed-out host"]
-    ev.retry_timeout_with_bounded_curl["Send one bounded curl request through the configured proxy to the exact timed-out URL; record status, headers, body, and duration"]
+    ev.retry_timeout_with_bounded_curl["For a repeatable read, check the same URL once through the configured proxy with a bounded timeout. Record status and duration."]
     ev.read_flow_query_result["Read effective_query, pagination and hints; discover accepted inputs through GET /api/flows/contract"]
     ev.check_goaway_debug_string["Read the GOAWAY debug field for the specific reason (header name, value pattern, forbidden chars)"]
     ev.check_client_version_string["Verify the client sends a valid version string (e.g. 'gh --version', 'curl --version') — an empty version can produce a trailing space in a User-Agent template like 'GitHub CLI '"]
@@ -40,12 +43,15 @@ flowchart TD
     cls.upstream_only{{"Upstream response; no SafeYolo plane action"}}
     cls.policy_block{{"Policy-plane block (network_guard / credential_guard / service_gateway)"}}
     cls.approval_gate{{"Policy-plane approval-required (safeyolo watch)"}}
-    cls.budget_exhausted{{"Policy-plane budget exhausted"}}
-    cls.circuit_open{{"Circuit-breaker tripped for this host"}}
+    con.access_check(["Follow the matched diagnosis and its next check"])
+    cls.budget_exhausted{{"SafeYOLO blocked the request on a budget check"}}
+    con.request_progress(["Compare the observed stage with the client's completion event"])
+    con.server_check(["Follow the scoped server diagnosis and its next check"])
+    cls.circuit_open{{"The circuit breaker blocked this attempt"}}
     cls.header_wire_format_violation{{"Header field reached the upstream in a form the HTTP/2 wire spec forbids (RFC 9113 sec 8.2.1)"}}
     cls.client_sent_bad_header{{"Client itself sent a malformed header value; not a SafeYolo action"}}
     cls.proxy_reencode_bug{{"SafeYolo/mitmproxy re-encoded a header in a way the upstream rejects"}}
-    cls.timeout_not_policy{{"SafeYolo health and policy allow the route; the timeout produced no policy response"}}
+    cls.timeout_current_checks_clear{{"Current checks allow the route. The cause of the earlier timeout is unknown."}}
     cls.trace_evaluated_normal{{"Control ran and reported a normal outcome (state=evaluated, control-specific outcome)"}}
     cls.trace_bypassed_control_disabled{{"Control's runtime enable setting is off (state=bypassed, reason=control_disabled)"}}
     cls.trace_bypassed_policy_disabled{{"Control bypassed by policy for this scope (state=bypassed, reason=policy_disabled)"}}
@@ -55,9 +61,9 @@ flowchart TD
     cls.trace_truncated{{"Trace is incomplete (incomplete=true or truncated=true)"}}
     cls.trace_unavailable{{"/trace returned nothing or errored — pipeline evidence is unavailable"}}
     con.self_correct_request(["Self-correct the request (destination / credential / method) and retry"])
-    con.honor_retry_after(["Honor Retry-After, back off, retry once budget resets"])
+    con.honor_retry_after(["Honor Retry-After and check the original outcome before any retry"])
     con.upstream_auth_issue(["Upstream rejected the credential; not a SafeYolo action"])
-    con.timeout_was_transient(["The exact URL now responds through the proxy; classify the earlier timeout as transient and retry the original operation once"])
+    con.read_responded(["The read responded within the limit. The earlier cause and any prior operation outcome remain unknown."])
     ask.watch_for_approval[["Ask operator to run 'safeyolo watch' and approve the specific host/capability/binding"]]
     ask.diag_agent[["Ask operator to run 'safeyolo agent diagnostics <name>' (runtime / control / shell / proxy attachment)"]]
     ask.check_control_policy[["Ask operator to inspect 'safeyolo policy show' for controls.<name>.enabled and matching host/agent exceptions"]]
@@ -70,11 +76,22 @@ flowchart TD
     ask.mitmproxy_version_and_doctor[["Ask operator: 'safeyolo doctor' and check the running mitmproxy version for known header-whitespace re-encoding fixes"]]
     ask.retry_with_trace_header[["Retry the failing operation with 'X-SafeYolo-Trace: 1' on the request so /trace has pipeline evidence to return"]]
 
-    sym.upstream_401 -->|"next_check"| ev.check_x_blocked_by
-    sym.status_403 -->|"next_check"| ev.check_x_blocked_by
-    sym.status_428 -->|"next_check"| ev.check_x_blocked_by
-    sym.status_429 -->|"next_check"| ev.check_x_blocked_by
-    sym.status_503 -->|"next_check: failure is not from the local Agent API"| ev.check_x_blocked_by
+    sym.status_401 -->|"next_check: validated response request_id and Agent API available"| ev.check_explain_request_id
+    sym.status_401 -->|"escalates_to: request_id or Agent API unavailable"| ask.logs_request_id
+    sym.status_403 -->|"next_check: validated response request_id and Agent API available"| ev.check_explain_request_id
+    sym.status_403 -->|"escalates_to: request_id or Agent API unavailable"| ask.logs_request_id
+    sym.status_407 -->|"next_check: validated response request_id and Agent API available"| ev.check_explain_request_id
+    sym.status_407 -->|"escalates_to: request_id or Agent API unavailable"| ask.logs_request_id
+    sym.status_428 -->|"next_check: validated response request_id and Agent API available"| ev.check_explain_request_id
+    sym.status_428 -->|"escalates_to: request_id or Agent API unavailable"| ask.logs_request_id
+    sym.status_429 -->|"next_check: validated response request_id available"| ev.check_explain_request_id
+    sym.status_429 -->|"escalates_to: no validated response request_id"| ask.logs_request_id
+    sym.status_502 -->|"next_check: validated response request_id and Agent API available"| ev.check_explain_request_id
+    sym.status_502 -->|"escalates_to: request_id or Agent API unavailable"| ask.logs_request_id
+    sym.status_503 -->|"next_check: validated response request_id and Agent API available"| ev.check_explain_request_id
+    sym.status_503 -->|"escalates_to: request_id or Agent API unavailable"| ask.logs_request_id
+    sym.status_504 -->|"next_check: validated response request_id and Agent API available"| ev.check_explain_request_id
+    sym.status_504 -->|"escalates_to: request_id or Agent API unavailable"| ask.logs_request_id
     sym.status_503 -->|"next_check: local Agent API tool failure"| ev.native_tool_evidence
     sym.native_tool_503 -->|"next_check"| ev.native_tool_evidence
     ev.native_tool_evidence -->|"next_check: a local health observation is needed and permitted"| ev.local_api_health
@@ -82,19 +99,32 @@ flowchart TD
     ev.local_api_health -->|"implies"| con.local_failure_observed
     sym.status_508 -->|"next_check"| ev.check_x_blocked_by
     sym.gh_error_after_ok_polls -->|"next_check"| ev.check_status_security_events
-    sym.request_timeout_no_response -->|"next_check"| ev.check_timeout_route
-    ev.check_timeout_route -->|"implies: Agent API healthy; proxy variables present; lookup allows; budget remains; circuit is closed"| cls.timeout_not_policy
-    cls.timeout_not_policy -->|"next_check"| ev.retry_timeout_with_bounded_curl
-    ev.retry_timeout_with_bounded_curl -->|"implies: the exact URL returns a normal HTTP response within the bound"| con.timeout_was_transient
+    sym.unfinished_turn -->|"next_check: validated request ID and Agent API available"| ev.check_explain_request_id
+    sym.unfinished_turn -->|"escalates_to: no request ID or Agent API unavailable, ask the operator to check live traffic in Doctor"| ask.diag_agent
+    sym.request_timeout_no_response -->|"next_check: validated request ID and Agent API available"| ev.check_explain_request_id
+    sym.request_timeout_no_response -->|"next_check: no validated request ID or Agent API unavailable"| ev.check_timeout_route
+    ev.check_explain_request_id -->|"implies: matching pending_request, waiting.* or response.* diagnosis, or completed progress with application_completion unknown"| con.request_progress
+    ev.check_explain_request_id -->|"implies: matched transport.* diagnosis, including a failure after CONNECT 200"| con.server_check
+    ev.check_timeout_route -->|"escalates_to: the Agent API or current route evidence is unavailable"| ask.diag_agent
+    ev.check_timeout_route -->|"escalates_to: a current route check failed, confirm the earlier decision from the matching records"| ask.logs_request_id
+    ev.check_timeout_route -->|"implies: Agent API healthy; proxy variables present; lookup allows; budget remains; circuit is closed"| cls.timeout_current_checks_clear
+    cls.timeout_current_checks_clear -->|"next_check: repeatable read within existing authority"| ev.retry_timeout_with_bounded_curl
+    cls.timeout_current_checks_clear -->|"escalates_to: outcome uncertain or unsafe to repeat"| ask.diag_agent
+    ev.retry_timeout_with_bounded_curl -->|"implies: the exact URL returns a normal HTTP response within the bound"| con.read_responded
     ev.retry_timeout_with_bounded_curl -->|"escalates_to: the exact URL also times out or the proxy route is unavailable"| ask.diag_agent
     ev.check_x_blocked_by -->|"next_check: header present"| ev.check_response_body_json
-    ev.check_x_blocked_by -->|"implies: header absent AND status is upstream-shaped (401/403/404/5xx)"| cls.upstream_only
-    ev.check_x_blocked_by -->|"implies: header absent AND local audit records the response without blocked_by, including an upstream 428"| cls.upstream_only
-    ev.check_response_body_json -->|"implies: type refers to network_guard or credential_guard route"| cls.policy_block
-    ev.check_response_body_json -->|"implies: action == wait_for_approval"| cls.approval_gate
-    ev.check_response_body_json -->|"implies: type mentions budget or Retry-After present"| cls.budget_exhausted
-    ev.check_response_body_json -->|"implies: X-Blocked-By == circuit-breaker"| cls.circuit_open
-    cls.upstream_only -->|"rules_out: confirming no credential:use policy would have caught it silently"| ev.check_policy_credential_use
+    ev.check_x_blocked_by -->|"next_check: header absent and validated response request_id available"| ev.check_explain_request_id
+    ev.check_x_blocked_by -->|"escalates_to: header and request_id unavailable"| ask.logs_request_id
+    ev.check_explain_request_id -->|"implies: matched local access diagnosis or parent.407"| con.access_check
+    ev.check_explain_request_id -->|"implies: matched upstream.401, upstream.403, upstream.407 or upstream.428"| cls.upstream_only
+    ev.check_response_body_json -->|"implies: scoped decision confirms a network or credential guard denial"| cls.policy_block
+    ev.check_response_body_json -->|"implies: scoped decision requires approval and the current approval is pending"| cls.approval_gate
+    ev.check_explain_request_id -->|"implies: matched diagnosis.id is network.budget or credential.budget"| cls.budget_exhausted
+    ev.check_explain_request_id -->|"implies: matched diagnosis.id is upstream.429"| cls.upstream_only
+    cls.upstream_only -->|"implies: matched diagnosis.id is upstream.429"| con.honor_retry_after
+    ev.check_explain_request_id -->|"implies: matched circuit.open or circuit.half_open"| cls.circuit_open
+    ev.check_explain_request_id -->|"implies: other conclusive server diagnosis for 502, 503 or 504, including parent.http_refusal"| con.server_check
+    cls.upstream_only -->|"implies: matched upstream.403, upstream.407 or upstream.428"| con.access_check
     cls.upstream_only -->|"implies: status == 401"| con.upstream_auth_issue
     cls.policy_block -->|"next_check"| ev.check_lookup_host
     cls.policy_block -->|"next_check: credential-guard involved"| ev.check_config_credential_rules
@@ -103,20 +133,20 @@ flowchart TD
     cls.budget_exhausted -->|"next_check"| ev.check_budgets
     ev.check_budgets -->|"implies"| con.honor_retry_after
     cls.circuit_open -->|"next_check"| ev.check_circuits
-    ev.check_circuits -->|"implies"| con.honor_retry_after
+    ev.check_circuits -->|"implies: current state or the limit on observing it is known"| con.server_check
     cls.approval_gate -->|"escalates_to"| ask.watch_for_approval
     sym.flow_search_empty -->|"next_check"| ev.read_flow_query_result
     ev.check_response_body_json -->|"next_check: picture is unclear and a validated response request_id is available"| ev.check_explain_request_id
     ev.check_response_body_json -->|"next_check: needed correlation is unavailable through the current authorized path"| ask.logs_request_id
     ask.logs_request_id -->|"next_check"| ev.check_explain_request_id
-    ev.check_explain_request_id -->|"next_check: /explain empty/ambiguous OR failure is about which control ran, not which recorded"| ev.check_trace_request_id
-    ev.check_trace_request_id -->|"implies: selected control/hook step has state=evaluated with a normal outcome (no_detection, no_match, allowed, ...)"| cls.trace_evaluated_normal
-    ev.check_trace_request_id -->|"implies: selected control/hook step has state=bypassed AND reason=control_disabled"| cls.trace_bypassed_control_disabled
-    ev.check_trace_request_id -->|"implies: selected control/hook step has state=bypassed AND reason=policy_disabled"| cls.trace_bypassed_policy_disabled
-    ev.check_trace_request_id -->|"implies: selected control/hook step has state=bypassed AND reason=prior_response"| cls.trace_bypassed_prior_response
-    ev.check_trace_request_id -->|"implies: not_loaded[] contains the selected control AND truncated=false"| cls.trace_not_loaded
-    ev.check_trace_request_id -->|"implies: selected control/hook step has state=error"| cls.trace_error
-    ev.check_trace_request_id -->|"implies: incomplete=true OR truncated=true in the /trace payload"| cls.trace_truncated
+    ev.check_explain_request_id -->|"next_check: unresolved or conflicting diagnosis, empty or ambiguous evidence, or a question about which control ran"| ev.check_trace_request_id
+    ev.check_trace_request_id -->|"implies: triage"| cls.trace_evaluated_normal
+    ev.check_trace_request_id -->|"implies: triage"| cls.trace_bypassed_control_disabled
+    ev.check_trace_request_id -->|"implies: triage"| cls.trace_bypassed_policy_disabled
+    ev.check_trace_request_id -->|"implies: triage"| cls.trace_bypassed_prior_response
+    ev.check_trace_request_id -->|"implies: triage"| cls.trace_not_loaded
+    ev.check_trace_request_id -->|"implies: triage"| cls.trace_error
+    ev.check_trace_request_id -->|"implies: triage"| cls.trace_truncated
     ev.check_trace_request_id -->|"implies: /trace returned 404 or 5xx, or the request wasn't traced (no X-SafeYolo-Trace: 1 header), or the trace expired"| cls.trace_unavailable
     cls.trace_evaluated_normal -->|"next_check: one normal step does not establish the final result; inspect other steps and block markers"| ev.check_x_blocked_by
     cls.trace_bypassed_control_disabled -->|"escalates_to: the control was expected to enforce; inspect its native enabled setting"| ask.check_control_policy
@@ -127,8 +157,8 @@ flowchart TD
     cls.trace_truncated -->|"escalates_to: request evidence is missing or capped; retain its incomplete-evidence limit"| ask.native_trace_diagnostics
     cls.trace_unavailable -->|"escalates_to: an own request was untraced or expired and can be safely reissued within existing authority"| ask.retry_with_trace_header
     cls.trace_unavailable -->|"escalates_to: the endpoint returned 5xx or the request cannot be reissued; report unavailable evidence"| ask.native_trace_diagnostics
-    ev.check_status_security_events -->|"implies: no security events on the target host in the failing window"| cls.upstream_only
-    ev.check_status_security_events -->|"implies: any security event fired on the target host"| cls.policy_block
+    ev.check_status_security_events -->|"next_check: a validated request_id is available"| ev.check_explain_request_id
+    ev.check_status_security_events -->|"escalates_to: no validated request_id is available"| ask.logs_request_id
     sym.http2_goaway_header_value -->|"next_check"| ev.check_goaway_debug_string
     ev.check_goaway_debug_string -->|"implies: debug identifies a header value with leading/trailing whitespace, control chars, or obs-fold"| cls.header_wire_format_violation
     cls.header_wire_format_violation -->|"next_check"| ev.check_client_version_string
@@ -144,21 +174,24 @@ flowchart TD
     ev.check_client_updates_upstream -->|"escalates_to: no newer release available, OR delta is small AND current head does not reference this failure -- treat as a genuinely new bug worth filing"| ask.report_client_bug
     cls.proxy_reencode_bug -->|"escalates_to"| ask.mitmproxy_version_and_doctor
 
-    class sym.upstream_401 symptom
+    class sym.status_401 symptom
     class sym.status_403 symptom
+    class sym.status_407 symptom
     class sym.status_428 symptom
     class sym.status_429 symptom
+    class sym.status_502 symptom
     class sym.status_503 symptom
+    class sym.status_504 symptom
     class sym.native_tool_503 symptom
     class sym.status_508 symptom
     class sym.flow_search_empty symptom
     class sym.gh_error_after_ok_polls symptom
     class sym.http2_goaway_header_value symptom
+    class sym.unfinished_turn symptom
     class sym.request_timeout_no_response symptom
     class ev.check_x_blocked_by evidence
     class ev.check_response_body_json evidence
     class ev.check_lookup_host evidence
-    class ev.check_policy_credential_use evidence
     class ev.check_config_credential_rules evidence
     class ev.check_status_security_events evidence
     class ev.check_explain_request_id evidence
@@ -177,12 +210,15 @@ flowchart TD
     class cls.upstream_only classification
     class cls.policy_block classification
     class cls.approval_gate classification
+    class con.access_check conclusion
     class cls.budget_exhausted classification
+    class con.request_progress conclusion
+    class con.server_check conclusion
     class cls.circuit_open classification
     class cls.header_wire_format_violation classification
     class cls.client_sent_bad_header classification
     class cls.proxy_reencode_bug classification
-    class cls.timeout_not_policy classification
+    class cls.timeout_current_checks_clear classification
     class cls.trace_evaluated_normal classification
     class cls.trace_bypassed_control_disabled classification
     class cls.trace_bypassed_policy_disabled classification
@@ -194,7 +230,7 @@ flowchart TD
     class con.self_correct_request conclusion
     class con.honor_retry_after conclusion
     class con.upstream_auth_issue conclusion
-    class con.timeout_was_transient conclusion
+    class con.read_responded conclusion
     class ask.watch_for_approval operator_ask
     class ask.diag_agent operator_ask
     class ask.check_control_policy operator_ask
@@ -208,14 +244,18 @@ flowchart TD
     class ask.retry_with_trace_header operator_ask
 
     %% Entry symptoms (bind an observed symptom here)
-    style sym.upstream_401 stroke-width:3px
+    style sym.status_401 stroke-width:3px
     style sym.status_403 stroke-width:3px
+    style sym.status_407 stroke-width:3px
     style sym.status_428 stroke-width:3px
     style sym.status_429 stroke-width:3px
+    style sym.status_502 stroke-width:3px
     style sym.status_503 stroke-width:3px
+    style sym.status_504 stroke-width:3px
     style sym.native_tool_503 stroke-width:3px
     style sym.status_508 stroke-width:3px
     style sym.flow_search_empty stroke-width:3px
     style sym.gh_error_after_ok_polls stroke-width:3px
     style sym.http2_goaway_header_value stroke-width:3px
+    style sym.unfinished_turn stroke-width:3px
     style sym.request_timeout_no_response stroke-width:3px

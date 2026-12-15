@@ -18,6 +18,24 @@ pub fn process_token(pid: i64) -> Option<String> {
     macos_process_token_detail(pid).ok()
 }
 
+/// Observe an exited, unreaped process when macOS no longer exposes its birth.
+/// Failed inspection and live processes do not establish exit.
+#[cfg(target_os = "macos")]
+pub fn macos_process_is_zombie(pid: i32) -> bool {
+    if pid <= 0 {
+        return false;
+    }
+    std::process::Command::new("/bin/ps")
+        .args(["-p", &pid.to_string(), "-o", "stat="])
+        .output()
+        .is_ok_and(|output| {
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout)
+                    .trim()
+                    .starts_with('Z')
+        })
+}
+
 #[cfg(target_os = "macos")]
 pub fn macos_process_token_detail(pid: i64) -> Result<String, String> {
     let pid = i32::try_from(pid)
@@ -73,4 +91,41 @@ struct DarwinProcessInfo {
 #[link(name = "proc")]
 unsafe extern "C" {
     fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, buffer: *mut libc::c_void, size: i32) -> i32;
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn observes_zombies_without_treating_live_processes_as_exited() {
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id() as i32;
+        let live_token = process_token(i64::from(pid));
+        let live_zombie = macos_process_is_zombie(pid);
+        child.kill().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let zombie = loop {
+            if macos_process_is_zombie(pid) {
+                break true;
+            }
+            if std::time::Instant::now() >= deadline {
+                break false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let dead_token = process_token(i64::from(pid));
+        let signal_zero = unsafe { libc::kill(pid, 0) };
+        child.wait().unwrap();
+        assert!(live_token.is_some());
+        assert!(!live_zombie);
+        assert!(zombie);
+        assert!(dead_token.is_none());
+        assert_eq!(signal_zero, 0);
+        assert!(!macos_process_is_zombie(pid));
+        assert!(!macos_process_is_zombie(0));
+    }
 }

@@ -59,6 +59,7 @@ pub(super) fn explain(
     backups: &BigInt,
     request_id: &str,
     agent: &str,
+    attempt_scope: Option<&super::RequestScope>,
 ) -> Result<CircuitValue> {
     // Failure to inspect/drain the queue does not prevent scanning retained
     // evidence. A successful timeout remains pending even if the queue drains
@@ -78,25 +79,31 @@ pub(super) fn explain(
         false
     });
     let files = retained(current, backups)?;
-    let mut scan = scan_scoped(&files, request_id, Some(agent))?;
+    let mut scan = if let Some(scope) = attempt_scope {
+        scan_attempt(&files, request_id, agent, scope)?
+    } else {
+        scan_scoped(&files, request_id, Some(agent))?
+    };
     if !scan.related_ids.is_empty() {
         let ids = std::iter::once(request_id)
             .chain(scan.related_ids.iter().map(|id| id.as_str()))
             .collect::<HashSet<_>>();
         if let Some(rows) = scan.replay.take() {
             let mut events = Vec::new();
+            scan.observations = Default::default();
             for (id, line) in rows {
                 if ids.contains(id.as_str()) {
                     // This exact owner-scoped byte sequence passed parse_record above.
                     let entry = serde_json::from_slice::<Value>(&line)
                         .expect("validated retained audit record");
+                    scan.observations.push(&entry);
                     events.push(CircuitValue::from(entry));
                 }
             }
             wipe(&mut scan.events);
             scan.events = CircuitValue::Array(events);
         } else {
-            let mut linked = scan_requests(&files, &ids, Some(agent), None)?;
+            let mut linked = scan_requests(&files, &ids, Some(agent), None, None)?;
             linked.read_error |= scan.read_error;
             linked.incomplete |= scan.incomplete;
             scan = linked;
@@ -119,6 +126,30 @@ pub(super) fn explain(
             std::mem::replace(&mut scan.events, CircuitValue::Array(Vec::new())),
         ),
     ]);
+    if attempt_scope.is_some() {
+        let facts = scan.observations.facts();
+        let correlation = if scan.ambiguous {
+            "ambiguous"
+        } else if facts.is_empty() {
+            "unavailable"
+        } else {
+            "observed"
+        };
+        let id = scan.observations.facts().first().map(|f| &f["request_id"]);
+        result.insert("attempt_id".into(), json!(request_id).into());
+        result.insert("request_id".into(), json!(id).into());
+        result.insert("correlation".into(), json!(correlation).into());
+    }
+    let diagnoses = scan.observations.diagnoses();
+    if !diagnoses.is_empty() {
+        result.insert("diagnoses".into(), Value::Array(diagnoses).into());
+    }
+    if !scan.observations.facts().is_empty() {
+        result.insert(
+            "facts".into(),
+            Value::Array(std::mem::take(&mut scan.observations).into_facts()).into(),
+        );
+    }
     if scan.incomplete {
         result.insert("searched_lines_per_file".into(), json!(MAX_LINES).into());
     }
@@ -181,9 +212,11 @@ pub fn retained(current: &Path, backups: &BigInt) -> Result<Vec<PathBuf>> {
 type ReplayRow = (Zeroizing<String>, Zeroizing<Vec<u8>>);
 
 struct Scan {
+    observations: super::diagnostic::Observations,
     events: CircuitValue,
     incomplete: bool,
     read_error: bool,
+    ambiguous: bool,
     related_ids: HashSet<String>,
     replay: Option<Vec<ReplayRow>>,
 }
@@ -202,7 +235,113 @@ fn scan_scoped(files: &[PathBuf], request_id: &str, agent: Option<&str>) -> Resu
         &HashSet::from([request_id]),
         agent,
         agent.map(|_| request_id),
+        None,
     )
+}
+
+fn scan_attempt(
+    files: &[PathBuf],
+    wanted: &str,
+    agent: &str,
+    scope: &super::RequestScope,
+) -> Result<Scan> {
+    let mut lookup = AttemptLookup {
+        wanted,
+        instance: &scope.instance_id,
+        run: json!(scope.sandbox_run),
+        key: None,
+        seen: [false; 2],
+        ambiguous: false,
+    };
+    let mut found = scan_requests(files, &HashSet::new(), Some(agent), None, Some(&mut lookup))?;
+    if lookup.ambiguous {
+        found.ambiguous = true;
+        wipe(&mut found.events);
+        found.events = CircuitValue::Array(Vec::new());
+        found.observations = Default::default();
+        return Ok(found);
+    }
+    let Some((id, _, _)) = lookup.key.clone() else {
+        return Ok(found);
+    };
+    // A newer rotated file can contain the final HTTP status. Feed the
+    // same scoped observations to Doctor and explain, while disclosing
+    // only send events. Reuse the bounded replay of the owner's rows.
+    if let Some(rows) = found.replay.take() {
+        found.observations = Default::default();
+        for (rid, line) in rows {
+            if rid.as_str() == id {
+                let mut row = serde_json::from_slice::<Value>(&line)
+                    .expect("validated retained audit record");
+                if lookup.select(&row, &id, true) {
+                    found.observations.push(&row);
+                }
+                super::wipe_json(&mut row);
+            }
+        }
+    } else {
+        let mut http = scan_requests(
+            files,
+            &HashSet::from([id.as_str()]),
+            Some(agent),
+            None,
+            Some(&mut lookup),
+        )?;
+        found.read_error |= http.read_error;
+        found.incomplete |= http.incomplete;
+        if http
+            .observations
+            .facts()
+            .iter()
+            .any(|f| f["attempt_id"] == wanted)
+        {
+            found.observations = std::mem::take(&mut http.observations);
+        }
+    }
+    Ok(found)
+}
+
+struct AttemptLookup<'a> {
+    wanted: &'a str,
+    instance: &'a str,
+    run: Value,
+    key: Option<(String, Value, Value)>,
+    seen: [bool; 2],
+    ambiguous: bool,
+}
+
+impl AttemptLookup<'_> {
+    fn select(&mut self, entry: &Value, id: &str, resolved: bool) -> bool {
+        let d = &entry["details"];
+        if d["instance_id"] != self.instance || d["sandbox_run"] != self.run {
+            return false;
+        }
+        let matches_key = self.key.as_ref().is_some_and(|(request, runtime, client)| {
+            request == id && d["runtime_id"] == *runtime && d["client_connection_id"] == *client
+        });
+        if resolved {
+            return matches_key;
+        }
+        let index = match entry["event"].as_str() {
+            Some("coord.send_received") => 0,
+            Some("coord.publish_progress") => 1,
+            _ => return false,
+        };
+        if d["attempt_id"] != self.wanted {
+            return false;
+        }
+        if self.key.is_none() {
+            self.key = Some((
+                id.to_owned(),
+                d["runtime_id"].clone(),
+                d["client_connection_id"].clone(),
+            ));
+        } else if !matches_key || self.seen[index] {
+            self.ambiguous = true;
+        }
+        self.seen[index] = true;
+        !self.ambiguous
+    }
 }
 
 fn scan_requests(
@@ -210,13 +349,17 @@ fn scan_requests(
     request_ids: &HashSet<&str>,
     agent: Option<&str>,
     find_connect_links: Option<&str>,
+    mut attempt: Option<&mut AttemptLookup<'_>>,
 ) -> Result<Scan> {
     let mut result = Scan {
+        observations: Default::default(),
         events: CircuitValue::Array(Vec::new()),
         incomplete: false,
         read_error: false,
+        ambiguous: false,
         related_ids: HashSet::new(),
-        replay: find_connect_links.map(|_| Vec::new()),
+        replay: (find_connect_links.is_some() || (attempt.is_some() && request_ids.is_empty()))
+            .then(Vec::new),
     };
     let mut budget = LINK_REPLAY_BYTES;
     for path in files {
@@ -272,11 +415,23 @@ fn scan_requests(
                         result.replay = None;
                     }
                 }
-                if request_ids.contains(id) {
+                // An attempt is an untrusted hint. Never expand it to a
+                // general request lookup or include linked CONNECT records.
+                let selected = if let Some(filter) = attempt.as_deref_mut() {
+                    filter.select(&entry, id, !request_ids.is_empty())
+                } else {
+                    request_ids.contains(id)
+                };
+                if selected {
                     let CircuitValue::Array(events) = &mut result.events else {
                         unreachable!()
                     };
-                    events.push(CircuitValue::from(entry));
+                    result.observations.push(&entry);
+                    if attempt.is_some() && !request_ids.is_empty() {
+                        super::wipe_json(&mut entry);
+                    } else {
+                        events.push(CircuitValue::from(entry));
+                    }
                     continue;
                 }
             }

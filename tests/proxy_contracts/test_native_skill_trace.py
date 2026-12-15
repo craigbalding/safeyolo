@@ -16,17 +16,57 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from threading import Event
 
 import pytest
 import yaml
 
 from tests.blackbox import installed_host_smoke
-from tests.proxy_contracts.harness import child_process, request, wait_ready
+from tests.proxy_contracts.harness import child_process, connection, request, wait_ready
 from tests.proxy_contracts.scenarios import origin_server
+from tests.proxy_contracts.test_native_policy_cli import native_instance
 
 REPO = Path(__file__).resolve().parents[2]
 GRAPHS = REPO / "cli/src/safeyolo/agent_context/skills/safeyolo/references/graph"
 TOKEN = "synthetic-native-skill-trace"
+
+
+def trace_nodes(report, step):
+    index = report["steps"].index(step)
+    return {match["node"] for match in report["triage"] if match.get("step") == index}
+
+
+def test_request_graph_starts_from_scoped_diagnoses():
+    graph = yaml.safe_load((GRAPHS / "triage-request-failing.yaml").read_text())
+    entries = {entry["symptom"] for entry in graph["entries"]}
+    for code in (401, 403, 407, 428, 429, 502, 503, 504):
+        symptom = f"sym.status_{code}"
+        assert symptom in entries
+        targets = {"ev.check_explain_request_id", "ask.logs_request_id"}
+        if code == 503:
+            targets.add("ev.native_tool_evidence")
+        assert {edge["to"] for edge in graph["edges"] if edge["from"] == symptom} == targets
+    for edge in graph["edges"]:
+        if edge["to"] == "cls.circuit_open":
+            assert edge["from"] == "ev.check_explain_request_id" and "circuit.open" in edge["when"]
+        if edge["to"] == "cls.upstream_only":
+            assert edge["from"] == "ev.check_explain_request_id" and "upstream." in edge["when"]
+
+
+def test_native_trace_node_references_match_shipped_graphs():
+    # Inventory only. The live tests below check which evidence selects each branch.
+    source = "proxy/src/request_trace/triage.rs"
+    emitted = set(re.findall(r'"(cls\.\w+)"', (REPO / source).read_text()))
+    declared = set()
+    for graph, entry in (("request-failing", "ev.check_trace_request_id"),
+                         ("credential-guard", "ev.credguard_check_trace_request_id")):
+        data = yaml.safe_load((GRAPHS / f"triage-{graph}.yaml").read_text())
+        nodes = {n["id"] for n in data["nodes"] if n["kind"] == "classification" and n["source"] == source}
+        assert nodes and nodes == {e["to"] for e in data["edges"]
+                                   if e["from"] == entry and e["kind"] == "implies" and e.get("when") == "triage"}
+        assert nodes <= {e["from"] for e in data["edges"]}
+        declared.update(nodes)
+    assert emitted == declared
 
 
 @pytest.mark.parametrize("mode", ["enabled", "disabled", "scope-exception", "truncated", "earlier-response", "no-match"])
@@ -81,9 +121,8 @@ def test_native_trace_selectors_and_disabled_control_routes(tmp_path, mode):
             if mode in ("disabled", "scope-exception"):
                 reason = "control_disabled" if mode == "disabled" else "policy_disabled"
                 assert network["state"] == "bypassed" and network["reason"] == reason
-                branch = next(edge["to"] for edge in general["edges"]
-                              if edge["from"] == "ev.check_trace_request_id"
-                              and f"reason={reason}" in edge.get("when", ""))
+                branch = f"cls.trace_bypassed_{reason}"
+                assert trace_nodes(report, network) == {branch}
                 ask = next(edge["to"] for edge in general["edges"] if edge["from"] == branch)
                 node = next(node for node in general["nodes"] if node["id"] == ask)
                 assert "safeyolo policy show" in node["label"]
@@ -94,32 +133,36 @@ def test_native_trace_selectors_and_disabled_control_routes(tmp_path, mode):
             credential = yaml.safe_load((GRAPHS / "triage-credential-guard.yaml").read_text())
             node = next(node for node in credential["nodes"] if node["id"] == "ev.credguard_check_trace_request_id")
             # Consume the selector the installed graph tells an agent to use.
-            selector = re.search(r"control == '([^']+)' and hook ==\s*'([^']+)'", node["detail"])
-            assert selector is not None
-            control, hook = selector.groups()
-            selected = [step for step in report["steps"] if step["control"] == control and step["hook"] == hook]
+            assert node["selector"] == {"control": "credentials", "hook": "request"}
+            selected = [step for step in report["steps"] if node["selector"].items() <= step.items()]
             if mode == "truncated":
+                assert report["triage"] == [{"node": "cls.trace_truncated"}]
                 assert report["truncated"] is True and not selected
                 assert report["incomplete"] is True and report["not_loaded"] == []
-                missing = next(edge for edge in credential["edges"] if edge["to"] == "cls.credguard_trace_not_loaded")
-                assert "truncated=false" in missing["when"]
                 assert "incomplete-evidence" in node["detail"]
             else:
                 assert report["truncated"] is False and len(selected) == 1
                 if mode == "earlier-response":
                     assert selected[0]["state"] == "bypassed" and selected[0]["reason"] == "prior_response"
                     assert selected[0]["details"]["preempted_by"] == "network"
+                    assert trace_nodes(report, selected[0]) == {
+                        "cls.trace_bypassed_prior_response", "cls.credguard_trace_prior_response"}
+                    assert not trace_nodes(report, network)
                     assert any(edge["from"] == "ev.credguard_check_trace_request_id"
                                and edge["to"] == "cls.credguard_trace_prior_response" for edge in credential["edges"])
                     assert report["not_loaded"] == [] and report["incomplete"] is False
                     assert origin.accepts == 0
                 elif mode == "scope-exception":
                     assert selected[0]["state"] == "bypassed" and selected[0]["reason"] == "policy_disabled"
+                    assert trace_nodes(report, selected[0]) == {
+                        "cls.trace_bypassed_policy_disabled", "cls.credguard_trace_policy_disabled"}
                     ask = next(edge["to"] for edge in credential["edges"]
                                if edge["from"] == "cls.credguard_trace_policy_disabled")
                     node = next(node for node in credential["nodes"] if node["id"] == ask)
                     assert "controls.credentials.enabled" in node["label"]
                 else:
+                    assert trace_nodes(report, selected[0]) == {
+                        "cls.trace_evaluated_normal", "cls.credguard_trace_no_detection"}
                     assert selected[0]["state"] == "evaluated" and selected[0]["outcome"] == "no_detection"
             foreign_status, _, foreign = request(paths["bob"], query, headers={"Authorization": f"Bearer {TOKEN}"})
             assert foreign_status == 404 and TOKEN.encode() not in foreign
@@ -149,6 +192,10 @@ def test_doctor_command_runs_native_pipeline_for_every_agent(tmp_path, mode):
     token = data / "agent_token"
     token.write_text(TOKEN)
     token.chmod(0o600)
+    # Doctor checks the current runtime through Admin before probing listeners.
+    admin_token = data / "admin_token"
+    admin_token.write_text("synthetic-doctor-admin")
+    admin_token.chmod(0o600)
     for directory in ("builtin-services", "services"):
         (tmp_path / directory).mkdir()
     policy = '[hosts]\n"*"={egress="deny"}\n'
@@ -193,6 +240,13 @@ def test_doctor_command_runs_native_pipeline_for_every_agent(tmp_path, mode):
             report = next(check["details"] for check in complete_report["checks"] if check["name"] == "Request pipeline and egress controls")
             assert report["verdict"] == ("fail" if mode in ("truncated", "one-unavailable", "blocked") else "pass"), report
             assert [agent["agent"] for agent in report["agents"]] == ["alice", "bob"]
+            for agent in report["agents"]:
+                if mode == "one-unavailable" and agent["agent"] == "bob":
+                    assert "triage" not in agent
+                    continue
+                query = f"http://_safeyolo.proxy.internal/trace?request_id={agent['request_id']}"
+                status, _, body = request(str(paths[agent["agent"]]), query, headers={"Authorization": f"Bearer {TOKEN}"})
+                assert status == 200 and json.loads(body)["triage"] == agent["triage"]
             if mode == "one-unavailable":
                 assert [agent["verdict"] for agent in report["agents"]] == ["pass", "fail"]
                 assert "unavailable" in str(report["agents"][1]["findings"])
@@ -203,6 +257,7 @@ def test_doctor_command_runs_native_pipeline_for_every_agent(tmp_path, mode):
                     assert patterns["state"] == "evaluated" and patterns["outcome"] == "match_blocked"
                     assert any(step["control"] == "probe-sink" and step["outcome"] == "probe_preempted" for step in agent["steps"])
             elif mode == "truncated":
+                assert all(agent["triage"] == [{"node": "cls.trace_truncated"}] for agent in report["agents"])
                 assert all("incomplete or truncated" in str(agent["findings"]) for agent in report["agents"])
             else:
                 for agent in report["agents"]:
@@ -213,6 +268,7 @@ def test_doctor_command_runs_native_pipeline_for_every_agent(tmp_path, mode):
                     ]
                     patterns = next(step for step in steps if step["control"] == "patterns")
                     if mode == "disabled":
+                        assert trace_nodes(agent, patterns) == {"cls.trace_bypassed_control_disabled"}
                         assert patterns["state"] == "bypassed" and patterns["reason"] == "control_disabled"
                     else:
                         assert patterns["state"] == "evaluated" and patterns["outcome"] == "no_rules"
@@ -260,3 +316,72 @@ def test_untraced_request_timing_against_prepared_baseline(tmp_path):
                 assert len(origin.requests) == 520
     measured = {label: statistics.median(values) / 1000 for label, values in samples.items()}
     print(f"ordinary UDS requests, 10 batches of 100 each: {json.dumps(measured)} microseconds/request")
+
+
+def test_pending_and_finished_turns_keep_live_and_recorded_evidence_separate(tmp_path):
+    """The client has no request ID before headers. Recover it from the live view."""
+    arrived, release = Event(), Event()
+    policy = '[hosts]\n"*"={egress="allow"}\n'
+    with origin_server() as parent, native_instance(
+        tmp_path, policy, parent_proxy=f"http://127.0.0.1:{parent.server_address[1]}", agent_api=True,
+    ) as instance:
+        class Parent(parent.RequestHandlerClass):
+            def do_GET(self):
+                if self.path.endswith("/lateheaders"):
+                    arrived.set()
+                    release.wait(timeout=30)
+                data = {
+                    "lateheaders": b"data: response.completed\n\n",
+                    "incomplete": b"data: response.incomplete\n\n",
+                    "cut": b"data: partial",
+                    "empty": b"",
+                }[self.path.rsplit("/", 1)[1]]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(data)
+
+        parent.RequestHandlerClass = Parent
+        client = connection(instance.paths["alice"], timeout=30)
+        try:
+            client.request("GET", "http://inference.invalid/lateheaders")
+            assert arrived.wait(timeout=5)
+            dest = tmp_path / "pending"
+            instance.cli("doctor", "--capture", str(dest))
+            capture = json.loads((dest / "before.json").read_text())
+            traffic = next(c for c in capture["checks"] if c["id"] == "traffic")
+            item, = traffic["pending"]
+            assert item["id"] == "pending.headers" and item["service_recovery"] is False
+            assert "inference.invalid" not in json.dumps(item)
+            rid = item["request_id"]
+            path = f"/explain?request_id={rid}"
+            assert instance.agent_api("alice", path)["pending_request"] == item
+            selected = instance.cli("traffic", "show", rid, "--agent", "alice")
+            assert json.loads(selected.stdout)["state"] == "pending"
+            assert "pending_request" not in instance.agent_api("bob", path)
+            release.set()
+            reply = client.getresponse()
+            assert reply.getheader("x-safeyolo-request-id") == rid
+            assert b"response.completed" in reply.read()
+        finally:
+            release.set()
+            client.close()
+
+        for case in ("lateheaders", "incomplete", "cut", "empty"):
+            if case != "lateheaders":
+                status, headers, _ = request(instance.paths["alice"], f"http://inference.invalid/{case}")
+                assert status == 200
+                rid = headers["x-safeyolo-request-id"]
+            explained = instance.agent_api("alice", f"/explain?request_id={rid}")
+            assert "pending_request" not in explained
+            progress, = [f for f in explained["facts"] if f["finding"] == "progress"]
+            assert progress["client_receipt"] == progress["application_completion"] == "unknown"
+            assert progress["upstream_protocol"] == progress["downstream_body"] == "complete"
+            assert (progress["upstream_body_bytes"] == 0) == (case == "empty")
+            if case == "empty":
+                diagnosis, = explained["diagnoses"]
+                assert diagnosis["id"] == "response.empty" and diagnosis["service_recovery"] is False
+            else:
+                assert not explained.get("diagnoses")

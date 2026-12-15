@@ -211,6 +211,54 @@ def test_linux_driver_prepares_native_holder_and_keeps_failed_startup(tmp_path, 
     assert not json.loads((base / "procedure.json").read_text())["finished"]
 
 
+@pytest.mark.parametrize("share_state", ["removed", "mounted"])
+def test_public_driver_checks_partial_startup_cleanup(tmp_path, mount_holder, monkeypatch, share_state):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "config.toml").write_text('[linux]\nrunsc="controlled-runsc"\n')
+    base = tmp_path / "result"
+    candidate = "a" * 40
+
+    def command(argv, **kwargs):
+        argv = list(map(str, argv))
+        output, error, code = "", "", 0
+        if argv[0] == "uname":
+            output = "controlled Linux host"
+        elif argv[-1] == "--version":
+            output = "controlled candidate commit=" + candidate
+        elif "create" in argv:
+            if argv[argv.index("create") + 1] == "proof1042second":
+                code, error = 17, "reached the next agent after checking partial cleanup"
+        elif "start" in argv:
+            directory = root / "agents/proof1042failed"
+            directory.mkdir(parents=True)
+            (directory / "runtime.json").write_text(json.dumps({
+                "run_id": "b" * 32, "holder_pid": 99999998, "backend_pid": 99999999,
+                "linux": {"extra_shares": [{"state": share_state}]},
+            }))
+            code, error = 1, "cannot attach /etc/hostname/impossible"
+        elif "status" in argv:
+            output = json.dumps({"runtime_state": "stopped", "exec": False})
+        else:
+            assert "stop" in argv, argv
+        return subprocess.CompletedProcess(argv, code, output, error)
+
+    monkeypatch.setattr(subprocess, "run", command)
+    globals_ = driver["run_proof"].__globals__
+    monkeypatch.setitem(globals_, "owned_processes", lambda _: [])
+    expected_error = RuntimeError if share_state == "removed" else AssertionError
+    with pytest.raises(expected_error):
+        driver["run_proof"](root, base, candidate=candidate, holder_probe=mount_holder)
+    report = json.loads((base / "observed.json").read_text())
+    assert report["failed_start"]["exit"] == 1
+    assert report["failed_start"]["runtime"]["linux"]["extra_shares"][0]["state"] == share_state
+    starts = [row for row in report["commands"] if "start" in row["argv"]]
+    assert len(starts) == 1 and starts[0]["argv"][-2:] == ["proof1042failed", "--sandbox-only"]
+    creates = [row for row in report["commands"] if "create" in row["argv"]]
+    assert len(creates) == (2 if share_state == "removed" else 1)
+    assert report["cleanup_failures"] == []
+
+
 def test_mac_missing_probe_is_refused_before_creating_mount_fixture(tmp_path, monkeypatch):
     root = tmp_path / "root"
     root.mkdir()
