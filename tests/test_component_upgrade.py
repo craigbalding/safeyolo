@@ -1252,7 +1252,7 @@ def test_explicit_activation_reports_verified_result(
     contents.update(host_contents)
     options = []
     if mode == "redirected":
-        changed = release(compressed_archive(content=b"new guest"), version="guest-output-changed")
+        changed = release(compressed_archive(content=b"new guest"), version="guest-2026-10-12.2")
         index_bytes = changed["manifests/compat-v1"]
         index = digest(index_bytes)
         contents.update(changed)
