@@ -14,12 +14,13 @@ import shlex
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -456,6 +457,10 @@ def test_failed_preboot_start_retires_only_its_run_and_preserves_peer_listeners(
 
                 def stopped_after_failure(result, message):
                     assert result.returncode and message in result.stderr, result.stderr
+                    if message == "listener update was not acknowledged":
+                        command = shlex.join([str(root / "bin/safeyolo"), "--config", str(root / "config.toml"), "doctor"])
+                        assert "for marker" in result.stderr and "logs/proxy.log" in result.stderr
+                        assert command in result.stderr
                     assert not (root / "agents/marker/runtime.json").exists()
                     assert value(cli(root, "agent", "status", "marker"))["runtime_state"] == "stopped"
 
@@ -984,6 +989,135 @@ def admin_post(root, identity, operation):
         return response.status, json.loads(response.read())
     finally:
         connection.close()
+
+
+def initialize_command_centre(root):
+    initialize(root)
+    config = document(root / "config.toml")
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        config["command_centre"] = {"enabled": True, "events_port": reservation.getsockname()[1]}
+    save(root / "config.toml", config)
+
+
+def instance_identity(root):
+    ready = json.loads((root / "data/ready.json").read_bytes())
+    token = (root / "data/admin_token").read_text().strip()
+    client = http.client.HTTPConnection("127.0.0.1", ready["admin_port"], timeout=5)
+    try:
+        client.request("GET", "/admin/instance", headers={"Authorization": f"Bearer {token}"})
+        response = client.getresponse()
+        body = response.read()
+        assert response.status == 200, body
+        return json.loads(body)
+    finally:
+        client.close()
+
+
+def test_native_discovery_keeps_two_roots_separate_and_has_no_interpreter_fallback(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    with ExitStack() as instances:
+        for root in (a, b):
+            initialize_command_centre(root)
+            instances.enter_context(running(root))
+        id_a, id_b = instance_identity(a), instance_identity(b)
+        for root, identity in ((a, id_a), (b, id_b)):
+            assert identity["host_root"] == str(root.resolve())
+            assert identity["host_executable"] == str(root.resolve() / "bin/safeyolo")
+            assert "host_python" not in identity
+        assert id_a["safeyolo_instance_id"] != id_b["safeyolo_instance_id"]
+
+        executable = a / "bin/safeyolo"
+        executable.unlink()
+        assert instance_identity(a)["host_executable"] is None
+        assert instance_identity(b) == id_b
+        executable.write_bytes(b"non-executable fixture")
+        assert instance_identity(a)["host_executable"] is None
+        executable.unlink()
+        executable.symlink_to(selected_cli().resolve())
+        assert instance_identity(a) == id_a
+
+
+def test_native_coord_reads_only_the_connected_instances_store_and_token(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    with ExitStack() as instances:
+        for root, marker in ((a, "instance A"), (b, "instance B")):
+            initialize_command_centre(root)
+            created = create(root, root, "probe")
+            config = document(root / "config.toml")
+            config["listeners"] = [{"agent_id": "probe", "socket_path": str(root / "probe.sock")}]
+            save(root / "config.toml", config)
+            # Bootstrap the current schema through the CLI, then seed a
+            # receive-only member in each instance's private store.
+            value(cli(root, "coord", "room", "list"))
+            with closing(sqlite3.connect(root / "data/coord/v0.db")) as database, database:
+                database.execute("INSERT INTO rooms(room_id,name,created_at) VALUES ('rm-shared','shared',1)")
+                database.execute(
+                    "INSERT INTO memberships(room_id,principal_kind,principal_id,permissions,granted_at) "
+                    "VALUES ('rm-shared','agent',?,'receive',1)", (created["configuration"]["id"],),
+                )
+            value(cli(root, "coord", "brief", "set", "shared", marker, "--expected-revision", "0"))
+            instances.enter_context(running(root))
+        token_a = (a / "data/agent_token").read_text().strip()
+        token_b = (b / "data/agent_token").read_text().strip()
+
+        def brief(root, token):
+            status, _, body = request(str(root / "probe.sock"),
+                                      "http://_safeyolo.proxy.internal/api/coord/rooms/shared/brief",
+                                      headers={"Authorization": f"Bearer {token}"})
+            return status, json.loads(body)
+
+        brief_a, brief_b = brief(a, token_a), brief(b, token_b)
+        assert brief_a[0] == brief_b[0] == 200
+        assert brief_a[1]["markdown"] == "instance A"
+        assert brief_b[1]["markdown"] == "instance B"
+        assert brief(b, token_a)[0] == 401
+        value(cli(a, "stop"))
+        assert brief(b, token_b) == brief_b
+
+
+def test_command_centre_handoffs_export_three_pinned_owners_without_printing_credentials(tmp_path):
+    roots = [tmp_path / str(index) for index in range(3)]
+    identities = set()
+    with ExitStack() as instances:
+        for root in roots:
+            initialize_command_centre(root)
+            instances.enter_context(running(root))
+            destination = root / "operator-connection.json"
+            result = cli(root, "configure", "command-centre", destination, human=True)
+            assert result.returncode == 0, (result.stdout, result.stderr)
+            content = destination.read_bytes()
+            profile = json.loads(content)
+            owner = instance_identity(root)
+            assert profile["instance_id"] == owner["safeyolo_instance_id"]
+            assert profile["owner_root"] == owner["host_root"]
+            assert profile["schema"] == "safeyolo.command-centre-connection/v1"
+            assert profile["transport"] == "loopback"
+            assert profile["token"] == (root / "data/admin_token").read_text().strip()
+            assert profile["token"] not in result.stdout
+            assert profile["admin_url"].startswith("http://127.0.0.1:")
+            assert destination.stat().st_mode & 0o777 == 0o600
+            assert cli(root, "configure", "command-centre", destination, human=True).returncode != 0
+            assert destination.read_bytes() == content
+            identities.add(profile["instance_id"])
+        assert len(identities) == 3
+
+        source, target = roots[:2]
+        ready = json.loads((target / "data/ready.json").read_bytes())
+        original_config = (source / "config.toml").read_bytes()
+        original_token = (source / "data/admin_token").read_bytes()
+        config = document(source / "config.toml")
+        config["admin_port"] = ready["admin_port"]
+        try:
+            save(source / "config.toml", config)
+            shutil.copyfile(target / "data/admin_token", source / "data/admin_token")
+            refused_file = source / "wrong-owner.json"
+            refused = cli(source, "configure", "command-centre", refused_file, human=True)
+            assert refused.returncode != 0 and not refused_file.exists()
+            assert "differs from this root" in refused.stderr
+        finally:
+            (source / "config.toml").write_bytes(original_config)
+            (source / "data/admin_token").write_bytes(original_token)
 
 
 def test_protected_mount_rejection_preserves_native_configuration_and_read_only_controls(tmp_path, root):

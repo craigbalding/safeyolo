@@ -24,26 +24,7 @@ pub(crate) struct ProbeReply {
 /// reserved host has its own transport backstop and never needs external DNS.
 pub(crate) async fn pipeline_probe(socket: &Path) -> Result<ProbeReply, Error> {
     let deadline = tokio::time::Instant::now() + TIMEOUT;
-    let (response, _driver) = tokio::time::timeout_at(deadline, async {
-        let socket = tokio::net::UnixStream::connect(socket).await?;
-        let (mut client, connection) =
-            hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
-        let driver = Connection(tokio::spawn(connection));
-        let request = Request::builder()
-            .method(Method::GET)
-            .uri(format!("http://{}/__pipeline_probe", crate::PROBE_HOST))
-            .header("host", crate::PROBE_HOST)
-            .header("x-safeyolo-trace", "1")
-            .header(
-                crate::test_context::HEADER,
-                "run=doctor;agent=doctor;test=pipeline-probe",
-            )
-            .header("connection", "close")
-            .body(Full::new(Bytes::new()))?;
-        let response = client.send_request(request).await?;
-        Ok::<_, Error>((response, driver))
-    })
-    .await??;
+    let (response, _driver) = tokio::time::timeout_at(deadline, probe_headers(socket)).await??;
     let status = response.status().as_u16();
     let request_id = response
         .headers()
@@ -61,6 +42,28 @@ pub(crate) async fn pipeline_probe(socket: &Path) -> Result<ProbeReply, Error> {
         request_id,
         body_complete,
     })
+}
+
+pub(crate) async fn probe_headers(
+    socket: &Path,
+) -> Result<(hyper::Response<hyper::body::Incoming>, Connection), Error> {
+    let socket = tokio::net::UnixStream::connect(socket).await?;
+    let (mut client, connection) =
+        hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
+    let driver = Connection(tokio::spawn(connection));
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(format!("http://{}/__pipeline_probe", crate::PROBE_HOST))
+        .header("host", crate::PROBE_HOST)
+        .header("x-safeyolo-trace", "1")
+        .header(
+            crate::test_context::HEADER,
+            "run=doctor;agent=doctor;test=pipeline-probe",
+        )
+        .header("connection", "close")
+        .body(Full::new(Bytes::new()))?;
+    let response = client.send_request(request).await?;
+    Ok((response, driver))
 }
 
 pub(crate) async fn operator_socket(

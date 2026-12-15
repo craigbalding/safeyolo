@@ -153,6 +153,12 @@ lower-level diagnostic primitive, and its cursor is also caller-owned.
 `read_room` supports deliberate context, catch-up, and audit; it is not the
 normal second half of a targeted notification.
 
+If a local `send` or `send_task` fails before response headers, keep
+the `attempt_id` and follow the [diagnostic reference](agent-api.md#native-tool-failures).
+Use `read_room` when authorized to check the message ID and sequence.
+A timeout or missing observation cannot establish that the write failed.
+Do not resend automatically.
+
 Set `notify` explicitly when using raw `send`. The MCP adapter defaults it to
 `none`; omitting it through an older or raw caller preserves legacy room-wake
 compatibility and is not the recommended targeted workflow.

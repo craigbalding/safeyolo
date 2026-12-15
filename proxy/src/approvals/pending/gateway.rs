@@ -134,12 +134,12 @@ pub(crate) async fn bind_risky(
     else {
         return Ok(None);
     };
-    let agent = request
-        .agent
-        .ok_or_else(|| invalid("requester identity unavailable"))?;
-    let agent_id = policy
-        .evidence_agent_id(agent)
-        .ok_or_else(|| invalid("requester identity unavailable"))?;
+    let unavailable = || crate::approvals::ApprovalError {
+        kind: crate::approvals::ErrorKind::GatewayRequesterUnavailable,
+        message: "requester identity unavailable".into(),
+    };
+    let agent = request.agent.ok_or_else(unavailable)?;
+    let agent_id = policy.evidence_agent_id(agent).ok_or_else(unavailable)?;
     let path = request.path.split('?').next().unwrap_or("/");
     let mut action = json!({"kind":"gateway_route","agent":agent,"agent_id":agent_id,
         "service":selection.service,"capability":selection.capability,"credential":selection.vault_token,

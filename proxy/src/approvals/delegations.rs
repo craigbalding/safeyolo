@@ -334,6 +334,7 @@ fn remove_issued(document: &mut toml_edit::DocumentMut, source: &str, name: &str
             "binding_grants",
             "coord_grants",
             "desktop_grants",
+            crate::operator_actions::service_triage::COLLECTION,
         ] {
             for (id, raw) in fields[collection].as_object().into_iter().flatten() {
                 let issued = raw.as_str().and_then(|s| {

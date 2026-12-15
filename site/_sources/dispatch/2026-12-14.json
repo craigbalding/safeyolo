@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-14",
+    "end": "2026-12-14"
+  },
+  "definitions": {
+    "API": "Application programming interface. It defines what software can ask a service to do.",
+    "HTTPS": "Hypertext Transfer Protocol Secure. HTTPS encrypts traffic in transit."
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Gateway access and desktop controls",
+          "title": "Choose credentials for each endpoint",
+          "body": "An agent can use a credential for a service's HTTPS API and open a WebSocket without credentials on the same host. The SafeYOLO gateway now uses the scheme, hostname and port to identify the endpoint before it chooses a credential. Saved authorizations keep the selected endpoint. For persistent access without credentials, SafeYOLO still checks the agent's trusted identity and assigned capability. Access for a single run still requires a token for that run. SafeYOLO now also accepts a request without credentials when there is no Authorization header to remove.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Merged endpoint selection",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2004"
+            }
+          ]
+        },
+        {
+          "theme": "Gateway access and desktop controls",
+          "title": "Verify the gateway with WebSocket traffic",
+          "body": "Independent review confirmed that a connection switched to WebSocket, carried traffic in both directions and sent no Authorization header to the service. Generated tests varied ports, protocols, identities and tokens. The review covered the gateway. Permissions for individual messages and upgrades on installed factories remain unverified.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Independent gateway review and limits",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2004#issuecomment-7678363735"
+            }
+          ]
+        },
+        {
+          "theme": "Gateway access and desktop controls",
+          "title": "Keep desktop controls beside the session",
+          "body": "The desktop preview now fills the browser's visible area. A movable toolbar gives you display settings, explicit keyboard and clipboard controls, and session diagnostics. The toolbar keeps its position. If the browser refuses full screen, the preview expands within the page. If the connection cannot send clipboard text intact, the panel keeps the original text.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Merged desktop preview",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2013"
+            }
+          ]
+        },
+        {
+          "theme": "Gateway access and desktop controls",
+          "title": "Test desktop controls in Chromium",
+          "body": "Independent Chromium tests covered toolbar movement, narrow screens, full-screen refusal, clipboard controls, rejection of unsupported Unicode and scrolling in the diagnostics panel. Native desktop tests also passed within their documented scope. Human acceptance and a clipboard round trip with a real guest remain unverified.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Independent desktop acceptance and remaining limits",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2013#issuecomment-7676237781"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

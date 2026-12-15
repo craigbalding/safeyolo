@@ -197,54 +197,63 @@ def test_watch_reports_stream_failure_episodes_and_keeps_retrying(tmp_path, inte
     def exercise(until, process):
         nonlocal started
         # The selected port has no listener, matching a stopped proxy.
-        output = until(b"Operator stream unavailable;")
+        output = until(b"Operator stream unavailable (")
         time.sleep(2.2)
         peer.server_bind()
         peer.server_activate()
         threading.Thread(target=peer.serve_forever, daemon=True).start()
         started = True
-        output += until(b"Operator stream interrupted;")
+        # A handshake with no event does not end this outage or merit a new warning.
         wait_for(lambda: peer.attachments >= 3 and peer.reads["approvals"] >= 3)
         peer.mode = "live"
-        output += until(b"Operator stream recovered;")
+        output += until(b"Operator stream recovered.")
         if interactive:
             current = b"No pending requests."
             if current not in output:
                 output += until(current)
             assert output.count(current) == 1, output
-        assert output.count(b"Operator stream unavailable;") == 1, output
-        assert output.count(b"Operator stream interrupted;") == 1, output
-        assert output.count(b"Operator stream recovered;") == 1, output
+        assert output.count(b"Operator stream unavailable (") == 1, output
+        assert b"Operator stream interrupted" not in output
+        assert output.count(b"Watch is retrying.") == 1 and b"doctor" in output
+        assert output.count(b"Operator stream recovered.") == 1, output
         assert peer.reads["signals"] >= 3, peer.reads
         # The same interruption is visible again after actual recovery.
         peer.mode = "interrupt"
         peer.actions.put("close")
-        repeated = until(b"Operator stream interrupted;")
+        repeated = until(b"Operator stream interrupted (")
+        peer.approval_error = "approvals also unavailable"
         before = peer.attachments
         wait_for(lambda: peer.attachments >= before + 2)
+        # A current empty snapshot can arrive on a short-lived reconnect
+        # before the first live event. Reattach once more in the same outage.
+        peer.approval_error = None
+        repeated += until(b"Pending approvals recovered;")
+        before = peer.attachments
+        wait_for(lambda: peer.attachments > before)
         peer.mode = "live"
-        repeated += until(b"Operator stream recovered;")
+        repeated += until(b"Operator stream recovered.")
+        assert repeated.count(b"Pending approvals recovered;") == 1, repeated
         if interactive:
             if current not in repeated:
                 repeated += until(current)
             assert repeated.count(current) == 1, repeated
-        assert repeated.count(b"Operator stream interrupted;") == 1, repeated
-        assert repeated.count(b"Operator stream recovered;") == 1, repeated
+        assert repeated.count(b"Operator stream interrupted (") == 1, repeated
+        assert repeated.count(b"Operator stream recovered.") == 1, repeated
         # Repeated state controls retain log status and the last gap. Neither
         # is a new notice, but a distinct same-reason gap must remain visible.
         state = {"type": "operator_state", "log": "unavailable", "history_gap": "invalid record", "history_gap_id": "one"}
         for value in [state, state, {**state, "history_gap_id": "two"},
                       {**state, "history_gap_id": "two", "log": "following"}]:
             peer.actions.put(value)
-        notices = until(b"Recorded event feed recovered;")
-        assert notices.count(b"Recorded event feed unavailable;") == 1, notices
+        notices = until(b"Recorded event feed recovered. Following new records. Earlier history is still unverified.")
+        assert notices.count(b"Recorded event feed unavailable.") == 1, notices
         assert notices.count(b"Recorded event history gap:") == 2, notices
-        assert notices.count(b"Recorded event feed recovered;") == 1, notices
+        assert notices.count(b"Recorded event feed recovered.") == 1, notices
         for value in [{**state, "history_gap_id": "two"},
                       {**state, "history_gap_id": "two", "log": "following"}]:
             peer.actions.put(value)
-        notices = until(b"Recorded event feed recovered;")
-        assert notices.count(b"Recorded event feed unavailable;") == 1, notices
+        notices = until(b"Recorded event feed recovered. Following new records. Earlier history is still unverified.")
+        assert notices.count(b"Recorded event feed unavailable.") == 1, notices
         assert b"Recorded event history gap:" not in notices, notices
         # An approvals-only read outage must recover independently. It must
         # not leave the view waiting for a nonexistent stream-failure reset.
