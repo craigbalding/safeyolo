@@ -88,6 +88,18 @@ NATIVE_INPUT_TESTS = {
     "tests/test_ci_input_reuse.py",
     "tests/test_review_evidence.py",
 }
+DISPATCH_PYTHON_TEST_INPUTS = {
+    "tests/legacy_dispatch/__init__.py",
+    "tests/legacy_dispatch/dispatch.py",
+    "tests/legacy_dispatch/check_site.py",
+    "tests/legacy_dispatch/commands.py",
+    "tests/legacy_dispatch/dispatch_schedule.py",
+    "cli/tests/test_coord_dispatch.py",
+    "cli/tests/test_coord_dispatch_schedule.py",
+}
+DISPATCH_GENERATION_REFERENCE = "cli/src/safeyolo/agent_context/skills/safeyolo/references/dispatch-generation.md"
+DISPATCH_RENDERING_FIXTURE = "tests/proxy_contracts/fixtures/dispatch-inert.json"
+
 CLI_SHELL_CONTRACTS = {
     "cli/tests/test_guest_proxy_environment.py",
     "cli/tests/test_launcher_tmux_socket.py",
@@ -1406,6 +1418,15 @@ def select(paths: list[str]) -> dict[str, bool]:
     """Select known consumers and reject a path whose impact is unclassified."""
     selected = dict.fromkeys(CHECKS, False)
     for path in paths:
+        if path in DISPATCH_PYTHON_TEST_INPUTS:
+            # These retained oracles have direct generation and command tests.
+            # They do not consume installer or blackbox-harness fixtures.
+            selected.update(lint=True, dispatch_tests=True)
+            continue
+        if path in {DISPATCH_GENERATION_REFERENCE, DISPATCH_RENDERING_FIXTURE}:
+            # The native selector retains the rendering fixture's consumers.
+            selected["lint"] = True
+            continue
         if path in CLI_SHELL_CONTRACTS:
             selected.update(cli=True, lint=True, shell_contract_tests=True)
             continue

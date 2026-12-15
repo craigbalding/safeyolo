@@ -31,6 +31,7 @@ jobs:
       # Addons reuse does not qualify Quick CLI checks.
       general_cli_tests: ${{ steps.select.outputs.addons }}
       shell_contract_tests: ${{ steps.select.outputs.shell_contract_tests == 'true' }}
+      dispatch_tests: ${{ steps.select.outputs.dispatch_tests == 'true' }}
       addons: ${{ steps.select.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || steps.pr-validation.outputs.reuse_general != 'true') }}
       lint: ${{ steps.select.outputs.lint }}
       site: ${{ steps.select.outputs.site }}
@@ -524,6 +525,13 @@ jobs:
       - name: Install dependencies
         if: needs.ci-changes.outputs.lint == 'true' || needs.ci-changes.outputs.site == 'true' || needs.ci-changes.outputs.native_input_tests == 'true'
         run: uv sync --frozen --group dev
+
+      - name: Test Dispatch generation and command contracts
+        if: needs.ci-changes.outputs.dispatch_tests == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+        run: >-
+          uv run --frozen pytest -q cli/tests/test_coord_dispatch.py
+          cli/tests/test_coord_dispatch_schedule.py tests/test_check_dispatch_site.py
+          --basetemp "$RUNNER_TEMP/dispatch-contracts" --durations=10
 
       - name: Check Python syntax
         if: needs.ci-changes.outputs.lint == 'true'

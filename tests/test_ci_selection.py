@@ -3464,3 +3464,93 @@ def test_cli_shell_fixtures_run_in_required_cli_context_without_unrelated_addons
                  "Test guest environment and real tmux contracts"):
         assert "outputs.shell_contract_tests" in steps[name]["if"]
         assert "cargo_with_space" not in steps[name]["run"]
+
+
+DISPATCH_2053_PATHS = (
+    "cli/src/safeyolo/agent_context/skills/safeyolo/references/dispatch-generation.md",
+    "docs/dispatch-generation.md",
+    "proxy/src/dispatch/content_tests.rs", "proxy/src/dispatch/lib.rs",
+    "tests/legacy_dispatch/dispatch.py",
+    "tests/proxy_contracts/fixtures/dispatch-inert.json",
+    "site/_sources/dispatch/2026-08-29.json", "site/_sources/dispatch/2026-12-14.json",
+    "site/dispatch/2026-08-29.md", "site/dispatch/2026-12-14.md",
+    "site/snapshots/2026-W50.md", "site/topics/coord.md",
+    "website/_layouts/default.html", "website/assets/css/site.css",
+)
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("path", sorted(set(DISPATCH_2053_PATHS) | {
+    "tests/legacy_dispatch/__init__.py", "tests/legacy_dispatch/check_site.py",
+    "tests/legacy_dispatch/commands.py", "tests/legacy_dispatch/dispatch_schedule.py",
+    "cli/tests/test_coord_dispatch.py", "cli/tests/test_coord_dispatch_schedule.py",
+}))
+def test_dispatch_inputs_keep_their_contracts_without_general_addons(history, event, path):
+    root, base = history
+    changed = root / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    write_candidate(changed)
+    git(root, "add", path)
+    git(root, "commit", "-qm", "Dispatch input")
+    selected, _ = run_general(root, base, event)
+    assert selected["addons"] == selected["cli"] == selected["codeql_tests"] == "false"
+    assert admitted_addon_steps(selected, event) == []
+    direct_oracle = path.startswith(("tests/legacy_dispatch/", "cli/tests/test_coord_dispatch"))
+    assert selected.get("dispatch_tests", "false") == str(direct_oracle).lower()
+    if path.startswith(("docs/", "cli/", "tests/", "proxy/")):
+        assert selected["lint"] == "true"
+    if path.startswith("website/"):
+        assert selected["site"] == "true"
+    if path.startswith(("proxy/", "tests/proxy_contracts/")):
+        # Preserve the existing native consumer; this correction removes the
+        # unrelated general suite, not the native source/fixture qualification.
+        assert run_native(root, base, event)["rust"] == "true"
+    else:
+        assert_no_native_producers(run_native(root, base, event), event)
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("other", [None, "install.sh", "tests/test_public_installer.py", "tests/blackbox/run-tests.sh", "unclassified-dispatch-input"])
+def test_real_dispatch_change_preserves_mixed_consumers_and_unknown_refusal(history, event, other):
+    root, base = history
+    paths = (*DISPATCH_2053_PATHS, *((other,) if other else ()))
+    for path in paths:
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "real Dispatch input family")
+    if other == "unclassified-dispatch-input":
+        with pytest.raises(subprocess.CalledProcessError, match="returned non-zero"):
+            run_general(root, base, event)
+        assert not (root / ".git/selection").exists()
+        with pytest.raises(subprocess.CalledProcessError, match="returned non-zero"):
+            run_native(root, base, event)
+        assert not (root / ".git/native-selection").exists()
+        return
+    selected, _ = run_general(root, base, event)
+    assert selected["dispatch_tests"] == selected["lint"] == selected["site"] == "true"
+    assert selected["addons"] == selected["cli"] == str(other is not None).lower()
+    assert ("Quick runner and workflow checks" in admitted_addon_steps(selected, event)) == (other is not None)
+    assert run_native(root, base, event)["rust"] == "true"
+
+
+def test_dispatch_contract_step_runs_the_direct_oracles_and_propagates_failure(tmp_path):
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())
+    assert workflow["jobs"]["ci-changes"]["outputs"]["dispatch_tests"] == "${{ steps.select.outputs.dispatch_tests == 'true' }}"
+    step = next(step for step in workflow["jobs"]["lint"]["steps"]
+                if step.get("name") == "Test Dispatch generation and command contracts")
+    assert "needs.ci-changes.outputs.dispatch_tests == 'true'" in step["if"]
+    arguments = shlex.split(step["run"])
+    assert [argument for argument in arguments if argument.endswith(".py")] == [
+        "cli/tests/test_coord_dispatch.py", "cli/tests/test_coord_dispatch_schedule.py", "tests/test_check_dispatch_site.py",
+    ]
+    uv = tmp_path / "uv"
+    uv.write_text('#!/bin/sh\nexit 23\n')
+    uv.chmod(0o755)
+    result = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step["run"]],
+                            capture_output=True, text=True, cwd=tmp_path,
+                            env=dict(os.environ, PATH=f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+                                     RUNNER_TEMP=str(tmp_path), BASH_ENV=os.devnull))
+    assert result.returncode == 23
+    assert not step.get("continue-on-error")
