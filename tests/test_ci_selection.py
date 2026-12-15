@@ -3695,3 +3695,82 @@ def test_private_component_proof_is_required_for_native_reuse():
     assert step in select_ci_checks.focused_runtime_steps()
     assert "-p safeyolo-dispatch" in step["run"]
     assert not step.get("continue-on-error")
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("flag,name", [
+    ("inspection_tests", "inspection"), ("audit_tests", "audit"),
+    ("archive_tests", "guest archive"), ("boot_tests", "boot"),
+    ("flow_tests", "flow store"), ("trace_tests", "request trace"),
+    ("client_tests", "Coord client"), ("dispatch_component_tests", "Dispatch"),
+])
+def test_added_component_test_step_selects_its_own_crate(history, event, flag, name):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    steps = workflow["jobs"]["focused-pr"]["steps"]
+    step = next(step for step in steps if step.get("name") == f"Test the affected {name} component")
+    steps.remove(step)
+    path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "workflow before component proof")
+    base = git(root, "rev-parse", "HEAD")
+    steps.append(step)
+    path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "qualify component proof")
+    selected = run_native(root, base, event)
+    assert selected == {"component_tests": "true", flag: "true"}
+    assert native_producers(selected, event) == ["focused-pr"]
+    for name in ("Install Linux guest build tools", "Build the native guest command artifact", "Build Linux production inputs"):
+        build = next(step for step in steps if step.get("name") == name)
+        condition = re.sub(r"needs[.]native-changes[.]outputs[.](\w+)",
+                           lambda match: repr(selected.get(match[1], "")), build["if"])
+        assert not eval(condition.replace("||", "or").replace("&&", "and"), {"__builtins__": {}}, {})
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("other", ["component", "production", "setup", "command", "guard", "unknown"])
+def test_component_step_addition_preserves_mixed_scope_and_refusals(history, event, other):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    job = workflow["jobs"]["focused-pr"]
+    added = [step for step in job["steps"] if step.get("name") in {
+        "Test the affected Dispatch component", "Test the affected audit component",
+    }]
+    job["steps"] = [step for step in job["steps"] if step not in added]
+    path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "workflow before component proofs")
+    base = git(root, "rev-parse", "HEAD")
+    dispatch = next(step for step in added if "Dispatch" in step["name"])
+    job["steps"].extend(added if other == "component" else [dispatch])
+    if other == "production":
+        (root / "proxy/src").mkdir()
+        (root / "proxy/src/http.rs").write_text("changed runtime\n")
+    elif other == "setup":
+        job["env"]["RUSTFLAGS"] = "--cfg changed_setup"
+    elif other == "command":
+        dispatch["run"] += "unclassified-command\n"
+    elif other == "guard":
+        dispatch["if"] = "true"
+    elif other == "unknown":
+        (root / "unclassified-input").write_text("unknown\n")
+    path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "component proofs and changed inputs")
+    if other in {"command", "guard", "unknown"}:
+        with pytest.raises(subprocess.CalledProcessError):
+            run_native(root, base, event)
+        assert not (root / ".git/native-selection").exists()
+    else:
+        selected = run_native(root, base, event)
+        if other == "component":
+            assert selected == {"component_tests": "true", "dispatch_component_tests": "true", "audit_tests": "true"}
+        elif other == "production":
+            assert selected["rust"] == selected["dispatch_component_tests"] == "true"
+        else:
+            assert selected["rust"] == selected["guest"] == selected["macos"] == "true"

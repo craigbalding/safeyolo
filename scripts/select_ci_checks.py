@@ -717,6 +717,23 @@ def proxy_dependency_workflow_checks(key: str, old: dict, new: dict) -> dict[str
     return {"proxy_dependency_tests": True, "policy" if key == "focused-pr" else "macos": True}
 
 
+def added_component_test_checks(old: dict, new: dict) -> dict[str, bool] | None:
+    """Qualify exact component-test additions without unrelated product builds."""
+    known = {
+        step["name"]: (flag, step)
+        for step in focused_runtime_steps() for flag in FOCUSED_COMPONENTS
+        if step["if"].startswith(f"needs.native-changes.outputs.{flag} == 'true'")
+    }
+    old_names = {step.get("name") for step in old.get("steps", [])}
+    added = [step for step in new.get("steps", []) if step.get("name") not in old_names]
+    retained = [step for step in new.get("steps", []) if step.get("name") in old_names]
+    if not added or old != new | {"steps": retained}:
+        return None
+    if any(known.get(step.get("name"), (None, None))[1] != step for step in added):
+        return None
+    return {"component_tests": True} | {known[step["name"]][0]: True for step in added}
+
+
 def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool) -> dict[str, bool] | None:
     """Map changed native jobs to their existing contract consumers."""
     desktop_checks = desktop_process_workflow_checks(key, old, new)
@@ -778,6 +795,8 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
     if key == "coord-client" and changed_recipe:
         return dict.fromkeys(("coord", "coord_tests", "coord_source"), True)
     if key in {"focused-pr", "coord-client"} and not changed_recipe:
+        if key == "focused-pr" and (components := added_component_test_checks(old, new)) is not None:
+            return components
         old_steps = {step.get("name"): step for step in old["steps"]}
         new_steps = {step.get("name"): step for step in new["steps"]}
         if len(old_steps) == len(old["steps"]) and len(new_steps) == len(new["steps"]):
