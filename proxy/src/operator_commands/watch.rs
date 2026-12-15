@@ -846,6 +846,8 @@ pub(super) async fn run_scoped(
                 let received = requests.clone();
                 let source = config.clone();
                 Some(handle.spawn(async move {
+                    // Approval and stream recovery can follow the same fresh snapshot.
+                    let mut empty_announced = false;
                     follow(&source, false, |update| {
                         let output = {
                             let mut pending =
@@ -853,23 +855,34 @@ pub(super) async fn run_scoped(
                             match update {
                                 WatchUpdate::Approvals { current, .. } => {
                                     pending.replace(current, true);
+                                    if !pending.numbered.is_empty() {
+                                        empty_announced = false;
+                                    }
                                     pending.draw()
                                 }
                                 WatchUpdate::Display(output) => output,
                                 WatchUpdate::StreamUnavailable(notice) => {
                                     pending.current = false;
+                                    // A short-lived reconnect can fail after a fresh
+                                    // approval snapshot. Invalidate it on every failure,
+                                    // but reset the announcement only for a new outage.
+                                    if notice.is_some() {
+                                        empty_announced = false;
+                                    }
                                     notice
                                         .map(|notice| format!("{notice}\n"))
                                         .unwrap_or_default()
                                 }
                                 WatchUpdate::ApprovalsUnavailable(notice) => {
                                     pending.current = false;
+                                    empty_announced = false;
                                     format!("{notice}\nPending requests are unknown.\n")
                                 }
-                                WatchUpdate::StreamRecovered(notice)
-                                | WatchUpdate::ApprovalsRecovered(notice) => {
+                                WatchUpdate::StreamRecovered(notice) |
+                                WatchUpdate::ApprovalsRecovered(notice) => {
                                     let mut output = format!("{notice}\n");
-                                    if pending.numbered.is_empty() {
+                                    if pending.current && pending.numbered.is_empty() && !empty_announced {
+                                        empty_announced = true;
                                         writeln!(output, "{}", message("empty", &[]))?;
                                     }
                                     output
@@ -914,6 +927,10 @@ pub(super) async fn run_scoped(
                     let selected = {
                         let mut pending =
                             requests.lock().map_err(|_| "pending view unavailable")?;
+                        if !pending.current && answer != "q" {
+                            eprintln!("Pending requests are unknown. Wait for refresh or press q to leave.");
+                            continue;
+                        }
                         if let Some((number, view)) = pending.presented.clone() {
                             Some((number, view, Some(answer.clone())))
                         } else if answer == "l" || answer.is_empty() {

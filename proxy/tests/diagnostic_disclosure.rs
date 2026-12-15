@@ -1355,7 +1355,23 @@ async fn diagnostic_permission_review_requires_a_decision_and_respects_revocatio
             "subject_ids":[WORKER_ID],"scope":input["scope"],"expires_at":null}))).await;
     assert_eq!(narrowed.status, 200, "{}", narrowed.json());
     assert!(visible(&f, id).await.is_none());
-    approve(&f, id).await;
+    let mut terminal = operator_pty::Terminal::start(f.root.path(), &["watch", "--no-follow"]);
+    let primary = terminal.until(0, "Choice [l]:").await;
+    assert!(primary.contains("Subjects: worker"), "{primary}");
+    assert!(
+        primary.contains("enumerate retained HTTP metadata"),
+        "{primary}"
+    );
+    for unselected in [
+        "read selected request and response headers",
+        "WebSocket metadata and raw payloads",
+        "read selected request bodies",
+        "read selected response bodies",
+    ] {
+        assert!(!primary.contains(unselected), "{unselected}: {primary}");
+    }
+    terminal.send("a\r");
+    terminal.wait_success().await;
     let grant = visible(&f, id).await.unwrap();
     assert_eq!(grant["diagnostics"]["traffic"], json!({"metadata":true}));
     let revoked = f

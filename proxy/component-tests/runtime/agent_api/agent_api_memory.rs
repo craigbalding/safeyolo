@@ -6,9 +6,7 @@ use std::{
     task::{Context, Poll},
 };
 
-use bytes::Bytes;
-use hyper::body::{Body, Frame};
-use safeyolo_proxy::{
+use crate::{
     agent_api::{
         self, BodyObservation, Controls, MemoryContext, PolicyState, Request, RequestBody,
     },
@@ -17,6 +15,8 @@ use safeyolo_proxy::{
     network_guard::Identity,
     tasks::Registry,
 };
+use bytes::Bytes;
+use hyper::body::{Body, Frame};
 use serde_json::{Value, json};
 
 const AUTH: &[u8] = b"Bearer synthetic-memory-report";
@@ -110,7 +110,8 @@ impl Fixture {
 }
 
 fn source_report(name: &str) -> String {
-    let source: Value = serde_json::from_str(include_str!("memory_monitor_source.json")).unwrap();
+    let source: Value =
+        serde_json::from_str(include_str!("../../../tests/memory_monitor_source.json")).unwrap();
     source["rows"]
         .as_array()
         .unwrap()
@@ -288,7 +289,7 @@ async fn native_poison_retains_its_category_and_containment() {
     assert!(matches!(
         outcome.failure,
         Some(agent_api::Failure::MemoryReporting(
-            safeyolo_proxy::memory_monitor::ErrorKind::Poisoned
+            crate::memory_monitor::ErrorKind::Poisoned
         ))
     ));
     let value: Value = serde_json::from_slice(&outcome.response.body_bytes()).unwrap();

@@ -6,9 +6,7 @@ use std::{
     task::{Context, Poll},
 };
 
-use bytes::Bytes;
-use hyper::body::{Body, Frame};
-use safeyolo_proxy::{
+use crate::{
     agent_api::{
         self, BodyObservation, Controls, DeclarationContext, PolicyState, Request, RequestBody,
     },
@@ -16,6 +14,8 @@ use safeyolo_proxy::{
     tasks::Registry,
     test_context::{self, TestContext, TrustedIdentity},
 };
+use bytes::Bytes;
+use hyper::body::{Body, Frame};
 use serde_json::{Value, json};
 
 const AUTH: &[u8] = b"Bearer synthetic-declaration-test";
@@ -342,8 +342,8 @@ async fn buffered_json_is_parsed_after_eom_and_missing_streamed_content_is_empty
 
 #[tokio::test]
 async fn body_observation_uses_the_completed_existing_decode_result() {
+    use crate::http_content::ContentError;
     use flate2::{Compression, write::GzEncoder};
-    use safeyolo_proxy::http_content::ContentError;
     use std::io::Write;
 
     let (_directory, token) = fixture();

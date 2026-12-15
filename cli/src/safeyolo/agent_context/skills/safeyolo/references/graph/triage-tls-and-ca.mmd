@@ -13,18 +13,20 @@ flowchart TD
     sym.tls_curl_ok_python_fails(["'curl' succeeds but Python/Node/Go fails on the same URL"])
     sym.tls_handshake_reset(["TLS handshake times out or resets before ANY response"])
     sym.tls_client_bypasses_proxy(["Client seems to try a direct DNS resolution / raw egress rather than going through the proxy"])
+    ev.tls_explain["Read /explain for this agent's matching request or CONNECT ID"]
+    con.tls_hop(["Follow the scoped transport diagnosis for the recorded hop"])
     ev.tls_check_ca_file_present["test -r /usr/local/share/ca-certificates/safeyolo.crt (SafeYolo intermediate CA present in guest)"]
     ev.tls_check_system_ca_bundle_updated["Verify safeyolo.crt content is present in /etc/ssl/certs/ca-certificates.crt (Debian) or equivalent"]
     ev.tls_check_python_env["env / grep -E '^(SSL_CERT_FILE/REQUESTS_CA_BUNDLE)=' -- Python's ssl and requests read these"]
     ev.tls_check_node_env["env / grep -E '^NODE_EXTRA_CA_CERTS=' -- Node.js only picks up additional CAs via this env var"]
     ev.tls_check_proxy_env["env / grep -E '^(HTTP/HTTPS/NO)_PROXY=' -- both upper- and lower-case matter for some runtimes"]
     ev.tls_curl_verbose["curl -v https://TARGET -- observe cert chain, subject, issuer, and whether curl was routed through the proxy"]
-    ev.tls_check_agent_api_health["Read /app/agent_token fresh; pipe the Authorization header to curl -sS --header @- http://_safeyolo.proxy.internal/health -- if THIS fails the proxy is unreachable"]
+    ev.tls_check_agent_api_health["Read /app/agent_token fresh; pipe the Authorization header to curl -sS --header @- http://_safeyolo.proxy.internal/health and record whether the Agent API replied"]
     ev.check_client_updates_upstream["Look online for a newer release of the client CLI/SDK/runtime and check its changelog and issue tracker for this specific failure signature"]
     cls.tls_ca_bundle_stale{{"SafeYolo CA is on disk but the system bundle was not regenerated"}}
     cls.tls_runtime_env_missing{{"Runtime-specific CA env var is unset in the child process; runtime does not read the system bundle"}}
     cls.tls_client_direct{{"Client is bypassing the proxy (missing/wrong HTTPS_PROXY, hardcoded direct connect)"}}
-    cls.tls_proxy_unreachable{{"The proxy socket path is broken (Agent API health also fails)"}}
+    cls.tls_health_unverified{{"Agent API health could not be confirmed. The failing hop is unknown."}}
     cls.tls_client_library_bug{{"TLS failure persists after ruling out CA bundle, env vars, and proxy path -- points at a client TLS library / runtime bug (openssl, python ssl, node crypto, Go crypto/tls)"}}
     con.tls_preserve_env_in_child(["Preserve SSL_CERT_FILE / REQUESTS_CA_BUNDLE / NODE_EXTRA_CA_CERTS when spawning child processes / venvs / sudo"])
     con.tls_configure_proxy_for_client(["Set HTTPS_PROXY and HTTP_PROXY (and lowercase equivalents) for the specific client if it isn't inheriting them"])
@@ -42,9 +44,14 @@ flowchart TD
     sym.tls_handshake_reset -->|"next_check"| ev.tls_check_agent_api_health
     sym.tls_client_bypasses_proxy -->|"next_check"| ev.tls_check_proxy_env
     sym.tls_curl_ok_python_fails -->|"next_check"| ev.tls_check_python_env
-    ev.tls_check_agent_api_health -->|"implies: health call itself fails / times out"| cls.tls_proxy_unreachable
-    ev.tls_check_agent_api_health -->|"next_check: health call succeeds"| ev.tls_check_ca_file_present
-    cls.tls_proxy_unreachable -->|"escalates_to"| ask.tls_agent_diag
+    ev.tls_check_agent_api_health -->|"implies: health call itself fails / times out"| cls.tls_health_unverified
+    ev.tls_check_agent_api_health -->|"next_check: health call succeeds and a request or CONNECT ID is available"| ev.tls_explain
+    ev.tls_explain -->|"implies: matching transport.* diagnosis"| con.tls_hop
+    ev.tls_explain -->|"next_check: no conclusive match and the client reported a trust error"| ev.tls_check_ca_file_present
+    ev.tls_explain -->|"escalates_to: evidence unavailable or conflicting and no client trust error"| ask.tls_agent_diag
+    ev.tls_check_agent_api_health -->|"next_check: health call succeeds without a request or CONNECT ID and the client reported a trust error"| ev.tls_check_ca_file_present
+    ev.tls_check_agent_api_health -->|"escalates_to: health call succeeds without a request or CONNECT ID and the client reported a generic handshake failure"| ask.tls_doctor
+    cls.tls_health_unverified -->|"escalates_to"| ask.tls_agent_diag
     ev.tls_check_ca_file_present -->|"next_check: safeyolo.crt is present on disk"| ev.tls_check_system_ca_bundle_updated
     ev.tls_check_ca_file_present -->|"escalates_to: safeyolo.crt is missing"| ask.tls_doctor
     ev.tls_check_system_ca_bundle_updated -->|"implies: safeyolo.crt content is NOT in the aggregated bundle"| cls.tls_ca_bundle_stale
@@ -73,6 +80,8 @@ flowchart TD
     class sym.tls_curl_ok_python_fails symptom
     class sym.tls_handshake_reset symptom
     class sym.tls_client_bypasses_proxy symptom
+    class ev.tls_explain evidence
+    class con.tls_hop conclusion
     class ev.tls_check_ca_file_present evidence
     class ev.tls_check_system_ca_bundle_updated evidence
     class ev.tls_check_python_env evidence
@@ -84,7 +93,7 @@ flowchart TD
     class cls.tls_ca_bundle_stale classification
     class cls.tls_runtime_env_missing classification
     class cls.tls_client_direct classification
-    class cls.tls_proxy_unreachable classification
+    class cls.tls_health_unverified classification
     class cls.tls_client_library_bug classification
     class con.tls_preserve_env_in_child conclusion
     class con.tls_configure_proxy_for_client conclusion

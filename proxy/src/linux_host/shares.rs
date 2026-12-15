@@ -1746,47 +1746,4 @@ mod tests {
             assert_eq!(host_runs::read("alice").unwrap().unwrap(), current);
         }).await;
     }
-
-    /// Retain the typed backend witness. Product acceptance uses the same
-    /// maintained driver without --native-test-binary, through public commands.
-    #[tokio::test]
-    #[ignore = "requires the owned real Linux fixture selected by the existing backend driver"]
-    async fn installed_share_operation() {
-        crate::set_build_revision(option_env!("SAFEYOLO_BUILD_REVISION").unwrap_or("unknown"));
-        assert_eq!(
-            std::env::var("SAFEYOLO_SHARE_TEST_REVISION").unwrap(),
-            crate::build_revision()
-        );
-        assert_eq!(env!("SAFEYOLO_BUILD_PROFILE"), "production");
-        let root = PathBuf::from(std::env::var_os("SAFEYOLO_SHARE_TEST_ROOT").unwrap());
-        let name = std::env::var("SAFEYOLO_SHARE_TEST_AGENT").unwrap();
-        let expected = std::env::var("SAFEYOLO_SHARE_TEST_GENERATION").unwrap();
-        let operation = std::env::var("SAFEYOLO_SHARE_TEST_OPERATION").unwrap();
-        let operand = std::env::var("SAFEYOLO_SHARE_TEST_OPERAND").unwrap();
-        host_platform::in_instance(root.clone(), async {
-            let directory = root.join("agents").join(&name);
-            let _lock = tokio::task::spawn_blocking(move || {
-                crate::host_lifecycle::SetupLock::acquire_in(
-                    &directory,
-                    Some(std::time::Instant::now() + Duration::from_secs(10)),
-                )
-            })
-            .await
-            .unwrap()
-            .unwrap();
-            let result = match operation.as_str() {
-                "add" => attach(&name, &expected, &operand).await,
-                "remove" => remove(&name, &expected, &operand).await,
-                _ => panic!("unknown backend test operation"),
-            };
-            let mut result = match result {
-                Ok(value) => json!({"success":true,"share":value}),
-                Err(error) => json!({"success":false,"error":error.to_string()}),
-            };
-            result["commit"] = crate::build_revision().into();
-            result["profile"] = env!("SAFEYOLO_BUILD_PROFILE").into();
-            println!("\nSHARE_RESULT={result}");
-        })
-        .await;
-    }
 }

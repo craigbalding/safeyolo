@@ -1,6 +1,6 @@
 //! Current native configuration/policy consumers use the compiled product.
 mod native_config {
-    use safeyolo_proxy::native_config::*;
+    use crate::native_config::*;
     use std::path::PathBuf;
 
     #[tokio::test]
@@ -24,13 +24,13 @@ mod native_config {
                 .unwrap()
                 .native_config_path
                 .unwrap();
-            safeyolo_proxy::native_config::in_config(path.clone(), async {
+            crate::native_config::in_config(path.clone(), async {
                 tokio::task::yield_now().await;
                 assert_eq!(
-                    safeyolo_proxy::native_config::config_dir(),
+                    crate::native_config::config_dir(),
                     root.canonicalize().unwrap()
                 );
-                assert_eq!(safeyolo_proxy::native_config::config_path(), path);
+                assert_eq!(crate::native_config::config_path(), path);
                 assert_eq!(
                     host_settings().unwrap().agent_launcher.default.as_deref(),
                     Some(expected)
@@ -47,7 +47,7 @@ mod native_config {
             "[agent_launcher]\ndefault=17\n",
         )
         .unwrap();
-        safeyolo_proxy::native_config::in_config(a.path().join("selected.toml"), async {
+        crate::native_config::in_config(a.path().join("selected.toml"), async {
             assert!(host_settings().is_err());
         })
         .await;
@@ -263,7 +263,7 @@ tailnet_port=8443
         assert_eq!(capture.preview_text_chars, 4);
         assert_eq!(
             capture.compress_bodies,
-            safeyolo_proxy::circuits::CircuitValue::Bool(false)
+            crate::circuits::CircuitValue::Bool(false)
         );
         assert_eq!(settings.capture.queue_max, 6);
         assert_eq!(settings.observations.items, 17);
@@ -357,8 +357,8 @@ tailnet_port=8443
 }
 
 mod native_policy {
-    use safeyolo_proxy::policy::native::name_control_fields;
-    use safeyolo_proxy::policy::{self, Policy};
+    use crate::policy::native::name_control_fields;
+    use crate::policy::{self, Policy};
     use serde_json::json;
     use std::{path::Path, sync::Arc};
 
@@ -391,7 +391,7 @@ half_open_max_requests=-3
 action="warn"
 "#;
         let policy = Policy::native_source(source, &path, None, 0.).unwrap();
-        let mut config = safeyolo_proxy::native_config::read(&config_path).unwrap();
+        let mut config = crate::native_config::read(&config_path).unwrap();
         policy.native_controls().unwrap().configure(&mut config);
         assert!(
             !config.network_guard_enabled
@@ -511,13 +511,13 @@ hosts=["quiet.invalid"]
             Some("neighbor.invalid"),
             Some("alice")
         ));
-        let quiet = safeyolo_proxy::request_logger::RequestLogger::default();
-        let writer = safeyolo_proxy::audit::Writer::new(
+        let quiet = crate::request_logger::RequestLogger::default();
+        let writer = crate::audit::Writer::new(
             directory.path().join("audit.jsonl"),
-            safeyolo_proxy::audit::Settings::default(),
+            crate::audit::Settings::default(),
         );
-        let mut exchange = safeyolo_proxy::request_logger::Exchange::new(
-            safeyolo_proxy::audit::Attribution::default(),
+        let mut exchange = crate::request_logger::Exchange::new(
+            crate::audit::Attribution::default(),
             Some("alice".into()),
         );
         // The existing logger consumes the compiled quiet rule, without loading a sibling file.
@@ -525,9 +525,9 @@ hosts=["quiet.invalid"]
             .request(
                 Some(&policy),
                 &mut exchange,
-                &safeyolo_proxy::request_logger::Request {
+                &crate::request_logger::Request {
                     method: "GET",
-                    parsed: Ok(safeyolo_proxy::request_logger::PrettyUrl {
+                    parsed: Ok(crate::request_logger::PrettyUrl {
                         host: "quiet.invalid",
                         path: "/",
                     }),
@@ -581,7 +581,7 @@ hosts=["quiet.invalid"]
         std::fs::write(&list, "old.invalid\n").unwrap();
         let definition = "schema_version: 1\nname: demo\ndefault_host: old.invalid\ncapabilities:\n  reader:\n    routes: [{methods: [GET], path: /read}]\n  writer:\n    routes: [{methods: [POST], path: /write}]\n";
         let registry = Arc::new(
-            safeyolo_proxy::services::Registry::from_sources(
+            crate::services::Registry::from_sources(
                 &[("demo.yaml".into(), definition.into())],
                 &[],
             )
@@ -664,7 +664,7 @@ account='agent'
                 != Some(&token)
         );
         let catalog = Arc::new(
-            safeyolo_proxy::services::Registry::from_sources(
+            crate::services::Registry::from_sources(
                 &[("demo.yaml".into(), definition.replace("/read", "/updated"))],
                 &[],
             )
@@ -697,7 +697,7 @@ account='agent'
                 "operations":[{"name":"read","request":{"method":"GET","path":"/projects/{project}",
                     "path_params":{"project":{"equals_var":"project"}}}}],
                 "enforcement":{"request_shape":"enforced"}}}}});
-        let registry = safeyolo_proxy::services::Registry::from_sources(
+        let registry = crate::services::Registry::from_sources(
             &[("demo.yaml".into(), definition.to_string())],
             &[],
         )
@@ -859,7 +859,7 @@ decision="allow"
         );
         let config_path = directory.path().join("config.toml");
         std::fs::write(&config_path, "").unwrap();
-        let mut config = safeyolo_proxy::native_config::read(&config_path).unwrap();
+        let mut config = crate::native_config::read(&config_path).unwrap();
         policy.native_controls().unwrap().configure(&mut config);
         assert_eq!(config.test_context_declared_ttl, json!(7));
     }
@@ -930,7 +930,7 @@ allowed_hosts = ["allowed.invalid"]
 }
 
 mod request_logger {
-    use safeyolo_proxy::{
+    use crate::{
         audit::{
             Attribution, AttributionStatus, Event, Initiator, Kind, Settings, Severity, Writer,
             parse_record,

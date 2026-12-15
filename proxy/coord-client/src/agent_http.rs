@@ -13,6 +13,8 @@ use crate::Error;
 
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 
+#[path = "agent_http_attempt.rs"]
+mod attempt;
 #[path = "agent_http_diagnostics.rs"]
 mod diagnostics;
 pub use diagnostics::{ApiError, tool_failure};
@@ -57,7 +59,22 @@ pub async fn send<IO>(
     path: &str,
     token: &str,
     method: Method,
+    body: Value,
+) -> Result<(Response<Incoming>, Connection), Error>
+where
+    IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    send_with_attempt(socket, host, path, token, method, body, None).await
+}
+
+async fn send_with_attempt<IO>(
+    socket: IO,
+    host: &str,
+    path: &str,
+    token: &str,
+    method: Method,
     mut body: Value,
+    attempt: Option<&attempt::Attempt>,
 ) -> Result<(Response<Incoming>, Connection), Error>
 where
     IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -72,7 +89,11 @@ where
     let (mut client, connection) =
         hyper::client::conn::http1::handshake(TokioIo::new(socket)).await?;
     let driver = Connection(tokio::spawn(connection));
-    let request = Request::builder()
+    let mut request = Request::builder();
+    if let Some(a) = attempt {
+        request = request.header("x-safeyolo-attempt-id", &a.id);
+    }
+    let request = request
         .method(method)
         .uri(path)
         .header("host", host)
@@ -515,22 +536,53 @@ async fn helper_reply(
         return Err("Agent API token is empty".into());
     }
     let host = "_safeyolo.proxy.internal";
-    if let Some(socket) = socket {
-        let stream =
-            tokio::time::timeout(TIMEOUT, tokio::net::UnixStream::connect(socket)).await??;
-        return send_reply(
-            stream,
-            host,
-            path,
-            token.trim(),
-            method,
-            body,
-            ReplyLimits {
-                timeout,
-                bytes: max_success_bytes,
-            },
+    let attempt = attempt::Attempt::local(&method, path);
+    let response = async {
+        let stream = connect_helper(socket).await?;
+        let stream = match &attempt {
+            Some(a) => a.connected(stream),
+            None => stream,
+        };
+        let target = if socket.is_some() {
+            path.to_owned()
+        } else {
+            format!("http://{host}{path}")
+        };
+        let deadline = tokio::time::sleep(timeout).deadline();
+        let (response, _connection) = tokio::time::timeout_at(
+            deadline,
+            send_with_attempt(
+                stream,
+                host,
+                &target,
+                token.trim(),
+                method,
+                body,
+                attempt.as_ref(),
+            ),
         )
-        .await;
+        .await??;
+        json(response, deadline, token.trim(), max_success_bytes).await
+    }
+    .await;
+    match (response, attempt) {
+        (Err(mut error), Some(a)) => {
+            if let Some(api) = error.downcast_mut::<ApiError>() {
+                api.attempt_id = Some(a.id);
+                Err(error)
+            } else {
+                Err(a.failure(error))
+            }
+        }
+        (result, _) => result,
+    }
+}
+
+async fn connect_helper(socket: Option<&Path>) -> Result<BoxStream, Error> {
+    if let Some(socket) = socket {
+        return Ok(Box::new(
+            tokio::time::timeout(TIMEOUT, tokio::net::UnixStream::connect(socket)).await??,
+        ));
     }
     let proxy: hyper::Uri = std::env::var("HTTP_PROXY")
         .or_else(|_| std::env::var("http_proxy"))
@@ -551,19 +603,7 @@ async fn helper_reply(
         )),
     )
     .await??;
-    send_reply(
-        stream,
-        host,
-        &format!("http://{host}{path}"),
-        token.trim(),
-        method,
-        body,
-        ReplyLimits {
-            timeout,
-            bytes: max_success_bytes,
-        },
-    )
-    .await
+    Ok(Box::new(stream))
 }
 
 trait Stream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}

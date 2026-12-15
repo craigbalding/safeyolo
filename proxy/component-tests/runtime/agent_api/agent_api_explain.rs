@@ -6,9 +6,7 @@ use std::{
     task::{Context, Poll},
 };
 
-use bytes::Bytes;
-use hyper::body::{Body, Frame};
-use safeyolo_proxy::{
+use crate::{
     agent_api::{
         self, BodyObservation, Controls, ExplainFailure, Failure, Outcome, PolicyState, Request,
         RequestBody,
@@ -17,6 +15,8 @@ use safeyolo_proxy::{
     network_guard::Identity,
     tasks::Registry,
 };
+use bytes::Bytes;
+use hyper::body::{Body, Frame};
 use serde_json::{Value, json};
 
 const AUTH: &[u8] = b"Bearer synthetic-explain-api";
@@ -239,7 +239,7 @@ async fn existing_query_projection_keeps_first_id_and_exact_terminal_lf() {
 #[tokio::test]
 async fn actual_writer_read_uses_trusted_agent_and_preserves_typed_extensions() {
     let (directory, token, writer) = fixture();
-    use safeyolo_proxy::{
+    use crate::{
         audit::{Event, Kind, Severity},
         circuits::CircuitValue,
     };
@@ -269,7 +269,7 @@ async fn actual_writer_read_uses_trusted_agent_and_preserves_typed_extensions() 
     let bytes = std::fs::read_to_string(directory.path().join("audit.jsonl")).unwrap();
     let records: Vec<_> = bytes
         .lines()
-        .map(|line| safeyolo_proxy::audit::parse_record(line).unwrap())
+        .map(|line| crate::audit::parse_record(line).unwrap())
         .collect();
     let path = format!("/explain?request_id={RID}&agent=bob&owner=bob");
     let outcome = call(request(&path), &token, Some(&writer)).await;

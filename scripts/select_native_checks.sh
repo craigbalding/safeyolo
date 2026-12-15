@@ -3,7 +3,7 @@
 set -e
 
 full_selection() {
-  for check in rust guest macos linux policy_tests policy_unit_tests coord_tests project_tests project_launch_tests project_coord_tests; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
+  python3 -c 'from scripts.select_ci_checks import FULL_NATIVE_CHECKS; print("".join(f"{name}=true\n" for name in FULL_NATIVE_CHECKS), end="")' >> "$GITHUB_OUTPUT"
 }
 fail_selection() {
   echo "Cannot select native checks: $*" >&2
@@ -32,6 +32,29 @@ if ! projection=$(python3 scripts/select_ci_checks.py --event "$EVENT" --base "$
     --output /dev/null --native-paths "$native_paths"); then
   fail_selection 'cannot determine complete, classified native inputs'
 fi
+# Publish flags only after every matcher succeeds. Keep their existing order
+# when workflow flags and changed source select the same consumer.
+native_output=$GITHUB_OUTPUT
+native_output_buffer="$RUNNER_TEMP/native-selection-$$"
+: > "$native_output_buffer"
+export GITHUB_OUTPUT=$native_output_buffer
+finish_native_selection() {
+  python3 - "$1" "$native_output_buffer" "$native_output" <<'PY'
+import sys
+from pathlib import Path
+
+status = int(sys.argv[1])
+buffer = Path(sys.argv[2])
+try:
+    if status == 0:
+        with Path(sys.argv[3]).open("a") as output:
+            output.write(buffer.read_text())
+finally:
+    buffer.unlink()
+sys.exit(status)
+PY
+}
+trap 'finish_native_selection "$?"' EXIT
 python3 -c 'import json, sys; scope=json.load(sys.stdin); print("".join(f"{key}={str(value).lower()}\n" for key,value in scope["native_workflow_checks"].items()), end="")' <<< "$projection" >> "$GITHUB_OUTPUT"
 if [ ! -s "$native_paths" ]; then
   recheck_workflow=.github/workflows/native-validation-recheck.yml
@@ -98,18 +121,20 @@ fi
 # assertions must run again; an old test result cannot qualify the candidate.
 while IFS= read -r path; do
   case "$path" in
+    tests/proxy_contracts/test_native_oauth_refresh.py)
+      echo 'gateway_refresh_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true ;;
     tests/proxy_contracts/test_native_human_cli.py|tests/proxy_contracts/test_native_help.py)
       echo 'cli_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true; process_requires_macos=true ;;
-    tests/proxy_contracts/test_native_host_cli.py)
+    tests/proxy_contracts/test_native_host_cli.py|tests/proxy_contracts/test_offline_recovery.py)
       echo 'host_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true; process_requires_macos=true ;;
     tests/proxy_contracts/test_native_host_journeys.py)
       echo 'host_journey_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true; process_requires_macos=true ;;
-    tests/proxy_contracts/test_native_desktop.py|tests/proxy_contracts/test_native_desktop_approvals.py|tests/proxy_contracts/test_native_desktop_delegation.py|tests/proxy_contracts/test_native_desktop_optional.py|tests/proxy_contracts/test_native_web_publication.py|tests/proxy_contracts/desktop_transport.py|tests/proxy_contracts/desktop.py|tests/fixtures/desktop-runsc.sh)
+    tests/proxy_contracts/test_native_desktop.py|tests/proxy_contracts/test_native_desktop_approvals.py|tests/proxy_contracts/test_native_desktop_delegation.py|tests/proxy_contracts/test_native_desktop_optional.py|tests/proxy_contracts/test_native_web_publication.py|tests/proxy_contracts/test_native_agent_lifecycle.py|tests/fixtures/agent-lifecycle-runsc.sh|tests/proxy_contracts/desktop_transport.py|tests/proxy_contracts/desktop.py|tests/fixtures/desktop-runsc.sh)
       echo 'desktop_tests=true' >> "$GITHUB_OUTPUT"; process_selected=true ;;
   esac
 done < "$native_paths"
 if [ "$process_selected" = true ]; then
-  if grep -Ev '^tests/proxy_contracts/(test_native_(human_cli|help|host_cli|host_journeys|desktop|desktop_approvals|desktop_delegation|desktop_optional|web_publication)|desktop_transport|desktop)[.]py$|^tests/fixtures/desktop-runsc[.]sh$' "$native_paths" > "$RUNNER_TEMP/native-without-process-tests"; then
+  if grep -Ev '^tests/proxy_contracts/(test_native_(human_cli|help|host_cli|host_journeys|desktop|desktop_approvals|desktop_delegation|desktop_optional|web_publication|agent_lifecycle|oauth_refresh)|test_offline_recovery|desktop_transport|desktop)[.]py$|^tests/fixtures/(desktop-runsc|agent-lifecycle-runsc)[.]sh$' "$native_paths" > "$RUNNER_TEMP/native-without-process-tests"; then
     native_paths="$RUNNER_TEMP/native-without-process-tests"
   elif [ "$?" -eq 1 ]; then
     if [ "$EVENT" = push ] && [ "$fixture_count" = 0 ] &&
@@ -134,8 +159,8 @@ elif [ "$?" -ne 1 ]; then
 fi
 # These files are reachable only through the Linux gateway's cfg(test) module.
 if gateway_tests=$(grep -Ec '^proxy/src/host_execution/gateway/(tests|task_action_tests)[.]rs$' "$native_paths"); then
+  echo 'gateway_tests=true' >> "$GITHUB_OUTPUT"
   if [ "$gateway_tests" = "$(grep -c '^' "$native_paths")" ]; then
-    echo 'gateway_tests=true' >> "$GITHUB_OUTPUT"
     if [ "$EVENT" = push ] &&
       python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["changed_paths"] != int(sys.argv[1]))' \
         "$gateway_tests" <<< "$projection"; then
@@ -284,7 +309,7 @@ while IFS= read -r path; do
     *) project_only=false ;;
   esac
   case "$path" in
-    proxy/src/flow_store/*|proxy/src/trace/*) storage_callers=true ;;
+    proxy/src/flow_store/*|proxy/src/trace/*|tests/proxy_contracts/test_native_flow_lookup.py) storage_callers=true ;;
     proxy/component-tests/flow-store/*|proxy/component-tests/request-trace/*) ;;
     *) storage_components_only=false ;;
   esac
