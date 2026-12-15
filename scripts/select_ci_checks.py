@@ -297,8 +297,24 @@ FOCUSED_COMPONENTS = {
     "flow_tests": ("safeyolo-flow-store", "proxy/src/flow_store/"),
     "trace_tests": ("safeyolo-request-trace", "proxy/src/trace/"),
     "client_tests": ("safeyolo-coord-client", "proxy/coord-client/"),
+    "dispatch_component_tests": ("safeyolo-dispatch", "proxy/src/dispatch/"),
     "operator_cli_component_tests": ("safeyolo-operator-output", "proxy/operator-output/"),
 }
+
+# These files are compiled only by their owning component's test targets.
+# Production parents and manifests remain ordinary dependency inputs.
+COMPONENT_PRIVATE_TESTS = {
+    "proxy/component-tests/audit/": "audit_tests",
+    "proxy/component-tests/boot.rs": "boot_tests",
+    "proxy/component-tests/guest_archive/": "archive_tests",
+    "proxy/component-tests/inspection/": "inspection_tests",
+    "proxy/src/dispatch/content_tests.rs": "dispatch_component_tests",
+}
+
+
+def private_component_test(path: str) -> str | None:
+    return next((flag for prefix, flag in COMPONENT_PRIVATE_TESTS.items()
+                 if path == prefix or (prefix.endswith("/") and path.startswith(prefix))), None)
 
 FULL_NATIVE_CHECKS = (
     "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests",
@@ -312,15 +328,15 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
     storage = ("proxy/src/flow_store/", "proxy/src/trace/", "proxy/component-tests/flow-store/", "proxy/component-tests/request-trace/")
     if paths and all(path.startswith(storage) for path in paths):
         return {}  # The existing storage job already tests both crates and their callers.
-    selected = {}
+    selected = {flag: True for path in paths if (flag := private_component_test(path))}
     components = (*FOCUSED_COMPONENTS.values(),
                   ("safeyolo-operator-cli", "proxy/src/operator_cli/"),
                   ("safeyolo-policy", "proxy/src/policy/"),
-                  ("safeyolo-circuits", "proxy/src/circuits/"),
-                  ("safeyolo-dispatch", "proxy/src/dispatch/"))
+                  ("safeyolo-circuits", "proxy/src/circuits/"))
     changed = {package for package, prefix in components if any(path.startswith(prefix) for path in paths)}
     production_changed = {package for package, prefix in components
-                          if any(path.startswith(prefix) and not path.startswith(prefix + "tests/") for path in paths)}
+                          if any(path.startswith(prefix) and not path.startswith(prefix + "tests/")
+                                 and not private_component_test(path) for path in paths)}
     if changed:
         closures = locked_dependency_closures(read_git_text(Path.cwd(), head, "proxy/Cargo.lock"))
         for flag, (package, _) in FOCUSED_COMPONENTS.items():
@@ -331,8 +347,8 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
                 continue  # The existing Coord selection already runs these unit tests.
             if production_changed.intersection(dependencies) or package in changed:
                 selected[flag] = True
-        if set(selected) - {"operator_cli_component_tests"}:
-            selected["component_tests"] = True
+    if set(selected) - {"operator_cli_component_tests"}:
+        selected["component_tests"] = True
     component_paths = tuple(prefix for _, prefix in components)
     # Existing jobs own these private tests and the focused Project adapters.
     separately_tested_paths = PROXY_LIBRARY_TEST_INPUTS | {
@@ -1040,14 +1056,16 @@ def focused_runtime_steps() -> list[dict]:
         "run": 'uv run --frozen pytest -q tests/proxy_contracts/test_native_oauth_refresh.py --basetemp "$RUNNER_TEMP/native-oauth"',
     }]
     names = {"inspection_tests": "inspection", "audit_tests": "audit", "archive_tests": "guest archive",
-             "boot_tests": "boot", "flow_tests": "flow store", "trace_tests": "request trace", "client_tests": "Coord client"}
+             "boot_tests": "boot", "flow_tests": "flow store", "trace_tests": "request trace", "client_tests": "Coord client",
+             "dispatch_component_tests": "Dispatch"}
     for flag, name in names.items():
         guard = f"needs.native-changes.outputs.{flag} == 'true'"
         if flag == "client_tests":
             guard += " && needs.native-changes.outputs.coord_tests != 'true'"
+        test_target = " --lib" if flag == "dispatch_component_tests" else ""
         steps.append({"name": f"Test the affected {name} component", "if": guard,
                       "run": "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p " + FOCUSED_COMPONENTS[flag][0] + " --all-targets -- -D warnings\n"
-                             "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p " + FOCUSED_COMPONENTS[flag][0] + "\n"})
+                             "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p " + FOCUSED_COMPONENTS[flag][0] + test_target + "\n"})
     for name, flag, packages, guard in (
         ("operator CLI", "operator_cli_component_tests", "safeyolo-operator-cli -p safeyolo-operator-output", ""),
         ("circuit", "circuit_unit_tests", "safeyolo-circuits", " && needs.native-changes.outputs.coord != 'true'"),
@@ -1519,7 +1537,8 @@ def select(paths: list[str]) -> dict[str, bool]:
 def classify_native_inputs(paths: list[str], base: str, head: str, event: str) -> tuple[list[str], dict, list[str] | None]:
     native_paths = [path for path in paths if is_native_input(path)]
     workflow_checks = focused_native_checks(native_paths, head)
-    native_paths = [path for path in native_paths if path not in RUNTIME_PRIVATE_TEST_INPUTS]
+    native_paths = [path for path in native_paths
+                    if path not in RUNTIME_PRIVATE_TEST_INPUTS and not private_component_test(path)]
     changed_dependencies = None
     if PROXY_LIBRARY_TEST_INPUTS.intersection(native_paths):
         native_paths = [path for path in native_paths if path not in PROXY_LIBRARY_TEST_INPUTS]

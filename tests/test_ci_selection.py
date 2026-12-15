@@ -604,6 +604,7 @@ def test_remaining_focused_boundaries_select_their_real_consumers(history, event
     ("runtime_private_tests", "safeyolo-proxy-runtime"),
     ("boot_tests", "safeyolo-boot"),
     ("inspection_tests", "safeyolo-inspection"),
+    ("dispatch_component_tests", "safeyolo-dispatch"),
 ])
 @pytest.mark.parametrize("failure", [False, True])
 def test_remaining_focused_commands_run_only_selected_crates_and_propagate_failure(tmp_path, flag, package, failure):
@@ -1023,7 +1024,7 @@ def test_verifier_and_gateway_fixtures_select_their_required_jobs(history, paths
      {"circuit_tests", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests",
       "project_tests", "project_launch_tests", "project_coord_tests", "runtime_private_tests", "component_tests",
       "gateway_refresh_tests", "circuit_unit_tests", "inspection_tests", "audit_tests", "archive_tests", "boot_tests",
-      "flow_tests", "trace_tests", "client_tests", "operator_cli_component_tests"}, ["focused-pr", "macos-pr"]),
+      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests"}, ["focused-pr", "macos-pr"]),
     (["proxy/src/circuits/config.rs", "unclassified-input"], None, []),
 ])
 def test_circuit_inputs_use_affected_proxy_checks(history, paths, expected, producers, event):
@@ -3512,7 +3513,9 @@ def test_dispatch_inputs_keep_their_contracts_without_general_addons(history, ev
         assert selected["lint"] == "true"
     if path.startswith("website/"):
         assert selected["site"] == "true"
-    if path.startswith(("proxy/", "tests/proxy_contracts/")):
+    if path == "proxy/src/dispatch/content_tests.rs":
+        assert run_native(root, base, event) == {"component_tests": "true", "dispatch_component_tests": "true"}
+    elif path.startswith(("proxy/", "tests/proxy_contracts/")):
         # Preserve the existing native consumer; this correction removes the
         # unrelated general suite, not the native source/fixture qualification.
         assert run_native(root, base, event)["rust"] == "true"
@@ -3627,3 +3630,61 @@ def test_quick_suites_keep_all_retained_tests_and_distinct_reuse_witnesses():
 def test_general_consumer_families_still_refuse_multiline_path_records(path):
     with pytest.raises(ValueError, match="one line per path"):
         select_ci_checks.select([path])
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("path,flag", [
+    ("proxy/src/dispatch/content_tests.rs", "dispatch_component_tests"),
+    ("proxy/component-tests/audit/durability.rs", "audit_tests"),
+    ("proxy/component-tests/boot.rs", "boot_tests"),
+    ("proxy/component-tests/guest_archive/oci.rs", "archive_tests"),
+    ("proxy/component-tests/inspection/unit/inspection_private.rs", "inspection_tests"),
+])
+@pytest.mark.parametrize("other", [None, "proxy/src/dispatch/lib.rs", "unclassified-input"])
+def test_private_component_tests_keep_ownership_and_mixed_production_proof(history, event, path, flag, other):
+    root, base = history
+    # Use the real dependency graph: a private inspection or audit test must
+    # not select the Coord/flow-store consumers of production library changes.
+    (root / "proxy/Cargo.lock").write_text((ROOT / "proxy/Cargo.lock").read_text())
+    git(root, "add", "proxy/Cargo.lock")
+    git(root, "commit", "-qm", "actual component graph")
+    base = git(root, "rev-parse", "HEAD")
+    for changed_path in [path, *([other] if other else [])]:
+        changed = root / changed_path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "private component assertions")
+    if other == "unclassified-input":
+        with pytest.raises(subprocess.CalledProcessError):
+            run_native(root, base, event)
+        assert not (root / ".git/native-selection").exists()
+        return
+    selected = run_native(root, base, event)
+    assert selected[flag] == selected["component_tests"] == "true"
+    if other is None:
+        assert selected == {flag: "true", "component_tests": "true"}
+        assert native_producers(selected, event) == ["focused-pr"]
+        steps = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["focused-pr"]["steps"]
+        for name in ("Install Linux guest build tools", "Build the native guest command artifact", "Build Linux production inputs"):
+            step = next(step for step in steps if step.get("name") == name)
+            condition = re.sub(r"needs[.]native-changes[.]outputs[.](\w+)",
+                               lambda match: repr(selected.get(match[1], "")), step["if"])
+            assert not eval(condition.replace("||", "or").replace("&&", "and"), {"__builtins__": {}}, {})
+    else:
+        assert selected["rust"] == selected["dispatch_component_tests"] == "true"
+
+
+def test_private_component_proof_is_required_for_native_reuse():
+    from tools import reuse_native_validation as reuse
+
+    for flag in set(select_ci_checks.COMPONENT_PRIVATE_TESTS.values()):
+        witnesses = reuse.required_witnesses({flag: "true", "component_tests": "true"}, "linux")
+        assert len(witnesses) == 2
+        assert "Check Rust formatting and lint" in witnesses
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
+    step = next(step for step in workflow["jobs"]["focused-pr"]["steps"]
+                if step.get("name") == "Test the affected Dispatch component")
+    assert step in select_ci_checks.focused_runtime_steps()
+    assert "-p safeyolo-dispatch" in step["run"]
+    assert not step.get("continue-on-error")
