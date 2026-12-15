@@ -998,6 +998,10 @@ def focused_runtime_steps() -> list[dict]:
                '  grep -Eq "^test ${module}::.* [.]{3} ok$" "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
                "done\n",
     }, {
+        "name": "Test the retained-flow process contract after a shared build",
+        "if": "needs.native-changes.outputs.rust == 'true'",
+        "run": 'uv run --frozen pytest -q tests/proxy_contracts/test_native_flow_lookup.py --basetemp "$RUNNER_TEMP/storage-contracts"',
+    }, {
         "name": "Test native OAuth refresh process contracts",
         "if": "needs.native-changes.outputs.rust == 'true'",
         "env": {"SAFEYOLO_NATIVE_CLI": "${{ github.workspace }}/proxy/target/release/safeyolo",
@@ -1008,8 +1012,6 @@ def focused_runtime_steps() -> list[dict]:
              "boot_tests": "boot", "flow_tests": "flow store", "trace_tests": "request trace", "client_tests": "Coord client"}
     for flag, name in names.items():
         guard = f"needs.native-changes.outputs.{flag} == 'true'"
-        if flag in {"flow_tests", "trace_tests"}:
-            guard += " && needs.native-changes.outputs.storage_components_only != 'true'"
         if flag == "client_tests":
             guard += " && needs.native-changes.outputs.coord_tests != 'true'"
         steps.append({"name": f"Test the affected {name} component", "if": guard,
@@ -1082,11 +1084,6 @@ def validate_added_native_steps(key: str, old: dict, new: dict, macos_steps: lis
     if key == "focused-pr":
         allowed.append(DESKTOP_PROCESS_STEP)
         allowed.extend(focused_runtime_steps())
-        allowed.append({
-            "name": "Test the retained-flow process contract after a shared build",
-            "if": "needs.native-changes.outputs.rust == 'true'",
-            "run": 'uv run --frozen pytest -q tests/proxy_contracts/test_native_flow_lookup.py --basetemp "$RUNNER_TEMP/storage-contracts"',
-        })
     if key == "storage-components":
         names = {
             "Install uv", "Install the storage contract test environment",
