@@ -752,11 +752,19 @@ fn render_item(item: &Item, level: usize) -> Result<String, Error> {
         .find(|(name, _)| *name == item.attribution)
         .ok_or("invalid public attribution")?
         .1;
+    let (primary_evidence, additional_evidence) = item
+        .evidence
+        .split_first()
+        .ok_or("Dispatch item requires public evidence")?;
     let mut result = format!(
-        "{} {}\n\n**Attribution:** {attribution}\n\n",
+        "{} [{}]({})\n\n",
         "#".repeat(level),
-        markdown(&item.title)
+        markdown(&item.title),
+        primary_evidence.url
     );
+    if item.attribution != "relay_synthesis" {
+        result.push_str(&format!("**Attribution:** {attribution}\n\n"));
+    }
     if let Some(snippet) = &item.snippet {
         let longest = snippet
             .code
@@ -770,14 +778,14 @@ fn render_item(item: &Item, level: usize) -> Result<String, Error> {
             snippet.language, snippet.code
         ));
     }
-    result.push_str(&format!("{}\n\n", markdown(&item.body)));
+    result.push_str(&markdown(&item.body));
+    if !additional_evidence.is_empty() {
+        result.push_str(&format!(" ({})", evidence_markdown(additional_evidence)));
+    }
+    result.push_str("\n\n");
     if let Some(lesson) = &item.lesson {
         result.push_str(&format!("**Lesson:** {}\n\n", markdown(lesson)));
     }
-    result.push_str(&format!(
-        "**Evidence:** {}\n\n",
-        evidence_markdown(&item.evidence)
-    ));
     Ok(result)
 }
 

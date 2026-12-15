@@ -750,18 +750,21 @@ def render_dispatch(manifest: DispatchManifest) -> str | None:
 
 
 def _render_item(item: ContentItem, *, heading_level: int) -> list[str]:
+    primary_evidence, *additional_evidence = item.evidence
     lines = [
-        f"{'#' * heading_level} {_markdown_text(item.title)}",
-        "",
-        f"**Attribution:** {_attribution_label(item.attribution)}",
+        f"{'#' * heading_level} [{_markdown_text(item.title)}]({primary_evidence.url})",
         "",
     ]
+    if item.attribution is not PublicAttribution.RELAY_SYNTHESIS:
+        lines.extend([f"**Attribution:** {_attribution_label(item.attribution)}", ""])
     if item.snippet is not None:
         lines.extend([_code_fence(item.snippet), ""])
-    lines.extend([_markdown_text(item.body), ""])
+    body = _markdown_text(item.body)
+    if additional_evidence:
+        body += f" ({_evidence_markdown(additional_evidence)})"
+    lines.extend([body, ""])
     if item.lesson is not None:
         lines.extend([f"**Lesson:** {_markdown_text(item.lesson)}", ""])
-    lines.extend([f"**Evidence:** {_evidence_markdown(item.evidence)}", ""])
     return lines
 
 
