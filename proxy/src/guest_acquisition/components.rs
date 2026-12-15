@@ -603,7 +603,9 @@ pub(super) async fn run(root: &Path, arguments: &[OsString]) -> Result<(), Error
     let _lock = crate::host_platform::lock_host_state(&root.join("guest-install.lock"))?;
     if status_requested {
         let mut current = status(&root)?;
-        current["observed"] = guided::observations(&root).await;
+        current["observed"] =
+            crate::host_platform::in_config(root.join("config.toml"), guided::observations(&root))
+                .await;
         show_status(&current)?;
         return Ok(());
     }
