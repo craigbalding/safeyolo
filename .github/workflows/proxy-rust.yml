@@ -184,6 +184,7 @@ jobs:
       flow_tests: ${{ steps.changes.outputs.flow_tests }}
       trace_tests: ${{ steps.changes.outputs.trace_tests }}
       client_tests: ${{ steps.changes.outputs.client_tests }}
+      dispatch_component_tests: ${{ steps.changes.outputs.dispatch_component_tests }}
       cli_tests: ${{ steps.changes.outputs.cli_tests }}
       host_tests: ${{ steps.changes.outputs.host_tests }}
       host_journey_tests: ${{ steps.changes.outputs.host_journey_tests }}
@@ -2165,6 +2166,12 @@ jobs:
         run: |
           scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-client --all-targets -- -D warnings
           scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-client
+
+      - name: Test the affected Dispatch component
+        if: needs.native-changes.outputs.dispatch_component_tests == 'true'
+        run: |
+          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-dispatch --all-targets -- -D warnings
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-dispatch --lib
 
       - name: Test the affected operator CLI component after a shared build
         if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.operator_cli_component_tests == 'true'

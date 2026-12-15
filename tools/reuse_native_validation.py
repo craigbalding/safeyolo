@@ -40,6 +40,7 @@ WITNESSES = {
         "flow_tests": ("Test the affected flow store component",),
         "trace_tests": ("Test the affected request trace component",),
         "client_tests": ("Test the affected Coord client component",),
+        "dispatch_component_tests": ("Test the affected Dispatch component",),
         "rust operator_cli_component_tests": ("Test the affected operator CLI component after a shared build",),
         "rust circuit_unit_tests": ("Test the affected circuit component after a shared build",),
         "guest": ("Test guest command staging and bounded native recovery",),

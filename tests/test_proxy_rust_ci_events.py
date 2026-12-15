@@ -1451,7 +1451,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
         "shared_linux_process", "shared_linux_coord",
         "project_source", "project_tests", "project_launch_tests", "project_coord_tests", "guest_verifier", "gateway_tests",
         "proxy_dependency_tests", "runtime_private_tests", "component_tests", "gateway_refresh_tests",
-        "inspection_tests", "audit_tests", "archive_tests", "boot_tests", "flow_tests", "trace_tests", "client_tests",
+        "inspection_tests", "audit_tests", "archive_tests", "boot_tests", "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests",
         "reuse_linux", "reuse_macos", "reuse_macos_coord", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
         "reuse_policy", "reuse_project", "reuse_process_linux", "reuse_process_macos",
         "pending_policy", "pending_project", "pending_process_linux", "pending_process_macos",
@@ -1711,7 +1711,7 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("tests/reference/safeyolo/platform/darwin.py", {"macos": "true"}, "available"),
     ("proxy/src/host_platform.rs", {"rust": "true", "linux": "true", "macos": "true", "runtime_private_tests": "true"}, "available"),
     ("proxy/src/host_boot/lib.rs", {"rust": "true", "linux": "true", "macos": "true", "component_tests": "true", "boot_tests": "true"}, "available"),
-    ("proxy/component-tests/boot.rs", {"rust": "true"}, "available"),
+    ("proxy/component-tests/boot.rs", {"component_tests": "true", "boot_tests": "true"}, "available"),
     ("proxy/src/flow_store/query.rs", {"storage_components_only": "true", "storage_callers": "true"}, "available"),
     ("proxy/component-tests/request-trace/tests.rs", {"storage_components_only": "true", "storage_callers": "false"}, "available"),
     (("proxy/src/trace/lib.rs", "proxy/src/http.rs"), {"rust": "true", "runtime_private_tests": "true", "component_tests": "true", "trace_tests": "true"}, "available"),
@@ -1880,6 +1880,8 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
         admission = subprocess.run(["bash", "-e", "-c", f"[[ {condition} ]]"],
                                    capture_output=True, text=True, env=dict(os.environ, BASH_ENV=os.devnull))
         selected = expected.get("rust") == "true" or "if" not in prerequisite
+        if name in {"Install the pinned Rust toolchain", "Restore Rust dependency cache"}:
+            selected = any(expected.get(flag) == "true" for flag in ("rust", "guest", "runtime_private_tests", "component_tests"))
         if name in {"Install uv", "Install the native CLI test environment"}:
             selected = any(expected.get(flag) == "true" for flag in ("rust", "guest", "linux"))
         assert admission.returncode == (0 if selected else 1), (name, condition, admission.stderr)
