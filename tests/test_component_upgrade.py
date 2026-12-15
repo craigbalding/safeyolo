@@ -1188,6 +1188,10 @@ def test_explicit_human_activation_failure_leads_with_result(
     contents.update(release(compressed_archive()))
     root = tmp_path / "i"
     installation(native_cli, root, first, guest_store, environment)
+    environment = {**environment, "SAFEYOLO_NATS_TEST_INSTANCE": f"activation-failure-{mode}"}
+    prepared = command(native_cli, root, environment, "coord", "start", "--binary",
+                       os.environ["SAFEYOLO_COORD_NATS_BINARY"])
+    assert prepared.returncode == 0, prepared.stderr
     arguments = [str(native_cli), "--instance-dir", str(root), "upgrade",
                  "--bundle", str(target), "--activate"]
     try:
@@ -1244,6 +1248,9 @@ def test_explicit_activation_reports_verified_result(
                       "--workspace", str(tmp_path))
     assert created.returncode == 0, created.stderr
     (root / "agents/unobserved/runtime.json").write_text("{damaged observation")
+    prepared = command(native_cli, root, environment, "coord", "start", "--binary",
+                       os.environ["SAFEYOLO_COORD_NATS_BINARY"])
+    assert prepared.returncode == 0, prepared.stderr
     host_contents, published = activation_host_release
     contents.update(host_contents)
     options = []
