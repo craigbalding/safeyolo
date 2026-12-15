@@ -93,6 +93,7 @@ CLI_SHELL_CONTRACTS = {
     "cli/tests/test_launcher_tmux_socket.py",
 }
 FOCUSED_NATIVE_CONTRACTS = {
+    "tests/proxy_contracts/test_native_flow_lookup.py",
     "tests/proxy_contracts/test_agent_api_budgets.py",
     "tests/proxy_contracts/test_connect_budgets.py",
     "tests/proxy_contracts/test_native_help.py",
@@ -245,6 +246,7 @@ PROXY_LIBRARY_TEST_INPUTS = {
     "proxy/src/http/traffic/upgrade_stats_tests.rs",
 }
 RUNTIME_PRIVATE_TEST_INPUTS = {
+    "proxy/component-tests/runtime/network_trace.rs",
     *(f"proxy/component-tests/runtime/agent_api/{name}.rs" for name in (
         "agent_api", "agent_api_agents", "agent_api_declarations", "agent_api_explain",
         "agent_api_flow_details", "agent_api_flows", "agent_api_memory", "agent_api_trace",
@@ -990,9 +992,9 @@ def focused_runtime_steps() -> list[dict]:
         "run": "set -o pipefail\n"
                "scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n"
                "  -p safeyolo-proxy-runtime --lib -- agent_api:: tls::tests \\\n"
-               '  native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests | tee "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
+               '  native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests | tee "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
                'grep -Eq \'^test result: ok[.] [1-9][0-9]* passed; 0 failed;\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
-               "for module in agent_api::audit_tests agent_api::read_tests agent_api::agents_tests agent_api::declarations_tests agent_api::explain_tests agent_api::flow_details_tests agent_api::flows_tests agent_api::memory_tests agent_api::trace_tests tls::tests native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests; do\n"
+               "for module in agent_api::audit_tests agent_api::read_tests agent_api::agents_tests agent_api::declarations_tests agent_api::explain_tests agent_api::flow_details_tests agent_api::flows_tests agent_api::memory_tests agent_api::trace_tests tls::tests native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests; do\n"
                '  grep -Eq "^test ${module}::.* [.]{3} ok$" "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
                "done\n",
     }, {
@@ -1080,6 +1082,19 @@ def validate_added_native_steps(key: str, old: dict, new: dict, macos_steps: lis
     if key == "focused-pr":
         allowed.append(DESKTOP_PROCESS_STEP)
         allowed.extend(focused_runtime_steps())
+        allowed.append({
+            "name": "Test the retained-flow process contract after a shared build",
+            "if": "needs.native-changes.outputs.rust == 'true'",
+            "run": 'uv run --frozen pytest -q tests/proxy_contracts/test_native_flow_lookup.py --basetemp "$RUNNER_TEMP/storage-contracts"',
+        })
+    if key == "storage-components":
+        names = {
+            "Install uv", "Install the storage contract test environment",
+            "Locate the matching storage proxy", "Stage the matching storage proxy",
+            "Build the unmatched storage proxy", "Test the retained-flow process contract",
+            "Record the new storage proxy", "Retain the verified storage proxy",
+        }
+        allowed.extend(step for step in new.get("steps", []) if step.get("name") in names)
     if key in {"focused-pr", "macos-pr", "coord-client", "policy-control"}:
         allowed.append(proxy_library_check(key))
     if key == "project-contracts":

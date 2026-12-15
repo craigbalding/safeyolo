@@ -30,6 +30,7 @@ INPUT_WORKFLOWS = (HOST_WORKFLOW, ".github/workflows/ci.yml")
 INPUT_RECEIPT = "native-input.json"
 INPUT_PRODUCER_JOB_NAMES = {
     HOST_WORKFLOW: {
+        "storage-components": ("Flow store and request trace contracts",),
         "focused-pr": ("Native platform validation (Ubuntu)",),
         "macos-pr": ("Relevant macOS platform checks",),
         "policy-control": ("Affected proxy control contracts",),

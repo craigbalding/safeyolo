@@ -2575,7 +2575,7 @@ make the trace incomplete.
 The [source corpus](../proxy/tests/trace_source.py) exercises actual trace
 storage and Agent API dispatch. [Native API tests](../proxy/component-tests/runtime/agent_api/agent_api_trace.rs)
 compare exact source response bytes, query ordering, identity and errors.
-[Producer tests](../proxy/tests/network_trace.rs) verify reached trace/audit
+[Producer tests](../proxy/component-tests/runtime/network_trace.rs) verify reached trace/audit
 order and single policy charging. [HTTP controls](../proxy/src/http/trace_tests.rs)
 cover opt-in removal, agent scope, reload, CONNECT correlation, context request
 and response effects, and failed observation. The [security-hook source corpus](../proxy/tests/security_trace_source.py)
