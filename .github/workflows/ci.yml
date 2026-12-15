@@ -347,11 +347,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.ci-changes.outputs.cli == 'true'
         with:
-          # Stage-0 coord acceptance extracts the exact PR base revision and
-          # runs the exact candidate head (not GitHub's synthetic PR merge)
-          # against the same SQLite + JetStream stores.
+          # Retained Coord and shell journeys need comparison history.
+          # Quick Python checks use only the selected source tree.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
+          fetch-depth: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.ci-changes.outputs.shell_contract_tests == 'true') && '0' || '1' }}
 
       - name: Install uv
         if: needs.ci-changes.outputs.cli == 'true'
@@ -365,7 +364,7 @@ jobs:
         run: uv python install 3.12
 
       - name: Install CLI test system dependencies
-        if: needs.ci-changes.outputs.cli == 'true' && (runner.os == 'Linux')
+        if: needs.ci-changes.outputs.cli == 'true' && (needs.ci-changes.outputs.shell_contract_tests == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (runner.os == 'Linux')
         run: |
           apt_status=0
           sudo apt-get update -qq &&
@@ -376,7 +375,7 @@ jobs:
           fi
 
       - name: Install Mac CLI test dependencies
-        if: needs.ci-changes.outputs.cli == 'true' && (runner.os == 'macOS')
+        if: needs.ci-changes.outputs.cli == 'true' && (needs.ci-changes.outputs.shell_contract_tests == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (runner.os == 'macOS')
         run: |
           brew install socat tmux coreutils bash
           printf '%s\n' "$(brew --prefix bash)/bin" \

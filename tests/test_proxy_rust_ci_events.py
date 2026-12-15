@@ -1982,6 +1982,37 @@ def test_general_python_workflow_uses_quick_pr_and_full_overnight_selections(eve
     assert eval(timeout, {"__builtins__": {}}, {}) == timeout_minutes
 
 
+@pytest.mark.parametrize("event", ["push", "pull_request", "schedule", "workflow_dispatch"])
+@pytest.mark.parametrize("shell_contracts", [False, True])
+@pytest.mark.parametrize("selected", [False, True])
+@pytest.mark.parametrize("runner_os", ["Linux", "macOS"])
+def test_cli_preparation_matches_the_selected_consumers(event, shell_contracts, selected, runner_os):
+    workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("ci.yml").read_text())
+    job = workflow["jobs"]["test-cli"]
+    values = {
+        "github.event_name": event,
+        "needs.ci-changes.outputs.cli": str(selected).lower(),
+        "needs.ci-changes.outputs.shell_contract_tests": str(shell_contracts).lower(),
+        "runner.os": runner_os,
+    }
+    real_journey = shell_contracts or event in {"schedule", "workflow_dispatch"}
+    expressions = [
+        (step["if"], selected and real_journey and runner_os == os_name)
+        for step in job["steps"]
+        for os_name, name in [("Linux", "Install CLI test system dependencies"),
+                              ("macOS", "Install Mac CLI test dependencies")]
+        if step.get("name") == name
+    ]
+    checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
+    expressions.append((checkout["with"]["fetch-depth"], "0" if real_journey else "1"))
+    assert len(expressions) == 3
+    for expression, expected in expressions:
+        condition = expression.removeprefix("${{").removesuffix("}}")
+        for name, value in values.items():
+            condition = condition.replace(name, repr(value))
+        assert eval(condition.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {}) == expected
+
+
 @pytest.mark.parametrize("packages_status,workflows_status", [(0, 0), (23, 0), (0, 37), (23, 37)])
 def test_parallel_quick_checks_wait_for_both_groups_and_preserve_failures(tmp_path, packages_status, workflows_status):
     workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("ci.yml").read_text())
