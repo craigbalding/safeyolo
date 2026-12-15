@@ -29,7 +29,7 @@ _vnc_ready() {
     # that the server accepts clients. Do not authenticate or request pixels.
     timeout 4 /bin/bash -c '
         exec 3<>"/dev/tcp/127.0.0.1/$1"
-        IFS= read -r -t 3 -n 12 greeting <&3
+        IFS= read -r -t 3 -n 12 greeting <&3 || exit 1
         [[ "$greeting" =~ ^RFB\ [0-9]{3}\.[0-9]{3}$ ]]
     ' -- "$VNC_PORT" >/dev/null 2>&1
 }
@@ -47,11 +47,12 @@ _is_ready() {
 
 _wait_for() {
     local description="$1" log_path="$2" probe="$3"
-    local _
+    local _ deadline=$((SECONDS + 10))
     for _ in $(seq 1 40); do
         if eval "$probe"; then
             return 0
         fi
+        [ "$SECONDS" -lt "$deadline" ] || break
         sleep 0.25
     done
     echo "error: ${description} did not become ready (log: ${log_path})" >&2
@@ -421,7 +422,7 @@ _start_window_manager() {
 
 _start_x11vnc() {
     if ! command -v x11vnc >/dev/null 2>&1; then
-        echo "error: the X display is still running, but its VNC listener is unavailable; the application session was preserved" >&2
+        echo "error: the X display is still running, but its VNC listener is unavailable; application state was not checked" >&2
         echo "Run guest-desktop stop, then start to replace the integrated display; this closes its graphical applications." >&2
         return 1
     fi

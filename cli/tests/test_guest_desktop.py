@@ -1,8 +1,12 @@
 """Contract tests for SafeYolo's staged guest desktop launcher."""
 
 import shlex
+import socket
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER = REPO_ROOT / "cli/src/safeyolo/guest-desktop.sh"
@@ -18,6 +22,37 @@ def test_guest_desktop_shell_is_valid() -> None:
     )
 
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("banner,ready", [
+    (b"RFB 003.008\n", True), (b"RFB 003.008", False),
+    (b"HTTP/1.1 200\n", False), (b"", False),
+])
+def test_vnc_readiness_requires_a_complete_greeting(banner, ready):
+    with socket.socket() as listener, ThreadPoolExecutor(max_workers=1) as worker:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(3)
+
+        def serve():
+            connection, _ = listener.accept()
+            with connection:
+                connection.settimeout(0.2)
+                connection.sendall(banner)
+                try:
+                    assert not connection.recv(1)  # The probe must not authenticate.
+                except (TimeoutError, ConnectionResetError):
+                    # A partial greeting waits for EOF; rejection can reset the socket.
+                    pass
+
+        observed = worker.submit(serve)
+        result = subprocess.run([
+            "/bin/bash", "-c",
+            'source "$1" applications >/dev/null; VNC_PORT="$2"; _vnc_ready',
+            "probe", str(LAUNCHER), str(listener.getsockname()[1]),
+        ], capture_output=True, timeout=6)
+        observed.result(timeout=3)
+    assert (result.returncode == 0) is ready
 
 
 def test_guest_desktop_reports_missing_rootfs_capabilities(tmp_path: Path) -> None:

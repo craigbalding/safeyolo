@@ -252,9 +252,11 @@ printf '%s\\n' "$1" >> "$SAFEYOLO_CONFIG_DIR/opened"
     assert inspect(next_id)["result"]["status"] == "revoked"
     delegate(i, "desktop", input)
     assert inspect(next_id)["result"]["status"] == "revoked", "identical delegation revived an old source"
-    short = ask(1)
+    # The finite lifetime includes guest readiness. Allow the real command to
+    # complete before testing expiry of an active source on slower hosts.
+    short = ask(3)
     assert decide(short)["result"]["status"] == "started"
-    time.sleep(1.2)
+    wait_for("short preview source did not expire", lambda: inspect(short)["result"]["status"] == "expired", timeout=6)
     viewer_message(independent, "alice")
     assert inspect(short)["result"]["status"] == "expired"
     raced = ask(24)
