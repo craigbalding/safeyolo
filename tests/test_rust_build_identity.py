@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -64,6 +65,18 @@ def test_guest_builder_selects_coord_without_building_guest_command(tmp_path, co
 
 @unittest.skipUnless(shutil.which("rustc"), "Rust compiler is required for build identity checks")
 class RustBuildIdentityTests(unittest.TestCase):
+    def test_runtime_sources_do_not_embed_binary_revision(self):
+        revision = re.compile(r'(?:option_)?env!\s*\(\s*"SAFEYOLO_BUILD_REVISION"')
+        sources = [
+            *(REPO / "proxy/src").rglob("*.rs"),
+            *(REPO / "proxy/component-tests/runtime").rglob("*.rs"),
+        ]
+        for source in sources:
+            relative = source.relative_to(REPO / "proxy")
+            if relative == Path("src/main.rs") or Path("src/bin") in relative.parents:
+                continue
+            assert not revision.search(source.read_text()), relative
+
     def test_build_scripts_keep_binary_revisions_out_of_library_inputs(self):
         for crate, include_revision in ((REPO / "guest/command", True),
                                         (REPO / "proxy/coord", True),
