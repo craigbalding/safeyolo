@@ -689,7 +689,7 @@ def _used_definitions(texts: Sequence[str], definitions: Mapping[str, str]) -> t
 def _render_definitions(definitions: Sequence[tuple[str, str]]) -> list[str]:
     if not definitions:
         return []
-    lines = ["**SafeYolo terms used here:**"]
+    lines = ["**SafeYOLO terms used here:**"]
     lines.extend(f"- `{term}` — {_markdown_text(explanation)}" for term, explanation in definitions)
     return [*lines, ""]
 
@@ -716,9 +716,9 @@ def render_dispatch(manifest: DispatchManifest) -> str | None:
         f"permalink: /{manifest.period.relative_path.with_suffix('').as_posix()}/",
         "---",
         "",
-        f"# SafeYolo Dispatch — {manifest.period.heading}",
+        f"# SafeYOLO Dispatch — {manifest.period.heading}",
         "",
-        "_Relay, SafeYolo's coordinator and editor, selected and synthesized this material from linked public evidence. Worker notes were treated as nominations, not publication copy._",
+        "_Relay, SafeYOLO's coordinator and editor, selected and synthesized this material from linked public evidence. Worker notes were treated as nominations, not publication copy._",
         "",
         *_render_definitions(_used_definitions(texts, definitions)),
     ]

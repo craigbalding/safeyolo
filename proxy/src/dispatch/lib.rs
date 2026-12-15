@@ -738,7 +738,7 @@ fn render_definitions(
     if used.is_empty() {
         return Ok(String::new());
     }
-    let mut result = "**SafeYolo terms used here:**\n".to_owned();
+    let mut result = "**SafeYOLO terms used here:**\n".to_owned();
     for (term, explanation) in used {
         result.push_str(&format!("- `{term}` — {}\n", markdown(explanation)));
     }
@@ -817,7 +817,7 @@ pub fn generate_files(manifest: &Manifest) -> Result<Vec<GeneratedFile>, Error> 
             .flat_map(|s| s.items.iter().flat_map(Item::texts))
             .collect();
         let mut result = format!(
-            "---\nlayout: default\ndispatch_schema: safeyolo.dispatch/v1\nperiod: {}\nstart: {}\nend: {}\neditor: Relay\npermalink: /{}/\n---\n\n# SafeYolo Dispatch — {}\n\n_Relay, SafeYolo's coordinator and editor, selected and synthesized this material from linked public evidence. Worker notes were treated as nominations, not publication copy._\n\n",
+            "---\nlayout: default\ndispatch_schema: safeyolo.dispatch/v1\nperiod: {}\nstart: {}\nend: {}\neditor: Relay\npermalink: /{}/\n---\n\n# SafeYOLO Dispatch — {}\n\n_Relay, SafeYOLO's coordinator and editor, selected and synthesized this material from linked public evidence. Worker notes were treated as nominations, not publication copy._\n\n",
             period.kind,
             period.start,
             period.end,
