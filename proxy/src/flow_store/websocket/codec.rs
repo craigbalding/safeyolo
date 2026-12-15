@@ -2,7 +2,6 @@
 
 use super::StoredMessage;
 
-const LEGACY: &[u8; 4] = b"WSM1";
 const MAGIC: &[u8; 4] = b"WSM2";
 const MAX_MESSAGES: usize = 1024;
 const MAX_PAYLOAD: usize = 16 * 1024 * 1024;
@@ -59,20 +58,13 @@ pub(super) fn encode(messages: &[StoredMessage]) -> Result<Vec<u8>, ()> {
 }
 
 pub(super) fn decode(data: &[u8]) -> Result<Vec<StoredMessage>, ()> {
-    if data.len() > MAX_WIRE || data.len() < 5 {
+    if data.len() > MAX_WIRE || data.len() < 9 || !data.starts_with(MAGIC) {
         return Err(());
     }
-    let data = if data.starts_with(MAGIC) && data.len() >= 9 {
-        let (frame, expected_checksum) = data.split_at(data.len() - 4);
-        if checksum(frame) != expected_checksum {
-            return Err(());
-        }
-        frame
-    } else if data.starts_with(LEGACY) {
-        data
-    } else {
+    let (data, expected_checksum) = data.split_at(data.len() - 4);
+    if checksum(data) != expected_checksum {
         return Err(());
-    };
+    }
     let kind = data[4];
     let mut pos = 5;
     let expected = get_varint(data, &mut pos)? as usize;
@@ -195,9 +187,6 @@ mod tests {
             let last_payload = corrupted.len() - 5;
             corrupted[last_payload] ^= 1;
             assert!(decode(&corrupted).is_err());
-            let mut old = bytes[..bytes.len() - 4].to_vec();
-            old[..4].copy_from_slice(LEGACY);
-            assert_eq!(decode(&old).unwrap(), m);
             for end in 0..bytes.len() {
                 assert!(decode(&bytes[..end]).is_err());
             }
@@ -210,5 +199,49 @@ mod tests {
         let mut b = e;
         b[0] = 0;
         assert!(decode(&b).is_err());
+    }
+
+    // Keep valid checksums so these cases reach the bounded frame/record parser.
+    fn frame(kind: u8, expected: u64, body: &[u8]) -> Vec<u8> {
+        let mut bytes = MAGIC.to_vec();
+        bytes.push(kind);
+        put_varint(expected, &mut bytes);
+        bytes.extend_from_slice(body);
+        bytes.extend_from_slice(&checksum(&bytes));
+        bytes
+    }
+
+    #[test]
+    fn rejects_malformed_records_with_valid_checksums() {
+        let mut too_many = Vec::new();
+        put_varint((MAX_MESSAGES + 1) as u64, &mut too_many);
+        let mut time_overflow = vec![2];
+        put_varint(zigzag(i64::MAX), &mut time_overflow);
+        time_overflow.extend_from_slice(&[7, 0, 2, 7, 0]);
+        for raw in [
+            vec![0x80],     // Truncated count.
+            vec![0xff; 10], // Overflowing count.
+            too_many,
+            vec![1, 0],          // Missing flags.
+            vec![1, 0, 8, 0],    // Unknown flags.
+            vec![1, 0, 7, 0x80], // Truncated payload length.
+            vec![1, 0, 7, 1],    // Missing payload.
+            vec![0, 0],          // Trailing bytes.
+            time_overflow,
+        ] {
+            assert!(decode(&frame(0, raw.len() as u64, &raw)).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_oversized_and_inconsistent_frames() {
+        assert!(decode(&vec![0; MAX_WIRE + 1]).is_err());
+        assert!(decode(&frame(2, 1, &[0])).is_err());
+        assert!(decode(&frame(0, 2, &[0])).is_err());
+        assert!(decode(&frame(0, (MAX_PAYLOAD + MAX_MESSAGES * 16 + 1) as u64, &[])).is_err());
+        let compressed = zstd::bulk::compress(&[0; 128], 1).unwrap();
+        assert!(decode(&frame(1, 1, &compressed)).is_err());
+        assert!(decode(&frame(1, 129, &compressed)).is_err());
+        assert!(decode(&frame(1, 1, &[0])).is_err());
     }
 }

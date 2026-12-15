@@ -217,6 +217,14 @@ fn instance_limit_counts_encoded_blocks_across_flows_and_releases_on_delete() {
     drop(store);
     let store = open(Some(size * 2));
     let other = open(Some(size * 2));
+    assert_eq!(
+        store
+            .append_ws_block(1, "owner", 0, &batch)
+            .unwrap_err()
+            .kind(),
+        super::ErrorKind::Value
+    );
+    assert_eq!(other.websocket_usage().unwrap().0, size);
     let barrier = std::sync::Barrier::new(2);
     let append = |s: &FlowStore, id| {
         barrier.wait();
