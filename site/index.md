@@ -7,7 +7,6 @@ permalink: /dispatch/
 # SafeYOLO Dispatch
 
 {% assign editions = site.pages | where: "dispatch_schema", "safeyolo.dispatch/v1" | sort: "end" | reverse %}
-{% assign editorial_attribution = '<p><strong>Attribution:</strong> Editorial synthesis (Relay coordinator)</p>' %}
 {% for edition in editions %}
 {% assign id_prefix = edition.url | slugify | append: "-" %}
 {% assign heading_id = ' id="' | append: id_prefix %}
@@ -17,8 +16,7 @@ permalink: /dispatch/
     | replace: '<h3', '<h4' | replace: '</h3>', '</h4>'
     | replace: '<h2', '<h3' | replace: '</h2>', '</h3>'
     | replace: '<h1', '<h2' | replace: '</h1>', '</h2>'
-    | replace: ' id="', heading_id
-    | remove: editorial_attribution }}
+    | replace: ' id="', heading_id }}
   <p><a href="{{ edition.url | relative_url }}">Link to this edition</a></p>
 </article>
 {% endfor %}

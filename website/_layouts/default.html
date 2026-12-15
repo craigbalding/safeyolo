@@ -41,11 +41,15 @@
 </aside>
 {% endif %}
 <main id="page-content">
+{%- assign page_body = content -%}
+{%- if page.url == '/dispatch/' or page.dispatch_schema == 'safeyolo.dispatch/v1' -%}
+  {%- assign page_body = page_body | remove: '<p><strong>Attribution:</strong> Editorial synthesis (Relay coordinator)</p>' -%}
+{%- endif %}
 {% if page.full_width or layout.full_width %}
-{{ content }}
+{{ page_body }}
 {% else %}
 <article class="wrap prose">
-{{ content }}
+{{ page_body }}
 </article>
 {% endif %}
 </main>
