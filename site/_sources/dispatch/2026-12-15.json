@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-15",
+    "end": "2026-12-15"
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Faster test feedback",
+          "title": "Remove preparation that quick tests do not use",
+          "body": "SafeYOLO is reducing the time between a code change and useful test feedback. Its quick command-line checks ran 191 Python tests, but first installed system packages and fetched the full Git history. Those tests needed neither step. Routine quick checks now fetch one commit and skip package installation on Linux and macOS. Shell journeys, scheduled tests and manual full tests retain their dependencies and comparison history. The selected tests, failure handling and required checks stay the same.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Merged preparation change",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2050"
+            }
+          ]
+        },
+        {
+          "theme": "Faster test feedback",
+          "title": "Measure the job, and keep the result bounded",
+          "body": "One hosted Linux command-line test job fell from 36 seconds to 14 seconds. The earlier job spent 18 seconds installing packages. The revised job skipped package installation and passed all 191 checks in 2.24 seconds. Independent review also ran the exact commands from a real one-commit checkout, with package managers and build tools configured to fail if called. None was called. This pair shows the removed preparation work. It does not establish recurring savings, comparable macOS timing or the complete delay from a ready change to all required results. The wider build-feedback work remains open. A separate assurance check still has an unresolved checker-digest mismatch; this change does not repair or waive that failure.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Independent review and timing limits",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2050#pullrequestreview-6344548570"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
