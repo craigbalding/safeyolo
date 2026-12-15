@@ -28,6 +28,7 @@ WITNESSES = {
             "Test current native Coord fixture boundaries", "Test installed native policy commands",
             "Test installed native factory commands", "Test installed native host commands",
             "Test native desktop and approval process contracts",
+            "Test the retained-flow process contract after a shared build",
             "Test native OAuth refresh process contracts",
         ),
         "runtime_private_tests": ("Check Rust formatting and lint", "Test focused runtime logic"),

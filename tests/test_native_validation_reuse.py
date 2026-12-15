@@ -323,6 +323,7 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
 @pytest.mark.parametrize(("platform", "witness_name"), [
     ("linux", "Test workflow, fixture, deletion, and blackbox runner boundaries"),
     ("linux", "Test native desktop and approval process contracts"),
+    ("linux", "Test the retained-flow process contract after a shared build"),
     ("linux", "Test native OAuth refresh process contracts"),
     ("linux", "Test focused runtime logic"),
     ("linux", "Test the affected inspection component"),

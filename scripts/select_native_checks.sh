@@ -309,7 +309,7 @@ while IFS= read -r path; do
     *) project_only=false ;;
   esac
   case "$path" in
-    proxy/src/flow_store/*|proxy/src/trace/*) storage_callers=true ;;
+    proxy/src/flow_store/*|proxy/src/trace/*|tests/proxy_contracts/test_native_flow_lookup.py) storage_callers=true ;;
     proxy/component-tests/flow-store/*|proxy/component-tests/request-trace/*) ;;
     *) storage_components_only=false ;;
   esac

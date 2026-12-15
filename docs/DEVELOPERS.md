@@ -540,17 +540,29 @@ tags and diffs. The request-trace crate owns in-memory trace storage and its
 retention rules. Their focused commands compile neither the proxy library
 nor unrelated proxy test executables. The proxy uses these same production
 crates. Transport identity and API authorization stay with their callers.
-For pull requests that change only these two storage components or their
-private tests, the storage job runs the component tests. Implementation changes
-also run the flow and trace API contracts and the proxy's retained-flow journey.
-Private-test changes do not build those callers. This job does not prepare a
-guest command, Coord executable or runtime package. The policy, Coord and storage
+For changes to these two storage components, the storage job runs the component
+tests. Implementation changes also run private flow, trace API and NetworkGuard
+caller tests. The retained-flow journey is a Python process contract. Select a
+matching production proxy with `SAFEYOLO_RUST_PROXY`, then run:
+
+```sh
+uv run --frozen pytest -q tests/proxy_contracts/test_native_flow_lookup.py
+```
+
+This command compiles no Rust. A change to this Python test reuses a qualified
+source-matched proxy. If no matching input exists, the job builds only the proxy.
+It records that input on the default branch for later reuse. Private component
+test changes do not build API or process callers. Shared changes run the affected
+storage checks in the existing Ubuntu job instead of a second storage job.
+Neither storage path prepares an unrelated guest, Coord executable or runtime
+package. The policy, Coord and storage
 jobs cache only their proxy workspace outputs, with a separate cache key for
 each job. Other native changes keep the wider selection.
 Overnight checks keep the full workspace selection.
-The storage job uses the development profile without debug information. These
-checks exercise logic and caller composition; release qualification remains in
-the existing integration jobs.
+Storage component checks use the development profile without debug information.
+Private runtime tests use the existing release dependencies with code generation
+lowered only for that test harness. Process contracts consume a production proxy.
+Release qualification remains in the existing integration jobs.
 
 The runtime crate owns the private native configuration and composite boot
 cases. One unit-test executable runs both groups:

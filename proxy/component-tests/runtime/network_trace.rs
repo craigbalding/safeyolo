@@ -6,7 +6,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use safeyolo_proxy::{
+use crate::{
     network_guard::{GuardError, Identity, NetworkGuard, Options, OutcomeKind, Pdp, Request},
     policy::{Format, Policy},
 };

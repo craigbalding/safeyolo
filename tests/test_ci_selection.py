@@ -608,7 +608,7 @@ def test_remaining_focused_commands_run_only_selected_crates_and_propagate_failu
     commands = tmp_path / "scripts"
     commands.mkdir()
     cargo = commands / "cargo_with_space.sh"
-    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nexit "$RESULT"\n')
+    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest network_guard::trace_tests::case ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nexit "$RESULT"\n')
     cargo.chmod(0o755)
     calls = tmp_path / "calls"
     names = {step["name"] for step in select_ci_checks.focused_runtime_steps()}
@@ -1079,6 +1079,7 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     (["proxy/coord/src/main.rs", "proxy/coord-client/src/coord_tools.rs"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     (["proxy/src/flow_store/query.rs"], {"storage_components_only": "true", "storage_callers": "true"}),
     (["proxy/src/trace/lib.rs"], {"storage_components_only": "true", "storage_callers": "true"}),
+    (["tests/proxy_contracts/test_native_flow_lookup.py"], {"storage_components_only": "true", "storage_callers": "true"}),
     (["proxy/component-tests/flow-store/flow_store.rs"], {"storage_components_only": "true", "storage_callers": "false"}),
     (["website/index.html"], {}),
     (["proxy/src/policy/budgets.rs", "proxy/src/http.rs"], {"runtime_private_tests": "true", "rust": "true", "policy_tests": "true", "policy_unit_tests": "true"}),
@@ -2770,15 +2771,16 @@ def test_source_bindings_follow_lint_without_cli_or_site_setup(history, path, ch
     assert "outputs.site" not in graph["if"]
 
 
-@pytest.mark.parametrize("caller_change", [False, True])
+@pytest.mark.parametrize("change", ["component", "source", "process"])
 @pytest.mark.parametrize("failure", ["", "component", "caller", "process"])
-def test_storage_route_runs_components_and_only_affected_callers(tmp_path, caller_change, failure):
+def test_storage_route_runs_components_and_only_affected_callers(tmp_path, change, failure):
     jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]
     job = jobs["storage-components"]
-    assert job["if"] == "needs.native-changes.outputs.storage_components_only == 'true'"
+    assert job["if"] == "needs.native-changes.outputs.storage_components_only == 'true' && needs.native-changes.outputs.rust != 'true'"
     storage_selection = {"storage_components_only": "true", "component_tests": "true"}
     assert "focused-pr" not in native_producers(storage_selection, "pull_request")
     assert "focused-pr" in native_producers(storage_selection | {"rust": "true"}, "pull_request")
+    assert "storage-components" not in native_producers(storage_selection | {"rust": "true"}, "pull_request")
     assert job["env"]["CARGO_PROFILE_DEV_DEBUG"] == "0"
     wrapper = tmp_path / "scripts/cargo_with_space.sh"
     wrapper.parent.mkdir()
@@ -2786,42 +2788,104 @@ def test_storage_route_runs_components_and_only_affected_callers(tmp_path, calle
 with open(os.environ["CALLS"], "a") as calls:
     calls.write(json.dumps(sys.argv[1:]) + "\\n")
 if sys.argv[1] == "test":
-    kind = "caller" if "safeyolo-proxy-runtime" in sys.argv else "process" if "safeyolo-proxy" in sys.argv else "component"
+    kind = "caller" if "safeyolo-proxy-runtime" in sys.argv else "component"
     if kind == os.environ["FAILURE"]:
         raise SystemExit(29)
 ''')
     wrapper.chmod(0o755)
+    uv = tmp_path / "uv"
+    uv.write_text(f"#!{sys.executable}\n" + '''import json, os, sys
+with open(os.environ["CALLS"], "a") as calls:
+    calls.write(json.dumps(["uv", *sys.argv[1:]]) + "\\n")
+raise SystemExit(29 if os.environ["FAILURE"] == "process" else 0)
+''')
+    uv.chmod(0o755)
     (tmp_path / "proxy").mkdir()
     calls = tmp_path / "calls.jsonl"
+    selection = {"storage_callers": str(change != "component").lower(),
+                 "component_tests": str(change != "process").lower()}
+    result = None
     for step in job["steps"]:
-        command = step.get("run", "")
-        if "cargo_with_space.sh" not in command:
+        if step.get("name") not in {
+            "Test the flow store and request trace components",
+            "Test affected flow and trace API callers", "Test the retained-flow process contract",
+        }:
             continue
-        if "if" in step:
-            assert step["if"] == "needs.native-changes.outputs.storage_callers == 'true'"
-            if not caller_change:
-                continue
-        result = subprocess.run(["bash", "-e", "-c", command],
+        condition = step["if"]
+        for name, value in selection.items():
+            condition = condition.replace(f"needs.native-changes.outputs.{name}", repr(value))
+        if not eval(condition.replace("&&", "and"), {"__builtins__": {}}, {}):
+            continue
+        result = subprocess.run(["bash", "-e", "-c", step["run"]],
                                 cwd=tmp_path / step.get("working-directory", "."),
                                 capture_output=True, text=True,
-                                env=dict(os.environ, CALLS=str(calls), FAILURE=failure, BASH_ENV=os.devnull))
+                                env=dict(os.environ, CALLS=str(calls), FAILURE=failure, BASH_ENV=os.devnull,
+                                         PATH=f"{tmp_path}:{os.environ['PATH']}"))
         if result.returncode:
             assert result.returncode == 29, result.stderr
             break
     observed = [json.loads(line) for line in calls.read_text().splitlines()]
-    assert [arguments[0] for arguments in observed[:3]] == ["fmt", "clippy", "test"]
-    caller_selected = caller_change and failure != "component"
-    assert len(observed) == (3 if failure == "component" else (5 if failure == "caller" else 6) if caller_selected else 4)
-    if caller_selected:
-        assert observed[4] == ["test", "--locked", "--manifest-path", "proxy/Cargo.toml",
-                               "-p", "safeyolo-proxy-runtime", "--lib", "--", "agent_api::flows_tests",
-                               "agent_api::flow_details_tests", "agent_api::trace_tests"]
-        if failure != "caller":
-            assert observed[5] == ["test", "--locked", "--manifest-path", "proxy/Cargo.toml",
-                                   "-p", "safeyolo-proxy", "--test", "network_trace", "--test", "flow_lookup_installed"]
-    assert result.returncode == (29 if failure == "component" or failure in {"caller", "process"} and caller_change else 0)
+    if change == "process":
+        assert len(observed) == 1 and observed[0][:5] == ["uv", "run", "--frozen", "pytest", "-q"]
+    else:
+        assert [arguments[0] for arguments in observed[:3]] == ["fmt", "clippy", "test"]
+        assert len(observed) == (3 if failure == "component" else
+                                 (5 if failure == "caller" else 6) if change == "source" else 4)
+        if change == "source" and failure != "component":
+            assert observed[4][-6:] == ["--lib", "--", "agent_api::flows_tests", "agent_api::flow_details_tests",
+                                        "agent_api::trace_tests", "network_guard::trace_tests"]
+            assert "safeyolo-proxy-runtime" in observed[4]
+            assert "--test" not in observed[4]
+    expected_failure = failure == "process" and change != "component" or (
+        failure == "component" and change != "process" or failure == "caller" and change == "source")
+    assert result.returncode == (29 if expected_failure else 0)
     assert not any("build_guest_command" in step.get("run", "") or "build_host_packages" in step.get("run", "")
                    for step in job["steps"])
+
+
+@pytest.mark.parametrize("reused", [False, True])
+@pytest.mark.parametrize("failure", [False, True])
+def test_storage_process_test_reuses_the_proxy_or_builds_only_the_proxy(tmp_path, reused, failure):
+    job = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["storage-components"]
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    cargo = scripts / "cargo_with_space.sh"
+    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\n'
+                     'if [ "$FAILURE" = true ]; then exit 31; fi\n'
+                     'mkdir -p proxy/target/release\nprintf "proxy bytes" > proxy/target/release/safeyolo-proxy\n')
+    cargo.chmod(0o755)
+    uv = tmp_path / "uv"
+    uv.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\n'
+                  'test -f proxy/target/release/safeyolo-proxy || exit 32\n'
+                  'if [ "$FAILURE" = true ]; then exit 31; fi\n')
+    uv.chmod(0o755)
+    inputs = tmp_path / "storage-input"
+    inputs.mkdir()
+    (inputs / "safeyolo-proxy").write_text("verified proxy bytes")
+    calls = tmp_path / "calls"
+    for step in job["steps"]:
+        if step.get("name") not in {
+            "Stage the matching storage proxy", "Build the unmatched storage proxy", "Test the retained-flow process contract",
+        }:
+            continue
+        condition = step["if"].replace("needs.native-changes.outputs.storage_callers", repr("true"))
+        condition = condition.replace("steps.storage_runtime.outputs.reused", repr(str(reused).lower()))
+        if not eval(condition.replace("&&", "and"), {"__builtins__": {}}, {}):
+            continue
+        result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path,
+                                env=dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", BASH_ENV=os.devnull,
+                                         CALLS=str(calls), RUNNER_TEMP=str(tmp_path), FAILURE=str(failure).lower()),
+                                capture_output=True, text=True)
+        if result.returncode:
+            break
+    observed = calls.read_text().splitlines()
+    if reused:
+        assert len(observed) == 1 and observed[0].startswith("run --frozen pytest -q ")
+        assert (tmp_path / "proxy/target/release/safeyolo-proxy").read_text() == "verified proxy bytes"
+    else:
+        assert observed[0] == "build --release --locked --manifest-path proxy/Cargo.toml --no-default-features --bin safeyolo-proxy"
+        assert len(observed) == (1 if failure else 2)
+    assert result.returncode == (31 if failure else 0), result.stderr
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])

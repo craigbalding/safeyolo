@@ -886,3 +886,7 @@ print(json.dumps({'sha256':hashlib.sha256(payload).hexdigest(),'count':count}))
         );
     }
 }
+
+#[cfg(test)]
+#[path = "../component-tests/runtime/network_trace.rs"]
+mod trace_tests;
