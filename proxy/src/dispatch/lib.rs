@@ -738,7 +738,7 @@ fn render_definitions(
     if used.is_empty() {
         return Ok(String::new());
     }
-    let mut result = "**SafeYOLO terms used here:**\n".to_owned();
+    let mut result = "**SafeYOLO terms**\n".to_owned();
     for (term, explanation) in used {
         result.push_str(&format!("- `{term}` — {}\n", markdown(explanation)));
     }

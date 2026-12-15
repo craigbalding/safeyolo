@@ -68,14 +68,25 @@ without making the prose read like an audit record.
   snippet, mechanism, lesson, and public evidence.
 - Omit empty `worth_knowing` and `factory_pulse` sections. A fully quiet source
   emits no Dispatch.
-- Expand SafeYOLO-specific terms for a generally software/security-literate
-  public audience; do not explain ordinary concepts without a mechanism-specific
-  reason.
-- Link every material claim to authoritative public evidence. Match known
-  GitHub issue, pull-request, commit, document, and test URL shapes to the
-  declared evidence kind. Keep internal coord provenance private.
-- Preserve exact Lens, Forge, testing, infrastructure, factory-observation, and
-  Relay-synthesis attribution.
+- Use active sentences and short sections. Give each item one clear point.
+  Keep each edition under three minutes.
+- Write **SafeYOLO** in visible copy and `safeyolo` when naming the CLI.
+  Preserve the literal spelling of commands, paths, and URLs.
+- Omit `definitions` unless a term helps readers understand a SafeYOLO
+  feature or mechanism. Explain terms such as Coord when needed. Leave common
+  terms such as API and HTTPS out of the glossary.
+- Link every material claim to public evidence. Put the best source first so
+  the item title links to it. Keep any necessary supporting sources in the
+  array. Match the declared evidence kind to its public URL shape and keep
+  internal Coord provenance private.
+- Use `relay_synthesis` for Relay's editorial work. The edition introduction
+  supplies that credit. Keep distinct credits such as independent Lens review.
+
+Before asking for publication approval, preview the full edition and the
+`/dispatch/` page at phone and desktop widths. The latest editions should be
+readable directly on `/dispatch/`. Confirm that item titles are larger than
+body text and open the intended source. Use the item template and writing
+rules in the repository's `docs/dispatch-generation.md`.
 
 Use the repository's strict public source and deterministic command documented
 in `docs/dispatch-generation.md`. Daily, weekly, and monthly output share one

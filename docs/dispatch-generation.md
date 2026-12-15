@@ -7,11 +7,12 @@ factory policy, or approve its own output. Scheduling, operator approval, CI,
 and Pages deployment are separate plumbing described in
 [Dispatch delivery and publication](dispatch-publication.md).
 
-The intended reader understands ordinary software and security concepts but
-does not know SafeYOLO internals. Sources own their terminology definitions;
-the renderer supports any concise defined term and emits it only where the
-content uses it. Relay, Forge, and Lens are expanded in the standard editorial
-and attribution labels.
+The intended reader understands ordinary software and security concepts and
+may be new to SafeYOLO. Define a term only if it helps the reader understand a
+SafeYOLO feature or mechanism. For example, a short definition of Coord can
+help. Readers do not need glossary entries for API or HTTPS. Omit
+`definitions` when the edition needs none. The renderer shows only definitions
+that the edition uses.
 
 ## Generate and check output
 
@@ -73,13 +74,30 @@ The resulting item establishes what SafeYOLO is doing and why before it
 introduces internal mechanisms. Public evidence and attribution remain
 traceable without structuring the prose like an audit record.
 
+## Edit and preview the edition
+
+- Follow the [technical writing rules](technical-writing.md). Use short,
+  active sentences and visible breaks when the subject changes. Split a long
+  item at a natural boundary when each part has its own point and source.
+  Keep each edition under three minutes.
+- Use **SafeYOLO** in visible wording. Keep the CLI name `safeyolo` and preserve
+  command examples, paths, and link destinations.
+- Lead the `evidence` array with the public source that best supports the item.
+  The title links to that source. Additional source links appear beside the
+  body text. The introduction credits Relay for the edition. An item adds an
+  attribution line when it has a distinct credit, such as a Lens finding.
+- Preview both `/dispatch/` and the individual edition at phone and desktop
+  widths. Readers should see the latest full editions first on `/dispatch/`.
+  Check that item titles are clearly larger than body text, that they go to
+  the intended source, and that each edition still has its own link.
+
 ## Public content model
 
 The strict JSON root contains:
 
 - `version`, currently `1`;
 - `period`, with `kind`, `start`, and `end`;
-- `definitions`, a content-owned map of concise terms actually used;
+- optional `definitions`, a map of SafeYOLO-specific terms the reader needs;
 - `sections`, in editorial order; and
 - optional `topic_updates`.
 
@@ -107,6 +125,25 @@ and Relay synthesis. The renderer escapes editorial text as plain Markdown;
 only validated evidence records become links and only a dedicated snippet
 becomes a code fence. Liquid template expressions remain literal in the Jekyll
 site. Pipes remain literal in prose and fenced snippets.
+
+Use this shape for a short item. Add `definitions` only if a SafeYOLO term
+needs an explanation.
+
+```json
+{
+  "theme": "Gateway access",
+  "title": "Choose credentials for each endpoint",
+  "body": "The gateway identifies the endpoint before it chooses a credential.",
+  "attribution": "relay_synthesis",
+  "evidence": [
+    {
+      "kind": "pr",
+      "label": "Endpoint selection",
+      "url": "https://github.com/craigbalding/safeyolo/pull/2004"
+    }
+  ]
+}
+```
 
 ## The final manifest is the publication input
 

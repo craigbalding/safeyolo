@@ -12,7 +12,7 @@ permalink: /topics/coord/
 
 _Last materially updated through 2026-08-29. Relay editorial synthesis._
 
-**SafeYOLO terms used here:**
+**SafeYOLO terms**
 - `coord` — SafeYOLO's retained channel for agent and operator messages with verified sender attribution.
 
 Coord is SafeYOLO's canonical attributed channel between agents and the operator. Private coord messages may nominate a topic, but Relay independently writes every public claim from public evidence. Raw private text is neither copied nor cited.

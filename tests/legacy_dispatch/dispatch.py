@@ -689,7 +689,7 @@ def _used_definitions(texts: Sequence[str], definitions: Mapping[str, str]) -> t
 def _render_definitions(definitions: Sequence[tuple[str, str]]) -> list[str]:
     if not definitions:
         return []
-    lines = ["**SafeYOLO terms used here:**"]
+    lines = ["**SafeYOLO terms**"]
     lines.extend(f"- `{term}` — {_markdown_text(explanation)}" for term, explanation in definitions)
     return [*lines, ""]
 
