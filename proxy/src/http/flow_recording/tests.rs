@@ -291,7 +291,7 @@ fn producer_attribution_requires_a_matching_trusted_run() {
         recording.request(
             &request,
             &destination("/", 80),
-            request_pairs(),
+            request_pairs().into_iter(),
             false,
             None,
         );
