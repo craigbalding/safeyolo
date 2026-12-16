@@ -1,4 +1,4 @@
-//! Report and reset the existing shared GCRA state.
+//! Report and reset the existing shared GCRA state. Temporary #1944 probe; do not merge.
 
 use super::{Action, BigInt, Context, Evaluation, Map, Value, fmt, split_destination};
 
@@ -12,8 +12,8 @@ pub enum BudgetStatsError {
 }
 
 impl fmt::Display for BudgetStatsError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
+    fn fmt(&self, budget_formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        budget_formatter.write_str(match self {
             Self::Overflow => "budget report arithmetic overflow",
             Self::InvalidClock => "budget report timestamp must be finite",
             Self::InvalidKey => "budget report destination is invalid",
