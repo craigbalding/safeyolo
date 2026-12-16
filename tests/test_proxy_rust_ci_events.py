@@ -1028,7 +1028,6 @@ def test_overnight_compilation_prepares_shared_outputs_then_keeps_all_release_ta
     binaries = steps["Compile Rust binary contract targets"]
     integration = steps["Compile Rust agent API and native contract targets"]
     complete = steps["Compile Rust contract executables"]
-    assert complete["id"] == "contract_compile"
     assert library["run"] == (
         f"../scripts/cargo_with_space.sh {MAC_TEST_CONFIG} test --release --locked "
         "--lib --no-run --timings --verbose"
@@ -1042,7 +1041,8 @@ def test_overnight_compilation_prepares_shared_outputs_then_keeps_all_release_ta
         "-p safeyolo-proxy --test 'native*' --no-run --timings --verbose"
     )
     assert complete["run"] == (
-        f"../scripts/cargo_with_space.sh {MAC_TEST_CONFIG} test --release --locked --no-run --timings --verbose"
+        f"../scripts/cargo_with_space.sh {MAC_TEST_CONFIG} test --release --locked --no-run --timings --verbose\n"
+        'printf \'SAFEYOLO_CONTRACT_TESTS_COMPILED=true\\n\' >> "$GITHUB_ENV"\n'
     )
     for step in (library, binaries, integration, complete):
         assert step["working-directory"] == "proxy"
@@ -1089,6 +1089,7 @@ def test_overnight_compile_and_execution_keep_the_same_profile_and_failures(tmp_
     scripts.mkdir()
     proxy.mkdir()
     calls = tmp_path / "calls.jsonl"
+    environment = tmp_path / "job-env"
     cargo = scripts / "cargo_with_space.sh"
     cargo.write_text(f"#!{sys.executable}\nimport json, os, sys\n"
                      "with open(os.environ['CALLS'], 'a') as log:\n"
@@ -1099,20 +1100,43 @@ def test_overnight_compile_and_execution_keep_the_same_profile_and_failures(tmp_
               "--config", "profile.release.package.safeyolo-proxy-runtime.opt-level=0"] if macos else []
     for step in selected:
         calls.write_text("")
+        environment.unlink(missing_ok=True)
         command = step["run"].replace(MAC_TEST_CONFIG, shlex.join(config))
         result = subprocess.run(
             ["bash", "--noprofile", "--norc", "-e", "-c", command], cwd=proxy,
             env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
-                     CALLS=str(calls), CARGO_STATUS=str(cargo_status)),
+                     CALLS=str(calls), CARGO_STATUS=str(cargo_status), GITHUB_ENV=str(environment)),
             capture_output=True, text=True,
         )
         assert result.returncode == cargo_status, result.stderr
+        assert environment.exists() == (step["name"] == "Compile Rust contract executables" and cargo_status == 0)
+        if environment.exists():
+            assert environment.read_text() == "SAFEYOLO_CONTRACT_TESTS_COMPILED=true\n"
         arguments = [json.loads(line) for line in calls.read_text().splitlines()]
         assert len(arguments) == (6 if step["name"] == "Test the Rust proxy" and not cargo_status else 1)
         assert all(args[:len(config) + 3] == [*config, "test", "--release", "--locked"] for args in arguments)
 
 
-@pytest.mark.parametrize("compiled", ["success", "failure", "skipped", ""])
+def test_overnight_compile_cache_change_keeps_native_selection(monkeypatch):
+    before, after = rust_workflow(), rust_workflow()
+    job = before["jobs"]["contracts"]
+    assert job["env"].pop("SAFEYOLO_CONTRACT_TESTS_COMPILED") == "false"
+    for step in job["steps"]:
+        if "run" in step:
+            step["run"] = step["run"].replace("opt-level=0", "opt-level=1")
+        if step.get("name") == "Compile Rust contract executables":
+            step.pop("id", None)
+            step["run"] = step["run"].splitlines()[0]
+        if "if" in step:
+            step["if"] = step["if"].replace("env.SAFEYOLO_CONTRACT_TESTS_COMPILED == 'true' && ", "")
+    monkeypatch.setattr(select_ci_checks, "read_native_workflow",
+                        lambda revision, path: before if revision == "base" else after)
+    assert select_ci_checks.native_workflow_checks("base", "candidate", "push") == dict.fromkeys(
+        select_ci_checks.FULL_NATIVE_CHECKS, True
+    )
+
+
+@pytest.mark.parametrize("compiled", ["true", "false", "failure", ""])
 @pytest.mark.parametrize("hit", ["true", "false"])
 def test_overnight_cache_save_requires_completed_compilation(compiled, hit):
     steps = {step.get("name"): step for step in rust_workflow()["jobs"]["contracts"]["steps"]}
@@ -1121,12 +1145,12 @@ def test_overnight_cache_save_requires_completed_compilation(compiled, hit):
     assert prune["if"] == save["if"]
     condition = save["if"].removeprefix("${{").removesuffix("}}").strip()
     condition = condition.replace("!cancelled()", "true")
-    condition = condition.replace("steps.contract_compile.outcome", shlex.quote(compiled))
+    condition = condition.replace("env.SAFEYOLO_CONTRACT_TESTS_COMPILED", shlex.quote(compiled))
     condition = condition.replace("steps.macos_rust_cache.outcome", "success")
     condition = condition.replace("steps.macos_rust_cache.outputs.cache-hit", shlex.quote(hit))
     result = subprocess.run(["bash", "-e", "-c", f"[[ {condition} ]]"],
                             capture_output=True, text=True)
-    assert result.returncode == (0 if compiled == "success" and hit == "false" else 1), result.stderr
+    assert result.returncode == (0 if compiled == "true" and hit == "false" else 1), result.stderr
 
 
 @pytest.mark.parametrize("macos", [False, True], ids=["linux", "macos"])
@@ -1594,7 +1618,7 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
     ]:
         condition = save["if"].removeprefix("${{").removesuffix("}}").strip()
         condition = condition.replace("!cancelled()", "'false' == 'true'" if cancelled else "'true' == 'true'")
-        condition = condition.replace("steps.contract_compile.outcome", shlex.quote("success"))
+        condition = condition.replace("env.SAFEYOLO_CONTRACT_TESTS_COMPILED", shlex.quote("true"))
         condition = condition.replace(f"steps.{cache_id}.outcome", shlex.quote(outcome))
         condition = condition.replace(f"steps.{cache_id}.outputs.cache-hit", shlex.quote(hit))
         result = subprocess.run(["bash", "-e", "-c", f"[[ {condition} ]]"], capture_output=True, text=True)
