@@ -19,7 +19,8 @@ def test_cli_page_keeps_native_anchors_and_help(tmp_path):
 
     result = page.read_text()
     assert "layout: default" in result
-    assert 'href="#logs"' in result and 'id="logs"' in result
+    assert 'href="#logs"' in result and '<h2 id="logs">logs</h2>' in result
+    assert '<nav data-pagefind-ignore' in result
     assert "<pre><code>  safeyolo logs [--file FILE]</code></pre>" in result
     assert "<p>An event can contain &lt;escaped&gt; text and {{ braces }}.</p>" in result
     assert "{% raw %}" in result
@@ -40,7 +41,7 @@ def test_agent_versions_keep_text_commands_links_and_diagram_labels(tmp_path):
             f'<title>Example</title><meta name="description" content="Current summary">'
             f'<link rel="alternate" type="text/markdown" href="{url}index.md" data-agent-text>'
             f'<link rel="describedby" href="https://safeyolo.com/{index}">'
-            '<aside>Share this page</aside><main id="page-content"><h1>Example</h1>'
+            '<aside>Share this page</aside><main id="page-content" data-pagefind-body><h1>Example</h1>'
             '<nav>Command index</nav><div><a href="/cli/">CLI</a>'
             '<svg aria-label="Show the request path"><text>Decoration</text></svg>'
             '<pre><code>safeyolo logs list</code></pre></div></main>',
