@@ -26,11 +26,14 @@ def instrument(root: Path) -> dict[str, int]:
     for relative in ("policy.rs", "policy/native.rs", "policy/delegation.rs",
                      "policy/watch.rs", "agent_api/coord.rs", "coord_rooms/inventory.rs",
                      "agent_api/coord/inventory.rs", "host_agents.rs", "grants.rs",
-                     "peer_support/authority.rs"):
+                     "peer_support/authority.rs", "jobs/scheduled.rs", "peer_support.rs",
+                     "host_execution.rs", "policy_runtime.rs", "approvals.rs", "approvals/pending.rs"):
         path = root / "proxy/src" / relative
         source = path.read_text()
         updated, reads = re.subn(r"\bstd::fs::read_to_string\(",
                                 "crate::policy_accounting::read_to_string(", source)
+        updated, byte_reads = re.subn(r"\bstd::fs::read\(", "crate::policy_accounting::read(", updated)
+        reads += byte_reads
         if relative == "policy/watch.rs":
             updated, alias_reads = re.subn(r"\bfs::read_to_string\(",
                                           "crate::policy_accounting::read_to_string(", updated)

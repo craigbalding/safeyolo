@@ -77,7 +77,8 @@ the evaluated policy. The policy uses Tom's Obvious, Minimal Language (TOML).
 Parse counters cover the policy parser entry points and direct TOML document
 reads used by Coord identity and inventory.
 Read hooks include issued-access validation, bounded grant metadata reads,
-host-agent lookup and watcher list discovery.
+host-agent lookup, gateway source hashing, scheduled jobs, peer support,
+host catalogue reconciliation and watcher list discovery.
 Synchronous list discovery marks its nested hooks as `watcher`. Other hook sites
 remain visible; an idle phase contains background work without request traffic.
 Compare hook reads with independent file opens to find an indirect reader that

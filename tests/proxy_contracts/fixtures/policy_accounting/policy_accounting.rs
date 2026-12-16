@@ -62,6 +62,13 @@ pub(crate) fn read_to_string(path: impl AsRef<Path>) -> std::io::Result<String> 
     std::fs::read_to_string(path)
 }
 
+#[track_caller]
+pub(crate) fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
+    let path = path.as_ref();
+    read_event(path, std::panic::Location::caller().file());
+    std::fs::read(path)
+}
+
 pub(crate) fn read_event(path: &Path, site: &str) {
     if std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_SOURCE").as_deref() == Some(path.as_os_str()) {
         event("read", site);
