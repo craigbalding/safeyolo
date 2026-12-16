@@ -895,13 +895,16 @@ def guest_input_setup_only(base: str, head: str, event: str) -> bool:
                    "Install patched runtime build dependencies"}
     for key, old in before["jobs"].items():
         new = after["jobs"][key]
-        if not isinstance(old, dict) or not isinstance(new, dict) or native_step_counts(old) != native_step_counts(new):
+        if (not isinstance(old, dict) or not isinstance(new, dict) or old.keys() != new.keys()
+                or native_step_counts(old) != native_step_counts(new)):
             raise ValueError(f"unclassified guest-input workflow steps: {key}")
         if {name: value for name, value in old.items() if name != "steps"} != {
             name: value for name, value in new.items() if name != "steps"
         }:
             setup_only = False
         for previous, current in zip(old.get("steps", []), new.get("steps", []), strict=True):
+            if previous.keys() != current.keys():
+                raise ValueError(f"unclassified guest-input workflow step fields: {key}")
             if previous == current:
                 continue
             if (key == "build" and previous.get("name") in setup_steps

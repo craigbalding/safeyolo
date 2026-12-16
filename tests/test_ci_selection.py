@@ -1099,7 +1099,7 @@ def guest_workflow_history(history):
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("change", ["setup", "guest-build", "terminal-build", "runtime-recipe", "archive", "artifact",
                                    "macos-build", "compiler", "mixed-policy", "mixed-shared", "mixed-site",
-                                   "new-step", "new-job", "header", "malformed", "unknown-path"])
+                                   "new-step", "new-job", "job-field", "step-field", "header", "malformed", "unknown-path"])
 def test_guest_workflow_setup_selects_its_checks_and_preserves_recipe_consumers(guest_workflow_history, event, change):
     root, base, path, workflow = guest_workflow_history
     job = workflow["jobs"]["build"]
@@ -1125,12 +1125,16 @@ def test_guest_workflow_setup_selects_its_checks_and_preserves_recipe_consumers(
         job["steps"].append({"name": "unclassified preparation", "run": "echo unknown"})
     elif change == "new-job":
         workflow["jobs"]["unclassified"] = {"runs-on": "ubuntu-latest", "steps": []}
+    elif change == "job-field":
+        job["unclassified"] = True
+    elif change == "step-field":
+        steps["Install Linux guest build tools"]["unclassified"] = True
     elif change == "header":
         workflow["unclassified"] = True
     path.write_text("jobs: [broken" if change == "malformed" else yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", f"source setup with {change}")
-    if change in {"new-step", "new-job", "header", "malformed", "unknown-path"}:
+    if change in {"new-step", "new-job", "job-field", "step-field", "header", "malformed", "unknown-path"}:
         with pytest.raises(subprocess.CalledProcessError) as failed:
             run_native(root, base, event)
         assert "Cannot select" in failed.value.stderr
