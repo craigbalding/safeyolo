@@ -10,15 +10,18 @@ import json
 import os
 import shlex
 import signal
+import socket
 import subprocess
 import sys
 import time
+from argparse import Namespace
 from pathlib import Path
 
 import pytest
 
 from tests.blackbox.execution_receipt import phase_functions
 from tests.blackbox.hardware import publish_results as hardware
+from tests.blackbox.hardware import vz_watchdog as watchdog
 from tests.blackbox.harness import macos_process_argv as macos
 from tests.blackbox.selections import PROCEDURES, PYTEST_PHASES, SECTION_DRIVERS
 
@@ -394,41 +397,56 @@ def test_vz_transfer_copies_guest_readable_offline_files(tmp_path, missing, supp
     assert clean == ""
 
 
-def test_vz_lock_contender_does_not_execute_or_signal_current_owner(tmp_path):
+@pytest.fixture
+def vz_attempt(tmp_path):
     lock = tmp_path / "host.lock"
-    work = tmp_path / "work"
-    work.mkdir()
+    lock.touch()
+
+    def prepare(name="work", body="raise SystemExit(0)\n", timeout=10, grace=1):
+        work = tmp_path / name
+        source = work / "source"
+        (source / "tests/blackbox").mkdir(parents=True)
+        (source / ".gitignore").write_text("/.venv\n")
+        (source / ".venv").symlink_to(sys.prefix, target_is_directory=True)
+        (source / "tests/blackbox/retained_inputs.py").write_text(body)
+        subprocess.run(["git", "init", "-q", str(source)], check=True)
+        subprocess.run(["git", "-C", str(source), "add", "."], check=True)
+        subprocess.run(["git", "-C", str(source), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                        "commit", "-qm", "controller"], check=True)
+        revision = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
+        (work / "inputs").mkdir()
+        (work / "owner").write_text(hashlib.sha256(name.encode()).hexdigest()[:32])
+        (work / "inputs/selection.json").write_text(json.dumps({
+            "platform": "darwin-arm64", "default_branch_head": "a" * 40, "controller_revision": revision,
+            "host_build_age_seconds": 1, "host": {}, "guest": {},
+        }))
+        (work / "states").mkdir()
+        digest = hashlib.sha256((work / "inputs/selection.json").read_bytes()).hexdigest()
+        command = ["bash", str(ROOT / "tests/blackbox/hardware/run-vz.sh"), "__execute", sys.executable,
+                   str(lock), str(work), revision, digest, "--states", str(work / "states"),
+                   "--timeout", str(timeout), "--grace", str(grace)]
+        return command, work, lock
+
+    return prepare
+
+
+def test_vz_lock_contender_does_not_execute_or_signal_current_owner(vz_attempt):
+    command, work, lock = vz_attempt()
     with lock.open("wb") as held:
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        command = ["bash", str(ROOT / "tests/blackbox/hardware/run-vz.sh"), "__execute", sys.executable,
-                   str(lock), str(work), "a" * 40, "b" * 64]
         result = subprocess.run(command, capture_output=True, text=True, check=False, timeout=10)
         assert result.returncode == 2, result.stdout + result.stderr
-        assert (work / "exit").read_text() == "2\n"
+        record = hardware.read_json(work / "supervision.json")
+        assert record["state"] == "not_started" and record["child"] is None
+        assert not (work / "reports").exists()
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)  # the original owner still holds the lock
 
 
-def test_vz_cancellation_reaps_the_retained_input_consumer_and_releases_lock(tmp_path):
-    work = tmp_path / "work"
-    source = work / "source"
-    (source / "tests/blackbox").mkdir(parents=True)
-    (source / ".gitignore").write_text("/.venv\n")
-    (source / ".venv").symlink_to(sys.prefix, target_is_directory=True)
-    (source / "tests/blackbox/retained_inputs.py").write_text('''import pathlib, sys, time
+def test_vz_cancellation_reaps_the_retained_input_consumer_and_releases_lock(vz_attempt):
+    command, work, lock = vz_attempt(body='''import pathlib, sys, time
 pathlib.Path(sys.argv[sys.argv.index('--artifacts')+1]).write_text('consumer started')
 time.sleep(60)
 ''')
-    subprocess.run(["git", "init", "-q", str(source)], check=True)
-    subprocess.run(["git", "-C", str(source), "add", "."], check=True)
-    subprocess.run(["git", "-C", str(source), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "controller"], check=True)
-    revision = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
-    (work / "inputs").mkdir()
-    (work / "inputs/selection.json").write_bytes(b"frozen selection")
-    digest = hashlib.sha256((work / "inputs/selection.json").read_bytes()).hexdigest()
-    lock = tmp_path / "host.lock"
-    lock.touch()
-    command = ["bash", str(ROOT / "tests/blackbox/hardware/run-vz.sh"), "__execute", sys.executable,
-               str(lock), str(work), revision, digest]
     with subprocess.Popen(command, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as child:
         try:
             deadline = time.monotonic() + 10
@@ -441,9 +459,202 @@ time.sleep(60)
             if child.poll() is None:
                 os.killpg(child.pid, signal.SIGKILL)
                 child.wait(timeout=5)
-    assert (work / "exit").read_text() == "143\n"
+    record = hardware.read_json(work / "supervision.json")
+    assert record["exit"] == 143 and record["stop_reason"] == "signal"
+    assert record["cleanup"] == "verified"
     with lock.open("rb") as released:
         fcntl.flock(released, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+@pytest.mark.parametrize("code", [0, 7])
+def test_vz_supervisor_binds_normal_and_failed_child_results(vz_attempt, code):
+    command, work, lock = vz_attempt(body=f"raise SystemExit({code})\n")
+    result = subprocess.run(command, capture_output=True, text=True, timeout=15, check=False)
+    assert result.returncode == code, result.stderr
+    record = hardware.read_json(work / "supervision.json")
+    assert record["exit"] == record["child_exit"] == code
+    assert record["state"] == "finished" and record["cleanup"] == "verified"
+    assert record["child"]["start_token"] and record["supervisor"]["start_token"]
+    assert record["signals"] == []
+    assert record["cleanup_evidence"]["owned_processes"] == []
+    assert record["cleanup_evidence"]["ports_released"] is True
+    with lock.open("rb") as released:
+        fcntl.flock(released, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    # Observation returns the same atomic record and cannot change it.
+    before = (work / "supervision.json").read_bytes()
+    assert watchdog.observe(work) == 0
+    assert (work / "supervision.json").read_bytes() == before
+    (work / "vz-supervision-private.json").write_bytes(before)
+    attempt = {"run_id": record["run_id"], "controller_revision": record["controller_revision"]}
+    assert hardware.vz_outcome(work, attempt) == {"exit": code, "cleanup": "verified"}
+
+
+def test_vz_timeout_escalates_owned_births_and_preserves_foreign_process(vz_attempt, tmp_path):
+    command, work, _lock = vz_attempt(timeout=0.5, grace=0.3, body='''import pathlib, signal, socket, sys, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+sock = socket.socket()
+sock.bind(('127.0.0.1', 0))
+pathlib.Path(sys.argv[sys.argv.index('--artifacts')+1]).write_text(str(sock.getsockname()[1]))
+time.sleep(60)
+''')
+    observer_command = [sys.executable, "-c", "import time; time.sleep(60)",
+                        str(Path(watchdog.__file__).resolve()), "observe", str(work)]
+    with (subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(tmp_path / "foreign")]) as foreign,
+          subprocess.Popen(observer_command) as observer):
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=15, check=False)
+            assert result.returncode == 124, result.stderr
+            record = hardware.read_json(work / "supervision.json")
+            assert record["stop_reason"] == "deadline" and record["cleanup"] == "verified"
+            assert {row["signal"] for row in record["signals"]} == {"SIGTERM", "SIGKILL"}
+            assert all(row["pid"] not in {foreign.pid, observer.pid} for row in record["signals"])
+            assert foreign.poll() is None and observer.poll() is None
+            with socket.socket() as rebound:
+                rebound.bind(("127.0.0.1", int((work / "reports").read_text())))
+        finally:
+            foreign.terminate()
+            foreign.wait(timeout=5)
+            observer.terminate()
+            observer.wait(timeout=5)
+
+
+def test_vz_wrong_birth_never_signals_a_foreign_process():
+    with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"]) as foreign:
+        try:
+            with pytest.raises(RuntimeError, match="birth changed"):
+                watchdog.signal_owned({"signals": []}, [{"pid": foreign.pid, "start_token": "wrong-birth"}], signal.SIGTERM)
+            assert foreign.poll() is None
+        finally:
+            foreign.terminate()
+            foreign.wait(timeout=5)
+
+
+def test_vz_dead_watchdog_blocks_reuse_until_cleanup_is_verified(vz_attempt):
+    command, work, lock = vz_attempt(body='''import pathlib, sys, time
+pathlib.Path(sys.argv[sys.argv.index('--artifacts')+1]).write_text('consumer started')
+time.sleep(60)
+''')
+    with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True) as supervisor:
+        owned_child = None
+        try:
+            deadline = time.monotonic() + 10
+            while not (work / "reports").exists() and supervisor.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert (work / "reports").exists()
+            record = hardware.read_json(work / "supervision.json")
+            owned_child = record["child"]
+            before = (work / "supervision.json").read_bytes()
+            assert watchdog.observe(work) == 3
+            assert (work / "supervision.json").read_bytes() == before
+            # Losing an observer has no stop operation. Kill the supervisor to
+            # exercise the separate unrecoverable-origin negative case.
+            supervisor.kill()
+            supervisor.wait(timeout=5)
+            assert watchdog.observe(work) == 4
+            with lock.open("rb") as released:
+                fcntl.flock(released, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            blocked, next_work, _lock = vz_attempt("next")
+            refused = subprocess.run(blocked, capture_output=True, text=True, timeout=10, check=False)
+            assert refused.returncode == 2 and "blocks admission" in refused.stderr
+            assert not (next_work / "reports").exists()
+            args = Namespace(work=work, lock=lock)
+            with pytest.raises(RuntimeError, match="Owned processes remain"):
+                watchdog.recover(args)
+            assert (work / "supervision.json").read_bytes() == before
+            assert watchdog.birth(owned_child["pid"]) == owned_child["start_token"]
+            os.kill(owned_child["pid"], signal.SIGTERM)  # This fixture's exact live child; not product recovery.
+            deadline = time.monotonic() + 5
+            while watchdog.inspect_owned(record) and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert watchdog.recover(args) == 0
+            recovered = hardware.read_json(work / "supervision.json")
+            assert recovered["exit"] == 2 and recovered["stop_reason"] == "watchdog_failure"
+            assert recovered["interrupted"] == record and recovered["cleanup"] == "verified"
+            resumed, _new_work, _lock = vz_attempt("after-recovery")
+            result = subprocess.run(resumed, capture_output=True, text=True, timeout=15, check=False)
+            assert result.returncode == 0, result.stderr
+        finally:
+            if supervisor.poll() is None:
+                supervisor.kill()
+                supervisor.wait(timeout=5)
+            if owned_child is None and (work / "supervision.json").exists():
+                owned_child = hardware.read_json(work / "supervision.json").get("child")
+            if owned_child and watchdog.birth(owned_child["pid"]) == owned_child["start_token"]:
+                os.kill(owned_child["pid"], signal.SIGKILL)
+
+
+@pytest.mark.parametrize("failure", ["watchdog", "cleanup", "unknown-birth"])
+def test_vz_supervisor_failures_retain_a_blocking_result(vz_attempt, monkeypatch, failure):
+    command, work, lock = vz_attempt(body="raise SystemExit(7)\n")
+    args = Namespace(work=work, lock=lock, controller=command[6], digest=command[7],
+                     states=work / "states", timeout=10, grace=1)
+
+    def fail(*_args):
+        raise RuntimeError("controlled observation failure")
+
+    if failure == "watchdog":
+        monkeypatch.setattr(watchdog.VZAttempt, "run_child", fail)
+    elif failure == "cleanup":
+        monkeypatch.setattr(watchdog, "verify_cleanup", fail)
+    else:
+        monkeypatch.setattr(watchdog, "inspect_owned", fail)
+    assert watchdog.VZAttempt(args).run() == 2
+    record = hardware.read_json(work / "supervision.json")
+    assert record["state"] == "failed" and record["cleanup"] == "failed" and record["exit"] == 2
+    if failure == "cleanup":
+        assert record["child_exit"] == 7
+    with pytest.raises(ValueError, match="blocks admission"):
+        watchdog.admit(work.parent / "later")
+
+
+def test_vz_publication_requires_the_exact_supervisor_and_keeps_raw_evidence_private(vz_attempt, monkeypatch):
+    command, work, _lock = vz_attempt()
+    result = subprocess.run(command, capture_output=True, text=True, timeout=15, check=False)
+    assert result.returncode == 0, result.stderr
+    original = hardware.read_json(work / "supervision.json")
+    original["private"] = "private-watchdog-marker"
+    captured = []
+
+    class Publisher:
+        def comment(self, body, _comment_id):
+            captured.append(body)
+            return {"id": 1}
+
+    monkeypatch.setattr(hardware, "GitHubResults", Publisher)
+    monkeypatch.setattr(hardware, "installed_result", lambda *_args: {"complete": True})
+    for defect in (None, "missing", "run_id", "controller_revision", "input_selection_sha256",
+                   "supervisor", "cleanup", "state", "stop_reason", "signals", "ports", "exit"):
+        attempt = {"run_id": original["run_id"], "lane": "vz", "trigger": "overnight",
+                   "controller_revision": original["controller_revision"], "started_at": original["started_at"],
+                   "finished_at": None, "result": None, "inputs": None, "publication": None}
+        hardware.save(work, attempt)
+        record = copy.deepcopy(original)
+        if defect in {"run_id", "controller_revision", "input_selection_sha256"}:
+            record[defect] = "wrong-attempt"
+        elif defect == "supervisor":
+            record["supervisor"]["start_token"] = None
+        elif defect == "cleanup":
+            record["cleanup"] = "failed"
+        elif defect == "state":
+            record.update(state="running", exit=None)
+        elif defect == "stop_reason":
+            record["stop_reason"] = "deadline"
+        elif defect == "signals":
+            record["signals"] = [{"signal": "SIGTERM"}]
+        elif defect == "ports":
+            record["cleanup_evidence"]["ports_released"] = False
+        elif defect == "exit":
+            record["exit"] = True
+        receipt = work / "vz-supervision-private.json"
+        receipt.write_text(json.dumps(record))
+        if defect == "missing":
+            receipt.unlink()
+        code = hardware.finish(work, 0, "verified", "complete", work / "reports")
+        finished = hardware.read_json(work / "attempt.json")
+        assert (code == 0) == (defect is None), defect
+        assert finished["result"]["complete"] == (defect is None), defect
+    assert captured and all("private-watchdog-marker" not in body for body in captured)
+    assert all(original["supervisor"]["start_token"] not in body for body in captured)
 
 
 def test_account_inspection_preserves_foreign_processes_and_reports_unknowns(monkeypatch):

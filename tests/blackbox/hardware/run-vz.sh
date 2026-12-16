@@ -8,45 +8,20 @@ script=$trusted/tests/blackbox/hardware/run-vz.sh
 if [[ ${1:-} = __execute ]]; then
     shift
     interpreter=$1; lock=$2; shift 2
-    exec "$interpreter" -I -B -c '
-import fcntl, os, sys
-descriptor = os.open(sys.argv[1], os.O_RDONLY)
-try:
-    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except BlockingIOError:
-    with open(sys.argv[3]+"/exit", "x") as stream: stream.write("2\n")
-    raise SystemExit(2)
-os.set_inheritable(descriptor, True)
-os.execv("/bin/bash", ["/bin/bash", sys.argv[2], "__run", *sys.argv[3:]])
-' "$lock" "$script" "$@"
+    exec "$interpreter" -I -B "$trusted/tests/blackbox/hardware/vz_watchdog.py" run "$lock" "$@"
 fi
 if [[ ${1:-} = __run ]]; then
     shift
     work=$1; controller=$2; digest=$3
-    status=2
-    save_exit() { trap - EXIT; printf '%s\n' "$status" > "$work/exit.tmp"; mv "$work/exit.tmp" "$work/exit"; }
-    trap save_exit EXIT
-    forward_signal() { kill -s "$1" %1 2>/dev/null || true; }
-    trap 'forward_signal HUP' HUP
-    trap 'forward_signal INT' INT
-    trap 'forward_signal TERM' TERM
-    set +e
-    /bin/bash "$trusted/tests/blackbox/hardware/run-hardware-lane.sh" \
-        "$work/source" "$controller" vz "$work/inputs" "$digest" "$work/reports" &
-    child=$!
-    while :; do
-        wait "$child"; status=$?
-        if jobs -pr | grep -Fxq "$child"; then continue; fi
-        break
-    done
-    set -e
-    exit "$status"
+    exec /bin/bash "$trusted/tests/blackbox/hardware/run-hardware-lane.sh" \
+        "$work/source" "$controller" vz "$work/inputs" "$digest" "$work/reports"
 fi
 
 source "${VZ_DEPLOYMENT_ENV:-/etc/safeyolo-hardware/vz.env}"
 python=${HARDWARE_PYTHON:-python3}
 root=${VZ_ATTEMPTS:?Set the trusted private attempt directory outside sy-agent authority}
 publisher=$trusted/tests/blackbox/hardware/publish_results.py
+watchdog=$trusted/tests/blackbox/hardware/vz_watchdog.py
 ssh_command=(ssh -F "${VZ_SSH_CONFIG:?Set the existing sy-agent SSH configuration}" -o BatchMode=yes seatbelt-mac)
 trigger=${1:-}; shift || true
 selection=()
@@ -130,19 +105,28 @@ if [[ $trigger != collect ]]; then
     printf -v command '%q ' env -i "${env_options[@]}" "$VZ_PYTHON" -I -B -c \
         'import json,subprocess,sys; sys.path.insert(0,sys.argv[1]); from process_identity import process_start_token; log=open(sys.argv[2]+"/runner-private.log","xb"); child=subprocess.Popen(sys.argv[3:],stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True); open(sys.argv[2]+"/local.json","x").write(json.dumps({"pid":child.pid,"start_token":process_start_token(child.pid)}))' \
         "$trusted/tests/blackbox/harness" "$work" /bin/bash "$script" __execute "$VZ_PYTHON" \
-        "${VZ_LOCK:?Set a protected host-local lock readable by sy-agent}" "$work" "$controller" "$input_digest"
+        "${VZ_LOCK:?Set a protected host-local lock readable by sy-agent}" "$work" "$controller" "$input_digest" \
+        --states "$states" --timeout "${VZ_RUN_TIMEOUT:-10800}" --grace "${VZ_STOP_GRACE:-30}"
     stage=execution; cleanup=unverified; launched=1
     "${ssh_command[@]}" "$command" > "$attempt/launch-private.log" 2>&1
 else
     launched=1; cleanup=unverified
 fi
-limit=$((SECONDS + ${VZ_OBSERVER_TIMEOUT:-10800}))
-printf -v command 'test -f %q && cat %q' "$work/exit" "$work/exit"
+limit=$((SECONDS + ${VZ_OBSERVER_TIMEOUT:-10920}))
+printf -v command '%q ' "$VZ_PYTHON" -I -B "$watchdog" observe "$work"
 while (( SECONDS < limit )); do
-    if "${ssh_command[@]}" "$command" > "$attempt/observed-exit.tmp" 2> "$attempt/observer-private.log"; then
-        status=$(cat "$attempt/observed-exit.tmp")
-        [[ $status =~ ^[0-9]+$ && $status -le 255 ]]
-        mv "$attempt/observed-exit.tmp" "$attempt/observed-exit"
+    observed=0
+    "${ssh_command[@]}" "$command" > "$attempt/vz-supervision-private.tmp" 2> "$attempt/observer-private.log" || observed=$?
+    if [[ $observed = 0 || $observed = 4 ]]; then
+        mv "$attempt/vz-supervision-private.tmp" "$attempt/vz-supervision-private.json"
+        if status=$("$python" "$publisher" vz-outcome --attempt "$attempt"); then :; else
+            status=2; cleanup=unverified; stage=report
+            printf '%s\n' "$status" > "$attempt/observed-exit"
+            exit "$status"
+        fi
+        printf '%s\n' "$status" > "$attempt/observed-exit"
+        # A missing watchdog cannot establish cleanup through an observer.
+        if [[ $observed = 4 ]]; then cleanup=unverified; exit 2; fi
         break
     fi
     sleep 2

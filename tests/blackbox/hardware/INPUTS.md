@@ -144,7 +144,7 @@ The private SSH key stays in the trusted account. Transfer uses SSH stdin.
 |---|---|
 | `VZ_ATTEMPTS` | Private result parent outside `sy-agent` authority; use `$HOME/hardware-attempts` for the cron recipe below |
 | `VZ_SSH_CONFIG` | Absolute path to the existing batch SSH configuration with alias `seatbelt-mac` |
-| `VZ_PYTHON` | Existing offline Python in `sy-agent`, able to run the trusted read-only probes |
+| `VZ_PYTHON` | Existing offline Python in `sy-agent`, able to run the trusted supervisor and native process probes |
 | `VZ_TEST_ENV` | Existing verified development Python environment for the pinned controller and its `uv.lock`; no product binaries or credentials |
 | `VZ_OFFLINE_TEST_INPUTS` | Existing architecture-matched Debian packages, locked wheels and verified `mise-node/` Node 22 installation/configuration for the maintained guest tests |
 | `VZ_NATS_BINARY` | Existing verified NATS test executable, available offline to `sy-agent` |
@@ -154,7 +154,9 @@ The private SSH key stays in the trusted account. Transfer uses SSH stdin.
 | `SAFEYOLO_JOB_OBSERVER_PROBE` | Static Linux ARM64 executable built from `tests/fixtures/job-observer-probe.c`, readable by `sy-agent`; required by the default disposable-job section |
 | `VZ_LOCK` | Persistent host-local lock file, readable but protected from replacement by `sy-agent` |
 | `VZ_HELPER_TIMEOUT` | Positive per-helper deadline; set `900` to match the accepted full consumer; entry default is `120` seconds |
-| `VZ_OBSERVER_TIMEOUT` | Optional observer deadline; default 10800 seconds |
+| `VZ_RUN_TIMEOUT` | Positive execution deadline for each attempt; default 10800 seconds |
+| `VZ_STOP_GRACE` | Positive wait after each identity-checked TERM and KILL stage; default 30 seconds per stage |
+| `VZ_OBSERVER_TIMEOUT` | Optional observer deadline; default 10920 seconds; expiration does not stop the supervisor |
 
 Prepare and verify test instruments separately. The wrapper links the existing
 Python environment and copies guest test inputs into the disposable checkout.
@@ -180,6 +182,22 @@ all eight ports, its SSH host binding and the protected local lock. It preserves
 the CA variables. Default run/state parents are short
 `/Users/sy-agent/hw` and `/Users/sy-agent/s`; optional `VZ_RUNS` and `VZ_STATES`
 must keep maintained Unix socket paths within macOS's 104-byte limit.
+
+Each VZ attempt starts one detached supervisor inside the original confined
+`sy-agent` sandbox. The supervisor holds `VZ_LOCK` through execution, timed stop
+and cleanup verification. It records process birth identities before signalling.
+The installed runner keeps its ordinary cleanup. The supervisor checks actual
+owned process exit and all eight fixture ports. A deadline or forced cleanup remains a failed
+test even when cleanup succeeds. The supervisor does not build product inputs.
+
+The remote attempt's atomic `supervision.json` binds the run ID, controller,
+frozen selection digest, supervisor and child births, signals, exit and cleanup.
+The trusted observer retains that record as `vz-supervision-private.json` in
+the original private attempt directory. Raw identities and paths stay outside
+the public projection. Missing or inconsistent supervision cannot produce a
+complete hardware result. Keep the remote attempt directory until its cleanup
+is verified; a nonterminal or cleanup-failed record blocks fixture reuse even
+after the kernel releases a dead supervisor's lock.
 
 ## Install the existing independent cron recipes
 
@@ -240,9 +258,10 @@ Replace `ATTEMPT_DIRECTORY` with this entry's original directory:
 /usr/local/lib/safeyolo-hardware/tests/blackbox/hardware/run-kvm.sh reconcile ATTEMPT_DIRECTORY
 ```
 
-On Bristol, a lost SSH observer leaves execution unknown. The local session
-keeps its lock, owner, exit and reports. After inspecting that session, collect
-the same attempt; this command does not launch it again:
+On Bristol, a lost SSH observer leaves the caller's observation incomplete.
+The originating supervisor continues its bounded run and cleanup. From the same
+trusted account and configuration, collect the original attempt. This command
+only observes and collects; it cannot start another run or cancel execution:
 
 ```sh
 /usr/local/lib/safeyolo-hardware/tests/blackbox/hardware/run-vz.sh collect ATTEMPT_DIRECTORY
@@ -252,7 +271,28 @@ A live or uninspectable owned process, occupied fixture port or unverified
 cleanup leaves the attempt failed. Use the existing host operator's exact
 argv/start-identity inspection and maintained owned cleanup. Do not signal a
 process by broad name or delete unknown state. Host death or `SIGKILL` cannot
-promise shell cleanup.
+promise cleanup. A new confined SSH session does not acquire the original
+sandbox's signal authority.
+
+If the supervisor is gone, retain its failed or nonterminal record. The
+authorized host operator must first establish that the recorded owned processes
+and ports are released. Leave the fixture blocked when that cannot be proved.
+After cleanup, the existing `sy-agent` environment can verify and retain the
+recovery. Replace `LOCK_FILE` with the configured `VZ_LOCK` and `WORK_DIRECTORY`
+with the exact remote `work` path in `vz-supervision-private.json`. Use the
+offline interpreter configured as `VZ_PYTHON` in place of `python3` if needed:
+
+```sh
+python3 /usr/local/lib/safeyolo-hardware/tests/blackbox/hardware/vz_watchdog.py verify-recovery LOCK_FILE WORK_DIRECTORY
+```
+
+This command takes the same fixture lock and checks ownership, process exit
+and ports. It never signals a process. It refuses a live or uninspectable
+supervisor. Successful cleanup verification retains the interrupted record,
+records `watchdog_failure` and attempt exit 2, and clears this attempt's admission
+hold. The original attempt remains failed. The verification command exits 0 and
+prints `cleanup: verified` with `attempt_exit: 2`. The complete recovery result
+is retained in `WORK_DIRECTORY/supervision.json`.
 When manual recovery needs the installed CLI, stop the owned proxy/Coord and
 separately stop disposable agents. `safeyolo stop` alone leaves agents running.
 The KVM entry also owns its exact harness guest, disks, seed and lease; it must
