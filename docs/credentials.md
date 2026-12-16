@@ -460,6 +460,21 @@ Operator definitions replace builtins with the same service name.
 `services list` and `services show` read the running process's accepted catalogue.
 The existing watcher activates valid definition changes with policy. If a
 definition is malformed, the previous catalogue and policy remain active.
+Both commands show the latest catalogue reload result. `services show NAME`
+labels the displayed definition as accepted and shows its source and routes.
+If a reload was rejected, readback gives the reason and affected source files.
+Saved edits are not active until a later reload is accepted. An unchanged
+policy apply can succeed while the catalogue still retains an older definition.
+The JSON output and `GET /admin/services` include `catalogue_reload`, with the
+latest attempt time and last acceptance time in Unix milliseconds. These times
+describe reached attempts; they do not prove that the files remain unchanged.
+
+The loader includes hidden files whose names end in `.yaml`. A hidden YAML
+backup that declares the same service name as another file in that directory
+rejects the whole candidate catalogue. Keep backups outside the service
+directory or use a non-YAML suffix, such as `.bak`. After correcting the files,
+use `services show NAME` on the same instance to confirm an accepted reload and
+the intended routes. The watcher checks again automatically.
 Remove the override to select the built-in definition again.
 
 To remove Alice's Slack access while retaining the local credential for another

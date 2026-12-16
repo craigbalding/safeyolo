@@ -486,6 +486,8 @@ pub(crate) struct Runtime {
     credential_key_empty: bool,
     tasks: tasks::Registry,
     service_mutations: admin_api::ServiceMutationOwner,
+    /// Failed catalogue attempts must remain visible while accepted policy stays active.
+    service_reload: Arc<RwLock<services::CatalogReload>>,
     admin_address: Option<std::net::SocketAddr>,
     operator_event_address: Option<std::net::SocketAddr>,
     operator_feed_health: Arc<std::sync::Mutex<operator_events::Health>>,
@@ -905,6 +907,9 @@ impl Runtime {
                 credential_key_empty,
                 tasks,
                 service_mutations,
+                service_reload: previous
+                    .map(|runtime| runtime.service_reload.clone())
+                    .unwrap_or_default(),
                 admin_address,
                 operator_event_address: event_address
                     .or_else(|| previous.and_then(|runtime| runtime.operator_event_address)),
@@ -947,6 +952,7 @@ impl Runtime {
             };
             if previous.is_none() {
                 runtime.configure_declarations()?;
+                runtime.record_service_reload(None);
             }
             if let Some(timing) = startup.as_mut() {
                 timing.record("declarations");
@@ -966,6 +972,20 @@ impl Runtime {
             );
         }
         result
+    }
+
+    fn record_service_reload(&self, error: Option<&Error>) {
+        // A poisoned diagnostic lock must not veto an otherwise valid reload.
+        // The operator readback reports unavailable evidence in that case.
+        if let Ok(mut reload) = self.service_reload.write() {
+            if self.config.gateway_builtin_services_dir.is_some()
+                && self.config.gateway_services_dir.is_some()
+            {
+                reload.record(error);
+            } else {
+                *reload = services::CatalogReload::default();
+            }
+        }
     }
 
     fn withhold_revoked_approval_results(&self, previous: &Runtime) -> Result<(), Error> {
@@ -1328,6 +1348,9 @@ fn reload_native_policy(
         let runtime = prepare_policy_runtime(&current, candidate)?;
         runtime.configure_declarations()?;
         runtime.withhold_revoked_approval_results(&current)?;
+        if registry.is_some() {
+            runtime.record_service_reload(None);
+        }
         *current = Arc::new(runtime);
         Ok(true)
     };
@@ -2454,7 +2477,13 @@ impl Proxy {
                 .read()
                 .map_err(|_| "runtime read lock poisoned")?
                 .clone();
-            self.reload_service_policy(&previous)
+            let result = self.reload_service_policy(&previous);
+            if let Err(error) = &result
+                && let Ok(current) = self.runtime.write()
+            {
+                current.record_service_reload(Some(error));
+            }
+            result
         })();
         // Source waits after every attempt, including rejection. Missed checks
         // never produce a burst of catch-up loads.
@@ -2497,7 +2526,7 @@ impl Proxy {
                         ),
                         &previous.audit,
                     )?;
-                    self.publish_policy(previous, policy)?;
+                    self.publish_policy(previous, policy, true)?;
                     Ok(true)
                 }
             }
@@ -2577,7 +2606,7 @@ impl Proxy {
                 Some(policy),
                 &previous.audit,
             )?;
-            self.publish_policy(&previous, candidate)?;
+            self.publish_policy(&previous, candidate, false)?;
             Ok(true)
         })();
         // Native compilation emits policy_loaded before activation. A later
@@ -2616,7 +2645,12 @@ impl Proxy {
         result.map(|changed| changed || catalogue_activated)
     }
 
-    fn publish_policy(&self, previous: &Runtime, policy: policy::Policy) -> Result<(), Error> {
+    fn publish_policy(
+        &self,
+        previous: &Runtime,
+        policy: policy::Policy,
+        catalogue_changed: bool,
+    ) -> Result<(), Error> {
         // The candidate observed the policy file when it was compiled. Keep
         // that watermark: an admin authorization can commit while the grant
         // store reloads, and the next watcher check must see that later write.
@@ -2627,6 +2661,9 @@ impl Proxy {
                 .write()
                 .map_err(|_| "runtime write lock poisoned")?;
             runtime.configure_declarations()?;
+            if catalogue_changed {
+                runtime.record_service_reload(None);
+            }
             *current = runtime.clone();
         }
         policy_runtime::accepted(runtime.policy.as_deref(), &runtime.audit);
@@ -2634,6 +2671,23 @@ impl Proxy {
     }
 
     pub async fn reload(&mut self, config: Config) -> Result<(), Error> {
+        let revision = self
+            .runtime
+            .read()
+            .ok()
+            .map(|runtime| runtime.configuration_revision);
+        let result = self.reload_configuration(config).await;
+        if let Err(error) = &result
+            && let Ok(current) = self.runtime.write()
+            && Some(current.configuration_revision) == revision
+        {
+            // A later readiness failure does not undo an accepted catalogue.
+            current.record_service_reload(Some(error));
+        }
+        result
+    }
+
+    async fn reload_configuration(&mut self, config: Config) -> Result<(), Error> {
         let previous = self
             .runtime
             .read()
@@ -2696,6 +2750,7 @@ impl Proxy {
                 .protect_ingress_endpoints(ingress_endpoints);
             self.commit_listeners(&config, additions);
             released = self.commit_ingress(&config, ingress);
+            runtime.record_service_reload(None);
             *current = runtime.clone();
         }
         for stopped in released {
