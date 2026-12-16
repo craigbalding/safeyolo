@@ -1786,6 +1786,11 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
         native_workflow = tmp_path / ".github/workflows/proxy-rust.yml"
         native_workflow.parent.mkdir(parents=True)
         native_workflow.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
+    if ".github/workflows/guest-test-inputs.yml" in paths:
+        guest_workflow = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
+        guest_path = tmp_path / ".github/workflows/guest-test-inputs.yml"
+        guest_path.parent.mkdir(parents=True, exist_ok=True)
+        guest_path.write_text(yaml.dump(guest_workflow, Dumper=WORKFLOW_DUMPER))
     git("add", ".")
     git("-c", "user.name=Runner test", "-c", "user.email=runner@example.invalid",
         "commit", "-qm", "base")
@@ -1797,6 +1802,9 @@ def test_pr_change_selection_runs_the_matching_platform_checks(tmp_path, path, e
         if selected_path == ".github/workflows/proxy-rust.yml":
             workflow["env"]["RUSTFLAGS"] = "--cfg fixture_build"
             changed.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
+        elif selected_path == ".github/workflows/guest-test-inputs.yml":
+            guest_workflow["jobs"]["build"]["env"]["RUSTFLAGS"] = "--cfg fixture_build"
+            changed.write_text(yaml.dump(guest_workflow, Dumper=WORKFLOW_DUMPER))
         else:
             changed.touch()
     git("add", *paths)
