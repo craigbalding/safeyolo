@@ -43,7 +43,7 @@ fn assert_generation(active: &policy::Policy, folder: &str, expected: policy::Ef
     let agent = active.agent_metadata("alice").unwrap().unwrap();
     assert_eq!(agent.folder.as_deref(), Some(folder));
     assert_eq!(agent.id, "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
-    assert_eq!(effect(&active, policy::current_time_ms(), false), expected);
+    assert_eq!(effect(active, policy::current_time_ms(), false), expected);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -221,7 +221,7 @@ async fn concurrent_readers_never_mix_policy_and_agent_metadata() {
                 let held = active_policy(&state).unwrap();
                 start.wait();
                 let mut reads = 0;
-                while !stop.load(Ordering::Acquire) {
+                loop {
                     let active = active_policy(&state).unwrap();
                     let folder = active
                         .agent_metadata("alice")
@@ -235,6 +235,9 @@ async fn concurrent_readers_never_mix_policy_and_agent_metadata() {
                         _ => panic!("unpublished metadata"),
                     }
                     reads += 1;
+                    if stop.load(Ordering::Acquire) {
+                        break;
+                    }
                     std::thread::yield_now();
                 }
                 assert_generation(&held, "/old", policy::Effect::Allow);
@@ -262,6 +265,7 @@ async fn room_member_names_and_principal_ids_are_reacquired_after_provider_io() 
     let initial = active_policy(&proxy.runtime).unwrap();
     let principal = initial.evidence_agent_id("alice").unwrap().to_owned();
     assert_eq!(initial.agent_identities(), [("alice", principal.as_str())]);
+    drop(initial);
     let (send, receive) = tokio::sync::oneshot::channel();
     let state = proxy.runtime.clone();
     let member_id = principal.clone();
