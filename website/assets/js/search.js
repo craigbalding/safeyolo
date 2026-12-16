@@ -28,13 +28,51 @@ function renderMatch(match, label) {
   results.append(link);
 }
 
+let searchIndex;
+let searchQueue = Promise.resolve();
+async function loadSearchPages(term) {
+  const pagefind = await import('/pagefind/pagefind.js');
+  const originalFetch = window.fetch;
+  let failed = false;
+  // Pagefind 1.6 swallows index-chunk errors. Observe its requests in this
+  // context, and serialize searches while this scoped observer is installed.
+  window.fetch = async (...args) => {
+    const url = new URL(args[0] instanceof Request ? args[0].url : args[0], location.href);
+    const required = url.origin === location.origin && url.pathname.startsWith('/pagefind/');
+    try {
+      const response = await originalFetch(...args);
+      if (required && !response.ok) failed = true;
+      return response;
+    } catch (error) {
+      if (required) failed = true;
+      throw error;
+    }
+  };
+  try {
+    searchIndex ||= pagefind.createInstance({ noWorker: true });
+    const { results: hits } = await searchIndex.search(term);
+    const pages = await Promise.all(hits.map(hit => hit.data().catch(() => {
+      failed = true;
+      return null;
+    })));
+    if (failed) throw new Error('Search index could not load');
+    return pages;
+  } catch (error) {
+    await searchIndex?.destroy();
+    searchIndex = null;
+    throw error;
+  } finally {
+    window.fetch = originalFetch;
+  }
+}
+
 async function search(query) {
   try {
-    const pagefind = await import('/pagefind/pagefind.js');
     const term = query.toLowerCase().replace(/^safeyolo\s+/, '');
     const words = term.split(/\s+/);
-    const { results: hits } = await pagefind.search(term);
-    const pages = await Promise.all(hits.map(hit => hit.data()));
+    const request = searchQueue.then(() => loadSearchPages(term));
+    searchQueue = request.catch(() => {});
+    const pages = await request;
     if (input.value.trim() !== query) return;
 
     // Pagefind returns one page for the entire CLI. Rank its commands independently.
