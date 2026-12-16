@@ -247,6 +247,44 @@ pathlib.Path(sys.argv[sys.argv.index('--artifacts')+1]).write_text(json.dumps(sy
     assert not (tmp_path / "handoff.json").exists()
 
 
+@pytest.mark.parametrize("system,architecture,model,support,ssh_host,expected_exit", [
+    ("Darwin", "arm64", "Mac16,11", "1", "bristol", 0),
+    ("Darwin", "arm64", "Mac16,11", "0", "bristol", 1),
+    ("Darwin", "arm64", "Mac16,11", "unavailable", "bristol", 1),
+    ("Linux", "arm64", "Mac16,11", "1", "bristol", 1),
+    ("Darwin", "x86_64", "Mac16,11", "1", "bristol", 1),
+    ("Darwin", "arm64", "VirtualMac2,1", "1", "bristol", 1),
+    ("Darwin", "arm64", "Mac16,11", "1", "another-host", 1),
+])
+def test_vz_preflight_requires_supported_physical_mac_on_same_host(system, architecture, model, support, ssh_host, expected_exit):
+    wrapper = (ROOT / "tests/blackbox/hardware/run-vz.sh").read_text()
+    preflight = wrapper[wrapper.index('    test "$(uname -s)"'):wrapper.index("    check_ports >")]
+    prologue = '''set -euo pipefail
+uname() {
+    if [[ $1 = -s ]]; then printf '%s\\n' "$VZ_TEST_SYSTEM";
+    else printf '%s\\n' "$VZ_TEST_ARCHITECTURE"; fi
+}
+sysctl() {
+    case "$*" in
+        '-n hw.model') printf '%s\\n' "$VZ_TEST_MODEL" ;;
+        '-n kern.hv_support')
+            [[ $VZ_TEST_SUPPORT != unavailable ]] || return 1
+            printf '%s\\n' "$VZ_TEST_SUPPORT" ;;
+        *) echo 'unknown oid' >&2; return 1 ;;
+    esac
+}
+hostname() { printf 'bristol\\n'; }
+vz_ssh() { printf '%s\\n' "$VZ_TEST_SSH_HOST"; }
+ssh_command=(vz_ssh)
+'''
+    result = subprocess.run(["bash", "-c", prologue + preflight + "\nprintf 'preflight-passed\\n'"],
+                            env=dict(os.environ, VZ_TEST_SYSTEM=system, VZ_TEST_ARCHITECTURE=architecture,
+                                     VZ_TEST_MODEL=model, VZ_TEST_SUPPORT=support, VZ_TEST_SSH_HOST=ssh_host),
+                            capture_output=True, text=True, timeout=5, check=False)
+    assert result.returncode == expected_exit, result.stdout + result.stderr
+    assert ("preflight-passed" in result.stdout) == (expected_exit == 0)
+
+
 def test_vz_launcher_carries_explicit_linux_guest_probe_paths(tmp_path):
     wrapper = (ROOT / "tests/blackbox/hardware/run-vz.sh").read_text()
     block = wrapper[wrapper.index("    env_options=("):wrapper.index("    printf -v command '%q ' env -i")]

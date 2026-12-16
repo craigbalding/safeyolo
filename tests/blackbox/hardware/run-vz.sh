@@ -76,7 +76,7 @@ if [[ $trigger != collect ]]; then
     test "$(uname -s)" = Darwin
     test "$(uname -m)" = arm64
     [[ $(sysctl -n hw.model) = Mac* ]]
-    test "$(sysctl -n hw.optional.hypervisor)" = 1
+    test "$(sysctl -n kern.hv_support)" = 1
     test "$("${ssh_command[@]}" 'hostname -s')" = "$(hostname -s)"
     check_ports > "$attempt/port-preflight-private.log" 2>&1
     # Only finished host/guest bytes and the pinned controller source move.
