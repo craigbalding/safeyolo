@@ -199,6 +199,27 @@ NESTED_LINUX_INPUTS = {
     "tests/nested-linux/diagnostics/docker-workload.sh", "tests/nested-linux/diagnostics/fixture.sh",
     "tests/nested-linux/diagnostics/qemu-workload.sh", "tests/nested-linux/diagnostics/sandbox-workload.sh",
 }
+# These files belong to the manual host-text research and installed-helper
+# tests. No hosted build, test, lint or documentation check consumes them.
+HOST_TEXT_RESEARCH_INPUTS = {
+    f"experiments/host_text/{path}"
+    for path in (
+        "Cargo.lock", "Cargo.toml", "README.md", "build.sh", "hardware.py",
+        "measure.py", "payload.py", "probe.rs", "summary.py", "test_installed.py", "test_reports.py",
+        "results/emulation.txt", "results/example.diff", "results/glibc-preview.txt",
+        "results/musl-preview.txt", "results/musl-stream.txt", "results/nommu.txt",
+        "results/snapshot.csv", "results/snapshot.jsonl", "results/stock-shell.txt",
+        "results/text.csv", "results/text.jsonl", "results/upstream-compare.txt",
+        "results/upstream-preview.txt", "results/upstream-snapshot.md",
+        "results/upstream-snapshot.txt", "results/upstream.md",
+        "smoke/Cargo.lock", "smoke/Cargo.toml", "smoke/build-busybox.sh",
+        "smoke/build-driver.sh", "smoke/build-text.sh", "smoke/core/Cargo.lock",
+        "smoke/core/Cargo.toml", "smoke/core/src/main.rs", "smoke/emulate.sh",
+        "smoke/make-image.sh", "smoke/preview.sh", "smoke/reports.sh",
+        "smoke/snapshot-summary.py", "smoke/src/main.rs", "smoke/src/preview.rs",
+        "smoke/src/snapshot.rs", "smoke/src/stage.rs", "smoke/toolkit.sh", "smoke/upstream.sh",
+    )
+}
 AGENT_INSTRUCTION_INPUTS = {
     f"{client}/skills/{skill}"
     for client in (".agents", ".claude")
@@ -1594,7 +1615,7 @@ def select(paths: list[str], *, assurance_fields: list[str] | None = None) -> di
         if path.startswith("website/") or path in SITE_TOOL_INPUTS or path in PUBLICATION_WORKFLOW_INPUTS:
             selected["site"] = True
             continue
-        if path.startswith("site/"):
+        if path.startswith("site/") or path in HOST_TEXT_RESEARCH_INPUTS:
             continue
         if path.startswith("docs/") or path in (
             "README.md", "SECURITY.md", "AGENTS.md", "CLAUDE.md", "tests/README.md",
