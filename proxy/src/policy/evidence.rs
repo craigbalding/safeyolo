@@ -248,6 +248,40 @@ impl Policy {
             .collect()
     }
 
+    /// Host metadata from this published generation, without saved-file or
+    /// live-run discovery. Offline administration retains host_agents::list.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "Consumers migrate in the separate #2096 children."
+        )
+    )]
+    pub(crate) fn agent_metadata(
+        &self,
+        name: &str,
+    ) -> std::result::Result<Option<crate::host_agents::Agent>, crate::Error> {
+        let native = self.native.as_ref().ok_or("native policy is unavailable")?;
+        let Some(fields) = native
+            .authored
+            .get("agents")
+            .and_then(|agents| agents.get(name))
+        else {
+            return Ok(None);
+        };
+        if !crate::host_agents::CONFIGURATION_FIELDS
+            .iter()
+            .any(|key| fields.get(key).is_some())
+        {
+            return Ok(None);
+        }
+        let agent = crate::host_agents::Agent::from_active(name, fields)?;
+        if self.evidence_agent_id(name) != Some(agent.id.as_str()) {
+            return Err("active agent identity is missing or ambiguous".into());
+        }
+        Ok(Some(agent))
+    }
+
     pub fn evidence_agent_id(&self, name: &str) -> Option<&str> {
         let agents = self.native.as_ref()?.authored.get("agents")?.as_object()?;
         let id = agents
@@ -255,12 +289,19 @@ impl Policy {
             .get("agent_id")?
             .as_str()
             .filter(|id| !id.is_empty())?;
-        (agents
-            .values()
-            .filter(|agent| agent["agent_id"] == id)
-            .count()
-            == 1)
-            .then_some(id)
+        (self.agent_name(id) == Some(name)).then_some(id)
+    }
+
+    /// Resolve only the requested member ID from this generation. Duplicate
+    /// IDs have no configured name, as in evidence_agent_id.
+    pub(crate) fn agent_name(&self, id: &str) -> Option<&str> {
+        if id.is_empty() {
+            return None;
+        }
+        let agents = self.native.as_ref()?.authored.get("agents")?.as_object()?;
+        let mut matching = agents.iter().filter(|(_, agent)| agent["agent_id"] == id);
+        let (name, _) = matching.next()?;
+        matching.next().is_none().then_some(name.as_str())
     }
 
     pub(crate) fn evidence_reader(

@@ -395,6 +395,67 @@ fall back to Python. Source `install.sh` and the unpacked bundle use the same
 [installer](installation.md#install-and-start). Builds remain separate
 from an operator's ordinary install/start journey.
 
+### Published policy access for runtime consumers
+
+Inside the proxy runtime, call `active_policy(&state)` to acquire the published
+`Arc<Policy>` and its owning instance ID together. The function releases the
+`RuntimeState` read lock before it returns. The policy retains its identity root
+and shared budget state. An existing snapshot remains usable after publication;
+acquire again at each existing authorization check after a wait or input/output
+(I/O). Do not keep one snapshot for a worker's lifetime.
+
+A saved edit does not change this view. The existing startup, preparation and
+activation paths validate policy before publication. A rejected update retains
+the last working policy, including permissions the invalid edit tried to remove.
+The existing policy status and audit paths report saved differences and failures.
+Runtime access does not read or compile the saved document.
+
+For Coord principal lookup, use the listener name with the acquired policy:
+
+```rust,ignore
+let active = crate::active_policy(state)?;
+let principal = active.policy.evidence_agent_id(listener_name)
+    .filter(|id| valid_agent_id(id))
+    .ok_or(CoordError::Unavailable)?;
+```
+
+For `agent_api/coord/inventory.rs::room_state`, keep both `read_current` calls
+and both `retain_active_grants` checks. The first call selects the provider
+queries. The second call follows provider I/O and checks live membership,
+advertisements, declarations and service grants again. In each call, acquire a
+fresh active view. Resolve each current member ID with
+`active.policy.agent_name(member_id)`. This method excludes duplicate identities
+without projecting all configured agents. Use `active.instance_id` and
+`active.policy.identity_root()` for the owning instance. Release the active view
+before provider I/O; do not retain a runtime guard or reuse the initial member
+names in the final projection. These accessors expose no saved document.
+
+For support target selection or lifecycle status, select typed host metadata
+from the same policy used for authorization:
+
+```rust,ignore
+let active = crate::active_policy(state)?;
+let agent = active.policy.agent_metadata(target_name)?
+    .filter(|agent| agent.id == target_id)
+    .ok_or("active target identity unavailable")?;
+```
+
+`agent_metadata` returns the existing host `Agent` fields: name, durable ID,
+launch settings, mounts and lifecycle settings. It excludes permission rules
+and credential references. Metadata lookup rejects ambiguous identities and
+uses the host configuration checks. Keep live run, peer trust, budget,
+reservation and consumption checks at their current boundaries. After waiting
+for a lifecycle lock, reacquire policy and metadata and reauthorize the selected
+name and ID before execution. Offline host administration continues to use
+`host_agents::list`; runtime consumers must not fall back to that saved-file path.
+
+Consumer migrations belong to the separate #2096 children. In particular,
+#2104 must publish gateway grants at the same successful activation boundary as
+the policy. Reuse `prepare_policy_runtime`, `native_policy_activation` and
+`publish_policy`, including rollback. Do not publish a second grant generation
+or retain a runtime lock across provider I/O. This interface alone does not
+establish that the remaining consumers use active authority.
+
 ### Focused inspection, terminal and maintained-feed checks
 
 From the repository root, use Rust 1.94.0 and the compatible debug target.
