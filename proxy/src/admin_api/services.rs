@@ -51,7 +51,17 @@ pub(super) fn revocation_path(path: &str) -> Option<(&str, &str)> {
     segments.next().is_none().then_some((agent, service))
 }
 
-pub(super) fn catalogue(policy: Option<&Policy>) -> Result<Outcome, Error> {
+pub(super) fn catalogue(
+    policy: Option<&Policy>,
+    state: Option<&crate::RuntimeState>,
+) -> Result<Outcome, Error> {
+    let runtime = state
+        .map(|state| state.read().map_err(|_| Error::ServiceRepresentation))
+        .transpose()?;
+    let policy = runtime
+        .as_ref()
+        .and_then(|runtime| runtime.policy.as_deref())
+        .or(policy);
     let Some(registry) = policy
         .and_then(Policy::gateway)
         .and_then(crate::services::GatewaySnapshot::registry)
@@ -62,10 +72,20 @@ pub(super) fn catalogue(policy: Option<&Policy>) -> Result<Outcome, Error> {
         ));
     };
     let services = registry.services.iter().map(|(name, definition)| {
-        json!({"definition":definition.raw,"source":registry.source_by_service.get(name),
+        json!({"definition":definition.raw,"definition_state":"accepted","source":registry.source_by_service.get(name),
             "provider":policy.and_then(Policy::gateway).and_then(|gateway| gateway.provider_for_host(&definition.default_host))})
     }).collect::<Vec<_>>();
-    Ok(response(StatusCode::OK, json!({"services":services})))
+    let reload = runtime
+        .as_ref()
+        .and_then(|runtime| runtime.service_reload.read().ok())
+        .map(|reload| serde_json::to_value(&*reload))
+        .transpose()
+        .map_err(|_| Error::ServiceRepresentation)?
+        .unwrap_or_else(|| json!(crate::services::CatalogReload::default()));
+    Ok(response(
+        StatusCode::OK,
+        json!({"services":services,"catalogue_reload":reload}),
+    ))
 }
 
 pub(super) fn authorized(policy: Option<&Policy>, agent: &str) -> Result<Outcome, Error> {
