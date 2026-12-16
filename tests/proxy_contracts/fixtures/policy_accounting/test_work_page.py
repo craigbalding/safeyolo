@@ -12,11 +12,13 @@ import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from urllib.parse import urlencode
 
 import pytest
 
+from tests.proxy_contracts import test_native_policy_cli
 from tests.proxy_contracts.fixtures.policy_accounting.test_policy_accounting import (
     API,
     configure_policy_observers,
@@ -73,6 +75,11 @@ def test_work_page_policy_accounting(tmp_path, monkeypatch, variant):
     source = {"small": SMALL, "padded": PADDED, "structured": STRUCTURED}[variant]
     assert len(PADDED.encode()) == len(STRUCTURED.encode())
     native_log, file_log = configure_policy_observers(tmp_path, monkeypatch)
+    # Native startup checks saved-agent paths for all 5,000 entries. Allow
+    # that unmeasured setup to finish on a debug proxy in a Linux guest.
+    monkeypatch.setattr(test_native_policy_cli, "wait_ready",
+                        partial(test_native_policy_cli.wait_ready, timeout=120))
+    monkeypatch.setenv("SAFEYOLO_STARTUP_TIMINGS", "1")
     report = {"variant": variant, "policy_bytes": len(source.encode()), "platform": platform.platform(),
               "machine": platform.machine(), "test_revision": subprocess.check_output(
                   ["git", "rev-parse", "HEAD"], text=True).strip(),

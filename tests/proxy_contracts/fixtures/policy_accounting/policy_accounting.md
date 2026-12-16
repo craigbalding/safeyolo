@@ -104,6 +104,10 @@ the same pytest command. It runs three separate native instances: small,
 same-size comment-padded, and structured with 5,000 unrelated agents. Initial
 readiness completes policy activation before fixture setup and measurement.
 No policy change overlaps the controls.
+The test allows 120 seconds for startup because native discovery checks saved-agent
+paths for all 5,000 entries. Startup stage timings remain in `installed/process.log`,
+outside the request measurements. This setup deadline is not a product timing
+requirement.
 
 Each instance has 40 open Work items, two claimed items, two completed items,
 two cancelled items, five current signals and two named workers. The fixture
