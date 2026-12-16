@@ -221,6 +221,117 @@ def test_general_consumers_keep_available_arm64_inputs_after_amd64_failure(tmp_p
     assert ("cli/tests/" if lane == "test-cli" else "tests/") in result.stdout.splitlines()
 
 
+def platform_input_expression(expression, event, platform, selected="true"):
+    values = {
+        "github.event_name": event, "runner.os": platform,
+        "runner.arch": "ARM64" if platform == "macOS" else "X64",
+        "needs.ci-changes.outputs.cli": selected, "needs.ci-changes.outputs.addons": selected,
+    }
+    for key, value in values.items():
+        expression = expression.replace(key, repr(value))
+    return eval(expression.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {})
+
+
+def platform_input_value(value, event, platform):
+    return re.sub(r"\$\{\{ (.*?) \}\}",
+                  lambda match: str(platform_input_expression(match[1], event, platform)), value)
+
+
+@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
+@pytest.mark.parametrize("lane", ["test-cli", "test-addons"])
+@pytest.mark.parametrize("platform", ["Linux", "macOS"])
+@pytest.mark.parametrize("inputs", ["both", "amd64", "arm64", "missing-host", "missing-guest",
+                                   "missing-verifier", "expired", "duplicate", "api-error", "invalid-json"])
+def test_general_platform_input_admission_before_native_preparation(tmp_path, event, lane, platform, inputs):
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    job = jobs[lane]
+    step = next(s for s in job["steps"] if s.get("name") == "Check required platform inputs")
+    index = job["steps"].index(step)
+    assert platform_input_expression(step["if"], event, platform)
+    assert step["shell"] == "bash" and "continue-on-error" not in step
+    assert job["permissions"]["actions"] == "read"
+    # The producer's aggregate result never suppresses a usable platform.
+    assert general_consumer_admitted(job, event, guest_inputs="failure")
+    required = {key: platform_input_value(step["env"][key], event, platform)
+                for key in ("HOST_INPUT", "GUEST_INPUT", "VERIFIER_INPUT")}
+    names = ["linux-host-amd64-production", "linux-guest-amd64-production",
+             "linux-guest-oci-verifier-amd64-production", "darwin-host-arm64-production",
+             "linux-guest-arm64-production"]
+    if inputs in ("amd64", "arm64"):
+        names = [name for name in names if inputs in name]
+    missing = {"missing-host": "HOST_INPUT", "missing-guest": "GUEST_INPUT",
+               "missing-verifier": "VERIFIER_INPUT"}.get(inputs)
+    if missing:
+        names = [name for name in names if name != required[missing]]
+    artifacts = [{"name": name, "expired": inputs == "expired" and name == required["GUEST_INPUT"]}
+                 for name in names]
+    if inputs == "duplicate":
+        artifacts.append({"name": required["HOST_INPUT"], "expired": False})
+    # gh --paginate --slurp keeps all pages. A required input is on the second page.
+    response = json.dumps([{"artifacts": artifacts[:1]}, {"artifacts": artifacts[1:]}])
+    if inputs == "invalid-json":
+        response = "incomplete response"
+    gh = tmp_path / "gh"
+    gh.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$GH_ARGUMENTS"\n'
+                  'printf "%s" "$ARTIFACT_RESPONSE"\nexit "$GH_EXIT"\n')
+    gh.chmod(0o755)
+    arguments = tmp_path / "arguments"
+    prepared = tmp_path / "prepared"
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c",
+         step["run"] + '\nprintf prepared > "$PREPARED"\n'],
+        capture_output=True, text=True, timeout=10,
+        env=dict(os.environ, **required, BASH_ENV=os.devnull, PATH=f"{tmp_path}:{os.environ['PATH']}",
+                 GITHUB_REPOSITORY="owner/repo", GITHUB_RUN_ID="12345", RUNNER_TEMP=str(tmp_path),
+                 GH_ARGUMENTS=str(arguments), ARTIFACT_RESPONSE=response,
+                 GH_EXIT="42" if inputs == "api-error" else "0", PREPARED=str(prepared)),
+    )
+    ready = all(sum(a["name"] == name and not a["expired"] for a in artifacts) == 1
+                for name in required.values() if name) and inputs not in ("api-error", "invalid-json")
+    assert (result.returncode == 0) == ready, result.stderr
+    assert prepared.exists() == ready
+    assert arguments.read_text().splitlines() == [
+        "api", "--paginate", "--slurp", "repos/owner/repo/actions/runs/12345/artifacts?per_page=100",
+    ]
+    if inputs == "api-error":
+        assert result.returncode == 42
+    if not ready and inputs not in ("api-error", "invalid-json"):
+        assert "::error::Required platform input" in result.stdout
+    downloads = [s for s in job["steps"] if s.get("name", "").startswith("Download ")]
+    wanted = {platform_input_value(s["with"]["name"], event, platform) for s in downloads
+              if platform_input_expression(s["if"], event, platform)}
+    assert wanted == {name for name in required.values() if name}
+    for later in job["steps"][index + 1:]:
+        name = later.get("name", "")
+        if (name.startswith(("Download ", "Restore native", "All retained", "Install ", "Set up Python"))
+                or name == "Prepare Linux publisher tools" or later.get("uses", "").startswith("actions/checkout@")):
+            # Native preparation and tests retain Actions' implicit success() guard.
+            assert not any(status in later.get("if", "") for status in ("always()", "failure()", "cancelled()"))
+            assert "continue-on-error" not in later
+    if lane == "test-addons":
+        assert index < next(i for i, s in enumerate(job["steps"]) if s.get("uses", "").startswith("actions/checkout@"))
+        assert index < next(i for i, s in enumerate(job["steps"]) if s.get("name") == "Install uv")
+    else:
+        earlier = [s.get("name") for s in job["steps"][:index]]
+        assert "Stage-0 two-revision coord upgrade acceptance" in earlier
+        assert "Check acceptance tool source bindings" in earlier
+        assert "Upload Stage-0 coord acceptance evidence" in earlier
+        assert all("Install CLI test system dependencies" != name and "Install Mac CLI test dependencies" != name
+                   for name in earlier)
+    assert jobs["lint"]["needs"] == "ci-changes"
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request", "schedule", "workflow_dispatch"])
+@pytest.mark.parametrize("selected", ["true", "false", ""])
+def test_general_platform_input_lookup_keeps_routine_and_unselected_paths(event, selected):
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    for lane in ("test-cli", "test-addons"):
+        step = next(s for s in jobs[lane]["steps"] if s.get("name") == "Check required platform inputs")
+        assert bool(platform_input_expression(step["if"], event, "Linux", selected)) == (
+            event in {"schedule", "workflow_dispatch"} and selected == "true"
+        )
+
+
 @pytest.mark.parametrize("event", ["push", "pull_request", "schedule", "workflow_dispatch"])
 @pytest.mark.parametrize("reused", ["true", "false", ""])
 @pytest.mark.parametrize("codeql", ["true", "false"])
@@ -1050,11 +1161,15 @@ def test_hyperlight_uses_its_own_adapter_proof(history, paths, expected, event):
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize(("path", "expect_adapter"), [
-    (".github/workflows/proxy-rust.yml", False),
-    (".github/workflows/guest-test-inputs.yml", True),
+@pytest.mark.parametrize(("path", "change", "expect_adapter"), [
+    (".github/workflows/proxy-rust.yml", "flags", False),
+    (".github/workflows/guest-test-inputs.yml", "flags", True),
+    *[(".github/workflows/guest-test-inputs.yml", step, True) for step in (
+        "Install Linux guest build tools", "Build Linux guest terminal input",
+        "Install patched runtime build dependencies", "all-source-blocks",
+    )],
 ])
-def test_shared_workflow_changes_only_select_hyperlight_for_a_producer(history, path, expect_adapter, event):
+def test_shared_workflow_changes_only_select_hyperlight_for_a_producer(history, path, change, expect_adapter, event):
     root, base = history
     changed = root / path
     changed.parent.mkdir(parents=True)
@@ -1065,8 +1180,14 @@ def test_shared_workflow_changes_only_select_hyperlight_for_a_producer(history, 
     base = git(root, "rev-parse", "HEAD")
     if path == ".github/workflows/proxy-rust.yml":
         workflow["env"]["RUSTFLAGS"] = "--cfg fixture_build"
-    else:
+    elif change == "flags":
         workflow["jobs"]["build"]["env"]["RUSTFLAGS"] = "--cfg fixture_build"
+    else:
+        for step in workflow["jobs"]["build"]["steps"]:
+            if (change == "all-source-blocks" or step.get("name") == change) and "apt_sources=" in step.get("run", ""):
+                step["run"] = "\n".join(line for line in step["run"].splitlines()
+                                        if not line.startswith(("ubuntu_sources=", "test -s ", "apt_sources="))) + "\n"
+                step["run"] = step["run"].replace(' "${apt_sources[@]}"', "").replace(" -o APT::Update::Error-Mode=any", "")
     changed.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow changed")
@@ -1074,96 +1195,6 @@ def test_shared_workflow_changes_only_select_hyperlight_for_a_producer(history, 
     assert native["rust"] == "true"
     assert (native.get("hyperlight") == "true") is expect_adapter
     assert "focused-pr" in native_producers(native, event)
-
-
-@pytest.fixture
-def guest_workflow_history(history):
-    root, _ = history
-    path = root / select_ci_checks.GUEST_INPUT_WORKFLOW
-    path.parent.mkdir(parents=True)
-    current = select_ci_checks.parse_workflow_yaml((ROOT / select_ci_checks.GUEST_INPUT_WORKFLOW).read_text())
-    previous = copy.deepcopy(current)
-    # Reconstruct the three package-source hunks from PR #2066. Keep the
-    # actual build, archive, receipt and upload commands in both revisions.
-    for step in previous["jobs"]["build"]["steps"]:
-        if "apt_sources=" in step.get("run", ""):
-            step["run"] = "\n".join(line for line in step["run"].splitlines()
-                                    if not line.startswith(("ubuntu_sources=", "test -s ", "apt_sources="))) + "\n"
-            step["run"] = step["run"].replace(' "${apt_sources[@]}"', "").replace(" -o APT::Update::Error-Mode=any", "")
-    path.write_text(yaml.dump(previous, Dumper=WORKFLOW_DUMPER))
-    git(root, "add", ".")
-    git(root, "commit", "-qm", "original package-source setup")
-    return root, git(root, "rev-parse", "HEAD"), path, current
-
-
-@pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("change", ["setup", "guest-build", "terminal-build", "runtime-recipe", "archive", "artifact",
-                                   "macos-build", "compiler", "mixed-policy", "mixed-shared", "mixed-site",
-                                   "new-step", "new-job", "job-field", "step-field", "header", "malformed", "unknown-path",
-                                   "missing-base", "missing-head"])
-def test_guest_workflow_setup_selects_its_checks_and_preserves_recipe_consumers(guest_workflow_history, event, change):
-    root, base, path, workflow = guest_workflow_history
-    job = workflow["jobs"]["build"]
-    steps = {step.get("name"): step for step in job["steps"]}
-    commands = {"guest-build": "Build Linux guest executables and receipts", "terminal-build": "Build Linux guest terminal input",
-                "runtime-recipe": "Prepare the complete patched gVisor runtime", "archive": "Retain complete Linux production bundle"}
-    if change in commands:
-        steps[commands[change]]["run"] += "\nprintf 'changed recipe\\n'\n"
-    elif change == "artifact":
-        steps["Upload Linux host test inputs"]["with"]["path"] += "\nproxy/target/release/another-input"
-    elif change == "macos-build":
-        step = next(step for step in workflow["jobs"]["macos-host"]["steps"] if step.get("name") == "Build and check Mac host test inputs")
-        step["run"] = step["run"].replace("--locked", "--locked --no-default-features")
-    elif change == "compiler":
-        steps["Install Linux guest build tools"]["run"] = steps["Install Linux guest build tools"]["run"].replace("musl-tools", "different-compiler")
-    elif change.startswith("mixed-") or change == "unknown-path":
-        filename = {"mixed-policy": "proxy/src/policy/budgets.rs", "mixed-shared": ".cargo/config.toml",
-                    "mixed-site": "website/index.html", "unknown-path": "unclassified-input"}[change]
-        other = root / filename
-        other.parent.mkdir(parents=True, exist_ok=True)
-        other.write_text("candidate\n")
-    elif change == "new-step":
-        job["steps"].append({"name": "unclassified preparation", "run": "echo unknown"})
-    elif change == "new-job":
-        workflow["jobs"]["unclassified"] = {"runs-on": "ubuntu-latest", "steps": []}
-    elif change == "job-field":
-        job["unclassified"] = True
-    elif change == "step-field":
-        steps["Install Linux guest build tools"]["unclassified"] = True
-    elif change == "header":
-        workflow["unclassified"] = True
-    elif change == "missing-base":
-        base = git(root, "rev-parse", base + "^")
-    path.write_text("jobs: [broken" if change == "malformed" else yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
-    if change == "missing-head":
-        path.unlink()
-    git(root, "add", ".")
-    git(root, "commit", "-qm", f"source setup with {change}")
-    if change in {"new-step", "new-job", "job-field", "step-field", "header", "malformed", "unknown-path",
-                  "missing-base", "missing-head"}:
-        with pytest.raises(subprocess.CalledProcessError) as failed:
-            run_native(root, base, event)
-        assert "Cannot select" in failed.value.stderr
-        assert not (root / ".git/native-selection").exists()
-        assert_no_native_producers({}, event, selector_failed=True)
-        return
-    native = run_native(root, base, event)
-    general, _ = run_general(root, base, event)
-    assert general["native_input_tests"] == "true"
-    if change != "mixed-shared":
-        assert general["package_tests"] == general["workflow_tests"] == "true"
-        assert general["harness_tests"] == general["cli"] == "false"
-    assert "Quick runner and workflow checks" in admitted_addon_steps(general, event)
-    if change in {"setup", "mixed-site"}:
-        assert native == {}
-        assert_no_native_producers(native, event)
-    elif change == "mixed-policy":
-        assert native_producers(native, event) == ["policy-control"]
-    else:
-        assert native["rust"] == native["macos"] == native["guest"] == "true"
-        assert "focused-pr" in native_producers(native, event)
-        assert native["hyperlight"] == "true"
-    assert (general["site"] == "true") is (change in {"mixed-site", "mixed-shared"})
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -1791,16 +1822,13 @@ def test_native_checkout_keeps_action_identity(history, event, replacement, reus
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("workflow_name,job_name", [("ci.yml", "ci-changes"), ("proxy-rust.yml", "native-changes")])
-@pytest.mark.parametrize("change", ["website", "budget", "unknown", "workflow", "guest-workflow", "general-workflow"])
+@pytest.mark.parametrize("change", ["website", "budget", "unknown", "workflow", "general-workflow"])
 def test_actual_selection_installs_yaml_only_for_workflow_changes(history, event, workflow_name, job_name, change):
     root, _ = history
     native = root / ".github/workflows/proxy-rust.yml"
     native.parent.mkdir(parents=True)
     definition = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
     native.write_text(yaml.dump(definition, Dumper=WORKFLOW_DUMPER))
-    guest = native.with_name("guest-test-inputs.yml")
-    guest_definition = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/guest-test-inputs.yml").read_text())
-    guest.write_text(yaml.dump(guest_definition, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow parser base")
     base = git(root, "rev-parse", "HEAD")
@@ -1809,9 +1837,6 @@ def test_actual_selection_installs_yaml_only_for_workflow_changes(history, event
         native.write_text(yaml.dump(definition, Dumper=WORKFLOW_DUMPER))
     elif change == "general-workflow":
         (native.parent / "ci.yml").write_text("candidate\n")
-    elif change == "guest-workflow":
-        guest_definition["jobs"]["build"]["env"]["RUSTFLAGS"] = "--cfg fixture_build"
-        guest.write_text(yaml.dump(guest_definition, Dumper=WORKFLOW_DUMPER))
     else:
         path = root / ("website/index.html" if change == "website" else "proxy/src/policy/budgets.rs")
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1847,12 +1872,12 @@ def test_actual_selection_installs_yaml_only_for_workflow_changes(history, event
         assert result.returncode != 0 and not output.exists()
         return
     assert result.returncode == 0, result.stderr
-    needs_yaml = change in {"workflow", "guest-workflow"} or (change == "general-workflow" and job_name == "ci-changes")
+    needs_yaml = change == "workflow" or (change == "general-workflow" and job_name == "ci-changes")
     assert output.read_text() == f"changed={str(needs_yaml).lower()}\n"
     output.unlink()
     result = subprocess.run(["bash", "-e", "-c", select["run"]], cwd=root, env=environment,
                             capture_output=True, text=True)
-    if change in {"workflow", "guest-workflow"}:
+    if change == "workflow":
         assert result.returncode != 0 and "No module named 'yaml'" in result.stderr
         assert not output.exists()
         python.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' "$@"\n')

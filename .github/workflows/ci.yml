@@ -160,6 +160,9 @@ jobs:
     if: ${{ !cancelled() }}
     name: Test Addons (Python ${{ matrix.python-version || '3.12' }})${{ matrix.os && matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      actions: read
     # Quick checks passed in 8m41s and also exhausted 10m at the same source (#1559).
     # Give quick runs headroom; keep scheduled/manual deadlines unchanged.
     timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 10 || 15 }}
@@ -186,6 +189,28 @@ jobs:
               *) echo "Invalid CI selection" >&2; exit 1 ;;
             esac
           done
+      - name: Check required platform inputs
+        if: needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST_INPUT: ${{ runner.os == 'macOS' && 'darwin-host-arm64-production' || 'linux-host-amd64-production' }}
+          GUEST_INPUT: linux-guest-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-production
+          VERIFIER_INPUT: ${{ runner.os == 'Linux' && 'linux-guest-oci-verifier-amd64-production' || '' }}
+        run: |
+          # Availability only. Existing consumers verify the downloaded bytes and receipts.
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/platform-inputs.json"
+          required=("$HOST_INPUT" "$GUEST_INPUT")
+          if [[ -n "$VERIFIER_INPUT" ]]; then required+=("$VERIFIER_INPUT"); fi
+          for artifact in "${required[@]}"; do
+            if ! jq -e --arg name "$artifact" \
+              '[.[].artifacts[] | select(.name == $name)] | length == 1 and .[0].expired == false' \
+              "$RUNNER_TEMP/platform-inputs.json" > /dev/null; then
+              echo "::error::Required platform input is missing, expired or ambiguous: $artifact. Native consumer preparation cannot run."
+              exit 1
+            fi
+          done
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true' || needs.ci-changes.outputs.selector_controls == 'true'
         with:
@@ -415,27 +440,6 @@ jobs:
         if: needs.ci-changes.outputs.cli == 'true'
         run: uv python install 3.12
 
-      - name: Install CLI test system dependencies
-        if: needs.ci-changes.outputs.cli == 'true' && (needs.ci-changes.outputs.shell_contract_tests == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (runner.os == 'Linux')
-        run: |
-          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
-          test -s "$ubuntu_sources"
-          apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
-          apt_status=0
-          sudo apt-get "${apt_sources[@]}" -o APT::Update::Error-Mode=any update -qq &&
-            sudo apt-get "${apt_sources[@]}" install -y -qq --no-install-recommends libegl1 socat tmux || apt_status=$?
-          if [ "$apt_status" -ne 0 ]; then
-            timeout 90s python3 scripts/diagnose_ci_apt.py || echo 'apt diagnostics failed or timed out'
-            exit "$apt_status"
-          fi
-
-      - name: Install Mac CLI test dependencies
-        if: needs.ci-changes.outputs.cli == 'true' && (needs.ci-changes.outputs.shell_contract_tests == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (runner.os == 'macOS')
-        run: |
-          brew install socat tmux coreutils bash
-          printf '%s\n' "$(brew --prefix bash)/bin" \
-            "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
-
       - name: Install dependencies
         if: needs.ci-changes.outputs.cli == 'true'
         run: uv sync --frozen --group dev
@@ -462,6 +466,49 @@ jobs:
         with:
           name: coord-stage0-acceptance-${{ matrix.os }}
           path: ${{ runner.temp }}/stage0-acceptance.json
+
+      - name: Check required platform inputs
+        if: needs.ci-changes.outputs.cli == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST_INPUT: ${{ runner.os == 'macOS' && 'darwin-host-arm64-production' || 'linux-host-amd64-production' }}
+          GUEST_INPUT: linux-guest-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}-production
+          VERIFIER_INPUT: ""
+        run: |
+          # Availability only. Existing consumers verify the downloaded bytes and receipts.
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/platform-inputs.json"
+          required=("$HOST_INPUT" "$GUEST_INPUT")
+          if [[ -n "$VERIFIER_INPUT" ]]; then required+=("$VERIFIER_INPUT"); fi
+          for artifact in "${required[@]}"; do
+            if ! jq -e --arg name "$artifact" \
+              '[.[].artifacts[] | select(.name == $name)] | length == 1 and .[0].expired == false' \
+              "$RUNNER_TEMP/platform-inputs.json" > /dev/null; then
+              echo "::error::Required platform input is missing, expired or ambiguous: $artifact. Native consumer preparation cannot run."
+              exit 1
+            fi
+          done
+
+      - name: Install CLI test system dependencies
+        if: needs.ci-changes.outputs.cli == 'true' && (needs.ci-changes.outputs.shell_contract_tests == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (runner.os == 'Linux')
+        run: |
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$ubuntu_sources"
+          apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+          apt_status=0
+          sudo apt-get "${apt_sources[@]}" -o APT::Update::Error-Mode=any update -qq &&
+            sudo apt-get "${apt_sources[@]}" install -y -qq --no-install-recommends libegl1 socat tmux || apt_status=$?
+          if [ "$apt_status" -ne 0 ]; then
+            timeout 90s python3 scripts/diagnose_ci_apt.py || echo 'apt diagnostics failed or timed out'
+            exit "$apt_status"
+          fi
+
+      - name: Install Mac CLI test dependencies
+        if: needs.ci-changes.outputs.cli == 'true' && (needs.ci-changes.outputs.shell_contract_tests == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (runner.os == 'macOS')
+        run: |
+          brew install socat tmux coreutils bash
+          printf '%s\n' "$(brew --prefix bash)/bin" \
+            "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
 
       - name: Quick CLI checks
         if: needs.ci-changes.outputs.cli == 'true' && (needs.ci-changes.outputs.shell_contract_tests != 'true' || needs.ci-changes.outputs.general_cli_tests == 'true') && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
