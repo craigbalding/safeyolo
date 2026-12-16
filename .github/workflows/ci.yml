@@ -106,6 +106,7 @@ jobs:
           if git diff --quiet --no-ext-diff --no-textconv "${comparison[@]}" -- \
             .github/workflows/ci.yml .github/workflows/proxy-rust.yml .github/workflows/host-executor.yml \
             .github/workflows/native-validation-recheck.yml \
+            .github/workflows/guest-test-inputs.yml \
             .github/workflows/hyperlight-adapter.yml \
             scripts/select_ci_checks.py scripts/select_native_checks.sh \
             tests/test_ci_selection.py tests/test_proxy_rust_ci_events.py \

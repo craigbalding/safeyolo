@@ -325,6 +325,13 @@ help without the human renderer. Native source paths must belong to a declared
 program or input
 route. An unknown path alone or mixed with a known edit fails before build
 selection; it does not select full native CI.
+The tested Ubuntu package-source setup in `guest-test-inputs.yml` runs the
+existing package-source, workflow and artifact-receipt checks. The selector
+compares both complete workflow definitions. Only the exact source-selection
+change avoids native production; build, compiler, archive and artifact changes
+retain the producer's wider checks. Artifact reuse still compares the full
+producer recipe, including that setup. New or removed jobs and steps require
+classification before execution.
 Affected budget and direct MCP tests still run when shared code requires that
 wider build. They use its matching executables. Coord changes also retain the
 applicable macOS checks. Scheduled

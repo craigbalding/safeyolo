@@ -1058,22 +1058,102 @@ def test_shared_workflow_changes_only_select_hyperlight_for_a_producer(history, 
     root, base = history
     changed = root / path
     changed.parent.mkdir(parents=True)
+    workflow = select_ci_checks.parse_workflow_yaml((ROOT / path).read_text())
+    changed.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "classified native workflow base")
+    base = git(root, "rev-parse", "HEAD")
     if path == ".github/workflows/proxy-rust.yml":
-        workflow = select_ci_checks.parse_workflow_yaml((ROOT / path).read_text())
-        changed.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
-        git(root, "add", ".")
-        git(root, "commit", "-qm", "classified native workflow base")
-        base = git(root, "rev-parse", "HEAD")
         workflow["env"]["RUSTFLAGS"] = "--cfg fixture_build"
-        changed.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     else:
-        changed.write_text("# workflow fixture\n")
+        workflow["jobs"]["build"]["env"]["RUSTFLAGS"] = "--cfg fixture_build"
+    changed.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow changed")
     native = run_native(root, base, event)
     assert native["rust"] == "true"
     assert (native.get("hyperlight") == "true") is expect_adapter
     assert "focused-pr" in native_producers(native, event)
+
+
+@pytest.fixture
+def guest_workflow_history(history):
+    root, _ = history
+    path = root / select_ci_checks.GUEST_INPUT_WORKFLOW
+    path.parent.mkdir(parents=True)
+    current = select_ci_checks.parse_workflow_yaml((ROOT / select_ci_checks.GUEST_INPUT_WORKFLOW).read_text())
+    previous = copy.deepcopy(current)
+    # Reconstruct the three package-source hunks from PR #2066. Keep the
+    # actual build, archive, receipt and upload commands in both revisions.
+    for step in previous["jobs"]["build"]["steps"]:
+        if "apt_sources=" in step.get("run", ""):
+            step["run"] = "\n".join(line for line in step["run"].splitlines()
+                                    if not line.startswith(("ubuntu_sources=", "test -s ", "apt_sources="))) + "\n"
+            step["run"] = step["run"].replace(' "${apt_sources[@]}"', "").replace(" -o APT::Update::Error-Mode=any", "")
+    path.write_text(yaml.dump(previous, Dumper=WORKFLOW_DUMPER))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "original package-source setup")
+    return root, git(root, "rev-parse", "HEAD"), path, current
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("change", ["setup", "guest-build", "terminal-build", "runtime-recipe", "archive", "artifact",
+                                   "macos-build", "compiler", "mixed-policy", "mixed-shared", "mixed-site",
+                                   "new-step", "new-job", "header", "malformed", "unknown-path"])
+def test_guest_workflow_setup_selects_its_checks_and_preserves_recipe_consumers(guest_workflow_history, event, change):
+    root, base, path, workflow = guest_workflow_history
+    job = workflow["jobs"]["build"]
+    steps = {step.get("name"): step for step in job["steps"]}
+    commands = {"guest-build": "Build Linux guest executables and receipts", "terminal-build": "Build Linux guest terminal input",
+                "runtime-recipe": "Prepare the complete patched gVisor runtime", "archive": "Retain complete Linux production bundle"}
+    if change in commands:
+        steps[commands[change]]["run"] += "\nprintf 'changed recipe\\n'\n"
+    elif change == "artifact":
+        steps["Upload Linux host test inputs"]["with"]["path"] += "\nproxy/target/release/another-input"
+    elif change == "macos-build":
+        step = next(step for step in workflow["jobs"]["macos-host"]["steps"] if step.get("name") == "Build and check Mac host test inputs")
+        step["run"] = step["run"].replace("--locked", "--locked --no-default-features")
+    elif change == "compiler":
+        steps["Install Linux guest build tools"]["run"] = steps["Install Linux guest build tools"]["run"].replace("musl-tools", "different-compiler")
+    elif change.startswith("mixed-") or change == "unknown-path":
+        filename = {"mixed-policy": "proxy/src/policy/budgets.rs", "mixed-shared": ".cargo/config.toml",
+                    "mixed-site": "website/index.html", "unknown-path": "unclassified-input"}[change]
+        other = root / filename
+        other.parent.mkdir(parents=True, exist_ok=True)
+        other.write_text("candidate\n")
+    elif change == "new-step":
+        job["steps"].append({"name": "unclassified preparation", "run": "echo unknown"})
+    elif change == "new-job":
+        workflow["jobs"]["unclassified"] = {"runs-on": "ubuntu-latest", "steps": []}
+    elif change == "header":
+        workflow["unclassified"] = True
+    path.write_text("jobs: [broken" if change == "malformed" else yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", f"source setup with {change}")
+    if change in {"new-step", "new-job", "header", "malformed", "unknown-path"}:
+        with pytest.raises(subprocess.CalledProcessError) as failed:
+            run_native(root, base, event)
+        assert "Cannot select" in failed.value.stderr
+        assert not (root / ".git/native-selection").exists()
+        assert_no_native_producers({}, event, selector_failed=True)
+        return
+    native = run_native(root, base, event)
+    general, _ = run_general(root, base, event)
+    assert general["native_input_tests"] == "true"
+    if change != "mixed-shared":
+        assert general["package_tests"] == general["workflow_tests"] == "true"
+        assert general["harness_tests"] == general["cli"] == "false"
+    assert "Quick runner and workflow checks" in admitted_addon_steps(general, event)
+    if change in {"setup", "mixed-site"}:
+        assert native == {}
+        assert_no_native_producers(native, event)
+    elif change == "mixed-policy":
+        assert native_producers(native, event) == ["policy-control"]
+    else:
+        assert native["rust"] == native["macos"] == native["guest"] == "true"
+        assert "focused-pr" in native_producers(native, event)
+        assert native["hyperlight"] == "true"
+    assert (general["site"] == "true") is (change in {"mixed-site", "mixed-shared"})
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -1701,13 +1781,16 @@ def test_native_checkout_keeps_action_identity(history, event, replacement, reus
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("workflow_name,job_name", [("ci.yml", "ci-changes"), ("proxy-rust.yml", "native-changes")])
-@pytest.mark.parametrize("change", ["website", "budget", "unknown", "workflow", "general-workflow"])
+@pytest.mark.parametrize("change", ["website", "budget", "unknown", "workflow", "guest-workflow", "general-workflow"])
 def test_actual_selection_installs_yaml_only_for_workflow_changes(history, event, workflow_name, job_name, change):
     root, _ = history
     native = root / ".github/workflows/proxy-rust.yml"
     native.parent.mkdir(parents=True)
     definition = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())
     native.write_text(yaml.dump(definition, Dumper=WORKFLOW_DUMPER))
+    guest = native.with_name("guest-test-inputs.yml")
+    guest_definition = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/guest-test-inputs.yml").read_text())
+    guest.write_text(yaml.dump(guest_definition, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow parser base")
     base = git(root, "rev-parse", "HEAD")
@@ -1716,6 +1799,9 @@ def test_actual_selection_installs_yaml_only_for_workflow_changes(history, event
         native.write_text(yaml.dump(definition, Dumper=WORKFLOW_DUMPER))
     elif change == "general-workflow":
         (native.parent / "ci.yml").write_text("candidate\n")
+    elif change == "guest-workflow":
+        guest_definition["jobs"]["build"]["env"]["RUSTFLAGS"] = "--cfg fixture_build"
+        guest.write_text(yaml.dump(guest_definition, Dumper=WORKFLOW_DUMPER))
     else:
         path = root / ("website/index.html" if change == "website" else "proxy/src/policy/budgets.rs")
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1751,12 +1837,12 @@ def test_actual_selection_installs_yaml_only_for_workflow_changes(history, event
         assert result.returncode != 0 and not output.exists()
         return
     assert result.returncode == 0, result.stderr
-    needs_yaml = change == "workflow" or (change == "general-workflow" and job_name == "ci-changes")
+    needs_yaml = change in {"workflow", "guest-workflow"} or (change == "general-workflow" and job_name == "ci-changes")
     assert output.read_text() == f"changed={str(needs_yaml).lower()}\n"
     output.unlink()
     result = subprocess.run(["bash", "-e", "-c", select["run"]], cwd=root, env=environment,
                             capture_output=True, text=True)
-    if change == "workflow":
+    if change in {"workflow", "guest-workflow"}:
         assert result.returncode != 0 and "No module named 'yaml'" in result.stderr
         assert not output.exists()
         python.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' "$@"\n')
