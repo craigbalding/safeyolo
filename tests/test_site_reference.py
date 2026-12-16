@@ -8,7 +8,8 @@ import pytest
 from scripts.site_reference import page_text, reference_page, version_assets, write_agent_text
 
 
-def test_asset_versions_follow_only_the_referenced_file(tmp_path):
+@pytest.mark.parametrize("changed_asset", ("site.css", "search.js"))
+def test_asset_versions_follow_only_the_referenced_file(tmp_path, changed_asset):
     assets = tmp_path / "assets"
     assets.mkdir()
     css = assets / "site.css"
@@ -35,11 +36,14 @@ def test_asset_versions_follow_only_the_referenced_file(tmp_path):
     assert f"'/assets/search.js?v={js_hash}'" in first
     assert '"https://example.org/assets/search.js"' in first
 
+    assert build() == first
     (tmp_path / "dispatch.md").write_text("New edition")
     assert build() == first
-    css.write_bytes(b"body { color: red }")
-    updated = hashlib.sha256(css.read_bytes()).hexdigest()[:12]
-    assert build() == first.replace(css_hash, updated)
+    asset = assets / changed_asset
+    original = hashlib.sha256(asset.read_bytes()).hexdigest()[:12]
+    asset.write_bytes(asset.read_bytes() + b"\n/* changed */")
+    updated = hashlib.sha256(asset.read_bytes()).hexdigest()[:12]
+    assert build() == first.replace(original, updated)
 
 
 def test_cli_page_keeps_native_anchors_and_help(tmp_path):
