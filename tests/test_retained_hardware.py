@@ -247,19 +247,32 @@ pathlib.Path(sys.argv[sys.argv.index('--artifacts')+1]).write_text(json.dumps(sy
     assert not (tmp_path / "handoff.json").exists()
 
 
-@pytest.mark.parametrize("system,architecture,model,support,ssh_host,expected_exit", [
-    ("Darwin", "arm64", "Mac16,11", "1", "bristol", 0),
-    ("Darwin", "arm64", "Mac16,11", "0", "bristol", 1),
-    ("Darwin", "arm64", "Mac16,11", "unavailable", "bristol", 1),
-    ("Linux", "arm64", "Mac16,11", "1", "bristol", 1),
-    ("Darwin", "x86_64", "Mac16,11", "1", "bristol", 1),
-    ("Darwin", "arm64", "VirtualMac2,1", "1", "bristol", 1),
-    ("Darwin", "arm64", "Mac16,11", "1", "another-host", 1),
+@pytest.mark.parametrize("system,architecture,model,support,ssh_host,source,expected_exit", [
+    ("Darwin", "arm64", "Mac16,11", "1", "bristol", "pinned", 0),
+    ("Darwin", "arm64", "Mac16,11", "0", "bristol", "pinned", 1),
+    ("Darwin", "arm64", "Mac16,11", "unavailable", "bristol", "pinned", 1),
+    ("Linux", "arm64", "Mac16,11", "1", "bristol", "pinned", 1),
+    ("Darwin", "x86_64", "Mac16,11", "1", "bristol", "pinned", 1),
+    ("Darwin", "arm64", "VirtualMac2,1", "1", "bristol", "pinned", 1),
+    ("Darwin", "arm64", "Mac16,11", "1", "another-host", "pinned", 1),
+    ("Darwin", "arm64", "Mac16,11", "1", "bristol", "wrong-revision", 1),
+    ("Darwin", "arm64", "Mac16,11", "1", "bristol", "dirty", 1),
 ])
-def test_vz_preflight_requires_supported_physical_mac_on_same_host(system, architecture, model, support, ssh_host, expected_exit):
+def test_vz_preflight_checks_the_pinned_physical_ssh_target(tmp_path, system, architecture, model, support, ssh_host, source, expected_exit):
+    remote = tmp_path / "staged controller $literal"
+    remote.mkdir()
+    (remote / "tracked").touch()
+    subprocess.run(["git", "init", "-q", str(remote)], check=True)
+    subprocess.run(["git", "-C", str(remote), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(remote), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "controller"], check=True)
+    revision = subprocess.check_output(["git", "-C", str(remote), "rev-parse", "HEAD"], text=True).strip()
+    if source == "dirty":
+        (remote / "tracked").write_text("changed")
+    if source == "wrong-revision":
+        revision = "0" * 40
     wrapper = (ROOT / "tests/blackbox/hardware/run-vz.sh").read_text()
-    preflight = wrapper[wrapper.index('    test "$(uname -s)"'):wrapper.index("    check_ports >")]
-    prologue = '''set -euo pipefail
+    preflight = wrapper[wrapper.index("check_target() {"):wrapper.index("if [[ $trigger != collect ]]; then\n    \"$python\"")]
+    remote_prologue = '''set -euo pipefail
 uname() {
     if [[ $1 = -s ]]; then printf '%s\\n' "$VZ_TEST_SYSTEM";
     else printf '%s\\n' "$VZ_TEST_ARCHITECTURE"; fi
@@ -273,16 +286,79 @@ sysctl() {
         *) echo 'unknown oid' >&2; return 1 ;;
     esac
 }
-hostname() { printf 'bristol\\n'; }
-vz_ssh() { printf '%s\\n' "$VZ_TEST_SSH_HOST"; }
+hostname() { printf '%s\\n' "$VZ_TEST_SSH_HOST"; }
+'''
+    # The control caller is Linux. Only the SSH target's predicates may admit VZ.
+    prologue = '''set -euo pipefail
+remote=$1; controller=$2; VZ_RUNTIME_PATH=$PATH; VZ_HOSTNAME=bristol
+uname() { printf 'Linux\\n'; }
+hostname() { printf 'control\\n'; }
+sysctl() { echo 'sysctl called on control' >&2; return 1; }
+vz_ssh() { bash -c "$VZ_TEST_REMOTE_PROLOGUE"$'\\n'"$1"; }
 ssh_command=(vz_ssh)
 '''
-    result = subprocess.run(["bash", "-c", prologue + preflight + "\nprintf 'preflight-passed\\n'"],
+    result = subprocess.run(["bash", "-c", prologue + preflight + "\ncheck_target\nprintf 'preflight-passed\\n'", "preflight", str(remote), revision],
                             env=dict(os.environ, VZ_TEST_SYSTEM=system, VZ_TEST_ARCHITECTURE=architecture,
-                                     VZ_TEST_MODEL=model, VZ_TEST_SUPPORT=support, VZ_TEST_SSH_HOST=ssh_host),
+                                     VZ_TEST_MODEL=model, VZ_TEST_SUPPORT=support, VZ_TEST_SSH_HOST=ssh_host,
+                                     VZ_TEST_REMOTE_PROLOGUE=remote_prologue),
                             capture_output=True, text=True, timeout=5, check=False)
     assert result.returncode == expected_exit, result.stdout + result.stderr
     assert ("preflight-passed" in result.stdout) == (expected_exit == 0)
+    if expected_exit == 0:
+        assert f"controller={remote}\nrevision={revision}\n" in result.stdout
+        assert "hostname=bristol\nsystem=Darwin\narchitecture=arm64\nmodel=Mac16,11\nkern.hv_support=1\n" in result.stdout
+
+
+def test_vz_remote_commands_use_staged_paths_and_keep_publication_on_control(tmp_path):
+    calls = tmp_path / "calls.jsonl"
+    interpreter = tmp_path / "remote python"
+    interpreter.write_text(f'''#!{sys.executable}
+import json, os, sys
+with open({str(calls)!r}, "a") as stream:
+    stream.write(json.dumps({{"argv":sys.argv[1:], "credential":os.environ.get("GH_TOKEN")}}) + "\\n")
+''')
+    interpreter.chmod(0o755)
+    wrapper = (ROOT / "tests/blackbox/hardware/run-vz.sh").read_text()
+    ports = wrapper[wrapper.index("check_ports() {"):wrapper.index("check_target() {")]
+    launch = wrapper[wrapper.index("    env_options=("):wrapper.index("else\n    launched=1; cleanup=unverified")]
+    observe = wrapper[wrapper.index("printf -v command", wrapper.index("limit=$((SECONDS")):wrapper.index("while (( SECONDS")]
+    cleanup = wrapper[wrapper.index("printf -v command", wrapper.index("stage=cleanup; cleanup=failed")):wrapper.index("cleanup=verified; stage=report")]
+    prologue = '''set -euo pipefail
+trusted=/control/checkout; remote='/bristol/staged controller $literal'
+VZ_PYTHON=$1; attempt=$2; work=/owned/work; states=/owned/states
+controller=full-controller-sha; input_digest=selection-digest
+VZ_RUNTIME_PATH=$PATH; VZ_NATS_BINARY=/owned/nats; VZ_CA_BUNDLE=/owned/ca; VZ_LOCK=/protected/lock
+ssh_command=(bash -c)
+'''
+    result = subprocess.run(["bash", "-c", prologue + ports + '\ncheck_ports\n' + launch + observe +
+                             '\n"${ssh_command[@]}" "$command"\n' + cleanup, "remote", str(interpreter), str(tmp_path)],
+                            env=dict(os.environ, GH_TOKEN="private-control-marker"), capture_output=True, text=True, timeout=5, check=False)
+    assert result.returncode == 0, result.stdout + result.stderr
+    records = [json.loads(line) for line in calls.read_text().splitlines()]
+    assert len(records) == 5
+    remote = "/bristol/staged controller $literal"
+    assert records[0]["argv"] == records[4]["argv"] == ["-I", "-B", f"{remote}/tests/blackbox/hardware/publish_results.py", "ports"]
+    launch_args = records[1]["argv"]
+    assert launch_args[:3] == ["-I", "-B", "-c"]
+    assert launch_args[4:9] == [f"{remote}/tests/blackbox/harness", "/owned/work", "/bin/bash", f"{remote}/tests/blackbox/hardware/run-vz.sh", "__execute"]
+    assert records[1]["credential"] is None
+    assert records[2]["argv"] == ["-I", "-B", f"{remote}/tests/blackbox/hardware/vz_watchdog.py", "observe", "/owned/work"]
+    assert records[3]["argv"] == ["-I", "-B", f"{remote}/tests/blackbox/harness/macos_process_argv.py", "--owned-roots", "502", "/owned/work", "/owned/states"]
+    assert "/control/checkout" not in calls.read_text()
+
+
+@pytest.mark.parametrize("target", ["recorded-target", "changed-target"])
+def test_vz_collection_refuses_a_changed_target_and_keeps_original_evidence(tmp_path, target):
+    original = tmp_path / "target-preflight-private.log"
+    original.write_text("recorded-target\n")
+    wrapper = (ROOT / "tests/blackbox/hardware/run-vz.sh").read_text()
+    start = wrapper.index("    launched=1; cleanup=unverified\n    check_target")
+    collect = wrapper[start:wrapper.index("\nfi\nlimit=", start)]
+    result = subprocess.run(["bash", "-c", 'set -euo pipefail\nattempt=$1; target=$2\ncheck_target() { printf "%s\\n" "$target"; }\n' + collect,
+                             "collect", str(tmp_path), target], capture_output=True, text=True, timeout=5, check=False)
+    assert (result.returncode == 0) == (target == "recorded-target"), result.stdout + result.stderr
+    assert original.read_text() == "recorded-target\n"
+    assert (tmp_path / "target-collection-private.log").read_text() == target + "\n"
 
 
 def test_vz_launcher_carries_explicit_linux_guest_probe_paths(tmp_path):
@@ -409,7 +485,7 @@ def test_vz_transfer_copies_guest_readable_offline_files(tmp_path, missing, supp
         inputs.symlink_to(supplier, target_is_directory=True)
     # Execute the actual SSH transfer block locally; no product or VM runs.
     wrapper = (ROOT / "tests/blackbox/hardware/run-vz.sh").read_text()
-    transfer = wrapper[wrapper.index("    printf -v command 'set -euo pipefail; export PATH"):wrapper.index("    env_options=(")]
+    transfer = wrapper[wrapper.index("    printf -v command 'set -euo pipefail; export PATH=%q; tar -xf"):wrapper.index("    env_options=(")]
     setup = 'umask 077; work=$1; VZ_TEST_ENV=$2; VZ_OFFLINE_TEST_INPUTS=$3; attempt=$4; VZ_RUNTIME_PATH=$5; ssh_command=(bash -c)\n'
     verified_tools = tmp_path / "verified tools"
     incoming_tools = tmp_path / "incoming-tools"

@@ -3,7 +3,6 @@
 set -euo pipefail
 umask 077
 trusted=$(cd -- "$(dirname -- "$0")/../../.." && pwd -P)
-script=$trusted/tests/blackbox/hardware/run-vz.sh
 
 if [[ ${1:-} = __execute ]]; then
     shift
@@ -21,7 +20,7 @@ source "${VZ_DEPLOYMENT_ENV:-/etc/safeyolo-hardware/vz.env}"
 python=${HARDWARE_PYTHON:-python3}
 root=${VZ_ATTEMPTS:?Set the trusted private attempt directory outside sy-agent authority}
 publisher=$trusted/tests/blackbox/hardware/publish_results.py
-watchdog=$trusted/tests/blackbox/hardware/vz_watchdog.py
+remote=${VZ_CONTROLLER:?Set the pinned staged Bristol controller checkout}
 ssh_command=(ssh -F "${VZ_SSH_CONFIG:?Set the existing sy-agent SSH configuration}" -o BatchMode=yes seatbelt-mac)
 trigger=${1:-}; shift || true
 selection=()
@@ -64,7 +63,26 @@ finish() {
 trap finish EXIT
 check_ports() {
     local command
-    printf -v command '%q ' "$VZ_PYTHON" -I -B "$publisher" ports
+    printf -v command '%q ' "$VZ_PYTHON" -I -B "$remote/tests/blackbox/hardware/publish_results.py" ports
+    "${ssh_command[@]}" "$command"
+}
+check_target() {
+    local command
+    printf -v command 'set -euo pipefail; export PATH=%q
+host=$(hostname -s); system=$(uname -s); architecture=$(uname -m)
+model=$(sysctl -n hw.model); support=$(sysctl -n kern.hv_support)
+revision=$(git -C %q rev-parse HEAD)
+changes=$(git -C %q status --porcelain)
+printf "hostname=%%s\\nsystem=%%s\\narchitecture=%%s\\nmodel=%%s\\nkern.hv_support=%%s\\ncontroller=%%s\\nrevision=%%s\\n" "$host" "$system" "$architecture" "$model" "$support" %q "$revision"
+test "$host" = %q
+test "$system" = Darwin
+test "$architecture" = arm64
+[[ $model = Mac* ]]
+test "$support" = 1
+test "$revision" = %q
+test -z "$changes"' \
+        "${VZ_RUNTIME_PATH:?Set the verified offline runtime PATH}" "$remote" "$remote" "$remote" \
+        "${VZ_HOSTNAME:?Set the verified Bristol short hostname}" "$controller"
     "${ssh_command[@]}" "$command"
 }
 if [[ $trigger != collect ]]; then
@@ -73,11 +91,7 @@ if [[ $trigger != collect ]]; then
     input_digest=$("$python" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$attempt/inputs/selection.json")
     printf '%s\n' "$input_digest" > "$attempt/input-selection.sha256"
     stage=preflight
-    test "$(uname -s)" = Darwin
-    test "$(uname -m)" = arm64
-    [[ $(sysctl -n hw.model) = Mac* ]]
-    test "$(sysctl -n kern.hv_support)" = 1
-    test "$("${ssh_command[@]}" 'hostname -s')" = "$(hostname -s)"
+    check_target > "$attempt/target-preflight-private.log" 2>&1
     check_ports > "$attempt/port-preflight-private.log" 2>&1
     # Only finished host/guest bytes and the pinned controller source move.
     # Test dependencies are preinstalled separately; Tart is not a nightly builder.
@@ -104,16 +118,18 @@ if [[ $trigger != collect ]]; then
     env_options+=(SSL_CERT_FILE="${SSL_CERT_FILE:-${VZ_CA_BUNDLE:?Set readable public CA trust}}" REQUESTS_CA_BUNDLE="${REQUESTS_CA_BUNDLE:-$VZ_CA_BUNDLE}")
     printf -v command '%q ' env -i "${env_options[@]}" "$VZ_PYTHON" -I -B -c \
         'import json,subprocess,sys; sys.path.insert(0,sys.argv[1]); from process_identity import process_start_token; log=open(sys.argv[2]+"/runner-private.log","xb"); child=subprocess.Popen(sys.argv[3:],stdin=subprocess.DEVNULL,stdout=log,stderr=log,start_new_session=True); open(sys.argv[2]+"/local.json","x").write(json.dumps({"pid":child.pid,"start_token":process_start_token(child.pid)}))' \
-        "$trusted/tests/blackbox/harness" "$work" /bin/bash "$script" __execute "$VZ_PYTHON" \
+        "$remote/tests/blackbox/harness" "$work" /bin/bash "$remote/tests/blackbox/hardware/run-vz.sh" __execute "$VZ_PYTHON" \
         "${VZ_LOCK:?Set a protected host-local lock readable by sy-agent}" "$work" "$controller" "$input_digest" \
         --states "$states" --timeout "${VZ_RUN_TIMEOUT:-10800}" --grace "${VZ_STOP_GRACE:-30}"
     stage=execution; cleanup=unverified; launched=1
     "${ssh_command[@]}" "$command" > "$attempt/launch-private.log" 2>&1
 else
     launched=1; cleanup=unverified
+    check_target > "$attempt/target-collection-private.log" 2>&1
+    cmp "$attempt/target-preflight-private.log" "$attempt/target-collection-private.log"
 fi
 limit=$((SECONDS + ${VZ_OBSERVER_TIMEOUT:-10920}))
-printf -v command '%q ' "$VZ_PYTHON" -I -B "$watchdog" observe "$work"
+printf -v command '%q ' "$VZ_PYTHON" -I -B "$remote/tests/blackbox/hardware/vz_watchdog.py" observe "$work"
 while (( SECONDS < limit )); do
     observed=0
     "${ssh_command[@]}" "$command" > "$attempt/vz-supervision-private.tmp" 2> "$attempt/observer-private.log" || observed=$?
@@ -133,7 +149,7 @@ while (( SECONDS < limit )); do
 done
 test -f "$attempt/observed-exit"
 stage=cleanup; cleanup=failed
-printf -v command '%q ' "$VZ_PYTHON" -I -B "$trusted/tests/blackbox/harness/macos_process_argv.py" --owned-roots 502 "$work" "$states"
+printf -v command '%q ' "$VZ_PYTHON" -I -B "$remote/tests/blackbox/harness/macos_process_argv.py" --owned-roots 502 "$work" "$states"
 "${ssh_command[@]}" "$command" > "$attempt/process-check-private.json" 2> "$attempt/process-check-private.log"
 check_ports > "$attempt/port-check-private.log" 2>&1
 cleanup=verified; stage=report
