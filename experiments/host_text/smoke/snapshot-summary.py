@@ -1,9 +1,10 @@
 """Summarize the paired driver experiment. Ignore warmup round zero."""
+import sys
 from itertools import product
 from statistics import median
-import sys
 
-lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+with open(sys.argv[1], encoding="utf-8") as source:
+    lines = source.read().splitlines()
 if "smoke_failed=0" not in lines or not any(line.startswith("isolation verified") for line in lines):
     sys.exit("Missing successful isolation or smoke result")
 rows = {}
