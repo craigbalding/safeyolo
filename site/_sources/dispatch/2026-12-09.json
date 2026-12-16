@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-09",
+    "end": "2026-12-09"
+  },
+  "definitions": {
+    "Coord": "SafeYOLO's system for coordinating agent and operator work, retaining results and recording independent acceptance."
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "What supports a conclusion?",
+          "title": "Coord assessments move beyond software delivery",
+          "body": "SafeYOLO is extending Coord to work such as procurement, research and operations. Today's merged source connects a selected set of requirements to exact supporting records and delegated results. It distinguishes accounting for every requirement from meeting those requirements and accepting the work. That matters for research: a well-supported inconclusive result can fulfill an assignment without turning uncertainty into a positive finding. Four runnable examples exercise venue selection, conflicting research sources, operations reconciliation and bounded monitoring. They assess synthetic inputs; they do not book a venue, change a setting or start a recurring monitor. The source increments have independent acceptance. A supported release and the full installed qualification remain pending.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Criterion assessment implementation",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1950"
+            },
+            {
+              "kind": "pr",
+              "label": "Four runnable adoption examples",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1951"
+            },
+            {
+              "kind": "document",
+              "label": "Adoption guide and availability limits",
+              "url": "https://github.com/craigbalding/safeyolo/blob/b356adec828bceeed9b12f3aec3abab12837d939/docs/coord-adoption.md"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "lens_caught",
+      "items": [
+        {
+          "title": "A supporting record can hide a missing source",
+          "body": "Independent review found a gap in that assessment path. A domain-specific record supported a criterion, but the record itself depended on an unavailable source. The dependency was declared and indexed. Evaluation nevertheless stopped when it encountered a record outside the built-in shared types. The assessment appeared eligible, and native approval succeeded in the isolated test. Lens, SafeYOLO's independent reviewer, used a minimized input to reproduce the failure. A built-in record with the same missing source correctly failed, which isolated the traversal gap. The repair follows declared dependency edges before returning for a domain-specific type. Independent tests then observed refusal with the source missing and successful approval after the exact source was retained.",
+          "attribution": "lens_review_finding",
+          "snippet": {
+            "language": "rust",
+            "code": "self.record(edge.target, result)?;"
+          },
+          "lesson": "Checking the record named as support is insufficient when that record relies on other required sources. Follow the declared dependencies, and keep unavailable support explicit.",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Original independent finding",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1950#issuecomment-7541797374"
+            },
+            {
+              "kind": "pr",
+              "label": "Independent verification of the repair",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1950#issuecomment-7542460399"
+            },
+            {
+              "kind": "document",
+              "label": "Dependency traversal before the domain-type return",
+              "url": "https://github.com/craigbalding/safeyolo/blob/b356adec828bceeed9b12f3aec3abab12837d939/proxy/records/src/assessment.rs#L348-L364"
+            },
+            {
+              "kind": "pr",
+              "label": "Final source acceptance and limits",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1950#issuecomment-7542775631"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
