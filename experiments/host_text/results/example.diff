@@ -1,0 +1,20 @@
+PREVIEW ONLY   synthetic files   2 changed
+Intent "Raise report timeouts and retries"
+--- a/service.conf
++++ b/service.conf
+@@ -1,6 +1,6 @@
+ # café
+ [reports]
+-timeout=30
+-retries=2
++timeout=120
++retries=5
+ [other]
+ timeout=30
+--- a/proxy.conf
++++ b/proxy.conf
+@@ -1,3 +1,3 @@
+ location /reports {
+-    proxy_read_timeout 30s;
++    proxy_read_timeout 120s;
+ }

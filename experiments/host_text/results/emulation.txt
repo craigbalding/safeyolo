@@ -1,0 +1,18 @@
+9553 blocks
+60475 blocks
+crw-------    1 0        0          10, 232 Dec 16 06:57 /dev/kvm
+Core output="name=example\ntimeout=120\n"
+direct busybox
+timeout=120
+guest exit=0 output="timeout=120\n" stderr=""
+pipeline busybox
+timeout=120
+guest exit=0 output="timeout=120\n" stderr=""
+direct toybox
+timeout=120
+guest exit=0 output="timeout=120\n" stderr=""
+pipeline toybox
+timeout=120
+guest exit=0 output="timeout=120\n" stderr=""
+smoke_failed=0
+[   10.094829] reboot: Power down

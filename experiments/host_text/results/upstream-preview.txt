@@ -1,0 +1,47 @@
+Smoke host profile release
+d80f3ec672c606fa5abb058f1d9b9a665a2cccba2e6448488c5802e218f18cd5
+0f05a8a77776302297e09006088d7b0404fabd43444a80647e6a1450fe698171
+3227 blocks
+Inner initrd bytes 1652224
+27854 blocks
+crw-------    1 0        0          10, 232 Dec 16 07:44 /dev/kvm
+PREVIEW ONLY   synthetic files   2 changed
+Intent "Raise report timeouts and retries"
+--- a/service.conf
++++ b/service.conf
+@@ -1,6 +1,6 @@
+ # café
+ [reports]
+-timeout=30
+-retries=2
++timeout=120
++retries=5
+ [other]
+ timeout=30
+--- a/proxy.conf
++++ b/proxy.conf
+@@ -1,3 +1,3 @@
+ location /reports {
+-    proxy_read_timeout 30s;
++    proxy_read_timeout 120s;
+ }
+Manifest {"files":[{"candidate_sha256":"2e0226e19e797fd0244f73aef865d9400e9a144dfef9b48128afd0451a769f96","original_sha256":"6d3ede21c4c4ea1ef5f5370c8127cf229d1439b4b1589fea5e03f85e9dafbc37","path":"service.conf"},{"candidate_sha256":"d12edb62ba731d7605608296fa7fc03746a650d0129fa649c074bcb7a6243285","original_sha256":"69b0f840c63b25dbb13930d6d5ab234617ae1a01ffbb9c88d2fcf87ecf6122f6","path":"proxy.conf"}],"intent":"Raise report timeouts and retries","script_sha256":"806f87166ee0172ba678c3ab42d2f8296563a0285a81e061a7cc74c2dd93f0f1"}
+testing toolkit
+verified toolkit
+testing sort
+verified sort
+testing quote
+verified quote
+testing crlf
+verified crlf
+testing fields
+verified fields
+verified no-op
+rejected GNU grep -P: guest exit 2, discarded stage
+rejected diagnostic: guest diagnostics, discarded stage
+rejected partial: guest exit 2, discarded stage
+rejected extra: unexpected staged file set
+rejected deleted: unexpected staged file set
+rejected invalid: guest exit 1, discarded stage
+smoke_failed=0
+[   18.999733] reboot: Power down
