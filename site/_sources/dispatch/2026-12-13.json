@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-13",
+    "end": "2026-12-13"
+  },
+  "definitions": {
+    "Coord": "SafeYOLO's system for coordinating agent and operator work, retaining results and recording decisions."
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Make the decision visible",
+          "title": "Read coordination results without switching to JSON",
+          "body": "SafeYOLO lets an operator inspect work, results and reviews through Coord. The terminal view previously omitted decision details that the structured JSON response already contained. A merged change gives outputs and review evidence their own tables. Operators can now see an output's generation and execution outcome, whether evidence applies to the current output, and a related review's kind and resolution state. Work detail also shows the assignee, claim holder and expiry, including absent claims and claims that never expire. Pagination names the option needed to read the next page. These details help an operator distinguish an execution result from an acceptance decision, and current evidence from a review of an earlier candidate. Existing command inputs and JSON responses stay unchanged.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Merged terminal output change",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2001"
+            },
+            {
+              "kind": "document",
+              "label": "Output, review and claim rendering",
+              "url": "https://github.com/craigbalding/safeyolo/blob/88db76421ff43f8e314e598f0ae2c56404995d06/proxy/src/operator_cli/src/operator_output.rs"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "worth_knowing",
+      "items": [
+        {
+          "title": "A connection status needs an explanation",
+          "body": "The same change expands federation checks, which inspect connections between SafeYOLO instances. Text distinguishes saved configuration from the active endpoint, authentication from owner permission, and notification availability from retained delivery. Available recovery guidance appears alongside those observations. Independent review exercised 36 renderer invocations across terminal and redirected output, including reachable-but-denied access and unknown notification delivery. Each JSON result matched its input. That verifies how the renderer presents supplied evidence. Live broker, installed-package and platform journeys were not repeated; the display change does not establish that a connection works or that an instance has upgraded.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Independent review and verification limits",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2001#issuecomment-7668106828"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
