@@ -763,7 +763,7 @@ paths = ["tests/proxy_contracts/test_native_host_journeys.py", "tests/proxy_cont
 reason = "Host CLI selection, ingress reload, lab recovery and ephemeral-instance process cleanup. These tests do not create an agent sandbox or assert an additional BB control."
 
 [[out_of_scope]]
-paths = ["tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py"]
+paths = ["tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py", "tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py"]
 reason = "Descriptive policy read, parse and compilation accounting for #2098. The fixture checks its workload and observers; it claims no additional BB security control."
 
 [[witnesses]]

@@ -4423,6 +4423,7 @@ Host CLI selection, ingress reload, lab recovery and ephemeral-instance process 
 Descriptive policy read, parse and compilation accounting for #2098. The fixture checks its workload and observers; it claims no additional BB security control.
 
 - [`tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py`](../tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py)
+- [`tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py`](../tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py)
 
 Guest artifact publication, preparation, scheduling and supporting contracts; no additional running sandbox-control witness is claimed. These source and workflow tests remain selected by their maintained CI lanes.
 

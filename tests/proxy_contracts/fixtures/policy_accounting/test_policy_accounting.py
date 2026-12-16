@@ -133,8 +133,8 @@ def measure(instance, native_log, file_log, label, action, *, repetitions=3):
             "policy_unchanged": True}
 
 
-@pytest.mark.parametrize("large", [False, True], ids=["small", "317kb"])
-def test_real_proxy_policy_accounting(tmp_path, monkeypatch, large):
+def configure_policy_observers(tmp_path, monkeypatch):
+    """Apply the same independent file observer to each owned proxy child."""
     observer = tmp_path / "policy-file-observer.so"
     subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared",
                     str(Path(__file__).with_name("policy_file_observer.c")), "-o", str(observer)], check=True)
@@ -145,6 +145,12 @@ def test_real_proxy_policy_accounting(tmp_path, monkeypatch, large):
     monkeypatch.setenv("SAFEYOLO_POLICY_FILE_LOG", str(file_log))
     monkeypatch.setenv("LD_PRELOAD", str(observer))
     monkeypatch.setenv("SAFEYOLO_NATS_TEST_INSTANCE", f"policy-baseline-{tmp_path.name}")
+    return native_log, file_log
+
+
+@pytest.mark.parametrize("large", [False, True], ids=["small", "317kb"])
+def test_real_proxy_policy_accounting(tmp_path, monkeypatch, large):
+    native_log, file_log = configure_policy_observers(tmp_path, monkeypatch)
     result = {"platform": platform.platform(), "machine": platform.machine(),
               "test_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
               "instrumented": os.environ.get("SAFEYOLO_POLICY_ACCOUNTING_EXPECT") == "1",

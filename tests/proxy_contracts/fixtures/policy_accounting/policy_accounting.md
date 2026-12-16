@@ -96,3 +96,28 @@ that proxy or edit its policy to run this fixture.
 Migration owners can reuse the fixture and accounting with their changed paths.
 Their zero-read and zero-compilation assertions must cover their real request
 boundary. Do not turn the baseline's bad counts into expected product behavior.
+
+## Measure the Work page
+
+With the same binary selection, run `test_work_page.py` in this directory through
+the same pytest command. It runs three separate native instances: small,
+same-size comment-padded, and structured with 5,000 unrelated agents. Initial
+readiness completes policy activation before fixture setup and measurement.
+No policy change overlaps the controls.
+
+Each instance has 40 open Work items, two claimed items, two completed items,
+two cancelled items, five current signals and two named workers. The fixture
+checks full and paginated lists, all four state filters, current signals, and
+the worker labels. Each route has three samples. The fixed refresh launches
+four filtered Work lists concurrently with page limit 100. It then reads
+current signals, followed by room state. Each batch also has three samples.
+
+`work-page-accounting.json` contains per-route counters, proxy CPU, client
+connection setup, request time, JavaScript Object Notation (JSON) decoding,
+and end-to-end batch times. Decoding occurs in the persistent Python driver.
+There is no per-call executable startup. Four client threads start
+before measurement. The reported scheduling and validation cost is batch wall
+time minus the longest of the four list calls and the two serial calls. It
+includes the driver's result assertions. Application rendering is excluded.
+Keep this six-call workload fixed for the proxy comparison. An unfiltered list
+is measured separately; it does not replace that refresh.
