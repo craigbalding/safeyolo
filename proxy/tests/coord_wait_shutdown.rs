@@ -344,6 +344,11 @@ fn assert_wait_shutdown_audit(before: &[String], after: &[String], instance_id: 
         json!({
             "client_connection_id": open["details"]["connection_id"],
             "server_connection_id": null,
+            "connect_request_id": null,
+            "route": null,
+            "prepared_status": null,
+            "upstream_status": null,
+            "first_failure": null,
             "instance_id": instance_id,
             "runtime_id": instance_id,
             "attribution": open["details"]["attribution"],
