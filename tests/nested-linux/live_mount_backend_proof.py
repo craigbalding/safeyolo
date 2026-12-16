@@ -291,7 +291,7 @@ def run_proof(root: Path, base: Path, candidate: str | None = None,
                                       "static_init_done": (directory / "status/static-init-done").exists()}
             save()
             assert failed_start.returncode != 0
-            assert "/etc/hostname/impossible" in failed_start.stderr
+            assert "guest extra-mount check failed: safeyolo-guest: Not a directory (os error 20)" in failed_start.stderr
             assert len(failed_run["linux"]["extra_shares"]) == 1, "first attachment must have reached its Gofer"
             assert failed_run["linux"]["extra_shares"][0]["state"] == "removed"
             assert "error" not in failed_run["linux"]["extra_shares"][0], "the first share must have attached before the injected failure"
