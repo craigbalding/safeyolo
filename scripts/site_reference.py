@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Build the website CLI page and Markdown companions and agent indexes from generated HTML."""
+"""Prepare website assets and the CLI page, then generate Markdown companions and agent indexes."""
 
 import argparse
+import hashlib
 import html
 import re
 import subprocess
@@ -17,7 +18,28 @@ DESCRIPTION = re.compile(r'<meta name="description" content="([^"]*)">')
 INDEX = re.compile(r'<link rel="describedby" href="([^"]+)">')
 SECTIONS = ("how-it-works", "journey")
 LABEL = re.compile(r"""\baria-label=(["'])(.*?)\1""", re.I | re.S)
+ASSET_URL = re.compile(
+    r"""(<(?:link|script)\b[^>]*?\s(?:href|src)\s*=\s*)(["'])(/assets/[^"'?#]+\.(?:css|js))\2""", re.I
+)
 
+
+def version_assets(site):
+    """Version local styles and scripts in the assembled Jekyll sources."""
+    versions = {
+        "/" + path.relative_to(site).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+        for path in (site / "assets").rglob("*")
+        if path.suffix in {".css", ".js"}
+    }
+
+    def versioned(match):
+        prefix, quote, url = match.groups()
+        return f"{prefix}{quote}{url}?v={versions[url]}{quote}"
+
+    for path in site.rglob("*.html"):
+        source = path.read_text(encoding="utf-8")
+        updated = ASSET_URL.sub(versioned, source)
+        if updated != source:
+            path.write_text(updated, encoding="utf-8")
 
 
 def reference_page(reference, destination):
@@ -168,14 +190,15 @@ def write_agent_text(site):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    reference = commands.add_parser("reference")
-    reference.add_argument("input", type=Path)
-    reference.add_argument("output", type=Path)
+    assemble = commands.add_parser("assemble")
+    assemble.add_argument("input", type=Path)
+    assemble.add_argument("site", type=Path)
     agent_text = commands.add_parser("agent-text")
     agent_text.add_argument("site", type=Path)
     args = parser.parse_args()
-    if args.command == "reference":
-        reference_page(args.input.read_text(encoding="utf-8"), args.output)
+    if args.command == "assemble":
+        version_assets(args.site)
+        reference_page(args.input.read_text(encoding="utf-8"), args.site / "cli/index.html")
     else:
         write_agent_text(args.site)
 
