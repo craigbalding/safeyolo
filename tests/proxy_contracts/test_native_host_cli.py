@@ -311,15 +311,20 @@ def test_service_reload_readback_retains_accepted_routes_and_reports_backup_reco
         problem = rejected["catalogue_reload"]["problems"][0]
         assert "duplicate service name" in problem["reason"]
         assert backup.name in problem["reason"] and primary.name in problem["reason"]
+        value(cli(root, "policy", "apply", root / "policy.toml"))
+        assert value(cli(root, "services", "show", "sample-api"))["catalogue_reload"] == rejected["catalogue_reload"]
         listed = value(cli(root, "services", "list"))
         assert listed["catalogue_reload"] == rejected["catalogue_reload"]
         assert next(row for row in listed["services"] if row["definition"]["name"] == "sample-api")["definition"] == definition
         human = cli(root, "services", "show", "sample-api", human=True)
         assert human.returncode == 0
         for expected in ("rejected", "Accepted runtime definition", backup.name, primary.name,
-                         "GET /accepted", "non-YAML suffix", str(primary)):
+                         "GET /accepted", "non-YAML suffix", "Source:"):
             assert expected in human.stdout
         assert "GET /saved" not in human.stdout
+        human_list = cli(root, "services", "list", human=True)
+        assert human_list.returncode == 0
+        assert "rejected" in human_list.stdout and backup.name in human_list.stdout and primary.name in human_list.stdout
         instance = SimpleNamespace(root=root, environment={**os.environ, "NO_COLOR": "1"})
         with terminal(instance, ["services", "show", "sample-api"]) as (process, _, until):
             shown = until(b"GET /accepted")
