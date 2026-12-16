@@ -41,7 +41,11 @@ async function loadSearchPages(term) {
     const required = url.origin === location.origin && url.pathname.startsWith('/pagefind/');
     try {
       const response = await originalFetch(...args);
-      if (required && !response.ok) failed = true;
+      if (required) {
+        if (!response.ok) failed = true;
+        // Pagefind can also swallow a failure while reading the response body.
+        else await response.clone().arrayBuffer();
+      }
       return response;
     } catch (error) {
       if (required) failed = true;
