@@ -1201,6 +1201,8 @@ def test_pages_recovers_exact_base_for_a_multi_commit_push(history):
 @pytest.mark.parametrize("paths, expected", [
     (["jobs/hyperlight-host/src/main.rs"], ["hyperlight-adapter"]),
     (["jobs/hyperlight-host/Cargo.lock"], ["hyperlight-adapter"]),
+    (["jobs/hyperlight-host/Cargo.toml"], ["hyperlight-adapter"]),
+    (["jobs/hyperlight-host/src/text.rs"], ["hyperlight-adapter"]),
     ([".github/workflows/hyperlight-adapter.yml"], ["hyperlight-adapter"]),
     (["jobs/hyperlight-host/vendor/hyperlight-host/src/lib.rs", "site/index.md"], ["hyperlight-adapter"]),
     (["proxy/src/jobs/hyperlight.rs"], ["hyperlight-adapter", "focused-pr", "macos-pr"]),
@@ -3023,6 +3025,82 @@ def test_separate_inputs_pass_the_trusted_pr_guard(history, workflow_name, job_n
                             env=dict(os.environ, BASE=base, HEAD=git(root, "rev-parse", "HEAD"),
                                      BASH_ENV=os.devnull))
     assert result.returncode == 0, result.stderr
+
+
+# The complete research inventory from #2075, independent of the classifier.
+HOST_TEXT_RESEARCH_PATHS = [
+    f"experiments/host_text/{path}" for path in """
+    Cargo.lock Cargo.toml README.md build.sh hardware.py measure.py payload.py probe.rs
+    results/emulation.txt results/example.diff results/glibc-preview.txt results/musl-preview.txt
+    results/musl-stream.txt results/nommu.txt results/snapshot.csv results/snapshot.jsonl
+    results/stock-shell.txt results/text.csv results/text.jsonl results/upstream-compare.txt
+    results/upstream-preview.txt results/upstream-snapshot.md results/upstream-snapshot.txt results/upstream.md
+    smoke/Cargo.lock smoke/Cargo.toml smoke/build-busybox.sh smoke/build-driver.sh smoke/build-text.sh
+    smoke/core/Cargo.lock smoke/core/Cargo.toml smoke/core/src/main.rs smoke/emulate.sh
+    smoke/make-image.sh smoke/preview.sh smoke/reports.sh smoke/snapshot-summary.py
+    smoke/src/main.rs smoke/src/preview.rs smoke/src/snapshot.rs smoke/src/stage.rs
+    smoke/toolkit.sh smoke/upstream.sh summary.py test_installed.py test_reports.py
+    """.split()
+]
+
+
+@pytest.mark.parametrize("workflow_name,job_name,step_id", [
+    ("ci.yml", "ci-changes", "classify-trusted"),
+    ("proxy-rust.yml", "native-changes", "classify-trusted"),
+    ("proxy-assurance.yml", "source-drift", "scope"),
+])
+@pytest.mark.parametrize("case", ["research", "complete", "unknown", "unlisted-research"])
+def test_host_text_inputs_use_trusted_classification_and_real_consumers(history, workflow_name, job_name, step_id, case):
+    root, _ = history
+    scripts = root / "scripts"
+    scripts.mkdir()
+    for name in ("select_ci_checks.py", "select_codeql_checks.py"):
+        shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "trusted host text classification")
+    base = git(root, "rev-parse", "HEAD")
+    paths = list(HOST_TEXT_RESEARCH_PATHS)
+    with_native = case != "research"
+    if with_native:
+        paths += ["jobs/hyperlight-host/Cargo.lock", "jobs/hyperlight-host/Cargo.toml",
+                  "jobs/hyperlight-host/src/main.rs", "jobs/hyperlight-host/src/text.rs"]
+    unknown = {"unknown": "unclassified-build-input", "unlisted-research": "experiments/host_text/unlisted.py"}.get(case)
+    if unknown:
+        paths.append(unknown)
+    for path in paths:
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "host text inputs")
+    head = git(root, "rev-parse", "HEAD")
+    steps = load_workflow(ROOT / ".github/workflows" / workflow_name)["jobs"][job_name]["steps"]
+    gate = next(step for step in steps if step.get("id") == step_id)
+    environment = dict(os.environ, BASE=base, HEAD=head, EXPECTED_BASE=base, EXPECTED_HEAD=head,
+                       GITHUB_OUTPUT=str(root / ".git/scope"), BASH_ENV=os.devnull)
+    workspace = root
+    if workflow_name == "proxy-assurance.yml":
+        workspace = root / ".git/assurance-workspace"
+        workspace.mkdir()
+        git(workspace, "clone", "--quiet", "--shared", str(root), "trusted")
+        git(workspace / "trusted", "checkout", "--quiet", "--detach", base)
+        (workspace / "candidate").symlink_to(root, target_is_directory=True)
+        environment["GITHUB_WORKSPACE"] = str(workspace)
+    result = subprocess.run(["bash", "-e", "-c", gate["run"]], cwd=workspace,
+                            capture_output=True, text=True, env=environment)
+    if unknown:
+        assert result.returncode != 0
+        assert f"unclassified CI input {unknown!r}" in result.stderr
+        assert not Path(environment["GITHUB_OUTPUT"]).exists()
+        return
+    assert result.returncode == 0, result.stderr
+    general, _ = run_general(root, base)
+    assert general == dict.fromkeys(select_ci_checks.CHECKS, "false") | {"lint": str(with_native).lower()}
+    assert admitted_addon_steps(general, "pull_request") == []
+    native = run_native(root, base)
+    assert native_producers(native, "pull_request") == (["hyperlight-adapter"] if with_native else [])
+    if workflow_name == "proxy-assurance.yml":
+        assert Path(environment["GITHUB_OUTPUT"]).read_text() == "static_only=false\n"
 
 
 def test_truncated_diff_records_fail_the_actual_general_selector_step(history, monkeypatch):
