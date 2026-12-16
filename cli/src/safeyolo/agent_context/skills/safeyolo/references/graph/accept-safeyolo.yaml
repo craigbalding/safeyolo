@@ -282,7 +282,7 @@ nodes:
         - path: proxy/Cargo.lock
           sha256: 75ab385dbbea588a7dc95a5e1c75a394c6ac25037a7fc436a2d73ce295e51007
         - path: proxy/src/lib.rs
-          sha256: fe6446f95bc8d0af3a01a45a650864e3a4256f85714bb780b62e8b6ca15a0a54
+          sha256: c62547ff11acf01def93dc88e015a2332bcc33f68afa335b465a5ecd1c68af03
         - path: proxy/src/bin/safeyolo.rs
           sha256: e9f8e3ed9051a2abb0b7a7acde52e9cc2141c6174da1b972b3e765242e904c9c
         - path: scripts/run_claude_blackbox.py
@@ -391,7 +391,7 @@ nodes:
         - path: proxy/Cargo.lock
           sha256: 75ab385dbbea588a7dc95a5e1c75a394c6ac25037a7fc436a2d73ce295e51007
         - path: proxy/src/lib.rs
-          sha256: fe6446f95bc8d0af3a01a45a650864e3a4256f85714bb780b62e8b6ca15a0a54
+          sha256: c62547ff11acf01def93dc88e015a2332bcc33f68afa335b465a5ecd1c68af03
         - path: proxy/src/bin/safeyolo.rs
           sha256: e9f8e3ed9051a2abb0b7a7acde52e9cc2141c6174da1b972b3e765242e904c9c
         - path: proxy/src/jobs/vz-guest-init.sh
@@ -1057,7 +1057,7 @@ nodes:
         - path: tests/blackbox/host/uds_transport.py
           sha256: 3f4c2d9f5cea0a7e63e6bf8a80cb5df1cba86eda021e223a5bd62c1316355eab
         - path: tests/proxy_contracts/test_native_host_cli.py
-          sha256: 9a7cd183e78d396c2011b029477d0df6e3ce6d3110370cdacbd9582f4c5e79b5
+          sha256: 903c6df44249a0bedd818a3ce59f90330201ab3253a799f1ac45557fb82310c7
       setup: "Use the prepared native proxy/platform lane for system evidence. For a public ownership probe, select matching SAFEYOLO_NATIVE_CLI and SAFEYOLO_RUST_PROXY executables and the affected Python assertion. Linux controlled-runtime fixtures also need a C compiler, uidmap and owned subordinate IDs."
       verify: "sha256sum tests/blackbox/run-tests.sh tests/blackbox/host/uds_transport.py tests/proxy_contracts/test_native_host_cli.py"
       run:

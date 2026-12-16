@@ -2824,7 +2824,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         return Ok(outcome);
     }
     if method == Method::GET && path == "/admin/services" {
-        return services::catalogue(policy);
+        return services::catalogue(policy, task_state);
     }
     if method == Method::GET
         && let Some(agent) = services::agent_path(&path)

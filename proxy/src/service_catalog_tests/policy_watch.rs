@@ -200,7 +200,10 @@ approval_default='once'
     )
     .unwrap();
     authorize_service(port, "contract", "writer").await;
-    fixture.proxy.publish_policy(&original, candidate).unwrap();
+    fixture
+        .proxy
+        .publish_policy(&original, candidate, false)
+        .unwrap();
     let first = fixture.read("alice", "GET", TOKEN).await.value();
     assert!(
         first["authorized"]["basic"]["token"]
@@ -286,7 +289,10 @@ approval_default='once'
         &before.audit,
     )
     .unwrap();
-    fixture.proxy.publish_policy(&before, candidate).unwrap();
+    fixture
+        .proxy
+        .publish_policy(&before, candidate, false)
+        .unwrap();
     assert!(
         fixture.read("alice", "GET", TOKEN).await.value()["authorized"]
             .get("basic")
@@ -498,7 +504,10 @@ fn prune_while_admin_waits(
     )
     .unwrap();
     let reply = reply_rx.recv_timeout(LIMIT).unwrap();
-    fixture.proxy.publish_policy(&before, candidate).unwrap();
+    fixture
+        .proxy
+        .publish_policy(&before, candidate, false)
+        .unwrap();
     reply
 }
 

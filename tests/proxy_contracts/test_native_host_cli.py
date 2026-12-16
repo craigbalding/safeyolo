@@ -280,6 +280,61 @@ def test_service_capabilities_without_descriptions_do_not_look_unavailable(root)
         assert value(cli(root, "services", "show", "notes"))["definition"] == definition
 
 
+def test_service_reload_readback_retains_accepted_routes_and_reports_backup_recovery(root):
+    definition = {"schema_version": 1, "name": "sample-api", "default_host": "sample.invalid",
+                  "capabilities": {"reader": {"routes": [{"methods": ["GET"], "path": "/accepted"}]}}}
+    primary = root / "services/sample-api.yaml"
+    primary.parent.mkdir(exist_ok=True)
+    primary.write_text(json.dumps(definition))
+    backup = primary.with_name(".sample-api.backup.yaml")
+
+    def readback(status):
+        deadline = time.monotonic() + 15
+        while True:
+            shown = value(cli(root, "services", "show", "sample-api"))
+            if shown["catalogue_reload"]["status"] == status:
+                return shown
+            assert time.monotonic() < deadline, shown
+            time.sleep(0.05)
+
+    with running(root):
+        accepted = readback("accepted")
+        assert accepted["definition_state"] == "accepted"
+        backup.write_bytes(primary.read_bytes())
+        candidate = json.loads(json.dumps(definition))
+        candidate["capabilities"]["reader"]["routes"][0]["path"] = "/saved"
+        primary.write_text(json.dumps(candidate))
+        rejected = readback("rejected")
+        assert rejected["definition"] == definition
+        assert rejected["source"] == str(primary)
+        assert rejected["catalogue_reload"]["accepted_at"] == accepted["catalogue_reload"]["accepted_at"]
+        problem = rejected["catalogue_reload"]["problems"][0]
+        assert "duplicate service name" in problem["reason"]
+        assert backup.name in problem["reason"] and primary.name in problem["reason"]
+        listed = value(cli(root, "services", "list"))
+        assert listed["catalogue_reload"] == rejected["catalogue_reload"]
+        assert next(row for row in listed["services"] if row["definition"]["name"] == "sample-api")["definition"] == definition
+        human = cli(root, "services", "show", "sample-api", human=True)
+        assert human.returncode == 0
+        for expected in ("rejected", "Accepted runtime definition", backup.name, primary.name,
+                         "GET /accepted", "non-YAML suffix", str(primary)):
+            assert expected in human.stdout
+        assert "GET /saved" not in human.stdout
+        instance = SimpleNamespace(root=root, environment={**os.environ, "NO_COLOR": "1"})
+        with terminal(instance, ["services", "show", "sample-api"]) as (process, _, until):
+            shown = until(b"GET /accepted")
+            assert b"rejected" in shown and backup.name.encode() in shown
+            assert process.wait(timeout=5) == 0
+        backup.rename(backup.with_suffix(".bak"))
+        adopted = readback("accepted")
+        assert adopted["definition"] == candidate
+        assert adopted["catalogue_reload"]["problems"] == []
+        assert adopted["catalogue_reload"]["accepted_at"] > accepted["catalogue_reload"]["accepted_at"]
+        human = cli(root, "services", "show", "sample-api", human=True)
+        assert human.returncode == 0 and "GET /saved" in human.stdout
+        assert "rejected" not in human.stdout and "backup" not in human.stdout
+
+
 def test_publication_failure_preserves_context_and_recovers_to_real_empty_results(tmp_path, root):
     create(root, tmp_path, "builder")
     assert "agent publish NAME" in cli(root, "agent", "publish", "--help", human=True).stdout

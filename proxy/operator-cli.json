@@ -2018,7 +2018,7 @@
     },
     {
       "path": "services list",
-      "purpose": "List service definitions loaded by the running gateway.",
+      "purpose": "List accepted service definitions and the latest catalogue reload result.",
       "args": "[--json]",
       "options": [],
       "aliases": [],
@@ -2032,7 +2032,7 @@
     },
     {
       "path": "services show",
-      "purpose": "Show a loaded service and its capabilities.",
+      "purpose": "Show an accepted service definition and the latest catalogue reload result.",
       "args": "NAME [--json]",
       "options": [],
       "aliases": [],
@@ -10409,7 +10409,9 @@
       "provider_capability": "  Capability: {capability} - {methods} {path}",
       "capability": "  {capability}  {description}",
       "risky_route": "Risky route: {route} requires its separate route permission.",
-      "projection_mismatch": "Host projections do not match package {package}. Regenerate: {command} services generate {source}"
+      "projection_mismatch": "Host projections do not match package {package}. Regenerate: {command} services generate {source}",
+      "accepted_definition": "Accepted runtime definition:",
+      "reload_recovery": "Correct the listed files. Keep backups outside the service directory or use a non-YAML suffix. The proxy checks again automatically."
     },
     "host": {
       "assessment": "Host authority - {target} / {grant}\n  Source: {source}; offline configuration",
@@ -11565,7 +11567,7 @@
       "id": "transcript-73",
       "section": "9",
       "line": 2386,
-      "transcript": "$ safeyolo services list\nSERVICE  CAPABILITIES                 SOURCE\nnotes    read-notes, edit-notes        Operator definition\n$ safeyolo services show notes\nnotes - Notes API\nHost: notes.example.test\n  read-notes  Read selected notes\n  edit-notes  Create and change selected notes\nRisky route: delete-note requires its separate route permission.\n$ safeyolo services authorize demo notes --capability read-notes --credential notes-key\ndemo may use notes / read-notes with notes-key.\n$ safeyolo services authorized demo\nSERVICE  CAPABILITY  CREDENTIAL  ACCOUNT\nnotes    read-notes  notes-key   default\n$ safeyolo services revoke demo notes\nnotes access revoked for demo. Stored credentials kept.\n$\n"
+      "transcript": "$ safeyolo services list\nCatalogue reload: accepted\nLast attempt (UTC): 2026-12-16 08:00:00.0 +00:00:00\nThe catalogue from this attempt is active.\nSERVICE  CAPABILITIES                 SOURCE\nnotes    read-notes, edit-notes        Operator definition\n$ safeyolo services show notes\nCatalogue reload: accepted\nLast attempt (UTC): 2026-12-16 08:00:00.0 +00:00:00\nThe catalogue from this attempt is active.\nAccepted runtime definition:\nnotes - Notes API\n  Source: ~/.safeyolo/data/services/notes.yaml (active catalogue)\nHost: notes.example.test\n  read-notes  Read selected notes\n    GET /notes/*\n  edit-notes  Create and change selected notes\n    POST /notes\nRisky route: delete-note requires its separate route permission.\n$ safeyolo services authorize demo notes --capability read-notes --credential notes-key\ndemo may use notes / read-notes with notes-key.\n$ safeyolo services authorized demo\nSERVICE  CAPABILITY  CREDENTIAL  ACCOUNT\nnotes    read-notes  notes-key   default\n$ safeyolo services revoke demo notes\nnotes access revoked for demo. Stored credentials kept.\n$\n"
     },
     {
       "id": "transcript-74",
