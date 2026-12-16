@@ -153,20 +153,14 @@ def general_consumer_admitted(job, event, selection="success", guest_inputs="ski
 @pytest.mark.parametrize("selection", ["success", "failure", "cancelled", "skipped"])
 @pytest.mark.parametrize("guest_inputs", ["success", "failure", "cancelled", "skipped"])
 @pytest.mark.parametrize("cancelled", [False, True])
-def test_general_consumers_require_scheduled_inputs_and_keep_selection_refusal(event, selection, guest_inputs, cancelled):
+def test_general_consumers_preserve_platform_coverage_and_selection_refusal(event, selection, guest_inputs, cancelled):
     jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     for name in ("test-cli", "test-addons"):
         job = jobs[name]
         assert job["needs"] == ["ci-changes", "guest-inputs"]
         admitted = general_consumer_admitted(job, event, selection, guest_inputs, cancelled)
-        if cancelled:
-            assert not admitted
-        elif selection != "success":
-            assert admitted  # The first step must expose the failed selection.
-        elif event in ("schedule", "workflow_dispatch"):
-            assert admitted == (guest_inputs == "success")
-        else:
-            assert admitted  # The optional producer is skipped on PRs and pushes.
+        # An aggregate failure does not say which platform inputs are available.
+        assert admitted == (not cancelled)
         if admitted:
             for selected in ("true", "false"):
                 result = subprocess.run(
@@ -179,6 +173,52 @@ def test_general_consumers_require_scheduled_inputs_and_keep_selection_refusal(e
     producer = jobs["guest-inputs"]
     assert producer["strategy"]["fail-fast"] is False
     assert "continue-on-error" not in producer
+
+
+@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
+@pytest.mark.parametrize("lane", ["test-cli", "test-addons"])
+@pytest.mark.parametrize("test_exit", [0, 23])
+def test_general_consumers_keep_available_arm64_inputs_after_amd64_failure(tmp_path, event, lane, test_exit):
+    jobs = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    job = jobs[lane]
+    assert general_consumer_admitted(job, event, guest_inputs="failure")
+    assert "continue-on-error" not in job
+    flag = "cli" if lane == "test-cli" else "addons"
+    context = {
+        "github.event_name": repr(event), "runner.os": "'macOS'", "runner.arch": "'ARM64'",
+        f"needs.ci-changes.outputs.{flag}": "'true'",
+    }
+
+    def evaluate(expression):
+        for key, value in context.items():
+            expression = expression.replace(key, value)
+        return eval(expression.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {})
+
+    # The retained AMD64 failure left both of these ARM64 inputs usable on macOS.
+    available = {"darwin-host-arm64-production", "linux-guest-arm64-production"}
+    downloads = [step for step in job["steps"] if step.get("name", "").startswith("Download production")]
+    assert len(downloads) == 2
+    selected_inputs = set()
+    for step in downloads:
+        assert evaluate(step["if"])
+        assert step["uses"].startswith("actions/download-artifact@")
+        assert "continue-on-error" not in step
+        selected_inputs.add(re.sub(r"\$\{\{ (.*?) \}\}", lambda match: evaluate(match[1]), step["with"]["name"]))
+    assert selected_inputs == available
+
+    suite = next(step for step in job["steps"] if step.get("name", "").startswith("All retained"))
+    assert evaluate(suite["if"])
+    assert "continue-on-error" not in suite
+    uv = tmp_path / "uv"
+    uv.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit "$CONSUMER_TEST_EXIT"\n')
+    uv.chmod(0o755)
+    result = subprocess.run(
+        ["bash", "-e", "-c", suite["run"]], cwd=tmp_path, capture_output=True, text=True,
+        env=dict(os.environ, BASH_ENV=os.devnull, PATH=f"{tmp_path}:{os.environ['PATH']}",
+                 CONSUMER_TEST_EXIT=str(test_exit)), timeout=10,
+    )
+    assert result.returncode == test_exit, result.stderr
+    assert ("cli/tests/" if lane == "test-cli" else "tests/") in result.stdout.splitlines()
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request", "schedule", "workflow_dispatch"])
