@@ -2344,12 +2344,14 @@ jobs:
           verify_native_artifacts "$SAFEYOLO_NATIVE_ARTIFACTS" guest/command/target/release production "$(host_platform)"
 
       - name: Compile Rust library contract target
-        # Give the library and its harness their own compilation budget.
+        # These tests do not measure optimization. Keep release dependencies warm
+        # and lower code generation for the two large macOS test packages.
+        # Matching production executables come from the separate input producer.
         timeout-minutes: ${{ matrix.os == 'macos-latest' && 20 || 25 }}
         working-directory: proxy
         env:
           SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
-        run: ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1 --config profile.release.package.safeyolo-proxy-runtime.opt-level=1' || '' }} test --release --locked --lib --no-run --timings --verbose
+        run: ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0' || '' }} test --release --locked --lib --no-run --timings --verbose
 
       - name: Compile Rust binary contract targets
         # Reuse the library output. The version target prepares CARGO_BIN_EXE.
@@ -2357,7 +2359,7 @@ jobs:
         working-directory: proxy
         env:
           SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
-        run: ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1 --config profile.release.package.safeyolo-proxy-runtime.opt-level=1' || '' }} test --release --locked --bins --test version --no-run --timings --verbose
+        run: ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0' || '' }} test --release --locked --bins --test version --no-run --timings --verbose
 
       - name: Compile Rust agent API and native contract targets
         # Prepare native process contracts separately. The runtime crate owns Agent API tests.
@@ -2365,16 +2367,17 @@ jobs:
         working-directory: proxy
         env:
           SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
-        run: ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1 --config profile.release.package.safeyolo-proxy-runtime.opt-level=1' || '' }} test --release --locked -p safeyolo-proxy --test 'native*' --no-run --timings --verbose
+        run: ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0' || '' }} test --release --locked -p safeyolo-proxy --test 'native*' --no-run --timings --verbose
 
       - name: Compile Rust contract executables
+        id: contract_compile
         # Keep the complete default target selection, including examples.
         # Shared workspace outputs from the preceding steps remain reusable.
         timeout-minutes: ${{ matrix.os == 'macos-latest' && 20 || 25 }}
         working-directory: proxy
         env:
           SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
-        run: ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1 --config profile.release.package.safeyolo-proxy-runtime.opt-level=1' || '' }} test --release --locked --no-run --timings --verbose
+        run: ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0' || '' }} test --release --locked --no-run --timings --verbose
 
       - name: Retain Rust compilation timings
         if: always()
@@ -2443,12 +2446,12 @@ jobs:
         run: |
           export SAFEYOLO_PROXY_COORD_DATA_DIR="$RUNNER_TEMP/safeyolo-coord-fixture/data/coord"
           export SAFEYOLO_PROXY_NATS_TEST_INSTANCE=proxy-rust-fixture
-          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1 --config profile.release.package.safeyolo-proxy-runtime.opt-level=1' || '' }} test --release --locked
-          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1 --config profile.release.package.safeyolo-proxy-runtime.opt-level=1' || '' }} test --release --locked --lib operator_events::tests -- --include-ignored
-          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1 --config profile.release.package.safeyolo-proxy-runtime.opt-level=1' || '' }} test --release --locked --test operator_controls -- --include-ignored
-          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1 --config profile.release.package.safeyolo-proxy-runtime.opt-level=1' || '' }} test --release --locked --test native_coord signals::native_ -- --include-ignored
-          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1 --config profile.release.package.safeyolo-proxy-runtime.opt-level=1' || '' }} test --release --locked --test native_signals -- --ignored
-          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1 --config profile.release.package.safeyolo-proxy-runtime.opt-level=1' || '' }} test --release --locked --test native_coord \
+          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0' || '' }} test --release --locked
+          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0' || '' }} test --release --locked --lib operator_events::tests -- --include-ignored
+          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0' || '' }} test --release --locked --test operator_controls -- --include-ignored
+          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0' || '' }} test --release --locked --test native_coord signals::native_ -- --include-ignored
+          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0' || '' }} test --release --locked --test native_signals -- --ignored
+          ../scripts/cargo_with_space.sh ${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0' || '' }} test --release --locked --test native_coord \
             inventory::native_inventory_uses_current_grants_and_fixture_provider_evidence_across_restart -- --exact --ignored
           # Installed consumers use the qualified producer executables outside Cargo targets.
 
@@ -2579,13 +2582,13 @@ jobs:
           if-no-files-found: error
 
       - name: Prune superseded macOS incremental sessions
-        if: ${{ !cancelled() && steps.macos_rust_cache.outcome == 'success' && steps.macos_rust_cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.contract_compile.outcome == 'success' && steps.macos_rust_cache.outcome == 'success' && steps.macos_rust_cache.outputs.cache-hit != 'true' }}
         run: |
           python3 scripts/prune_ci_cargo_cache.py proxy/target guest/command/target jobs/hyperlight-host/target
           python3 scripts/cargo_cache_source_times.py save proxy/target
 
       - name: Save macOS workspace outputs
-        if: ${{ !cancelled() && steps.macos_rust_cache.outcome == 'success' && steps.macos_rust_cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.contract_compile.outcome == 'success' && steps.macos_rust_cache.outcome == 'success' && steps.macos_rust_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |

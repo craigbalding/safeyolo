@@ -24,7 +24,7 @@ WORKFLOW_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "proxy-rust.yml"
 
 
-MAC_TEST_CONFIG = "${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=1 --config profile.release.package.safeyolo-proxy-runtime.opt-level=1' || '' }}"
+MAC_TEST_CONFIG = "${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0' || '' }}"
 
 
 def rust_workflow() -> dict:
@@ -1028,6 +1028,7 @@ def test_overnight_compilation_prepares_shared_outputs_then_keeps_all_release_ta
     binaries = steps["Compile Rust binary contract targets"]
     integration = steps["Compile Rust agent API and native contract targets"]
     complete = steps["Compile Rust contract executables"]
+    assert complete["id"] == "contract_compile"
     assert library["run"] == (
         f"../scripts/cargo_with_space.sh {MAC_TEST_CONFIG} test --release --locked "
         "--lib --no-run --timings --verbose"
@@ -1076,6 +1077,56 @@ def test_overnight_compilation_prepares_shared_outputs_then_keeps_all_release_ta
     assert f"../scripts/cargo_with_space.sh {MAC_TEST_CONFIG} test --release --locked\n" in execution
     assert "inventory::native_inventory_uses_current_grants_and_fixture_provider_evidence_across_restart -- --exact --ignored" in execution
     assert "../scripts/cargo_with_space.sh build --release --locked --bins" not in execution
+
+
+@pytest.mark.parametrize("macos", [False, True], ids=["linux", "macos"])
+@pytest.mark.parametrize("cargo_status", [0, 23], ids=["compiled", "refused"])
+def test_overnight_compile_and_execution_keep_the_same_profile_and_failures(tmp_path, macos, cargo_status):
+    steps = rust_workflow()["jobs"]["contracts"]["steps"]
+    selected = [step for step in steps if step.get("name", "").startswith("Compile Rust ")
+                or step.get("name") == "Test the Rust proxy"]
+    scripts, proxy = tmp_path / "scripts", tmp_path / "proxy"
+    scripts.mkdir()
+    proxy.mkdir()
+    calls = tmp_path / "calls.jsonl"
+    cargo = scripts / "cargo_with_space.sh"
+    cargo.write_text(f"#!{sys.executable}\nimport json, os, sys\n"
+                     "with open(os.environ['CALLS'], 'a') as log:\n"
+                     "    log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                     "sys.exit(int(os.environ['CARGO_STATUS']))\n")
+    cargo.chmod(0o755)
+    config = ["--config", "profile.release.package.safeyolo-proxy.opt-level=0",
+              "--config", "profile.release.package.safeyolo-proxy-runtime.opt-level=0"] if macos else []
+    for step in selected:
+        calls.write_text("")
+        command = step["run"].replace(MAC_TEST_CONFIG, shlex.join(config))
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-e", "-c", command], cwd=proxy,
+            env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
+                     CALLS=str(calls), CARGO_STATUS=str(cargo_status)),
+            capture_output=True, text=True,
+        )
+        assert result.returncode == cargo_status, result.stderr
+        arguments = [json.loads(line) for line in calls.read_text().splitlines()]
+        assert len(arguments) == (6 if step["name"] == "Test the Rust proxy" and not cargo_status else 1)
+        assert all(args[:len(config) + 3] == [*config, "test", "--release", "--locked"] for args in arguments)
+
+
+@pytest.mark.parametrize("compiled", ["success", "failure", "skipped", ""])
+@pytest.mark.parametrize("hit", ["true", "false"])
+def test_overnight_cache_save_requires_completed_compilation(compiled, hit):
+    steps = {step.get("name"): step for step in rust_workflow()["jobs"]["contracts"]["steps"]}
+    prune = steps["Prune superseded macOS incremental sessions"]
+    save = steps["Save macOS workspace outputs"]
+    assert prune["if"] == save["if"]
+    condition = save["if"].removeprefix("${{").removesuffix("}}").strip()
+    condition = condition.replace("!cancelled()", "true")
+    condition = condition.replace("steps.contract_compile.outcome", shlex.quote(compiled))
+    condition = condition.replace("steps.macos_rust_cache.outcome", "success")
+    condition = condition.replace("steps.macos_rust_cache.outputs.cache-hit", shlex.quote(hit))
+    result = subprocess.run(["bash", "-e", "-c", f"[[ {condition} ]]"],
+                            capture_output=True, text=True)
+    assert result.returncode == (0 if compiled == "success" and hit == "false" else 1), result.stderr
 
 
 @pytest.mark.parametrize("macos", [False, True], ids=["linux", "macos"])
@@ -1543,6 +1594,7 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
     ]:
         condition = save["if"].removeprefix("${{").removesuffix("}}").strip()
         condition = condition.replace("!cancelled()", "'false' == 'true'" if cancelled else "'true' == 'true'")
+        condition = condition.replace("steps.contract_compile.outcome", shlex.quote("success"))
         condition = condition.replace(f"steps.{cache_id}.outcome", shlex.quote(outcome))
         condition = condition.replace(f"steps.{cache_id}.outputs.cache-hit", shlex.quote(hit))
         result = subprocess.run(["bash", "-e", "-c", f"[[ {condition} ]]"], capture_output=True, text=True)
