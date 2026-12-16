@@ -1,11 +1,13 @@
 // Fixed synthetic inputs only. The command runs once in a disposable guest.
 // No path in the request can name an input on the machine running the probe.
-use hyperlight_unikraft::{Mount, SandboxBuilder};
+use hyperlight_host::sandbox::snapshot::Snapshot;
+use hyperlight_unikraft::{Error, Mount, SandboxBuilder};
 use sha2::{Digest, Sha256};
 use similar::TextDiff;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const SERVICE: &str = "# café\n[reports]\ntimeout=30\nretries=2\n[other]\ntimeout=30\n";
@@ -76,7 +78,7 @@ fn collect(input: &Path, stage: &Path) -> Result<Vec<Change>> {
     Ok(changes)
 }
 
-fn execute(image: &str, script: &str) -> Result<Vec<Change>> {
+fn execute(image: &str, snapshot: Option<&Arc<Snapshot>>, script: &str) -> Result<Vec<Change>> {
     let tmp = tempfile::tempdir()?;
     let input = tmp.path().join("input");
     let stage = tmp.path().join("stage");
@@ -90,22 +92,38 @@ fn execute(image: &str, script: &str) -> Result<Vec<Change>> {
         input.join("run.sh"),
         format!("set -e\nset -o pipefail\n{script}\n"),
     )?;
-    let mut guest = SandboxBuilder::from_initrd(image)
-        .scratch_mb(64)
+    let builder = match snapshot {
+        Some(snapshot) => SandboxBuilder::from_snapshot(snapshot.clone()),
+        None => SandboxBuilder::from_initrd(image)
+            .scratch_mb(64)
+            .entry("/bin/busybox sh /input/run.sh"),
+    };
+    let mut guest = builder
         .env("PATH", "/bin")
         .mount(Mount::ro(&input, "/input"))
         .mount(Mount::rw(&stage, "/stage"))
         .echo_output(false)
-        .output_limit(0)
-        .entry("/bin/busybox sh /input/run.sh")
+        .output_limit(1 << 20)
         .boot()?;
-    let status = guest.join()?;
+    let status = match snapshot {
+        Some(_) => match guest.run("/bin/busybox sh /input/run.sh") {
+            Ok(()) => 0,
+            Err(Error::CallFailed { status }) => status,
+            Err(error) => return Err(error.into()),
+        },
+        None => guest.join()?,
+    };
     let stderr = guest.take_stderr();
+    let output = guest.take_output();
     drop(guest);
     if status != 0 {
         return Err(format!("guest exit {status}, discarded stage").into());
     }
-    if stderr.truncated() || !stderr.text.is_empty() {
+    if output.truncated()
+        || !output.text.is_empty()
+        || stderr.truncated()
+        || !stderr.text.is_empty()
+    {
         return Err("guest diagnostics, discarded stage".into());
     }
     collect(&input, &stage)
@@ -131,22 +149,28 @@ fn review(intent: &str, script: &str, changes: &[Change]) {
     println!("Manifest {manifest}");
 }
 
-pub fn main(args: &[String]) -> Result<()> {
+pub fn main(args: &[String], restored: bool) -> Result<()> {
+    let image = args.first().ok_or("preview needs an image")?;
+    // Keep the fresh preview as a real control. Existing emulation recipes do
+    // not install a command driver in their image.
+    let snapshot = restored
+        .then(|| super::snapshot::clean_snapshot(image))
+        .transpose()?;
     match args {
         [image, intent, path] => {
             let script = fs::read_to_string(path)?;
-            let changes = execute(image, &script)?;
+            let changes = execute(image, snapshot.as_ref(), &script)?;
             review(intent, &script, &changes);
             Ok(())
         }
-        [image] => cases(image),
+        [image] => cases(image, snapshot.as_ref()),
         _ => Err("preview IMAGE [INTENT SCRIPT_FILE]".into()),
     }
 }
 
-fn cases(image: &str) -> Result<()> {
+fn cases(image: &str, snapshot: Option<&Arc<Snapshot>>) -> Result<()> {
     let script = include_str!("../reports.sh");
-    let changes = execute(image, script)?;
+    let changes = execute(image, snapshot, script)?;
     review("Raise report timeouts and retries", script, &changes);
     assert_eq!(changes.len(), 2);
     assert_eq!(
@@ -190,7 +214,7 @@ fn cases(image: &str) -> Result<()> {
     ];
     for (name, script, expected) in cases {
         println!("testing {name}");
-        let changes = execute(image, script)?;
+        let changes = execute(image, snapshot, script)?;
         assert_eq!(changes.len(), 1, "{name}");
         assert_eq!(changes[0].name, "labels.txt");
         assert_eq!(
@@ -201,7 +225,14 @@ fn cases(image: &str) -> Result<()> {
         );
         println!("verified {name}");
     }
-    assert!(execute(image, "sed -i 's/absent/none/' /stage/service.conf")?.is_empty());
+    assert!(
+        execute(
+            image,
+            snapshot,
+            "sed -i 's/absent/none/' /stage/service.conf"
+        )?
+        .is_empty()
+    );
     println!("verified no-op");
     for (name, script, reason) in [
         (
@@ -213,7 +244,8 @@ fn cases(image: &str) -> Result<()> {
         (
             "partial",
             "grep timeout /input/service.conf /input/missing | sed s/30/50/ > /stage/service.conf",
-            "guest exit 2",
+            // The upstream command driver returns a success/failure status.
+            "guest exit",
         ),
         (
             "extra",
@@ -231,7 +263,9 @@ fn cases(image: &str) -> Result<()> {
             "guest exit",
         ),
     ] {
-        let error = execute(image, script).err().ok_or("unexpected proposal")?;
+        let error = execute(image, snapshot, script)
+            .err()
+            .ok_or("unexpected proposal")?;
         assert!(error.to_string().contains(reason), "{name}: {error}");
         println!("rejected {name}: {error}");
     }

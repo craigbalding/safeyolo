@@ -12,7 +12,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return stage::compare();
     }
     if args.get(1).is_some_and(|s| s == "preview") {
-        return preview::main(&args[2..]);
+        return preview::main(&args[2..], false);
+    }
+    if args.get(1).is_some_and(|s| s == "restored-preview") {
+        return preview::main(&args[2..], true);
     }
     if std::env::args().nth(1).as_deref() == Some("stage") {
         return stage::suite();

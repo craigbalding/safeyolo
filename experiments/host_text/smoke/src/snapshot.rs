@@ -32,6 +32,18 @@ fn check(g: &mut AppSandbox, script: &str, expected: &str, stderr: &str, fail: b
     Ok(())
 }
 
+pub(super) fn clean_snapshot(
+    image: &str,
+) -> Result<std::sync::Arc<hyperlight_host::sandbox::snapshot::Snapshot>> {
+    let mut guest = fresh(image).boot()?;
+    if !guest.has_driver() {
+        return Err("BusyBox command driver is unavailable".into());
+    }
+    let snapshot = guest.snapshot()?;
+    drop(guest);
+    Ok(snapshot)
+}
+
 pub fn suite(image: &str) -> Result<()> {
     let start = Instant::now();
     let mut template = fresh(image).boot()?;
