@@ -34,13 +34,13 @@ def reference_page(reference, destination):
         '<div class="cli-reference"><h1>CLI reference</h1>',
         '<p>Browse commands, options and examples. In your terminal, add <code>--help</code> to a command for help from your installed version.</p>',
         "{% raw %}",
-        '<nav class="cli-index" aria-label="Command index"><details><summary>All commands</summary><ul>',
+        '<nav data-pagefind-ignore class="cli-index" aria-label="Command index"><details><summary>All commands</summary><ul>',
     ]
     for anchor, label, _ in sections:
         page.append(f'<li><a href="#{anchor}">{label}</a></li>')
     page.append("</ul></details></nav>")
     for anchor, label, help_text in sections:
-        page.append(f'<section class="cli-command" id="{anchor}"><h2>{label}</h2>')
+        page.append(f'<section class="cli-command"><h2 id="{anchor}">{label}</h2>')
         for block in help_text.strip().split("\n\n"):
             heading, _, body = block.partition("\n")
             if heading in HELP_HEADINGS:
@@ -59,7 +59,7 @@ def reference_page(reference, destination):
 
 
 def page_text(rendered, url):
-    match = re.search(r'<main id="page-content">(.*?)</main>', rendered, re.S)
+    match = re.search(r'<main id="page-content"(?: data-pagefind-body)?>(.*?)</main>', rendered, re.S)
     if not match:
         raise ValueError(f"{url} has no site content region")
     content = re.sub(r"<nav\b[^>]*>.*?</nav>", "", match[1], flags=re.S)
