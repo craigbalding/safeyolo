@@ -1,0 +1,82 @@
+//! Test-only hooks copied into a disposable source tree by policy_accounting.py.
+//! This module is never part of a normal proxy build.
+
+use std::{
+    fs::OpenOptions,
+    io::Write,
+    path::Path,
+    sync::{Mutex, OnceLock},
+};
+
+thread_local! { static WATCHER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+pub(crate) struct WatcherScope(bool);
+pub(crate) fn watcher_scope() -> WatcherScope {
+    WatcherScope(WATCHER.with(|scope| scope.replace(true)))
+}
+impl Drop for WatcherScope {
+    fn drop(&mut self) {
+        WATCHER.with(|scope| scope.set(self.0));
+    }
+}
+
+pub(crate) fn event(kind: &str, site: &str) {
+    static OUTPUT: OnceLock<Option<Mutex<std::fs::File>>> = OnceLock::new();
+    let output = OUTPUT.get_or_init(|| {
+        std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_LOG").map(|path| {
+            Mutex::new(
+                OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .expect("open test policy accounting log"),
+            )
+        })
+    });
+    if let Some(output) = output {
+        let mut clock: libc::timespec = unsafe { std::mem::zeroed() };
+        assert_eq!(
+            unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) },
+            0
+        );
+        let ns = u128::try_from(clock.tv_sec).unwrap() * 1_000_000_000
+            + u128::try_from(clock.tv_nsec).unwrap();
+        let scope = if WATCHER.with(|scope| scope.get()) {
+            "watcher"
+        } else {
+            "other"
+        };
+        writeln!(
+            output.lock().unwrap(),
+            "{ns}\t{}\t{kind}\t{scope}:{site}",
+            std::process::id()
+        )
+        .expect("write test policy accounting event");
+    }
+}
+
+#[track_caller]
+pub(crate) fn read_to_string(path: impl AsRef<Path>) -> std::io::Result<String> {
+    let path = path.as_ref();
+    read_event(path, std::panic::Location::caller().file());
+    std::fs::read_to_string(path)
+}
+
+#[track_caller]
+pub(crate) fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
+    let path = path.as_ref();
+    read_event(path, std::panic::Location::caller().file());
+    std::fs::read(path)
+}
+
+pub(crate) fn read_event(path: &Path, site: &str) {
+    if std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_SOURCE").as_deref() == Some(path.as_os_str()) {
+        event("read", site);
+    }
+}
+
+#[track_caller]
+pub(crate) fn parse_document(source: &str) -> Result<toml_edit::DocumentMut, toml_edit::TomlError> {
+    event("parse", std::panic::Location::caller().file());
+    source.parse()
+}

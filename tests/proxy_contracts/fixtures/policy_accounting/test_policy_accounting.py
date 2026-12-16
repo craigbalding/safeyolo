@@ -1,0 +1,243 @@
+"""Descriptive policy I/O on real proxy paths; no frozen bad-count or timing gate.
+
+Select a proxy and its matching host binaries with the existing contract
+environment. See policy_accounting.md for the explicit test-only build delta.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+import platform
+import statistics
+import subprocess
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+import pytest
+import tomlkit
+
+from tests.proxy_contracts.harness import request
+from tests.proxy_contracts.scenarios import origin_server
+from tests.proxy_contracts.test_codex_approval_fallback import ROUTING_POLICY, _routing_run
+from tests.proxy_contracts.test_native_policy_cli import native_instance
+
+SERVICE = """schema_version: 1
+name: baseline
+default_host: baseline.invalid
+capabilities:
+  reader:
+    routes:
+      - methods: [GET, POST]
+        path: /v1/**
+risky_routes:
+  - methods: [POST]
+    path: /v1/operate
+    tactics: [impact]
+"""
+POLICY = ROUTING_POLICY + '''
+[controls.network]
+enabled=false
+[hosts."baseline.invalid"]
+service="baseline"
+egress="allow"
+[agents.alice.services.baseline]
+capability="reader"
+[[risk]]
+tactics=["impact"]
+decision="require_approval"
+'''
+API = "http://_safeyolo.proxy.internal"
+pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux file and CPU observers; macOS proof is separate")
+
+
+def workload(source: str, *, large: bool) -> tuple[str, dict]:
+    """Grow unrelated real rules and issued grants, leaving requested access fixed."""
+    policy = tomlkit.parse(source)
+    grants = policy["agents"]["alice"]["credential_grants"]
+    assert len(grants) == 1, "setup must issue one real current-run credential grant"
+    template = json.loads(next(iter(grants.values())))
+    for index in range(64 if large else 0):
+        grant = copy.deepcopy(template)
+        identifier = f"apr-{index + 1:032x}"
+        grant["approval_id"] = identifier
+        grant["action"]["host"] = f"unrelated-grant-{index}.invalid"
+        grants[identifier] = json.dumps(grant, separators=(",", ":"))
+    source = tomlkit.dumps(policy)
+    rules = 0
+    parts = [source]
+    size = len(source.encode())
+    while large and size < 317_000:
+        rule = f'\n[hosts."unrelated-rule-{rules:05d}.invalid"]\negress="deny"\n'
+        parts.append(rule)
+        size += len(rule.encode())
+        rules += 1
+    return "".join(parts), {"bytes": size, "unrelated_rules": rules,
+                            "unrelated_credential_grants": 64 if large else 0}
+
+
+def rows(path: Path, pid: int, start=0, end=2**64) -> list[tuple[str, str]]:
+    if not path.exists():
+        return []
+    result = []
+    for line in path.read_bytes().split(b"\n")[:-1]:
+        timestamp, process, kind, site = line.decode().split("\t")
+        if int(process) == pid and start <= int(timestamp) < end:
+            result.append((kind, site))
+    return result
+
+
+def cpu_seconds(pid: int) -> float:
+    fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
+
+def policy_state(path: Path) -> tuple:
+    status = path.stat()
+    return (status.st_ino, status.st_size, status.st_mtime_ns,
+            hashlib.sha256(path.read_bytes()).hexdigest())
+
+
+def measure(instance, native_log, file_log, label, action, *, repetitions=3):
+    before_policy = policy_state(instance.policy)
+    before_cpu = cpu_seconds(instance.process.pid)
+    start = time.monotonic_ns()
+    latencies = []
+    for _ in range(repetitions):
+        one = time.monotonic_ns()
+        action()
+        latencies.append((time.monotonic_ns() - one) / 1e6)
+    end = time.monotonic_ns()
+    cpu = cpu_seconds(instance.process.pid) - before_cpu
+    native = rows(native_log, instance.process.pid, start, end)
+    observed = rows(file_log, instance.process.pid, start, end)
+    assert policy_state(instance.policy) == before_policy, "measurement changed saved policy"
+    native_counts = Counter(kind for kind, _ in native)
+    file_counts = Counter(kind for kind, _ in observed)
+    return {"path": label, "requests": repetitions, "duration_ms": (end - start) / 1e6,
+            "proxy_cpu_seconds": cpu, "latency_ms": latencies,
+            "median_latency_ms": statistics.median(latencies),
+            "policy_read_attempts": native_counts["read"] if native_log.exists() else None,
+            "policy_parses": native_counts["parse"] if native_log.exists() else None,
+            "policy_compilations": native_counts["compile"] if native_log.exists() else None,
+            "watcher_hooks": dict(Counter(kind for kind, site in native if site.startswith("watcher:"))),
+            "hook_sites": dict(Counter(f"{kind}:{site}" for kind, site in native)),
+            "file_observer": {kind: file_counts[kind] for kind in ("open", "read", "write")},
+            "file_opens_minus_read_hooks": (file_counts["open"] - native_counts["read"]
+                                             if native_log.exists() else None),
+            "file_read_bytes": sum(int(size) for kind, size in observed if kind == "read"),
+            "policy_unchanged": True}
+
+
+def configure_policy_observers(tmp_path, monkeypatch):
+    """Apply the same independent file observer to each owned proxy child."""
+    observer = tmp_path / "policy-file-observer.so"
+    subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-fPIC", "-shared",
+                    str(Path(__file__).with_name("policy_file_observer.c")), "-o", str(observer)], check=True)
+    root = tmp_path / "installed"
+    native_log, file_log = tmp_path / "policy-hooks.tsv", tmp_path / "policy-file.tsv"
+    monkeypatch.setenv("SAFEYOLO_POLICY_ACCOUNTING_SOURCE", str(root / "policy.toml"))
+    monkeypatch.setenv("SAFEYOLO_POLICY_ACCOUNTING_LOG", str(native_log))
+    monkeypatch.setenv("SAFEYOLO_POLICY_FILE_LOG", str(file_log))
+    monkeypatch.setenv("LD_PRELOAD", str(observer))
+    monkeypatch.setenv("SAFEYOLO_NATS_TEST_INSTANCE", f"policy-baseline-{tmp_path.name}")
+    return native_log, file_log
+
+
+@pytest.mark.parametrize("large", [False, True], ids=["small", "317kb"])
+def test_real_proxy_policy_accounting(tmp_path, monkeypatch, large):
+    native_log, file_log = configure_policy_observers(tmp_path, monkeypatch)
+    result = {"platform": platform.platform(), "machine": platform.machine(),
+              "test_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "instrumented": os.environ.get("SAFEYOLO_POLICY_ACCOUNTING_EXPECT") == "1",
+              "cpu_resolution_seconds": 1 / os.sysconf("SC_CLK_TCK"), "measurements": []}
+    report = tmp_path / "policy-accounting.json"
+    report.write_text(json.dumps(result, indent=2) + "\n")
+    try:
+        with origin_server(capture_heads=True) as origin, native_instance(
+            tmp_path, source=POLICY, source_fixture=True, link_binaries=True, guest_assets=False,
+            agent_api=True, services=True, service_sources={"baseline.yaml": SERVICE},
+            parent_proxy=f"http://127.0.0.1:{origin.server_address[1]}",
+        ) as instance, _routing_run(instance):
+            result["proxy_version"] = subprocess.check_output(
+                [str(instance.root / "bin/safeyolo-proxy"), "--version"], text=True).strip()
+            result["source"] = next(field.removeprefix("commit=") for field in result["proxy_version"].split()
+                                    if field.startswith("commit="))
+            result["proxy_pid"] = instance.process.pid
+            with Path(f"/proc/{instance.process.pid}/exe").open("rb") as executable:
+                result["proxy_sha256"] = hashlib.file_digest(executable, "sha256").hexdigest()
+            # Use the product approval owner to create the seed grant. Copies
+            # below change only unrelated destinations and receipt identifiers.
+            def send(url, *, headers=None, method="GET", body=None, expected=200, agent="alice"):
+                before = origin.accepts
+                status, _, raw = request(instance.paths[agent], url, headers=headers,
+                                          method=method, body=body, timeout=90)
+                assert status == expected, (url, status, raw[:400])
+                assert origin.accepts == before + (1 if expected == 200 else 0), "unexpected upstream delivery"
+                return raw
+
+            credential = {"Authorization": "Bearer routing-login-secret"}
+            send("http://credential.invalid/value", headers=credential, expected=428)
+            pending = instance.admin("GET", "/admin/approvals")["approvals"]
+            assert len(pending) == 1 and pending[0]["action"]["kind"] == "credential_allow"
+            instance.admin("POST", f'/admin/approvals/{pending[0]["approval_id"]}',
+                           {"decision": "approve", "option": "run"})
+            source, parameters = workload(instance.policy.read_text(), large=large)
+            # This is fixture preparation. It is outside all measured intervals.
+            instance.apply(source)
+            result["workload"] = parameters
+            result["policy_sha256"] = hashlib.sha256(source.encode()).hexdigest()
+            # The pinned NATS supplier needs host curl/tar on first use. These
+            # are setup tools; measured requests still use the proxy UDS.
+            instance.environment["PATH"] += os.pathsep + os.defpath
+            for arguments in (("start",), ("room", "create", "policy-baseline"),
+                              ("grant", "policy-baseline", "alice"), ("grant", "policy-baseline", "bob")):
+                if arguments == ("start",) and (binary := os.environ.get("SAFEYOLO_COORD_NATS_BINARY")):
+                    arguments += ("--binary", binary)
+                command = instance.cli("coord", *arguments, timeout=60)
+                assert command.returncode == 0, command.stderr
+            try:
+                instance.agent_api("bob", "/api/coord/rooms/policy-baseline/join", method="POST")
+                token = instance.agent_api("alice", "/gateway/services")["authorized"]["baseline"]["token"]
+                gateway = {"Authorization": f"Bearer {token}"}
+                def measured(label, action, **kw):
+                    result["measurements"].append(measure(instance, native_log, file_log, label, action, **kw))
+                measured("idle", lambda: time.sleep(4.01), repetitions=1)
+                measured("ordinary_http", lambda: send("http://ordinary.invalid/value"))
+                measured("credential_hit", lambda: send("http://credential.invalid/value", headers=credential))
+                measured("credential_unrelated_grants", lambda: send(
+                    "http://ungranted.invalid/value", headers=credential, expected=428))
+                measured("gateway_allowed", lambda: send("http://baseline.invalid/v1/status", headers=gateway))
+                measured("gateway_risky", lambda: send("http://baseline.invalid/v1/operate",
+                                                        headers=gateway, method="POST", expected=428))
+                measured("gateway_missing", lambda: send("http://baseline.invalid/outside", headers=gateway,
+                                                          expected=403))
+                def coord_send():
+                    instance.agent_api("alice", "/api/coord/rooms/policy-baseline/send", method="POST",
+                                       body={"body": "sanitized-policy-baseline", "notify": ["bob"]})
+                measured("coord_send", coord_send)
+                measured("attention_delivery", lambda: instance.agent_api(
+                    "bob", "/api/coord/attention/wait?since=0&limit=100&timeout=0.1"))
+                page = instance.agent_api("bob", "/api/coord/attention/wait?since=0&limit=100&timeout=0.1")
+                result["attention_page_keys"] = list(page)
+                cursor = page["next_cursor"]
+                measured("attention_empty_wait", lambda: instance.agent_api(
+                    "bob", f"/api/coord/attention/wait?since={cursor}&limit=100&timeout=0.2"))
+                startup = rows(native_log, instance.process.pid)
+                if result["instrumented"]:
+                    assert all(any(kind == wanted for kind, _ in startup)
+                               for wanted in ("read", "parse", "compile")), "known load did not trigger accounting"
+                assert all(any(kind == wanted for kind, _ in rows(file_log, instance.process.pid))
+                           for wanted in ("open", "read")), "known file read was missed"
+                result["known_load_detected"] = True
+                result["origin_deliveries"] = origin.accepts
+            finally:
+                stopped = instance.cli("coord", "stop", timeout=30)
+                assert stopped.returncode == 0, stopped.stderr
+    finally:
+        report.write_text(json.dumps(result, indent=2) + "\n")
+        print(f"Policy accounting result: {report}")
