@@ -207,9 +207,16 @@ grep -A1 '^\\[reports\\]$' /input/service.conf | awk -F= '/^timeout=/ {print $2}
         self.assertEqual(list(self.scratch.iterdir()), [])
 
     def test_concurrent_requests_and_background_process_disposal(self):
-        paths = [self.prepare(f'test -z "$MARKER" && test ! -e /tmp/marker && '
-                              f'export MARKER={tag} && echo {tag} > /tmp/marker && cat /tmp/marker')
-                 for tag in ("one", "two")]
+        paths = []
+        for tag in ("one", "two"):
+            source = self.root / tag
+            source.mkdir()
+            (source / "tag").write_text(tag + "\n")
+            paths.append(self.prepare(f'test -z "$MARKER" && test ! -e /tmp/marker && '
+                                      f'test ! -e /stage && test "$PWD" != /tmp && '
+                                      f'export MARKER={tag} && cd /tmp && '
+                                      'cat /input/tag > marker && cat marker',
+                                      input=str(source), files=["tag"]))
         def execute(path):
             return subprocess.run([self.helper, "--text-request", path],
                                   capture_output=True, text=True, timeout=20, check=False)
@@ -219,6 +226,8 @@ grep -A1 '^\\[reports\\]$' /input/service.conf | awk -F= '/^timeout=/ {print $2}
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(json.loads(result.stdout)["selection"], expected)
         self.assertEqual(list(self.scratch.iterdir()), [])
+        for tag in ("one", "two"):
+            self.assertEqual((self.root / tag / "tag").read_text(), tag + "\n")
         report = self.invoke("(sleep 30; echo late > /stage/service.conf) &\nprintf early > /stage/labels", True)
         candidate = Path(report["candidate_directory"])
         self.assertEqual((candidate / "stage/service.conf").read_text(), SERVICE)
