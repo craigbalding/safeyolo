@@ -296,7 +296,12 @@ fn file_lines(path: &Path) -> Vec<String> {
         .collect()
 }
 
-fn assert_wait_shutdown_audit(before: &[String], after: &[String], instance_id: &str) -> Value {
+fn assert_wait_shutdown_audit(
+    before: &[String],
+    after: &[String],
+    instance_id: &str,
+    request_bytes: usize,
+) -> Value {
     assert!(
         after.starts_with(before),
         "owner drain must preserve prior records"
@@ -360,6 +365,23 @@ fn assert_wait_shutdown_audit(before: &[String], after: &[String], instance_id: 
     expected_terminal["state"] = json!("closed");
     expected_terminal["error"] = Value::Null;
     expected_terminal["ended_at"] = terminal["details"]["ended_at"].clone();
+    let progress = &terminal["details"]["socket_progress"];
+    let last_read_ms = progress["last_read_ms"]
+        .as_u64()
+        .expect("the held request must have been read");
+    let elapsed_ms = progress["elapsed_ms"]
+        .as_u64()
+        .expect("closed socket must record elapsed time");
+    assert!(last_read_ms <= elapsed_ms);
+    expected_terminal["socket_progress"] = json!({
+        "read_bytes": request_bytes,
+        "written_bytes": 0,
+        "last_read_ms": last_read_ms,
+        "last_write_ms": null,
+        "read_eof_ms": null,
+        "write_shutdown_ms": null,
+        "elapsed_ms": elapsed_ms,
+    });
     assert_eq!(terminal["details"], expected_terminal);
     json!({
         "prior_records_unchanged": after.starts_with(before),
@@ -423,14 +445,12 @@ async fn native_attention_wait_is_reclaimed_by_proxy_shutdown() {
     let mut wait_socket = UnixStream::connect(&config.listeners[0].socket_path)
         .await
         .unwrap();
-    wait_socket
-        .write_all(&request(
-            "GET",
-            "/api/coord/attention/wait?since=0&limit=1&timeout=300",
-            AGENT_TOKEN,
-        ))
-        .await
-        .unwrap();
+    let wait_request = request(
+        "GET",
+        "/api/coord/attention/wait?since=0&limit=1&timeout=300",
+        AGENT_TOKEN,
+    );
+    wait_socket.write_all(&wait_request).await.unwrap();
     let nats_subscription_subject = "coord.attention.ag-alice";
     let mut connz_before = Value::Null;
     let mut subscriptions_before = 0;
@@ -506,6 +526,7 @@ async fn native_attention_wait_is_reclaimed_by_proxy_shutdown() {
         &audit_before_first_shutdown,
         &audit_after_first_shutdown,
         &instance_id,
+        wait_request.len(),
     );
 
     // Reopen the exact same state and socket paths. The new process must have
@@ -525,11 +546,7 @@ async fn native_attention_wait_is_reclaimed_by_proxy_shutdown() {
         .await
         .unwrap();
     restarted_wait_socket
-        .write_all(&request(
-            "GET",
-            "/api/coord/attention/wait?since=0&limit=1&timeout=300",
-            AGENT_TOKEN,
-        ))
+        .write_all(&wait_request)
         .await
         .unwrap();
     let mut restarted_subscriptions_before = 0;
@@ -580,6 +597,7 @@ async fn native_attention_wait_is_reclaimed_by_proxy_shutdown() {
         &audit_before_second_shutdown,
         &audit_after_second_shutdown,
         restarted_instance_id,
+        wait_request.len(),
     );
 
     let evidence = json!({
@@ -682,14 +700,12 @@ async fn native_room_wait_consumer_is_reclaimed_by_proxy_shutdown() {
     let mut wait_socket = UnixStream::connect(&config.listeners[0].socket_path)
         .await
         .unwrap();
-    wait_socket
-        .write_all(&request(
-            "GET",
-            "/api/coord/rooms/coord-shutdown-room/wait?since=0&limit=1&timeout=300",
-            AGENT_TOKEN,
-        ))
-        .await
-        .unwrap();
+    let wait_request = request(
+        "GET",
+        "/api/coord/rooms/coord-shutdown-room/wait?since=0&limit=1&timeout=300",
+        AGENT_TOKEN,
+    );
+    wait_socket.write_all(&wait_request).await.unwrap();
     let mut consumers_before = 0;
     for _ in 0..50 {
         consumers_before = stream_consumer_count(&nats_jsz().await, &stream_name)
@@ -743,8 +759,12 @@ async fn native_room_wait_consumer_is_reclaimed_by_proxy_shutdown() {
     );
     assert!(TcpStream::connect(("127.0.0.1", admin_port)).await.is_err());
     let audit_after = file_lines(config.audit_log_path.as_ref().unwrap());
-    let first_shutdown_audit =
-        assert_wait_shutdown_audit(&audit_before, &audit_after, &instance_id);
+    let first_shutdown_audit = assert_wait_shutdown_audit(
+        &audit_before,
+        &audit_after,
+        &instance_id,
+        wait_request.len(),
+    );
 
     // Repeat the same owner boundary on the same state/socket paths. This
     // catches stale consumer state and verifies a second process can admit the
@@ -767,11 +787,7 @@ async fn native_room_wait_consumer_is_reclaimed_by_proxy_shutdown() {
         .await
         .unwrap();
     restarted_wait_socket
-        .write_all(&request(
-            "GET",
-            "/api/coord/rooms/coord-shutdown-room/wait?since=0&limit=1&timeout=300",
-            AGENT_TOKEN,
-        ))
+        .write_all(&wait_request)
         .await
         .unwrap();
     let mut restarted_consumers_before = 0;
@@ -818,6 +834,7 @@ async fn native_room_wait_consumer_is_reclaimed_by_proxy_shutdown() {
         &restarted_audit_before,
         &restarted_audit_after,
         restarted_instance_id,
+        wait_request.len(),
     );
 
     let evidence = json!({
