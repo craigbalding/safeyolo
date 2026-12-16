@@ -398,7 +398,7 @@ from an operator's ordinary install/start journey.
 ### Published policy access for runtime consumers
 
 Inside the proxy runtime, call `active_policy(&state)` to acquire the published
-`Arc<Policy>` and its owning instance ID together. The function releases the
+`Arc<Policy>`. The function releases the
 `RuntimeState` read lock before it returns. The policy retains its identity root
 and shared budget state. An existing snapshot remains usable after publication;
 acquire again at each existing authorization check after a wait or input/output
@@ -414,7 +414,7 @@ For Coord principal lookup, use the listener name with the acquired policy:
 
 ```rust,ignore
 let active = crate::active_policy(state)?;
-let principal = active.policy.evidence_agent_id(listener_name)
+let principal = active.evidence_agent_id(listener_name)
     .filter(|id| valid_agent_id(id))
     .ok_or(CoordError::Unavailable)?;
 ```
@@ -424,9 +424,10 @@ and both `retain_active_grants` checks. The first call selects the provider
 queries. The second call follows provider I/O and checks live membership,
 advertisements, declarations and service grants again. In each call, acquire a
 fresh active view. Resolve each current member ID with
-`active.policy.agent_name(member_id)`. This method excludes duplicate identities
-without projecting all configured agents. Use `active.instance_id` and
-`active.policy.identity_root()` for the owning instance. Release the active view
+`active.agent_name(member_id)`. This method excludes duplicate identities
+without projecting all configured agents. Use `active.identity_root()` for
+the owning root, and retain the existing live Coord instance check at that root.
+Release the active view
 before provider I/O; do not retain a runtime guard or reuse the initial member
 names in the final projection. These accessors expose no saved document.
 
@@ -435,7 +436,7 @@ from the same policy used for authorization:
 
 ```rust,ignore
 let active = crate::active_policy(state)?;
-let agent = active.policy.agent_metadata(target_name)?
+let agent = active.agent_metadata(target_name)?
     .filter(|agent| agent.id == target_id)
     .ok_or("active target identity unavailable")?;
 ```

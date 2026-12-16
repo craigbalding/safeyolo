@@ -197,8 +197,9 @@ pub fn build_revision() -> &'static str {
 pub(crate) type RuntimeState = Arc<RwLock<Arc<Runtime>>>;
 pub(crate) type UpgradeTasks = Arc<connection_tasks::ConnectionTasks>;
 
-/// One published policy and its owning instance. Acquire again at an existing
-/// authorization check after a wait or I/O. This value holds no runtime lock.
+/// Acquire the published policy without retaining a runtime lock. Its identity
+/// root and shared budgets stay bound to the owning runtime. Acquire again at
+/// an existing authorization check after a wait or I/O.
 #[cfg_attr(
     not(test),
     allow(
@@ -206,28 +207,14 @@ pub(crate) type UpgradeTasks = Arc<connection_tasks::ConnectionTasks>;
         reason = "Consumers migrate in the separate #2096 children."
     )
 )]
-pub(crate) struct ActivePolicy {
-    pub(crate) policy: Arc<policy::Policy>,
-    pub(crate) instance_id: String,
-}
-
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "Consumers migrate in the separate #2096 children."
-    )
-)]
-pub(crate) fn active_policy(state: &RuntimeState) -> Result<ActivePolicy, Error> {
+pub(crate) fn active_policy(state: &RuntimeState) -> Result<Arc<policy::Policy>, Error> {
     // DOC: docs/DEVELOPERS.md
-    let current = state.read().map_err(|_| "runtime lock is unavailable")?;
-    Ok(ActivePolicy {
-        policy: current
-            .policy
-            .clone()
-            .ok_or("active policy is unavailable")?,
-        instance_id: current.instance_id.clone(),
-    })
+    state
+        .read()
+        .map_err(|_| "runtime lock is unavailable")?
+        .policy
+        .clone()
+        .ok_or_else(|| "active policy is unavailable".into())
 }
 
 /// Errors returned while preparing a task overlay for the process-owned

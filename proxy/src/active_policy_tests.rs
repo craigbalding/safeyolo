@@ -39,26 +39,25 @@ fn effect(policy: &policy::Policy, now: f64, charge: bool) -> policy::Effect {
         .effect
 }
 
-fn assert_generation(active: &ActivePolicy, folder: &str, expected: policy::Effect) {
-    let agent = active.policy.agent_metadata("alice").unwrap().unwrap();
+fn assert_generation(active: &policy::Policy, folder: &str, expected: policy::Effect) {
+    let agent = active.agent_metadata("alice").unwrap().unwrap();
     assert_eq!(agent.folder.as_deref(), Some(folder));
     assert_eq!(agent.id, "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
-    assert_eq!(
-        effect(&active.policy, policy::current_time_ms(), false),
-        expected
-    );
+    assert_eq!(effect(&active, policy::current_time_ms(), false), expected);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn saved_activation_rejection_and_removal_keep_the_published_generation() {
     let (root, mut proxy, path) = fixture().await;
     let initial = active_policy(&proxy.runtime).unwrap();
-    let instance = initial.instance_id.clone();
-    assert_eq!(initial.policy.identity_root(), Some(root.path()));
-    assert_ne!(initial.policy.identity_root(), path.parent());
+    assert_eq!(initial.identity_root(), Some(root.path()));
+    assert_ne!(initial.identity_root(), path.parent());
+    let instance = "sy-11111111111111111111111111111111";
+    std::fs::write(root.path().join("data/instance_id"), instance).unwrap();
+    crate::coord_rooms::bootstrap(initial.identity_root().unwrap()).unwrap();
     let now = policy::current_time_ms();
-    assert_eq!(effect(&initial.policy, now, true), policy::Effect::Allow);
-    let budget = initial.policy.budget_stats(now).unwrap();
+    assert_eq!(effect(&initial, now, true), policy::Effect::Allow);
+    let budget = initial.budget_stats(now).unwrap();
     let changed = SOURCE.replace("/old", "/new");
     std::fs::write(&path, &changed).unwrap();
     assert_generation(
@@ -84,19 +83,23 @@ async fn saved_activation_rejection_and_removal_keep_the_published_generation() 
     .unwrap()
     .unwrap();
     let accepted = active_policy(&proxy.runtime).unwrap();
-    assert!(!Arc::ptr_eq(&initial.policy, &accepted.policy));
+    assert!(!Arc::ptr_eq(&initial, &accepted));
     assert_generation(&initial, "/old", policy::Effect::Allow);
     assert_generation(&accepted, "/new", policy::Effect::Allow);
-    assert_eq!(accepted.instance_id, instance);
-    assert_eq!(accepted.policy.identity_root(), Some(root.path()));
-    assert_eq!(accepted.policy.budget_stats(now).unwrap(), budget);
+    assert_eq!(accepted.identity_root(), Some(root.path()));
+    let owner: String = crate::coord_rooms::open(accepted.identity_root().unwrap())
+        .unwrap()
+        .query_row("SELECT id FROM instance", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(owner, instance);
+    assert_eq!(accepted.budget_stats(now).unwrap(), budget);
 
     // An invalid edit tries to remove Alice and the permission. The saved edit
     // removes no active authority or metadata.
     std::fs::write(&path, "[controls.network]\naction='invalid'\n").unwrap();
     assert!(proxy.reload_policy_if_changed().await.is_err());
     let rejected = active_policy(&proxy.runtime).unwrap();
-    assert!(Arc::ptr_eq(&accepted.policy, &rejected.policy));
+    assert!(Arc::ptr_eq(&accepted, &rejected));
     assert_generation(&rejected, "/new", policy::Effect::Allow);
     assert_eq!(
         native_policy_status(&proxy.runtime).unwrap()["status"],
@@ -105,8 +108,8 @@ async fn saved_activation_rejection_and_removal_keep_the_published_generation() 
     std::fs::remove_file(&path).unwrap();
     assert!(proxy.reload_policy_if_changed().await.is_err());
     assert!(Arc::ptr_eq(
-        &accepted.policy,
-        &active_policy(&proxy.runtime).unwrap().policy
+        &accepted,
+        &active_policy(&proxy.runtime).unwrap()
     ));
     assert_eq!(
         native_policy_status(&proxy.runtime).unwrap()["status"],
@@ -128,7 +131,7 @@ async fn saved_activation_rejection_and_removal_keep_the_published_generation() 
                 row["event"] == "ops.policy_error" && row["details"]["native_watcher"] == "failed"
             })
     );
-    assert_eq!(rejected.policy.budget_stats(now).unwrap(), budget);
+    assert_eq!(rejected.budget_stats(now).unwrap(), budget);
     proxy.shutdown().await;
 }
 
@@ -137,26 +140,25 @@ async fn watcher_and_explicit_reload_publish_the_same_policy_and_metadata_view()
     let (root, mut proxy, path) = fixture().await;
     let initial = active_policy(&proxy.runtime).unwrap();
     let now = policy::current_time_ms();
-    assert_eq!(effect(&initial.policy, now, true), policy::Effect::Allow);
-    let budget = initial.policy.budget_stats(now).unwrap();
+    assert_eq!(effect(&initial, now, true), policy::Effect::Allow);
+    let budget = initial.budget_stats(now).unwrap();
     std::fs::write(&path, SOURCE.replace("/old", "/watched")).unwrap();
     assert!(proxy.reload_policy_if_changed().await.unwrap());
     let watched = active_policy(&proxy.runtime).unwrap();
     assert_generation(&watched, "/watched", policy::Effect::Allow);
-    assert!(!Arc::ptr_eq(&initial.policy, &watched.policy));
+    assert!(!Arc::ptr_eq(&initial, &watched));
     std::fs::write(&path, SOURCE.replace("/old", "/explicit")).unwrap();
     proxy.reload(settings(root.path())).await.unwrap();
     let explicit = active_policy(&proxy.runtime).unwrap();
     assert_generation(&explicit, "/explicit", policy::Effect::Allow);
-    assert!(!Arc::ptr_eq(&watched.policy, &explicit.policy));
-    assert_eq!(explicit.instance_id, initial.instance_id);
-    assert_eq!(explicit.policy.identity_root(), Some(root.path()));
-    assert_eq!(explicit.policy.budget_stats(now).unwrap(), budget);
+    assert!(!Arc::ptr_eq(&watched, &explicit));
+    assert_eq!(explicit.identity_root(), Some(root.path()));
+    assert_eq!(explicit.budget_stats(now).unwrap(), budget);
     std::fs::write(&path, "[controls.network]\naction='invalid'\n").unwrap();
     assert!(proxy.reload(settings(root.path())).await.is_err());
     assert!(Arc::ptr_eq(
-        &explicit.policy,
-        &active_policy(&proxy.runtime).unwrap().policy
+        &explicit,
+        &active_policy(&proxy.runtime).unwrap()
     ));
     assert_generation(
         &active_policy(&proxy.runtime).unwrap(),
@@ -196,9 +198,8 @@ async fn rollback_restores_active_metadata_instead_of_unactivated_saved_metadata
     assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
     let restored = active_policy(&proxy.runtime).unwrap();
     assert_generation(&restored, "/old", policy::Effect::Allow);
-    assert_eq!(restored.policy.policy_hash(), initial.policy.policy_hash());
-    assert_eq!(restored.instance_id, initial.instance_id);
-    assert_eq!(restored.policy.identity_root(), Some(root.path()));
+    assert_eq!(restored.policy_hash(), initial.policy_hash());
+    assert_eq!(restored.identity_root(), Some(root.path()));
     proxy.shutdown().await;
 }
 
@@ -223,7 +224,6 @@ async fn concurrent_readers_never_mix_policy_and_agent_metadata() {
                 while !stop.load(Ordering::Acquire) {
                     let active = active_policy(&state).unwrap();
                     let folder = active
-                        .policy
                         .agent_metadata("alice")
                         .unwrap()
                         .unwrap()
@@ -260,22 +260,15 @@ async fn concurrent_readers_never_mix_policy_and_agent_metadata() {
 async fn room_member_names_and_principal_ids_are_reacquired_after_provider_io() {
     let (_root, proxy, _path) = fixture().await;
     let initial = active_policy(&proxy.runtime).unwrap();
-    let principal = initial
-        .policy
-        .evidence_agent_id("alice")
-        .unwrap()
-        .to_owned();
-    assert_eq!(
-        initial.policy.agent_identities(),
-        [("alice", principal.as_str())]
-    );
+    let principal = initial.evidence_agent_id("alice").unwrap().to_owned();
+    assert_eq!(initial.agent_identities(), [("alice", principal.as_str())]);
     let (send, receive) = tokio::sync::oneshot::channel();
     let state = proxy.runtime.clone();
     let member_id = principal.clone();
     let provider = tokio::spawn(async move {
         receive.await.unwrap();
         let active = active_policy(&state).unwrap();
-        active.policy.agent_name(&member_id).map(str::to_owned)
+        active.agent_name(&member_id).map(str::to_owned)
     });
     apply_native_policy(
         &proxy.runtime,
@@ -285,14 +278,13 @@ async fn room_member_names_and_principal_ids_are_reacquired_after_provider_io() 
     send.send(()).unwrap();
     assert_eq!(provider.await.unwrap().as_deref(), Some("alicia"));
     let current = active_policy(&proxy.runtime).unwrap();
-    assert!(current.policy.evidence_agent_id("alice").is_none());
-    assert!(current.policy.agent_metadata("alice").unwrap().is_none());
-    assert!(current.policy.agent_metadata("alicia").unwrap().is_some());
+    assert!(current.evidence_agent_id("alice").is_none());
+    assert!(current.agent_metadata("alice").unwrap().is_none());
+    assert!(current.agent_metadata("alicia").unwrap().is_some());
     assert_eq!(
-        current.policy.evidence_agent_id("alicia"),
+        current.evidence_agent_id("alicia"),
         Some(principal.as_str())
     );
-    assert_eq!(current.instance_id, initial.instance_id);
     proxy.shutdown().await;
 }
 
