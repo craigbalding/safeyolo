@@ -51,7 +51,7 @@ struct Prepared {
 }
 
 #[derive(Deserialize, Serialize)]
-struct Change {
+struct CandidateFile {
     path: PathBuf,
     original_sha256: String,
     candidate_sha256: String,
@@ -60,7 +60,7 @@ struct Change {
 #[derive(Deserialize, Serialize)]
 struct Completion {
     selection: Option<String>,
-    changes: Vec<Change>,
+    files: Vec<CandidateFile>,
     initialization: serde_json::Value,
     preview_sha256: Option<String>,
     helper_max_rss_bytes: Option<u64>,
@@ -281,13 +281,13 @@ fn display(text: &str) -> String {
     result
 }
 
-fn collect(request: &Request, directory: &Path) -> Result<Vec<Change>, Error> {
+fn collect(request: &Request, directory: &Path) -> Result<Vec<CandidateFile>, Error> {
     staged_files(
         &directory.join("stage"),
         Path::new(""),
         &names(&request.files)?,
     )?;
-    let mut changes = Vec::new();
+    let mut files = Vec::new();
     let mut preview = File::create(directory.join("preview.diff"))?;
     let mut remaining = request.max_output_bytes;
     for name in &request.files {
@@ -304,6 +304,11 @@ fn collect(request: &Request, directory: &Path) -> Result<Vec<Change>, Error> {
         if after.contains('\0') {
             return Err("candidate contains a NUL byte".into());
         }
+        files.push(CandidateFile {
+            path: name.clone(),
+            original_sha256: hash(before.as_bytes())?,
+            candidate_sha256: hash(after.as_bytes())?,
+        });
         if before == after {
             continue;
         }
@@ -316,13 +321,8 @@ fn collect(request: &Request, directory: &Path) -> Result<Vec<Change>, Error> {
             )
             .to_string();
         preview.write_all(diff.as_bytes())?;
-        changes.push(Change {
-            path: name.clone(),
-            original_sha256: hash(before.as_bytes())?,
-            candidate_sha256: hash(after.as_bytes())?,
-        });
     }
-    Ok(changes)
+    Ok(files)
 }
 
 fn run(prepared: &Prepared) -> Result<Completion, Error> {
@@ -450,7 +450,7 @@ fn run(prepared: &Prepared) -> Result<Completion, Error> {
     if selection.as_ref().is_some_and(|text| text.contains('\0')) {
         return Err("selection contains a NUL byte".into());
     }
-    let changes = if request.edit {
+    let files = if request.edit {
         collect(request, directory)?
     } else {
         Vec::new()
@@ -462,7 +462,7 @@ fn run(prepared: &Prepared) -> Result<Completion, Error> {
     };
     Ok(Completion {
         selection,
-        changes,
+        files,
         initialization: serde_json::to_value(initialization)?,
         preview_sha256,
         helper_max_rss_bytes: crate::max_rss_bytes(),
@@ -513,19 +513,22 @@ fn verify_candidate(directory: &Path, completion: &Completion) -> Result<(), Err
     {
         return Err("preview no longer matches the reviewed candidate".into());
     }
-    names(
+    let expected = names(
         &completion
-            .changes
+            .files
             .iter()
-            .map(|change| change.path.clone())
+            .map(|file| file.path.clone())
             .collect::<Vec<_>>(),
     )?;
-    for change in &completion.changes {
+    if completion.preview_sha256.is_some() {
+        staged_files(&directory.join("stage"), Path::new(""), &expected)?;
+    }
+    for file in &completion.files {
         for (root, expected) in [
-            ("input", &change.original_sha256),
-            ("stage", &change.candidate_sha256),
+            ("input", &file.original_sha256),
+            ("stage", &file.candidate_sha256),
         ] {
-            let path = directory.join(root).join(&change.path);
+            let path = directory.join(root).join(&file.path);
             let meta = path.symlink_metadata()?;
             if !meta.is_file() || meta.nlink() != 1 || &hash(File::open(path)?)? != expected {
                 return Err("candidate no longer matches the reviewed bytes".into());
@@ -663,7 +666,12 @@ pub fn request(args: &[OsString]) -> Result<(), Error> {
     } else {
         None
     };
-    let candidate_guard = if completion.changes.is_empty() {
+    let changes: Vec<_> = completion
+        .files
+        .iter()
+        .filter(|file| file.original_sha256 != file.candidate_sha256)
+        .collect();
+    let candidate_guard = if changes.is_empty() {
         directory.close()?;
         None
     } else {
@@ -694,7 +702,7 @@ pub fn request(args: &[OsString]) -> Result<(), Error> {
     writeln!(
         stdout,
         "{}",
-        json!({"selection":completion.selection,"changes":completion.changes,
+        json!({"selection":completion.selection,"changes":changes,
         "candidate_directory":candidate,"preview":preview,"initialization":completion.initialization,
         "helper_max_rss_bytes":completion.helper_max_rss_bytes,"end_to_end_ms":started.elapsed().as_millis(),
         "preparation_ms":preparation_ms,"validation_ms":validation.elapsed().as_millis(),
@@ -762,17 +770,22 @@ mod tests {
 
     #[test]
     fn candidate_bytes_and_preview_are_bound_and_invalid_types_are_rejected() {
-        let (directory, request) = fixture();
+        let (directory, mut request) = fixture();
+        request.files.push("unchanged".into());
+        for root in ["input", "stage"] {
+            fs::write(directory.path().join(root).join("unchanged"), "same").unwrap();
+        }
         let path = directory.path().join("stage/conf");
         fs::write(&path, b"\x1b[31mred\r\nlast").unwrap();
-        let changes = collect(&request, directory.path()).unwrap();
-        assert_eq!(changes.len(), 1);
+        let files = collect(&request, directory.path()).unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[1].original_sha256, files[1].candidate_sha256);
         let diff = fs::read_to_string(directory.path().join("preview.diff")).unwrap();
         assert!(!diff.contains(['\x1b', '\r']));
         assert!(diff.contains("No newline at end of file"));
         let completion = Completion {
             selection: None,
-            changes,
+            files,
             initialization: json!({}),
             preview_sha256: Some(hash(diff.as_bytes()).unwrap()),
             helper_max_rss_bytes: None,
@@ -780,6 +793,19 @@ mod tests {
             execution_us: 0,
             teardown_us: 0,
         };
+        verify_candidate(directory.path(), &completion).unwrap();
+        for root in ["input", "stage"] {
+            let unchanged = directory.path().join(root).join("unchanged");
+            fs::write(&unchanged, "different").unwrap();
+            assert!(verify_candidate(directory.path(), &completion).is_err());
+            fs::remove_file(&unchanged).unwrap();
+            assert!(verify_candidate(directory.path(), &completion).is_err());
+            fs::write(&unchanged, "same").unwrap();
+        }
+        let extra = directory.path().join("stage/extra");
+        fs::write(&extra, "extra").unwrap();
+        assert!(verify_candidate(directory.path(), &completion).is_err());
+        fs::remove_file(extra).unwrap();
         verify_candidate(directory.path(), &completion).unwrap();
         fs::write(directory.path().join("preview.diff"), "different preview").unwrap();
         assert!(verify_candidate(directory.path(), &completion).is_err());

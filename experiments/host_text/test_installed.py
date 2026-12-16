@@ -151,6 +151,40 @@ grep -A1 '^\\[reports\\]$' /input/service.conf | awk -F= '/^timeout=/ {print $2}
             self.assertEqual((candidate / "stage/labels").read_bytes(), expected)
             shutil.rmtree(candidate)
 
+    def test_preview_checks_the_complete_candidate(self):
+        report = self.invoke(EDIT, True)
+        candidate = Path(report["candidate_directory"])
+        self.assertEqual(len(report["changes"]), 2)
+        self.assertEqual((candidate / "stage/labels").read_bytes(), (candidate / "input/labels").read_bytes())
+        command = [self.helper, "--text-preview", candidate, "0", "4096"]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), report["preview"])
+        for root, name, replacement in (
+            ("stage", "labels", b"replaced"),
+            ("stage", "labels", None),
+            ("stage", "extra", b"extra"),
+            ("input", "labels", b"replaced"),
+        ):
+            with self.subTest(root=root, name=name, replacement=replacement):
+                path = candidate / root / name
+                before = path.read_bytes() if path.exists() else None
+                if replacement is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(replacement)
+                result = subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertEqual(result.stdout, "")
+                if before is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(before)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), report["preview"])
+        shutil.rmtree(candidate)
+
     def test_failures_publish_nothing_and_next_restore_is_clean(self):
         for script in (
             "grep timeout /input/service.conf /input/missing | sed s/30/50/ > /stage/service.conf",
