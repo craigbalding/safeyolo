@@ -630,9 +630,12 @@ The macOS PR and overnight checks let Cargo use the available CPUs. They enable
 incremental compilation after the dependency cache action, which disables it.
 The standalone executor jobs, Linux PR checks and macOS PR and overnight checks
 use a separate native-output cache to retain workspace and incremental outputs,
-including after test failures. Executor jobs enable incremental compilation
-after the dependency cache action. The Linux and executor dependency caches
-also restore compiled dependencies when the workspace cache is empty.
+including after test failures. The overnight macOS job saves these outputs only
+after all test targets compile. A compilation timeout can leave a compiler
+writing those files until the runner cleans up its processes. Executor jobs
+enable incremental compilation after the dependency cache action. The Linux and
+executor dependency caches also restore compiled dependencies when the workspace
+cache is empty.
 Before each workspace save, `scripts/prune_ci_cargo_cache.py` reports target
 sizes and removes older completed incremental sessions. It keeps the newest
 compiler session for each crate, including timestamp ties. It preserves sessions
@@ -676,7 +679,9 @@ host binaries selected by the version integration test. A separate step prepares
 the agent API and native integration tests. The final compilation step keeps
 the complete default target selection, including examples, and reuses those
 outputs. macOS contract-test compilation and execution select package
-optimization level 1 through the same command-specific Cargo override. Linux
+optimization level 0 through the same command-specific Cargo override. These
+tests do not measure optimization; the override keeps release dependencies warm.
+Matching production executables come from the separate input producer. Linux
 tests, dependencies and production builds keep their release settings.
 Overnight installed consumers use the qualified producer executables in
 `$RUNNER_TEMP/native-host-inputs`. Cargo tests cannot replace those bytes.

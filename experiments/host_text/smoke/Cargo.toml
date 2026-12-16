@@ -1,0 +1,20 @@
+[package]
+name = "smoke"
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[dependencies]
+sha2 = "=0.11.1"
+hex = "0.4"
+similar = "2.7"
+tempfile = "3"
+serde_json = "1"
+hyperlight-unikraft = { version = "=0.21.0", default-features = false }
+hyperlight-host = { version = "=0.19.0", default-features = false, features = ["kvm"] }
+
+[patch.crates-io]
+hyperlight-host = { path = "../../../jobs/hyperlight-host/vendor/hyperlight-host" }
+
+[profile.dev]
+debug = 0

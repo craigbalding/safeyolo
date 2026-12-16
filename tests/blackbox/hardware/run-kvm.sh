@@ -169,14 +169,15 @@ receipt=$(sed -n 's/^HARNESS_JSON://p' "$attempt/execution-private.log" | tail -
 status=$(jq -er '.exit_code | select(type == "number" and . >= 0 and . <= 255)' <<< "$receipt")
 test "$(jq -er '.timed_out | tostring' <<< "$receipt")" = false
 stage=report
-for name in retained-run.json selection.json installed-inputs.json guest/installed-sections.json; do
+report_paths=$("$python" "$publisher" report-paths --lane kvm)
+while IFS= read -r name; do
     mkdir -p "$attempt/reports/$(dirname "$name")"
     bash "$jobs/ssh_fetch.sh" "$ip" "/home/agent/reports/$name" 8388608 > "$attempt/fetch-private.log"
     receipt=$(sed -n 's/^HARNESS_JSON://p' "$attempt/fetch-private.log" | tail -1)
     test "$(jq -er '.truncated | tostring' <<< "$receipt")" = false
     jq -er .content_b64 <<< "$receipt" | base64 -d > "$attempt/reports/$name"
     test "$(sha256sum "$attempt/reports/$name" | cut -d' ' -f1)" = "$(jq -er .sha256 <<< "$receipt")"
-done
+done <<< "$report_paths"
 stage=complete
 if [[ $cancelled != 0 ]]; then status=$cancelled; stage=execution; fi
 exit "$status"
