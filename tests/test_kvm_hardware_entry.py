@@ -41,9 +41,13 @@ def kvm_entry(tmp_path):
 root = pathlib.Path({str(tmp_path)!r})
 args = sys.argv[1:]
 if args[0] == "begin":
-    attempt = root / "attempts" / {run_id!r}
+    run_number = int({run_id!r}, 16)
+    while (root / "attempts" / format(run_number, "032x")).exists():
+        run_number += 1
+    run_id = format(run_number, "032x")
+    attempt = root / "attempts" / run_id
     attempt.mkdir()
-    (attempt / "attempt.json").write_text(json.dumps({{"run_id": {run_id!r}, "controller_revision": "d" * 40}}))
+    (attempt / "attempt.json").write_text(json.dumps({{"run_id": run_id, "controller_revision": "d" * 40}}))
     print(attempt)
 elif args[0] == "finish":
     (root / "finish.json").write_text(json.dumps(dict(zip(args[1::2], args[2::2]))))
@@ -185,24 +189,38 @@ def test_kvm_fresh_entry_uses_small_profile_and_exact_owner_cleanup(kvm_entry):
 
 def test_kvm_prepared_entry_preserves_an_existing_reservation(kvm_entry):
     root, _, run = kvm_entry
+    marker = root / "attempts/.kvm.lock"
+    marker.write_text("b" * 32 + "\n")
     with (root / "pool/provision.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         result = run()
     assert result.returncode != 0
+    assert marker.read_text() == "b" * 32 + "\n"
     assert not list((root / "copied").iterdir())
     assert not (root / "teardown-called").exists()
     assert (root / "pool/lease").read_text() == "sy-prepared-fixture\n"
 
 
 @pytest.mark.parametrize("cleanup", ["failed", "unverified", "verified"])
-def test_kvm_prepared_entry_retains_previous_cleanup_hold(kvm_entry, cleanup):
-    root, _, run = kvm_entry
+@pytest.mark.parametrize("stale_uuid_attempt", [False, True])
+def test_kvm_prepared_entry_retains_previous_cleanup_hold(kvm_entry, cleanup, stale_uuid_attempt):
+    root, config, run = kvm_entry
     previous = root / "attempts" / ("b" * 32)
     previous.mkdir()
     (previous / "guest-uuid").write_text("fixture-uuid\n")
     (previous / "attempt.json").write_text(json.dumps({"cleanup": cleanup}))
     marker = root / "attempts/.kvm.lock"
     marker.write_text("b" * 32 + "\n")
+    if stale_uuid_attempt:
+        valid_config = config.read_text()
+        config.write_text(valid_config.replace("UUID=fixture-uuid", "UUID=stale-uuid"))
+        rejected = run()
+        assert rejected.returncode == 2, rejected.stdout + rejected.stderr
+        assert marker.read_text() == "b" * 32 + "\n"
+        assert not (root / "remote-command").exists()
+        assert not (root / "teardown-called").exists()
+        assert (root / "pool/lease").read_text() == "sy-prepared-fixture\n"
+        config.write_text(valid_config)
     result = run()
     assert (result.returncode == 0) == (cleanup == "verified"), result.stdout + result.stderr
     if cleanup != "verified":

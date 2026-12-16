@@ -194,7 +194,6 @@ if [[ -n $prepared ]]; then
         fi
     fi
 fi
-printf '%s\n' "$run_id" > "$root/.kvm.lock"
 cancelled=0
 trap 'cancelled=129' HUP
 trap 'cancelled=130' INT
@@ -264,6 +263,8 @@ while read -r type device target path; do
 done < "$attempt/disks-private.log"
 check_space 5242880
 stage=transfer
+# Keep the prior cleanup hold until this attempt has validated its guest.
+printf '%s\n' "$run_id" > "$root/.kvm.lock"
 git -C "$trusted" bundle create "$attempt/controller.bundle" HEAD
 host_archive=$(jq -er .host.archive.name "$attempt/inputs/selection.json")
 [[ $host_archive = safeyolo-linux-amd64-production.tar.gz ]]
