@@ -13,6 +13,7 @@ from collections import Counter
 from pathlib import Path
 
 GENERAL_CHECKS = ("cli", "addons", "lint", "site", "codeql_tests")
+GUEST_INPUT_WORKFLOW = ".github/workflows/guest-test-inputs.yml"
 SITE_TOOL_INPUTS = {"tools/site/.gitignore", "tools/site/Cargo.toml", "tools/site/Cargo.lock"}
 PUBLICATION_WORKFLOW_INPUTS = {
     ".github/workflows/dispatch-publication.yml",
@@ -82,6 +83,7 @@ if macos_coord_inputs_match(read_native_workflow("HEAD", ".github/workflows/prox
 PYTHON
 '''
 NATIVE_INPUT_TESTS = {
+    GUEST_INPUT_WORKFLOW,
     ".github/workflows/blackbox.yml",
     "proxy/Cargo.lock",
     "proxy/Cargo.toml",
@@ -859,6 +861,60 @@ def read_native_workflow(revision: str, path: str) -> dict:
     return workflow
 
 
+def ubuntu_source_setup_change(old: dict, new: dict) -> bool:
+    """Recognize the tested Ubuntu-source selection without changing packages or commands."""
+    command = old.get("run")
+    if not isinstance(command, str) or "apt_sources" in command:
+        return False
+    if command.count("apt-get ") != 2 or command.count(" update -qq\n") != 1:
+        return False
+    source_selection = ('ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources\n'
+                        'test -s "$ubuntu_sources"\n'
+                        'apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)\n')
+    start = command.find("sudo ")
+    if start < 0 or not command[start:].startswith(("sudo apt-get ", "sudo -n apt-get ")):
+        return False
+    command = command[:start] + source_selection + command[start:]
+    command = command.replace("apt-get ", 'apt-get "${apt_sources[@]}" ')
+    command = command.replace(" update -qq\n", " -o APT::Update::Error-Mode=any update -qq\n")
+    return new == old | {"run": command}
+
+
+def guest_input_setup_only(base: str, head: str, event: str) -> bool:
+    """Separate the proved source setup from native recipes in the reusable producer."""
+    if event == "pull_request":
+        base = subprocess.check_output(["git", "merge-base", base, head], text=True).strip()
+    before, after = [read_native_workflow(revision, GUEST_INPUT_WORKFLOW) for revision in (base, head)]
+    headers = [{key: value for key, value in workflow.items() if key != "jobs"} for workflow in (before, after)]
+    changed_headers = {key for key in headers[0].keys() | headers[1].keys()
+                       if headers[0].get(key) != headers[1].get(key)}
+    if changed_headers - {"env", "defaults"} or before["jobs"].keys() != after["jobs"].keys():
+        raise ValueError("unclassified guest-input workflow header or job changes")
+    setup_only = not changed_headers
+    setup_steps = {"Install Linux guest build tools", "Build Linux guest terminal input",
+                   "Install patched runtime build dependencies"}
+    for key, old in before["jobs"].items():
+        new = after["jobs"][key]
+        if (not isinstance(old, dict) or not isinstance(new, dict) or old.keys() != new.keys()
+                or native_step_counts(old) != native_step_counts(new)):
+            raise ValueError(f"unclassified guest-input workflow steps: {key}")
+        if {name: value for name, value in old.items() if name != "steps"} != {
+            name: value for name, value in new.items() if name != "steps"
+        }:
+            setup_only = False
+        for previous, current in zip(old.get("steps", []), new.get("steps", []), strict=True):
+            if previous.keys() != current.keys():
+                raise ValueError(f"unclassified guest-input workflow step fields: {key}")
+            if previous == current:
+                continue
+            if (key == "build" and previous.get("name") in setup_steps
+                    and (ubuntu_source_setup_change(previous, current) or ubuntu_source_setup_change(current, previous))):
+                continue
+            # Existing build, archive and artifact steps keep their full consumers.
+            setup_only = False
+    return setup_only
+
+
 def ci_input_proof_moved(base: str, head: str, event: str) -> bool:
     """Recognize the unchanged input proof moving from Addons to Lint.
 
@@ -1579,6 +1635,8 @@ def select(paths: list[str], *, assurance_fields: list[str] | None = None) -> di
         if path in NATIVE_INPUT_TESTS:
             selected["native_input_tests"] = True
             selected["lint"] = True
+            if path == GUEST_INPUT_WORKFLOW:
+                addon_tests.update(("package_tests", "workflow_tests"))
             continue
         if path in EMBEDDED_PROXY_INPUTS:
             selected.update(dict.fromkeys(GENERAL_CHECKS, True))
@@ -1636,6 +1694,8 @@ def classify_native_inputs(paths: list[str], base: str, head: str, event: str) -
     if ".github/workflows/proxy-rust.yml" in native_paths:
         workflow_checks.update(native_workflow_checks(base, head, event))
         native_paths.remove(".github/workflows/proxy-rust.yml")
+    if GUEST_INPUT_WORKFLOW in native_paths and guest_input_setup_only(base, head, event):
+        native_paths.remove(GUEST_INPUT_WORKFLOW)
     return native_paths, workflow_checks, changed_dependencies
 
 
@@ -1696,7 +1756,7 @@ def main() -> None:
     print(json.dumps({"reason": reason, "changed_paths": len(paths),
                       "assurance_snapshot_fields": assurance_fields,
                       "native_paths": len(native_paths), "checks": result,
-                      "native_workflow_changed": ".github/workflows/proxy-rust.yml" in paths,
+                      "native_workflow_changed": any(path in paths for path in (".github/workflows/proxy-rust.yml", GUEST_INPUT_WORKFLOW)),
                       "ci_workflow_changed": ".github/workflows/ci.yml" in paths,
                       "proxy_dependency_comparison": {"base": args.base, "head": args.head,
                                                       "changed_packages": changed_dependencies},
