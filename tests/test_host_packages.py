@@ -373,7 +373,8 @@ def test_workflow_apt_acquisition_retries_before_runtime_preparation(
     for directory in ("etc", "state/lists/partial", "cache/archives/partial", "log"):
         (tmp_path / directory).mkdir(parents=True, exist_ok=True)
     (tmp_path / "state/status").touch()
-    (tmp_path / "etc/sources.list").write_text(f"deb [trusted=yes] http://127.0.0.1:{server.server_port}/ ./\n")
+    sources = tmp_path / "etc/ubuntu.sources"
+    sources.write_text(f"Types: deb\nURIs: http://127.0.0.1:{server.server_port}/\nSuites: ./\nTrusted: yes\n")
     config = tmp_path / "apt.conf"
     config.write_text(
         f'Dir::Etc "{tmp_path}/etc";\nDir::Etc::parts "-";\nDir::Etc::main "-";\n'
@@ -392,7 +393,8 @@ def test_workflow_apt_acquisition_retries_before_runtime_preparation(
     try:
         # Use the selected step's default Actions shell. A subsequent command
         # represents admission of the next step, not a runtime build.
-        result = run("bash", "-e", "-c", step["run"] + f"\ntouch {shlex.quote(str(marker))}\n")
+        commands = step["run"].replace("/etc/apt/sources.list.d/ubuntu.sources", shlex.quote(str(sources)))
+        result = run("bash", "-e", "-c", commands + f"\ntouch {shlex.quote(str(marker))}\n")
     finally:
         server.shutdown()
         server.server_close()
@@ -403,8 +405,10 @@ def test_workflow_apt_acquisition_retries_before_runtime_preparation(
         assert result.returncode != 0 and not attempts and not arguments.exists()
         return
     commands = [shlex.split(line) for line in arguments.read_text().splitlines()]
-    assert commands[0] == ["apt-get", "-o", "Acquire::Retries=3", "update", "-qq"]
-    assert commands[1] == ["apt-get", "-o", "Acquire::Retries=3", "install", "-y", "-qq",
+    selection = ["-o", f"Dir::Etc::sourcelist={sources}", "-o", "Dir::Etc::sourceparts=-"]
+    assert commands[0] == ["apt-get", *selection, "-o", "Acquire::Retries=3",
+                           "-o", "APT::Update::Error-Mode=any", "update", "-qq"]
+    assert commands[1] == ["apt-get", *selection, "-o", "Acquire::Retries=3", "install", "-y", "-qq",
                            "--no-install-recommends", *packages]
     assert attempts.count("/Packages") == 2, result.stderr
     if outcome == "missing":
@@ -418,34 +422,55 @@ def test_workflow_apt_acquisition_retries_before_runtime_preparation(
         }
 
 
-@pytest.mark.parametrize("setup", ["resolve", "amd64", "arm64"])
+@pytest.mark.parametrize("setup", [
+    "resolve", "amd64", "arm64", "guest", "terminal", "runtime-amd64", "runtime-arm64", "cli",
+])
 @pytest.mark.parametrize("failure", [None, "source", "signature", "package", "archive", "source-file"])
-def test_guest_staging_uses_only_ubuntu_sources_and_preserves_apt_failures(tmp_path, setup, failure):
+def test_hosted_ubuntu_setup_uses_only_ubuntu_sources_and_preserves_apt_failures(tmp_path, setup, failure):
     import yaml
 
     if not shutil.which("apt-get"):
-        pytest.skip("the staging source check requires apt-get")
-    workflow = yaml.safe_load((REPO / ".github/workflows/guest-oci.yml").read_text())
-    job = workflow["jobs"]["resolve" if setup == "resolve" else "build"]
-    names = {"Install input resolver tools from Ubuntu"} if setup == "resolve" else {
-        "Install maintained builder and archive prerequisites",
-    }
-    if setup == "arm64":
-        names.add("Install ARM kernel and initramfs prerequisites")
+        pytest.skip("the hosted Ubuntu source check requires apt-get")
+    if setup in ("resolve", "amd64", "arm64"):
+        workflow_name, job_name = "guest-oci.yml", "resolve" if setup == "resolve" else "build"
+        names = {"Install input resolver tools from Ubuntu"} if setup == "resolve" else {
+            "Install maintained builder and archive prerequisites",
+        }
+        if setup == "arm64":
+            names.add("Install ARM kernel and initramfs prerequisites")
+    elif setup == "cli":
+        workflow_name, job_name = "ci.yml", "test-cli"
+        names = {"Install CLI test system dependencies"}
+    else:
+        workflow_name, job_name = "guest-test-inputs.yml", "build"
+        names = {{
+            "guest": "Install Linux guest build tools", "terminal": "Build Linux guest terminal input",
+        }.get(setup, "Install patched runtime build dependencies")}
+    workflow = yaml.safe_load((REPO / ".github/workflows" / workflow_name).read_text())
+    job = workflow["jobs"][job_name]
     steps = [step for step in job["steps"] if step.get("name") in names]
     assert len(steps) == len(names)
     assert "defaults" not in workflow and "defaults" not in job
     assert all("shell" not in step for step in steps)
-    if setup != "resolve":
+    if setup in ("amd64", "arm64"):
         assert workflow["jobs"]["build"]["strategy"]["matrix"]["architecture"] == ["amd64", "arm64"]
         arm = next(step for step in job["steps"] if step.get("name") == "Install ARM kernel and initramfs prerequisites")
         assert arm["if"] == "matrix.architecture == 'arm64'"
     commands = "\n".join(step["run"] for step in steps)
+    # Exercise setup through its actual shell, stopping before product builds.
+    if setup in ("guest", "terminal"):
+        boundary = "\nrustup target add" if setup == "guest" else "\nmake -C vm guest-tools"
+        commands, separator, _build = commands.partition(boundary)
+        assert separator
+    architecture = "aarch64" if setup in ("terminal", "runtime-arm64") else "x86_64"
     packages = set()
     for line in commands.replace("\\\n", "").splitlines():
         if " install " in line:
-            arguments = shlex.split(line)
+            arguments = shlex.split(line.split(" || ", 1)[0])
             packages.update(arg for arg in arguments[arguments.index("install") + 1:] if not arg.startswith("-"))
+    if "$cross_compiler_package" in packages:
+        packages.remove("$cross_compiler_package")
+        packages.add("crossbuild-essential-amd64" if architecture == "aarch64" else "crossbuild-essential-arm64")
     assert packages
     selected_package = sorted(packages)[0]
     payloads = {name: f"controlled archive for {name}\n".encode() for name in packages}
@@ -504,11 +529,18 @@ def test_guest_staging_uses_only_ubuntu_sources_and_preserves_apt_failures(tmp_p
         'Acquire::Retries "0";\nAcquire::Languages "none";\nAPT::Get::Download-Only "true";\n',
     )
     sudo = tmp_path / "tools/sudo"
-    sudo.write_text('#!/bin/sh\n[ "$1" = apt-get ] || exit 2\nprintf "%s\\n" "$*" >> "$APT_TEST_ARGUMENTS"\nexec "$@"\n')
+    sudo.write_text('#!/bin/sh\nif [ "$1" = -n ]; then shift; fi\n[ "$1" = apt-get ] || exit 2\nprintf "%s\\n" "$*" >> "$APT_TEST_ARGUMENTS"\nexec "$@"\n')
     sudo.chmod(0o755)
+    for name, script in {
+        "uname": f"#!/bin/sh\necho {architecture}\n",
+        "df": '#!/bin/sh\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted\\nfixture 20000000 0 10485760 0%% /\\n"\n',
+        "python3": '#!/bin/sh\nprintf "diagnostic: %s\\n" "$*"\n',
+    }.items():
+        (sudo.parent / name).write_text(script)
+        (sudo.parent / name).chmod(0o755)
     arguments = tmp_path / "apt-arguments"
     environment = dict(os.environ, APT_CONFIG=str(config), APT_TEST_ARGUMENTS=str(arguments),
-                       PATH=f"{sudo.parent}:{os.environ['PATH']}", BASH_ENV=os.devnull)
+                       PATH=f"{sudo.parent}:{os.environ['PATH']}", BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path))
     try:
         # Retain a higher-version vendor index. Installation must ignore it too.
         prime = run("apt-get", "-o", "APT::Update::Error-Mode=any", "update", "-qq", env=environment)

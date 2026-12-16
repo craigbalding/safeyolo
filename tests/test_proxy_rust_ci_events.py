@@ -946,7 +946,7 @@ def test_linux_input_callers_pin_the_supported_ubuntu_runtime_baseline(workflow_
     steps = {step.get("name"): step for step in build["steps"]}
     package = steps["Retain complete Linux production bundle"]["run"]
     # Acquire tmux on the same baseline as the host build and package assembly.
-    assert "sudo -n apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends tmux" in steps["Install patched runtime build dependencies"]["run"]
+    assert 'sudo -n apt-get "${apt_sources[@]}" -o Acquire::Retries=3 install -y -qq --no-install-recommends tmux' in steps["Install patched runtime build dependencies"]["run"]
     assert '--artifacts proxy/target/release --guest-artifacts guest/command/target/release' in package
     assert '--runtime-artifacts "$(dirname "$(command -v tmux)")"' in package
     assert '--hyperlight-artifacts "$RUNNER_TEMP/hyperlight" --profile production' in package
@@ -2174,7 +2174,7 @@ def test_cli_apt_failure_keeps_original_error_and_status(tmp_path, failure, diag
     sudo = commands / "sudo"
     sudo.write_text(
         '#!/bin/bash\nprintf "%s\\n" "$*" >> "$APT_CALLS"\n'
-        'if [[ "$2" == "$FAILURE" ]]; then echo "original apt error" >&2; exit 100; fi\n'
+        'if [[ " $* " == *" $FAILURE "* ]]; then echo "original apt error" >&2; exit 100; fi\n'
     )
     diagnostic = commands / "python3"
     diagnostic.write_text(
@@ -2184,17 +2184,21 @@ def test_cli_apt_failure_keeps_original_error_and_status(tmp_path, failure, diag
     sudo.chmod(0o755)
     diagnostic.chmod(0o755)
     calls = tmp_path / "apt-calls"
+    sources = tmp_path / "ubuntu.sources"
+    sources.write_text("controlled source-file input\n")
+    setup = step["run"].replace("/etc/apt/sources.list.d/ubuntu.sources", shlex.quote(str(sources)))
     # Actions' implicit Linux shell is bash -e, without implicit pipefail.
     result = subprocess.run(
-        ["bash", "-e", "-c", step["run"] + '\nprintf "following step reached\\n"'],
+        ["bash", "-e", "-c", setup + '\nprintf "following step reached\\n"'],
         cwd=tmp_path, capture_output=True, text=True,
         env=dict(os.environ, BASH_ENV=os.devnull, PATH=f"{commands}:{os.environ['PATH']}",
                  APT_CALLS=str(calls), FAILURE=failure, DIAGNOSTIC_STATUS=str(diagnostic_status)),
         timeout=10,
     )
-    expected_calls = ["apt-get update -qq"]
+    selection = f"-o Dir::Etc::sourcelist={sources} -o Dir::Etc::sourceparts=-"
+    expected_calls = [f"apt-get {selection} -o APT::Update::Error-Mode=any update -qq"]
     if failure != "update":
-        expected_calls.append("apt-get install -y -qq --no-install-recommends libegl1 socat tmux")
+        expected_calls.append(f"apt-get {selection} install -y -qq --no-install-recommends libegl1 socat tmux")
     if failure != "none":
         expected_calls.append("diagnostic")
     assert calls.read_text().splitlines() == expected_calls
