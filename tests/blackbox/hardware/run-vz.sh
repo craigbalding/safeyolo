@@ -89,8 +89,8 @@ if [[ $trigger != collect ]]; then
     "${ssh_command[@]}" "$command" < "$attempt/controller.bundle" > "$attempt/transfer-private.log" 2>&1
     # Guests mount only source. Publish the copied public dependencies without
     # changing the supplier, private attempt directory or logs.
-    printf -v command 'set -euo pipefail; tar -xf - -C %q; git -C %q init; git -C %q fetch %q HEAD; git -C %q checkout --detach FETCH_HEAD; ln -s %q %q; cp -RLp %q %q; chmod -R a+rX %q; printf "/.venv\\n/offline\\n" >> %q' \
-        "$work/inputs" "$work/source" "$work/source" "$work/controller.bundle" "$work/source" \
+    printf -v command 'set -euo pipefail; export PATH=%q; tar -xf - -C %q; git -C %q init; git -C %q fetch %q HEAD; git -C %q checkout --detach FETCH_HEAD; ln -s %q %q; cp -RLp %q %q; chmod -R a+rX %q; printf "/.venv\\n/offline\\n" >> %q' \
+        "${VZ_RUNTIME_PATH:?Set the verified offline runtime PATH}" "$work/inputs" "$work/source" "$work/source" "$work/controller.bundle" "$work/source" \
         "${VZ_TEST_ENV:?Set the verified offline development Python environment}" "$work/source/.venv" \
         "${VZ_OFFLINE_TEST_INPUTS:?Set the verified architecture-matched guest test dependencies}/." "$work/source/offline" "$work/source/offline" "$work/source/.git/info/exclude"
     "${ssh_command[@]}" "$command" < "$attempt/inputs.tar" >> "$attempt/transfer-private.log" 2>&1

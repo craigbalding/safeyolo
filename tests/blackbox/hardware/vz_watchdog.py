@@ -118,37 +118,58 @@ def ancestors(pid: int, parents: dict[int, int]) -> set[int]:
     return found
 
 
-def read_only_observer(pid: int, work: str) -> bool:
+def process_arguments(pid: int) -> list[str] | None:
     try:
         if sys.platform == "darwin":
             arguments = macos_process_argv.process_argv(pid)
         else:
             arguments = (Path("/proc") / str(pid) / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
     except (FileNotFoundError, ProcessLookupError):
-        return True  # The snapshot member exited before inspection.
-    return [os.fsdecode(arg) for arg in arguments[-3:]] == [str(Path(__file__).resolve()), "observe", work]
+        return None  # The snapshot member exited before inspection.
+    return [os.fsdecode(arg) for arg in arguments]
+
+
+def read_only_observer(arguments: list[str], work: str) -> bool:
+    return arguments[-3:] == [str(Path(__file__).resolve()), "observe", work]
 
 
 def inspect_owned(record: dict) -> list[dict]:
     """Combine exact attempt paths, child ancestry and retained native births."""
     parents = process_parents()
+    identities = {pid: birth(pid) for pid in parents}
     excluded = ancestors(os.getpid(), parents)
-    candidates = owned_paths([record["work"], record["states"]]) - excluded
+    roots = [record["work"], record["states"]]
+    candidates = owned_paths(roots) - excluded
+    current_parents = process_parents()
+    stable_parents = {pid: parent for pid, parent in parents.items()
+                      if current_parents.get(pid) == parent and identities[pid] is not None
+                      and birth(pid) == identities[pid]}
     child = record.get("child")
     descendants = set()
-    if child and birth(child["pid"]) == child["start_token"]:
-        descendants = {pid for pid in parents if child["pid"] in ancestors(pid, parents)}
-    # A new SSH observer names the attempt but does not belong to its runtime.
-    # Never signal that separate confined session or retain it as an owned child.
-    candidates.difference_update(pid for pid in candidates - descendants if read_only_observer(pid, record["work"]))
+    if child and child["pid"] in stable_parents and identities[child["pid"]] == child["start_token"]:
+        descendants = {pid for pid in stable_parents if child["pid"] in ancestors(pid, stable_parents)}
     candidates.update(descendants)
+    retained = set()
     for row in record["processes"]:
         if birth(row["pid"]) == row["start_token"]:
             candidates.add(row["pid"])
+            retained.add((row["pid"], row["start_token"]))
     observed = []
     for pid in sorted(candidates - excluded):
         token = birth(pid)
-        if token is not None:
+        if token is None:
+            continue
+        arguments = process_arguments(pid)
+        if arguments is None:
+            continue
+        if birth(pid) != token:
+            raise RuntimeError("Process birth changed during ownership inspection")
+        owned_child = (pid in descendants and identities[pid] == token) or (pid, token) in retained
+        # A new SSH observer names the attempt but is outside its runtime.
+        if read_only_observer(arguments, record["work"]) and not owned_child:
+            continue
+        names_root = any(arg == root or arg.startswith(root + "/") for root in roots for arg in arguments)
+        if owned_child or names_root:
             observed.append({"pid": pid, "start_token": token})
     return observed
 

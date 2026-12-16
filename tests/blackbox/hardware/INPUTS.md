@@ -148,7 +148,7 @@ The private SSH key stays in the trusted account. Transfer uses SSH stdin.
 | `VZ_TEST_ENV` | Existing verified development Python environment for the pinned controller and its `uv.lock`; no product binaries or credentials |
 | `VZ_OFFLINE_TEST_INPUTS` | Existing architecture-matched Debian packages, locked wheels and verified `mise-node/` Node 22 installation/configuration for the maintained guest tests |
 | `VZ_NATS_BINARY` | Existing verified NATS test executable, available offline to `sy-agent` |
-| `VZ_RUNTIME_PATH` | Verified PATH for Bash, Git, tar and the offline Python/test tools |
+| `VZ_RUNTIME_PATH` | Verified PATH for source transfer and detached execution, including Bash, Git, tar and the offline Python/test tools |
 | `VZ_CA_BUNDLE` | Readable public CA bundle for absent inherited trust settings |
 | `SAFEYOLO_MOUNT_HOLDER_PROBE` | Static Linux ARM64 executable built from `tests/fixtures/live-mount-holder.c`, readable by `sy-agent`; use the [holder build recipe](../README.md#run-installed-sections-with-one-preparation) |
 | `SAFEYOLO_JOB_OBSERVER_PROBE` | Static Linux ARM64 executable built from `tests/fixtures/job-observer-probe.c`, readable by `sy-agent`; required by the default disposable-job section |
@@ -160,6 +160,10 @@ The private SSH key stays in the trusted account. Transfer uses SSH stdin.
 
 Prepare and verify test instruments separately. The wrapper links the existing
 Python environment and copies guest test inputs into the disposable checkout.
+On Bristol, put `/Library/Developer/CommandLineTools/usr/bin` before `/usr/bin`
+in `VZ_RUNTIME_PATH`. This selects the verified direct Git executable for source
+transfer and execution. The default SSH Git route invokes the Xcode SDK shim,
+which cannot run in the confined account.
 The guest installs those test dependencies offline, as recorded in
 `retained-run.json`. The entry compiles no product on Bristol. The raw retained guest
 archive is verified by digest before extraction. The host bundle's matching

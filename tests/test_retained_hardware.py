@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -370,11 +371,28 @@ def test_vz_transfer_copies_guest_readable_offline_files(tmp_path, missing, supp
         inputs.symlink_to(supplier, target_is_directory=True)
     # Execute the actual SSH transfer block locally; no product or VM runs.
     wrapper = (ROOT / "tests/blackbox/hardware/run-vz.sh").read_text()
-    transfer = wrapper[wrapper.index("    printf -v command 'set -euo pipefail; tar"):wrapper.index("    env_options=(")]
-    setup = 'umask 077; work=$1; VZ_TEST_ENV=$2; VZ_OFFLINE_TEST_INPUTS=$3; attempt=$4; ssh_command=(bash -c)\n'
+    transfer = wrapper[wrapper.index("    printf -v command 'set -euo pipefail; export PATH"):wrapper.index("    env_options=(")]
+    setup = 'umask 077; work=$1; VZ_TEST_ENV=$2; VZ_OFFLINE_TEST_INPUTS=$3; attempt=$4; VZ_RUNTIME_PATH=$5; ssh_command=(bash -c)\n'
+    verified_tools = tmp_path / "verified tools"
+    incoming_tools = tmp_path / "incoming-tools"
+    verified_tools.mkdir()
+    incoming_tools.mkdir()
+    selected_git = tmp_path / "selected-git"
+    unexpected_git = tmp_path / "unexpected-git"
+    git = shutil.which("git")
+    assert git
+    (verified_tools / "git").write_text('#!/bin/bash\nprintf "selected\\n" >> ' + shlex.quote(str(selected_git)) +
+                                      '\nexec ' + shlex.quote(git) + ' "$@"\n')
+    (incoming_tools / "git").write_text('#!/bin/bash\ntouch ' + shlex.quote(str(unexpected_git)) + '\nexit 72\n')
+    for path in (verified_tools / "git", incoming_tools / "git"):
+        path.chmod(0o755)
     private_mode = work.stat().st_mode
-    result = subprocess.run(["bash", "-c", setup + transfer, "transfer", str(work), sys.prefix, str(inputs), str(tmp_path)],
+    result = subprocess.run(["bash", "-c", setup + transfer, "transfer", str(work), sys.prefix, str(inputs), str(tmp_path),
+                             f"{verified_tools}:{os.environ['PATH']}"],
+                            env=dict(os.environ, PATH=f"{incoming_tools}:{os.environ['PATH']}"),
                             capture_output=True, text=True, timeout=10, check=False)
+    assert selected_git.read_text().splitlines() == ["selected"] * 3
+    assert not unexpected_git.exists()
     if missing:
         assert result.returncode != 0
         return
@@ -527,6 +545,25 @@ def test_vz_wrong_birth_never_signals_a_foreign_process():
         finally:
             foreign.terminate()
             foreign.wait(timeout=5)
+
+
+@pytest.mark.parametrize("defect", ["stale-path", "reused-birth"])
+def test_vz_ownership_is_rechecked_before_a_discovered_pid_is_retained(monkeypatch, defect):
+    snapshots = iter([{10: 1, 30: 10}, {10: 1, 30: 77}])
+    monkeypatch.setattr(watchdog, "process_parents", lambda: next(snapshots))
+    monkeypatch.setattr(watchdog, "owned_paths", lambda _roots: {30})
+    tokens = iter(["prior", "prior", "reused"])
+    monkeypatch.setattr(watchdog, "birth", lambda pid: "leader" if pid == 10 else
+                        next(tokens) if defect == "reused-birth" else "foreign")
+    monkeypatch.setattr(watchdog, "process_arguments", lambda pid:
+                        ["/owned/run/source/control.py"] if pid == 10 or defect == "reused-birth" else ["/foreign/run"])
+    record = {"work": "/owned/run", "states": "/owned/state", "processes": [],
+              "child": {"pid": 10, "start_token": "leader"}}
+    if defect == "reused-birth":
+        with pytest.raises(RuntimeError, match="birth changed during ownership"):
+            watchdog.inspect_owned(record)
+    else:
+        assert watchdog.inspect_owned(record) == [{"pid": 10, "start_token": "leader"}]
 
 
 def test_vz_dead_watchdog_blocks_reuse_until_cleanup_is_verified(vz_attempt):
