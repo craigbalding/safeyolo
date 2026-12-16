@@ -762,6 +762,10 @@ reason = "Harness, presentation, reporting or diagnostic behavior; no additional
 paths = ["tests/proxy_contracts/test_native_host_journeys.py", "tests/proxy_contracts/test_native_host_cli.py", "tests/proxy_contracts/test_offline_recovery.py"]
 reason = "Host CLI selection, ingress reload, lab recovery and ephemeral-instance process cleanup. These tests do not create an agent sandbox or assert an additional BB control."
 
+[[out_of_scope]]
+paths = ["tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py"]
+reason = "Descriptive policy read, parse and compilation accounting for #2098. The fixture checks its workload and observers; it claims no additional BB security control."
+
 [[witnesses]]
 paths = ["tests/blackbox/isolation/test_vm_isolation.py"]
 controls = ["BB-01", "BB-02", "BB-03", "BB-04"]

@@ -1,0 +1,78 @@
+"""Install explicit accounting hooks in a disposable proxy source checkout.
+
+The normal source and production executables do not contain these hooks. File
+opens are also observed independently with policy_file_observer.c on Linux.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import shutil
+from pathlib import Path
+
+
+def instrument(root: Path) -> dict[str, int]:
+    """Change only observation points; refuse an already instrumented tree."""
+    library = root / "proxy/src/lib.rs"
+    source = library.read_text()
+    assert "mod policy_accounting;" not in source, "accounting already installed"
+    updates = {library: source.replace("pub mod policy;", "pub mod policy;\nmod policy_accounting;", 1)}
+    assert updates[library] != source, "policy module declaration moved"
+    counts = {}
+    # These are the saved-policy readers reached by the selected workload,
+    # including identity inventory and issued-access validation. The independent
+    # file observer detects a new reader even when it has no hook here.
+    for relative in ("policy.rs", "policy/native.rs", "policy/delegation.rs",
+                     "policy/watch.rs", "agent_api/coord.rs", "coord_rooms/inventory.rs",
+                     "agent_api/coord/inventory.rs", "host_agents.rs", "grants.rs",
+                     "peer_support/authority.rs"):
+        path = root / "proxy/src" / relative
+        source = path.read_text()
+        updated, reads = re.subn(r"\bstd::fs::read_to_string\(",
+                                "crate::policy_accounting::read_to_string(", source)
+        if relative == "policy/watch.rs":
+            updated, alias_reads = re.subn(r"\bfs::read_to_string\(",
+                                          "crate::policy_accounting::read_to_string(", updated)
+            reads += alias_reads
+            updated = updated.replace("fn lists_max_mtime(path: &Path) -> Result<f64> {",
+                                      "fn lists_max_mtime(path: &Path) -> Result<f64> {\n"
+                                      "    let _scope = crate::policy_accounting::watcher_scope();")
+        updated, parses = re.subn(r"\b(source)\s*\.parse::<toml_edit::DocumentMut>\(\)",
+                                 r"crate::policy_accounting::parse_document(&\1)", updated)
+        if relative == "host_agents.rs":
+            updated = updated.replace("DocumentMut::from_str(&source)",
+                                      "crate::policy_accounting::parse_document(&source)")
+            updated = updated.replace("let document: DocumentMut = source.parse()?;",
+                                      "let document = crate::policy_accounting::parse_document(source)?;")
+        if relative == "grants.rs":
+            updated = updated.replace("std::fs::File::open(&self.path)?",
+                                      "{ crate::policy_accounting::read_event(&self.path, file!()); "
+                                      "std::fs::File::open(&self.path)? }")
+        if relative == "peer_support/authority.rs":
+            updated = updated.replace("std::fs::File::open(path)?",
+                                      "{ crate::policy_accounting::read_event(path, file!()); "
+                                      "std::fs::File::open(path)? }")
+        updates[path] = updated
+        counts[relative] = reads + parses
+    policy = root / "proxy/src/policy.rs"
+    source = updates[policy]
+    for function in ("parse_toml_document", "parse_toml_with_timestamps",
+                     "parse_toml_document_with_context", "parse_toml_for_edit"):
+        pattern = rf"(fn {function}\([^{{]+\{{)"
+        source, count = re.subn(pattern, rf'\1\n    crate::policy_accounting::event("parse", "{function}");', source, count=1)
+        assert count == 1, function
+    pattern = r"(fn from_document_inputs\([^{]+\{)"
+    source, count = re.subn(pattern, r'\1\n    crate::policy_accounting::event("compile", "from_document_inputs");', source, count=1)
+    assert count == 1, "compiler entry point moved"
+    updates[policy] = source
+    for path, updated in updates.items():
+        path.write_text(updated)
+    shutil.copyfile(Path(__file__).with_suffix(".rs"), root / "proxy/src/policy_accounting.rs")
+    return counts
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path, help="disposable checkout to instrument")
+    print(instrument(parser.parse_args().source.resolve()))
