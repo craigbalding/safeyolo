@@ -155,7 +155,8 @@ jobs:
 
   test-addons:
     needs: [ci-changes, guest-inputs]
-    if: ${{ !cancelled() }}
+    # PRs skip the producer. Full consumers need its successful aggregate result.
+    if: ${{ !cancelled() && (needs.ci-changes.result != 'success' || (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') || needs.guest-inputs.result == 'success') }}
     name: Test Addons (Python ${{ matrix.python-version || '3.12' }})${{ matrix.os && matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
     runs-on: ${{ matrix.os }}
     # Quick checks passed in 8m41s and also exhausted 10m at the same source (#1559).
@@ -368,7 +369,7 @@ jobs:
   test-cli:
     name: Test CLI${{ matrix.os && matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
     needs: [ci-changes, guest-inputs]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (needs.ci-changes.result != 'success' || (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch') || needs.guest-inputs.result == 'success') }}
     strategy:
       fail-fast: false
       matrix:
@@ -416,9 +417,12 @@ jobs:
       - name: Install CLI test system dependencies
         if: needs.ci-changes.outputs.cli == 'true' && (needs.ci-changes.outputs.shell_contract_tests == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (runner.os == 'Linux')
         run: |
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$ubuntu_sources"
+          apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
           apt_status=0
-          sudo apt-get update -qq &&
-            sudo apt-get install -y -qq --no-install-recommends libegl1 socat tmux || apt_status=$?
+          sudo apt-get "${apt_sources[@]}" -o APT::Update::Error-Mode=any update -qq &&
+            sudo apt-get "${apt_sources[@]}" install -y -qq --no-install-recommends libegl1 socat tmux || apt_status=$?
           if [ "$apt_status" -ne 0 ]; then
             timeout 90s python3 scripts/diagnose_ci_apt.py || echo 'apt diagnostics failed or timed out'
             exit "$apt_status"

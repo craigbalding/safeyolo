@@ -97,8 +97,11 @@ jobs:
       - name: Install Linux guest build tools
         if: steps.reuse_guest.outputs.reused != 'true'
         run: |
-          sudo -n apt-get update -qq
-          sudo -n apt-get install -y -qq --no-install-recommends musl-tools
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$ubuntu_sources"
+          apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${apt_sources[@]}" -o APT::Update::Error-Mode=any update -qq
+          sudo -n apt-get "${apt_sources[@]}" install -y -qq --no-install-recommends musl-tools
           rustup target add "$(uname -m)-unknown-linux-musl"
       - name: Build Linux guest executables and receipts
         if: steps.reuse_guest.outputs.reused != 'true'
@@ -231,8 +234,11 @@ jobs:
       - name: Build Linux guest terminal input
         if: inputs.architecture == 'arm64'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends gcc-aarch64-linux-gnu
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$ubuntu_sources"
+          apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_sources[@]}" -o APT::Update::Error-Mode=any update -qq
+          sudo apt-get "${apt_sources[@]}" install -y -qq --no-install-recommends gcc-aarch64-linux-gnu
           make -C vm guest-tools
           sudo .venv-source-bindings/bin/python -m pytest -q -rs tests/test_vsock_term.py
           mkdir -p "$RUNNER_TEMP/guest-terminal"
@@ -263,12 +269,15 @@ jobs:
         run: |
           df -Pk "$RUNNER_TEMP"
           test "$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')" -ge 10485760
-          sudo -n apt-get -o Acquire::Retries=3 update -qq
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$ubuntu_sources"
+          apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+          sudo -n apt-get "${apt_sources[@]}" -o Acquire::Retries=3 -o APT::Update::Error-Mode=any update -qq
           case "$(uname -m)" in
             aarch64) cross_compiler_package=crossbuild-essential-amd64 ;;
             x86_64) cross_compiler_package=crossbuild-essential-arm64 ;;
           esac
-          sudo -n apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends tmux \
+          sudo -n apt-get "${apt_sources[@]}" -o Acquire::Retries=3 install -y -qq --no-install-recommends tmux \
             "$cross_compiler_package" clang libbpf-dev
 
       - name: Prepare the complete patched gVisor runtime
