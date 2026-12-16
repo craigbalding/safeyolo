@@ -71,18 +71,47 @@ def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
 
 
+@pytest.fixture(scope="module")
+def selection_history_base(tmp_path_factory):
+    root = tmp_path_factory.mktemp("ci-selection-base")
+    git(root, "init", "-q", "--template=")
+    git(root, "config", "user.name", "CI selection test")
+    git(root, "config", "user.email", "ci-test@example.invalid")
+    (root / "website").mkdir()
+    (root / "website/index.html").write_text("base\n")
+    (root / "proxy").mkdir()
+    (root / "proxy/Cargo.lock").write_text(shared_lock())
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "base")
+    return root, git(root, "rev-parse", "HEAD")
+
+
 @pytest.fixture
-def history(tmp_path):
-    git(tmp_path, "init", "-q", "--template=")
-    git(tmp_path, "config", "user.name", "CI selection test")
-    git(tmp_path, "config", "user.email", "ci-test@example.invalid")
-    (tmp_path / "website").mkdir()
-    (tmp_path / "website/index.html").write_text("base\n")
-    (tmp_path / "proxy").mkdir()
-    (tmp_path / "proxy/Cargo.lock").write_text(shared_lock())
-    git(tmp_path, "add", ".")
-    git(tmp_path, "commit", "-qm", "base")
-    return tmp_path, git(tmp_path, "rev-parse", "HEAD")
+def history(tmp_path, selection_history_base):
+    root, base = selection_history_base
+    # Copy Git objects too, so each case keeps private writable history.
+    shutil.copytree(root, tmp_path, dirs_exist_ok=True)
+    return tmp_path, base
+
+
+def test_history_cases_have_private_files_and_git_state(history, selection_history_base):
+    root, base = history
+    base_root, original = selection_history_base
+    assert base == original
+    assert git(root, "status", "--porcelain") == ""
+    blob = git(root, "rev-parse", "HEAD:website/index.html")
+    object_path = Path(".git/objects") / blob[:2] / blob[2:]
+    assert not (root / object_path).samefile(base_root / object_path)
+
+    (root / "website/index.html").write_text("private case\n")
+    git(root, "config", "user.name", "Private case")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "private case")
+    assert git(root, "rev-parse", "HEAD") != base
+    assert (base_root / "website/index.html").read_text() == "base\n"
+    assert git(base_root, "config", "user.name") == "CI selection test"
+    assert git(base_root, "rev-parse", "HEAD") == original
+    assert git(base_root, "status", "--porcelain") == ""
 
 
 def run_general(root, base, event="pull_request"):
