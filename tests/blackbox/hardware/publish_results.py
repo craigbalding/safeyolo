@@ -139,7 +139,8 @@ def finish(directory: Path, code: int, cleanup: str, stage: str, reports: Path |
             attempt["result"] = installed_result(reports, attempt["lane"], selection)
         if attempt["lane"] == "vz":
             supervised = vz_outcome(directory, attempt)
-            attempt["cleanup"] = supervised["cleanup"]
+            # Preserve a failed or incomplete observation from either owner.
+            attempt["cleanup"] = max((cleanup, supervised["cleanup"]), key=("verified", "unverified", "failed").index)
             if attempt["result"]:
                 attempt["result"]["complete"] = (attempt["result"]["complete"] and supervised["exit"] == 0
                                                    and code == 0 and cleanup == "verified")
@@ -149,7 +150,7 @@ def finish(directory: Path, code: int, cleanup: str, stage: str, reports: Path |
         # Keep the raw failed selection/report private, including added fields.
         if attempt["lane"] == "vz" and attempt["result"]:
             attempt["result"]["complete"] = False
-            attempt["cleanup"] = "unverified"
+            attempt["cleanup"] = max((cleanup, "unverified"), key=("verified", "unverified", "failed").index)
         if code == 0:
             attempt.update(exit=2, stage="report")
     save(directory, attempt)

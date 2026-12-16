@@ -653,6 +653,15 @@ def test_vz_publication_requires_the_exact_supervisor_and_keeps_raw_evidence_pri
         finished = hardware.read_json(work / "attempt.json")
         assert (code == 0) == (defect is None), defect
         assert finished["result"]["complete"] == (defect is None), defect
+    for cleanup in ("unverified", "failed"):
+        for valid_receipt in (True, False):
+            hardware.save(work, attempt)
+            receipt.write_text(json.dumps(original))
+            if not valid_receipt:
+                receipt.unlink()
+            assert hardware.finish(work, 0, cleanup, "cleanup", work / "reports") == 2
+            finished = hardware.read_json(work / "attempt.json")
+            assert finished["cleanup"] == cleanup and finished["result"]["complete"] is False
     assert captured and all("private-watchdog-marker" not in body for body in captured)
     assert all(original["supervisor"]["start_token"] not in body for body in captured)
 
