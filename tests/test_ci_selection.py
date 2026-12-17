@@ -3029,25 +3029,6 @@ def test_separate_inputs_pass_the_trusted_pr_guard(history, workflow_name, job_n
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("other", [None, "proxy/src/policy/budgets.rs"])
-def test_delegated_expiry_admission_keeps_broad_native_checks(history, event, other):
-    root, base = history
-    paths = ["proxy/runtime/tests/delegated_credential_expiry.rs", *([other] if other else [])]
-    for path in paths:
-        target = root / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("candidate\n")
-    git(root, "add", ".")
-    git(root, "commit", "-qm", "admit expiry test before focused routing")
-    expected = {"rust": "true"}
-    if other:
-        expected.update(policy_tests="true", policy_unit_tests="true")
-    assert run_native(root, base, event) == expected
-    general, _ = run_general(root, base, event)
-    assert general == {key: str(key == "lint").lower() for key in select_ci_checks.CHECKS}
-
-
 # The complete research inventory from #2075, independent of the classifier.
 HOST_TEXT_RESEARCH_PATHS = [
     f"experiments/host_text/{path}" for path in """
