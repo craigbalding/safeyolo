@@ -288,7 +288,7 @@ GENERAL_WORKFLOWS = {
 # Only these inputs reach the native selector's build and contract consumers.
 # General-only inputs must not disable focused routing in a mixed change.
 NATIVE_PREFIXES = (
-    "proxy/src/", "proxy/component-tests/", "proxy/tests/", "proxy/runtime/tests/", "proxy/examples/",
+    "proxy/src/", "proxy/component-tests/", "proxy/tests/", "proxy/examples/",
     "proxy/config/", "proxy/data/", "proxy/licenses/", "proxy/tools/", "proxy/vendor/",
     "proxy/coord/", "proxy/coord-client/", "proxy/coord-timeline/", "proxy/github-checks/",
     "proxy/project/", "proxy/python-json/", "proxy/records/",

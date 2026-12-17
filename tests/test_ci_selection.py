@@ -2416,7 +2416,7 @@ def test_explicit_integration_triggers_keep_full_coverage(history, event):
                                   "shared-before-unknown", "unknown-before-shared", "unclassified-manifest",
                                   "general-ci-unknown", "executor-workflow-unknown", "native-contract-unknown", "fuzz-helper", "fuzz-config",
                                   "command-centre-input", "agent-skill", "nested-input", "diagnostic-input"] + [
-    f"{owner}{suffix}" for owner in ("proxy-package", "proxy-root-rust", "proxy-runtime-unowned",
+    f"{owner}{suffix}" for owner in ("proxy-package", "proxy-root-rust", "proxy-runtime-unowned", "proxy-runtime-test-unowned",
                                     "proxy-renderer-unclassified", "proxy-runtime-manifest-suffix",
                                     "executor-package", "jobs-package", "vm-package", "guest-command-package",
                                     "android-client-input", "windows-client-input")
@@ -2452,6 +2452,7 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
         "proxy-package": "proxy/unclassified-package/src/lib.rs",
         "proxy-root-rust": "proxy/unclassified.rs",
         "proxy-runtime-unowned": "proxy/runtime/unowned.rs",
+        "proxy-runtime-test-unowned": "proxy/runtime/tests/unclassified.rs",
         "proxy-renderer-unclassified": "proxy/operator-output/src/unclassified.rs",
         "proxy-runtime-manifest-suffix": "proxy/runtime/Cargo.toml.extra",
         "executor-package": "host-executor/unclassified/src/lib.rs",
@@ -2999,6 +3000,9 @@ def test_unowned_commander_inputs_remain_unclassified(path):
 @pytest.mark.parametrize("paths", [
     pytest.param(select_ci_checks.NESTED_LINUX_INPUTS, id="nested-linux"),
     pytest.param(["proxy/runtime/tests/delegated_credential_expiry.rs"], id="delegated-credential-expiry"),
+    pytest.param(["proxy/runtime/tests/unclassified.rs"], id="unclassified-runtime-test"),
+    pytest.param(["proxy/runtime/tests/delegated_credential_expiry.rs", "proxy/runtime/tests/unclassified.rs"],
+                 id="expiry-and-unclassified-runtime-test"),
     pytest.param([
         ".github/workflows/commander.yml",
         "command-centre/android/app/build.gradle",
@@ -3006,7 +3010,7 @@ def test_unowned_commander_inputs_remain_unclassified(path):
         "command-centre/windows/Commander.csproj", "command-centre/windows/CommanderWindow.cs",
     ], id="commander-clients"),
 ])
-def test_separate_inputs_pass_the_trusted_pr_guard(history, workflow_name, job_name, paths):
+def test_separate_inputs_use_the_trusted_pr_guard(history, workflow_name, job_name, paths):
     root, _ = history
     script = root / "scripts/select_ci_checks.py"
     script.parent.mkdir()
@@ -3025,7 +3029,11 @@ def test_separate_inputs_pass_the_trusted_pr_guard(history, workflow_name, job_n
     result = subprocess.run(["bash", "-e", "-c", gate["run"]], cwd=root, capture_output=True, text=True,
                             env=dict(os.environ, BASE=base, HEAD=git(root, "rev-parse", "HEAD"),
                                      BASH_ENV=os.devnull))
-    assert result.returncode == 0, result.stderr
+    if "proxy/runtime/tests/unclassified.rs" in paths:
+        assert result.returncode != 0
+        assert "unclassified CI input 'proxy/runtime/tests/unclassified.rs'" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
 
 
 # The complete research inventory from #2075, independent of the classifier.
@@ -4310,7 +4318,6 @@ def test_delegated_expiry_workflow_change_keeps_shared_qualification(history, ev
 @pytest.mark.parametrize("other", [
     None, "proxy/src/policy/matching.rs", "proxy/src/bin/safeyolo.rs",
     "proxy/tests/support/shared_approvals.rs", "proxy/tests/support/delegated_approvals.rs",
-    "proxy/runtime/tests/unclassified.rs",
 ])
 def test_delegated_expiry_keeps_its_target_and_affected_production_checks(history, event, other):
     root, base = history
