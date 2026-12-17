@@ -2,9 +2,11 @@
 //! The job ledger is the pending list; no second scheduler owns build lifetime.
 use super::*;
 use crate::rust_build::{BuildArtifact, BuildReceipt};
-use std::collections::{BTreeMap, VecDeque};
-use std::io::{BufRead, BufReader};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fs::FileTimes;
+use std::io::{BufRead, BufReader, BufWriter};
 use std::os::unix::fs::PermissionsExt;
+use std::time::SystemTime;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -37,6 +39,14 @@ pub(crate) struct StagedBuild {
     snapshot: PathBuf,
     receipt: BuildReceipt,
     operation: Operation,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SourceTimes {
+    source_mount: PathBuf,
+    target: PathBuf,
+    target_identity: (u64, u64),
+    entries: BTreeMap<String, (serde_json::Value, Option<SystemTime>)>,
 }
 
 fn text(path: &Path) -> Result<String, Refusal> {
@@ -666,6 +676,24 @@ impl RustBuild {
             &self.device,
         ));
         self.check_volume()?;
+        let inventory_path = self.snapshots.join(format!("{}.inputs.json", job.job_id));
+        let recorded = (|| {
+            let mut file = BufWriter::new(
+                OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&inventory_path)
+                    .map_err(unavailable)?,
+            );
+            serde_json::to_writer(&mut file, &inventory).map_err(unavailable)?;
+            file.flush().map_err(unavailable)
+        })();
+        if let Err(error) = recorded {
+            let _ = fs::remove_file(inventory_path);
+            let _ = fs::remove_dir_all(&snapshot);
+            return Err(error);
+        }
         Ok(StagedBuild {
             snapshot,
             operation,
@@ -679,6 +707,104 @@ impl RustBuild {
                 reused: false,
             },
         })
+    }
+
+    fn prepare_source_times(&self, staged: &StagedBuild) -> Result<(), Refusal> {
+        // Run under the build slot. Another source can compile after this job
+        // is snapshotted, and even a failed compile can update the warm target.
+        let job = &staged.receipt.producer_job_id;
+        let inventory: BTreeMap<String, serde_json::Value> =
+            serde_json::from_reader(BufReader::new(
+                File::open(self.snapshots.join(format!("{job}.inputs.json")))
+                    .map_err(unavailable)?,
+            ))
+            .map_err(unavailable)?;
+        let history_path = self.snapshots.join(".warm-source-times.json");
+        let target = fs::metadata(&self.target).map_err(unavailable)?;
+        let target_identity = (target.dev(), target.ino());
+        let previous = match File::open(&history_path) {
+            Ok(file) => {
+                let history: SourceTimes =
+                    serde_json::from_reader(BufReader::new(file)).map_err(unavailable)?;
+                if history.source_mount == self.source_mount
+                    && history.target == self.target
+                    && history.target_identity == target_identity
+                {
+                    history.entries
+                } else {
+                    BTreeMap::new()
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(error) => return Err(unavailable(error)),
+        };
+
+        let mut changed = BTreeSet::new();
+        let mut symlink_changed = false;
+        for name in previous.keys().chain(inventory.keys()) {
+            let old = previous.get(name).map(|(input, _)| input);
+            let new = inventory.get(name);
+            if old != new {
+                changed.extend(Path::new(name).ancestors());
+                symlink_changed |= [old, new]
+                    .into_iter()
+                    .flatten()
+                    .any(|input| input["kind"] == "symlink");
+            }
+        }
+
+        // Cargo follows symlinks when checking freshness. An edited link can
+        // otherwise point at an older unchanged file and retain a wrong unit.
+        let temporary = self.snapshots.join(format!("{job}.warm-times.tmp"));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temporary)
+            .map_err(unavailable)?;
+        // Use the clock of the volume that also holds Cargo's fingerprints.
+        let fresh = file
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .map_err(unavailable)?;
+        let mut entries = BTreeMap::new();
+        for (name, input) in &inventory {
+            let time = if input["kind"] == "symlink" {
+                None
+            } else {
+                let time = if symlink_changed || changed.contains(Path::new(name)) {
+                    fresh
+                } else {
+                    previous[name].1.unwrap_or(fresh)
+                };
+                let source = File::open(staged.snapshot.join(name)).map_err(unavailable)?;
+                source
+                    .set_times(FileTimes::new().set_modified(time))
+                    .map_err(unavailable)?;
+                Some(
+                    source
+                        .metadata()
+                        .and_then(|meta| meta.modified())
+                        .map_err(unavailable)?,
+                )
+            };
+            entries.insert(name.clone(), (input.clone(), time));
+        }
+        let history = SourceTimes {
+            source_mount: self.source_mount.clone(),
+            target: self.target.clone(),
+            target_identity,
+            entries,
+        };
+        let mut writer = BufWriter::new(&mut file);
+        serde_json::to_writer(&mut writer, &history).map_err(unavailable)?;
+        writer.flush().map_err(unavailable)?;
+        drop(writer);
+        file.sync_all().map_err(unavailable)?;
+        fs::rename(temporary, history_path).map_err(unavailable)?;
+        File::open(&self.snapshots)
+            .and_then(|directory| directory.sync_all())
+            .map_err(unavailable)
     }
 
     fn inputs(&self, op: &Operation) -> Result<String, Refusal> {
@@ -787,14 +913,17 @@ impl RustBuild {
 
     pub(crate) fn discard_snapshot(&self, staged: &StagedBuild) -> Result<(), Refusal> {
         fs::remove_dir_all(&staged.snapshot).map_err(unavailable)?;
-        match fs::remove_file(
-            self.snapshots
-                .join(format!("{}.stdout", staged.receipt.producer_job_id)),
-        ) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(unavailable(error)),
+        for suffix in ["stdout", "inputs.json", "warm-times.tmp"] {
+            match fs::remove_file(
+                self.snapshots
+                    .join(format!("{}.{suffix}", staged.receipt.producer_job_id)),
+            ) {
+                Ok(()) => (),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                Err(error) => return Err(unavailable(error)),
+            }
         }
+        Ok(())
     }
 
     pub(crate) fn execute(
@@ -807,13 +936,16 @@ impl RustBuild {
         protected: &[PathBuf],
     ) -> Result<(), Refusal> {
         crate::native::execute_started(target, ledger, job, |_, receipt, ledger| {
-            let ready = self.check_volume().and_then(|()| {
-                require(
-                    self.inputs(&staged.operation)? == staged.receipt.inputs_sha256,
-                    RefusalCode::Stale,
-                    "toolchain or dependency inputs changed while the build was queued",
-                )
-            });
+            let ready = self
+                .check_volume()
+                .and_then(|()| {
+                    require(
+                        self.inputs(&staged.operation)? == staged.receipt.inputs_sha256,
+                        RefusalCode::Stale,
+                        "toolchain or dependency inputs changed while the build was queued",
+                    )
+                })
+                .and_then(|()| self.prepare_source_times(staged));
             if let Err(error) = ready {
                 return Ok(crate::native::launch_refused(
                     "linux-bubblewrap-cgroup-v2",
@@ -1085,6 +1217,144 @@ mod tests {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.root).unwrap();
         }
+    }
+
+    #[test]
+    fn warm_source_times_follow_execution_order_and_preserve_unchanged_dependencies() {
+        let mut f = Fixture::new();
+        let other = f.root.join("other-source");
+        for root in [&f.root.join("source"), &other] {
+            fs::create_dir_all(root.join("dependency")).unwrap();
+            fs::write(root.join("dependency/lib.rs"), "unchanged").unwrap();
+        }
+        fs::copy(f.root.join("source/Cargo.toml"), other.join("Cargo.toml")).unwrap();
+        fs::write(other.join("lib.rs"), "edited").unwrap();
+        f.build.sources.insert(
+            "other".into(),
+            SourceTree {
+                path: other,
+                exclude: vec![],
+            },
+        );
+
+        let first = f.staged("job-first");
+        let mut other_job = f.job("job-second");
+        other_job.prepared.invocation.resource_id = "other".into();
+        let second = f.build.stage(&f.operation, &other_job).unwrap();
+        let third = f.staged("job-third");
+        assert_eq!(first.receipt.key, third.receipt.key);
+
+        let mtime = |build: &StagedBuild, path: &str| {
+            fs::metadata(build.snapshot.join(path))
+                .unwrap()
+                .modified()
+                .unwrap()
+        };
+        f.build.prepare_source_times(&first).unwrap();
+        let dependency = mtime(&first, "dependency/lib.rs");
+        let first_root = mtime(&first, "lib.rs");
+        f.build.discard_snapshot(&first).unwrap();
+
+        f.build.prepare_source_times(&second).unwrap();
+        let second_root = mtime(&second, "lib.rs");
+        assert!(second_root > first_root);
+        assert_eq!(mtime(&second, "dependency/lib.rs"), dependency);
+        f.build.discard_snapshot(&second).unwrap();
+
+        f.build.prepare_source_times(&third).unwrap();
+        let third_root = mtime(&third, "lib.rs");
+        assert!(third_root > second_root);
+        assert_eq!(mtime(&third, "dependency/lib.rs"), dependency);
+        f.build.discard_snapshot(&third).unwrap();
+
+        let edited = f.root.join("source/dependency/lib.rs");
+        fs::write(&edited, "changed dependency").unwrap();
+        File::open(edited)
+            .unwrap()
+            .set_times(FileTimes::new().set_modified(std::time::UNIX_EPOCH))
+            .unwrap();
+        let fourth = f.staged("job-dependency");
+        f.build.prepare_source_times(&fourth).unwrap();
+        assert!(mtime(&fourth, "dependency/lib.rs") > dependency);
+        assert_eq!(mtime(&fourth, "lib.rs"), third_root);
+        assert!(mtime(&fourth, "dependency") > dependency);
+        f.build.discard_snapshot(&fourth).unwrap();
+        assert!(
+            !f.build
+                .snapshots
+                .join("job-dependency.inputs.json")
+                .exists()
+        );
+        assert!(
+            !f.build
+                .snapshots
+                .join("job-dependency.warm-times.tmp")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn warm_source_times_invalidate_changed_links_and_replaced_targets() {
+        let f = Fixture::new();
+        let source = f.root.join("source");
+        fs::write(source.join("alternate.rs"), "another input").unwrap();
+        std::os::unix::fs::symlink("lib.rs", source.join("alias.rs")).unwrap();
+        let first = f.staged("job-first");
+        f.build.prepare_source_times(&first).unwrap();
+        let mtime = |build: &StagedBuild| {
+            fs::metadata(build.snapshot.join("alternate.rs"))
+                .unwrap()
+                .modified()
+                .unwrap()
+        };
+        let first_time = mtime(&first);
+        f.build.discard_snapshot(&first).unwrap();
+
+        fs::remove_file(source.join("alias.rs")).unwrap();
+        std::os::unix::fs::symlink("alternate.rs", source.join("alias.rs")).unwrap();
+        let second = f.staged("job-link");
+        f.build.prepare_source_times(&second).unwrap();
+        let second_time = mtime(&second);
+        assert!(second_time > first_time);
+        f.build.discard_snapshot(&second).unwrap();
+
+        fs::rename(&f.build.target, f.root.join("old-target")).unwrap();
+        fs::create_dir(&f.build.target).unwrap();
+        let third = f.staged("job-target");
+        f.build.prepare_source_times(&third).unwrap();
+        assert!(mtime(&third) > second_time);
+    }
+
+    #[test]
+    fn warm_source_times_refresh_directories_for_added_and_removed_inputs() {
+        let f = Fixture::new();
+        let source = f.root.join("source");
+        let mtime = |build: &StagedBuild, path: &str| {
+            fs::metadata(build.snapshot.join(path))
+                .unwrap()
+                .modified()
+                .unwrap()
+        };
+        let first = f.staged("job-first");
+        f.build.prepare_source_times(&first).unwrap();
+        let first_root = mtime(&first, "");
+        let unchanged = mtime(&first, "lib.rs");
+        f.build.discard_snapshot(&first).unwrap();
+
+        fs::write(source.join("added.rs"), "new input").unwrap();
+        let second = f.staged("job-added");
+        f.build.prepare_source_times(&second).unwrap();
+        let second_root = mtime(&second, "");
+        assert!(second_root > first_root);
+        assert!(mtime(&second, "added.rs") > first_root);
+        assert_eq!(mtime(&second, "lib.rs"), unchanged);
+        f.build.discard_snapshot(&second).unwrap();
+
+        fs::remove_file(source.join("added.rs")).unwrap();
+        let third = f.staged("job-removed");
+        f.build.prepare_source_times(&third).unwrap();
+        assert!(mtime(&third, "") > second_root);
+        assert_eq!(mtime(&third, "lib.rs"), unchanged);
     }
 
     #[test]
