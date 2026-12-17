@@ -15,8 +15,9 @@ Example integrations. Copy and adapt for your own use.
 | `../cli/src/safeyolo/agent_context/skills/safeyolo-factory/` | Codex operator skill for designing, cross-reviewing, proving, and troubleshooting supervised factories |
 | `claude-host-setup.sh` | Host setup for Claude Code -- stages auth/extensions and the default coord MCP server, injects the baseline, links `/safeyolo`, and installs the native release on first run |
 | `codex-host-setup.sh` | Host setup for OpenAI Codex CLI -- stages agent-local settings and the default coord MCP server, injects the baseline, links `$safeyolo`, `$safeyolo-lab-controller`, and `$safeyolo-factory`, installs the `safeyolo-lab` guest command, and installs the complete native Codex release on first run |
-| `pi-host-setup.sh` | Host setup for Pi coding agent -- installs `@earendil-works/pi-coding-agent@0.85.0` with a fixed integrity and Node boundary, stages the baseline/shared skill and `repo-map`, and writes an install-on-first-run foreground command |
+| `pi-host-setup.sh` | Host setup for Pi coding agent -- installs `@earendil-works/pi-coding-agent@1.10.0` with a fixed integrity and Node boundary, stages the baseline/shared skill and `repo-map`, and writes an install-on-first-run foreground command |
 | `pi-coord-host-setup.sh` | `@pi-coord` factory setup; stages Pi's Coord `send` tool and runs bounded JSON turns under the common supervisor |
+| [`pi-clear-images.ts`](#limit-images-in-pi) | Optional Pi extension that keeps recent images in model requests and shows the counts in the footer |
 | `pi-coord-extension.ts` | Minimal native Pi adapter for canonical Coord sends using the agent's transport identity |
 | `codex-coord-host-setup.sh` | `@codex-coord` setup for a long-lived factory worker; uses the normal Codex setup and runs bounded non-interactive turns under the common supervisor |
 | `../proxy/src/bin/safeyolo-coord.rs` | Coord client, Model Context Protocol (MCP) adapter, bounded Codex/Pi supervision and checkpoint recovery |
@@ -55,6 +56,30 @@ safeyolo agent start worker
 
 See [the supervised worker contract](../docs/codex-coord-supervisor.md) before
 you enable this mode.
+
+## Limit images in Pi
+
+If a model rejects a chat with too many screenshots, [this extension](pi-clear-images.ts)
+keeps the five newest images in each request by default. It preserves the
+original images and text in Pi's saved history.
+
+From the SafeYOLO repository root, run these commands as the user who runs Pi.
+For a guest session, run them inside the guest. The copy replaces any existing
+`clear-images.ts` in that user's extensions directory.
+
+```bash
+mkdir -p ~/.pi/agent/extensions
+cp contrib/pi-clear-images.ts ~/.pi/agent/extensions/clear-images.ts
+```
+
+Start Pi or run `/reload` in an open chat. In the footer, `Images 5/5 · 16 filtered`
+means Pi kept five images out of a limit of five and omitted 16 from the request.
+
+- `/clear-images 3` keeps the newest three images across sessions for this user.
+  Pi saves the limit in `~/.pi/agent/clear-images.json`. Set it to `0` to hide all images.
+- `/clear-images` hides earlier images on the current branch. `/clear-images undo`
+  reverses that action while keeping the global limit.
+- `/clear-images status` shows the current counts and limit.
 
 ## Agent launchers and explicit supervision
 
