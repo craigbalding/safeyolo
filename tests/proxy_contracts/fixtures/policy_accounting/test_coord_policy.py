@@ -12,9 +12,12 @@ import sys
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 
 import pytest
+import tomlkit
 
+from tests.proxy_contracts import test_native_policy_cli
 from tests.proxy_contracts.fixtures.policy_accounting.test_policy_accounting import (
     configure_policy_observers,
     measure,
@@ -26,6 +29,7 @@ from tests.proxy_contracts.fixtures.policy_accounting.test_work_page import (
 from tests.proxy_contracts.fixtures.policy_accounting.test_work_page import (
     SMALL,
     STATES,
+    STRUCTURED,
     prepare_work,
 )
 from tests.proxy_contracts.harness import connection
@@ -37,12 +41,14 @@ ALICE, BOB = "ag-" + "a" * 32, "ag-" + "b" * 32
 ROOM = "/api/coord/rooms/activated-policy"
 
 
-def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, monkeypatch):
+@pytest.mark.parametrize("source", [SMALL, STRUCTURED], ids=["small", "structured"])
+def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, monkeypatch, source):
     native_log, file_log = configure_policy_observers(tmp_path, monkeypatch)
+    monkeypatch.setattr(test_native_policy_cli, "wait_ready", partial(test_native_policy_cli.wait_ready, timeout=120))
     instrumented = os.environ.get("SAFEYOLO_POLICY_ACCOUNTING_EXPECT") == "1"
     report = {"instrumented": instrumented, "measurements": []}
     try:
-        with native_instance(tmp_path, SMALL, source_fixture=True, link_binaries=True,
+        with native_instance(tmp_path, source, source_fixture=True, link_binaries=True,
                              guest_assets=False, agent_api=True) as instance, _routing_run(instance) as alice:
             # Reuse the controlled backend for both current-run identities, as
             # in delegated_approvals::bound_runs. This does not boot a guest.
@@ -106,6 +112,12 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                 attention_cursor = instance.agent_api(
                     "bob", "/api/coord/attention/wait?since=0&limit=200&timeout=0.1")["next_cursor"]
 
+                def activate(budget):
+                    document = tomlkit.parse(saved)
+                    document["budget"] = budget
+                    activated = instance.admin("PUT", "/admin/policy/baseline", {"source": tomlkit.dumps(document)})
+                    assert activated["status"] == "active"
+
                 def measured(label, action, repetitions=1):
                     start = time.monotonic_ns()
                     result = measure(instance, native_log, file_log, label, action, repetitions=repetitions)
@@ -147,7 +159,7 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                 replacement.write_text("[invalid")
                 replacement.replace(instance.policy)
                 measured("invalid_saved_read_receive_wait_attention", read_paths)
-                instance.admin("PUT", "/admin/policy/baseline", {"source": saved + "\n# activated\n"})
+                activate(12001)
                 measured("activated_read_receive_wait_attention", read_paths)
 
                 def work_refresh():
@@ -197,7 +209,7 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                         assert not waiting.done(), waiting.result() if waiting.done() else None
                         assert time.monotonic() < deadline, "room wait never reached a pending NATS pull"
                         time.sleep(0.01)
-                    instance.admin("PUT", "/admin/policy/baseline", {"source": saved + "\n# during wait\n"})
+                    activate(12002)
                     instance.admin("POST", "/admin/approval-delegations/coord/revoke", {
                         "expected_revision": preview["revision"],
                     })

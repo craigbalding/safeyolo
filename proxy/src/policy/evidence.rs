@@ -238,13 +238,29 @@ impl Policy {
     }
 
     pub(crate) fn agent_identities(&self) -> Vec<(&str, &str)> {
-        self.native
+        let Some(agents) = self
+            .native
             .as_ref()
             .and_then(|native| native.authored.get("agents"))
             .and_then(serde_json::Value::as_object)
-            .into_iter()
-            .flat_map(|agents| agents.keys())
-            .filter_map(|name| self.evidence_agent_id(name).map(|id| (name.as_str(), id)))
+        else {
+            return Vec::new();
+        };
+        let mut seen = std::collections::HashSet::new();
+        let duplicates = agents
+            .values()
+            .filter_map(|agent| agent.get("agent_id").and_then(Value::as_str))
+            .filter(|id| !seen.insert(*id))
+            .collect::<std::collections::HashSet<_>>();
+        agents
+            .iter()
+            .filter_map(|(name, agent)| {
+                let id = agent
+                    .get("agent_id")?
+                    .as_str()
+                    .filter(|id| !id.is_empty())?;
+                (!duplicates.contains(id)).then_some((name.as_str(), id))
+            })
             .collect()
     }
 

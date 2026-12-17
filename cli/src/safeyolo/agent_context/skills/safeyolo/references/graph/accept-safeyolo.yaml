@@ -726,7 +726,7 @@ nodes:
         - path: proxy/tests/native_coord/federation.rs
           sha256: 7bfc83e871c120479782f1e0d027a6346de321b819e823d7f985a4d4509edcb7
         - path: proxy/src/agent_api/coord.rs
-          sha256: 2dc77d9abc0c8be8bf15d3a7a0103e08dbda009a7cd1a340ac3c2ea9665b9e8a
+          sha256: 8901edc987210077d6a55279d29b671dfe66c1f0c7e2ee5ce075cbd3eb58a4f0
         - path: proxy/src/agent_api/coord/federation.rs
           sha256: 930f35c5e09e72325c746cdaaa6ba95b9e5644c32705f746a07aad87e1dda803
         - path: proxy/src/agent_api/coord/federation/tests.rs

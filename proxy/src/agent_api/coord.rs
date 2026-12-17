@@ -4959,6 +4959,20 @@ mod tests {
         assert_eq!(access.permissions, ["receive", "send"]);
     }
 
+    #[tokio::test]
+    async fn recipient_lookup_excludes_duplicate_ids_without_hiding_other_agents() {
+        let directory = tempfile::tempdir().unwrap();
+        let client = coord_client_with_receive_access(&directory);
+        std::fs::write(client.policy_file.as_ref().unwrap(), "[agents.alice]\nagent_id='ag-alice'\n[agents.bob]\nagent_id='ag-bob'\n[agents.alias]\nagent_id='ag-bob'\n").unwrap();
+        assert!(matches!(
+            client.resolve_agent_names(&["bob".into()]).await,
+            Err(CoordError::Invalid)
+        ));
+        let names = client.resolve_agent_names(&["alice".into()]).await.unwrap();
+        assert_eq!(names.get("alice").map(String::as_str), Some("ag-alice"));
+        assert!(client.display_names(&["ag-bob".into()]).await.is_empty());
+    }
+
     #[test]
     fn coord_routes_are_parsed_without_accepting_extra_segments() {
         let request = Request {

@@ -17,8 +17,10 @@ Each result records the workload, proxy version, platform, central processing
 unit (CPU) time, duration, request latency, policy identity and observed file
 operations. CPU time comes
 from the proxy process, at the resolution reported by `/proc`. Idle observation
-lasts 4.01 seconds. Counts and timings are descriptive. No test asserts the
-current number of unnecessary reads or a timing threshold.
+lasts 4.01 seconds. The unchanged-source baseline records descriptive counts and
+timings. It does not assert the current number of unnecessary reads or a timing
+threshold. The migration checks below require zero authorization reads and
+compilations.
 
 ## Run the unchanged source
 
