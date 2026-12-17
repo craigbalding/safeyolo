@@ -755,9 +755,27 @@ impl Record {
             .as_ref()
             .and_then(|value| value["option"].as_str())
             .or(self.option.as_deref());
+        let result = receipt
+            .as_ref()
+            .map(|value| &value["result"])
+            .unwrap_or(&self.result);
+        let mut options = self.authority.options.clone();
+        if self.authority.action["kind"] == "diagnostic_disclosure" {
+            let grant = result
+                .get("diagnostic_selection")
+                .or_else(|| result.get("disclosure"))
+                .unwrap_or(&self.authority.action["grant"]);
+            let scope =
+                serde_json::from_value(grant["diagnostics"].clone()).map_err(unavailable)?;
+            for option in &mut options {
+                if option.id == "diagnostics" {
+                    option.effect = diagnostics::disclosure_effect(&scope);
+                }
+            }
+        }
         let effect = chosen
-            .and_then(|id| self.authority.options.iter().find(|option| option.id == id))
-            .or_else(|| self.authority.options.first())
+            .and_then(|id| options.iter().find(|option| option.id == id))
+            .or_else(|| options.first())
             .map(|option| option.effect.as_str())
             .unwrap_or(
                 "No approval option is available. Configure a credential and make a new request.",
@@ -824,15 +842,15 @@ impl Record {
             "action":self.authority.action,"authority":self.authority,
             "agent":self.authority.action["agent"],
             "host":self.authority.action["host"],"event":event,
-            "summary":self.authority.options.first().map(|option| option.effect.as_str()).unwrap_or(effect),
+            "summary":options.first().map(|option| option.effect.as_str()).unwrap_or(effect),
             "approval":{"required":self.current_status(policy)? == "pending",
                 "target":target,"approval_type":approval_type,"key":self.approval_id,
                 "scope_hint":{"agent_id":self.authority.action["agent_id"],"port":self.authority.port}},
             "details":{"service":self.authority.action["service"],"method":self.authority.method,"path":self.authority.action["path"]},
-            "authority_digest":self.authority_digest,"options":self.authority.options,
+            "authority_digest":self.authority_digest,"options":options,
             "effect":effect,
             "option":receipt.as_ref().map(|value| &value["option"]).unwrap_or(&json!(self.option)),
-            "result":receipt.as_ref().map(|value| &value["result"]).unwrap_or(&self.result)});
+            "result":result});
         view["reviewer_delivery"] = json!(self.reviewer_delivery);
         if route_challenge::is_exception(self) {
             view["event"] = json!("gateway.route_escalated");

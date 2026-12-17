@@ -712,7 +712,7 @@ nodes:
         - path: proxy/src/peer_support/events.rs
           sha256: ce708ef9d44900fcb2ab9dc49a9236bec8d07adac1610b441f3259dcc4684ad0
         - path: proxy/src/policy/support.rs
-          sha256: 31b0aca294857785697e5002f0ae0b5d5d7994f862f6a6e192ebc3433f31ddc7
+          sha256: acc1797563a2c270a0451935a0cc8ec5b8849dd62a43a537b482175927a86fd2
         - path: proxy/tests/native_coord/federation/reliability.rs
           sha256: 4007cf013367767ddaea471f1dda9ee133a50bf0999af04b10d3ea5d86c159eb
         - path: proxy/tests/native_coord/federation/guided.rs
@@ -902,7 +902,7 @@ nodes:
         - path: proxy/src/coord_operator/signals.rs
           sha256: 85c82322f72919ffa45cc210028fd65ccc78f25cf4526505c982d38dfb071da8
         - path: proxy/coord-client/src/coord_tools.rs
-          sha256: d2a9a9f42eff1ca9efcb7c08915649e5ca4970922e33051995a2aa2500d24baf
+          sha256: 717e302c3c8ee44767b292e9a48d72ca14cf1b17ec24402d113725abebda33b9
         - path: proxy/src/coord_rooms/room_status.rs
           sha256: d44638deee4cce60c301551642bf3495df61abf302dedaccc6fce71e9a19015a
         - path: proxy/src/coord_rooms/room_status/tests.rs
