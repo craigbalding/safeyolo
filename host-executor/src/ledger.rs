@@ -166,7 +166,7 @@ fn usage(
     let (issuer, target) = auth.scopes(operation)?;
     let issuer: (i64, i64) = transaction
         .query_row(
-            "SELECT coalesce(sum(grant_revision=?3),0),coalesce(sum(active=x'01'),0)
+            "SELECT coalesce(sum(grant_revision=?3),0),coalesce(sum(active=x'01' AND json_extract(CAST(receipt AS TEXT),'$.state')!='queued'),0)
              FROM jobs WHERE issuer=?1 AND grant_id=?2 AND issuer_operation=?4
              AND (?5 IS NULL OR job_id<>?5)",
             params![
@@ -184,7 +184,7 @@ fn usage(
     // applies across issuers/grants; neither revision can release active usage.
     let target: (i64, i64) = transaction
         .query_row(
-            "SELECT coalesce(sum(target_revision=?1),0),coalesce(sum(active=x'01'),0)
+            "SELECT coalesce(sum(target_revision=?1),0),coalesce(sum(active=x'01' AND json_extract(CAST(receipt AS TEXT),'$.state')!='queued'),0)
              FROM jobs WHERE target_operation=?2 AND (?3 IS NULL OR job_id<>?3)",
             params![revision(target.scope), target.operation, excluded_job],
             |row| Ok((row.get(0)?, row.get(1)?)),
@@ -339,6 +339,19 @@ impl Ledger {
         now: u64,
     ) -> Result<Admission, Refusal> {
         self.handle_runtime(target, path, bytes, now, None, None)
+    }
+
+    /// Admit against a caller-owned native configuration. This records a job;
+    /// only the native process owner can dispatch it or confirm cleanup.
+    pub fn handle_native(
+        &mut self,
+        target: &Target,
+        path: &str,
+        bytes: &[u8],
+        now: u64,
+        runtime: &NativeRuntime,
+    ) -> Result<Admission, Refusal> {
+        self.handle_runtime(target, path, bytes, now, Some(runtime), None)
     }
 
     pub(crate) fn handle_adopting(
@@ -496,6 +509,16 @@ impl Ledger {
         }
         let mut dispatch = false;
         let mut reserved_cancellation = None;
+        let admission_usage = |operation: &str| -> Result<Usage, Refusal> {
+            let mut used = usage(&transaction, &auth, operation, None)?;
+            if runtime.is_some_and(|runtime| runtime.queues(operation)) {
+                // Queueing reserves calls and cancellation storage, but not a
+                // compiler slot. begin_queued reserves that slot atomically.
+                used.issuer.active = 0;
+                used.target.active = 0;
+            }
+            Ok(used)
+        };
         let response = match &req.action {
             Action::Adopt { .. } => {
                 let package = auth.agent_code_package()?;
@@ -539,10 +562,7 @@ impl Ledger {
                 }
             }
             Action::Propose { invocation } => {
-                let prepared = target.prepare(
-                    &auth,
-                    usage(&transaction, &auth, &invocation.operation_id, None)?,
-                )?;
+                let prepared = target.prepare(&auth, admission_usage(&invocation.operation_id)?)?;
                 if let Some(runtime) = runtime {
                     runtime.validate_command(
                         &target.package.operations[&invocation.operation_id]
@@ -568,11 +588,12 @@ impl Ledger {
                         |row| Ok((row.get(0)?, row.get(1)?)),
                     )
                     .map_err(unavailable)?;
-                let receipt = target.admit(
-                    &auth,
-                    usage(&transaction, &auth, &invocation.operation_id, None)?,
-                    now,
-                )?;
+                let mut receipt =
+                    target.admit(&auth, admission_usage(&invocation.operation_id)?, now)?;
+                if runtime.is_some_and(|runtime| runtime.queues(&invocation.operation_id)) {
+                    receipt.state = JobState::Queued;
+                    receipt.detail = "queued; compilation slot has not been reserved".into();
+                }
                 if let Some(runtime) = runtime {
                     runtime.validate_command(
                         &target.package.operations[&invocation.operation_id]
@@ -628,7 +649,17 @@ impl Ledger {
                 match req.action {
                     Action::File { max_bytes, .. } => {
                         let roots = target.file_result_roots(&auth, &retained, max_bytes)?;
-                        crate::files::read(&retained, &req.action, roots, now)?
+                        if let Some(roots) = runtime
+                            .map(|runtime| runtime.artifact_roots(&retained))
+                            .transpose()?
+                            .flatten()
+                        {
+                            let mut artifact = retained.clone();
+                            artifact.prepared.file_roots = roots.clone();
+                            crate::files::read(&artifact, &req.action, &roots, now)?
+                        } else {
+                            crate::files::read(&retained, &req.action, roots, now)?
+                        }
                     }
                     Action::Cancel {
                         expected_revision, ..
@@ -724,7 +755,8 @@ impl Ledger {
             .map_err(unavailable)?;
         let mut retained = receipt(&transaction, job_id)?;
         require(
-            retained.state == JobState::Admitted && !retained.cancellation_requested,
+            matches!(retained.state, JobState::Admitted | JobState::Queued)
+                && !retained.cancellation_requested,
             RefusalCode::Conflict,
             "job is already dispatched or cancellation was requested",
         )?;
@@ -748,6 +780,9 @@ impl Ledger {
             RefusalCode::Stale,
             "admitted execution inputs changed",
         )?;
+        if retained.state == JobState::Queued {
+            retained.deadline = now.saturating_add(retained.prepared.limits.timeout_seconds);
+        }
         retained.transition(
             retained.revision,
             JobState::Running,
@@ -759,9 +794,96 @@ impl Ledger {
         Ok(retained)
     }
 
-    /// Append at most the admitted retained-output limit. The native owner must
-    /// stop/drain the producer and report truncation; this method cannot infer
-    /// producer termination from a full buffer.
+    /// Validate pending authority without reserving a compiler slot. Queued
+    /// requests retain their original signed inputs, call budget and cancellation.
+    pub(crate) fn queued_authorized(
+        &mut self,
+        target: &Target,
+        id: &str,
+        now: u64,
+    ) -> Result<Receipt, Refusal> {
+        let retained = self.observe(id)?;
+        require(
+            retained.state == JobState::Queued && !retained.cancellation_requested,
+            RefusalCode::Conflict,
+            "queued build was cancelled or already dispatched",
+        )?;
+        let bytes: Vec<u8> = self
+            .connection
+            .query_row("SELECT request FROM jobs WHERE job_id=?1", [id], |row| {
+                row.get(0)
+            })
+            .map_err(unavailable)?;
+        let auth = target.authenticate("POST", Verb::Invoke.path(), &bytes, now)?;
+        let transaction = self.connection.transaction().map_err(unavailable)?;
+        let mut used = usage(
+            &transaction,
+            &auth,
+            &retained.prepared.invocation.operation_id,
+            Some(id),
+        )?;
+        used.issuer.active = 0;
+        used.target.active = 0;
+        let prepared = target.prepare(&auth, used)?;
+        require(
+            revision(&prepared) == revision(&retained.prepared),
+            RefusalCode::Stale,
+            "queued build authority or execution inputs changed",
+        )?;
+        Ok(retained)
+    }
+
+    /// Called while holding the existing ledger mutex. The first pending build
+    /// can reserve the slot only after all prior native ownership is released.
+    pub fn begin_queued(
+        &mut self,
+        target: &Target,
+        id: &str,
+        now: u64,
+    ) -> Result<Option<Receipt>, Refusal> {
+        let retained = self.queued_authorized(target, id, now)?;
+        let blocked: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM jobs WHERE target_operation=?1 AND job_id<>?2 AND active=x'01'
+             AND (json_extract(CAST(receipt AS TEXT),'$.state')!='queued' OR rowid<(SELECT rowid FROM jobs WHERE job_id=?2)))",
+            params![retained.prepared.invocation.operation_id, id], |row| row.get(0)).map_err(unavailable)?;
+        if blocked {
+            return Ok(None);
+        }
+        self.begin(target, id, now).map(Some)
+    }
+
+    pub(crate) fn attach_rust_build(
+        &mut self,
+        id: &str,
+        build: crate::rust_build::BuildReceipt,
+    ) -> Result<(), Refusal> {
+        let transaction = self.connection.transaction().map_err(unavailable)?;
+        let mut retained = receipt(&transaction, id)?;
+        require(
+            !retained.state.terminal(),
+            RefusalCode::Conflict,
+            "build receipt needs a live job",
+        )?;
+        retained.rust_build = Some(build);
+        retained.revision += 1;
+        save_receipt(&transaction, &retained)?;
+        transaction.commit().map_err(unavailable)
+    }
+
+    pub(crate) fn complete_cached(
+        &mut self,
+        target: &Target,
+        id: &str,
+        build: crate::rust_build::BuildReceipt,
+        now: u64,
+    ) -> Result<(), Refusal> {
+        self.queued_authorized(target, id, now)?;
+        self.attach_rust_build(id, build)?;
+        self.finish(id, JobState::Completed, true, now,
+            "verified immutable artifact reused; Cargo was not started and no compilation slot was reserved".into())?;
+        Ok(())
+    }
+
     pub fn append_output(
         &mut self,
         job_id: &str,
