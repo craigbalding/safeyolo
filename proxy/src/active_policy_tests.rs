@@ -55,7 +55,7 @@ async fn saved_activation_rejection_and_removal_keep_the_published_generation() 
     assert_eq!(initial.identity_root(), Some(root.path()));
     assert_ne!(initial.identity_root(), path.parent());
     let instance = "sy-11111111111111111111111111111111";
-    std::fs::create_dir_all(root.path().join("data")).unwrap();
+    std::fs::write(root.path().join("config.toml"), "").unwrap();
     std::fs::write(root.path().join("data/instance_id"), instance).unwrap();
     crate::coord_rooms::bootstrap(initial.identity_root().unwrap()).unwrap();
     let now = policy::current_time_ms();
