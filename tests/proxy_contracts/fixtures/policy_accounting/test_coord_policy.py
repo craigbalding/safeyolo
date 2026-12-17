@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -15,7 +16,6 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
 import pytest
-import tomlkit
 
 from tests.proxy_contracts import test_native_policy_cli
 from tests.proxy_contracts.fixtures.policy_accounting.test_policy_accounting import (
@@ -113,9 +113,11 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                     "bob", "/api/coord/attention/wait?since=0&limit=200&timeout=0.1")["next_cursor"]
 
                 def activate(budget):
-                    document = tomlkit.parse(saved)
-                    document["budget"] = budget
-                    activated = instance.admin("PUT", "/admin/policy/baseline", {"source": tomlkit.dumps(document)})
+                    # Change one fixture value without reparsing thousands of
+                    # unrelated tables in the Python test's preparation step.
+                    source, changed = re.subn(r"(?m)^budget[ \t]*=[ \t]*\d+[ \t]*$", f"budget={budget}", saved)
+                    assert changed == 1, "fixture must have one integer budget"
+                    activated = instance.admin("PUT", "/admin/policy/baseline", {"source": source})
                     assert activated["status"] == "active"
 
                 def measured(label, action, repetitions=1):
