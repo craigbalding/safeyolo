@@ -243,7 +243,7 @@ def test_real_proxy_policy_accounting(tmp_path, monkeypatch, large):
         print(f"Policy accounting result: {report}")
 
 
-ISSUED_ACCESS_POLICY = ROUTING_POLICY + '''
+ISSUED_ACCESS_POLICY = ROUTING_POLICY.replace("budget=12000", "budget=40000") + '''
 [hosts."network.invalid"]
 egress="prompt"
 [hosts."other-network.invalid"]

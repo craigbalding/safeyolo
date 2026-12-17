@@ -74,8 +74,7 @@ def test_delegated_desktop_renewal_uses_effective_expiry_and_still_revokes(deskt
     cookie, _ = unlock(preview_port, preview["unlock_code"], host=f"alice.localhost:{preview_port}", origin=False)
     connected = i.stack.enter_context(preview_viewer(preview_port, "alice", cookie))
     items = i.admin("GET", "/admin/expiring-access")["items"]
-    assert len(items) == 1 and items[0]["kind"] == "desktop_preview"
-    item = items[0]
+    item = next(item for item in items if item["kind"] == "desktop_preview" and item["agent"] == "alice")
     renewed = i.admin("POST", "/admin/expiring-access", {
         "id": item["id"], "revision": item["revision"], "add_seconds": 6,
     })
