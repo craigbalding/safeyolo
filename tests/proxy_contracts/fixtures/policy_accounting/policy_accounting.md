@@ -97,6 +97,17 @@ Migration owners can reuse the fixture and accounting with their changed paths.
 Their zero-read and zero-compilation assertions must cover their real request
 boundary. Do not turn the baseline's bad counts into expected product behavior.
 
+Run `test_coord_policy.py` with the instrumented proxy for local Coord
+authorization. It sends 100 messages through a real delegated room grant.
+It also checks reads, receive, waits, attention, the populated six-call Work
+refresh, invalid saved policy and successful activation. The `coord` hook scope
+covers synchronous policy acquisition and shared room projections on their
+executing threads. Each measured phase requires zero authorization reads,
+parses and compilations. Background source work remains separate in the report.
+The independent file observer retains total file activity.
+The wait control observes a pending NATS pull before activation and live
+revocation. It preserves admitted messages and checks that none are replayed.
+
 Run `test_policy_accounting.py::test_issued_access_uses_active_policy_and_matches_scope_before_validation`
 with the instrumented proxy to check issued access.
 It repeats each network and credential case 100 times, including unrelated

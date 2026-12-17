@@ -334,7 +334,7 @@ fn remote_hint_allowed(
     if !trusted {
         return Ok(false);
     }
-    let page = super::read_attention_feed(&db, principal, sequence - 1, 1)
+    let page = super::read_attention_feed(&db, principal, sequence - 1, 1, None)
         .map_err(|_| "canonical attention unavailable")?;
     let Some(edge) = page
         .edges

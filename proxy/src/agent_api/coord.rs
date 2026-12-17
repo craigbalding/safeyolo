@@ -183,6 +183,9 @@ pub struct CoordClient {
     relay_config: Option<PathBuf>,
     request_run: Option<Arc<SourceRun>>,
     collaboration_config: crate::config::CollaborationConfig,
+    // Only request-scoped clones retain the runtime. The runtime-owned facade
+    // has no back-reference, so it cannot form an Arc cycle.
+    runtime: Option<crate::RuntimeState>,
 }
 
 impl CoordClient {
@@ -204,7 +207,38 @@ impl CoordClient {
             relay_config: None,
             request_run: None,
             collaboration_config: Default::default(),
+            runtime: None,
         }
+    }
+
+    fn with_runtime(&self, runtime: Option<&crate::RuntimeState>) -> Self {
+        let mut client = self.clone();
+        if let Some(runtime) = runtime {
+            client.runtime = Some(runtime.clone());
+        }
+        client
+    }
+
+    fn current_policy(&self) -> Result<Option<Arc<crate::policy::Policy>>, CoordError> {
+        if let Some(runtime) = &self.runtime {
+            // DOC: docs/operator-guide.md
+            return crate::active_policy(runtime)
+                .map(Some)
+                .map_err(|_| CoordError::Unavailable);
+        }
+        // Explicit offline clients (OperatorCoord::open and store tools) have
+        // no running generation. Runtime requests never take this path.
+        self.policy_file
+            .as_deref()
+            .map(|path| {
+                let mut policy = crate::policy::Policy::from_native_path(path)
+                    .map_err(|_| CoordError::Unavailable)?;
+                if let Some(root) = &self.instance_root {
+                    policy.set_identity_root(root.clone());
+                }
+                Ok(Arc::new(policy))
+            })
+            .transpose()
     }
 
     pub(crate) fn owner(&self) -> Arc<CoordOwner> {
@@ -251,11 +285,8 @@ impl CoordClient {
                 .map_err(|_| CoordError::Forbidden);
             }
         };
-        let path = self.policy_file.as_deref().ok_or(CoordError::Unavailable)?;
-        let mut policy =
-            crate::policy::Policy::from_native_path(path).map_err(|_| CoordError::Unavailable)?;
-        policy.set_identity_root(root.clone());
-        if !run.current(&policy) {
+        let policy = self.current_policy()?.ok_or(CoordError::Unavailable)?;
+        if policy.identity_root() != Some(root.as_path()) || !run.current(&policy) {
             return Err(CoordError::Forbidden);
         }
         Ok(())
@@ -541,46 +572,12 @@ impl CoordClient {
     }
 
     async fn principal_id(&self, listener_name: &str) -> Result<String, CoordError> {
-        let listener_name = listener_name.to_owned();
-        let policy_file = self.policy_file.clone();
-        tokio::task::spawn_blocking(move || {
-            let Some(path) = policy_file else {
-                return Err(CoordError::Unavailable);
-            };
-            let source = std::fs::read_to_string(path).map_err(|_| CoordError::Unavailable)?;
-            let document = source
-                .parse::<toml_edit::DocumentMut>()
-                .map_err(|_| CoordError::Unavailable)?;
-            let agents = document
-                .get("agents")
-                .and_then(toml_edit::Item::as_table_like)
-                .ok_or(CoordError::Unavailable)?;
-            let agent = agents
-                .get(listener_name.as_str())
-                .and_then(toml_edit::Item::as_table_like)
-                .and_then(|agent| agent.get("agent_id"))
-                .and_then(toml_edit::Item::as_str)
-                .ok_or(CoordError::Unavailable)?;
-            if !valid_agent_id(agent)
-                || agents
-                    .iter()
-                    .filter_map(|(_, item)| {
-                        item.as_table_like()?
-                            .get("agent_id")
-                            .and_then(toml_edit::Item::as_str)
-                    })
-                    .filter(|candidate| *candidate == agent)
-                    .count()
-                    != 1
-            {
-                // A durable ID with more than one configured display name is
-                // ambiguous. Do not let a listener name silently alias it.
-                return Err(CoordError::Unavailable);
-            }
-            Ok(agent.to_owned())
-        })
-        .await
-        .map_err(|_| CoordError::Unavailable)?
+        let policy = self.current_policy()?.ok_or(CoordError::Unavailable)?;
+        policy
+            .evidence_agent_id(listener_name)
+            .filter(|id| valid_agent_id(id))
+            .map(str::to_owned)
+            .ok_or(CoordError::Unavailable)
     }
 
     async fn access(&self, room: &str, principal: &str) -> Result<RoomAccess, CoordError> {
@@ -588,9 +585,12 @@ impl CoordClient {
         let db = self.owner.data_dir.join("v0.db");
         let room = room.to_owned();
         let principal = principal.to_owned();
-        let access = tokio::task::spawn_blocking(move || read_access(&db, &room, &principal))
-            .await
-            .map_err(|_| CoordError::Unavailable)??;
+        let policy = self.current_policy()?;
+        let access = tokio::task::spawn_blocking(move || {
+            read_access_as(&db, &room, "agent", &principal, policy.as_deref())
+        })
+        .await
+        .map_err(|_| CoordError::Unavailable)??;
         self.bound_current()?;
         Ok(access)
     }
@@ -610,10 +610,7 @@ impl CoordClient {
             } => {
                 self.bound_current()?;
                 let root = self.instance_root.as_ref().ok_or(CoordError::Unavailable)?;
-                let path = self.policy_file.as_ref().ok_or(CoordError::Unavailable)?;
-                let mut policy = crate::policy::Policy::from_native_path(path)
-                    .map_err(|_| CoordError::Unavailable)?;
-                policy.set_identity_root(root.clone());
+                let policy = self.current_policy()?.ok_or(CoordError::Unavailable)?;
                 let (grant, _) = crate::peer_support::operations::authorize(&policy, caller, input)
                     .map_err(|_| CoordError::Forbidden)?;
                 let crate::peer_support::operations::Action::FactoryDirection {
@@ -634,7 +631,7 @@ impl CoordClient {
                 let db = self.owner.data_dir.join("v0.db");
                 let room = room.to_owned();
                 let mut access = tokio::task::spawn_blocking(move || {
-                    read_access_as(&db, &room, "operator", "operator")
+                    read_access_as(&db, &room, "operator", "operator", Some(&policy))
                 })
                 .await
                 .map_err(|_| CoordError::Unavailable)??;
@@ -656,8 +653,9 @@ impl CoordClient {
             Sender::Operator | Sender::Job { .. } => {
                 let db = self.owner.data_dir.join("v0.db");
                 let room = room.to_owned();
+                let policy = self.current_policy()?;
                 tokio::task::spawn_blocking(move || {
-                    read_access_as(&db, &room, "operator", "operator")
+                    read_access_as(&db, &room, "operator", "operator", policy.as_deref())
                 })
                 .await
                 .map_err(|_| CoordError::Unavailable)?
@@ -667,11 +665,14 @@ impl CoordClient {
 
     async fn display_names(&self, principal_ids: &[String]) -> HashMap<String, String> {
         let principal_ids = principal_ids.to_vec();
-        let policy_file = self.policy_file.clone();
+        let policy = match self.current_policy() {
+            Ok(policy) => policy,
+            Err(_) => return HashMap::new(),
+        };
         let db = self.owner.data_dir.join("v0.db");
         tokio::task::spawn_blocking(move || {
             let mut names: HashMap<_, _> =
-                inventory::configured_agents(policy_file.as_deref(), &principal_ids)
+                inventory::configured_agents(policy.as_deref(), &principal_ids)
                     .into_iter()
                     .map(|(id, agent)| (id, agent.name))
                     .collect();
@@ -696,36 +697,16 @@ impl CoordClient {
         requested_names: &[String],
     ) -> Result<HashMap<String, String>, CoordError> {
         let requested_names = requested_names.to_vec();
-        let policy_file = self.policy_file.clone();
+        let policy = self.current_policy()?.ok_or(CoordError::Unavailable)?;
         let db = self.owner.data_dir.join("v0.db");
         tokio::task::spawn_blocking(move || {
-            let Some(path) = policy_file else {
-                return Err(CoordError::Unavailable);
-            };
-            let source = std::fs::read_to_string(path).map_err(|_| CoordError::Unavailable)?;
-            let document = source
-                .parse::<toml_edit::DocumentMut>()
-                .map_err(|_| CoordError::Unavailable)?;
-            let agents = document
-                .get("agents")
-                .and_then(toml_edit::Item::as_table_like)
-                .ok_or(CoordError::Unavailable)?;
             let mut by_name = HashMap::new();
-            let mut names_by_id: HashMap<String, String> = HashMap::new();
             let mut duplicate_ids = HashSet::new();
-            for (name, item) in agents.iter() {
-                let Some(id) = item
-                    .as_table_like()
-                    .and_then(|item| item.get("agent_id"))
-                    .and_then(toml_edit::Item::as_str)
-                    .filter(|id| valid_agent_id(id))
-                else {
+            for (name, id) in policy.agent_identities() {
+                if !valid_agent_id(id) {
                     continue;
-                };
-                by_name.insert(name.to_owned(), id.to_owned());
-                if names_by_id.insert(id.to_owned(), name.to_owned()).is_some() {
-                    duplicate_ids.insert(id.to_owned());
                 }
+                by_name.insert(name.to_owned(), id.to_owned());
             }
             let conn = open_db(&db, false)?;
             for (id, name, _, _) in
@@ -793,6 +774,7 @@ impl CoordClient {
         let principal = principal.to_owned();
         let capabilities = capabilities.to_vec();
         let remote = self.remote.clone();
+        let policy = self.current_policy()?;
         tokio::task::spawn_blocking(move || {
             write_declarations(
                 &db,
@@ -801,6 +783,7 @@ impl CoordClient {
                 &capabilities,
                 ttl_seconds,
                 remote.as_ref(),
+                policy.as_deref(),
             )
         })
         .await
@@ -814,13 +797,16 @@ impl CoordClient {
         limit: usize,
         runtime: Option<&crate::RuntimeState>,
     ) -> Result<FeedPage, CoordError> {
+        self.bound_current()?;
         let db = self.owner.data_dir.join("v0.db");
         let principal = principal.to_owned();
         let principal_for_results = principal.clone();
-        let mut page =
-            tokio::task::spawn_blocking(move || read_attention_feed(&db, &principal, since, limit))
-                .await
-                .map_err(|_| CoordError::Unavailable)??;
+        let policy = self.current_policy()?;
+        let mut page = tokio::task::spawn_blocking(move || {
+            read_attention_feed(&db, &principal, since, limit, policy.as_deref())
+        })
+        .await
+        .map_err(|_| CoordError::Unavailable)??;
         let mut visible = Vec::new();
         for edge in page.edges {
             let authorized = match edge.kind.as_str() {
@@ -837,6 +823,7 @@ impl CoordClient {
             }
         }
         page.edges = visible;
+        self.bound_current()?;
         Ok(page)
     }
 
@@ -849,8 +836,9 @@ impl CoordClient {
         let principal = principal.to_owned();
         let attention_id = edge.attention_id.clone();
         let expected = edge.clone();
+        let policy = self.current_policy()?;
         tokio::task::spawn_blocking(move || {
-            verify_attention_edge(&db, &principal, &attention_id, &expected)
+            verify_attention_edge(&db, &principal, &attention_id, &expected, policy.as_deref())
         })
         .await
         .map_err(|_| CoordError::Unavailable)?
@@ -1042,10 +1030,12 @@ impl CoordClient {
     async fn recover_attention(&self, principal: &str) -> Result<(), CoordError> {
         let db = self.owner.data_dir.join("v0.db");
         let principal_owned = principal.to_owned();
-        let rooms =
-            tokio::task::spawn_blocking(move || receive_room_generations(&db, &principal_owned))
-                .await
-                .map_err(|_| CoordError::Unavailable)??;
+        let policy = self.current_policy()?;
+        let rooms = tokio::task::spawn_blocking(move || {
+            receive_room_generations(&db, &principal_owned, policy.as_deref())
+        })
+        .await
+        .map_err(|_| CoordError::Unavailable)??;
         if rooms.is_empty() {
             return Ok(());
         }
@@ -1209,8 +1199,9 @@ impl CoordClient {
         let db = self.owner.data_dir.join("v0.db");
         let principal_owned = principal.to_owned();
         let attention_owned = attention_id.to_owned();
+        let policy = self.current_policy()?;
         let edge = tokio::task::spawn_blocking(move || {
-            read_attention_edge(&db, &principal_owned, &attention_owned)
+            read_attention_edge(&db, &principal_owned, &attention_owned, policy.as_deref())
         })
         .await
         .map_err(|_| CoordError::Unavailable)??;
@@ -1594,12 +1585,24 @@ fn room_id_for(conn: &Connection, room_name: &str) -> Result<String, CoordError>
     .ok_or(CoordError::NotFound)
 }
 
+fn room_members(
+    conn: &Connection,
+    room: &str,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Vec<crate::coord_rooms::membership::EffectiveMember>, crate::Error> {
+    match policy {
+        Some(policy) => crate::coord_rooms::membership::effective_with_policy(conn, room, policy),
+        None => crate::coord_rooms::membership::effective(conn, room),
+    }
+}
+
 fn current_agent_permissions(
     conn: &Connection,
     room_id: &str,
     principal: &str,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<Vec<String>, CoordError> {
-    crate::coord_rooms::membership::effective(conn, room_id)
+    room_members(conn, room_id, policy)
         .map_err(|_| CoordError::Data)?
         .into_iter()
         .find(|m| {
@@ -1614,16 +1617,18 @@ fn attention_member(
     room: &str,
     principal: &str,
     generation: i64,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<bool, CoordError> {
-    Ok(receive_generations(conn, room, principal)?.contains(&generation))
+    Ok(receive_generations(conn, room, principal, policy)?.contains(&generation))
 }
 
 fn receive_generations(
     conn: &Connection,
     room: &str,
     principal: &str,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<Vec<i64>, CoordError> {
-    Ok(crate::coord_rooms::membership::effective(conn, room)
+    Ok(room_members(conn, room, policy)
         .map_err(|_| CoordError::Data)?
         .into_iter()
         .filter(|member| {
@@ -1644,6 +1649,7 @@ fn read_attention_feed(
     principal: &str,
     since: u64,
     limit: usize,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<FeedPage, CoordError> {
     let conn = open_db(db, false)?;
     // Keep the allocator high-water mark, visible edges, and final cursor
@@ -1688,7 +1694,7 @@ fn read_attention_feed(
                 let generations = match rooms.entry(room.to_owned()) {
                     std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                     std::collections::hash_map::Entry::Vacant(entry) => {
-                        entry.insert(receive_generations(&conn, room, principal)?)
+                        entry.insert(receive_generations(&conn, room, principal, policy)?)
                     }
                 };
                 generations.contains(&generation)
@@ -1733,6 +1739,7 @@ fn read_attention_edge(
     db: &Path,
     principal: &str,
     attention_id: &str,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<AttentionEdge, CoordError> {
     let conn = open_db(db, false)?;
     let edge = conn
@@ -1763,6 +1770,7 @@ fn read_attention_edge(
             edge.room_id.as_deref().ok_or(CoordError::Data)?,
             principal,
             edge.membership_granted_at,
+            policy,
         )?)
     {
         return Err(CoordError::NotFound);
@@ -1775,8 +1783,9 @@ fn verify_attention_edge(
     principal: &str,
     attention_id: &str,
     expected: &AttentionEdge,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<(), CoordError> {
-    let current = read_attention_edge(db, principal, attention_id)?;
+    let current = read_attention_edge(db, principal, attention_id, policy)?;
     if current.attention_id != expected.attention_id
         || current.room_id != expected.room_id
         || current.kind != expected.kind
@@ -1862,6 +1871,7 @@ fn write_declarations(
     capabilities: &[String],
     ttl_seconds: i64,
     remote: Option<&crate::coord_rooms::federation::RemoteAgent>,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<Value, CoordError> {
     let conn = open_db(db, true)?;
     conn.execute("BEGIN IMMEDIATE", [])
@@ -1872,7 +1882,7 @@ fn write_declarations(
                 .map_err(|_| CoordError::Forbidden)?;
         }
         let room_id = room_id_for(&conn, room_name)?;
-        let permissions = current_agent_permissions(&conn, &room_id, principal)?;
+        let permissions = current_agent_permissions(&conn, &room_id, principal, policy)?;
         if !permissions.iter().any(|permission| permission == "receive") {
             return Err(CoordError::Forbidden);
         }
@@ -2330,7 +2340,11 @@ fn project_attention_prefix(
     }
 }
 
-fn receive_room_generations(db: &Path, principal: &str) -> Result<Vec<String>, CoordError> {
+fn receive_room_generations(
+    db: &Path,
+    principal: &str,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Vec<String>, CoordError> {
     let conn = open_db(db, false)?;
     let rooms = conn
         .prepare(
@@ -2350,7 +2364,7 @@ fn receive_room_generations(db: &Path, principal: &str) -> Result<Vec<String>, C
         .map_err(|_| CoordError::Data)?;
     let mut allowed = Vec::new();
     for room in rooms {
-        if current_agent_permissions(&conn, &room, principal)
+        if current_agent_permissions(&conn, &room, principal, policy)
             .is_ok_and(|p| p.iter().any(|p| p == "receive"))
         {
             allowed.push(room);
@@ -2399,8 +2413,9 @@ async fn wait_cancelled(receiver: &mut tokio::sync::watch::Receiver<bool>) -> bo
     receiver.changed().await.is_err() || *receiver.borrow()
 }
 
+#[cfg(test)]
 fn read_access(db: &Path, room_name: &str, principal: &str) -> Result<RoomAccess, CoordError> {
-    read_access_as(db, room_name, "agent", principal)
+    read_access_as(db, room_name, "agent", principal, None)
 }
 
 fn read_access_as(
@@ -2408,9 +2423,10 @@ fn read_access_as(
     room_name: &str,
     kind: &str,
     principal: &str,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<RoomAccess, CoordError> {
     let conn = open_db(db, false)?;
-    read_access_from(&conn, room_name, kind, principal)
+    read_access_from(&conn, room_name, kind, principal, policy)
 }
 
 fn read_access_from(
@@ -2418,6 +2434,7 @@ fn read_access_from(
     room_name: &str,
     kind: &str,
     principal: &str,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<RoomAccess, CoordError> {
     let room = conn
         .query_row(
@@ -2430,7 +2447,7 @@ fn read_access_from(
         .ok_or(CoordError::NotFound)?;
     let room_id = room.0;
     let room_name = room.1;
-    let members = crate::coord_rooms::membership::effective(conn, &room_id)
+    let members = room_members(conn, &room_id, policy)
         .map_err(|_| CoordError::Data)?
         .into_iter()
         .map(|member| Membership {
@@ -2575,9 +2592,9 @@ where
             route_parts(request),
             agent(request.identity),
         ) {
-            match context.client.principal_id(name).await {
-                Ok(id) => context
-                    .client
+            let client = context.client.with_runtime(context.runtime);
+            match client.principal_id(name).await {
+                Ok(id) => client
                     .access(&room, &id)
                     .await
                     .is_ok_and(|access| access.collaboration),
@@ -2734,7 +2751,7 @@ async fn respond_scoped(
     let Some(agent_name) = agent(request.identity) else {
         return response(403, json!({"error":"Could not identify agent"}));
     };
-    let mut scoped = context.client.clone();
+    let mut scoped = context.client.with_runtime(context.runtime);
     if let Some(run) = request.identity.run() {
         let root = context.runtime.and_then(|state| {
             state.read().ok().and_then(|runtime| {

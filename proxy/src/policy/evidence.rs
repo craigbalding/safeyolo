@@ -270,6 +270,26 @@ impl Policy {
         matching.next().is_none().then_some(name.as_str())
     }
 
+    /// Public service labels for Coord inventory from this generation. Raw
+    /// service tokens and other agent configuration stay inside Policy.
+    pub(crate) fn room_capabilities(&self, name: &str) -> Vec<String> {
+        self.native
+            .as_ref()
+            .and_then(|native| native.authored["agents"][name]["services"].as_object())
+            .into_iter()
+            .flat_map(|services| services.iter())
+            .filter_map(|(provider, grant)| {
+                let capability = grant.as_str().or_else(|| {
+                    grant
+                        .get("capability")
+                        .or_else(|| grant.get("role"))
+                        .and_then(Value::as_str)
+                })?;
+                Some(format!("{provider}:{capability}"))
+            })
+            .collect()
+    }
+
     pub(crate) fn evidence_reader(
         &self,
         caller: &str,

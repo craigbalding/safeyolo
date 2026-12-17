@@ -839,3 +839,72 @@ fn configured_identity_is_rename_stable_and_duplicate_or_readded_ids_inherit_no_
         Err(CoordError::NotFound)
     ));
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn active_inventory_reacquires_names_and_authority_after_provider_io() {
+    for change in ["rename", "caller_replaced", "receive_revoked"] {
+        let root = fixture();
+        let path = root.path().join("policy.toml");
+        let source = fs::read_to_string(&path).unwrap();
+        let mut config: crate::Config = serde_json::from_value(json!({
+            "native_product":true, "policy_file":path, "data_dir":root.path().join("data"),
+            "listeners":[], "admin_port":0, "audit_log_path":root.path().join("audit.jsonl"),
+            "flow_store_enabled":false, "circuit_breaker_enabled":false
+        }))
+        .unwrap();
+        config.native_config_dir = Some(root.path().to_owned());
+        let mut proxy = crate::Proxy::start(config).await.unwrap();
+        let runtime = proxy.runtime.clone();
+        let client = runtime.read().unwrap().coord.with_runtime(Some(&runtime));
+        write(root.path(), &observation(now_ms()));
+
+        fs::write(&path, "[invalid").unwrap();
+        assert!(proxy.reload_policy_if_changed().await.is_err());
+        let state = room_state(&client, "shared", "agent", ALICE, Some(&runtime))
+            .await
+            .unwrap();
+        assert_eq!(member(&state, BOB)["display_name"], "bob");
+        fs::write(&path, &source).unwrap();
+
+        let (started, release) = pause_provider(&client);
+        let request = tokio::spawn({
+            let client = client.clone();
+            let runtime = runtime.clone();
+            async move { room_state(&client, "shared", "agent", ALICE, Some(&runtime)).await }
+        });
+        started.await.unwrap();
+        if change == "receive_revoked" {
+            open_db(&root.path().join("data/coord/v0.db"), true)
+                .unwrap()
+                .execute(
+                    "UPDATE memberships SET permissions='send' WHERE principal_id=?1",
+                    [ALICE],
+                )
+                .unwrap();
+        } else {
+            fs::write(
+                &path,
+                if change == "rename" {
+                    source.replace("agents.bob", "agents.robert")
+                } else {
+                    source.replace(ALICE, "ag-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")
+                },
+            )
+            .unwrap();
+            assert!(proxy.reload_policy_if_changed().await.unwrap());
+        }
+        release.send(()).unwrap();
+        let result = request.await.unwrap();
+        match change {
+            "rename" => {
+                let state = result.unwrap();
+                assert_eq!(member(&state, BOB)["display_name"], "robert");
+                assert_eq!(state["resource_leases"][0]["holder_display_name"], "robert");
+            }
+            "caller_replaced" => assert!(matches!(result, Err(CoordError::NotFound))),
+            "receive_revoked" => assert!(matches!(result, Err(CoordError::Forbidden))),
+            _ => unreachable!(),
+        }
+        proxy.shutdown().await;
+    }
+}
