@@ -135,8 +135,10 @@ Doctor asks a connected broker for JetStream account information. A
 timeout fails the check. A disconnected client leaves delivery unverified.
 If the managed broker is stopped, use `safeyolo coord start`. Check with
 the recipient before resending a message that lacked an acknowledgement.
-Also check `safeyolo policy show`. The proxy can still serve inference
-while invalid saved policy prevents room access.
+Also check `safeyolo policy show` for a failed activation. The running proxy
+uses the last successfully activated policy for room access. An invalid saved
+edit does not change that authority. Correct the saved policy and check that
+activation succeeds before relying on changed permissions.
 
 ### Support note for a disconnected turn on gVisor
 

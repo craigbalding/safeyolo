@@ -27,7 +27,8 @@ def instrument(root: Path) -> dict[str, int]:
                      "policy/watch.rs", "agent_api/coord.rs", "coord_rooms/inventory.rs",
                      "agent_api/coord/inventory.rs", "host_agents.rs", "grants.rs",
                      "peer_support/authority.rs", "jobs/scheduled.rs", "peer_support.rs",
-                     "host_execution.rs", "policy_runtime.rs", "approvals.rs", "approvals/pending.rs"):
+                     "host_execution.rs", "policy_runtime.rs", "approvals.rs", "approvals/pending.rs",
+                     "coord_rooms/membership.rs", "coord_rooms/collaboration.rs"):
         path = root / "proxy/src" / relative
         source = path.read_text()
         updated, reads = re.subn(r"\bstd::fs::read_to_string\(",
@@ -72,13 +73,37 @@ def instrument(root: Path) -> dict[str, int]:
     source = updates[policy]
     for function in ("parse_toml_document", "parse_toml_with_timestamps",
                      "parse_toml_document_with_context", "parse_toml_for_edit"):
-        pattern = rf"(fn {function}\([^{{]+\{{)"
-        source, count = re.subn(pattern, rf'\1\n    crate::policy_accounting::event("parse", "{function}");', source, count=1)
+        pattern = rf"(pub\(crate\) fn {function}\([^{{]+\{{)"
+        # The same TOML helper reads config.toml for live room checks. Keep
+        # those checks and identify their caller separately from policy input.
+        source, count = re.subn(pattern, rf'''#[track_caller]
+\1
+    crate::policy_accounting::event(
+        if std::panic::Location::caller().file().ends_with("/native_config.rs") {{ "config_parse" }} else {{ "parse" }},
+        "{function}");''', source, count=1)
         assert count == 1, function
     pattern = r"(fn from_document_inputs\([^{]+\{)"
     source, count = re.subn(pattern, r'\1\n    crate::policy_accounting::event("compile", "from_document_inputs");', source, count=1)
     assert count == 1, "compiler entry point moved"
     updates[policy] = source
+    # Synchronous runtime acquisition and shared room projections keep their
+    # accounting scope on the executing thread, including blocking workers.
+    # This separates authorization from the central watcher's source reads.
+    for relative, functions in {
+        "agent_api/coord.rs": ("current_policy", "room_members", "read_attention_feed"),
+        "agent_api/coord/inventory.rs": ("configured_agents", "read_inventory"),
+        "coord_rooms/membership.rs": ("effective_with_sources",),
+        "coord_rooms/collaboration.rs": ("members_with_policy",),
+    }.items():
+        path = root / "proxy/src" / relative
+        source = updates[path]
+        for function in functions:
+            source, count = re.subn(rf"(fn {function}\([^{{]+\{{)",
+                                    r"\1\n    let _scope = crate::policy_accounting::coord_scope();",
+                                    source, count=1)
+            # The unchanged #2098 comparison predates runtime acquisition.
+            assert count == 1 or function == "current_policy", function
+        updates[path] = source
     for path, updated in updates.items():
         path.write_text(updated)
     shutil.copyfile(Path(__file__).with_suffix(".rs"), root / "proxy/src/policy_accounting.rs")

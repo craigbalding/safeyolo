@@ -17,8 +17,10 @@ Each result records the workload, proxy version, platform, central processing
 unit (CPU) time, duration, request latency, policy identity and observed file
 operations. CPU time comes
 from the proxy process, at the resolution reported by `/proc`. Idle observation
-lasts 4.01 seconds. Counts and timings are descriptive. No test asserts the
-current number of unnecessary reads or a timing threshold.
+lasts 4.01 seconds. The unchanged-source baseline records descriptive counts and
+timings. It does not assert the current number of unnecessary reads or a timing
+threshold. The migration checks below require zero authorization reads and
+compilations.
 
 ## Run the unchanged source
 
@@ -75,7 +77,9 @@ exclude events from setup CLI children by process identifier.
 The compiler counter means entry to `Policy::from_document_inputs`, which builds
 the evaluated policy. The policy uses Tom's Obvious, Minimal Language (TOML).
 Parse counters cover the policy parser entry points and direct TOML document
-reads used by Coord identity and inventory.
+reads used by Coord identity and inventory. Calls from `native_config.rs` parse
+`config.toml` through the same helper. They use the separate `config_parse`
+counter and remain part of live room checks.
 Read hooks include issued-access validation, bounded grant metadata reads,
 host-agent lookup, gateway source hashing, scheduled jobs, peer support,
 host catalogue reconciliation and watcher list discovery.
@@ -96,6 +100,17 @@ that proxy or edit its policy to run this fixture.
 Migration owners can reuse the fixture and accounting with their changed paths.
 Their zero-read and zero-compilation assertions must cover their real request
 boundary. Do not turn the baseline's bad counts into expected product behavior.
+
+Run `test_coord_policy.py` with the instrumented proxy for local Coord
+authorization. It sends 100 messages through a real delegated room grant.
+It also checks reads, receive, waits, attention, the populated six-call Work
+refresh, invalid saved policy and successful activation. The `coord` hook scope
+covers synchronous policy acquisition and shared room projections on their
+executing threads. Each measured phase requires zero authorization reads,
+parses and compilations. Background source work remains separate in the report.
+The independent file observer retains total file activity.
+The wait control observes a pending NATS pull before activation and live
+revocation. It preserves admitted messages and checks that none are replayed.
 
 Run `test_policy_accounting.py::test_issued_access_uses_active_policy_and_matches_scope_before_validation`
 with the instrumented proxy to check issued access.

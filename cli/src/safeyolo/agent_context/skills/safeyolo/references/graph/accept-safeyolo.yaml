@@ -662,7 +662,7 @@ nodes:
       obtain_from: "the trusted-base native tests and locked Cargo dependencies; the native NATS owner verifies its pinned archive and executable before launch"
       sources:
         - path: proxy/tests/delegated_approvals/collaboration.rs
-          sha256: cfaaed24e48168a1672c381e03bef549c98f740b3079956a5b8f31f95c517eaa
+          sha256: 6ab159a8579389e0f5c9033f6469e7c1bdbd7acd5237aaf6edb668751b270841
         - path: proxy/tests/native_coord.rs
           sha256: 59a4bac6adab4b8d2ce3ee2a3591ed4ec65971fbec9d3f84f442e42f105aca22
         - path: proxy/src/coord_rooms/federation/nats.rs
@@ -702,7 +702,7 @@ nodes:
         - path: proxy/src/agent_api/coord/operational.rs
           sha256: 5d2320572ad95603f2e71b10b6074c688ae5c1caf560197ce9bcd0c37d96bfba
         - path: proxy/src/agent_api/coord/outbox.rs
-          sha256: a3e42720d619bf372d1b410290785727babe1f10544c58591ecc9ed7517b7a6d
+          sha256: 8fd8d71e8aa9e839520bb9f511f60656cc06eb815c64adebf6a872d291309efe
         - path: proxy/src/peer_support.rs
           sha256: a20b3b6a9c980aec09da90b41f35d7070351b4c60e09744dfd62df90159814f0
         - path: proxy/src/peer_support/operations.rs
@@ -726,7 +726,7 @@ nodes:
         - path: proxy/tests/native_coord/federation.rs
           sha256: 7bfc83e871c120479782f1e0d027a6346de321b819e823d7f985a4d4509edcb7
         - path: proxy/src/agent_api/coord.rs
-          sha256: 23c2309fc998a19c44e1fd2e3cbeaf4691a2061ee759600c14d4f845686f8d19
+          sha256: d32709a43ad07e225f9d40e99e974500fcf25134d171898629c693042136a509
         - path: proxy/src/agent_api/coord/federation.rs
           sha256: 930f35c5e09e72325c746cdaaa6ba95b9e5644c32705f746a07aad87e1dda803
         - path: proxy/src/agent_api/coord/federation/tests.rs
@@ -738,7 +738,7 @@ nodes:
         - path: proxy/src/coord_federation_schema.sql
           sha256: f584ae2f71bf5001e08c3a9398cf232236416f444cffab4b32c111881dd2ebc1
         - path: proxy/src/coord_rooms/membership.rs
-          sha256: 0ad322f57fda9a8733bfd8e67211648889a5446bbfe78a7530838aafadd7ac7f
+          sha256: a4001f2965a7bad94a7e5ca030439b011093566abfa219446154e3873f4ee91a
         - path: proxy/tests/native_coord/github.rs
           sha256: 6e8d7362db428c844958ee064a5dfe97700cb26917a6df51cdc7b470c8242be3
         - path: proxy/src/coord_rooms/work/github.rs
@@ -758,7 +758,7 @@ nodes:
         - path: proxy/tests/native_coord/inventory.rs
           sha256: 1de6227ecdc2bbf2062f0e912c0c4ae7d6e149e2ea61837d75705393891b7276
         - path: proxy/src/agent_api/coord/inventory.rs
-          sha256: c94b24b975ca9685a0b85b6450e9cd2d7c1fc5d00b95a7a4f94f5d5276dfc84e
+          sha256: 70a0912aa1aadb430aacaa47685299c77d969af58cb81682c2ee8df1fb77c5a5
         - path: proxy/src/coord_rooms/inventory.rs
           sha256: ac8eec07c464df1ae6e895fdafe4474e066287a324eb0d5ada210bb1cd5e99f7
         - path: proxy/tests/native_coord/work.rs

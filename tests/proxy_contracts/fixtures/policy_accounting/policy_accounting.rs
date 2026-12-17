@@ -10,6 +10,19 @@ use std::{
 
 thread_local! { static WATCHER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static ISSUED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+thread_local! { static COORD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+pub(crate) struct CoordScope(bool);
+pub(crate) fn coord_scope() -> CoordScope {
+    let scope = CoordScope(COORD.with(|scope| scope.replace(true)));
+    event("coord_check", "enter");
+    scope
+}
+impl Drop for CoordScope {
+    fn drop(&mut self) {
+        COORD.with(|scope| scope.set(self.0));
+    }
+}
 
 pub(crate) struct WatcherScope(bool);
 pub(crate) fn watcher_scope() -> WatcherScope {
@@ -52,19 +65,23 @@ pub(crate) fn event(kind: &str, site: &str) {
         );
         let ns = u128::try_from(clock.tv_sec).unwrap() * 1_000_000_000
             + u128::try_from(clock.tv_nsec).unwrap();
-        let scope = if ISSUED.with(|scope| scope.get()) {
+        let scope = if COORD.with(|scope| scope.get()) {
+            "coord"
+        } else if ISSUED.with(|scope| scope.get()) {
             "issued"
         } else if WATCHER.with(|scope| scope.get()) {
             "watcher"
         } else {
             "other"
         };
-        writeln!(
-            output.lock().unwrap(),
-            "{ns}\t{}\t{kind}\t{scope}:{site}",
-            std::process::id()
-        )
-        .expect("write test policy accounting event");
+        // Fixture processes share this append-only log. Format the complete
+        // row before writing so their individual formatting writes cannot mix.
+        let row = format!("{ns}\t{}\t{kind}\t{scope}:{site}\n", std::process::id());
+        output
+            .lock()
+            .unwrap()
+            .write_all(row.as_bytes())
+            .expect("write test policy accounting event");
     }
 }
 

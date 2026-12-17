@@ -277,18 +277,21 @@ async fn separate_sources_refusal_lifetime_and_run_turnover() {
     assert_eq!(joined(&f).await.json()["permissions"], json!(["receive"]));
     f = f.restart().await;
     assert_eq!(joined(&f).await.status, 200);
-    fs::write(
-        f.root.path().join("other-policy.toml"),
-        "[agents.worker]\nagent_id='ag-11111111111111111111111111111111'\n",
-    )
-    .unwrap();
+    fs::write(f.root.path().join("other-policy.toml"), f.source()).unwrap();
     fs::write(
         f.root.path().join("config.toml"),
         "admin_port=0\npolicy_file='other-policy.toml'\n",
     )
     .unwrap();
+    // Saving another selection does not revoke the running generation.
+    assert_eq!(joined(&f).await.status, 200);
+    let original_policy = f.config.policy_file.clone();
+    f.config.policy_file = Some(f.root.path().join("other-policy.toml"));
+    f.proxy.reload(f.config.clone()).await.unwrap();
     assert_objects_denied(&f).await;
     fs::write(f.root.path().join("config.toml"), "admin_port=0\n").unwrap();
+    f.config.policy_file = original_policy;
+    f.proxy.reload(f.config.clone()).await.unwrap();
     assert_eq!(joined(&f).await.status, 200);
     let path = f.root.path().join("agents/worker/runtime.json");
     let original = fs::read(&path).unwrap();
