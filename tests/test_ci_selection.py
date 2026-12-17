@@ -1,6 +1,7 @@
 """Exercise the published CI selection with real Git history and required gates."""
 
 import copy
+import hashlib
 import json
 import os
 import re
@@ -8,6 +9,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 from functools import lru_cache
 from pathlib import Path
 
@@ -4540,12 +4542,19 @@ def test_runtime_integration_step_builds_only_selected_targets_and_checks_discov
                      f" sys.exit({23 if defect == 'build_failure' else 0})\n"
                      f"sys.exit({24 if defect == 'test_failure' else 0})\n")
     cargo.chmod(0o755)
+    commands = tmp_path / 'commands'
+    commands.mkdir()
+    compiler = commands / 'rustc'
+    compiler.write_text('#!/bin/sh\nprintf "rustc fixture\\nhost: x86_64-unknown-linux-gnu\\n"\n')
+    compiler.chmod(0o755)
     step = next(step for step in load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr"]["steps"]
                 if step.get("name") == "Test focused runtime logic")
     calls = tmp_path / "calls.jsonl"
     result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=tmp_path,
                             env=dict(os.environ, RUST_SOURCE="false", RUNTIME_PRIVATE_TESTS="false",
                                      RUNTIME_INTEGRATION_TESTS="true", RUNTIME_TEST_TARGETS='["runtime_http"]',
+                                     SAFEYOLO_BUILD_REVISION='a' * 40, GITHUB_OUTPUT=str(tmp_path / 'outputs'),
+                                     PATH=f"{commands}:{os.environ['PATH']}",
                                      CALLS=str(calls), RUNNER_TEMP=str(tmp_path), BASH_ENV=os.devnull),
                             capture_output=True, text=True)
     assert (result.returncode == 0) == (defect is None), result.stdout + result.stderr
@@ -4555,6 +4564,25 @@ def test_runtime_integration_step_builds_only_selected_targets_and_checks_discov
         assert args[args.index("-p") + 1] == "safeyolo-proxy-runtime"
         assert args[args.index("--test") + 1] == "runtime_http"
         assert not {"--bins", "--all-targets", "--workspace", "--lib"}.intersection(args)
+    retained = defect in (None, 'no_tests', 'test_failure')
+    archive_path = tmp_path / 'runtime-integration-inputs.tar.gz'
+    assert archive_path.exists() == retained
+    if retained:
+        with tarfile.open(archive_path) as archive:
+            assert archive.extractfile('bin/runtime_http').read() == binary.read_bytes()
+            assert archive.getmember('bin/runtime_http').mode & 0o111
+            assert archive.extractfile('runtime-integration-build.jsonl').read() == (tmp_path / 'runtime-integration-build.jsonl').read_bytes()
+            assert archive.extractfile('SHA256SUMS').read().decode() == hashlib.sha256(binary.read_bytes()).hexdigest() + '  bin/runtime_http\n'
+            details = archive.extractfile('build.txt').read().decode()
+            assert 'Source: ' + 'a' * 40 in details
+            assert 'Profile: release' in details and 'host: x86_64-unknown-linux-gnu' in details
+            assert '--test runtime_http --no-run --message-format=json' in details
+        assert (tmp_path / 'outputs').read_text() == 'runtime_inputs=true\n'
+    upload = next(step for step in load_workflow(ROOT / '.github/workflows/proxy-rust.yml')['jobs']['focused-pr']['steps']
+                  if step.get('name') == 'Retain the selected runtime test executables')
+    assert upload['if'] == "always() && steps.runtime_logic.outputs.runtime_inputs == 'true'"
+    assert '${{ runner.temp }}/runtime-integration-inputs.tar.gz' in upload['with']['path']
+    assert '${{ runner.temp }}/runtime-integration-tests.txt' in upload['with']['path']
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
