@@ -304,7 +304,7 @@ nodes:
         - path: tests/blackbox/execution_receipt.py
           sha256: efeeb706708f10ef4d0ecfb9f5502021cc79d25e00d90f546690bac9b2005f78
         - path: tests/blackbox/selections.py
-          sha256: 603841e84c5fdece29dc31d5dbcd1c7a61ae404c7c692810ebfe5d8e17032331
+          sha256: 0abd02c9daef7651c4f3ca83127bf2149ca16805c3539b44075be1c06fe58d42
         - path: tests/blackbox/installed_docker_preflight.py
           sha256: d4db49fdcbbc0bf8be9ee27eecb193b990769b847de1ad3b5a63a45798bb713f
         - path: tests/blackbox/installed_provider.py
@@ -405,7 +405,7 @@ nodes:
         - path: tests/blackbox/execution_receipt.py
           sha256: efeeb706708f10ef4d0ecfb9f5502021cc79d25e00d90f546690bac9b2005f78
         - path: tests/blackbox/selections.py
-          sha256: 603841e84c5fdece29dc31d5dbcd1c7a61ae404c7c692810ebfe5d8e17032331
+          sha256: 0abd02c9daef7651c4f3ca83127bf2149ca16805c3539b44075be1c06fe58d42
         - path: tests/nested-linux/live_mount_backend_proof.py
           sha256: 5155e5fb8bf1f34a695f8d18fa01f1fa8b1c49d453a58bd32e4e52d1befb6b5e
         - path: tests/fixtures/live-mount-holder.c
