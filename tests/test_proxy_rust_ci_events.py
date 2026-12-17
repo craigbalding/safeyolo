@@ -2673,3 +2673,14 @@ for index, value in enumerate(args[:-1]):
         assert all((binaries / name).is_file() for name in ("safeyolo", "safeyolo-proxy", "safeyolo-coord"))
     else:
         assert not (binaries / "safeyolo-coord").exists()
+
+
+
+def test_dependency_parser_completion_keeps_five_modules_in_the_runtime_package():
+    from scripts import validate_rust_dependencies
+
+    assert validate_rust_dependencies._product_parser_completion_args() == [
+        "test", "--manifest-path", "proxy/runtime/Cargo.toml", "--test", "runtime_http", "--",
+        "request_completion_h1::", "request_completion_h2::", "response_completion_h1::",
+        "response_completion_h2::", "response_head_capture::", "--test-threads=1", "--nocapture",
+    ]
