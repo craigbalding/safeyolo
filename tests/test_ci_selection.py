@@ -885,10 +885,10 @@ def test_remaining_focused_commands_run_only_selected_crates_and_propagate_failu
     cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest network_guard::trace_tests::case ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nexit "$RESULT"\n')
     cargo.chmod(0o755)
     calls = tmp_path / "calls"
-    names = {step["name"] for step in select_ci_checks.focused_runtime_steps()}
+    command_names = {step["name"] for step in select_ci_checks.focused_runtime_steps() if "run" in step}
     workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
     for step in workflow["jobs"]["focused-pr"]["steps"]:
-        if step.get("name") not in names:
+        if step.get("name") not in command_names:
             continue
         if "-p safeyolo-" not in step["run"]:
             continue
