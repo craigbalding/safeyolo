@@ -1303,6 +1303,19 @@ def focused_runtime_steps() -> list[dict]:
                '  grep -Eq "^test ${module}::.* [.]{3} ok$" "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
                "done\n",
     }, {
+        "name": "Retain the selected runtime test executables",
+        "if": "always() && env.SAFEYOLO_RUNTIME_INTEGRATION_INPUTS_READY == 'true'",
+        "uses": "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
+        "with": {
+            "name": "runtime-integration-inputs-${{ env.SAFEYOLO_BUILD_REVISION }}",
+            "path": "${{ runner.temp }}/runtime-integration-inputs.tar.gz\n"
+                    "${{ runner.temp }}/runtime-integration-tests.txt\n"
+                    "${{ runner.temp }}/runtime-nats-tls-tests.txt\n",
+            "compression-level": 0,
+            "retention-days": 7,
+            "if-no-files-found": "error",
+        },
+    }, {
         "name": "Test the retained-flow process contract after a shared build",
         "if": "needs.native-changes.outputs.rust == 'true'",
         "run": 'uv run --frozen pytest -q tests/proxy_contracts/test_native_flow_lookup.py --basetemp "$RUNNER_TEMP/storage-contracts"',

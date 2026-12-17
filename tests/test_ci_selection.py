@@ -4553,7 +4553,7 @@ def test_runtime_integration_step_builds_only_selected_targets_and_checks_discov
     result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=tmp_path,
                             env=dict(os.environ, RUST_SOURCE="false", RUNTIME_PRIVATE_TESTS="false",
                                      RUNTIME_INTEGRATION_TESTS="true", RUNTIME_TEST_TARGETS='["runtime_http"]',
-                                     SAFEYOLO_BUILD_REVISION='a' * 40, GITHUB_OUTPUT=str(tmp_path / 'outputs'),
+                                     SAFEYOLO_BUILD_REVISION='a' * 40, GITHUB_ENV=str(tmp_path / 'github-env'),
                                      PATH=f"{commands}:{os.environ['PATH']}",
                                      CALLS=str(calls), RUNNER_TEMP=str(tmp_path), BASH_ENV=os.devnull),
                             capture_output=True, text=True)
@@ -4577,12 +4577,56 @@ def test_runtime_integration_step_builds_only_selected_targets_and_checks_discov
             assert 'Source: ' + 'a' * 40 in details
             assert 'Profile: release' in details and 'host: x86_64-unknown-linux-gnu' in details
             assert '--test runtime_http --no-run --message-format=json' in details
-        assert (tmp_path / 'outputs').read_text() == 'runtime_inputs=true\n'
+        assert (tmp_path / 'github-env').read_text() == 'SAFEYOLO_RUNTIME_INTEGRATION_INPUTS_READY=true\n'
     upload = next(step for step in load_workflow(ROOT / '.github/workflows/proxy-rust.yml')['jobs']['focused-pr']['steps']
                   if step.get('name') == 'Retain the selected runtime test executables')
-    assert upload['if'] == "always() && steps.runtime_logic.outputs.runtime_inputs == 'true'"
+    assert upload['if'] == "always() && env.SAFEYOLO_RUNTIME_INTEGRATION_INPUTS_READY == 'true'"
     assert '${{ runner.temp }}/runtime-integration-inputs.tar.gz' in upload['with']['path']
     assert '${{ runner.temp }}/runtime-integration-tests.txt' in upload['with']['path']
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("select_checks", [run_native, run_general], ids=["native", "general"])
+@pytest.mark.parametrize("defect", [None, "step_id", "upload_scope", "unknown_step"])
+def test_runtime_artifact_workflow_change_is_classified_before_outputs(history, event, select_checks, defect):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    current = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
+    before = copy.deepcopy(current)
+    job = before["jobs"]["focused-pr"]
+    upload_name = "Retain the selected runtime test executables"
+    job["steps"] = [step for step in job["steps"] if step.get("name") != upload_name]
+    runtime = next(step for step in job["steps"] if step.get("name") == "Test focused runtime logic")
+    runtime.pop("id", None)
+    path.parent.mkdir(parents=True)
+    path.write_text(yaml.dump(before, Dumper=WORKFLOW_DUMPER, sort_keys=False))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "workflow before runtime artifact retention")
+    base = git(root, "rev-parse", "HEAD")
+    steps = current["jobs"]["focused-pr"]["steps"]
+    if defect == "step_id":
+        next(step for step in steps if step.get("name") == runtime["name"])["id"] = "runtime_logic"
+    elif defect == "upload_scope":
+        next(step for step in steps if step.get("name") == upload_name)["with"]["path"] += "proxy/target\n"
+    elif defect == "unknown_step":
+        steps.append({"name": "Unclassified runtime build", "run": "cargo build --workspace"})
+    path.write_text(yaml.dump(current, Dumper=WORKFLOW_DUMPER, sort_keys=False))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "retain the selected runtime executables")
+    if defect:
+        with pytest.raises(subprocess.CalledProcessError) as failed:
+            select_checks(root, base, event)
+        assert "unclassified native workflow step addition" in failed.value.stderr
+        output = root / ".git" / ("native-selection" if select_checks is run_native else "selection")
+        assert not output.exists() or output.read_text() == ""
+    else:
+        selected = select_checks(root, base, event)
+        if select_checks is run_native:
+            assert all(selected[flag] == "true" for flag in select_ci_checks.FULL_NATIVE_CHECKS)
+        else:
+            assert selected[0] == dict.fromkeys(select_ci_checks.CHECKS, "false") | {
+                "lint": "true", "native_input_tests": "true",
+            }
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
