@@ -1686,7 +1686,7 @@ jobs:
           ../scripts/cargo_with_space.sh fmt --all -- --check
           if [ "$RUST_SOURCE" != true ]; then
             if [ "$RUNTIME_PRIVATE_TESTS" = true ]; then
-              ../scripts/cargo_with_space.sh clippy --release --locked -p safeyolo-proxy-runtime --all-targets -- -D warnings
+              ../scripts/cargo_with_space.sh clippy --release --locked -p safeyolo-proxy-runtime --lib -- -D warnings
             fi
           elif [ "$COMPONENT_TESTS" = true ] && [ "$RUNTIME_PRIVATE_TESTS" != true ]; then
             ../scripts/cargo_with_space.sh clippy --release --locked -p safeyolo-proxy --bins -- -D warnings
@@ -2148,10 +2148,11 @@ jobs:
       # These assertions do not measure production optimization. Keep dependency
       # outputs warm and lower code generation only for the private test harness.
       - name: Test focused runtime logic
-        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true'
+        if: needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true'
         timeout-minutes: 25
         env:
           RUST_SOURCE: ${{ needs.native-changes.outputs.rust }}
+          COMPONENT_TESTS: ${{ needs.native-changes.outputs.component_tests }}
           RUNTIME_PRIVATE_TESTS: ${{ needs.native-changes.outputs.runtime_private_tests }}
           RUNTIME_INTEGRATION_TESTS: ${{ needs.native-changes.outputs.runtime_integration_tests }}
           RUNTIME_TEST_TARGETS: ${{ needs.native-changes.outputs.runtime_test_targets }}
@@ -2168,11 +2169,14 @@ jobs:
               grep -Eq "^test ${module}::.* [.]{3} ok$" "$RUNNER_TEMP/runtime-unit-tests.txt"
             done
           fi
-          if [ "$RUNTIME_INTEGRATION_TESTS" = true ] || [ "$RUST_SOURCE" = true ]; then
+          # A full native selection covers changed build inputs. A Rust-only
+          # selection keeps its existing scope; test edits select their owners.
+          if [ "$RUNTIME_INTEGRATION_TESTS" = true ] || { [ "$RUST_SOURCE" = true ] && [ "$COMPONENT_TESTS" = true ] && [ "$RUNTIME_PRIVATE_TESTS" = true ]; }; then
             mapfile -t targets < <(python3 - <<'PYTHON'
           import json, os
           from scripts.select_ci_checks import RUNTIME_INTEGRATION_TARGETS
-          targets = list(RUNTIME_INTEGRATION_TARGETS) if os.environ['RUST_SOURCE'] == 'true' else json.loads(os.environ['RUNTIME_TEST_TARGETS'])
+          full = all(os.environ.get(key) == 'true' for key in ('RUST_SOURCE', 'COMPONENT_TESTS', 'RUNTIME_PRIVATE_TESTS'))
+          targets = list(RUNTIME_INTEGRATION_TARGETS) if full else json.loads(os.environ['RUNTIME_TEST_TARGETS'])
           assert targets and set(targets) <= set(RUNTIME_INTEGRATION_TARGETS), targets
           print('\n'.join(targets))
           PYTHON
@@ -2181,6 +2185,10 @@ jobs:
             args=()
             for target in "${targets[@]}"; do args+=(--test "$target"); done
             printf 'Runtime integration target: %s\n' "${targets[@]}"
+            if [ "$RUST_SOURCE" != true ]; then
+              scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml \
+                -p safeyolo-proxy-runtime "${args[@]}" -- -D warnings
+            fi
             scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml \
               -p safeyolo-proxy-runtime "${args[@]}" --no-run --message-format=json \
               > "$RUNNER_TEMP/runtime-integration-build.jsonl"

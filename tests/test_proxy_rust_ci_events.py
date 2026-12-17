@@ -457,15 +457,14 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
         "Test native desktop and approval process contracts"
     )
     native = steps["Test focused runtime logic"]
-    assert native["if"] == ("needs.native-changes.outputs.rust == 'true' || "
-                            "needs.native-changes.outputs.runtime_private_tests == 'true' || "
+    assert native["if"] == ("needs.native-changes.outputs.runtime_private_tests == 'true' || "
                             "needs.native-changes.outputs.runtime_integration_tests == 'true'")
     assert steps["Check Rust formatting and lint"]["if"] == (
         "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || "
         "needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'")
     assert steps["Install the pinned Rust toolchain"]["if"] == (
         "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || "
-        "needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'"
+        "needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'"
     )
     cli_build = steps["Build Linux production inputs"]
     cli_check = steps["Record the native CLI contract witness"]
@@ -642,7 +641,10 @@ def test_focused_native_boundaries_preserve_component_and_caller_failures(tmp_pa
     result = subprocess.run(
         ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", focused["run"]],
         cwd=tmp_path, capture_output=True, text=True,
-        env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path), FIXTURE_CALLS=str(calls), FIXTURE_EXIT="23" if failure else "0"),
+        env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
+                 RUST_SOURCE="true", COMPONENT_TESTS="false", RUNTIME_PRIVATE_TESTS="true",
+                 RUNTIME_INTEGRATION_TESTS="false", RUNTIME_TEST_TARGETS="[]",
+                 FIXTURE_CALLS=str(calls), FIXTURE_EXIT="23" if failure else "0"),
         timeout=10,
     )
     assert result.returncode == (23 if failure else 0), result.stderr
@@ -669,9 +671,12 @@ def test_private_runtime_step_refuses_missing_test_witnesses(tmp_path, missing):
     cargo.write_text(f"#!/bin/sh\ncat {shlex.quote(str(report))}\n")
     cargo.chmod(0o755)
     result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path,
-                            env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path)),
+                            env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
+                                     RUST_SOURCE="true", COMPONENT_TESTS="false", RUNTIME_PRIVATE_TESTS="true",
+                                     RUNTIME_INTEGRATION_TESTS="false", RUNTIME_TEST_TARGETS="[]"),
                             capture_output=True, text=True, timeout=10)
     assert result.returncode == 1, (result.stdout, result.stderr)
+    assert (tmp_path / "runtime-unit-tests.txt").read_text() == report.read_text()
 
 
 

@@ -896,7 +896,8 @@ def test_remaining_focused_commands_run_only_selected_crates_and_propagate_failu
             continue
         result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path,
                                 env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path), CALLS=str(calls),
-                                         RUST_SOURCE="false", RUNTIME_PRIVATE_TESTS=selected.get("runtime_private_tests", "false"),
+                                         RUST_SOURCE="true", COMPONENT_TESTS="false",
+                                         RUNTIME_PRIVATE_TESTS=selected.get("runtime_private_tests", "false"),
                                          RUNTIME_INTEGRATION_TESTS="false", RESULT="23" if failure else "0"),
                                 capture_output=True, text=True, timeout=10)
         assert result.returncode == (23 if failure else 0), result.stderr
@@ -4518,7 +4519,7 @@ def test_runtime_test_registration_covers_every_source_and_keeps_executable_jour
     }
 
 
-@pytest.mark.parametrize("defect", [None, "build_failure", "application", "no_tests", "test_failure"])
+@pytest.mark.parametrize("defect", [None, "clippy_failure", "build_failure", "application", "no_tests", "test_failure"])
 def test_runtime_integration_step_builds_only_selected_targets_and_checks_discovery(tmp_path, defect):
     (tmp_path / "scripts").mkdir()
     (tmp_path / "proxy/runtime").mkdir(parents=True)
@@ -4534,6 +4535,7 @@ def test_runtime_integration_step_builds_only_selected_targets_and_checks_discov
     cargo = tmp_path / "scripts/cargo_with_space.sh"
     cargo.write_text(f"#!{sys.executable}\nimport json, os, sys\nfrom pathlib import Path\n"
                      "with Path(os.environ['CALLS']).open('a') as calls: calls.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                     f"if sys.argv[1] == 'clippy': sys.exit({22 if defect == 'clippy_failure' else 0})\n"
                      f"if '--no-run' in sys.argv:\n print({chr(10).join(json.dumps(row) for row in rows)!r})\n"
                      f" sys.exit({23 if defect == 'build_failure' else 0})\n"
                      f"sys.exit({24 if defect == 'test_failure' else 0})\n")
@@ -4548,7 +4550,7 @@ def test_runtime_integration_step_builds_only_selected_targets_and_checks_discov
                             capture_output=True, text=True)
     assert (result.returncode == 0) == (defect is None), result.stdout + result.stderr
     observed = [json.loads(line) for line in calls.read_text().splitlines()]
-    assert len(observed) == (2 if defect in (None, "test_failure") else 1)
+    assert len(observed) == (1 if defect == "clippy_failure" else 3 if defect in (None, "test_failure") else 2)
     for args in observed:
         assert args[args.index("-p") + 1] == "safeyolo-proxy-runtime"
         assert args[args.index("--test") + 1] == "runtime_http"

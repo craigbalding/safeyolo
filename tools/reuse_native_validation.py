@@ -31,7 +31,7 @@ WITNESSES = {
             "Test the retained-flow process contract after a shared build",
             "Test native OAuth refresh process contracts",
             "Test delegated credential expiry without application binaries",
-            "Test retained delegated approval cases", "Test focused runtime logic",
+            "Test retained delegated approval cases",
         ),
         "delegated_expiry_tests": ("Check Rust formatting and lint", "Test delegated credential expiry without application binaries"),
         "runtime_private_tests": ("Check Rust formatting and lint", "Test focused runtime logic"),
