@@ -4561,6 +4561,7 @@ def test_runtime_integration_step_builds_only_selected_targets_and_checks_discov
 @pytest.mark.parametrize("path,target,flag", [
     ("proxy/tests/admin_shield_source.json", "runtime_controls", "proxy_dependency_tests"),
     ("proxy/tests/circuit_nonfinite_source.json", "runtime_controls", "circuit_unit_tests"),
+    ("proxy/tests/engine_stats_source.json", "runtime_controls", "proxy_dependency_tests"),
     ("proxy/tests/fixtures/docker/create-defaults.json", "runtime_services", "proxy_dependency_tests"),
 ])
 def test_runtime_shared_data_selects_integration_and_library_consumers(history, event, path, target, flag):

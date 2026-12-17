@@ -449,6 +449,7 @@ RUNTIME_SHARED_TEST_INPUTS = {
     "proxy/tests/admin_budgets_source.json": ("policy", "proxy_dependency_tests"),
     "proxy/tests/circuit_api_source.json": ("policy", "proxy_dependency_tests"),
     "proxy/tests/circuit_nonfinite_source.json": ("policy", "circuit_unit_tests"),
+    "proxy/tests/engine_stats_source.json": ("policy", "proxy_dependency_tests"),
     "proxy/tests/fixtures/docker/create-defaults.json": ("policy", "proxy_dependency_tests"),
     "proxy/tests/fixtures/docker/compose-exec-defaults.json": ("policy", "proxy_dependency_tests"),
 }
