@@ -387,6 +387,7 @@ async fn binding_restart_revoke_narrow_expiry_and_run_replacement_preserve_opera
         "reviewer_identity",
         "definition",
     ] {
+        eprintln!("binding authority case: {cause}");
         let (f, _backend, _vault) = setup().await;
         operator_binding(&f).await;
         let mut input = envelope(&f);
@@ -444,11 +445,20 @@ async fn binding_restart_revoke_narrow_expiry_and_run_replacement_preserve_opera
                 } else {
                     HELPER_ID
                 };
-                let source = f.source().replace(
+                let accepted = f.source();
+                let source = accepted.replace(
                     &format!("agent_id = \"{old}\""),
                     "agent_id = \"ag-99999999999999999999999999999999\"",
                 );
                 fs::write(f.root.path().join("policy.toml"), source).unwrap();
+                // This edit leaves the delegation bound to the old identity.
+                // Reject it without revoking the last activated permissions.
+                assert!(f.proxy.reload_policy_if_changed().await.is_err());
+                permitted(&f, "/data/alpha").await;
+                permitted(&f, "/data/operator").await;
+                fs::write(f.root.path().join("policy.toml"), accepted).unwrap();
+                f.stop().await;
+                continue;
             }
             "definition" => {
                 fs::write(

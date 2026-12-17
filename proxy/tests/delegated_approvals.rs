@@ -720,6 +720,10 @@ async fn removed_run_grants_keep_the_approved_decision_without_restoring_access(
     for kind in ["network_grants", "credential_grants"] {
         let mut f = Fixture::new().await;
         let _backend = Backend(runs(&f));
+        // The added requests exercise three saved-source states while the
+        // accepted permission remains active; keep their fixture budget ample.
+        f.apply(&f.source().replace("budget=40", "budget=400"))
+            .await;
         let header = if kind == "credential_grants" {
             f.apply(
                 &f.source()
