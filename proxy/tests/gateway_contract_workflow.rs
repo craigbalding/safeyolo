@@ -97,7 +97,7 @@ capabilities:
 
 fn config(root: &Path) -> Config {
     Config {
-        native_product: false,
+        native_product: true,
         ingress_bindings: vec![],
         native_settings: None,
         native_config_dir: None,
@@ -170,9 +170,8 @@ egress = "deny"
 capability = "writer"
 token = "contract-secret"
 [agents.bob]
-[addons.credential_guard]
+[controls.credentials]
 enabled = true
-[addons.credential_guard.settings]
 use_default_credential_rules = false
 "#
     )

@@ -1365,6 +1365,15 @@ fn reload_native_policy(
         .map_err(|_| "runtime lock is unavailable")?
         .gateway_grants
         .clone();
+    // Capture before the store reads source. A later saved edit must remain
+    // visible even when this reload compiles already captured bytes.
+    let previous_policy = state
+        .read()
+        .map_err(|_| "runtime lock is unavailable")?
+        .policy
+        .clone();
+    let observed =
+        policy::Policy::capture_native_baseline_files(&path, previous_policy.as_deref())?;
     let mut locked_runtime = None;
     let mut before_activation = None;
     let mut activate = |source: &str,
@@ -1394,6 +1403,7 @@ fn reload_native_policy(
                         .or_else(|| previous.gateway().and_then(|gateway| gateway.registry())),
                     Some(previous),
                     &current.audit,
+                    observed,
                 )?;
                 let mut runtime = prepare_policy_runtime(current, candidate)?;
                 if grant_view.is_some() {

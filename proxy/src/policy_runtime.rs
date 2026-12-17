@@ -29,21 +29,10 @@ pub(crate) fn load_native_locked(
 ) -> Result<Policy, Error> {
     let observed = Policy::capture_native_baseline_files(path, previous)?;
     let source = zeroize::Zeroizing::new(std::fs::read_to_string(path)?);
-    compile_native_source_locked(path, &source, registry, previous, writer, observed)
+    load_native_source_locked(path, &source, registry, previous, writer, observed)
 }
 
 pub(crate) fn load_native_source_locked(
-    path: &Path,
-    source: &str,
-    registry: Option<Arc<Registry>>,
-    previous: Option<&Policy>,
-    writer: &Writer,
-) -> Result<Policy, Error> {
-    let observed = Policy::capture_native_baseline_files(path, previous)?;
-    compile_native_source_locked(path, source, registry, previous, writer, observed)
-}
-
-fn compile_native_source_locked(
     path: &Path,
     source: &str,
     registry: Option<Arc<Registry>>,
@@ -192,6 +181,45 @@ mod tests {
     use super::*;
     use serde_json::Value;
     use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn captured_native_source_keeps_a_later_saved_edit_visible() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("policy.toml");
+        let original = "[hosts.'changed.invalid']\negress='deny'\n";
+        std::fs::write(&path, original).unwrap();
+        std::fs::File::open(&path)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(1000))
+            .unwrap();
+        let observed = Policy::capture_native_baseline_files(&path, None).unwrap();
+        let captured = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, original.replace("deny", "allow")).unwrap();
+        std::fs::File::open(&path)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(2000))
+            .unwrap();
+        let writer = Writer::new(directory.path().join("audit.jsonl"), Default::default());
+        let candidate =
+            load_native_source_locked(&path, &captured, None, None, &writer, observed).unwrap();
+        assert_eq!(candidate.native_source_text(), Some(original));
+        let decision = candidate
+            .evaluate(
+                policy::NetworkRequest {
+                    agent: None,
+                    host: "changed.invalid",
+                    port: Some(80),
+                    method: "GET",
+                    path: "/",
+                },
+                policy::current_time_ms(),
+                false,
+            )
+            .unwrap();
+        assert_eq!(decision.effect, policy::Effect::Deny);
+        assert!(candidate.baseline_files_changed().unwrap());
+        assert!(writer.shutdown(Duration::from_secs(5)).unwrap());
+    }
 
     #[test]
     fn expiry_write_after_a_concurrent_policy_change_keeps_the_earlier_watermark() {

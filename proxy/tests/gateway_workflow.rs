@@ -23,9 +23,8 @@ mod test_owned_endpoint;
 
 const PASS: &str = "synthetic-vault-passphrase";
 static ACTIVITY_EVIDENCE_SEQUENCE: AtomicUsize = AtomicUsize::new(0);
-fn initial_policy(origin_port: u16, native_product: bool) -> String {
-    let credential_controls = if native_product {
-        r#"
+fn initial_policy(origin_port: u16) -> String {
+    let credential_controls = r#"
 [controls.credentials]
 enabled = true
 detection_level = "none"
@@ -34,21 +33,7 @@ standard_auth_headers = []
 
 [controls.credentials.entropy]
 min_length = 1000
-"#
-    } else {
-        r#"
-[addons.credential_guard]
-enabled = true
-detection_level = "none"
-
-[addons.credential_guard.settings]
-use_default_credential_rules = false
-standard_auth_headers = []
-
-[addons.credential_guard.settings.entropy]
-min_length = 1000
-"#
-    };
+"#;
     format!(
         r#"
 [hosts."127.0.0.1"]
@@ -72,7 +57,7 @@ agent_id = "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 }
 
 fn detected_credential_policy(origin_port: u16) -> String {
-    initial_policy(origin_port, true)
+    initial_policy(origin_port)
         .replace(
             "detection_level = \"none\"",
             "detection_level = \"standard\"",
@@ -118,7 +103,7 @@ allowed_hosts = ["127.0.0.1"]
 }
 
 fn bound_gateway_policy(origin_port: u16) -> String {
-    let mut source = initial_policy(origin_port, false);
+    let mut source = initial_policy(origin_port);
     source.push_str(
         r#"
 [agents.alice.services.simple]
@@ -176,7 +161,7 @@ capabilities:
 
 fn config(root: &Path) -> Config {
     Config {
-        native_product: false,
+        native_product: true,
         ingress_bindings: vec![],
         native_settings: None,
         native_config_dir: None,
@@ -2184,15 +2169,12 @@ token = "one-secret"
 capability = "reader"
 token = "two-secret"
 
-[addons.credential_guard]
+[controls.credentials]
 enabled = true
 detection_level = "none"
-
-[addons.credential_guard.settings]
 use_default_credential_rules = false
 standard_auth_headers = []
-
-[addons.credential_guard.settings.entropy]
+[controls.credentials.entropy]
 min_length = 1000
 "#
     );
@@ -2528,7 +2510,7 @@ async fn simple_service_access_watcher_discovery_retry_and_isolation() {
     let wrong_seen = Arc::new(Mutex::new(Vec::new()));
     let origin_task = tokio::spawn(origin(origin_listener, seen.clone(), origin_port));
     let wrong_origin_task = tokio::spawn(origin(wrong_listener, wrong_seen.clone(), origin_port));
-    let mut policy = initial_policy(origin_port, true);
+    let mut policy = initial_policy(origin_port);
     policy.push_str(
         r#"
 
@@ -2539,8 +2521,7 @@ token = "other-secret"
     );
     std::fs::write(root_path.join("policy.toml"), policy).unwrap();
 
-    let mut runtime_config = config(root_path);
-    runtime_config.native_product = true;
+    let runtime_config = config(root_path);
     let mut proxy = Proxy::start(runtime_config).await.unwrap();
     let ready: Value =
         serde_json::from_slice(&std::fs::read(root_path.join("ready.json")).unwrap()).unwrap();
@@ -3103,11 +3084,7 @@ async fn run_oauth_refresh_reaches_origin_once_and_shared_flight_reuses_token(
         }
     });
 
-    std::fs::write(
-        root_path.join("policy.toml"),
-        initial_policy(origin_port, true),
-    )
-    .unwrap();
+    std::fs::write(root_path.join("policy.toml"), initial_policy(origin_port)).unwrap();
     std::fs::write(root_path.join("data/credentials.key"), PASS).unwrap();
     let vault_path = root_path.join("data/credentials.enc");
     let vault = Vault::unlock(&vault_path, &Secret::new(PASS)).unwrap();
@@ -3124,8 +3101,7 @@ async fn run_oauth_refresh_reaches_origin_once_and_shared_flight_reuses_token(
     vault.store(oauth.clone()).unwrap();
 
     let socket = root_path.join("alice.sock");
-    let mut runtime_config = config(root_path);
-    runtime_config.native_product = true;
+    let runtime_config = config(root_path);
     let mut proxy = Proxy::start(runtime_config.clone()).await.unwrap();
     let ready: Value =
         serde_json::from_slice(&std::fs::read(root_path.join("ready.json")).unwrap()).unwrap();
@@ -3481,8 +3457,7 @@ async fn native_subscription_json_renewal_and_account_headers_reach_only_the_ori
         record.client_id = Some("native-client".into());
         record.expires_at = Some("2099-01-01T00:00:00Z".into());
         vault.store(record.clone()).unwrap();
-        let mut configuration = config(root);
-        configuration.native_product = true;
+        let configuration = config(root);
         let mut proxy = Proxy::start(configuration).await.unwrap();
         let socket = root.join("alice.sock");
         let view = wait_for_alice(&socket).await;
@@ -3776,8 +3751,7 @@ async fn check_refreshed_credential_deny(replacement: &str, credential_type: &st
     vault.store(oauth.clone()).unwrap();
 
     let socket = root_path.join("alice.sock");
-    let mut runtime_config = config(root_path);
-    runtime_config.native_product = true;
+    let runtime_config = config(root_path);
     let mut proxy = Proxy::start(runtime_config).await.unwrap();
     let pending = raw_http(&socket, &request_access()).await;
     status(&pending, "202");
@@ -4025,7 +3999,7 @@ async fn gateway_no_auth_disclosure_workflow(root_path: &Path) {
     policy.push_str(
         r#"
 
-[addons.test_context]
+[controls.test_context]
 target_hosts = ["localhost"]
 "#,
     );
