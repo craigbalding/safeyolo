@@ -323,6 +323,8 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
     ("linux", "Test native desktop and approval process contracts"),
     ("linux", "Test the retained-flow process contract after a shared build"),
     ("linux", "Test native OAuth refresh process contracts"),
+    ("linux", "Test gateway grant activation and lifecycle"),
+    ("linux", "Count gateway authorization reads and compilations"),
     ("linux", "Test focused runtime logic"),
     ("linux", "Test the affected inspection component"),
     ("linux", "Test the affected audit component"),
@@ -372,6 +374,17 @@ def test_unselected_policy_witness_keeps_unrelated_validation_reuse(push, flag):
     job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
     job["steps"] = [step for step in job["steps"]
                     if step["name"] != "Test the affected policy implementation after a shared build"]
+    assert push["run"]()[0] == {"reuse_linux": "true", "reuse_macos": "true"}
+
+
+@pytest.mark.parametrize("flag", ["rust", "policy_tests"])
+def test_unselected_gateway_witnesses_keep_unrelated_validation_reuse(push, flag):
+    push["environment"]["NATIVE_SELECTION"] = json.dumps(FLAGS | {flag: "false"})
+    job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
+    job["steps"] = [step for step in job["steps"] if step["name"] not in {
+        "Test gateway grant activation and lifecycle",
+        "Count gateway authorization reads and compilations",
+    }]
     assert push["run"]()[0] == {"reuse_linux": "true", "reuse_macos": "true"}
 
 
@@ -493,7 +506,7 @@ def test_reuse_wiring_keeps_producers_and_unknown_diff_refusal():
         actual = {
             step["name"]
             for step in jobs[key]["steps"]
-            if step.get("name", "").startswith(("Test ", "Check ", "Verify ", "Compile ", "Qualify "))
+            if step.get("name", "").startswith(("Test ", "Check ", "Verify ", "Compile ", "Qualify ", "Count "))
         }
         actual -= {"Check space for patched runtime", "Verify stock installed Linux guest proxy relay"}
         # Full selections use the existing shared Coord steps. Other component
