@@ -572,8 +572,15 @@ impl LinuxRuntime {
                     .contains(&BroaderBound::ProcessVisibility);
             let host_processes = service || background;
             let tcp = TcpAccess::selected(operation);
-            let seccomp =
-                socket_filter(service, tcp, endpoint, listener.is_some(), host_processes)?;
+            let managed_cargo = source.is_some();
+            let seccomp = socket_filter(
+                service,
+                tcp,
+                endpoint,
+                listener.is_some(),
+                host_processes,
+                managed_cargo,
+            )?;
             let command = operation.command(&receipt.prepared.invocation.arguments)?;
             let mut native = ProcessCommand::new(format!("/proc/self/fd/{}", helper.as_raw_fd()));
             native
@@ -909,6 +916,9 @@ impl LinuxRuntime {
             processes_stopped: quiescent, output_truncated: truncated || output_open,
             termination_reason: reason.into(),
         };
+            if managed_cargo {
+                result.enforcement[1] = "separate user/PID/network/IPC/UTS namespaces; private compiler spawn channel only; no addressable sockets or nested namespaces".into();
+            }
             if !swap_capped {
                 result.enforcement[2] = "cgroup memory.max and pids.max include runtime overhead; memory.swap.max is absent and the host reported SwapTotal: 0 kB before launch".into();
             }
@@ -1182,6 +1192,7 @@ fn socket_filter(
     endpoint: bool,
     handoff: bool,
     host_processes: bool,
+    managed_cargo: bool,
 ) -> Result<File, Refusal> {
     #[cfg(target_arch = "x86_64")]
     const ARCH: u32 = 0xc000003e;
@@ -1234,6 +1245,21 @@ fn socket_filter(
             stmt(0x20, 32),
             jump(0, 2, 0),
             jump(libc::IPPROTO_TCP as u32, 1, 0),
+            stmt(0x06, 0x00050000 | libc::EPERM as u32),
+            stmt(0x06, 0x7fff0000),
+        ]);
+    }
+    if managed_cargo {
+        // Rust's fork path uses this anonymous pair to report child startup.
+        // Socket creation with a destination still follows the normal filter.
+        filter.extend([
+            jump(libc::SYS_socketpair as u32, 0, 8),
+            stmt(0x20, 16),
+            jump(libc::AF_UNIX as u32, 0, 4),
+            stmt(0x20, 24),
+            jump((libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC) as u32, 0, 2),
+            stmt(0x20, 32),
+            jump(0, 1, 0),
             stmt(0x06, 0x00050000 | libc::EPERM as u32),
             stmt(0x06, 0x7fff0000),
         ]);
@@ -1489,9 +1515,117 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires native Linux kernel seccomp; run in the standalone executor Linux jobs"]
+    fn managed_cargo_filter_limits_child_status_ipc() {
+        for managed_cargo in [false, true] {
+            let mut file = socket_filter(
+                false,
+                TcpAccess::default(),
+                false,
+                false,
+                false,
+                managed_cargo,
+            )
+            .unwrap();
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes).unwrap();
+            let rejected_pairs = [
+                (libc::AF_UNIX, libc::SOCK_STREAM, 0),
+                (libc::AF_UNIX, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0),
+                (libc::AF_UNIX, libc::SOCK_SEQPACKET, 0),
+                (
+                    libc::AF_UNIX,
+                    libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK,
+                    0,
+                ),
+                (libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 1),
+                (libc::AF_INET, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0),
+            ];
+            let parent = unsafe { libc::getpid() };
+            // SAFETY: only the forked child installs the filter. It uses libc
+            // and preallocated memory, then _exit, without touching host state.
+            let child = unsafe { libc::fork() };
+            assert!(child >= 0);
+            if child == 0 {
+                unsafe {
+                    let program = libc::sock_fprog {
+                        len: (bytes.len() / std::mem::size_of::<libc::sock_filter>()) as u16,
+                        filter: bytes.as_ptr().cast_mut().cast(),
+                    };
+                    if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
+                        || libc::prctl(libc::PR_SET_SECCOMP, 2, &program) != 0
+                    {
+                        libc::_exit(1);
+                    }
+                    let mut pair = [-1; 2];
+                    let result = libc::socketpair(
+                        libc::AF_UNIX,
+                        libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
+                        0,
+                        pair.as_mut_ptr(),
+                    );
+                    if managed_cargo {
+                        let sent = 42u8;
+                        let mut received = 0u8;
+                        if result != 0
+                            || libc::write(pair[0], (&sent as *const u8).cast(), 1) != 1
+                            || libc::read(pair[1], (&mut received as *mut u8).cast(), 1) != 1
+                            || received != sent
+                        {
+                            libc::_exit(2);
+                        }
+                        libc::close(pair[0]);
+                        libc::close(pair[1]);
+                    } else if result != -1 || *libc::__errno_location() != libc::EPERM {
+                        libc::_exit(3);
+                    }
+                    for (domain, kind, protocol) in rejected_pairs {
+                        if libc::socketpair(domain, kind, protocol, pair.as_mut_ptr()) != -1
+                            || *libc::__errno_location() != libc::EPERM
+                        {
+                            libc::_exit(4);
+                        }
+                    }
+                    for domain in [libc::AF_UNIX, libc::AF_INET, libc::AF_INET6] {
+                        if libc::socket(domain, libc::SOCK_STREAM, 0) != -1
+                            || *libc::__errno_location() != libc::EPERM
+                        {
+                            libc::_exit(5);
+                        }
+                    }
+                    if libc::shmget(libc::IPC_PRIVATE, 0, 0) != -1
+                        || *libc::__errno_location() != libc::EPERM
+                        || libc::process_vm_readv(
+                            parent,
+                            std::ptr::null(),
+                            0,
+                            std::ptr::null(),
+                            0,
+                            0,
+                        ) != -1
+                        || *libc::__errno_location() != libc::EPERM
+                    {
+                        libc::_exit(6);
+                    }
+                    libc::_exit(0);
+                }
+            }
+            let mut status = 0;
+            assert_eq!(unsafe { libc::waitpid(child, &mut status, 0) }, child);
+            assert!(libc::WIFEXITED(status));
+            assert_eq!(
+                libc::WEXITSTATUS(status),
+                0,
+                "managed_cargo={managed_cargo}"
+            );
+        }
+    }
+
+    #[test]
     #[ignore = "requires native Linux kernel seccomp; run with the installed contract fixtures"]
     fn service_filter_allows_unix_ipc_and_denies_host_process_control() {
-        let mut file = socket_filter(true, TcpAccess::default(), false, false, true).unwrap();
+        let mut file =
+            socket_filter(true, TcpAccess::default(), false, false, true, false).unwrap();
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).unwrap();
         let parent = unsafe { libc::getpid() };
