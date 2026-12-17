@@ -5,8 +5,8 @@ use super::*;
 const SOURCE: &str = "budget=40\n[hosts.'allowed.invalid']\negress='allow'\n[agents.alice]\nagent_id='ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\nfolder='/old'\nmounts=['/owned:/work:rw']\n[agents.alice.lifecycle]\nmode='on_demand'\n[agents.policy_only.hosts.'example.invalid']\negress='deny'\n";
 
 fn settings(root: &Path) -> Config {
-    serde_json::from_value(json!({"native_product":true,
-        "policy_file":root.join("policy/policy.toml"),"native_config_dir":root,
+    let mut config: Config = serde_json::from_value(json!({"native_product":true,
+        "policy_file":root.join("policy/policy.toml"),
         "data_dir":root.join("data"),"listeners":[{"agent_id":"alice","socket_path":root.join("alice.sock")}],
         "admin_port":0,"readiness_file":root.join("ready"),
         "audit_log_path":root.join("audit.jsonl"),"flow_store_enabled":false,

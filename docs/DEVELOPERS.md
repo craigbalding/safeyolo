@@ -398,8 +398,7 @@ from an operator's ordinary install/start journey.
 ### Published policy access for runtime consumers
 
 Inside the proxy runtime, call `active_policy(&state)` to acquire the published
-`Arc<Policy>`. The function releases the
-`RuntimeState` read lock before it returns. The policy retains its identity root
+`Arc<Policy>`. The function releases the `RuntimeState` read lock before it returns. The policy retains its identity root
 and shared budget state. An existing snapshot remains usable after publication;
 acquire again at each existing authorization check after a wait or input/output
 (I/O). Do not keep one snapshot for a worker's lifetime.
@@ -427,8 +426,7 @@ fresh active view. Resolve each current member ID with
 `active.agent_name(member_id)`. This method excludes duplicate identities
 without projecting all configured agents. Use `active.identity_root()` for
 the owning root, and retain the existing live Coord instance check at that root.
-Release the active view
-before provider I/O; do not retain a runtime guard or reuse the initial member
+Release the active view before provider I/O; do not retain a runtime guard or reuse the initial member
 names in the final projection. These accessors expose no saved document.
 
 For support target selection or lifecycle status, select typed host metadata
@@ -444,7 +442,8 @@ let agent = active.agent_metadata(target_name)?
 `agent_metadata` returns the existing host `Agent` fields: name, durable ID,
 launch settings, mounts and lifecycle settings. It excludes permission rules
 and credential references. Metadata lookup rejects ambiguous identities and
-uses the host configuration checks. Keep live run, peer trust, budget,
+uses the host configuration checks, including authored TOML field types.
+Keep live run, peer trust, budget,
 reservation and consumption checks at their current boundaries. After waiting
 for a lifecycle lock, reacquire policy and metadata and reauthorize the selected
 name and ID before execution. Offline host administration continues to use

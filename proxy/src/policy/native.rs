@@ -724,6 +724,50 @@ impl Policy {
         }
     }
 
+    /// Host metadata from this published generation, without saved-file or
+    /// live-run discovery. Offline administration retains host_agents::list.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "Consumers migrate in the separate #2096 children."
+        )
+    )]
+    pub(crate) fn agent_metadata(
+        &self,
+        name: &str,
+    ) -> std::result::Result<Option<crate::host_agents::Agent>, crate::Error> {
+        let native = self.native.as_ref().ok_or("native policy is unavailable")?;
+        let Some(fields) = native
+            .authored
+            .get("agents")
+            .and_then(|agents| agents.get(name))
+        else {
+            return Ok(None);
+        };
+        if !crate::host_agents::CONFIGURATION_FIELDS
+            .iter()
+            .any(|key| fields.get(key).is_some())
+        {
+            return Ok(None);
+        }
+        // The JSON model records TOML datetimes as strings. Preserve the host
+        // parser's field types; lifecycle intentionally accepts that conversion.
+        for field in crate::host_agents::CONFIGURATION_FIELDS.iter().copied() {
+            if fields.get(field).is_some()
+                && !matches!(field, "lifecycle" | "network_slot" | "tailnet_port")
+                && native.timestamps.has_under(&["agents", name, field])
+            {
+                return Err(format!("agent {field} metadata must not be a TOML datetime").into());
+            }
+        }
+        let agent = crate::host_agents::Agent::from_active(name, fields)?;
+        if self.evidence_agent_id(name) != Some(agent.id.as_str()) {
+            return Err("active agent identity is missing or ambiguous".into());
+        }
+        Ok(Some(agent))
+    }
+
     pub(crate) fn identity_root(&self) -> Option<&Path> {
         self.native
             .as_ref()

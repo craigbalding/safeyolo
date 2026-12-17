@@ -1314,15 +1314,33 @@ mod tests {
             "nested_docker=1",
             "mounts=['/owned:/work:rw']",
             "mounts=[false]",
+            "folder='2026-01-01'",
+            "folder=2026-01-01",
+            "launcher=2026-01-01T00:00:00Z",
+            "host_script=2026-01-01",
+            "rootfs_overlay=2026-01-01",
+            "vmcore_directory=2026-01-01",
+            "mounts=[2026-01-01]",
+            "user_default_args=[2026-01-01]",
             "user_default_args=['--model', 'owned']",
             "lifecycle={mode='on_demand'}",
             "lifecycle={mode='invalid'}",
+            "lifecycle={mode='on_demand',stop_by=2099-01-01T00:00:00Z}",
         ] {
             let source = format!("[agents.alice]\nagent_id='ag-alice'\n{setting}\n");
             let document: DocumentMut = source.parse().unwrap();
-            let fields = crate::policy::parse_toml_document(&source).unwrap();
             let saved = Agent::from_item("alice".into(), &document["agents"]["alice"]);
-            let active = Agent::from_active("alice", &fields["agents"]["alice"]);
+            let active = (|| -> Result<Agent, Error> {
+                let policy = crate::policy::Policy::native_source(
+                    &source,
+                    Path::new("/owned/policy.toml"),
+                    None,
+                    0.,
+                )?;
+                policy
+                    .agent_metadata("alice")?
+                    .ok_or_else(|| "active metadata missing".into())
+            })();
             assert_eq!(saved.is_ok(), active.is_ok(), "{setting}");
             if let (Ok(saved), Ok(active)) = (saved, active) {
                 assert_eq!(
