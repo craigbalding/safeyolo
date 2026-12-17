@@ -411,6 +411,7 @@ NATIVE_FILES = {
     "proxy/operator-output/tests/coord_output.rs",
     "proxy/runtime/Cargo.toml",
     "proxy/runtime/build.rs",
+    "proxy/runtime/tests/delegated_credential_expiry.rs",
     *EMBEDDED_PROXY_INPUTS,
     ".cargo/config.toml", "proxy/.cargo/config.toml", "proxy/.gitignore",
     "proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/build.rs", "proxy/definition_inputs.rs",
