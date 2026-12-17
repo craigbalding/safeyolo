@@ -820,13 +820,22 @@ impl RustBuild {
                     error,
                 ));
             }
-            let mut stdout = OpenOptions::new()
+            let stdout = OpenOptions::new()
                 .read(true)
                 .write(true)
                 .create_new(true)
                 .mode(0o600)
-                .open(self.snapshots.join(format!("{}.stdout", receipt.job_id)))
-                .map_err(unavailable)?;
+                .open(self.snapshots.join(format!("{}.stdout", receipt.job_id)));
+            let mut stdout = match stdout {
+                Ok(stdout) => stdout,
+                Err(error) => {
+                    return super::refuse_before_spawn(
+                        &runtime.cgroup.join(&receipt.job_id),
+                        false,
+                        unavailable(error),
+                    );
+                }
+            };
             let mut native = runtime.run_with_source(
                 &staged.operation,
                 receipt,

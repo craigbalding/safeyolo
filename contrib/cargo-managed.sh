@@ -5,7 +5,7 @@ case ${1-} in +*) action=${2-} ;; *) action=${1-} ;; esac
 inspection=false
 case $action in -V|--version|--list|-h|--help|help|fmt|metadata|tree|locate-project) inspection=true ;; esac
 for argument in "$@"; do
-    case $argument in -h|--help) inspection=true ;; esac
+    case $argument in --) break ;; -h|--help) inspection=true ;; esac
 done
 if [ "$inspection" = true ]; then
     cargo_shim=$HOME/.mise/shims/cargo

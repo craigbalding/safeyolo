@@ -496,376 +496,300 @@ impl LinuxRuntime {
         source: Option<(&Path, &Path)>,
         mut cargo_stdout: Option<&mut File>,
     ) -> Result<NativeObservation, Refusal> {
-        // Keep descriptor 3 occupied while opening the adapter's other inputs.
-        // Only the selected listener is duplicated into 3 in the child.
-        let descriptor_three = operation
-            .execution
-            .network
-            .listener_handoff
-            .as_ref()
-            .map(|_| File::open("/dev/null"))
-            .transpose()
-            .map_err(unavailable)?;
-        // Pin and check the actual writable referents before creating a job.
-        // The bind mounts use these descriptors, never a second path lookup.
-        let writes = match self
-            .validate_operation(operation, protected)
-            .and_then(|()| self.write_mounts(&operation.execution.filesystem.write, protected))
-        {
-            Ok(writes) => writes,
-            Err(error) => {
-                return Ok(crate::native::launch_refused(
-                    "linux-bubblewrap-cgroup-v2",
-                    error,
-                ));
-            }
-        };
-        let listener = match crate::endpoints::bind_for_job(
-            operation.execution.network.listener_handoff.as_ref(),
-            ledger,
-            &receipt.job_id,
-        ) {
-            Ok(listener) => listener,
-            Err(error) => {
-                return Ok(crate::native::launch_refused(
-                    "linux-bubblewrap-cgroup-v2",
-                    error,
-                ));
-            }
-        };
         let path = self.cgroup.join(&receipt.job_id);
-        fs::create_dir(&path).map_err(unavailable)?;
-        let mut group = JobCgroup { path, child: None };
-        fs::write(
-            group.path.join("memory.max"),
-            operation.execution.resources.memory_bytes.to_string(),
-        )
-        .map_err(unavailable)?;
-        fs::write(group.path.join("memory.swap.max"), b"0").map_err(unavailable)?;
-        fs::write(group.path.join("memory.oom.group"), b"1").map_err(unavailable)?;
-        fs::write(
-            group.path.join("pids.max"),
-            operation.execution.resources.processes.to_string(),
-        )
-        .map_err(unavailable)?;
-        let attach = OpenOptions::new()
-            .write(true)
-            .custom_flags(libc::O_CLOEXEC)
-            .open(group.path.join("cgroup.procs"))
-            .map_err(unavailable)?;
-        let binary = executable(
-            Path::new(&operation.execution.executable),
-            &operation.execution.executable_sha256,
-            self.executable_bytes,
-        )?;
-        let helper = executable(
-            &self.bubblewrap,
-            &self.bubblewrap_sha256,
-            self.executable_bytes,
-        )?;
-        let service = crate::unix_services::validate(operation)?;
-        let endpoint = crate::endpoints::validate(operation)?;
-        let background = !service
-            && operation
+        let mut group = None;
+        let mut spawn_attempted = false;
+        let result = (|| {
+            // Keep descriptor 3 occupied while opening the adapter's other inputs.
+            // Only the selected listener is duplicated into 3 in the child.
+            let descriptor_three = operation
                 .execution
-                .broader
-                .contains(&BroaderBound::ProcessVisibility);
-        let host_processes = service || background;
-        let tcp = TcpAccess::selected(operation);
-        let seccomp = socket_filter(service, tcp, endpoint, listener.is_some(), host_processes)?;
-        let command = operation.command(&receipt.prepared.invocation.arguments)?;
-        let mut native = ProcessCommand::new(format!("/proc/self/fd/{}", helper.as_raw_fd()));
-        native
-            .env_clear()
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        native.args([
-            "--unshare-user",
-            "--unshare-ipc",
-            "--unshare-uts",
-            "--disable-userns",
-            "--assert-userns-disabled",
-            "--new-session",
-            "--die-with-parent",
-            "--cap-drop",
-            "ALL",
-            "--clearenv",
-        ]);
-        if !tcp.enabled() && !endpoint {
-            native.arg("--unshare-net");
-        }
-        if !host_processes {
-            native.arg("--unshare-pid");
-        }
-        native.args([
-            "--uid",
-            &operation.execution.identity.principal,
-            "--gid",
-            &unsafe { libc::getegid() }.to_string(),
-        ]);
-        let mut reads = Vec::new();
-        let mut read_paths = operation.execution.filesystem.read.clone();
-        if endpoint {
-            read_paths.extend(crate::endpoints::runtime_reads());
-        }
-        for path in &read_paths {
-            let selected = source
-                .filter(|(destination, _)| *destination == Path::new(path))
-                .map_or(Path::new(path), |(_, snapshot)| snapshot);
-            let file = File::open(selected).map_err(unavailable)?;
-            native.args(["--ro-bind-fd", &file.as_raw_fd().to_string(), path]);
-            reads.push(file);
-        }
-        for mount in &writes {
+                .network
+                .listener_handoff
+                .as_ref()
+                .map(|_| File::open("/dev/null"))
+                .transpose()
+                .map_err(unavailable)?;
+            // Pin and check the actual writable referents before creating a job.
+            // The bind mounts use these descriptors, never a second path lookup.
+            let writes = match self
+                .validate_operation(operation, protected)
+                .and_then(|()| self.write_mounts(&operation.execution.filesystem.write, protected))
+            {
+                Ok(writes) => writes,
+                Err(error) => {
+                    return Ok(crate::native::launch_refused(
+                        "linux-bubblewrap-cgroup-v2",
+                        error,
+                    ));
+                }
+            };
+            let listener = match crate::endpoints::bind_for_job(
+                operation.execution.network.listener_handoff.as_ref(),
+                ledger,
+                &receipt.job_id,
+            ) {
+                Ok(listener) => listener,
+                Err(error) => {
+                    return Ok(crate::native::launch_refused(
+                        "linux-bubblewrap-cgroup-v2",
+                        error,
+                    ));
+                }
+            };
+            fs::create_dir(&path).map_err(unavailable)?;
+            let group = group.insert(JobCgroup {
+                path: path.clone(),
+                child: None,
+            });
+            let swap_capped = set_cgroup_limits(
+                &group.path,
+                operation.execution.resources.memory_bytes,
+                operation.execution.resources.processes,
+                Path::new("/proc/meminfo"),
+            )?;
+            let attach = OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_CLOEXEC)
+                .open(group.path.join("cgroup.procs"))
+                .map_err(unavailable)?;
+            let binary = executable(
+                Path::new(&operation.execution.executable),
+                &operation.execution.executable_sha256,
+                self.executable_bytes,
+            )?;
+            let helper = executable(
+                &self.bubblewrap,
+                &self.bubblewrap_sha256,
+                self.executable_bytes,
+            )?;
+            let service = crate::unix_services::validate(operation)?;
+            let endpoint = crate::endpoints::validate(operation)?;
+            let background = !service
+                && operation
+                    .execution
+                    .broader
+                    .contains(&BroaderBound::ProcessVisibility);
+            let host_processes = service || background;
+            let tcp = TcpAccess::selected(operation);
+            let seccomp =
+                socket_filter(service, tcp, endpoint, listener.is_some(), host_processes)?;
+            let command = operation.command(&receipt.prepared.invocation.arguments)?;
+            let mut native = ProcessCommand::new(format!("/proc/self/fd/{}", helper.as_raw_fd()));
+            native
+                .env_clear()
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
             native.args([
-                "--bind-fd",
-                &mount.file.as_raw_fd().to_string(),
-                &mount.path,
+                "--unshare-user",
+                "--unshare-ipc",
+                "--unshare-uts",
+                "--disable-userns",
+                "--assert-userns-disabled",
+                "--new-session",
+                "--die-with-parent",
+                "--cap-drop",
+                "ALL",
+                "--clearenv",
             ]);
-        }
-        for (path, dependency) in &operation.execution.dependencies {
-            let file = dependency_snapshot(operation, path, dependency)?;
+            if !tcp.enabled() && !endpoint {
+                native.arg("--unshare-net");
+            }
+            if !host_processes {
+                native.arg("--unshare-pid");
+            }
+            native.args([
+                "--uid",
+                &operation.execution.identity.principal,
+                "--gid",
+                &unsafe { libc::getegid() }.to_string(),
+            ]);
+            let mut reads = Vec::new();
+            let mut read_paths = operation.execution.filesystem.read.clone();
+            if endpoint {
+                read_paths.extend(crate::endpoints::runtime_reads());
+            }
+            for path in &read_paths {
+                let selected = source
+                    .filter(|(destination, _)| *destination == Path::new(path))
+                    .map_or(Path::new(path), |(_, snapshot)| snapshot);
+                let file = File::open(selected).map_err(unavailable)?;
+                native.args(["--ro-bind-fd", &file.as_raw_fd().to_string(), path]);
+                reads.push(file);
+            }
+            for mount in &writes {
+                native.args([
+                    "--bind-fd",
+                    &mount.file.as_raw_fd().to_string(),
+                    &mount.path,
+                ]);
+            }
+            for (path, dependency) in &operation.execution.dependencies {
+                let file = dependency_snapshot(operation, path, dependency)?;
+                native.args([
+                    "--perms",
+                    "0444",
+                    "--ro-bind-data",
+                    &file.as_raw_fd().to_string(),
+                    path,
+                ]);
+                reads.push(file);
+            }
+            for endpoint in &operation.execution.network.ipc {
+                let IpcEndpoint::UnixSocket { path } = endpoint else {
+                    return Err(unavailable("unsupported Linux service socket"));
+                };
+                // O_PATH pins a Unix socket without connecting or running a probe.
+                let file = OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+                    .open(path)
+                    .map_err(unavailable)?;
+                require(
+                    file.metadata()
+                        .map_err(unavailable)?
+                        .file_type()
+                        .is_socket(),
+                    RefusalCode::Unavailable,
+                    "service endpoint changed before launch",
+                )?;
+                native.args(["--ro-bind-fd", &file.as_raw_fd().to_string(), path]);
+                reads.push(file);
+            }
             native.args([
                 "--perms",
-                "0444",
+                "0555",
                 "--ro-bind-data",
-                &file.as_raw_fd().to_string(),
-                path,
+                &binary.as_raw_fd().to_string(),
+                &command.executable,
             ]);
-            reads.push(file);
-        }
-        for endpoint in &operation.execution.network.ipc {
-            let IpcEndpoint::UnixSocket { path } = endpoint else {
-                return Err(unavailable("unsupported Linux service socket"));
-            };
-            // O_PATH pins a Unix socket without connecting or running a probe.
-            let file = OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-                .open(path)
-                .map_err(unavailable)?;
+            native.args([
+                "--seccomp",
+                &seccomp.as_raw_fd().to_string(),
+                "--chdir",
+                &command.working_directory,
+            ]);
+            for (key, value) in &command.environment {
+                native.args(["--setenv", key, value]);
+            }
+            // The otherwise-empty namespace root is also read-only. Read-only bind
+            // mounts alone would leave writable scratch in bubblewrap's root tmpfs.
+            native.args(["--remount-ro", "/"]);
+            native
+                .arg("--")
+                .arg(&command.executable)
+                .args(&command.argv);
+            let fds: Vec<i32> = reads
+                .iter()
+                .chain(writes.iter().map(|mount| &mount.file))
+                .chain([&binary, &helper, &seccomp])
+                .map(|f| f.as_raw_fd())
+                .collect();
+            let attach_fd = attach.as_raw_fd();
+            let listener_fd = listener.as_ref().map(AsRawFd::as_raw_fd);
             require(
-                file.metadata()
-                    .map_err(unavailable)?
-                    .file_type()
-                    .is_socket(),
+                listener_fd.is_none() || !fds.contains(&3),
                 RefusalCode::Unavailable,
-                "service endpoint changed before launch",
+                "listener descriptor conflicts with a native launch input",
             )?;
-            native.args(["--ro-bind-fd", &file.as_raw_fd().to_string(), path]);
-            reads.push(file);
-        }
-        native.args([
-            "--perms",
-            "0555",
-            "--ro-bind-data",
-            &binary.as_raw_fd().to_string(),
-            &command.executable,
-        ]);
-        native.args([
-            "--seccomp",
-            &seccomp.as_raw_fd().to_string(),
-            "--chdir",
-            &command.working_directory,
-        ]);
-        for (key, value) in &command.environment {
-            native.args(["--setenv", key, value]);
-        }
-        // The otherwise-empty namespace root is also read-only. Read-only bind
-        // mounts alone would leave writable scratch in bubblewrap's root tmpfs.
-        native.args(["--remount-ro", "/"]);
-        native
-            .arg("--")
-            .arg(&command.executable)
-            .args(&command.argv);
-        let fds: Vec<i32> = reads
-            .iter()
-            .chain(writes.iter().map(|mount| &mount.file))
-            .chain([&binary, &helper, &seccomp])
-            .map(|f| f.as_raw_fd())
-            .collect();
-        let attach_fd = attach.as_raw_fd();
-        let listener_fd = listener.as_ref().map(AsRawFd::as_raw_fd);
-        require(
-            listener_fd.is_none() || !fds.contains(&3),
-            RefusalCode::Unavailable,
-            "listener descriptor conflicts with a native launch input",
-        )?;
-        let parent = unsafe { libc::getpid() };
-        // SAFETY: pre_exec uses only async-signal-safe syscalls and preallocated
-        // values. Every workload starts in its cgroup before bwrap executes.
-        unsafe {
-            native.pre_exec(move || {
-                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0
-                    || libc::getppid() != parent
-                {
-                    return Err(std::io::Error::from_raw_os_error(libc::ECHILD));
-                }
-                if libc::write(attach_fd, b"0".as_ptr().cast(), 1) != 1 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                let zero = libc::rlimit {
-                    rlim_cur: 0,
-                    rlim_max: 0,
-                };
-                if libc::setrlimit(libc::RLIMIT_CORE, &zero) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                for fd in &fds {
-                    if libc::fcntl(*fd, libc::F_SETFD, 0) < 0 {
+            let parent = unsafe { libc::getpid() };
+            // SAFETY: pre_exec uses only async-signal-safe syscalls and preallocated
+            // values. Every workload starts in its cgroup before bwrap executes.
+            unsafe {
+                native.pre_exec(move || {
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0
+                        || libc::getppid() != parent
+                    {
+                        return Err(std::io::Error::from_raw_os_error(libc::ECHILD));
+                    }
+                    if libc::write(attach_fd, b"0".as_ptr().cast(), 1) != 1 {
                         return Err(std::io::Error::last_os_error());
                     }
-                }
-                if let Some(fd) = listener_fd
+                    let zero = libc::rlimit {
+                        rlim_cur: 0,
+                        rlim_max: 0,
+                    };
+                    if libc::setrlimit(libc::RLIMIT_CORE, &zero) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    for fd in &fds {
+                        if libc::fcntl(*fd, libc::F_SETFD, 0) < 0 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                    }
+                    if let Some(fd) = listener_fd
                     // dup2(fd, fd) preserves FD_CLOEXEC. Clear it even when
                     // a concurrently closed parent descriptor freed slot 3.
                     && (libc::dup2(fd, 3) < 0 || libc::fcntl(3, libc::F_SETFD, 0) < 0)
-                {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        group.child = Some(native.spawn().map_err(|error| {
-            unavailable(format!("place and launch the cgroup workload: {error}"))
-        })?);
-        drop((
-            binary,
-            helper,
-            seccomp,
-            reads,
-            writes,
-            attach,
-            listener,
-            descriptor_three,
-        ));
-        let child = group.child.as_mut().expect("spawned child");
-        let stdout = child.stdout.take().expect("piped stdout");
-        let stderr = child.stderr.take().expect("piped stderr");
-        // A bounded channel applies backpressure rather than accumulating output
-        // in memory. Readers hold no ledger lock and stop when its receiver ends.
-        let (tx, rx) = mpsc::sync_channel::<std::io::Result<(bool, Vec<u8>)>>(2);
-        let readers: Vec<_> = [Box::new(stdout) as Box<dyn Read + Send>, Box::new(stderr)]
-            .into_iter()
-            .enumerate()
-            .map(|(index, mut pipe)| {
-                let tx = tx.clone();
-                std::thread::spawn(move || {
-                    let mut bytes = [0; 4096];
-                    loop {
-                        match pipe.read(&mut bytes) {
-                            Ok(0) => break,
-                            Ok(n) => {
-                                if tx.send(Ok((index == 0, bytes[..n].to_vec()))).is_err() {
+                    {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            spawn_attempted = true;
+            group.child = Some(native.spawn().map_err(|error| {
+                unavailable(format!("place and launch the cgroup workload: {error}"))
+            })?);
+            drop((
+                binary,
+                helper,
+                seccomp,
+                reads,
+                writes,
+                attach,
+                listener,
+                descriptor_three,
+            ));
+            let child = group.child.as_mut().expect("spawned child");
+            let stdout = child.stdout.take().expect("piped stdout");
+            let stderr = child.stderr.take().expect("piped stderr");
+            // A bounded channel applies backpressure rather than accumulating output
+            // in memory. Readers hold no ledger lock and stop when its receiver ends.
+            let (tx, rx) = mpsc::sync_channel::<std::io::Result<(bool, Vec<u8>)>>(2);
+            let readers: Vec<_> = [Box::new(stdout) as Box<dyn Read + Send>, Box::new(stderr)]
+                .into_iter()
+                .enumerate()
+                .map(|(index, mut pipe)| {
+                    let tx = tx.clone();
+                    std::thread::spawn(move || {
+                        let mut bytes = [0; 4096];
+                        loop {
+                            match pipe.read(&mut bytes) {
+                                Ok(0) => break,
+                                Ok(n) => {
+                                    if tx.send(Ok((index == 0, bytes[..n].to_vec()))).is_err() {
+                                        break;
+                                    }
+                                }
+                                Err(e) => {
+                                    let _ = tx.send(Err(e));
                                     break;
                                 }
                             }
-                            Err(e) => {
-                                let _ = tx.send(Err(e));
-                                break;
-                            }
                         }
-                    }
+                    })
                 })
-            })
-            .collect();
-        drop(tx);
-        let deadline = Instant::now() + Duration::from_secs(receipt.deadline.saturating_sub(now()));
-        let mut status = None;
-        let mut truncated = false;
-        let mut reason = "exited";
-        let mut output_open = true;
-        let managed_build = self
-            .rust_build
-            .as_ref()
-            .filter(|build| receipt.prepared.invocation.operation_id == build.operation_id);
-        let mut storage_checked = Instant::now();
-        loop {
-            // Once both streams close, continue observing a live background
-            // tree without spinning on the disconnected channel.
-            if !output_open {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            match rx.recv_timeout(Duration::from_millis(10)) {
-                Ok(Ok((stdout, bytes))) => {
-                    let take = ledger.lock().map_err(unavailable)?.append_output(
-                        &receipt.job_id,
-                        &bytes,
-                        now(),
-                    )?;
-                    if stdout && let Some(file) = cargo_stdout.as_deref_mut() {
-                        file.write_all(&bytes[..take]).map_err(unavailable)?;
-                    }
-                    if take < bytes.len() {
-                        truncated = true;
-                        reason = "output_limit";
-                        break;
-                    }
+                .collect();
+            drop(tx);
+            let deadline =
+                Instant::now() + Duration::from_secs(receipt.deadline.saturating_sub(now()));
+            let mut status = None;
+            let mut truncated = false;
+            let mut reason = "exited";
+            let mut output_open = true;
+            let managed_build = self
+                .rust_build
+                .as_ref()
+                .filter(|build| receipt.prepared.invocation.operation_id == build.operation_id);
+            let mut storage_checked = Instant::now();
+            loop {
+                // Once both streams close, continue observing a live background
+                // tree without spinning on the disconnected channel.
+                if !output_open {
+                    std::thread::sleep(Duration::from_millis(10));
                 }
-                Ok(Err(e)) => return Err(unavailable(e)),
-                Err(mpsc::RecvTimeoutError::Disconnected) => output_open = false,
-                Err(mpsc::RecvTimeoutError::Timeout) => (),
-            }
-            if ledger
-                .lock()
-                .map_err(unavailable)?
-                .observe(&receipt.job_id)?
-                .cancellation_requested
-            {
-                reason = "cancelled";
-                break;
-            }
-            if Instant::now() >= deadline {
-                reason = "timeout";
-                break;
-            }
-            if storage_checked.elapsed() >= Duration::from_secs(1) {
-                if let Some(build) = managed_build
-                    && let Err(error) = build.check_volume()
-                {
-                    ledger.lock().map_err(unavailable)?.append_output(
-                        &receipt.job_id,
-                        format!("\nmanaged Cargo storage refused: {error}\n").as_bytes(),
-                        now(),
-                    )?;
-                    reason = "build_storage_unavailable";
-                    break;
-                }
-                storage_checked = Instant::now();
-            }
-            if status.is_none() {
-                status = group
-                    .child
-                    .as_mut()
-                    .expect("spawned")
-                    .try_wait()
-                    .map_err(unavailable)?;
-            }
-            if status.is_some() && (!background || empty(&group.path)?) {
-                break;
-            }
-        }
-        // A shared-PID job can outlive its launcher, but never its admitted
-        // deadline/cancellation. Quiescence, not launcher exit, releases it.
-        fs::write(group.path.join("cgroup.kill"), b"1").map_err(unavailable)?;
-        let stop = Instant::now() + Duration::from_secs(5);
-        while !empty(&group.path)? && Instant::now() < stop {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let quiescent = empty(&group.path)?;
-        if quiescent {
-            if status.is_none() {
-                status = Some(
-                    group
-                        .child
-                        .as_mut()
-                        .expect("spawned")
-                        .wait()
-                        .map_err(unavailable)?,
-                );
-            }
-            while output_open {
                 match rx.recv_timeout(Duration::from_millis(10)) {
                     Ok(Ok((stdout, bytes))) => {
                         let take = ledger.lock().map_err(unavailable)?.append_output(
@@ -876,25 +800,104 @@ impl LinuxRuntime {
                         if stdout && let Some(file) = cargo_stdout.as_deref_mut() {
                             file.write_all(&bytes[..take]).map_err(unavailable)?;
                         }
-                        truncated |= take < bytes.len();
+                        if take < bytes.len() {
+                            truncated = true;
+                            reason = "output_limit";
+                            break;
+                        }
                     }
                     Ok(Err(e)) => return Err(unavailable(e)),
                     Err(mpsc::RecvTimeoutError::Disconnected) => output_open = false,
-                    Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() >= stop => break,
                     Err(mpsc::RecvTimeoutError::Timeout) => (),
                 }
+                if ledger
+                    .lock()
+                    .map_err(unavailable)?
+                    .observe(&receipt.job_id)?
+                    .cancellation_requested
+                {
+                    reason = "cancelled";
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    reason = "timeout";
+                    break;
+                }
+                if storage_checked.elapsed() >= Duration::from_secs(1) {
+                    if let Some(build) = managed_build
+                        && let Err(error) = build.check_volume()
+                    {
+                        ledger.lock().map_err(unavailable)?.append_output(
+                            &receipt.job_id,
+                            format!("\nmanaged Cargo storage refused: {error}\n").as_bytes(),
+                            now(),
+                        )?;
+                        reason = "build_storage_unavailable";
+                        break;
+                    }
+                    storage_checked = Instant::now();
+                }
+                if status.is_none() {
+                    status = group
+                        .child
+                        .as_mut()
+                        .expect("spawned")
+                        .try_wait()
+                        .map_err(unavailable)?;
+                }
+                if status.is_some() && (!background || empty(&group.path)?) {
+                    break;
+                }
             }
-        }
-        drop(rx);
-        // Readers are guaranteed EOF only after observed cgroup quiescence.
-        if quiescent {
-            for reader in readers {
-                reader
-                    .join()
-                    .map_err(|_| unavailable("output reader failed"))?;
+            // A shared-PID job can outlive its launcher, but never its admitted
+            // deadline/cancellation. Quiescence, not launcher exit, releases it.
+            fs::write(group.path.join("cgroup.kill"), b"1").map_err(unavailable)?;
+            let stop = Instant::now() + Duration::from_secs(5);
+            while !empty(&group.path)? && Instant::now() < stop {
+                std::thread::sleep(Duration::from_millis(10));
             }
-        }
-        let mut result = NativeObservation {
+            let quiescent = empty(&group.path)?;
+            if quiescent {
+                if status.is_none() {
+                    status = Some(
+                        group
+                            .child
+                            .as_mut()
+                            .expect("spawned")
+                            .wait()
+                            .map_err(unavailable)?,
+                    );
+                }
+                while output_open {
+                    match rx.recv_timeout(Duration::from_millis(10)) {
+                        Ok(Ok((stdout, bytes))) => {
+                            let take = ledger.lock().map_err(unavailable)?.append_output(
+                                &receipt.job_id,
+                                &bytes,
+                                now(),
+                            )?;
+                            if stdout && let Some(file) = cargo_stdout.as_deref_mut() {
+                                file.write_all(&bytes[..take]).map_err(unavailable)?;
+                            }
+                            truncated |= take < bytes.len();
+                        }
+                        Ok(Err(e)) => return Err(unavailable(e)),
+                        Err(mpsc::RecvTimeoutError::Disconnected) => output_open = false,
+                        Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() >= stop => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => (),
+                    }
+                }
+            }
+            drop(rx);
+            // Readers are guaranteed EOF only after observed cgroup quiescence.
+            if quiescent {
+                for reader in readers {
+                    reader
+                        .join()
+                        .map_err(|_| unavailable("output reader failed"))?;
+                }
+            }
+            let mut result = NativeObservation {
             backend: "linux-bubblewrap-cgroup-v2".into(),
             enforcement: vec!["opened read-only mounts and selected descriptor-pinned writable roots; sealed executable snapshot".into(), "separate user/PID/network/IPC/UTS namespaces; no sockets or nested namespaces".into(), "cgroup memory.max, memory.swap.max=0 and pids.max include runtime overhead".into(), "bounded retained merged output, deadline and descendant termination".into()],
             dependencies: vec![format!("host UID {} and supplementary host GIDs {:?}; the user namespace maps the primary GID, while supplementary GIDs are retained for host ACL checks and appear as the kernel overflow GID inside it", operation.execution.identity.principal, operation.execution.identity.groups), "pinned bubblewrap; kernel user namespaces, seccomp and delegated cgroup v2".into(), "adopted read paths include mutable host-owned runtime dependencies; their content is not pinned".into()],
@@ -902,43 +905,125 @@ impl LinuxRuntime {
             processes_stopped: quiescent, output_truncated: truncated || output_open,
             termination_reason: reason.into(),
         };
-        if endpoint {
-            result.enforcement[1] = "Pinned trusted endpoint helper in the target network context; no workload-selected code, environment, files or service channel. Native helper filters interface facts and probes only the authorised typed selector.".into();
-            result.enforcement.extend(crate::endpoints::disclosure());
-        }
-        if !operation.execution.filesystem.write.is_empty() {
-            result.dependencies.push(format!("selected host write roots {:?}; files persist after job cleanup, cancellation and restart; output_bytes bounds stdout/stderr, not file storage; the Output route does not retrieve selected files", operation.execution.filesystem.write));
-        }
-        if service {
-            result.enforcement[1] = "separate user/network/IPC/UTS namespaces; only AF_UNIX sockets and the fixed systemd user channel; host process signalling and cross-process memory/FD access are denied".into();
-            result.dependencies.push("EXPLICIT BROADER PROCESS VISIBILITY: the trusted OS client shares the host PID namespace so the service owner has a visible peer PID for SO_PEERCRED authentication. Host /proc is not mounted. The cgroup still bounds and terminates the helper and its descendants".into());
-            result.dependencies.push(crate::unix_services::disclosure());
-        }
-        if tcp.enabled() {
-            result.enforcement[1] = "separate user/PID/IPC/UTS namespaces; shared target network namespace; seccomp permits TCP IPv4/IPv6 with separately declared connect and listen/accept directions; no other sockets or nested namespaces".into();
-            result.dependencies.extend(network_enforcement(operation));
-        }
-        if operation.execution.network.listener_handoff.is_some() {
-            if !tcp.enabled() {
-                result.enforcement[1] = "separate user/PID/network/IPC/UTS namespaces; the inherited listener retains the target network context; socket creation, bind/listen and outbound connect are denied; accept uses the inherited socket".into();
+            if !swap_capped {
+                result.enforcement[2] = "cgroup memory.max and pids.max include runtime overhead; memory.swap.max is absent and the host reported SwapTotal: 0 kB before launch".into();
             }
-            result
-                .dependencies
-                .extend(crate::endpoints::handoff_disclosure(operation));
+            if endpoint {
+                result.enforcement[1] = "Pinned trusted endpoint helper in the target network context; no workload-selected code, environment, files or service channel. Native helper filters interface facts and probes only the authorised typed selector.".into();
+                result.enforcement.extend(crate::endpoints::disclosure());
+            }
+            if !operation.execution.filesystem.write.is_empty() {
+                result.dependencies.push(format!("selected host write roots {:?}; files persist after job cleanup, cancellation and restart; output_bytes bounds stdout/stderr, not file storage; the Output route does not retrieve selected files", operation.execution.filesystem.write));
+            }
+            if service {
+                result.enforcement[1] = "separate user/network/IPC/UTS namespaces; only AF_UNIX sockets and the fixed systemd user channel; host process signalling and cross-process memory/FD access are denied".into();
+                result.dependencies.push("EXPLICIT BROADER PROCESS VISIBILITY: the trusted OS client shares the host PID namespace so the service owner has a visible peer PID for SO_PEERCRED authentication. Host /proc is not mounted. The cgroup still bounds and terminates the helper and its descendants".into());
+                result.dependencies.push(crate::unix_services::disclosure());
+            }
+            if tcp.enabled() {
+                result.enforcement[1] = "separate user/PID/IPC/UTS namespaces; shared target network namespace; seccomp permits TCP IPv4/IPv6 with separately declared connect and listen/accept directions; no other sockets or nested namespaces".into();
+                result.dependencies.extend(network_enforcement(operation));
+            }
+            if operation.execution.network.listener_handoff.is_some() {
+                if !tcp.enabled() {
+                    result.enforcement[1] = "separate user/PID/network/IPC/UTS namespaces; the inherited listener retains the target network context; socket creation, bind/listen and outbound connect are denied; accept uses the inherited socket".into();
+                }
+                result
+                    .dependencies
+                    .extend(crate::endpoints::handoff_disclosure(operation));
+            }
+            if host_processes && !service {
+                result.enforcement[1] = if tcp.enabled() {
+                    "separate user/IPC/UTS namespaces; shared host PID and network namespaces; TCP directions are enforced; other sockets, host process control and nested namespaces are denied".into()
+                } else {
+                    "separate user/network/IPC/UTS namespaces; shared host PID namespace; socket creation, host process control and nested namespaces are denied".into()
+                };
+            }
+            result.dependencies.extend(process_enforcement(operation));
+            if quiescent {
+                fs::remove_dir(&group.path).map_err(unavailable)?;
+            }
+            Ok(result)
+        })();
+        match result {
+            Err(error) if !spawn_attempted => refuse_before_spawn(&path, group.is_some(), error),
+            result => result,
         }
-        if host_processes && !service {
-            result.enforcement[1] = if tcp.enabled() {
-                "separate user/IPC/UTS namespaces; shared host PID and network namespaces; TCP directions are enforced; other sockets, host process control and nested namespaces are denied".into()
-            } else {
-                "separate user/network/IPC/UTS namespaces; shared host PID namespace; socket creation, host process control and nested namespaces are denied".into()
-            };
-        }
-        result.dependencies.extend(process_enforcement(operation));
-        if quiescent {
-            fs::remove_dir(&group.path).map_err(unavailable)?;
-        }
-        Ok(result)
     }
+}
+
+fn write_cgroup_control(path: &Path, value: &[u8]) -> std::io::Result<()> {
+    OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(path)?
+        .write_all(value)
+}
+
+fn set_cgroup_limits(
+    path: &Path,
+    memory_bytes: u64,
+    processes: u32,
+    meminfo: &Path,
+) -> Result<bool, Refusal> {
+    for (name, value) in [
+        ("memory.max", memory_bytes.to_string()),
+        ("memory.oom.group", "1".into()),
+        ("pids.max", processes.to_string()),
+    ] {
+        write_cgroup_control(&path.join(name), value.as_bytes())
+            .map_err(|error| unavailable(format!("set {name}: {error}")))?;
+    }
+    match write_cgroup_control(&path.join("memory.swap.max"), b"0") {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let info = fs::read_to_string(meminfo).map_err(unavailable)?;
+            require(
+                info.lines()
+                    .find(|line| line.starts_with("SwapTotal:"))
+                    .is_some_and(|line| line.split_whitespace().eq(["SwapTotal:", "0", "kB"])),
+                RefusalCode::Unavailable,
+                "memory.swap.max is absent and the host does not report zero swap",
+            )?;
+            Ok(false)
+        }
+        Err(error) => Err(unavailable(format!("set memory.swap.max: {error}"))),
+    }
+}
+
+fn refuse_before_spawn(
+    path: &Path,
+    created_group: bool,
+    error: Refusal,
+) -> Result<NativeObservation, Refusal> {
+    // The caller has not attempted spawn. A receipt without a process identity
+    // is not this proof. Never remove a pre-existing group or infer quiescence
+    // from a failed observation or best-effort Drop cleanup.
+    let cleanup = if created_group {
+        empty(path).and_then(|stopped| {
+            require(
+                stopped,
+                RefusalCode::Unavailable,
+                "pre-spawn job cgroup remains populated",
+            )?;
+            fs::remove_dir(path).map_err(unavailable)
+        })
+    } else {
+        match fs::symlink_metadata(path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(unavailable(error)),
+            Ok(_) => Err(unavailable(
+                "pre-existing job cgroup requires reconciliation",
+            )),
+        }
+    };
+    cleanup.map_err(|cleanup| {
+        unavailable(format!("{error}; pre-spawn cleanup unconfirmed: {cleanup}"))
+    })?;
+    Ok(crate::native::launch_refused(
+        "linux-bubblewrap-cgroup-v2",
+        error,
+    ))
 }
 
 fn empty(path: &Path) -> Result<bool, Refusal> {
@@ -1341,6 +1426,63 @@ fn socket_filter(
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn cgroup_limits_require_caps_and_absent_swap_needs_a_no_swap_host() {
+        let root = std::env::temp_dir().join(format!("cgroup-limits-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let meminfo = root.join("meminfo");
+        let required = ["memory.max", "memory.oom.group", "pids.max"];
+        for name in required {
+            fs::write(root.join(name), "max").unwrap();
+        }
+        fs::write(&meminfo, "MemTotal: 1024 kB\nSwapTotal: 0 kB\n").unwrap();
+        assert!(!set_cgroup_limits(&root, 4096, 12, &meminfo).unwrap());
+        assert!(!root.join("memory.swap.max").exists());
+        for (name, value) in [
+            ("memory.max", "4096"),
+            ("memory.oom.group", "1"),
+            ("pids.max", "12"),
+        ] {
+            assert_eq!(fs::read_to_string(root.join(name)).unwrap(), value);
+        }
+        let swap = root.join("memory.swap.max");
+        fs::write(&swap, "max").unwrap();
+        // A present control needs no fallback observation of host swap.
+        assert!(set_cgroup_limits(&root, 4096, 12, &root.join("unreadable-meminfo")).unwrap());
+        assert_eq!(fs::read_to_string(&swap).unwrap(), "0");
+        fs::remove_file(&swap).unwrap();
+        fs::create_dir(&swap).unwrap();
+        assert!(
+            set_cgroup_limits(&root, 4096, 12, &meminfo)
+                .unwrap_err()
+                .message
+                .contains("set memory.swap.max")
+        );
+        fs::remove_dir(&swap).unwrap();
+        for name in required {
+            fs::remove_file(root.join(name)).unwrap();
+            assert!(
+                set_cgroup_limits(&root, 4096, 12, &meminfo)
+                    .unwrap_err()
+                    .message
+                    .contains(name)
+            );
+            assert!(!root.join(name).exists());
+            fs::write(root.join(name), "max").unwrap();
+        }
+        for info in [
+            "SwapTotal: 1 kB\n",
+            "SwapTotal: unknown\n",
+            "MemTotal: 1024 kB\n",
+        ] {
+            fs::write(&meminfo, info).unwrap();
+            assert!(set_cgroup_limits(&root, 4096, 12, &meminfo).is_err());
+        }
+        fs::remove_file(&meminfo).unwrap();
+        assert!(set_cgroup_limits(&root, 4096, 12, &meminfo).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     #[ignore = "requires native Linux kernel seccomp; run with the installed contract fixtures"]

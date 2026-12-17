@@ -151,6 +151,35 @@ fn receipt(response: Response) -> Receipt {
 fn managed_builds_queue_across_principals_until_native_cleanup_and_do_not_replay() {
     let mut f = Fixture::new();
     f.limits.database_bytes = 2 * 1024 * 1024;
+    // Keep launch validation real while forcing failure before process creation.
+    let executable = f.root.join("never-launched");
+    fs::write(&executable, b"this fixture must not execute").unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut operations = f.target.package.operations.clone();
+    let execution = &mut operations.get_mut("restart").unwrap().execution;
+    execution.executable = executable.to_str().unwrap().into();
+    execution.executable_sha256 =
+        ring::digest::digest(&ring::digest::SHA256, &fs::read(&executable).unwrap())
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+    execution.filesystem.read.clear();
+    execution.network.ipc.clear();
+    execution.working_directory = "/".into();
+    // SAFETY: identity accessors have no pointer arguments; getgroups receives
+    // the vector sized by the preceding count query.
+    execution.identity = unsafe {
+        let count = libc::getgroups(0, std::ptr::null_mut());
+        assert!(count >= 0);
+        let mut groups = vec![0; count as usize];
+        assert_eq!(libc::getgroups(count, groups.as_mut_ptr()), count);
+        ExecutionIdentity {
+            principal: libc::geteuid().to_string(),
+            groups: groups.iter().map(ToString::to_string).collect(),
+        }
+    };
+    f.target = common::target(f.target.target_id.clone(), operations, &f.key);
     let mut lens = f.target.issuers["issuer"].authority.grants["grant"].clone();
     lens.principal.run.agent = "lens".into();
     lens.principal.run.agent_id = "ag-lens".into();
@@ -164,7 +193,7 @@ fn managed_builds_queue_across_principals_until_native_cleanup_and_do_not_replay
     // This exercises durable admission, not native runtime qualification.
     let runtime: NativeRuntime = serde_json::from_value(serde_json::json!({
         "platform":"linux", "bubblewrap":"/unused/bwrap", "bubblewrap_sha256":"0".repeat(64),
-        "cgroup":"/unused/cgroup", "executable_bytes":1024,
+        "cgroup":f.root.join("cgroups"), "executable_bytes":1024,
         "rust_build":{"operation_id":"restart","volume":"/unused", "device":"0:1", "filesystem":"ext4", "reserve_bytes":1,
             "sources":{},"source_mount":"/unused/source", "snapshots":"/unused/snapshots","artifacts":"/unused/artifacts",
             "target":"/unused/target","cargo_home":"/unused/cargo-home","scratch":"/unused/scratch","source_bytes":1,"source_files":1}
@@ -327,6 +356,85 @@ fn managed_builds_queue_across_principals_until_native_cleanup_and_do_not_replay
             .begin_queued(&f.target, &fourth.job_id, now())
             .unwrap()
             .is_some()
+    );
+    ledger
+        .finish(
+            &fourth.job_id,
+            JobState::Completed,
+            true,
+            now(),
+            "observed cleanup".into(),
+        )
+        .unwrap();
+    let ledger = std::sync::Arc::new(std::sync::Mutex::new(ledger));
+    let failed = submit(&mut ledger.lock().unwrap(), "pre-spawn-failure", "grant");
+    let queued = submit(
+        &mut ledger.lock().unwrap(),
+        "after-pre-spawn-failure",
+        "lens",
+    );
+    // The cgroup parent is absent. The native backend reaches create_dir,
+    // observes the job cgroup absent and records a proven launch refusal.
+    runtime
+        .execute(&f.target, ledger.clone(), &failed.job_id, &[])
+        .unwrap();
+    let refused = ledger.lock().unwrap().observe(&failed.job_id).unwrap();
+    assert_eq!(refused.state, JobState::Failed);
+    let native = refused.native.unwrap();
+    assert!(native.processes_stopped);
+    assert!(native.termination_reason.contains("launch_refused"));
+    assert!(
+        native
+            .termination_reason
+            .contains("No such file or directory")
+    );
+    assert!(!f.root.join("cgroups").exists());
+    assert!(
+        ledger
+            .lock()
+            .unwrap()
+            .begin_queued(&f.target, &queued.job_id, now())
+            .unwrap()
+            .is_some()
+    );
+    ledger
+        .lock()
+        .unwrap()
+        .finish(
+            &queued.job_id,
+            JobState::Completed,
+            true,
+            now(),
+            "observed cleanup".into(),
+        )
+        .unwrap();
+
+    // An ordinary directory is not a cgroup. Missing kernel cleanup evidence
+    // must keep the reservation, even though no child or output was recorded.
+    fs::create_dir(f.root.join("cgroups")).unwrap();
+    let unknown = submit(&mut ledger.lock().unwrap(), "unconfirmed-cleanup", "grant");
+    let blocked = submit(
+        &mut ledger.lock().unwrap(),
+        "after-unconfirmed-cleanup",
+        "lens",
+    );
+    assert!(
+        runtime
+            .execute(&f.target, ledger.clone(), &unknown.job_id, &[])
+            .is_err()
+    );
+    let uncertain = ledger.lock().unwrap().observe(&unknown.job_id).unwrap();
+    assert_eq!(uncertain.state, JobState::Uncertain);
+    assert!(uncertain.process.is_none());
+    assert_eq!(uncertain.output_bytes, 0);
+    assert!(uncertain.detail.contains("pre-spawn cleanup unconfirmed"));
+    assert!(
+        ledger
+            .lock()
+            .unwrap()
+            .begin_queued(&f.target, &blocked.job_id, now())
+            .unwrap()
+            .is_none()
     );
 }
 

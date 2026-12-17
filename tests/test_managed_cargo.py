@@ -138,11 +138,29 @@ def test_safe_formatting_and_help_use_the_existing_local_toolchain(tmp_path):
     shim.parent.mkdir(parents=True)
     shim.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
     shim.chmod(0o700)
-    for arguments in [["fmt", "--check"], ["test", "--help"], ["+stable", "--version"]]:
+    for arguments in [["fmt", "--check"], ["test", "--help"], ["test", "-h"],
+                      ["test", "--help", "--", "--help"], ["+stable", "--version"]]:
         result = subprocess.run(["sh", str(ROOT / "contrib/cargo-managed.sh"), *arguments],
                                 env={**os.environ, "HOME": str(tmp_path)}, text=True, capture_output=True)
         assert result.returncode == 0
         assert result.stdout.splitlines() == arguments
+
+
+@pytest.mark.parametrize("toolchain", [[], ["+stable"]])
+@pytest.mark.parametrize("help_argument", ["-h", "--help"])
+def test_test_binary_help_uses_the_managed_route(tmp_path, toolchain, help_argument):
+    shim = tmp_path / ".mise/shims/cargo"
+    shim.parent.mkdir(parents=True)
+    shim.write_text("#!/bin/sh\nprintf 'local Cargo route\\n'\n")
+    shim.chmod(0o700)
+    managed = tmp_path / "managed.py"
+    managed.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+    arguments = [*toolchain, "test", "--lib", "selected_test", "--", help_argument]
+    result = subprocess.run(["sh", str(ROOT / "contrib/cargo-managed.sh"), *arguments],
+                            env={**os.environ, "HOME": str(tmp_path), "SAFEYOLO_CARGO_CLIENT": str(managed)},
+                            text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == json.dumps(arguments)
 
 
 def test_source_selection_and_unsupported_execution_fail_before_submission(tmp_path, monkeypatch):
