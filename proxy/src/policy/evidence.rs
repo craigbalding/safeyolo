@@ -255,12 +255,19 @@ impl Policy {
             .get("agent_id")?
             .as_str()
             .filter(|id| !id.is_empty())?;
-        (agents
-            .values()
-            .filter(|agent| agent["agent_id"] == id)
-            .count()
-            == 1)
-            .then_some(id)
+        (self.agent_name(id) == Some(name)).then_some(id)
+    }
+
+    /// Resolve only the requested member ID from this generation. Duplicate
+    /// IDs have no configured name, as in evidence_agent_id.
+    pub(crate) fn agent_name(&self, id: &str) -> Option<&str> {
+        if id.is_empty() {
+            return None;
+        }
+        let agents = self.native.as_ref()?.authored.get("agents")?.as_object()?;
+        let mut matching = agents.iter().filter(|(_, agent)| agent["agent_id"] == id);
+        let (name, _) = matching.next()?;
+        matching.next().is_none().then_some(name.as_str())
     }
 
     pub(crate) fn evidence_reader(

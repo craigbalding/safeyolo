@@ -197,6 +197,26 @@ pub fn build_revision() -> &'static str {
 pub(crate) type RuntimeState = Arc<RwLock<Arc<Runtime>>>;
 pub(crate) type UpgradeTasks = Arc<connection_tasks::ConnectionTasks>;
 
+/// Acquire the published policy without retaining a runtime lock. Its identity
+/// root and shared budgets stay bound to the owning runtime. Acquire again at
+/// an existing authorization check after a wait or I/O.
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "Consumers migrate in the separate #2096 children."
+    )
+)]
+pub(crate) fn active_policy(state: &RuntimeState) -> Result<Arc<policy::Policy>, Error> {
+    // DOC: docs/DEVELOPERS.md
+    state
+        .read()
+        .map_err(|_| "runtime lock is unavailable")?
+        .policy
+        .clone()
+        .ok_or_else(|| "active policy is unavailable".into())
+}
+
 /// Errors returned while preparing a task overlay for the process-owned
 /// runtime snapshot. The registry is changed only after policy and detector
 /// preparation have succeeded.
@@ -2923,6 +2943,9 @@ mod listener_reload_tests;
 
 #[cfg(test)]
 mod policy_adoption_tests;
+
+#[cfg(test)]
+mod active_policy_tests;
 
 #[cfg(test)]
 #[path = "../component-tests/runtime/native_configuration.rs"]
