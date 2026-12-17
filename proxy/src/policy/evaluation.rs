@@ -129,6 +129,7 @@ enum RuleEffect {
 /// In particular credential evaluation has no agent and gateway has no path.
 #[derive(Default)]
 struct Context<'a> {
+    now_ms: f64,
     recognized_credential: bool,
     agent: Option<&'a str>,
     port: Option<u16>,
@@ -222,6 +223,7 @@ impl Condition {
 
 #[derive(Clone, Debug)]
 struct Rule {
+    expires_at_ms: Option<f64>,
     unknown_credential_prompt: bool,
     action: Action,
     generated_route: bool,
@@ -233,6 +235,9 @@ struct Rule {
 }
 
 impl Rule {
+    fn active_at(&self, now_ms: f64) -> bool {
+        self.expires_at_ms.is_none_or(|deadline| now_ms < deadline)
+    }
     fn exact(&self) -> bool {
         exact_resource(&self.resource)
     }
@@ -302,6 +307,7 @@ const ADDON_NAMES: [&str; ADDON_COUNT] = [
 
 #[derive(Clone, Default, Debug)]
 struct Override {
+    expires_at_ms: Option<f64>,
     pattern: String,
     bypass: [bool; ADDON_COUNT],
     enabled: [Option<bool>; ADDON_COUNT],
@@ -375,6 +381,13 @@ impl Evaluation {
         self.sort();
         Ok(())
     }
+    /// Apply compiled host deadlines to the corresponding addon overrides.
+    pub fn set_host_expiry<'a>(&mut self, deadlines: impl Iterator<Item = (&'a str, f64)>) {
+        let deadlines: std::collections::HashMap<_, _> = deadlines.collect();
+        for entry in &mut self.domains {
+            entry.expires_at_ms = deadlines.get(entry.pattern.as_str()).copied();
+        }
+    }
     /// Compile one schema-validated permission. `simple` records canonical
     /// extraction; generated and unknown defaults retain their authored origin.
     pub fn push_permission(
@@ -383,6 +396,7 @@ impl Evaluation {
         generated: bool,
         simple: bool,
         unknown_credential_prompt: bool,
+        expires_at_ms: Option<f64>,
     ) -> Result<()> {
         let raw = object(permission, "permission")?;
         if simple {
@@ -404,6 +418,7 @@ impl Evaluation {
                 _ => return Ok(()),
             };
             self.rules.push(Rule {
+                expires_at_ms,
                 unknown_credential_prompt,
                 action,
                 generated_route: generated,
@@ -515,6 +530,7 @@ impl Evaluation {
             }
         }
         self.rules.push(Rule {
+            expires_at_ms,
             unknown_credential_prompt,
             action,
             generated_route: generated,
@@ -536,7 +552,11 @@ impl Evaluation {
     ) -> Option<&'a Rule> {
         let task = task.map_or(&[][..], |task| task.rules.as_slice());
         let task_exact = task.iter().any(|rule| {
-            rule.action == action && rule.exact() && !rule.simple() && rule.resource == resource
+            rule.active_at(context.now_ms)
+                && rule.action == action
+                && rule.exact()
+                && !rule.simple()
+                && rule.resource == resource
         });
         let candidates = || {
             task.iter()
@@ -544,6 +564,7 @@ impl Evaluation {
                     !(task_exact && rule.exact() && !rule.simple() && rule.resource == resource)
                 }))
                 .filter(|rule| rule.action == action)
+                .filter(|rule| rule.active_at(context.now_ms))
                 .filter(|rule| !(context.recognized_credential && rule.unknown_credential_prompt))
         };
         let matches = |rule: &&Rule, agent: bool, exact: bool, port_only: bool| {
@@ -608,6 +629,7 @@ impl Evaluation {
             });
         }
         let context = Context {
+            now_ms,
             agent: request.agent,
             port: request.port,
             method: request.method,
@@ -736,6 +758,7 @@ impl Evaluation {
             return Err(invalid("budget timestamp must be finite"));
         }
         let context = Context {
+            now_ms,
             recognized_credential,
             credential_type: request.credential_type,
             credential_hmac: request.credential_hmac.unwrap_or(""),
@@ -791,9 +814,11 @@ impl Evaluation {
         &self,
         request: RiskyRouteRequest<'_>,
         task: Option<&Self>,
+        now_ms: f64,
     ) -> Decision {
         self.evaluations.fetch_add(1, Ordering::Relaxed);
         let context = Context {
+            now_ms,
             service: request.service,
             agent: Some(request.agent),
             account: request.account,
@@ -816,9 +841,11 @@ impl Evaluation {
         &self,
         request: GatewayRequest<'_>,
         task: Option<&Self>,
+        now_ms: f64,
     ) -> Decision {
         self.evaluations.fetch_add(1, Ordering::Relaxed);
         let context = Context {
+            now_ms,
             service: request.service,
             capability: request.capability,
             agent: Some(request.agent),
@@ -896,18 +923,25 @@ impl Evaluation {
         domain: Option<&str>,
         client: Option<&str>,
         task: Option<&Self>,
+        now_ms: f64,
     ) -> bool {
         let index = addon.index();
         let required = self.required[index];
         if let Some(domain) = domain.filter(|domain| !domain.is_empty()) {
             for entry in &self.domains {
-                if host_matches(domain, &entry.pattern) && entry.bypass[index] {
+                if entry.expires_at_ms.is_none_or(|deadline| now_ms < deadline)
+                    && host_matches(domain, &entry.pattern)
+                    && entry.bypass[index]
+                {
                     return required;
                 }
             }
             if let Some(task) = task {
                 for entry in &task.domains {
-                    if host_matches(domain, &entry.pattern) && entry.bypass[index] {
+                    if entry.expires_at_ms.is_none_or(|deadline| now_ms < deadline)
+                        && host_matches(domain, &entry.pattern)
+                        && entry.bypass[index]
+                    {
                         return required;
                     }
                 }
@@ -925,7 +959,8 @@ impl Evaluation {
         let mut enabled = self.enabled[index];
         if let Some(domain) = domain.filter(|domain| !domain.is_empty()) {
             for entry in &self.domains {
-                if host_matches(domain, &entry.pattern)
+                if entry.expires_at_ms.is_none_or(|deadline| now_ms < deadline)
+                    && host_matches(domain, &entry.pattern)
                     && let Some(value) = entry.enabled[index]
                 {
                     enabled = value;
@@ -990,6 +1025,7 @@ fn addon_enabled_values(addons: Option<&Value>) -> Result<[Option<bool>; ADDON_C
 
 fn parse_override(pattern: &str, fields: &Map<String, Value>) -> Result<Override> {
     Ok(Override {
+        expires_at_ms: None,
         pattern: pattern.into(),
         bypass: fields
             .get("bypass")

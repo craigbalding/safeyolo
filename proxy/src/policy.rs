@@ -156,9 +156,11 @@ pub struct Policy {
     task: Option<TaskPolicy>,
 }
 
+type HostListReferences = Vec<(Option<String>, Option<f64>)>;
+
 /// The shared list compiler retains the exact inputs and interpreted members
 /// of the published policy. Native show compares these inputs without reload.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 struct HostList {
     path: PathBuf,
     source: zeroize::Zeroizing<String>,
@@ -166,12 +168,16 @@ struct HostList {
     managed: Option<crate::policy_feeds::List>,
     /// None means a global host reference; otherwise only these agents use it.
     agents: Option<Vec<String>>,
+    /// Each reference retains its own agent and deadline. A shared feed can
+    /// outlive one reference while another reference still needs its guard.
+    references: HostListReferences,
 }
 impl HostList {
-    fn applies(&self, agent: Option<&str>) -> bool {
-        self.agents
-            .as_ref()
-            .is_none_or(|agents| agent.is_some_and(|agent| agents.iter().any(|name| name == agent)))
+    fn applies(&self, agent: Option<&str>, now_ms: f64) -> bool {
+        self.references.iter().any(|(scope, deadline)| {
+            scope.as_deref().is_none_or(|scope| Some(scope) == agent)
+                && deadline.is_none_or(|deadline| now_ms < deadline)
+        })
     }
 }
 
@@ -623,6 +629,7 @@ impl Policy {
                             }),
                             &mut view,
                             false,
+                            None,
                         )?;
                     }
                     if let Some(hosts) = config.get("hosts") {
@@ -641,6 +648,7 @@ impl Policy {
                 permissions,
                 &mut view,
                 &timestamps.projected(&["permissions"]),
+                None,
             )?;
         }
         if !is_task {
@@ -671,6 +679,20 @@ impl Policy {
         let baseline = view.finish()?;
         let fields = baseline.value.as_object().expect("canonical baseline");
         policy.evaluation.configure(fields)?;
+        policy.evaluation.set_host_expiry(
+            document
+                .get("hosts")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter(|(pattern, config)| {
+                    pattern.as_str() != "*"
+                        && (config.get("bypass").is_some() || config.get("addons").is_some())
+                })
+                .filter_map(|(pattern, config)| {
+                    host_expiry_ms(config).map(|deadline| (pattern.as_str(), deadline))
+                }),
+        );
         policy.baseline = Some(Arc::new(baseline));
         Ok(policy)
     }
@@ -706,6 +728,7 @@ impl Policy {
             return Err(invalid("hosts must be a mapping"));
         }
         for (pattern, config) in hosts {
+            let expires_at_ms = host_expiry_ms(config);
             if timestamps.key_at(&[pattern]).is_some() {
                 return Err(invalid("host keys must be strings"));
             }
@@ -803,6 +826,7 @@ impl Policy {
                     "budget":if effect == "allow" {rate} else {None}, "condition":condition()}),
                     view,
                     false,
+                    expires_at_ms,
                 )?;
                 continue;
             }
@@ -841,6 +865,7 @@ impl Policy {
                     false,
                     &TimestampPaths::default(),
                     credential["effect"] == "prompt",
+                    expires_at_ms,
                 )?;
                 // The host-wide unknown-credential default is distinct from
                 // an explicit credential permission. Recognized issuer exchanges
@@ -851,10 +876,10 @@ impl Policy {
                 && matches!(effect, "allow" | "deny" | "prompt")
                 && (effect != "allow" || rate.is_none())
             {
-                self.emit_permission(&serde_json::json!({"action":"network:request", "resource":resource, "effect":effect, "condition":condition()}), view, false)?;
+                self.emit_permission(&serde_json::json!({"action":"network:request", "resource":resource, "effect":effect, "condition":condition()}), view, false, expires_at_ms)?;
             }
             if let Some(rate) = rate {
-                self.emit_permission(&serde_json::json!({"action":"network:request", "resource":resource, "effect":"budget", "budget":rate, "condition":condition()}), view, false)?;
+                self.emit_permission(&serde_json::json!({"action":"network:request", "resource":resource, "effect":"budget", "budget":rate, "condition":condition()}), view, false, expires_at_ms)?;
             }
             // The source agent compiler emits network rules before credentials.
             if agent.is_some()
@@ -866,6 +891,7 @@ impl Policy {
                     false,
                     &TimestampPaths::default(),
                     credential["effect"] == "prompt",
+                    expires_at_ms,
                 )?;
             }
             if agent.is_none()
@@ -891,7 +917,12 @@ impl Policy {
             if let Some(rules) = config.get("rules")
                 && agent.is_none()
             {
-                self.compile_iam(rules, view, &config_timestamps.projected(&["rules"]))?;
+                self.compile_iam(
+                    rules,
+                    view,
+                    &config_timestamps.projected(&["rules"]),
+                    expires_at_ms,
+                )?;
             }
         }
         Ok(())
@@ -941,7 +972,7 @@ impl Policy {
             if !condition.is_empty() {
                 permission["condition"] = Value::Object(condition);
             }
-            self.emit_permission(&permission, view, false)?;
+            self.emit_permission(&permission, view, false, None)?;
         }
         Ok(())
     }
@@ -974,7 +1005,7 @@ impl Policy {
     ) {
         let permission = serde_json::json!({"action":"gateway:request", "resource":format!("{}:{}", route.service, route.path),
             "effect":"allow", "condition":{"agent":route.agent, "method":route.methods, "capability":route.capability}});
-        self.emit_permission(&permission, view, true)
+        self.emit_permission(&permission, view, true, None)
             .expect("typed compiled route matches the permission schema");
     }
 
@@ -983,6 +1014,7 @@ impl Policy {
         permissions: &Value,
         view: &mut BaselineBuilder,
         timestamps: &TimestampPaths,
+        expires_at_ms: Option<f64>,
     ) -> Result<()> {
         if timestamps.value_at(&[]).is_some() {
             return Err(invalid("permissions must be an array"));
@@ -993,11 +1025,13 @@ impl Policy {
             .iter()
             .enumerate()
         {
-            self.emit_typed_permission(
+            self.emit_typed_permission_origin(
                 permission,
                 view,
                 false,
                 &timestamps.projected(&[&index.to_string()]),
+                false,
+                expires_at_ms,
             )?;
         }
         Ok(())
@@ -1008,18 +1042,16 @@ impl Policy {
         permission: &Value,
         view: &mut BaselineBuilder,
         generated: bool,
+        expires_at_ms: Option<f64>,
     ) -> Result<()> {
-        self.emit_typed_permission(permission, view, generated, &TimestampPaths::default())
-    }
-
-    fn emit_typed_permission(
-        &mut self,
-        permission: &Value,
-        view: &mut BaselineBuilder,
-        generated: bool,
-        timestamps: &TimestampPaths,
-    ) -> Result<()> {
-        self.emit_typed_permission_origin(permission, view, generated, timestamps, false)
+        self.emit_typed_permission_origin(
+            permission,
+            view,
+            generated,
+            &TimestampPaths::default(),
+            false,
+            expires_at_ms,
+        )
     }
 
     fn emit_typed_permission_origin(
@@ -1029,6 +1061,7 @@ impl Policy {
         generated: bool,
         timestamps: &TimestampPaths,
         unknown_default: bool,
+        expires_at_ms: Option<f64>,
     ) -> Result<()> {
         if timestamps.value_at(&[]).is_some() {
             return Err(invalid("permission must be a mapping"));
@@ -1041,15 +1074,24 @@ impl Policy {
             {
                 return Ok(());
             }
-            return self
-                .evaluation
-                .push_permission(permission, generated, true, unknown_default);
+            return self.evaluation.push_permission(
+                permission,
+                generated,
+                true,
+                unknown_default,
+                expires_at_ms,
+            );
         }
         source::validate_permission_timestamps(timestamps, false)?;
         let permission = baseline::permission(permission)?;
         view.push(permission.clone(), generated);
-        self.evaluation
-            .push_permission(&permission, generated, false, unknown_default)
+        self.evaluation.push_permission(
+            &permission,
+            generated,
+            false,
+            unknown_default,
+            expires_at_ms,
+        )
     }
 
     fn task_evaluation(&self) -> Option<&Evaluation> {
@@ -1076,7 +1118,7 @@ impl Policy {
             .list_files
             .iter()
             .find(|(_, list)| {
-                list.applies(request.agent)
+                list.applies(request.agent, now_ms)
                     && list
                         .managed
                         .as_ref()
@@ -1086,7 +1128,7 @@ impl Policy {
         let canonical_host = self
             .list_files
             .values()
-            .filter(|list| list.applies(request.agent))
+            .filter(|list| list.applies(request.agent, now_ms))
             .filter_map(|list| list.managed.as_ref())
             .find_map(|feed| feed.canonical_member(request.host));
         let request = NetworkRequest {
@@ -1127,11 +1169,11 @@ impl Policy {
     }
     pub fn evaluate_risky_route(&self, request: RiskyRouteRequest<'_>) -> Decision {
         self.evaluation
-            .evaluate_risky_route(request, self.task_evaluation())
+            .evaluate_risky_route(request, self.task_evaluation(), current_time_ms())
     }
     pub fn evaluate_gateway_request(&self, request: GatewayRequest<'_>) -> Decision {
         self.evaluation
-            .evaluate_gateway_request(request, self.task_evaluation())
+            .evaluate_gateway_request(request, self.task_evaluation(), current_time_ms())
     }
     pub(crate) fn gateway_path_patterns(&self, request: GatewayRequest<'_>) -> (Vec<String>, bool) {
         self.evaluation
@@ -1149,8 +1191,13 @@ impl Policy {
         domain: Option<&str>,
         client: Option<&str>,
     ) -> bool {
-        self.evaluation
-            .is_addon_enabled(addon, domain, client, self.task_evaluation())
+        self.evaluation.is_addon_enabled(
+            addon,
+            domain,
+            client,
+            self.task_evaluation(),
+            current_time_ms(),
+        )
     }
     pub fn reset_budgets(
         &self,
@@ -1374,6 +1421,9 @@ fn expand_host_lists(
             }
         }
         if let Some(previous) = loaded.get_mut(&name) {
+            previous
+                .references
+                .push((agent.map(str::to_owned), host_expiry_ms(&config)));
             if let (Some(agents), Some(agent)) = (&mut previous.agents, agent) {
                 if !agents.iter().any(|name| name == agent) {
                     agents.push(agent.into());
@@ -1390,6 +1440,7 @@ fn expand_host_lists(
                     hosts: members,
                     managed,
                     agents: agent.map(|agent| vec![agent.into()]),
+                    references: vec![(agent.map(str::to_owned), host_expiry_ms(&config))],
                 },
             );
         }
@@ -1441,6 +1492,14 @@ pub fn current_time_ms() -> f64 {
 }
 
 pub(crate) type ExpiredHosts = Vec<(Option<String>, String)>;
+
+fn host_expiry_ms(config: &Value) -> Option<f64> {
+    config
+        .get("expires")?
+        .as_str()
+        .and_then(parse_expiry)
+        .map(|expiry| expiry.unix_timestamp_nanos() as f64 / 1_000_000.0)
+}
 
 pub(crate) fn expired_host_entries(document: &Value, now_ms: f64) -> Result<ExpiredHosts> {
     if !now_ms.is_finite() {
@@ -2000,5 +2059,376 @@ mod task_activation_tests {
 impl safeyolo_circuits::CircuitPolicy for Policy {
     fn circuit_settings(&self) -> safeyolo_circuits::CircuitSettings<'_> {
         self.circuit_settings()
+    }
+}
+
+#[cfg(test)]
+mod host_rule_expiry_tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn host_rule_expiry_uses_live_decision_time_without_watcher_or_source() {
+        use super::{Effect, NetworkRequest, Policy};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("policy.toml");
+        let list = path.with_file_name("temporary.txt");
+        std::fs::write(&list, "listed.invalid\n").unwrap();
+        let source = r#"budget=1000
+[lists]
+temporary='temporary.txt'
+[hosts]
+'*'={egress='prompt'}
+'allow.invalid'={egress='allow',expires=2030-01-01T00:00:00Z}
+'deny.invalid'={egress='deny',expires=2030-01-01T00:00:00Z}
+'$temporary'={egress='allow',expires=2030-01-01T00:00:00Z}
+'meter.invalid'={rate=10}
+[controls.credentials]
+enabled=false
+"#;
+        std::fs::write(&path, source).unwrap();
+        let config: crate::Config =
+            serde_json::from_value(serde_json::json!({"native_product":true,
+        "policy_file":path,"data_dir":root.path().join("data"),
+        "listeners":[{"agent_id":"worker","socket_path":root.path().join("worker.sock")}],
+        "admin_port":0,"readiness_file":root.path().join("ready"),
+        "audit_log_path":root.path().join("audit.jsonl"),"flow_store_enabled":false,
+        "circuit_breaker_enabled":false}))
+            .unwrap();
+        let proxy = crate::Proxy::start(config).await.unwrap();
+        let active = proxy.runtime.read().unwrap().policy.clone().unwrap();
+        let boundary = 1_893_456_000_000.;
+        let preview = Policy::native_source(source, &path, None, boundary - 1.).unwrap();
+        let request = |host| NetworkRequest {
+            agent: Some("worker"),
+            host,
+            port: Some(443),
+            method: "GET",
+            path: "/",
+        };
+        for policy in [&*active, &preview] {
+            for _ in 0..2 {
+                assert_eq!(
+                    policy
+                        .evaluate(request("meter.invalid"), boundary - 1., true)
+                        .unwrap()
+                        .effect,
+                    Effect::Allow
+                );
+            }
+        }
+        // Proxy's caller drives the watcher. Do not drive it during these decisions.
+        assert!(proxy.policy_check_at.is_some());
+        for unavailable in [false, true] {
+            if unavailable {
+                std::fs::remove_file(&path).unwrap();
+                std::fs::remove_file(&list).unwrap();
+            }
+            for now in [boundary - 1., boundary, boundary + 1.] {
+                for (host, before) in [
+                    ("allow.invalid", Effect::Allow),
+                    ("deny.invalid", Effect::Deny),
+                    ("listed.invalid", Effect::Allow),
+                ] {
+                    let expected = if now < boundary {
+                        before
+                    } else {
+                        Effect::Prompt
+                    };
+                    let live = active.evaluate(request(host), now, false).unwrap();
+                    let offline = preview.evaluate(request(host), now, false).unwrap();
+                    assert_eq!(
+                        live.effect, expected,
+                        "{host}, {now}, unavailable={unavailable}"
+                    );
+                    assert_eq!(live, offline);
+                }
+            }
+            assert!(Arc::ptr_eq(
+                &active,
+                proxy.runtime.read().unwrap().policy.as_ref().unwrap()
+            ));
+            assert_eq!(
+                active
+                    .evaluate(request("meter.invalid"), boundary + 1., true)
+                    .unwrap()
+                    .effect,
+                Effect::BudgetExceeded,
+                "expiry must preserve consumed budgets"
+            );
+            if !unavailable {
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+            }
+        }
+        proxy.shutdown().await;
+    }
+
+    #[test]
+    fn host_rule_expiry_survives_native_compilation_and_list_expansion() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("policy.toml");
+        std::fs::write(
+            root.path().join("temporary.txt"),
+            "listed.invalid\n*.listed.invalid\n",
+        )
+        .unwrap();
+        let boundary = 1_893_456_000_000.;
+        for (effect, fallback) in [("allow", "deny"), ("deny", "allow")] {
+            let source = format!(
+                r#"[lists]
+    temporary='temporary.txt'
+    [hosts]
+    '*'={{egress='{fallback}'}}
+    'global.invalid'={{egress='{effect}',expires=2030-01-01T00:00:00Z}}
+    '*.wild.invalid'={{egress='{effect}',expires='2030-01-01T01:00:00+01:00'}}
+    'endpoint.invalid:22'={{egress='{effect}',expires=2030-01-01T00:00:00Z}}
+    'agent.invalid'={{egress='{fallback}'}}
+    'sub.agent-wild.invalid'={{egress='{fallback}'}}
+    '$temporary'={{egress='{effect}',expires=2030-01-01T00:00:00Z}}
+    [agents.alice.hosts]
+    'agent.invalid'={{egress='{effect}',expires=2030-01-01T00:00:00Z}}
+    '*.agent-wild.invalid'={{egress='{effect}',expires=2030-01-01T00:00:00Z}}
+    'agent-port.invalid:22'={{egress='{effect}',expires=2030-01-01T00:00:00Z}}
+    "#
+            );
+            let policy = Policy::native_source(&source, &path, None, boundary - 1.).unwrap();
+            for now in [boundary - 1., boundary, boundary + 1.] {
+                for (host, agent, port, temporary) in [
+                    ("global.invalid", None, 443, true),
+                    ("sub.wild.invalid", None, 443, true),
+                    ("endpoint.invalid", None, 22, true),
+                    ("endpoint.invalid", None, 443, false),
+                    ("agent.invalid", Some("alice"), 443, true),
+                    ("agent.invalid", Some("bob"), 443, false),
+                    ("sub.agent-wild.invalid", Some("alice"), 443, true),
+                    ("sub.agent-wild.invalid", Some("bob"), 443, false),
+                    ("agent-port.invalid", Some("alice"), 22, true),
+                    ("agent-port.invalid", Some("bob"), 22, false),
+                    ("agent-port.invalid", Some("alice"), 443, false),
+                    ("listed.invalid", None, 443, true),
+                    ("sub.listed.invalid", None, 443, true),
+                ] {
+                    let expected = if temporary && now < boundary {
+                        effect
+                    } else {
+                        fallback
+                    };
+                    let decision = policy
+                        .evaluate(
+                            NetworkRequest {
+                                agent,
+                                host,
+                                port: Some(port),
+                                method: "GET",
+                                path: "/",
+                            },
+                            now,
+                            false,
+                        )
+                        .unwrap();
+                    assert_eq!(
+                        decision.effect,
+                        if expected == "allow" {
+                            Effect::Allow
+                        } else {
+                            Effect::Deny
+                        },
+                        "{host}:{port}, {agent:?}, {now}, temporary {effect}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn host_rule_expiry_stops_only_the_expired_managed_list_guard() {
+        let root = tempfile::tempdir().unwrap();
+        crate::policy_feeds::tests::write_check_feed(root.path(), "version", "member.invalid", 10);
+        std::fs::remove_file(crate::policy_feeds::snapshot_path(root.path(), "test").unwrap())
+            .unwrap();
+        let path = root.path().join("policy.toml");
+        let source = r#"[lists]
+    temporary={feed='test'}
+    [hosts]
+    '*'={egress='allow'}
+    '$temporary'={egress='deny',expires=2030-01-01T00:00:00Z}
+    [agents.bob.hosts]
+    '$temporary'={egress='deny',expires=2030-01-01T00:01:00Z}
+    "#;
+        let boundary = 1_893_456_000_000.;
+        let policy = Policy::native_source(source, &path, None, boundary - 1.).unwrap();
+        std::fs::write(&path, source).unwrap();
+        let run = crate::host_runs::AgentRun {
+            agent: "alice".into(),
+            agent_id: "ag-fixture".into(),
+            run_id: "11111111111111111111111111111111".into(),
+        };
+        let captured = policy
+            .full_snapshot(source, &path, "sy-fixture", &run)
+            .unwrap();
+        std::fs::remove_file(root.path().join("policy-feeds.toml")).unwrap();
+        let (preview, _) = captured
+            .compile_assessment(source, None, boundary - 1.)
+            .unwrap();
+        let preview = preview.unwrap();
+        let changed = source.replace("2030-01-01T00:00:00Z", "2030-01-01T00:02:00Z");
+        let (extended, _) = captured
+            .compile_assessment(&changed, None, boundary - 1.)
+            .unwrap();
+        let extended = extended.unwrap();
+        for now in [boundary - 1., boundary, boundary + 1., boundary + 60_000.] {
+            for agent in ["alice", "bob"] {
+                let deadline = if agent == "bob" {
+                    boundary + 60_000.
+                } else {
+                    boundary
+                };
+                let decision = policy
+                    .evaluate(
+                        NetworkRequest {
+                            agent: Some(agent),
+                            host: "unrelated.invalid",
+                            port: Some(443),
+                            method: "GET",
+                            path: "/",
+                        },
+                        now,
+                        false,
+                    )
+                    .unwrap();
+                assert_eq!(
+                    decision.effect,
+                    if now < deadline {
+                        Effect::Deny
+                    } else {
+                        Effect::Allow
+                    },
+                    "{agent}, {now}"
+                );
+                assert_eq!(
+                    decision.matched_resource.as_deref(),
+                    Some(if now < deadline { "$temporary" } else { "*" })
+                );
+                let request = NetworkRequest {
+                    agent: Some(agent),
+                    host: "unrelated.invalid",
+                    port: Some(443),
+                    method: "GET",
+                    path: "/",
+                };
+                assert_eq!(preview.evaluate(request, now, false).unwrap(), decision);
+                assert_eq!(
+                    extended.evaluate(request, now, false).unwrap().effect,
+                    Effect::Deny,
+                    "the proposed global reference still applies at {now}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn host_rule_expiry_covers_nested_permissions_credentials_and_addon_overrides() {
+        let source = r#"[hosts]
+'*'={egress='allow',rules=[{action='credential:use',resource='*',effect='deny'}]}
+'addons.invalid'={egress='allow',exceptions=['credentials'],expires=2030-01-01T00:00:00Z}
+'disabled.invalid'={exceptions=['patterns'],expires=2030-01-01T00:00:00Z}
+'credentials.invalid'={rules=[{action='credential:use',resource='credentials.invalid/*',effect='allow',condition={credential='fixture:*'}}],expires=2030-01-01T00:00:00Z}
+'nested.invalid'={expires=2030-01-01T00:00:00Z,rules=[{action='network:request',resource='nested.invalid/*',effect='deny'},{action='gateway:request',resource='svc:/temporary',effect='allow'},{action='gateway:risky_route',resource='*',effect='allow'}]}
+"#;
+        let boundary = 1_893_456_000_000.;
+        let policy = Policy::native_source(
+            source,
+            Path::new("/unused/policy.toml"),
+            None,
+            boundary - 1.,
+        )
+        .unwrap();
+        for now in [boundary - 1., boundary, boundary + 1.] {
+            let active = now < boundary;
+            assert_eq!(
+                policy
+                    .evaluate(
+                        NetworkRequest {
+                            agent: None,
+                            host: "nested.invalid",
+                            port: Some(443),
+                            method: "GET",
+                            path: "/"
+                        },
+                        now,
+                        false
+                    )
+                    .unwrap()
+                    .effect,
+                if active { Effect::Deny } else { Effect::Allow }
+            );
+            assert_eq!(
+                policy
+                    .evaluate_credential(
+                        CredentialRequest {
+                            credential_type: "fixture",
+                            destination: "credentials.invalid",
+                            path: "/",
+                            credential_hmac: None
+                        },
+                        now
+                    )
+                    .unwrap()
+                    .effect,
+                if active { Effect::Allow } else { Effect::Deny }
+            );
+            assert_eq!(
+                policy
+                    .evaluation
+                    .evaluate_gateway_request(
+                        GatewayRequest {
+                            service: "svc",
+                            capability: "read",
+                            agent: "alice",
+                            method: "GET",
+                            path: "/temporary"
+                        },
+                        None,
+                        now
+                    )
+                    .effect,
+                if active { Effect::Allow } else { Effect::Deny }
+            );
+            assert_eq!(
+                policy
+                    .evaluation
+                    .evaluate_risky_route(
+                        RiskyRouteRequest {
+                            service: "svc",
+                            agent: "alice",
+                            account: "default",
+                            tactics: &[],
+                            enables: &[],
+                            irreversible: false,
+                            method: "GET",
+                            path: "/"
+                        },
+                        None,
+                        now
+                    )
+                    .effect,
+                if active {
+                    Effect::Allow
+                } else {
+                    Effect::Prompt
+                }
+            );
+            for (addon, host) in [
+                (Addon::CredentialGuard, "addons.invalid"),
+                (Addon::PatternScanner, "disabled.invalid"),
+            ] {
+                assert_eq!(
+                    policy
+                        .evaluation
+                        .is_addon_enabled(addon, Some(host), None, None, now),
+                    !active,
+                    "{host}, {now}"
+                );
+            }
+        }
     }
 }

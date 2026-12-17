@@ -465,8 +465,10 @@ impl RetainedPolicySnapshot {
         let (mut document, context) = super::parse_toml_for_edit(source)?;
         let (values, _) = super::parse_toml_with_timestamps(source)?;
         let mut dependencies = Vec::new();
-        let mut resolved_lists: std::collections::BTreeMap<String, (Value, Option<Vec<String>>)> =
-            Default::default();
+        let mut resolved_lists: std::collections::BTreeMap<
+            String,
+            (Value, Option<Vec<String>>, super::HostListReferences),
+        > = Default::default();
         let mut references: Vec<_> = document
             .get("hosts")
             .and_then(toml_edit::Item::as_table_like)
@@ -520,9 +522,15 @@ impl RetainedPolicySnapshot {
                 missing = true;
                 continue;
             };
+            let config_value = match agent.as_deref() {
+                Some(agent) => &values["agents"][agent]["hosts"][&host],
+                None => &values["hosts"][&host],
+            };
+            let reference = (agent.clone(), super::host_expiry_ms(config_value));
             resolved_lists
                 .entry(name.clone())
-                .and_modify(|(_, scopes)| {
+                .and_modify(|(_, scopes, references)| {
+                    references.push(reference.clone());
                     if let (Some(scopes), Some(agent)) = (scopes.as_mut(), agent.as_ref()) {
                         if !scopes.contains(agent) {
                             scopes.push(agent.clone());
@@ -535,6 +543,7 @@ impl RetainedPolicySnapshot {
                     (
                         accepted.clone(),
                         agent.as_ref().map(|agent| vec![agent.clone()]),
+                        vec![reference],
                     )
                 });
             let hosts = if let Some(agent) = &agent {
@@ -599,7 +608,7 @@ impl RetainedPolicySnapshot {
         // rules retain the captured expansion compiled above.
         let native = policy.native.as_mut().expect("native assessment");
         native.authored = authored;
-        for (name, (input, agents)) in resolved_lists {
+        for (name, (input, agents, references)) in resolved_lists {
             let managed = serde_json::from_value(input["managed"].clone())
                 .map_err(|_| invalid("captured managed list unavailable"))?;
             let hosts = serde_json::from_value(input["entries"].clone())
@@ -612,6 +621,7 @@ impl RetainedPolicySnapshot {
                     hosts,
                     managed,
                     agents,
+                    references,
                 },
             );
         }

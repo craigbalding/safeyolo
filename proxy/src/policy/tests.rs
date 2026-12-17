@@ -9,7 +9,7 @@ pub(super) fn evaluation(source: &str) -> Result<Evaluation> {
             .and_then(Value::as_u64),
     );
     for permission in document["permissions"].as_array().into_iter().flatten() {
-        policy.push_permission(permission, false, false, false)?;
+        policy.push_permission(permission, false, false, false, None)?;
     }
     policy.sort();
     Ok(policy)
@@ -53,6 +53,7 @@ fn network_rule_precedence_preserves_agents_ports_simple_denials_and_task_overri
             false,
             true,
             false,
+            None,
         )
         .unwrap();
     baseline.sort();
@@ -305,6 +306,7 @@ fn recognized_credentials_skip_only_the_unknown_default() {
             false,
             false,
             true,
+            None,
         )
         .unwrap();
     let request = CredentialRequest {
@@ -324,7 +326,7 @@ fn recognized_credentials_skip_only_the_unknown_default() {
             .effect,
         Effect::Allow
     );
-    policy.push_permission(&json!({"action":"credential:use","resource":"api.invalid/*","effect":"deny","condition":{"credential":"hmac:one"}}), false, false, false).unwrap();
+    policy.push_permission(&json!({"action":"credential:use","resource":"api.invalid/*","effect":"deny","condition":{"credential":"hmac:one"}}), false, false, false, None).unwrap();
     policy.sort();
     assert_eq!(
         policy
@@ -400,7 +402,8 @@ fn gateway_routes_keep_literal_paths_missing_condition_context_and_raw_budgets()
                         method: "GET",
                         path
                     },
-                    None
+                    None,
+                    0.
                 )
                 .effect,
             expected
@@ -421,6 +424,7 @@ fn generated_route_replacement_keeps_authored_rules() {
             true,
             false,
             false,
+            None,
         )
         .unwrap();
     policy.remove_generated_routes();
@@ -434,7 +438,7 @@ fn generated_route_replacement_keeps_authored_rules() {
     };
     assert_eq!(
         policy
-            .evaluate_gateway_request(request, None)
+            .evaluate_gateway_request(request, None, 0.)
             .matched_resource
             .as_deref(),
         Some("svc:/authored")
@@ -446,7 +450,8 @@ fn generated_route_replacement_keeps_authored_rules() {
                     path: "/generated",
                     ..request
                 },
-                None
+                None,
+                0.
             )
             .matched_resource,
         None
@@ -472,7 +477,7 @@ fn required_addons_resist_task_domain_and_client_bypasses() {
             (None, None),
         ] {
             assert_eq!(
-                policy.is_addon_enabled(Addon::NetworkGuard, domain, client, Some(&task)),
+                policy.is_addon_enabled(Addon::NetworkGuard, domain, client, Some(&task), 0.),
                 expected
             );
         }
@@ -583,5 +588,134 @@ fn exhausted_limit_identifies_the_first_refusal_without_exposing_a_key() {
             );
         }
         assert_eq!(*policy.budgets.lock().unwrap(), before);
+    }
+}
+
+#[test]
+fn host_rule_expiry_filters_simple_wildcard_and_agent_rules_before_precedence() {
+    let boundary = 1000.;
+    for (effect, fallback) in [("allow", "deny"), ("deny", "allow")] {
+        for (resource, agent, simple) in [
+            ("api.invalid/*", None, true),
+            ("*.invalid/*", None, false),
+            ("api.invalid/*", Some("alice"), false),
+            ("*.invalid/*", Some("alice"), false),
+        ] {
+            let fallback_resource = if agent.is_some() {
+                "api.invalid/*"
+            } else {
+                "*"
+            };
+            let mut policy = rules(
+                json!([{"action":"network:request", "resource":fallback_resource, "effect":fallback}]),
+                None,
+            );
+            let permission = json!({"action":"network:request", "resource":resource, "effect":effect,
+                "condition":agent.map(|agent| json!({"agent":agent}))});
+            policy
+                .push_permission(&permission, false, simple, false, Some(boundary))
+                .unwrap();
+            policy.sort();
+            for now in [boundary - 1., boundary, boundary + 1.] {
+                let decision = policy
+                    .evaluate(
+                        NetworkRequest {
+                            agent: Some("alice"),
+                            ..request("api.invalid")
+                        },
+                        now,
+                        false,
+                    )
+                    .unwrap();
+                let expected = if now < boundary { effect } else { fallback };
+                assert_eq!(
+                    decision.effect,
+                    if expected == "allow" {
+                        Effect::Allow
+                    } else {
+                        Effect::Deny
+                    },
+                    "{permission} at {now}"
+                );
+                assert_eq!(
+                    decision.matched_resource.as_deref(),
+                    Some(if now < boundary {
+                        resource
+                    } else {
+                        fallback_resource
+                    })
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn host_rule_expiry_does_not_hide_the_baseline_or_change_delegation() {
+    let mut baseline = rules(
+        json!([{"action":"network:request","resource":"api.invalid/*","effect":"allow","condition":{"method":"GET"}}]),
+        None,
+    );
+    let mut task = Evaluation::new(None);
+    task.push_permission(&json!({"action":"network:request","resource":"api.invalid/*","effect":"deny","condition":{"method":"GET"}}), false, false, false, Some(1000.)).unwrap();
+    for (now, expected) in [
+        (999., Effect::Deny),
+        (1000., Effect::Allow),
+        (1001., Effect::Allow),
+    ] {
+        assert_eq!(
+            baseline
+                .evaluate_with(
+                    request("api.invalid"),
+                    now,
+                    false,
+                    Some(&task),
+                    None,
+                    |_| panic!("a non-prompt rule cannot delegate")
+                )
+                .unwrap()
+                .effect,
+            expected
+        );
+    }
+    baseline = rules(
+        json!([{"action":"network:request","resource":"*","effect":"prompt"}]),
+        None,
+    );
+    baseline
+        .push_permission(
+            &json!({"action":"network:request","resource":"api.invalid/*","effect":"deny"}),
+            false,
+            true,
+            false,
+            Some(1000.),
+        )
+        .unwrap();
+    assert_eq!(
+        baseline
+            .evaluate_with(request("api.invalid"), 999., false, None, None, |_| panic!(
+                "an active denial cannot delegate"
+            ))
+            .unwrap()
+            .effect,
+        Effect::Deny
+    );
+    for granted in [false, true] {
+        let called = std::cell::Cell::new(false);
+        assert_eq!(
+            baseline
+                .evaluate_with(request("api.invalid"), 1000., false, None, None, |_| {
+                    called.set(true);
+                    granted
+                })
+                .unwrap()
+                .effect,
+            if granted {
+                Effect::Allow
+            } else {
+                Effect::Prompt
+            }
+        );
+        assert!(called.get());
     }
 }
