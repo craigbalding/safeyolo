@@ -12,6 +12,7 @@ import sqlite3
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from urllib.parse import urlsplit
 
 import pytest
@@ -39,6 +40,55 @@ def delegate(instance, name, input):
     updated["delegation"]["acknowledgment"] = preview["revision"]
     instance.admin("POST", f"/admin/approval-delegations/{name}/apply", updated)
     return updated, preview["revision"]
+
+
+def test_delegated_desktop_renewal_uses_effective_expiry_and_still_revokes(desktop):
+    i, root = desktop, desktop.root
+    with socket.socket() as reserved:
+        reserved.bind(("127.0.0.1", 0))
+        preview_port = reserved.getsockname()[1]
+    uid_base, gid_base = subordinate_bases()
+    settings(i, desktop={"size": "1280x800", "present_host_port": preview_port}, linux={
+        "host_uid": os.getuid(), "host_gid": os.getgid(), "uid_base": uid_base, "gid_base": gid_base,
+        "runsc": str(root / "libexec/runsc"), "runsc_origin": "bundled",
+    })
+    run = bind_run(root, "alice", ALICE)
+    i.stack.enter_context(owned_run(root, name="bob", generation=uuid.uuid4().hex))
+    bind_run(root, "bob", BOB)
+    i.stack.enter_context(guest_server(root / "guest.sock", lambda stream: preview_guest(stream, "alice")))
+    _, revision = delegate(i, "desktop", {"expected_revision": None, "delegation": {
+        "reviewers": [{"name": "bob", "agent_id": BOB}], "beneficiaries": [{"name": "alice", "agent_id": ALICE}],
+        "scopes": [{"type": "desktop_present", "run": run, "presentation": "local", "browser_urls": [None],
+                    "any_browser_url": False, "max_ttl_seconds": 60}],
+        "expires_at": None, "grant_seconds": None, "gateway_once": False, "acknowledgment": None,
+    }})
+    identifier = i.ask({"ttl_seconds": 6})["approval_id"]
+    approved = i.action("POST", f"/approvals/{identifier}/resolve", {
+        "decision": "approve", "delegation": "desktop", "option": "once",
+    }, caller="bob")
+    assert approved["result"]["status"] == "started"
+    view = i.admin("GET", f"/admin/approvals/{identifier}")
+    issued = view["result"]["issued_access"]
+    original_expiry = datetime.fromisoformat(issued["expires_at"]).timestamp()
+    preview = view["operator_preview"]
+    cookie, _ = unlock(preview_port, preview["unlock_code"], host=f"alice.localhost:{preview_port}", origin=False)
+    connected = i.stack.enter_context(preview_viewer(preview_port, "alice", cookie))
+    items = i.admin("GET", "/admin/expiring-access")["items"]
+    item = next(item for item in items if item["kind"] == "desktop_preview" and item["agent"] == "alice")
+    renewed = i.admin("POST", "/admin/expiring-access", {
+        "id": item["id"], "revision": item["revision"], "add_seconds": 6,
+    })
+    extension = renewed["extension"]
+    assert extension["current"]["expires_at"] == extension["previous"]["expires_at"] + 6
+    wait_for("original issued expiry was not reached", lambda: time.time() >= original_expiry, timeout=8)
+    viewer_message(connected, "alice")
+    current = i.admin("GET", f"/admin/approvals/{identifier}")
+    assert current["grant_active"] is True
+    assert current["result"]["issued_access"] == issued, "renewal replaced the stored authority"
+    assert datetime.fromisoformat(current["effective_grant_expires_at"]).timestamp() > original_expiry
+    i.admin("POST", "/admin/approval-delegations/desktop/revoke", {"expected_revision": revision})
+    closed_connection(connected, timeout=2)
+    assert i.admin("GET", f"/admin/approvals/{identifier}")["grant_active"] is False
 
 
 @pytest.mark.parametrize("desktop", [{}, {"mode": "passive"}], ids=["result-page", "result-reference"], indirect=True)

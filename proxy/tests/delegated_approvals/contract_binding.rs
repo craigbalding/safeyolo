@@ -387,6 +387,7 @@ async fn binding_restart_revoke_narrow_expiry_and_run_replacement_preserve_opera
         "reviewer_identity",
         "definition",
     ] {
+        eprintln!("binding authority case: {cause}");
         let (f, _backend, _vault) = setup().await;
         operator_binding(&f).await;
         let mut input = envelope(&f);
@@ -439,16 +440,24 @@ async fn binding_restart_revoke_narrow_expiry_and_run_replacement_preserve_opera
                 fs::write(path, run.to_string()).unwrap();
             }
             "worker_identity" | "reviewer_identity" => {
-                let old = if cause == "worker_identity" {
-                    WORKER_ID
+                let agent = if cause == "worker_identity" {
+                    "worker"
                 } else {
-                    HELPER_ID
+                    "helper"
                 };
-                let source = f.source().replace(
-                    &format!("agent_id = \"{old}\""),
-                    "agent_id = \"ag-99999999999999999999999999999999\"",
-                );
-                fs::write(f.root.path().join("policy.toml"), source).unwrap();
+                let accepted = f.source();
+                let mut source: toml_edit::DocumentMut = accepted.parse().unwrap();
+                source["agents"][agent]["agent_id"] =
+                    toml_edit::value("ag-99999999999999999999999999999999");
+                fs::write(f.root.path().join("policy.toml"), source.to_string()).unwrap();
+                // This edit leaves the delegation bound to the old identity.
+                // Reject it without revoking the last activated permissions.
+                assert!(f.proxy.reload_policy_if_changed().await.is_err());
+                permitted(&f, "/data/alpha").await;
+                permitted(&f, "/data/operator").await;
+                fs::write(f.root.path().join("policy.toml"), accepted).unwrap();
+                f.stop().await;
+                continue;
             }
             "definition" => {
                 fs::write(
