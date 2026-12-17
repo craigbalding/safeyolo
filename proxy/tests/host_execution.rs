@@ -944,7 +944,7 @@ fn one_package_binds_native_gateway_material_and_target_scope() {
     let target = fixture_target();
     assert_eq!(
         revision(&target.package),
-        "461bfe75aa79562f3546bf52547bf34efbc715731d65400bd6691138e91bb6a0"
+        "09ae1d346f44d65b4c2c69bdd23f0f16ab7faee2d859ce17b042c95e781363b8"
     );
     let projections = target.package.projections().unwrap();
     target.package.verify_projections(&projections).unwrap();
