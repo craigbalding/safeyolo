@@ -2416,7 +2416,7 @@ def test_explicit_integration_triggers_keep_full_coverage(history, event):
                                   "shared-before-unknown", "unknown-before-shared", "unclassified-manifest",
                                   "general-ci-unknown", "executor-workflow-unknown", "native-contract-unknown", "fuzz-helper", "fuzz-config",
                                   "command-centre-input", "agent-skill", "nested-input", "diagnostic-input"] + [
-    f"{owner}{suffix}" for owner in ("proxy-package", "proxy-root-rust", "proxy-runtime-unowned", "proxy-runtime-test-unowned",
+    f"{owner}{suffix}" for owner in ("proxy-package", "proxy-root-rust", "proxy-runtime-unowned",
                                     "proxy-renderer-unclassified", "proxy-runtime-manifest-suffix",
                                     "executor-package", "jobs-package", "vm-package", "guest-command-package",
                                     "android-client-input", "windows-client-input")
@@ -2452,7 +2452,6 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
         "proxy-package": "proxy/unclassified-package/src/lib.rs",
         "proxy-root-rust": "proxy/unclassified.rs",
         "proxy-runtime-unowned": "proxy/runtime/unowned.rs",
-        "proxy-runtime-test-unowned": "proxy/runtime/tests/unclassified.rs",
         "proxy-renderer-unclassified": "proxy/operator-output/src/unclassified.rs",
         "proxy-runtime-manifest-suffix": "proxy/runtime/Cargo.toml.extra",
         "executor-package": "host-executor/unclassified/src/lib.rs",

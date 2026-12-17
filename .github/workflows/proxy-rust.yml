@@ -1626,6 +1626,13 @@ jobs:
           # rust-cache disables incremental compilation unless explicitly reset.
           printf 'CARGO_INCREMENTAL=1\n' >> "$GITHUB_ENV"
 
+      - name: Install Linux guest build tools
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'
+        run: |
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y -qq --no-install-recommends musl-tools
+          rustup target add "$(uname -m)-unknown-linux-musl"
+
       - name: Test delegated credential expiry without application binaries
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true'
         run: |
@@ -1657,19 +1664,12 @@ jobs:
           grep -Eq '^test result: ok[.] 1 passed; 0 failed;' "$output/review-evidence.log"
       - name: Retain the delegated expiry test and review evidence
         if: ${{ !cancelled() && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true') }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: delegated-credential-expiry
           path: ${{ runner.temp }}/delegated-expiry
           retention-days: 7
           if-no-files-found: error
-
-      - name: Install Linux guest build tools
-        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'
-        run: |
-          sudo -n apt-get update -qq
-          sudo -n apt-get install -y -qq --no-install-recommends musl-tools
-          rustup target add "$(uname -m)-unknown-linux-musl"
 
       - name: Check Rust formatting and lint
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'
