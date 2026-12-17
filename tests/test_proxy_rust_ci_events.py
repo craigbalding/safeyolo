@@ -214,7 +214,11 @@ def test_quick_acquisition_finishes_before_any_cargo_compilation():
         assert not step.get("continue-on-error")
     nats = next(step for step in steps if step.get("name") == "Prepare the pinned NATS test binary")
     consumer = next(step for step in steps if step.get("name") == "Test current native Coord fixture boundaries")
-    assert nats["if"] == consumer["if"] == "needs.native-changes.outputs.rust == 'true'"
+    assert nats["if"] == (
+        "needs.native-changes.outputs.rust == 'true' || "
+        "needs.native-changes.outputs.runtime_integration_tests == 'true'"
+    )
+    assert consumer["if"] == "needs.native-changes.outputs.rust == 'true'"
     assert "from safeyolo.coord.nats_runtime import ensure_binary" in nats["run"]
     assert "binary = ensure_binary()" in nats["run"]
     assert "SAFEYOLO_COORD_NATS_BINARY={binary}" in nats["run"]
@@ -1535,7 +1539,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
         "coord_tests", "coord_timeline_only", "project", "cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "operator_cli_component_tests", "operator_cli_no_default_tests",
         "shared_linux_process", "shared_linux_coord",
         "project_source", "project_tests", "project_launch_tests", "project_coord_tests", "guest_verifier", "gateway_tests",
-        "proxy_dependency_tests", "delegated_expiry_tests", "runtime_private_tests", "component_tests", "gateway_refresh_tests",
+        "proxy_dependency_tests", "delegated_expiry_tests", "runtime_private_tests", "runtime_integration_tests", "runtime_test_targets", "component_tests", "gateway_refresh_tests",
         "inspection_tests", "audit_tests", "archive_tests", "boot_tests", "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests",
         "reuse_linux", "reuse_macos", "reuse_macos_coord", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
         "reuse_policy", "reuse_project", "reuse_process_linux", "reuse_process_macos",
