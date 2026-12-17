@@ -147,6 +147,8 @@ pub struct Request {
     pub expected: Option<AuthorityRevisions>,
     pub action: Action,
     pub untrusted_rationale: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_link_sha256: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -251,6 +253,8 @@ pub struct Prepared {
     pub assessment_sha256: String,
     /// Adopted writable paths at admission. File reads also need current scope.
     pub file_roots: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_link_sha256: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]

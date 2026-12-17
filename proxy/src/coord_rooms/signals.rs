@@ -334,9 +334,48 @@ pub(crate) fn mutate(
     mutation: Mutation,
     operation: Option<&str>,
 ) -> Result<Value, SignalError> {
+    mutate_with_claim(conn, room, actor, mutation, operation, None)
+}
+
+/// Commit a host receipt under its original Work claim. An existing delivery
+/// needs only current read permission; a new signal needs the active claim.
+pub(crate) fn host_result(
+    conn: &mut Connection,
+    room: &str,
+    agent_id: &str,
+    work_id: &str,
+    claim_generation: i64,
+    job_id: &str,
+    summary: String,
+) -> Result<Value, SignalError> {
+    mutate_with_claim(
+        conn,
+        room,
+        Actor::Agent(agent_id),
+        Mutation::Create {
+            kind: Kind::Result,
+            basis: Basis::Observed,
+            summary,
+            work_id: Some(work_id.into()),
+            refs: vec![job_id.into()],
+            supersedes: None,
+        },
+        Some(&format!("host-result-{job_id}")),
+        Some(claim_generation),
+    )
+}
+
+fn mutate_with_claim(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    mutation: Mutation,
+    operation: Option<&str>,
+    claim_generation: Option<i64>,
+) -> Result<Value, SignalError> {
     conn.busy_timeout(std::time::Duration::from_secs(30))?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let room_id = work::authorize(&tx, room, actor, true)?;
+    let room_id = work::authorize(&tx, room, actor, claim_generation.is_none())?;
     let generated = uuid::Uuid::new_v4().simple().to_string();
     let operation = operation.unwrap_or(&generated);
     let input = serde_json::to_value(&mutation)?;
@@ -349,11 +388,11 @@ pub(crate) fn mutate(
     }
     let action = input["action"].as_str().unwrap();
     let operation_type = format!("coord.signal.{action}");
-    let request_hash = hash(
-        json!({"room_id":room_id,"mutation":input})
-            .to_string()
-            .as_bytes(),
-    );
+    let mut request = json!({"room_id":room_id,"mutation":input});
+    if let Some(generation) = claim_generation {
+        request["claim_generation"] = generation.into();
+    }
+    let request_hash = hash(request.to_string().as_bytes());
     let prior:Option<(String,String)>=tx.query_row("SELECT request_hash,outcome_json FROM coord_operations WHERE principal_kind=?1 AND principal_id=?2 AND operation_type=?3 AND operation_id=?4",params![actor.kind(),actor.id(),operation_type,operation],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
     if let Some((original, result)) = prior {
         if original != request_hash {
@@ -364,6 +403,22 @@ pub(crate) fn mutate(
         return Ok(serde_json::from_str(&result)?);
     }
     let changed_at = now();
+    if let Some(generation) = claim_generation {
+        work::authorize(&tx, room, actor, true)?;
+        let item = work::current(&tx, &room_id, input["work_id"].as_str().unwrap())?;
+        if item.state != "claimed"
+            || item.claim_agent_id.as_deref() != Some(actor.id())
+            || item.claim_generation != generation
+            || item
+                .claim_expires_at
+                .is_some_and(|expiry| expiry <= changed_at)
+        {
+            return Err(SignalError(
+                410,
+                "the Work link no longer has the current agent claim".into(),
+            ));
+        }
+    }
     let mut claim_hash = String::new();
     let signal = match mutation {
         Mutation::Create {
