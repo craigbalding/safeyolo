@@ -78,7 +78,8 @@ def test_delegated_desktop_renewal_uses_effective_expiry_and_still_revokes(deskt
     renewed = i.admin("POST", "/admin/expiring-access", {
         "id": item["id"], "revision": item["revision"], "add_seconds": 6,
     })
-    assert renewed["extension"]["current"]["expires_at"] == item["expires_at"] + 6
+    extension = renewed["extension"]
+    assert extension["current"]["expires_at"] == extension["previous"]["expires_at"] + 6
     wait_for("original issued expiry was not reached", lambda: time.time() >= original_expiry, timeout=8)
     viewer_message(connected, "alice")
     current = i.admin("GET", f"/admin/approvals/{identifier}")

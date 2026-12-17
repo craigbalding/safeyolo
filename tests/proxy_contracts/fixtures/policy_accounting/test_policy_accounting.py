@@ -292,8 +292,9 @@ def test_issued_access_uses_active_policy_and_matches_scope_before_validation(tm
                 assert len(selected) == 1
                 instance.admin("POST", f'/admin/approvals/{selected[0]["approval_id"]}',
                                {"decision": "approve", "option": "run"})
-            source, parameters = workload(instance.policy.read_text(), large=True)
-            document = tomlkit.parse(source)
+            # Add grant tables before the thousands of unrelated host rules.
+            # TOML table updates can otherwise copy that entire large document.
+            document = tomlkit.parse(instance.policy.read_text())
             grants = document["agents"]["alice"]["network_grants"]
             template = json.loads(next(iter(grants.values())))
             for index in range(64):
@@ -302,9 +303,8 @@ def test_issued_access_uses_active_policy_and_matches_scope_before_validation(tm
                 grant["approval_id"] = identifier
                 grant["action"]["host"] = f"unrelated-network-{index}.invalid"
                 grants[identifier] = json.dumps(grant, separators=(",", ":"))
-            source = tomlkit.dumps(document)
+            source, parameters = workload(tomlkit.dumps(document), large=True)
             instance.apply(source)
-            parameters["bytes"] = len(source.encode())
             parameters["unrelated_network_grants"] = 64
             report["workload"] = parameters
 
