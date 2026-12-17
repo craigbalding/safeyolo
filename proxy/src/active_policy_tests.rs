@@ -10,7 +10,9 @@ fn settings(root: &Path) -> Config {
         "data_dir":root.join("data"),"listeners":[{"agent_id":"alice","socket_path":root.join("alice.sock")}],
         "admin_port":0,"readiness_file":root.join("ready"),
         "audit_log_path":root.join("audit.jsonl"),"flow_store_enabled":false,
-        "circuit_breaker_enabled":false})).unwrap()
+        "circuit_breaker_enabled":false})).unwrap();
+    config.native_config_dir = Some(root.to_owned());
+    config
 }
 
 async fn fixture() -> (tempfile::TempDir, Proxy, PathBuf) {
