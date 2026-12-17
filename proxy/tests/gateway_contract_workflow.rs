@@ -160,16 +160,22 @@ fn policy(port: u16) -> String {
         r#"
 [hosts."127.0.0.1"]
 service = "contract"
-credentials = ["unknown:*"]
+[[hosts."127.0.0.1".rules]]
+action = "credential:use"
+resource = "127.0.0.1/*"
+effect = "allow"
+condition = {{ credential = "unknown:*" }}
 [hosts."127.0.0.1:{port}"]
 egress = "allow"
 [hosts."*"]
 egress = "deny"
 [agents.alice]
+agent_id = "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 [agents.alice.services.contract]
 capability = "writer"
 token = "contract-secret"
 [agents.bob]
+agent_id = "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 [controls.credentials]
 enabled = true
 use_default_credential_rules = false
@@ -1178,7 +1184,7 @@ async fn contract_binding_body_query_and_risk_grant_are_live() {
     .unwrap();
     let mut source = policy(port);
     source.push_str(&format!(
-        "\n[hosts.\"{other_host}\"]\nservice = \"other\"\ncredentials = [\"unknown:*\"]\n[hosts.\"{other_address}\"]\negress = \"allow\"\n[agents.alice.services.other]\ncapability = \"reader\"\ntoken = \"other-secret\"\n"
+        "\n[hosts.\"{other_host}\"]\nservice = \"other\"\n[[hosts.\"{other_host}\".rules]]\naction = \"credential:use\"\nresource = \"{other_host}/*\"\neffect = \"allow\"\ncondition = {{ credential = \"unknown:*\" }}\n[hosts.\"{other_address}\"]\negress = \"allow\"\n[agents.alice.services.other]\ncapability = \"reader\"\ntoken = \"other-secret\"\n"
     ));
     std::fs::write(root_path.join("policy.toml"), source).unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
