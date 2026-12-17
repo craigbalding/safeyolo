@@ -124,6 +124,7 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                     hooks = rows(native_log, instance.process.pid, start, time.monotonic_ns())
                     counts = Counter(kind for kind, site in hooks if site.startswith("coord:"))
                     result["coord_authorization"] = {key: counts[key] for key in ("read", "parse", "compile")}
+                    result["coord_config_parses"] = counts["config_parse"]
                     report["measurements"].append(result)
                     if instrumented:
                         assert counts["coord_check"] > 0, "Coord authorization accounting did not run"

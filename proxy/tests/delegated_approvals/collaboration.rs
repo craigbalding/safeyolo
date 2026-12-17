@@ -111,8 +111,15 @@ async fn collaboration_approval_inspection_offline_restart_and_revocation() {
             .contains("until")
     );
     for args in [
-        vec!["approvals", "show", id],
-        vec!["approvals", "explain", id, "--option", "collaboration"],
+        vec!["approvals", "show", id, "--json"],
+        vec![
+            "approvals",
+            "explain",
+            id,
+            "--option",
+            "collaboration",
+            "--json",
+        ],
     ] {
         let rendered = native(&f, &args).await;
         assert!(
@@ -120,7 +127,9 @@ async fn collaboration_approval_inspection_offline_restart_and_revocation() {
             "{}",
             String::from_utf8_lossy(&rendered.stderr)
         );
-        let display = String::from_utf8(rendered.stdout).unwrap();
+        let display = serde_json::from_slice::<Value>(&rendered.stdout)
+            .unwrap()
+            .to_string();
         for expected in [
             HELPER_ID,
             WORKER_ID,

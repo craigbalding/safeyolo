@@ -74,12 +74,14 @@ pub(crate) fn event(kind: &str, site: &str) {
         } else {
             "other"
         };
-        writeln!(
-            output.lock().unwrap(),
-            "{ns}\t{}\t{kind}\t{scope}:{site}",
-            std::process::id()
-        )
-        .expect("write test policy accounting event");
+        // Fixture processes share this append-only log. Format the complete
+        // row before writing so their individual formatting writes cannot mix.
+        let row = format!("{ns}\t{}\t{kind}\t{scope}:{site}\n", std::process::id());
+        output
+            .lock()
+            .unwrap()
+            .write_all(row.as_bytes())
+            .expect("write test policy accounting event");
     }
 }
 

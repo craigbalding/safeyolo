@@ -77,7 +77,9 @@ exclude events from setup CLI children by process identifier.
 The compiler counter means entry to `Policy::from_document_inputs`, which builds
 the evaluated policy. The policy uses Tom's Obvious, Minimal Language (TOML).
 Parse counters cover the policy parser entry points and direct TOML document
-reads used by Coord identity and inventory.
+reads used by Coord identity and inventory. Calls from `native_config.rs` parse
+`config.toml` through the same helper. They use the separate `config_parse`
+counter and remain part of live room checks.
 Read hooks include issued-access validation, bounded grant metadata reads,
 host-agent lookup, gateway source hashing, scheduled jobs, peer support,
 host catalogue reconciliation and watcher list discovery.
