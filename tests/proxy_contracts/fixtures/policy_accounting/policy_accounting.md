@@ -152,3 +152,14 @@ time minus the longest of the four list calls and the two serial calls. It
 includes the driver's result assertions. Application rendering is excluded.
 Keep this six-call workload fixed for the proxy comparison. An unfiltered list
 is measured separately; it does not replace that refresh.
+
+Run `test_policy_accounting.py::test_gateway_grant_hits_and_misses_use_active_state`
+with the same instrumented proxy to check gateway grants. It sends 100 requests for each risky and missing-route hit and miss,
+with zero and 64 unrelated grants. The synchronous `gateway` hook scope must
+contain zero policy reads, parses and compilations. The report retains total
+file activity and background work separately. A successful once response is a
+separate durable-write phase. Its policy identity must change, and the next
+request must fail to reuse the consumed grant. The `policy_save` counter counts
+writer calls; the changed policy and observed response establish persistence.
+Atomic replacement writes a temporary file, so the existing file observer does
+not count those temporary-file bytes as writes to the selected policy path.

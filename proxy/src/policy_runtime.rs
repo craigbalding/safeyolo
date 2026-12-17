@@ -27,14 +27,36 @@ pub(crate) fn load_native_locked(
     previous: Option<&Policy>,
     writer: &Writer,
 ) -> Result<Policy, Error> {
-    let mut observed = Policy::capture_native_baseline_files(path, previous)?;
+    let observed = Policy::capture_native_baseline_files(path, previous)?;
     let source = zeroize::Zeroizing::new(std::fs::read_to_string(path)?);
+    compile_native_source_locked(path, &source, registry, previous, writer, observed)
+}
+
+pub(crate) fn load_native_source_locked(
+    path: &Path,
+    source: &str,
+    registry: Option<Arc<Registry>>,
+    previous: Option<&Policy>,
+    writer: &Writer,
+) -> Result<Policy, Error> {
+    let observed = Policy::capture_native_baseline_files(path, previous)?;
+    compile_native_source_locked(path, source, registry, previous, writer, observed)
+}
+
+fn compile_native_source_locked(
+    path: &Path,
+    source: &str,
+    registry: Option<Arc<Registry>>,
+    previous: Option<&Policy>,
+    writer: &Writer,
+    mut observed: policy::watch::PolicyFileTimes,
+) -> Result<Policy, Error> {
     let now = policy::current_time_ms();
     let (mut candidate, expired) =
-        Policy::native_source_with_expired_hosts(&source, path, registry, now, previous)?;
+        Policy::native_source_with_expired_hosts(source, path, registry, now, previous)?;
     if !expired.is_empty() {
         let replacement_time =
-            policy::expiry::persist_expired_hosts_locked(path, &expired, Some(&source))?;
+            policy::expiry::persist_expired_hosts_locked(path, &expired, Some(source))?;
         if let Some(time) = replacement_time {
             observed.record_own_expiry_write(time);
         }

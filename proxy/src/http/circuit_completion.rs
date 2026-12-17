@@ -182,7 +182,7 @@ impl Completion {
                     lease,
                     result.ok().map(|status| status.as_u16()),
                     time::OffsetDateTime::now_utc(),
-                    |_| Ok(()),
+                    |_, _, _| Ok(()),
                 ) {
                     Ok(crate::grants::ResponseOutcome::Consumed) => "grant_consumed",
                     Ok(crate::grants::ResponseOutcome::Stale) => "grant_stale",
@@ -889,7 +889,7 @@ mod tests {
             scope: crate::grants::GrantScope::Once,
         };
         store
-            .add_grant(request, time::OffsetDateTime::now_utc(), |_| Ok(()))
+            .add_grant(request, time::OffsetDateTime::now_utc(), |_, _, _| Ok(()))
             .unwrap();
         let lease = store
             .check_grant(
@@ -900,7 +900,6 @@ mod tests {
                     path: "/v1/send",
                 },
                 time::OffsetDateTime::now_utc(),
-                |_| Ok(()),
             )
             .unwrap()
             .unwrap();
@@ -929,7 +928,6 @@ mod tests {
                     path: "/v1/send",
                 },
                 time::OffsetDateTime::now_utc(),
-                |_| Ok(()),
             )
             .unwrap()
             .unwrap();
@@ -964,7 +962,7 @@ mod tests {
             scope: crate::grants::GrantScope::Once,
         };
         store
-            .add_grant(request(), time::OffsetDateTime::now_utc(), |_| Ok(()))
+            .add_grant(request(), time::OffsetDateTime::now_utc(), |_, _, _| Ok(()))
             .unwrap();
         let old = store
             .check_grant(
@@ -975,7 +973,6 @@ mod tests {
                     path: "/v1/send",
                 },
                 time::OffsetDateTime::now_utc(),
-                |_| Ok(()),
             )
             .unwrap()
             .unwrap();
@@ -986,12 +983,12 @@ mod tests {
                     "alice",
                     &old_id,
                     time::OffsetDateTime::now_utc(),
-                    |_| Ok(())
+                    |_, _, _| Ok(())
                 )
                 .unwrap()
         );
         store
-            .add_grant(request(), time::OffsetDateTime::now_utc(), |_| Ok(()))
+            .add_grant(request(), time::OffsetDateTime::now_utc(), |_, _, _| Ok(()))
             .unwrap();
         let current = store
             .check_grant(
@@ -1002,7 +999,6 @@ mod tests {
                     path: "/v1/send",
                 },
                 time::OffsetDateTime::now_utc(),
-                |_| Ok(()),
             )
             .unwrap()
             .unwrap();
@@ -1024,8 +1020,7 @@ mod tests {
                         method: "GET",
                         path: "/v1/send",
                     },
-                    time::OffsetDateTime::now_utc(),
-                    |_| Ok(()),
+                    time::OffsetDateTime::now_utc()
                 )
                 .unwrap()
                 .is_none(),
@@ -1033,9 +1028,12 @@ mod tests {
         );
         assert_eq!(
             store
-                .finish_response(current, Some(200), time::OffsetDateTime::now_utc(), |_| Ok(
-                    ()
-                ))
+                .finish_response(
+                    current,
+                    Some(200),
+                    time::OffsetDateTime::now_utc(),
+                    |_, _, _| Ok(())
+                )
                 .unwrap(),
             crate::grants::ResponseOutcome::Consumed
         );
@@ -1344,7 +1342,7 @@ mod tests {
                         scope: crate::grants::GrantScope::Once,
                     },
                     time::OffsetDateTime::now_utc(),
-                    |_| Ok(()),
+                    |_, _, _| Ok(()),
                 )
                 .unwrap();
             let lease = store
@@ -1356,7 +1354,6 @@ mod tests {
                         path: "/v1/send",
                     },
                     time::OffsetDateTime::now_utc(),
-                    |_| Ok(()),
                 )
                 .unwrap()
                 .unwrap();

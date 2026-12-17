@@ -36,7 +36,7 @@ mod source;
 mod stats;
 pub(crate) mod support;
 mod test_context_targets;
-mod watch;
+pub(crate) mod watch;
 
 #[cfg(test)]
 thread_local! {
