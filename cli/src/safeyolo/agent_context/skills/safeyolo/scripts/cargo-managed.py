@@ -138,7 +138,9 @@ def wait_job(binding: str, job_id: str) -> dict:
             print(f"Cancel {job_id}: {cancel_id}", file=sys.stderr, flush=True)
             checked(host.call(binding, cancel_id, {"kind": "cancel", "job_id": job_id,
                                                    "expected_revision": receipt["revision"]}))
-        print(f"Cancellation requested. Inspect {job_id} for descendant cleanup.", file=sys.stderr)
+            print(f"Cancellation requested. Inspect {job_id} for descendant cleanup.", file=sys.stderr)
+        else:
+            print(f"Job {job_id} is {receipt['state']}.", file=sys.stderr)
         raise
 
 

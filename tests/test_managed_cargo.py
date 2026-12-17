@@ -79,7 +79,8 @@ def gateway(tmp_path, monkeypatch):
                     operation = action["invocation"]["operation_id"]
                     result = {"kind": "job", "receipt": {"job_id": "job-current" if operation == "rust-build" else operation}}
                 elif kind == "job":
-                    result = {"kind": "job", "receipt": {"job_id": action["job_id"], "revision": 4, "state": "completed", "detail": "native completed", "native": {"exit_code": 0},
+                    status = state.get("job_states", ["completed"])
+                    result = {"kind": "job", "receipt": {"job_id": action["job_id"], "revision": 4, "state": status.pop(0), "detail": "native completed", "native": {"exit_code": 0},
                               "output_bytes": len(b"independent-test\n") if action["job_id"] == "test:artifact" else 0,
                               "prepared": {"limits": {"output_bytes": 4096}}, "rust_build": {"key": "content-key", "source_sha256": "actual-source",
                               "reused": True, "artifacts": [{"path": "/protected/artifacts/key/binary-0", "test": True,
@@ -87,6 +88,9 @@ def gateway(tmp_path, monkeypatch):
                 elif kind == "output":
                     data = b"independent-test\n"
                     result = {"kind": "output", "data_base64": base64.b64encode(data).decode()}
+                elif kind == "cancel":
+                    assert action["job_id"] == "job-current" and action["expected_revision"] == 4
+                    result = {"kind": "job", "receipt": {"job_id": "job-current", "state": "running"}}
                 elif kind == "file":
                     assert action["path"] == "/protected/artifacts/key/binary-0"
                     data = b"altered" if state["corrupt"] else state["binary"]
@@ -148,3 +152,16 @@ def test_source_selection_and_unsupported_execution_fail_before_submission(tmp_p
     for arguments in [["run"], ["test", "--doc"], ["test"]]:
         with pytest.raises(ValueError):
             client.build_arguments(arguments, tmp_path)
+
+
+@pytest.mark.parametrize("current,cancellations", [("running", 1), ("completed", 0)])
+def test_interruption_reads_current_job_and_sends_only_one_needed_cancellation(gateway, monkeypatch, current, cancellations):
+    gateway["job_states"] = ["queued", current]
+
+    def interrupt(_seconds):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(client.time, "sleep", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        client.wait_job("build", "job-current")
+    assert sum(call is not None and call["action"]["kind"] == "cancel" for call in gateway["calls"]) == cancellations

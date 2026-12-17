@@ -754,8 +754,8 @@ input explicitly; a binary digest alone does not establish runtime readiness.
 
 The client prints its original request identity and receipt directory before
 invocation. A lost reply does not submit another build. Use the existing host
-client to inspect that original job. Interrupting a pending or running request
-sends one revision-bound cancellation and reports the job that needs cleanup
+client to inspect that original job. While polling a known job, interruption
+reads its current state, sends one needed revision-bound cancellation and reports the job that needs cleanup
 inspection. Published artifacts stay with the trusted service; worker copies
 and receipts stay in the selected worker artifact directory. Retire these
 reproducible outputs through the instance's existing storage policy.

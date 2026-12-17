@@ -822,7 +822,7 @@ impl LinuxRuntime {
             }
             if storage_checked.elapsed() >= Duration::from_secs(1) {
                 if let Some(build) = managed_build
-                    && let Err(error) = build.check_admission()
+                    && let Err(error) = build.check_volume()
                 {
                     ledger.lock().map_err(unavailable)?.append_output(
                         &receipt.job_id,

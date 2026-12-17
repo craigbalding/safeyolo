@@ -123,14 +123,19 @@ pub(crate) fn select_command(arguments: &[String]) -> Result<bool, Refusal> {
             .map_err(unavailable)?
             .as_nanos()
     ));
-    let source = pin(input)?;
+    // Publication is target-owned and read-only in this helper's namespace.
+    // The narrow selection operation needs no procfs mount or controller FDs.
+    let mut source = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(input)
+        .map_err(unavailable)?;
+    let metadata = source.metadata().map_err(unavailable)?;
     require(
-        source.metadata().map_err(unavailable)?.is_file(),
+        metadata.is_file() && metadata.nlink() == 1 && metadata.mode() & 0o222 == 0,
         RefusalCode::Unavailable,
-        "selected binary must be a regular file",
+        "selected binary must be an immutable regular file",
     )?;
-    let mut source =
-        File::open(format!("/proc/self/fd/{}", source.as_raw_fd())).map_err(unavailable)?;
     let mut destination = OpenOptions::new()
         .read(true)
         .write(true)
@@ -239,6 +244,10 @@ fn tree(
         }
         entries.sort();
         for name in entries {
+            let selected = relative_path.join(&name);
+            if exclude.iter().any(|path| selected.starts_with(path)) {
+                continue;
+            }
             let file = child(input, &name)?;
             require(
                 output.is_none() || file.metadata().map_err(unavailable)?.dev() == meta.dev(),
@@ -247,7 +256,7 @@ fn tree(
             )?;
             tree(
                 &file,
-                &relative_path.join(&name),
+                &selected,
                 output.map(|p| p.join(&name)).as_deref(),
                 exclude,
                 inventory,
@@ -393,12 +402,11 @@ pub(crate) fn cargo_arguments(arguments: &[String], target: &Path) -> Result<Vec
 }
 
 impl RustBuild {
-    pub(super) fn check_admission(&self) -> Result<(), Refusal> {
-        self.check_volume(&self.paths())
-    }
-    pub(crate) fn check_volume(&self, paths: &[PathBuf]) -> Result<(), Refusal> {
-        let mount = mounts()?
-            .into_iter()
+    pub(crate) fn check_volume(&self) -> Result<(), Refusal> {
+        let paths = self.paths();
+        let observed = mounts()?;
+        let mount = observed
+            .iter()
             .find(|m| m.path == self.volume)
             .ok_or_else(|| unavailable("required build volume is not mounted"))?;
         require(
@@ -407,13 +415,23 @@ impl RustBuild {
             "build volume has a different device or filesystem",
         )?;
         let device = fs::metadata(&self.volume).map_err(unavailable)?.dev();
-        for path in paths {
+        for path in &paths {
             require(
                 path.starts_with(&self.volume)
                     && path.canonicalize().map_err(unavailable)? == *path
                     && fs::metadata(path).map_err(unavailable)?.dev() == device,
                 RefusalCode::Unavailable,
                 "all build paths must resolve to the selected external volume",
+            )?;
+        }
+        for mount in observed
+            .iter()
+            .filter(|mount| paths[..6].iter().any(|path| mount.path.starts_with(path)))
+        {
+            require(
+                mount.device == self.device && mount.filesystem == self.filesystem,
+                RefusalCode::Unavailable,
+                "a nested build mount is outside the selected external volume",
             )?;
         }
         let path = std::ffi::CString::new(self.volume.as_os_str().as_encoded_bytes())
@@ -474,7 +492,8 @@ impl RustBuild {
             RefusalCode::Unavailable,
             "managed Cargo needs one exact operation with one target slot, selected source roots and disconnected execution",
         )?;
-        self.check_volume(&self.paths())?;
+        let paths = self.paths();
+        self.check_volume()?;
         for path in [
             &self.source_mount,
             &self.snapshots,
@@ -485,9 +504,9 @@ impl RustBuild {
         ] {
             crate::server::protected(path, true)?;
         }
-        for (index, path) in self.paths()[..6].iter().enumerate() {
+        for (index, path) in paths[..6].iter().enumerate() {
             require(
-                self.paths()[..6]
+                paths[..6]
                     .iter()
                     .enumerate()
                     .all(|(other, q)| index == other || !path.starts_with(q)),
@@ -496,6 +515,13 @@ impl RustBuild {
             )?;
         }
         for source in self.sources.values() {
+            require(
+                paths[..6]
+                    .iter()
+                    .all(|path| !source.path.starts_with(path) && !path.starts_with(&source.path)),
+                RefusalCode::Unavailable,
+                "source roots must be separate from managed build and publication directories",
+            )?;
             require(
                 source.exclude.iter().all(|p| relative(p)) && source.path != self.source_mount,
                 RefusalCode::Arguments,
@@ -536,7 +562,7 @@ impl RustBuild {
     }
 
     pub(crate) fn stage(&self, op: &Operation, job: &Receipt) -> Result<StagedBuild, Refusal> {
-        self.check_volume(&self.paths())?;
+        self.check_volume()?;
         let source = self
             .sources
             .get(&job.prepared.invocation.resource_id)
@@ -591,7 +617,7 @@ impl RustBuild {
             &self.source_mount,
             &self.device,
         ));
-        self.check_volume(&self.paths())?;
+        self.check_volume()?;
         Ok(StagedBuild {
             snapshot,
             operation,
@@ -733,7 +759,7 @@ impl RustBuild {
         protected: &[PathBuf],
     ) -> Result<(), Refusal> {
         crate::native::execute_started(target, ledger, job, |_, receipt, ledger| {
-            let ready = self.check_volume(&self.paths()).and_then(|()| {
+            let ready = self.check_volume().and_then(|()| {
                 require(
                     self.inputs(&staged.operation)? == staged.receipt.inputs_sha256,
                     RefusalCode::Stale,
@@ -789,7 +815,7 @@ impl RustBuild {
             RefusalCode::Stale,
             "build inputs changed during Cargo execution",
         )?;
-        self.check_volume(&self.paths())?;
+        self.check_volume()?;
         let directory = self.artifacts.join(&staged.receipt.key);
         if directory.exists() {
             return self
@@ -1090,6 +1116,25 @@ mod tests {
         );
         assert_ne!(f.staged("job-flags").receipt.key, baseline);
         f.operation.execution.environment.clear();
+        f.operation.arguments.insert(
+            "flags".into(),
+            Argument {
+                kind: ArgumentType::String,
+                required: false,
+                default: Some(serde_json::json!("-Copt-level=1")),
+                options: vec![],
+            },
+        );
+        f.operation.execution.environment.insert(
+            "RUSTFLAGS".into(),
+            Word::Argument {
+                name: "flags".into(),
+            },
+        );
+        let bound_environment = f.staged("job-env-one").receipt.key;
+        f.operation.arguments.get_mut("flags").unwrap().default =
+            Some(serde_json::json!("-Copt-level=2"));
+        assert_ne!(f.staged("job-env-two").receipt.key, bound_environment);
         fs::write(f.root.join("toolchain/cargo"), "other toolchain").unwrap();
         assert_ne!(f.staged("job-tools").receipt.key, baseline);
         fs::write(
