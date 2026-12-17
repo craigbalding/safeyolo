@@ -1089,29 +1089,74 @@ def macos_coord_inputs_match(workflow: dict) -> bool:
 
 
 def focused_runtime_steps() -> list[dict]:
-    steps = [{
-        "name": "Test focused runtime logic",
-        "if": "needs.native-changes.outputs.runtime_private_tests == 'true'",
-        "timeout-minutes": 10,
-        "run": "set -o pipefail\n"
-               "scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n"
-               "  -p safeyolo-proxy-runtime --lib -- agent_api:: tls::tests \\\n"
-               '  native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests | tee "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
-               'grep -Eq \'^test result: ok[.] [1-9][0-9]* passed; 0 failed;\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
-               "for module in agent_api::audit_tests agent_api::read_tests agent_api::agents_tests agent_api::declarations_tests agent_api::explain_tests agent_api::flow_details_tests agent_api::flows_tests agent_api::memory_tests agent_api::trace_tests tls::tests native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests; do\n"
-               '  grep -Eq "^test ${module}::.* [.]{3} ok$" "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
-               "done\n",
-    }, {
-        "name": "Test the retained-flow process contract after a shared build",
-        "if": "needs.native-changes.outputs.rust == 'true'",
-        "run": 'uv run --frozen pytest -q tests/proxy_contracts/test_native_flow_lookup.py --basetemp "$RUNNER_TEMP/storage-contracts"',
-    }, {
-        "name": "Test native OAuth refresh process contracts",
-        "if": "needs.native-changes.outputs.rust == 'true'",
-        "env": {"SAFEYOLO_NATIVE_CLI": "${{ github.workspace }}/proxy/target/release/safeyolo",
-                "SAFEYOLO_RUST_PROXY": "${{ github.workspace }}/proxy/target/release/safeyolo-proxy"},
-        "run": 'uv run --frozen pytest -q tests/proxy_contracts/test_native_oauth_refresh.py --basetemp "$RUNNER_TEMP/native-oauth"',
-    }]
+    steps = [{'name': 'Test focused runtime logic',
+      'if': "needs.native-changes.outputs.runtime_private_tests == 'true'",
+      'timeout-minutes': 10,
+      'run': 'set -o pipefail\n'
+             'scripts/cargo_with_space.sh test --release --locked --config '
+             'profile.release.package.safeyolo-proxy-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \\\n'
+             '  -p safeyolo-proxy-runtime --lib -- agent_api:: tls::tests \\\n'
+             '  native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests '
+             'network_guard::trace_tests \\\n'
+             '  active_policy_tests:: policy_runtime::tests:: | tee "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
+             "grep -Eq '^test result: ok[.] [1-9][0-9]* passed; 0 failed;' "
+             '"$RUNNER_TEMP/runtime-unit-tests.txt"\n'
+             'for module in agent_api::audit_tests agent_api::read_tests agent_api::agents_tests '
+             'agent_api::declarations_tests agent_api::explain_tests agent_api::flow_details_tests '
+             'agent_api::flows_tests agent_api::memory_tests agent_api::trace_tests tls::tests '
+             'native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests '
+             'network_guard::trace_tests; do\n'
+             '  grep -Eq "^test ${module}::.* [.]{3} ok$" "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
+             'done\n'},
+     {'name': 'Test the retained-flow process contract after a shared build',
+      'if': "needs.native-changes.outputs.rust == 'true'",
+      'run': 'uv run --frozen pytest -q tests/proxy_contracts/test_native_flow_lookup.py --basetemp '
+             '"$RUNNER_TEMP/storage-contracts"'},
+     {'name': 'Test native OAuth refresh process contracts',
+      'if': "needs.native-changes.outputs.rust == 'true'",
+      'env': {'SAFEYOLO_NATIVE_CLI': '${{ github.workspace }}/proxy/target/release/safeyolo',
+              'SAFEYOLO_RUST_PROXY': '${{ github.workspace }}/proxy/target/release/safeyolo-proxy'},
+      'run': 'uv run --frozen pytest -q tests/proxy_contracts/test_native_oauth_refresh.py --basetemp '
+             '"$RUNNER_TEMP/native-oauth"'},
+     {'name': 'Test gateway grant activation and lifecycle',
+      'if': "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == "
+            "'true'",
+      'run': 'scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p '
+             'safeyolo-proxy --test grants --test gateway_contract_workflow --test gateway_workflow'},
+     {'name': 'Count gateway authorization reads and compilations',
+      'if': "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == "
+            "'true'",
+      'env': {'SAFEYOLO_NATIVE_ARTIFACTS': '${{ github.workspace }}/proxy/target/release',
+              'SAFEYOLO_NATIVE_CLI': '${{ github.workspace }}/proxy/target/release/safeyolo',
+              'SAFEYOLO_POLICY_ACCOUNTING_EXPECT': '1'},
+      'run': 'accounting_source="$RUNNER_TEMP/gateway-accounting-source"\n'
+             'accounting_results="$RUNNER_TEMP/gateway-accounting-results"\n'
+             'git worktree add --detach "$accounting_source" HEAD\n'
+             'python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py '
+             '"$accounting_source"\n'
+             'mkdir -p "$accounting_results"\n'
+             'git -C "$accounting_source" diff > "$accounting_results/accounting-hooks.patch"\n'
+             'CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \\\n'
+             '  scripts/cargo_with_space.sh build --release --locked --manifest-path '
+             '"$accounting_source/proxy/Cargo.toml" \\\n'
+             '  -p safeyolo-proxy --bin safeyolo-proxy\n'
+             'cp proxy/target/release/safeyolo-proxy "$accounting_results/safeyolo-proxy"\n'
+             'export SAFEYOLO_RUST_PROXY="$accounting_results/safeyolo-proxy"\n'
+             'uv run --frozen pytest -q -s \\\n'
+             '  '
+             'tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py::test_gateway_grant_hits_and_misses_use_active_state '
+             '\\\n'
+             '  --basetemp "$accounting_results/tests"\n'},
+     {'name': 'Retain gateway authorization accounting',
+      'if': "${{ always() && needs.native-changes.outputs.rust == 'true' && "
+            "needs.native-changes.outputs.policy_tests == 'true' }}",
+      'uses': 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f',
+      'with': {'name': 'gateway-grant-accounting',
+               'path': '${{ runner.temp }}/gateway-accounting-results/accounting-hooks.patch\n'
+                       '${{ runner.temp '
+                       '}}/gateway-accounting-results/tests/**/gateway-grants-accounting.json\n',
+               'if-no-files-found': 'warn',
+               'retention-days': 7}}]
     names = {"inspection_tests": "inspection", "audit_tests": "audit", "archive_tests": "guest archive",
              "boot_tests": "boot", "flow_tests": "flow store", "trace_tests": "request trace", "client_tests": "Coord client",
              "dispatch_component_tests": "Dispatch"}
