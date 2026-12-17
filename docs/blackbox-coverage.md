@@ -3599,10 +3599,10 @@ Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) 
 
 Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only); step matrix.os == 'ubuntu-latest'`).
 
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::operator::remote_saved_deciding_authority_preserves_the_canonical_pending_record -- --exact --ignored`](../proxy/tests/native_coord/federation/operator.rs#L44) — `#![cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; two independently initialized native owners"]`
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::operator::remote_decisions_use_activated_authority_and_preserve_pending_on_failed_reload -- --exact --ignored`](../proxy/tests/native_coord/federation/operator.rs#L44) — `#![cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; two independently initialized native owners"]`
 Selection: ignored by default.
 
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::operator::qualified_operator_direction_and_approval_keep_b_ownership_and_independent_checks -- --exact --ignored`](../proxy/tests/native_coord/federation/operator.rs#L183) — `#![cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; two independently initialized native owners"]`
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::operator::qualified_operator_direction_and_approval_keep_b_ownership_and_independent_checks -- --exact --ignored`](../proxy/tests/native_coord/federation/operator.rs#L242) — `#![cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; two independently initialized native owners"]`
 
 <a id="witness-proxy-tests-native-coord-federation-reliability-rs"></a>
 ### [`proxy/tests/native_coord/federation/reliability.rs`](../proxy/tests/native_coord/federation/reliability.rs)
@@ -4423,11 +4423,12 @@ Host CLI selection, ingress reload, lab recovery and ephemeral-instance process 
 - [`tests/proxy_contracts/test_native_host_cli.py`](../tests/proxy_contracts/test_native_host_cli.py)
 - [`tests/proxy_contracts/test_offline_recovery.py`](../tests/proxy_contracts/test_offline_recovery.py)
 
-Policy read, parse and compilation accounting, with active local Coord authority checks. These process fixtures exercise controlled run records and real room grants; they claim no additional BB sandbox security control.
+Policy read, parse and compilation accounting, with active local Coord and approval authority checks. These process fixtures exercise controlled run records and real grants; they claim no additional BB sandbox security control.
 
 - [`tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py`](../tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py)
 - [`tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py`](../tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py)
 - [`tests/proxy_contracts/fixtures/policy_accounting/test_coord_policy.py`](../tests/proxy_contracts/fixtures/policy_accounting/test_coord_policy.py)
+- [`tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py`](../tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py)
 
 Guest artifact publication, preparation, scheduling and supporting contracts; no additional running sandbox-control witness is claimed. These source and workflow tests remain selected by their maintained CI lanes.
 

@@ -152,3 +152,19 @@ time minus the longest of the four list calls and the two serial calls. It
 includes the driver's result assertions. Application rendering is excluded.
 Keep this six-call workload fixed for the proxy comparison. An unfiltered list
 is measured separately; it does not replace that refresh.
+
+## Check approval reads and reviewer authorization
+
+With the same binary selection, run `test_approval_policy.py` through the pytest
+command above. It uses two controlled current-run identities, a real pending
+network request, local reviewer and operator reads, deferral and rejection.
+No request reaches the origin. This fixture does not boot guests or prove a
+model wake.
+
+The instrumented build records synchronous approval views and reviewer checks
+under the `approval` scope. Each measured path must enter that scope and perform
+zero policy reads, parses and compilations. The ordinary file observer retains
+all policy I/O, including background work outside that scope. Setup, explicit
+saved/active assessments, deliberate permission writes and receipt recovery
+remain separate. `approval-policy-accounting.json` retains the binary identity,
+measurements and observed file operations.

@@ -187,6 +187,7 @@ printf '%s\\n' "$1" >> "$SAFEYOLO_CONFIG_DIR/opened"
         else:
             document["approval_delegations"]["desktop"] = json.dumps(narrowed)
         save_policy(tomlkit.dumps(document))
+        wait_for("reviewer change did not become active", lambda: i.show()["saved_matches_active"])
         for decision in ("reject", "approve", "defer"):
             decide(identifier, decision, expected_status=409)
             assert i.saved(identifier) == before

@@ -504,7 +504,6 @@ async fn delegated<B: Body<Data = Bytes> + Unpin>(
                 let policy=state.read().map_err(|_| crate::approvals::invalid("runtime unavailable"))?.policy.clone().ok_or_else(||crate::approvals::invalid("policy unavailable"))?;
                 let record=pending::lookup(&writer,&id)?.ok_or_else(||crate::approvals::invalid("approval unavailable"))?;
                 delegation::authorize(&policy,&record,&reviewer,&input.delegation,&input.option)?;
-                delegation::authorize(&pending::saved_policy(&state,&policy)?,&record,&reviewer,&input.delegation,&input.option)?;
                 let mut view=json!({"approval_id":record.approval_id,"status":record.current_status(&policy)?,"permission_changed":false});
                 if record.authority.action["kind"]=="operator_action" {
                     let current=pending::current_view(&writer,&policy,&record,Some(&state))?;
@@ -525,7 +524,12 @@ async fn delegated<B: Body<Data = Bytes> + Unpin>(
             }
             Ok((status,view))
         };
-        Ok(match execute() { Ok(value)=>value,Err(_)=>(409,json!({"error":"decision unavailable or authority changed; read the canonical approval before retrying"})) })
+        Ok(match execute() {
+            Ok(value)=>value,
+            Err(error) if error.kind == crate::approvals::ErrorKind::Io =>
+                (503,json!({"error":"decision persistence or recovery unavailable; inspect the canonical approval and policy activation status before retrying"})),
+            Err(_)=>(409,json!({"error":"decision could not be completed; inspect the canonical approval and policy activation status before retrying"})),
+        })
     }).await;
     Ok(match result {
         Ok(receiver) => match receiver.await {
@@ -554,8 +558,8 @@ pub(crate) async fn remote(
         Ok(runtime) => runtime.audit.clone(),
         Err(_) => return response(503, json!({"error":"approval owner unavailable"})),
     };
-    let policy = match crate::peer_support::current_policy(state) {
-        Ok(policy) => Arc::new(policy),
+    let policy = match crate::active_policy(state) {
+        Ok(policy) => policy,
         Err(_) => return response(503, json!({"error":"approval policy unavailable"})),
     };
     let mut body = http_body_util::Full::new(Bytes::copy_from_slice(payload.unwrap_or_default()));
@@ -598,12 +602,11 @@ pub(crate) async fn remote(
         tokio::task::spawn_blocking(move || -> crate::approvals::Result<serde_json::Value> {
             let (state, writer) = (&check_state, &check_writer);
             use crate::approvals::pending::{self, delegation};
-            let policy = crate::peer_support::current_policy(state).map_err(|_| {
-                crate::approvals::ApprovalError {
+            let policy =
+                crate::active_policy(state).map_err(|_| crate::approvals::ApprovalError {
                     kind: crate::approvals::ErrorKind::Io,
                     message: "current approval authority unavailable".into(),
-                }
-            })?;
+                })?;
             if !caller.current(&policy) {
                 return Err(crate::approvals::invalid("reviewer authority changed"));
             }

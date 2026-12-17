@@ -141,7 +141,7 @@ NATIVE_AUTHORITY = {
         "federation::two_safeyolos_share_only_home_authority_across_partition_restart_and_revocation",
         "federation::support::authenticated_mutation_misrouted_to_another_trusted_instance_has_no_effect",
         "federation::support::remote_support_uses_owner_grants_receipts_and_independent_attention_sources",
-        "federation::operator::remote_saved_deciding_authority_preserves_the_canonical_pending_record",
+        "federation::operator::remote_decisions_use_activated_authority_and_preserve_pending_on_failed_reload",
         "federation::modes::renewal_and_explicit_rotation_preserve_retained_state_and_report_activation",
         "federation::modes::same_path_peer_rotation_reports_restart_until_broker_loads_new_credentials",
     ),

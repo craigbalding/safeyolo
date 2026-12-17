@@ -600,12 +600,22 @@ offline. New collaboration requests carry their fixed request deadline.
 Denials have status `rejected`. This delivery path does not add an expiry to
 requests that have no existing approval expiry.
 
-Before a delegated decision changes the canonical request, the deciding
-delegation must authorize the choice in both active and saved policy. This check
-includes rejection and typed operator actions. Deferral also checks current
-saved authority and leaves the request unchanged. A direct policy-file revocation
-or narrowing takes effect at this boundary before watcher activation. A later
-response refusal does not undo a decision already admitted by the owner.
+Approval lists, reviewer views, decisions and route challenges use the
+successfully activated policy. Saving a revocation or narrowing does not change
+reviewer eligibility. A rejected update leaves the last working generation in
+force. Successful activation changes eligibility at the existing authorization
+checks, including rejection, deferral and typed operator actions. Deferral
+leaves the request unchanged. A later response refusal does not undo a decision
+already admitted by the owner.
+
+Ordinary approval reads and authorization do not read or compile the saved
+policy. A deliberate permission write still checks the document it will edit,
+validates the candidate and retains a receipt. A document conflict or persistence
+failure can prevent that write even when the reviewer remains eligible. Inspect
+the canonical approval and `policy show` for the selected instance before
+retrying. A committed receipt can recover an earlier decision; it does not
+authorize current access or repeat an action. Explicit saved/active assessments
+and adoption comparisons still read the selected document.
 
 A result reports the approval decision. It does not establish current grant
 activation or successful action execution. Read the canonical approval and
