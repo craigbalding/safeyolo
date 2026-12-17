@@ -21,6 +21,7 @@ RECHECK_WORKFLOW = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflo
 FLAGS = dict.fromkeys(
     (
         "rust",
+        "delegated_expiry_tests",
         "runtime_private_tests",
         "component_tests",
         "inspection_tests",
@@ -324,6 +325,8 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
     ("linux", "Test the retained-flow process contract after a shared build"),
     ("linux", "Test native OAuth refresh process contracts"),
     ("linux", "Test focused runtime logic"),
+    ("linux", "Test delegated credential expiry without application binaries"),
+    ("linux", "Test retained delegated approval cases"),
     ("linux", "Test the affected inspection component"),
     ("linux", "Test the affected audit component"),
     ("linux", "Test the affected guest archive component"),

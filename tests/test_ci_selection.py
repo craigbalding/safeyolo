@@ -1302,7 +1302,7 @@ def test_verifier_and_gateway_fixtures_select_their_required_jobs(history, paths
      {"circuit_tests", "rust", "runtime_private_tests"}, ["focused-pr"]),
     (["tests/proxy_contracts/test_operator_circuits.py", "proxy/Cargo.lock"],
      {"circuit_tests", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests",
-      "project_tests", "project_launch_tests", "project_coord_tests", "runtime_private_tests", "component_tests",
+      "project_tests", "project_launch_tests", "project_coord_tests", "delegated_expiry_tests", "runtime_private_tests", "component_tests",
       "gateway_refresh_tests", "circuit_unit_tests", "inspection_tests", "audit_tests", "archive_tests", "boot_tests",
       "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests"}, ["focused-pr", "macos-pr"]),
     (["proxy/src/circuits/config.rs", "unclassified-input"], None, []),
@@ -4279,3 +4279,131 @@ def test_assurance_snapshot_comparison_uses_merge_base_and_never_working_files(a
     selected, stdout = run_general(root, advanced)
     assert selected == dict.fromkeys(select_ci_checks.CHECKS, "false")
     assert json.loads(stdout.splitlines()[-1])["assurance_snapshot_fields"] == ["checker_sha256"]
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+def test_delegated_expiry_workflow_change_keeps_shared_qualification(history, event):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    current = (ROOT / ".github/workflows/proxy-rust.yml").read_text()
+    before = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
+    path.parent.mkdir(parents=True)
+    job = before["jobs"]["focused-pr"]
+    names = {step["name"] for step in select_ci_checks.delegated_expiry_steps()}
+    job["steps"] = [step for step in job["steps"] if step.get("name") not in names]
+    for step in job["steps"]:
+        if "if" in step:
+            step["if"] = step["if"].replace(" || needs.native-changes.outputs.delegated_expiry_tests == 'true'", "")
+    path.write_text(yaml.dump(before, Dumper=WORKFLOW_DUMPER, sort_keys=False))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "workflow before the isolated expiry target")
+    base = git(root, "rev-parse", "HEAD")
+    path.write_text(current)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "admit isolated expiry target in existing workflow")
+    selected = run_native(root, base, event)
+    assert all(selected[flag] == "true" for flag in select_ci_checks.FULL_NATIVE_CHECKS)
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("other", [
+    None, "proxy/src/policy/matching.rs", "proxy/src/bin/safeyolo.rs",
+    "proxy/tests/support/shared_approvals.rs", "proxy/tests/support/delegated_approvals.rs",
+    "proxy/runtime/tests/unclassified.rs",
+])
+def test_delegated_expiry_keeps_its_target_and_affected_production_checks(history, event, other):
+    root, base = history
+    for path in [select_ci_checks.DELEGATED_EXPIRY_TEST, *([other] if other else [])]:
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "expiry regression assertions")
+    selected = run_native(root, base, event)
+    assert selected["delegated_expiry_tests"] == "true"
+    producers = set(native_producers(selected, event))
+    assert "focused-pr" in producers
+    if other is None:
+        assert selected == {"delegated_expiry_tests": "true"}
+        assert producers == {"focused-pr"}
+        general, _ = run_general(root, base, event)
+        assert general["lint"] == "true"
+        assert all(general[key] == "false" for key in ("cli", "addons", "site", "native_input_tests"))
+    elif other == "proxy/src/policy/matching.rs":
+        assert selected["policy"] == selected["policy_tests"] == selected["policy_unit_tests"] == "true"
+        assert "policy-control" in producers
+    else:
+        assert selected["rust"] == "true"
+    if other is None:
+        workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
+        for step in workflow["jobs"]["focused-pr"]["steps"]:
+            condition = step.get("if", "")
+            if not condition or "${{" in condition or "steps." in condition or "github." in condition or "always()" in condition:
+                continue
+            condition = re.sub(r"needs[.]native-changes[.]outputs[.](\w+)",
+                               lambda match: repr(selected.get(match[1], "")), condition)
+            if eval(condition.replace("||", "or").replace("&&", "and"), {"__builtins__": {}}, {}):
+                if step.get("name") == "Check Rust formatting and lint":
+                    cargo = root / "scripts/cargo_with_space.sh"
+                    commands = root / "format-commands"
+                    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FORMAT_COMMANDS"\n')
+                    cargo.chmod(0o755)
+                    subprocess.run(["bash", "-e", "-c", step["run"]], cwd=root / "proxy", check=True,
+                                   capture_output=True, env=dict(os.environ, RUST_SOURCE="false", COMPONENT_TESTS="false",
+                                                               RUNTIME_PRIVATE_TESTS="false", FORMAT_COMMANDS=str(commands)))
+                    assert commands.read_text().splitlines() == ["fmt --all -- --check"]
+                    continue
+                assert not any(command in step.get("run", "") for command in (
+                    "--bin safeyolo", "--all-targets", "--test delegated_approvals", "--lib",
+                    "scripts/build_host_packages", "scripts/build_guest_command", "tests/proxy_contracts/",
+                )), step.get("name")
+
+
+def test_delegated_expiry_reuse_requires_the_current_focused_test():
+    from tools import reuse_native_validation as reuse
+
+    selected = {"delegated_expiry_tests": "true"}
+    assert reuse.selected_checks(selected) == {"linux"}
+    assert reuse.required_witnesses(selected, "linux") == {
+        "Check Rust formatting and lint", "Test delegated credential expiry without application binaries",
+    }
+    assert {"Test delegated credential expiry without application binaries", "Test retained delegated approval cases"} <= reuse.required_witnesses({"rust": "true"}, "linux")
+
+
+@pytest.mark.parametrize("passed,application", [(1, False), (0, False), (1, True)])
+def test_delegated_expiry_step_checks_real_build_records_and_rejects_empty_matches(tmp_path, passed, application):
+    root = tmp_path / "source"
+    root.mkdir()
+    git(root, "init", "-q", "--template=")
+    git(root, "config", "user.name", "CI selection test")
+    git(root, "config", "user.email", "ci-test@example.invalid")
+    for path in ("tools/review_evidence.py", "scripts/cargo_with_space.sh"):
+        (root / path).parent.mkdir(exist_ok=True)
+    shutil.copyfile(ROOT / "tools/review_evidence.py", root / "tools/review_evidence.py")
+    binary = tmp_path / "compiled-test"
+    binary.write_text(f"#!/bin/sh\nprintf 'running {passed} tests\\ntest result: ok. {passed} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\\n'\n")
+    binary.chmod(0o755)
+    artifact = {"reason": "compiler-artifact", "package_id": "path+safeyolo-proxy-runtime", "target": {
+        "name": "delegated_credential_expiry", "kind": ["test"]}, "executable": str(binary)}
+    rows = [artifact]
+    if application:
+        rows.append(artifact | {"target": {"name": "safeyolo", "kind": ["bin"]}})
+    cargo = root / "scripts/cargo_with_space.sh"
+    cargo.write_text("#!/usr/bin/env python3\nimport sys\n"
+                     "assert sys.argv[1:] == ['test', '--release', '--locked', '--manifest-path', 'proxy/Cargo.toml', "
+                     "'-p', 'safeyolo-proxy-runtime', '--test', 'delegated_credential_expiry', '--no-run', '--message-format=json']\n"
+                     + f"print({chr(10).join(json.dumps(row) for row in rows)!r})\n")
+    cargo.chmod(0o755)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "controlled compiler and review recorder")
+    step = next(step for step in load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr"]["steps"]
+                if step.get("name") == "Test delegated credential expiry without application binaries")
+    assert step in select_ci_checks.delegated_expiry_steps()
+    result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=root,
+                            env=dict(os.environ, RUNNER_TEMP=str(tmp_path)), capture_output=True, text=True)
+    assert (result.returncode == 0) == (passed == 1 and not application), result.stdout + result.stderr
+    record = tmp_path / "delegated-expiry/review-evidence.json"
+    if not application:
+        evidence = json.loads(record.read_text())
+        assert evidence["command"][1:] == ["delegation_expiry_bounds_a_credential_grant_without_policy_reload", "--exact", "--nocapture"]
+        assert f"{passed} passed" in record.with_suffix(".log").read_text()

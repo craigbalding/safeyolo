@@ -459,11 +459,11 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     native = steps["Test focused runtime logic"]
     assert native["if"] == "needs.native-changes.outputs.runtime_private_tests == 'true'"
     assert steps["Check Rust formatting and lint"]["if"] == (
-        "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || "
-        "needs.native-changes.outputs.component_tests == 'true'")
+        "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || "
+        "needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'")
     assert steps["Install the pinned Rust toolchain"]["if"] == (
         "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || "
-        "needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'"
+        "needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'"
     )
     cli_build = steps["Build Linux production inputs"]
     cli_check = steps["Record the native CLI contract witness"]
@@ -1528,7 +1528,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
         "coord_tests", "coord_timeline_only", "project", "cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "operator_cli_component_tests", "operator_cli_no_default_tests",
         "shared_linux_process", "shared_linux_coord",
         "project_source", "project_tests", "project_launch_tests", "project_coord_tests", "guest_verifier", "gateway_tests",
-        "proxy_dependency_tests", "runtime_private_tests", "component_tests", "gateway_refresh_tests",
+        "proxy_dependency_tests", "delegated_expiry_tests", "runtime_private_tests", "component_tests", "gateway_refresh_tests",
         "inspection_tests", "audit_tests", "archive_tests", "boot_tests", "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests",
         "reuse_linux", "reuse_macos", "reuse_macos_coord", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
         "reuse_policy", "reuse_project", "reuse_process_linux", "reuse_process_macos",
