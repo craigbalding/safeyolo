@@ -2,7 +2,7 @@
 //! The job ledger is the pending list; no second scheduler owns build lifetime.
 use super::*;
 use crate::rust_build::{BuildArtifact, BuildReceipt};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
 
@@ -68,6 +68,53 @@ fn relative(path: &Path) -> bool {
         && path
             .components()
             .all(|p| matches!(p, Component::Normal(_) | Component::CurDir))
+}
+
+fn snapshot_links(inventory: &BTreeMap<String, serde_json::Value>) -> Result<(), Refusal> {
+    for (name, entry) in inventory {
+        if entry["kind"] != "symlink" {
+            continue;
+        }
+        let mut pending = Path::new(name)
+            .components()
+            .map(|p| p.as_os_str().to_owned())
+            .collect::<VecDeque<_>>();
+        let mut resolved = PathBuf::new();
+        let mut followed = 0;
+        while let Some(part) = pending.pop_front() {
+            if part == "." {
+                continue;
+            }
+            if part == ".." {
+                require(
+                    resolved.pop(),
+                    RefusalCode::Arguments,
+                    "source symlink chain escapes the snapshot",
+                )?;
+                continue;
+            }
+            resolved.push(part);
+            if let Some(target) = inventory
+                .get(&text(&resolved)?)
+                .and_then(|entry| entry["target"].as_str())
+            {
+                resolved.pop();
+                let mut target = Path::new(target)
+                    .components()
+                    .map(|p| p.as_os_str().to_owned())
+                    .collect::<VecDeque<_>>();
+                target.append(&mut pending);
+                pending = target;
+                followed += 1;
+                // Linux refuses resolution that needs more than 40 symlinks.
+                // Cyclic/dangling fixture links can stay in source.
+                if followed > 40 {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Fixed native helper for a separately scoped artifact-selection operation.
@@ -577,6 +624,7 @@ impl RustBuild {
             &mut inventory,
             &mut (self.source_bytes, self.source_files),
         )?;
+        snapshot_links(&inventory)?;
         let source_sha256 = revision(&inventory);
         let mut operation = op.clone();
         let command = op.command(&job.prepared.invocation.arguments)?;
@@ -1164,6 +1212,19 @@ mod tests {
         );
         std::os::unix::fs::symlink("../../outside", f.root.join("source/escape")).unwrap();
         assert!(f.build.stage(&f.operation, &f.job("job-escape")).is_err());
+        fs::remove_file(f.root.join("source/escape")).unwrap();
+        fs::create_dir(f.root.join("source/directory")).unwrap();
+        std::os::unix::fs::symlink("..", f.root.join("source/directory/root")).unwrap();
+        std::os::unix::fs::symlink(
+            "root/../outside",
+            f.root.join("source/directory/transitive"),
+        )
+        .unwrap();
+        assert!(
+            f.build
+                .stage(&f.operation, &f.job("job-transitive-escape"))
+                .is_err()
+        );
     }
 
     #[test]
