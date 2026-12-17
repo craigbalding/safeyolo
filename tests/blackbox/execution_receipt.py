@@ -479,6 +479,8 @@ def run_native(args, root: Path) -> int:
         if target not in executables:
             command = [str(root / "scripts/cargo_with_space.sh"), "test", "--manifest-path", "proxy/Cargo.toml",
                        "--locked", "--no-run", "--message-format=json"]
+            package = "safeyolo-proxy" if target == "native_policy_feeds" else "safeyolo-proxy-runtime"
+            command += ["-p", package]
             command += ["--lib"] if target == "lib" else ["--test", target]
             if args.cargo_profile == "release":
                 command.append("--release")

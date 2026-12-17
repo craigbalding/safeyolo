@@ -219,7 +219,7 @@ fn generated_fixture_loads_through_the_current_catalogue() {
     assert_eq!(service.raw, generated);
     // JSON output is also valid YAML for the normal operator catalogue.
     let committed = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
+        concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
         "/tests/fixtures/service-authoring/job.generated.yaml"
     ))
     .unwrap();

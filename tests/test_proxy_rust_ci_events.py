@@ -457,10 +457,12 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
         "Test native desktop and approval process contracts"
     )
     native = steps["Test focused runtime logic"]
-    assert native["if"] == "needs.native-changes.outputs.runtime_private_tests == 'true'"
+    assert native["if"] == ("needs.native-changes.outputs.rust == 'true' || "
+                            "needs.native-changes.outputs.runtime_private_tests == 'true' || "
+                            "needs.native-changes.outputs.runtime_integration_tests == 'true'")
     assert steps["Check Rust formatting and lint"]["if"] == (
         "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || "
-        "needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'")
+        "needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'")
     assert steps["Install the pinned Rust toolchain"]["if"] == (
         "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || "
         "needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'"

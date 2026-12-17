@@ -22,6 +22,7 @@ use tokio::{
     task::JoinHandle,
 };
 
+#[path = "test_owned_endpoint/mod.rs"]
 mod test_owned_endpoint;
 
 fn config(directory: &TempDir) -> Config {

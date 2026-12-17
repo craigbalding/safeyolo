@@ -895,7 +895,9 @@ def test_remaining_focused_commands_run_only_selected_crates_and_propagate_failu
         if not eval(expression.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {}):
             continue
         result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path,
-                                env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path), CALLS=str(calls), RESULT="23" if failure else "0"),
+                                env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path), CALLS=str(calls),
+                                         RUST_SOURCE="false", RUNTIME_PRIVATE_TESTS=selected.get("runtime_private_tests", "false"),
+                                         RUNTIME_INTEGRATION_TESTS="false", RESULT="23" if failure else "0"),
                                 capture_output=True, text=True, timeout=10)
         assert result.returncode == (23 if failure else 0), result.stderr
     assert calls.exists()
@@ -1323,6 +1325,10 @@ def test_circuit_inputs_use_affected_proxy_checks(history, paths, expected, prod
         assert not (root / ".git/native-selection").exists()
         return
     native = run_native(root, base, event)
+    if "proxy/tests/circuit_nonfinite_source.json" in paths:
+        assert json.loads(native.pop("runtime_test_targets")) == ["runtime_controls"]
+        expected = expected | {"runtime_integration_tests"}
+        producers = [*producers, "focused-pr"]
     if event == "push" and producers == ["policy-control"]:
         expected = expected | {"policy_only_merge"}
     assert native == dict.fromkeys(expected, "true")
@@ -4415,3 +4421,154 @@ def test_delegated_expiry_step_checks_real_build_records_and_rejects_empty_match
         evidence = json.loads(record.read_text())
         assert evidence["command"][1:] == ["delegation_expiry_bounds_a_credential_grant_without_policy_reload", "--exact", "--nocapture"]
         assert f"{passed} passed" in record.with_suffix(".log").read_text()
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("paths,targets", [
+    (["proxy/tests/request_completion_h1.rs"], ["runtime_http"]),
+    (["proxy/tests/transport.rs", "proxy/tests/credentials.rs"], ["runtime_credentials", "runtime_http"]),
+    (["proxy/tests/admin_shield_oracle.py"], ["runtime_controls"]),
+    (["proxy/tests/credential_http/boundary.rs", "proxy/tests/credential_http/ghcr.rs"], ["credential_http_runtime"]),
+    (["proxy/component-tests/runtime/runtime_host.rs"], ["runtime_host"]),
+    (["proxy/tests/nats_tls.rs"], ["nats_tls"]),
+])
+def test_runtime_integration_inputs_select_their_owners_without_applications(history, event, paths, targets):
+    root, base = history
+    for path in paths:
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "change runtime test inputs")
+    selected = run_native(root, base, event)
+    assert selected == {"runtime_integration_tests": "true", "runtime_test_targets": json.dumps(targets)}
+    assert native_producers(selected, event) == ["focused-pr"]
+    general, _ = run_general(root, base, event)
+    assert general["lint"] == "true"
+    assert not any(general[key] == "true" for key in ("cli", "addons", "site", "native_input_tests"))
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("other", ["proxy/src/http.rs", "proxy/Cargo.toml", "proxy/tests/unknown_owner.rs",
+                                   "proxy/tests/support/shared_approvals.rs"])
+def test_runtime_integration_mixed_and_shared_changes_keep_broad_consumers(history, event, other):
+    root, base = history
+    for path in ["proxy/tests/credentials.rs", other]:
+        changed = root / path
+        changed.parent.mkdir(parents=True, exist_ok=True)
+        changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "runtime test with shared or production input")
+    selected = run_native(root, base, event)
+    assert selected["runtime_integration_tests"] == selected["rust"] == "true"
+    if "/support/" in other:
+        assert set(json.loads(selected["runtime_test_targets"])) == set(select_ci_checks.RUNTIME_INTEGRATION_TARGETS)
+    assert "focused-pr" in native_producers(selected, event)
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("change", ["delete", "rename"])
+def test_runtime_integration_renames_and_deletions_keep_the_old_owner(history, event, change):
+    root, _ = history
+    old = root / "proxy/tests/request_completion_h1.rs"
+    old.parent.mkdir(parents=True)
+    old.write_text("original\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "original runtime test")
+    base = git(root, "rev-parse", "HEAD")
+    old.unlink()
+    if change == "rename":
+        old.with_name("unknown_owner.rs").write_text("original\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "remove or rename runtime test")
+    selected = run_native(root, base, event)
+    assert selected["runtime_integration_tests"] == "true"
+    assert json.loads(selected["runtime_test_targets"]) == ["runtime_http"]
+    assert (selected.get("rust") == "true") == (change == "rename")
+
+
+def test_runtime_test_registration_covers_every_source_and_keeps_executable_journeys():
+    import tomllib
+
+    proxy = ROOT / "proxy"
+    root = tomllib.loads((proxy / "Cargo.toml").read_text())
+    runtime = tomllib.loads((proxy / "runtime/Cargo.toml").read_text())
+    assert root["package"]["autotests"] is False
+    entries = {row["name"]: row["path"] for row in runtime["test"]}
+    assert set(entries) == set(select_ci_checks.RUNTIME_INTEGRATION_TARGETS)
+    covered = {(proxy / row["path"]).resolve() for row in root["test"]}
+    for target, path in entries.items():
+        source = (proxy / "runtime" / path).resolve()
+        if source.parent == proxy / "tests":
+            covered.add(source)
+        else:
+            for relative in re.findall(r'#\[path = "([^"]+)"\]', source.read_text()):
+                included = (source.parent / relative).resolve()
+                covered.add(included)
+                assert target in select_ci_checks.RUNTIME_INTEGRATION_INPUTS[str(included.relative_to(ROOT))]
+    assert covered == set((proxy / "tests").glob("*.rs"))
+    retained = {row["name"] for row in root["test"]}
+    assert {"coord_wait_shutdown", "native_coord", "delegated_approvals", "credential_http", "policy_snapshots"} <= retained
+    assert not any("CARGO_BIN_EXE_" in (proxy / "runtime" / path).read_text() for path in entries.values())
+    from tools import reuse_native_validation as reuse
+
+    assert reuse.selected_checks({"runtime_integration_tests": "true"}) == {"linux"}
+    assert reuse.required_witnesses({"runtime_integration_tests": "true"}, "linux") == {
+        "Check Rust formatting and lint", "Test focused runtime logic",
+    }
+
+
+@pytest.mark.parametrize("defect", [None, "build_failure", "application", "no_tests", "test_failure"])
+def test_runtime_integration_step_builds_only_selected_targets_and_checks_discovery(tmp_path, defect):
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "proxy/runtime").mkdir(parents=True)
+    shutil.copyfile(ROOT / "scripts/select_ci_checks.py", tmp_path / "scripts/select_ci_checks.py")
+    binary = tmp_path / "runtime_http"
+    binary.write_text(f"#!{sys.executable}\nimport sys\nprint({'case: test' if defect != 'no_tests' else '0 tests'!r})\n")
+    binary.chmod(0o755)
+    artifact = {"reason": "compiler-artifact", "target": {"name": "runtime_http", "kind": ["test"]},
+                "executable": str(binary)}
+    rows = [artifact]
+    if defect == "application":
+        rows.append(artifact | {"target": {"name": "safeyolo", "kind": ["bin"]}})
+    cargo = tmp_path / "scripts/cargo_with_space.sh"
+    cargo.write_text(f"#!{sys.executable}\nimport json, os, sys\nfrom pathlib import Path\n"
+                     "with Path(os.environ['CALLS']).open('a') as calls: calls.write(json.dumps(sys.argv[1:]) + '\\n')\n"
+                     f"if '--no-run' in sys.argv:\n print({chr(10).join(json.dumps(row) for row in rows)!r})\n"
+                     f" sys.exit({23 if defect == 'build_failure' else 0})\n"
+                     f"sys.exit({24 if defect == 'test_failure' else 0})\n")
+    cargo.chmod(0o755)
+    step = next(step for step in load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr"]["steps"]
+                if step.get("name") == "Test focused runtime logic")
+    calls = tmp_path / "calls.jsonl"
+    result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=tmp_path,
+                            env=dict(os.environ, RUST_SOURCE="false", RUNTIME_PRIVATE_TESTS="false",
+                                     RUNTIME_INTEGRATION_TESTS="true", RUNTIME_TEST_TARGETS='["runtime_http"]',
+                                     CALLS=str(calls), RUNNER_TEMP=str(tmp_path), BASH_ENV=os.devnull),
+                            capture_output=True, text=True)
+    assert (result.returncode == 0) == (defect is None), result.stdout + result.stderr
+    observed = [json.loads(line) for line in calls.read_text().splitlines()]
+    assert len(observed) == (2 if defect in (None, "test_failure") else 1)
+    for args in observed:
+        assert args[args.index("-p") + 1] == "safeyolo-proxy-runtime"
+        assert args[args.index("--test") + 1] == "runtime_http"
+        assert not {"--bins", "--all-targets", "--workspace", "--lib"}.intersection(args)
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("path,target,flag", [
+    ("proxy/tests/admin_shield_source.json", "runtime_controls", "proxy_dependency_tests"),
+    ("proxy/tests/circuit_nonfinite_source.json", "runtime_controls", "circuit_unit_tests"),
+    ("proxy/tests/fixtures/docker/create-defaults.json", "runtime_services", "proxy_dependency_tests"),
+])
+def test_runtime_shared_data_selects_integration_and_library_consumers(history, event, path, target, flag):
+    root, base = history
+    changed = root / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    changed.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "shared integration and library test data")
+    selected = run_native(root, base, event)
+    assert selected == {"runtime_integration_tests": "true", "runtime_test_targets": json.dumps([target]),
+                        "policy": "true", flag: "true"}
+    assert native_producers(selected, event) == ["policy-control", "focused-pr"]

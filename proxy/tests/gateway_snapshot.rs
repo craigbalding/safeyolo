@@ -22,7 +22,7 @@ fn definitions() -> Vec<(String, String)> {
             "minifuse.yaml".into(),
             std::fs::read_to_string(format!(
                 "{}/../cli/src/safeyolo/services/minifuse.yaml",
-                env!("CARGO_MANIFEST_DIR")
+                concat!(env!("CARGO_MANIFEST_DIR"), "/..")
             ))
             .unwrap(),
         ),
@@ -580,7 +580,7 @@ fn malformed_callback_prefix_is_an_explicit_inactive_compatibility_gap() {
 fn bound_routes_and_runtime_contracts_share_the_same_loaded_document() {
     let source = std::fs::read_to_string(format!(
         "{}/../cli/src/safeyolo/services/minifuse.yaml",
-        env!("CARGO_MANIFEST_DIR")
+        concat!(env!("CARGO_MANIFEST_DIR"), "/..")
     ))
     .unwrap();
     let registry =
@@ -803,6 +803,8 @@ with tempfile.TemporaryDirectory() as temporary:
 json.dump(rows,sys.stdout)
 "#;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
         .parent()
         .unwrap();
     let python = std::env::var("SAFEYOLO_POLICY_PYTHON").expect("Python oracle interpreter");
@@ -1255,6 +1257,8 @@ with tempfile.TemporaryDirectory() as temporary:
 json.dump(results,sys.stdout)
 "#;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
         .parent()
         .unwrap();
     let mut child =

@@ -31,10 +31,11 @@ WITNESSES = {
             "Test the retained-flow process contract after a shared build",
             "Test native OAuth refresh process contracts",
             "Test delegated credential expiry without application binaries",
-            "Test retained delegated approval cases",
+            "Test retained delegated approval cases", "Test focused runtime logic",
         ),
         "delegated_expiry_tests": ("Check Rust formatting and lint", "Test delegated credential expiry without application binaries"),
         "runtime_private_tests": ("Check Rust formatting and lint", "Test focused runtime logic"),
+        "runtime_integration_tests": ("Check Rust formatting and lint", "Test focused runtime logic"),
         "component_tests": ("Check Rust formatting and lint",),
         "inspection_tests": ("Test the affected inspection component",),
         "audit_tests": ("Test the affected audit component",),
@@ -258,7 +259,7 @@ def job_started_before(jobs: list[dict], platform: str, merged_at: str, attempt:
 def selected_checks(selection: dict) -> set[str]:
     if selection.get("general") == "true":
         return {"general"} if any(selection.get(flag) == "true" for flag in WITNESSES["general"]) else set()
-    flags_by_platform = {"linux": ("rust", "guest", "linux", "delegated_expiry_tests", "runtime_private_tests", "component_tests"), "macos": ("macos",), "hyperlight": ("hyperlight",)}
+    flags_by_platform = {"linux": ("rust", "guest", "linux", "delegated_expiry_tests", "runtime_private_tests", "runtime_integration_tests", "component_tests"), "macos": ("macos",), "hyperlight": ("hyperlight",)}
     selected = {platform for platform, flags in flags_by_platform.items()
                 if any(selection.get(flag) == "true" and not (flag == "component_tests" and
                        selection.get("storage_components_only") == "true") for flag in flags)}
