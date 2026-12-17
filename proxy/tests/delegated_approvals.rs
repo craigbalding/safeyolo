@@ -2131,6 +2131,12 @@ async fn native_inspect_reconnects_to_canonical_pending_and_operator_resolution(
     .unwrap();
     fs::write(f.root.path().join("config.toml"), "admin_port=0\nadmin_api_token_file='admin_token'\npolicy_file='policy.toml'\nreadiness_file='ready.json'\naudit_log_path='audit.jsonl'\n").unwrap();
     let (mut master, mut slave) = (-1, -1);
+    let window = libc::winsize {
+        ws_row: 24,
+        ws_col: 160,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
     assert_eq!(
         unsafe {
             libc::openpty(
@@ -2138,7 +2144,7 @@ async fn native_inspect_reconnects_to_canonical_pending_and_operator_resolution(
                 &mut slave,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
-                std::ptr::null_mut(),
+                &window,
             )
         },
         0
@@ -2160,7 +2166,11 @@ async fn native_inspect_reconnects_to_canonical_pending_and_operator_resolution(
     assert!(selected.lines().any(|line| line == "worker"));
     assert!(selected.contains("Requests needing review: 1"));
     terminal.write_all(b"pending\n").unwrap();
-    assert!(screen(&mut terminal).contains(&id));
+    let visible_pending = screen(&mut terminal);
+    assert!(
+        visible_pending.contains(&id),
+        "pending approval {id} absent from inspector output: {visible_pending:?}"
+    );
     let Fixture {
         root,
         proxy,
@@ -2184,7 +2194,11 @@ async fn native_inspect_reconnects_to_canonical_pending_and_operator_resolution(
         admin: ready["admin_port"].as_u64().unwrap().try_into().unwrap(),
     };
     terminal.write_all(b"pending\n").unwrap();
-    assert!(screen(&mut terminal).contains(&id));
+    let visible_pending = screen(&mut terminal);
+    assert!(
+        visible_pending.contains(&id),
+        "pending approval {id} absent from inspector output: {visible_pending:?}"
+    );
     terminal
         .write_all(format!("approve {id}\n").as_bytes())
         .unwrap();
