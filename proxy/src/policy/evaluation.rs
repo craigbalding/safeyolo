@@ -223,6 +223,7 @@ impl Condition {
 
 #[derive(Clone, Debug)]
 struct Rule {
+    active_from_ms: Option<f64>,
     expires_at_ms: Option<f64>,
     unknown_credential_prompt: bool,
     action: Action,
@@ -236,7 +237,8 @@ struct Rule {
 
 impl Rule {
     fn active_at(&self, now_ms: f64) -> bool {
-        self.expires_at_ms.is_none_or(|deadline| now_ms < deadline)
+        self.active_from_ms.is_none_or(|start| now_ms >= start)
+            && self.expires_at_ms.is_none_or(|deadline| now_ms < deadline)
     }
     fn exact(&self) -> bool {
         exact_resource(&self.resource)
@@ -307,6 +309,7 @@ const ADDON_NAMES: [&str; ADDON_COUNT] = [
 
 #[derive(Clone, Default, Debug)]
 struct Override {
+    active_from_ms: Option<f64>,
     expires_at_ms: Option<f64>,
     pattern: String,
     bypass: [bool; ADDON_COUNT],
@@ -322,7 +325,7 @@ pub struct Evaluation {
     required: [bool; ADDON_COUNT],
     enabled: [bool; ADDON_COUNT],
     task_enabled: [Option<bool>; ADDON_COUNT],
-    domains: Vec<Override>,
+    domains: IndexMap<String, Vec<Override>>,
     clients: Vec<Override>,
 }
 
@@ -336,7 +339,7 @@ impl Evaluation {
             required: [false; ADDON_COUNT],
             enabled: [true; ADDON_COUNT],
             task_enabled: [None; ADDON_COUNT],
-            domains: Vec::new(),
+            domains: IndexMap::new(),
             clients: Vec::new(),
         }
     }
@@ -347,6 +350,13 @@ impl Evaluation {
     }
     pub fn permission_count(&self) -> usize {
         self.rules.len()
+    }
+    /// Activate newly compiled list permissions when their preceding host
+    /// entries have all expired. This runs before sorting the permissions.
+    pub fn set_permissions_active_from(&mut self, first: usize, active_from_ms: f64) {
+        for rule in &mut self.rules[first..] {
+            rule.active_from_ms = Some(active_from_ms);
+        }
     }
     pub fn global_budget(&self) -> Option<u64> {
         self.global_budget
@@ -376,7 +386,10 @@ impl Evaluation {
         self.required = ADDON_NAMES.map(|name| required.iter().any(|value| value == name));
         self.task_enabled = addon_enabled_values(fields.get("addons"))?;
         self.enabled = self.task_enabled.map(|value| value.unwrap_or(true));
-        self.domains = overrides(fields.get("domains"))?;
+        self.domains = overrides(fields.get("domains"))?
+            .into_iter()
+            .map(|entry| (entry.pattern.clone(), vec![entry]))
+            .collect();
         self.clients = overrides(fields.get("clients"))?;
         self.sort();
         Ok(())
@@ -384,9 +397,31 @@ impl Evaluation {
     /// Apply compiled host deadlines to the corresponding addon overrides.
     pub fn set_host_expiry<'a>(&mut self, deadlines: impl Iterator<Item = (&'a str, f64)>) {
         let deadlines: std::collections::HashMap<_, _> = deadlines.collect();
-        for entry in &mut self.domains {
+        for entry in self.domains.values_mut().flatten() {
             entry.expires_at_ms = deadlines.get(entry.pattern.as_str()).copied();
         }
+    }
+    /// Retain the addon settings of a list entry hidden by temporary hosts.
+    pub fn push_host_override(
+        &mut self,
+        pattern: &str,
+        fields: &Map<String, Value>,
+        active_from_ms: f64,
+        expires_at_ms: Option<f64>,
+    ) -> Result<()> {
+        let mut entry = parse_override(pattern, fields)?;
+        entry.active_from_ms = Some(active_from_ms);
+        entry.expires_at_ms = expires_at_ms;
+        self.domains.entry(pattern.into()).or_default().push(entry);
+        Ok(())
+    }
+    fn active_domains(&self, now_ms: f64) -> impl Iterator<Item = &Override> {
+        self.domains.values().filter_map(move |entries| {
+            entries.iter().rev().find(|entry| {
+                entry.active_from_ms.is_none_or(|start| now_ms >= start)
+                    && entry.expires_at_ms.is_none_or(|end| now_ms < end)
+            })
+        })
     }
     /// Compile one schema-validated permission. `simple` records canonical
     /// extraction; generated and unknown defaults retain their authored origin.
@@ -418,6 +453,7 @@ impl Evaluation {
                 _ => return Ok(()),
             };
             self.rules.push(Rule {
+                active_from_ms: None,
                 expires_at_ms,
                 unknown_credential_prompt,
                 action,
@@ -530,6 +566,7 @@ impl Evaluation {
             }
         }
         self.rules.push(Rule {
+            active_from_ms: None,
             expires_at_ms,
             unknown_credential_prompt,
             action,
@@ -928,20 +965,14 @@ impl Evaluation {
         let index = addon.index();
         let required = self.required[index];
         if let Some(domain) = domain.filter(|domain| !domain.is_empty()) {
-            for entry in &self.domains {
-                if entry.expires_at_ms.is_none_or(|deadline| now_ms < deadline)
-                    && host_matches(domain, &entry.pattern)
-                    && entry.bypass[index]
-                {
+            for entry in self.active_domains(now_ms) {
+                if host_matches(domain, &entry.pattern) && entry.bypass[index] {
                     return required;
                 }
             }
             if let Some(task) = task {
-                for entry in &task.domains {
-                    if entry.expires_at_ms.is_none_or(|deadline| now_ms < deadline)
-                        && host_matches(domain, &entry.pattern)
-                        && entry.bypass[index]
-                    {
+                for entry in task.active_domains(now_ms) {
+                    if host_matches(domain, &entry.pattern) && entry.bypass[index] {
                         return required;
                     }
                 }
@@ -958,9 +989,8 @@ impl Evaluation {
         }
         let mut enabled = self.enabled[index];
         if let Some(domain) = domain.filter(|domain| !domain.is_empty()) {
-            for entry in &self.domains {
-                if entry.expires_at_ms.is_none_or(|deadline| now_ms < deadline)
-                    && host_matches(domain, &entry.pattern)
+            for entry in self.active_domains(now_ms) {
+                if host_matches(domain, &entry.pattern)
                     && let Some(value) = entry.enabled[index]
                 {
                     enabled = value;
@@ -1025,6 +1055,7 @@ fn addon_enabled_values(addons: Option<&Value>) -> Result<[Option<bool>; ADDON_C
 
 fn parse_override(pattern: &str, fields: &Map<String, Value>) -> Result<Override> {
     Ok(Override {
+        active_from_ms: None,
         expires_at_ms: None,
         pattern: pattern.into(),
         bypass: fields

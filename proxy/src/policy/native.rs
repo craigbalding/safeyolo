@@ -451,6 +451,7 @@ impl Policy {
             super::current_time_ms(),
             None,
             false,
+            None,
         )
         .map(|(policy, _)| policy)
     }
@@ -492,7 +493,7 @@ impl Policy {
         now_ms: f64,
         previous: Option<&Self>,
     ) -> Result<(Self, super::ExpiredHosts)> {
-        Self::native_source_inputs(source, path, registry, now_ms, previous, true)
+        Self::native_source_inputs(source, path, registry, now_ms, previous, true, None)
     }
 
     pub(super) fn native_source_inputs(
@@ -502,6 +503,7 @@ impl Policy {
         now_ms: f64,
         previous: Option<&Self>,
         load_inputs: bool,
+        captured_lists: Option<&indexmap::IndexMap<String, super::HostList>>,
     ) -> Result<(Self, super::ExpiredHosts)> {
         let (mut authored, mut timestamps) = super::parse_toml_with_timestamps(source)?;
         validate_authoring(&authored)?;
@@ -606,6 +608,7 @@ impl Policy {
             false,
             gateway_policy,
             load_inputs,
+            captured_lists,
         )?;
         policy.native = Some(Snapshot {
             identity_root: path.parent().unwrap_or(Path::new(".")).to_owned(),

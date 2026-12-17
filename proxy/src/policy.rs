@@ -7,8 +7,8 @@
 //! production precedence. Each action supplies only the context that the former
 //! Python action supplied. Credential detection, service route compilation,
 //! addon enforcement and PDP effect mapping live elsewhere.
-//! Expiry is applied at load/reload, including the intentional agent-host expiry
-//! fix; reaching a deadline alone does not schedule a reload.
+//! Host deadlines are enforced at decision time. Loading and reloading also
+//! prune expired entries; decision-time checks do not change saved policy.
 
 use std::{
     fmt,
@@ -157,6 +157,22 @@ pub struct Policy {
 }
 
 type HostListReferences = Vec<(Option<String>, Option<f64>)>;
+
+#[derive(Default)]
+struct ExpandedHostLists {
+    files: IndexMap<String, HostList>,
+    deferred: Vec<DeferredListHost>,
+}
+
+/// A list member becomes eligible after every earlier entry for the same
+/// pattern and agent has expired. Permanent earlier entries still hide it.
+struct DeferredListHost {
+    pattern: String,
+    agent: Option<String>,
+    config: Value,
+    timestamps: TimestampPaths,
+    active_from_ms: f64,
+}
 
 /// The shared list compiler retains the exact inputs and interpreted members
 /// of the published policy. Native show compares these inputs without reload.
@@ -547,6 +563,7 @@ impl Policy {
             is_task,
             gateway_policy,
             true,
+            None,
         )
     }
 
@@ -557,10 +574,11 @@ impl Policy {
         is_task: bool,
         gateway_policy: Option<&Self>,
         load_inputs: bool,
+        captured_lists: Option<&IndexMap<String, HostList>>,
     ) -> Result<Self> {
         let document = &mut parsed.document;
         let timestamps = &mut parsed.timestamps;
-        let list_files = expand_lists(document, list_base_dir, timestamps)?;
+        let expanded = expand_lists(document, list_base_dir, timestamps, captured_lists)?;
         let host_centric = document.contains_key("hosts");
         if host_centric {
             let global = document.get("global_budget").or_else(|| {
@@ -593,7 +611,7 @@ impl Policy {
             baseline: None,
             baseline_path: None,
             file_times: None,
-            list_files,
+            list_files: expanded.files,
             gateway: None,
             evaluation: Evaluation::new(global_budget),
             task: None,
@@ -605,6 +623,7 @@ impl Policy {
                 false,
                 &mut view,
                 &timestamps.projected(&["hosts"]),
+                None,
             )?;
             policy.compile_risk_appetite(document.get("gateway"), &mut view)?;
             if let Some(agents) = document.get("agents") {
@@ -639,9 +658,23 @@ impl Policy {
                             timestamps.key_at(&["agents", agent]).is_some(),
                             &mut view,
                             &timestamps.projected(&["agents", agent, "hosts"]),
+                            None,
                         )?;
                     }
                 }
+            }
+            for entry in &expanded.deferred {
+                policy.compile_hosts(
+                    &Map::from_iter([(entry.pattern.clone(), entry.config.clone())]),
+                    entry.agent.as_deref(),
+                    entry
+                        .agent
+                        .as_deref()
+                        .is_some_and(|agent| timestamps.key_at(&["agents", agent]).is_some()),
+                    &mut view,
+                    &entry.timestamps,
+                    Some(entry.active_from_ms),
+                )?;
             }
         } else if let Some(permissions) = document.get("permissions") {
             policy.compile_iam(
@@ -694,6 +727,19 @@ impl Policy {
                 }),
         );
         policy.baseline = Some(Arc::new(baseline));
+        for entry in &expanded.deferred {
+            if entry.agent.is_none()
+                && entry.pattern != "*"
+                && (entry.config.get("bypass").is_some() || entry.config.get("addons").is_some())
+            {
+                policy.evaluation.push_host_override(
+                    &entry.pattern,
+                    object(&entry.config, "host configuration")?,
+                    entry.active_from_ms,
+                    host_expiry_ms(&entry.config),
+                )?;
+            }
+        }
         Ok(policy)
     }
 
@@ -723,7 +769,9 @@ impl Policy {
         agent_temporal: bool,
         view: &mut BaselineBuilder,
         timestamps: &TimestampPaths,
+        active_from_ms: Option<f64>,
     ) -> Result<()> {
+        let first_permission = self.evaluation.permission_count();
         if timestamps.value_at(&[]).is_some() {
             return Err(invalid("hosts must be a mapping"));
         }
@@ -896,6 +944,7 @@ impl Policy {
             }
             if agent.is_none()
                 && pattern != "*"
+                && active_from_ms.is_none()
                 && (config.contains_key("bypass") || config.contains_key("addons"))
             {
                 let fields = ["bypass", "addons"]
@@ -924,6 +973,10 @@ impl Policy {
                     expires_at_ms,
                 )?;
             }
+        }
+        if let Some(start) = active_from_ms {
+            self.evaluation
+                .set_permissions_active_from(first_permission, start);
         }
         Ok(())
     }
@@ -1273,8 +1326,9 @@ fn expand_lists(
     document: &mut Map<String, Value>,
     base_dir: Option<&Path>,
     timestamps: &mut TimestampPaths,
-) -> Result<IndexMap<String, HostList>> {
-    let mut loaded = IndexMap::new();
+    captured: Option<&IndexMap<String, HostList>>,
+) -> Result<ExpandedHostLists> {
+    let mut loaded = ExpandedHostLists::default();
     let Some(lists) = document
         .get("lists")
         .and_then(Value::as_object)
@@ -1284,7 +1338,15 @@ fn expand_lists(
         return Ok(loaded);
     };
     if let Some(hosts) = document.get_mut("hosts").and_then(Value::as_object_mut) {
-        expand_host_lists(hosts, &lists, base_dir, timestamps, None, &mut loaded)?;
+        expand_host_lists(
+            hosts,
+            &lists,
+            base_dir,
+            timestamps,
+            None,
+            &mut loaded,
+            captured,
+        )?;
     }
     if let Some(agents) = document.get_mut("agents").and_then(Value::as_object_mut) {
         for (agent, settings) in agents {
@@ -1296,6 +1358,7 @@ fn expand_lists(
                     timestamps,
                     Some(agent),
                     &mut loaded,
+                    captured,
                 )?;
             }
         }
@@ -1309,7 +1372,8 @@ fn expand_host_lists(
     base_dir: Option<&Path>,
     timestamps: &mut TimestampPaths,
     agent: Option<&str>,
-    loaded: &mut IndexMap<String, HostList>,
+    loaded: &mut ExpandedHostLists,
+    captured: Option<&IndexMap<String, HostList>>,
 ) -> Result<()> {
     let host_prefix = agent.map_or_else(|| vec!["hosts"], |agent| vec!["agents", agent, "hosts"]);
     let references: Vec<_> = hosts
@@ -1327,16 +1391,28 @@ fn expand_host_lists(
             return Err(invalid(format!("undefined list reference ${name}")));
         }
     }
+    let mut preceding_deadlines: std::collections::HashMap<String, Option<f64>> = hosts
+        .iter()
+        .filter(|(pattern, _)| !pattern.starts_with('$'))
+        .map(|(pattern, config)| (pattern.clone(), host_expiry_ms(config)))
+        .collect();
     for (host, name, config) in references {
         if timestamps.value_at(&["lists", &name]).is_some() {
             return Err(invalid("list path must be a string"));
         }
-        let (path, source, managed) = if let Some(previous) = loaded.get(&name) {
+        let (path, source, managed, members) = if let Some(previous) = loaded
+            .files
+            .get(&name)
+            .or_else(|| captured.and_then(|lists| lists.get(&name)))
+        {
             (
                 previous.path.clone(),
                 previous.source.clone(),
                 previous.managed.clone(),
+                previous.hosts.clone(),
             )
+        } else if captured.is_some() {
+            return Err(invalid("captured list entries unavailable"));
         } else if let Some(fields) = lists[&name].as_object() {
             if fields.len() != 1 {
                 return Err(invalid("managed lists require only feed = 'SOURCE'"));
@@ -1355,7 +1431,12 @@ fn expand_host_lists(
             );
             let path = crate::policy_feeds::snapshot_path(root, feed)
                 .map_err(|error| invalid(error.to_string()))?;
-            (path, source, Some(managed))
+            let members = managed
+                .snapshot
+                .as_ref()
+                .map(|snapshot| snapshot.entries.clone())
+                .unwrap_or_default();
+            (path, source, Some(managed), members)
         } else {
             let path = Path::new(string(&lists[&name], "list path")?);
             let path = if path.is_absolute() {
@@ -1377,7 +1458,8 @@ fn expand_host_lists(
                         ),
                     }
                 })?);
-            (path, source, None)
+            let members = local_list_members(&source);
+            (path, source, None, members)
         };
         let config = if config.is_null() {
             Value::Object(Map::new())
@@ -1390,15 +1472,6 @@ fn expand_host_lists(
         reference_path.push(&host);
         let inherited_timestamps = timestamps.projected(&reference_path);
         timestamps.remove_under(&reference_path);
-        let members = if let Some(managed) = &managed {
-            managed
-                .snapshot
-                .as_ref()
-                .map(|snapshot| snapshot.entries.clone())
-                .unwrap_or_default()
-        } else {
-            local_list_members(&source)
-        };
         for entry in &members {
             let apex = managed
                 .as_ref()
@@ -1412,15 +1485,33 @@ fn expand_host_lists(
             // the apex explicitly as well as descendants; local file syntax
             // keeps its existing interpretation.
             for pattern in [Some(entry.as_str()), apex].into_iter().flatten() {
-                if !hosts.contains_key(pattern) {
-                    let mut path = host_prefix.clone();
-                    path.push(pattern);
-                    timestamps.extend(inherited_timestamps.copy_under(&[], &path));
-                    hosts.insert(pattern.to_owned(), config.clone());
+                let mut path = host_prefix.clone();
+                path.push(pattern);
+                match preceding_deadlines.get(pattern).copied() {
+                    Some(Some(start)) => {
+                        let deadline = host_expiry_ms(&config);
+                        if deadline.is_none_or(|end| end > start) {
+                            loaded.deferred.push(DeferredListHost {
+                                pattern: pattern.to_owned(),
+                                agent: agent.map(str::to_owned),
+                                config: config.clone(),
+                                timestamps: inherited_timestamps.copy_under(&[], &[pattern]),
+                                active_from_ms: start,
+                            });
+                        }
+                        preceding_deadlines
+                            .insert(pattern.into(), deadline.map(|end| end.max(start)));
+                    }
+                    Some(None) => {}
+                    None => {
+                        timestamps.extend(inherited_timestamps.copy_under(&[], &path));
+                        hosts.insert(pattern.to_owned(), config.clone());
+                        preceding_deadlines.insert(pattern.into(), host_expiry_ms(&config));
+                    }
                 }
             }
         }
-        if let Some(previous) = loaded.get_mut(&name) {
+        if let Some(previous) = loaded.files.get_mut(&name) {
             previous
                 .references
                 .push((agent.map(str::to_owned), host_expiry_ms(&config)));
@@ -1432,7 +1523,7 @@ fn expand_host_lists(
                 previous.agents = None;
             }
         } else {
-            loaded.insert(
+            loaded.files.insert(
                 name,
                 HostList {
                     path,
@@ -2066,6 +2157,178 @@ impl safeyolo_circuits::CircuitPolicy for Policy {
 mod host_rule_expiry_tests {
     use super::*;
 
+    #[test]
+    fn host_rule_expiry_restores_shadowed_lists_in_loaded_and_retained_policy() {
+        let boundary = 1_893_456_000_000.;
+        for pattern in ["api.invalid", "*.invalid"] {
+            for scope in ["hosts", "agents.alice.hosts"] {
+                for list_winner in [false, true] {
+                    for (temporary, permanent) in [("allow", "deny"), ("deny", "allow")] {
+                        let root = tempfile::tempdir().unwrap();
+                        let path = root.path().join("policy.toml");
+                        let list = root.path().join("members.txt");
+                        std::fs::write(&list, format!("{pattern}\n")).unwrap();
+                        let winner = if list_winner { "$temporary" } else { pattern };
+                        let scope_header = if scope == "hosts" {
+                            String::new()
+                        } else {
+                            format!("[{scope}]\n")
+                        };
+                        let source = format!(
+                            r#"[lists]
+temporary='members.txt'
+permanent='members.txt'
+[hosts]
+'*'={{egress='{temporary}'}}
+{scope_header}'{winner}'={{egress='{temporary}',expires=2030-01-01T00:00:00Z}}
+'$permanent'={{egress='{permanent}'}}
+"#
+                        );
+                        std::fs::write(&path, &source).unwrap();
+                        let policy =
+                            Policy::native_source(&source, &path, None, boundary - 1.).unwrap();
+                        let expired_at_load =
+                            Policy::native_source(&source, &path, None, boundary).unwrap();
+                        let run = crate::host_runs::AgentRun {
+                            agent: "alice".into(),
+                            agent_id: "ag-fixture".into(),
+                            run_id: "11111111111111111111111111111111".into(),
+                        };
+                        let captured = policy
+                            .full_snapshot(&source, &path, "sy-fixture", &run)
+                            .unwrap();
+                        std::fs::remove_file(&path).unwrap();
+                        std::fs::remove_file(&list).unwrap();
+                        for now in [boundary - 1., boundary, boundary + 1.] {
+                            let request = NetworkRequest {
+                                agent: Some("alice"),
+                                host: "api.invalid",
+                                port: Some(443),
+                                method: "GET",
+                                path: "/",
+                            };
+                            let expected = if now < boundary { temporary } else { permanent };
+                            let live = policy.evaluate(request, now, false).unwrap();
+                            assert_eq!(
+                                live.effect,
+                                if expected == "allow" {
+                                    Effect::Allow
+                                } else {
+                                    Effect::Deny
+                                },
+                                "{pattern}, {scope}, list_winner={list_winner}, {temporary} at {now}"
+                            );
+                            let (preview, _) =
+                                captured.compile_assessment(&source, None, now).unwrap();
+                            assert_eq!(
+                                preview.unwrap().evaluate(request, now, false).unwrap(),
+                                live
+                            );
+                            if now >= boundary {
+                                assert_eq!(
+                                    expired_at_load.evaluate(request, now, false).unwrap(),
+                                    live
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn host_rule_expiry_preserves_list_order_and_skips_already_expired_fallbacks() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("policy.toml");
+        let list = root.path().join("members.txt");
+        std::fs::write(&list, "api.invalid\n").unwrap();
+        let source = r#"[lists]
+first='members.txt'
+second='members.txt'
+last='members.txt'
+[hosts]
+'*'={egress='allow',rules=[{action='credential:use',resource='*',effect='deny'}]}
+'api.invalid'={egress='allow',expires=2030-01-01T00:00:00Z}
+'$first'={egress='deny',exceptions=['credentials'],rules=[{action='credential:use',resource='api.invalid/*',effect='allow',condition={credential=['fixture:*']}}],expires=2030-01-01T00:01:00Z}
+'$second'={egress='allow',expires=2030-01-01T00:00:30Z}
+'$last'={egress='prompt'}
+"#;
+        std::fs::write(&path, source).unwrap();
+        let boundary = 1_893_456_000_000.;
+        let policy = Policy::native_source(source, &path, None, boundary - 1.).unwrap();
+        let run = crate::host_runs::AgentRun {
+            agent: "alice".into(),
+            agent_id: "ag-fixture".into(),
+            run_id: "11111111111111111111111111111111".into(),
+        };
+        let captured = policy
+            .full_snapshot(source, &path, "sy-fixture", &run)
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_file(&list).unwrap();
+        for (now, expected) in [
+            (boundary - 1., Effect::Allow),
+            (boundary, Effect::Deny),
+            (boundary + 30_000., Effect::Deny),
+            (boundary + 59_999., Effect::Deny),
+            (boundary + 60_000., Effect::Prompt),
+            (boundary + 60_001., Effect::Prompt),
+        ] {
+            let (preview, _) = captured.compile_assessment(source, None, now).unwrap();
+            for current in [&policy, &preview.unwrap()] {
+                assert_eq!(
+                    current
+                        .evaluate(
+                            NetworkRequest {
+                                agent: Some("alice"),
+                                host: "api.invalid",
+                                port: Some(443),
+                                method: "GET",
+                                path: "/",
+                            },
+                            now,
+                            false
+                        )
+                        .unwrap()
+                        .effect,
+                    expected,
+                    "at {now}"
+                );
+                let first_active = now >= boundary && now < boundary + 60_000.;
+                assert_eq!(
+                    current.evaluation.is_addon_enabled(
+                        Addon::CredentialGuard,
+                        Some("api.invalid"),
+                        None,
+                        None,
+                        now
+                    ),
+                    !first_active
+                );
+                assert_eq!(
+                    current
+                        .evaluate_credential(
+                            CredentialRequest {
+                                credential_type: "fixture",
+                                destination: "api.invalid",
+                                path: "/",
+                                credential_hmac: None,
+                            },
+                            now
+                        )
+                        .unwrap()
+                        .effect,
+                    if first_active {
+                        Effect::Allow
+                    } else {
+                        Effect::Deny
+                    }
+                );
+            }
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn host_rule_expiry_uses_live_decision_time_without_watcher_or_source() {
         use super::{Effect, NetworkRequest, Policy};
@@ -2073,14 +2336,22 @@ mod host_rule_expiry_tests {
         let path = root.path().join("policy.toml");
         let list = path.with_file_name("temporary.txt");
         std::fs::write(&list, "listed.invalid\n").unwrap();
+        let remaining_deny = root.path().join("remaining-deny.txt");
+        let remaining_allow = root.path().join("remaining-allow.txt");
+        std::fs::write(&remaining_deny, "allow.invalid\n").unwrap();
+        std::fs::write(&remaining_allow, "deny.invalid\n").unwrap();
         let source = r#"budget=1000
 [lists]
 temporary='temporary.txt'
+remaining_deny='remaining-deny.txt'
+remaining_allow='remaining-allow.txt'
 [hosts]
 '*'={egress='prompt'}
 'allow.invalid'={egress='allow',expires=2030-01-01T00:00:00Z}
 'deny.invalid'={egress='deny',expires=2030-01-01T00:00:00Z}
 '$temporary'={egress='allow',expires=2030-01-01T00:00:00Z}
+'$remaining_deny'={egress='deny'}
+'$remaining_allow'={egress='allow'}
 'meter.invalid'={rate=10}
 [controls.credentials]
 enabled=false
@@ -2122,18 +2393,16 @@ enabled=false
             if unavailable {
                 std::fs::remove_file(&path).unwrap();
                 std::fs::remove_file(&list).unwrap();
+                std::fs::remove_file(&remaining_deny).unwrap();
+                std::fs::remove_file(&remaining_allow).unwrap();
             }
             for now in [boundary - 1., boundary, boundary + 1.] {
-                for (host, before) in [
-                    ("allow.invalid", Effect::Allow),
-                    ("deny.invalid", Effect::Deny),
-                    ("listed.invalid", Effect::Allow),
+                for (host, before, after) in [
+                    ("allow.invalid", Effect::Allow, Effect::Deny),
+                    ("deny.invalid", Effect::Deny, Effect::Allow),
+                    ("listed.invalid", Effect::Allow, Effect::Prompt),
                 ] {
-                    let expected = if now < boundary {
-                        before
-                    } else {
-                        Effect::Prompt
-                    };
+                    let expected = if now < boundary { before } else { after };
                     let live = active.evaluate(request(host), now, false).unwrap();
                     let offline = preview.evaluate(request(host), now, false).unwrap();
                     assert_eq!(
