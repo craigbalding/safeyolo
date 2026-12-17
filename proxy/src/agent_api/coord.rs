@@ -717,7 +717,8 @@ impl CoordClient {
             for (id, name, _, _) in
                 crate::coord_rooms::federation::names(&conn).map_err(|_| CoordError::Data)?
             {
-                if by_name.insert(name, id.clone()).is_some() {
+                let local_name = policy.declared_agent_id(&name).is_some_and(valid_agent_id);
+                if by_name.insert(name, id.clone()).is_some() || local_name {
                     duplicate_ids.insert(id);
                 }
             }
@@ -4971,6 +4972,18 @@ mod tests {
         let names = client.resolve_agent_names(&["alice".into()]).await.unwrap();
         assert_eq!(names.get("alice").map(String::as_str), Some("ag-alice"));
         assert!(client.display_names(&["ag-bob".into()]).await.is_empty());
+        // An ambiguous local name still conflicts with a peer's display name.
+        // Excluding duplicate IDs must not retarget that name to the peer.
+        open_db(&client.owner.data_dir.join("v0.db"), true).unwrap().execute_batch(
+            "INSERT INTO coord_federation_peers VALUES('sy-peer','synthetic',1,1);
+             INSERT INTO coord_federation_agents VALUES('fg-remote-bob','sy-peer','ag-remote-bob','bob');"
+        ).unwrap();
+        assert!(matches!(
+            client.resolve_agent_names(&["bob".into()]).await,
+            Err(CoordError::Invalid)
+        ));
+        let names = client.resolve_agent_names(&["alice".into()]).await.unwrap();
+        assert_eq!(names.get("alice").map(String::as_str), Some("ag-alice"));
     }
 
     #[test]

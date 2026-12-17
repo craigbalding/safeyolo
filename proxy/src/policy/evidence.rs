@@ -264,13 +264,19 @@ impl Policy {
             .collect()
     }
 
-    pub fn evidence_agent_id(&self, name: &str) -> Option<&str> {
+    /// Declared metadata also reserves names with ambiguous IDs. Callers must
+    /// use evidence_agent_id to resolve a unique configured identity.
+    pub(crate) fn declared_agent_id(&self, name: &str) -> Option<&str> {
         let agents = self.native.as_ref()?.authored.get("agents")?.as_object()?;
-        let id = agents
+        agents
             .get(name)?
             .get("agent_id")?
             .as_str()
-            .filter(|id| !id.is_empty())?;
+            .filter(|id| !id.is_empty())
+    }
+
+    pub fn evidence_agent_id(&self, name: &str) -> Option<&str> {
+        let id = self.declared_agent_id(name)?;
         (self.agent_name(id) == Some(name)).then_some(id)
     }
 
