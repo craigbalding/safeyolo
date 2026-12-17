@@ -314,6 +314,8 @@ PROXY_LIBRARY_TEST_INPUTS = {
     "proxy/src/http/traffic/tests.rs",
     "proxy/src/http/traffic/upgrade_stats_tests.rs",
 }
+DELEGATED_EXPIRY_TEST = "proxy/runtime/tests/delegated_credential_expiry.rs"
+
 RUNTIME_PRIVATE_TEST_INPUTS = {
     "proxy/component-tests/runtime/network_trace.rs",
     *(f"proxy/component-tests/runtime/agent_api/{name}.rs" for name in (
@@ -355,7 +357,7 @@ def private_component_test(path: str) -> str | None:
                  if path == prefix or (prefix.endswith("/") and path.startswith(prefix))), None)
 
 FULL_NATIVE_CHECKS = (
-    "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests",
+    "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "delegated_expiry_tests",
     "coord_tests", "project_tests", "project_launch_tests", "project_coord_tests",
     "runtime_private_tests", "component_tests", "gateway_refresh_tests", "circuit_unit_tests",
     *FOCUSED_COMPONENTS,
@@ -398,6 +400,8 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
             and not path.startswith((*component_paths, "proxy/src/bin/")))
            for path in paths):
         selected["runtime_private_tests"] = True
+    if DELEGATED_EXPIRY_TEST in paths:
+        selected["delegated_expiry_tests"] = True
     return selected
 
 
@@ -1089,6 +1093,57 @@ def macos_coord_inputs_match(workflow: dict) -> bool:
 
 
 
+def delegated_expiry_steps() -> list[dict]:
+    """The focused runtime regression and retained CLI cases."""
+    return [
+        {
+            'name': 'Test delegated credential expiry without application binaries',
+            'if': "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true'",
+            "run": (
+                'set -o pipefail\n'
+                'output="$RUNNER_TEMP/delegated-expiry"\n'
+                'mkdir -p "$output"\n'
+                'python3 tools/review_evidence.py build \\\n'
+                '  --binary "$output/delegated_credential_expiry" --output "$output/build.json" --test-binary \\\n'
+                '  --compiler "$(rustc -vV)" --profile production --target "$(rustc -vV | sed -n \'s/^host: //p\')" \\\n'
+                "  -- bash -euo pipefail -c 'scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml \\\n"
+                '  -p safeyolo-proxy-runtime --test delegated_credential_expiry --no-run --message-format=json \\\n'
+                '  > "$RUNNER_TEMP/delegated-expiry/cargo.jsonl"\n'
+                'python3 -c \'"\'"\'import json, os, shutil\n'
+                'from pathlib import Path\n'
+                'root = Path(os.environ["RUNNER_TEMP"]) / "delegated-expiry"\n'
+                'rows = [json.loads(line) for line in (root / "cargo.jsonl").read_text().splitlines()]\n'
+                'artifacts = [row for row in rows if row.get("reason") == "compiler-artifact"]\n'
+                'applications = [row["target"]["name"] for row in artifacts if "bin" in row["target"]["kind"]]\n'
+                'assert not applications, applications\n'
+                'hits = [row for row in artifacts if row["target"]["name"] == "delegated_credential_expiry" and row.get("executable")]\n'
+                'assert len(hits) == 1, hits\n'
+                'shutil.copy2(hits[0]["executable"], root / "delegated_credential_expiry")\n'
+                'print("Selected target:", hits[0]["package_id"], hits[0]["target"]["name"], "; application binaries: 0")\n'
+                '\'"\'"\'\'\n'
+                'python3 tools/review_evidence.py test --build "$output/build.json" --output "$output/review-evidence.json" \\\n'
+                "  --actions-job 'Native platform validation (Ubuntu)' \\\n"
+                "  --actions-test-step 'Test delegated credential expiry without application binaries' \\\n"
+                "  -- '{binary}' delegation_expiry_bounds_a_credential_grant_without_policy_reload --exact --nocapture\n"
+                'grep -Eq \'^test result: ok[.] 1 passed; 0 failed;\' "$output/review-evidence.log"\n'
+            ),
+        },
+        {
+            'name': 'Retain the delegated expiry test and review evidence',
+            'if': "${{ !cancelled() && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true') }}",
+            'uses': 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f',
+            'with': {'name': 'delegated-credential-expiry', 'path': '${{ runner.temp }}/delegated-expiry', 'retention-days': 7, 'if-no-files-found': 'error'},
+        },
+        {
+            'name': 'Test retained delegated approval cases',
+            'if': "needs.native-changes.outputs.rust == 'true'",
+            "run": (
+                'scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --test delegated_approvals'
+            ),
+        },
+    ]
+
+
 def focused_runtime_steps() -> list[dict]:
     steps = [{
         "name": "Test focused runtime logic",
@@ -1191,6 +1246,7 @@ def validate_added_native_steps(key: str, old: dict, new: dict, macos_steps: lis
     if key == "focused-pr":
         allowed.append(DESKTOP_PROCESS_STEP)
         allowed.extend(focused_runtime_steps())
+        allowed.extend(delegated_expiry_steps())
     if key == "storage-components":
         names = {
             "Install uv", "Install the storage contract test environment",
@@ -1387,7 +1443,7 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
             shared = True
         elif key in {"focused-pr", "macos-pr", "contracts", "guest-inputs", "package-inputs"}:
             if added_steps and not (key == "focused-pr" and all(
-                    step in focused_runtime_steps() for step in new["steps"]
+                    step in [*focused_runtime_steps(), *delegated_expiry_steps()] for step in new["steps"]
                     if step.get("name") not in {old_step.get("name") for old_step in old["steps"]})):
                 raise ValueError(f"unclassified native workflow step addition: {key}")
             # Existing shared steps still own broad native proof when they change.
@@ -1644,7 +1700,8 @@ def classify_native_inputs(paths: list[str], base: str, head: str, event: str) -
     native_paths = [path for path in paths if is_native_input(path)]
     workflow_checks = focused_native_checks(native_paths, head)
     native_paths = [path for path in native_paths
-                    if path not in RUNTIME_PRIVATE_TEST_INPUTS and not private_component_test(path)]
+                    if path != DELEGATED_EXPIRY_TEST and path not in RUNTIME_PRIVATE_TEST_INPUTS
+                    and not private_component_test(path)]
     changed_dependencies = None
     if PROXY_LIBRARY_TEST_INPUTS.intersection(native_paths):
         native_paths = [path for path in native_paths if path not in PROXY_LIBRARY_TEST_INPUTS]
