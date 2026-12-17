@@ -618,6 +618,10 @@ impl LinuxRuntime {
                 native.args(["--ro-bind-fd", &file.as_raw_fd().to_string(), path]);
                 reads.push(file);
             }
+            if source.is_some() {
+                // Cargo starts rustc with stdin attached to /dev/null.
+                native.args(["--dev-bind", "/dev/null", "/dev/null"]);
+            }
             for mount in &writes {
                 native.args([
                     "--bind-fd",
