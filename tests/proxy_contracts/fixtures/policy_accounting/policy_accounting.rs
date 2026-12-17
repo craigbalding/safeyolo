@@ -9,6 +9,7 @@ use std::{
 };
 
 thread_local! { static WATCHER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+thread_local! { static ISSUED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
 pub(crate) struct WatcherScope(bool);
 pub(crate) fn watcher_scope() -> WatcherScope {
@@ -17,6 +18,16 @@ pub(crate) fn watcher_scope() -> WatcherScope {
 impl Drop for WatcherScope {
     fn drop(&mut self) {
         WATCHER.with(|scope| scope.set(self.0));
+    }
+}
+
+pub(crate) struct IssuedScope(bool);
+pub(crate) fn issued_scope() -> IssuedScope {
+    IssuedScope(ISSUED.with(|scope| scope.replace(true)))
+}
+impl Drop for IssuedScope {
+    fn drop(&mut self) {
+        ISSUED.with(|scope| scope.set(self.0));
     }
 }
 
@@ -41,7 +52,9 @@ pub(crate) fn event(kind: &str, site: &str) {
         );
         let ns = u128::try_from(clock.tv_sec).unwrap() * 1_000_000_000
             + u128::try_from(clock.tv_nsec).unwrap();
-        let scope = if WATCHER.with(|scope| scope.get()) {
+        let scope = if ISSUED.with(|scope| scope.get()) {
+            "issued"
+        } else if WATCHER.with(|scope| scope.get()) {
             "watcher"
         } else {
             "other"

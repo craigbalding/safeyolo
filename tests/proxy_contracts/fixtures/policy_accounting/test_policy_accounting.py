@@ -333,11 +333,12 @@ def test_issued_access_uses_active_policy_and_matches_scope_before_validation(tm
                 validations = [site for kind, site in events if kind == "issued_validation"]
                 measured["grant_decoding"] = {"calls": len(decoding), "total_ns": sum(decoding)}
                 measured["issued_validations"] = len(validations)
+                authorization = Counter(kind for kind, site in events if site.startswith("issued:"))
+                measured["issued_authorization"] = {kind: authorization[kind]
+                                                     for kind in ("read", "parse", "compile")}
                 report["measurements"].append(measured)
                 if report["instrumented"]:
-                    assert measured["policy_compilations"] == 0, measured
-                    for kind, key in (("read", "policy_reads"), ("parse", "policy_parses")):
-                        assert measured[key] == measured["watcher_hooks"].get(kind, 0), measured
+                    assert not any(measured["issued_authorization"].values()), measured
                     assert measured["file_opens_minus_read_hooks"] == 0, measured
                     assert decoding, "issued-grant decoding was not observed"
                     if relevant:

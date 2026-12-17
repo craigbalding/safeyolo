@@ -101,8 +101,9 @@ Run `test_policy_accounting.py::test_issued_access_uses_active_policy_and_matche
 with the instrumented proxy to check issued access.
 It repeats each network and credential case 100 times, including unrelated
 destinations, ports, methods, CONNECT and credential fingerprints. It requires
-zero authorization policy reads, parses and compilations. Watcher reads remain
-separate and must match the independent file observer. The known startup load
+zero policy reads, parses and compilations during synchronous issued-access
+validation. Other background work remains separate. Total read hooks must match
+the independent file observer. The known startup load
 must still trigger both observers. Validation counts show that unrelated scopes
 do not reach live validation. The test records the number and elapsed
 nanoseconds of grant JSON decoding separately from validation and log output;

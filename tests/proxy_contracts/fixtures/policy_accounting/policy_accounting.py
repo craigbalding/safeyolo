@@ -66,6 +66,7 @@ def instrument(root: Path) -> dict[str, int]:
     validation = "fn active_with_expiry(&self, policy: &Policy, expiry: Option<&str>) -> bool {"
     assert source.count(validation) == 1, "issued-access validation moved"
     updates[delegation] = source.replace(validation, validation + '\n'
+        '        let _scope = crate::policy_accounting::issued_scope();\n'
         '        crate::policy_accounting::event("issued_validation", self.action["kind"].as_str().unwrap_or("invalid"));')
     policy = root / "proxy/src/policy.rs"
     source = updates[policy]
