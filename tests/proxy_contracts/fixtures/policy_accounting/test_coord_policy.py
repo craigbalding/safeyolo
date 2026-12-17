@@ -170,7 +170,7 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                     actual = {work["work_id"]: work["state"] for page in pages for work in page["items"]}
                     assert actual == expected_work
                     signals = instance.agent_api("alice", WORK_ROOM + "/signals?state=current&limit=100")
-                    assert {signal["signal_id"] for signal in signals["items"]} == expected_signals
+                    assert {item["signal"]["signal_id"] for item in signals["items"]} == expected_signals
                     state = instance.agent_api("alice", WORK_ROOM + "/state")
                     assert {member["display_name"] for member in state["members"]} == {"alice", "bob"}
 

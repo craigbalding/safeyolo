@@ -194,24 +194,25 @@ async fn collaboration_approval_inspection_offline_restart_and_revocation() {
     let _nats = CollaborationNats::start(&f).await;
     // The operator attaches through host-only credentials. Guests continue to
     // use the Agent API; inspection events contain metadata, not message text.
-    let process: Value = serde_json::from_slice(
-        &fs::read(f.root.path().join("data/coord/nats/process.json")).unwrap(),
-    )
+    let token = fs::read_to_string(f.root.path().join("admin_token")).unwrap();
+    let port = f.admin;
+    let mut events = tokio::task::spawn_blocking(move || {
+        use tungstenite::client::IntoClientRequest;
+        let mut request = format!("ws://127.0.0.1:{port}/admin/events")
+            .into_client_request()
+            .unwrap();
+        request.headers_mut().insert(
+            "authorization",
+            format!("Bearer {}", token.trim()).parse().unwrap(),
+        );
+        let socket = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        tungstenite::client(request, socket).unwrap().0
+    })
+    .await
     .unwrap();
-    let password = fs::read_to_string(f.root.path().join("data/coord/nats/creds")).unwrap();
-    let operator = async_nats::ConnectOptions::new()
-        .user_and_password("safeyolo".into(), password.trim().into())
-        .connect(format!(
-            "nats://127.0.0.1:{}",
-            process["client_port"].as_u64().unwrap()
-        ))
-        .await
-        .unwrap();
-    let mut events = operator
-        .subscribe("safeyolo.operator.events")
-        .await
-        .unwrap();
-    operator.flush().await.unwrap();
     let retained = history(&f, room, "helper").await;
     assert_eq!(retained.status, 200, "{}", retained.json());
     assert_eq!(
@@ -277,15 +278,15 @@ async fn collaboration_approval_inspection_offline_restart_and_revocation() {
         detected.json()["envelope"]["inspection"]["detected_classes"],
         json!(["generic-bearer-in-body"])
     );
-    use futures_util::StreamExt;
-    let observed = timeout(Duration::from_secs(5), async {
-        while let Some(message) = events.next().await {
-            let event: Value = serde_json::from_slice(&message.payload).unwrap();
-            if event["event"] == "coord.message_flagged" {
-                return event;
+    let observed = tokio::task::spawn_blocking(move || {
+        loop {
+            if let tungstenite::Message::Text(message) = events.read().unwrap() {
+                let event: Value = serde_json::from_str(&message).unwrap();
+                if event["event"] == "coord.message_flagged" {
+                    return event;
+                }
             }
         }
-        panic!("operator inspection stream ended");
     })
     .await
     .unwrap();
