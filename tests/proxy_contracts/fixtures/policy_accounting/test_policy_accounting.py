@@ -1,4 +1,4 @@
-"""Descriptive policy I/O on real proxy paths; no frozen bad-count or timing gate.
+"""Policy I/O and issued-access decisions on real proxy paths; no timing gate.
 
 Select a proxy and its matching host binaries with the existing contract
 environment. See policy_accounting.md for the explicit test-only build delta.
@@ -241,3 +241,115 @@ def test_real_proxy_policy_accounting(tmp_path, monkeypatch, large):
     finally:
         report.write_text(json.dumps(result, indent=2) + "\n")
         print(f"Policy accounting result: {report}")
+
+
+ISSUED_ACCESS_POLICY = ROUTING_POLICY + '''
+[hosts."network.invalid"]
+egress="prompt"
+[hosts."other-network.invalid"]
+egress="prompt"
+[hosts."connect.invalid"]
+egress="prompt"
+'''
+
+
+def test_issued_access_uses_active_policy_and_matches_scope_before_validation(tmp_path, monkeypatch):
+    native_log, file_log = configure_policy_observers(tmp_path, monkeypatch)
+    report = {"platform": platform.platform(), "machine": platform.machine(),
+              "instrumented": os.environ.get("SAFEYOLO_POLICY_ACCOUNTING_EXPECT") == "1",
+              "test_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "measurements": []}
+    output = tmp_path / "issued-access-accounting.json"
+    try:
+        with origin_server(capture_heads=True) as origin, native_instance(
+            tmp_path, source=ISSUED_ACCESS_POLICY, source_fixture=True, link_binaries=True,
+            guest_assets=False, agent_api=True,
+            parent_proxy=f"http://127.0.0.1:{origin.server_address[1]}",
+        ) as instance, _routing_run(instance):
+            report["proxy_version"] = subprocess.check_output(
+                [str(instance.root / "bin/safeyolo-proxy"), "--version"], text=True).strip()
+            with Path(f"/proc/{instance.process.pid}/exe").open("rb") as executable:
+                report["proxy_sha256"] = hashlib.file_digest(executable, "sha256").hexdigest()
+
+            def send(url, *, headers=None, method="GET", expected=200, agent="alice"):
+                before = origin.accepts
+                status, _, raw = request(instance.paths[agent], url, headers=headers,
+                                          method=method, timeout=30)
+                assert status == expected, (url, method, status, raw[:400])
+                assert origin.accepts == before + (expected == 200), "unexpected upstream delivery"
+
+            credential = {"Authorization": "Bearer routing-login-secret"}
+            for kind, host, url, method, headers in (
+                ("credential_allow", "credential.invalid", "http://credential.invalid/value", "GET", credential),
+                ("network_allow", "network.invalid", "http://network.invalid/value", "GET", None),
+                ("network_allow", "connect.invalid", "connect.invalid:443", "CONNECT", None),
+            ):
+                send(url, method=method, headers=headers, expected=428)
+                pending = instance.admin("GET", "/admin/approvals")["approvals"]
+                selected = [item for item in pending if item["status"] == "pending"
+                            and item["action"]["kind"] == kind and item["action"]["host"] == host]
+                assert len(selected) == 1
+                instance.admin("POST", f'/admin/approvals/{selected[0]["approval_id"]}',
+                               {"decision": "approve", "option": "run"})
+            source, parameters = workload(instance.policy.read_text(), large=True)
+            document = tomlkit.parse(source)
+            grants = document["agents"]["alice"]["network_grants"]
+            template = json.loads(next(iter(grants.values())))
+            for index in range(64):
+                grant = copy.deepcopy(template)
+                identifier = f"apr-{index + 100:032x}"
+                grant["approval_id"] = identifier
+                grant["action"]["host"] = f"unrelated-network-{index}.invalid"
+                grants[identifier] = json.dumps(grant, separators=(",", ":"))
+            source = tomlkit.dumps(document)
+            instance.apply(source)
+            parameters["bytes"] = len(source.encode())
+            parameters["unrelated_network_grants"] = 64
+            report["workload"] = parameters
+
+            cases = [
+                ("network_hit", "http://network.invalid/value", {}, True),
+                # A request grant covers ordinary methods; it does not cover CONNECT.
+                ("network_post", "http://network.invalid/value", {"method": "POST"}, True),
+                ("network_destination_mismatch", "http://other-network.invalid/value", {"expected": 428}, False),
+                ("network_port_mismatch", "http://network.invalid:81/value", {"expected": 428}, False),
+                ("network_method_mismatch", "http://connect.invalid:443/value", {"expected": 428}, False),
+                ("network_connect_mismatch", "network.invalid:80", {"method": "CONNECT", "expected": 428}, False),
+                ("credential_hit", "http://credential.invalid/value", {"headers": credential}, True),
+                ("credential_destination_mismatch", "http://other-credential.invalid/value",
+                 {"headers": credential, "expected": 428}, False),
+                ("credential_hmac_mismatch", "http://credential.invalid/value", {
+                    "headers": {"Authorization": "Bearer replacement-login-secret"}, "expected": 428}, False),
+            ]
+            for label, url, arguments, relevant in cases:
+                phase_start = time.monotonic_ns()
+                measured = measure(instance, native_log, file_log, label,
+                                   lambda: send(url, **arguments), repetitions=100)
+                phase_end = time.monotonic_ns()
+                events = rows(native_log, instance.process.pid, phase_start, phase_end)
+                decoding = [int(site.split(":", 1)[1]) for kind, site in events
+                            if kind == "grant_deserialize_ns"]
+                validations = [site for kind, site in events if kind == "issued_validation"]
+                measured["grant_decoding"] = {"calls": len(decoding), "total_ns": sum(decoding)}
+                measured["issued_validations"] = len(validations)
+                report["measurements"].append(measured)
+                if report["instrumented"]:
+                    assert measured["policy_compilations"] == 0, measured
+                    for kind, key in (("read", "policy_reads"), ("parse", "policy_parses")):
+                        assert measured[key] == measured["watcher_hooks"].get(kind, 0), measured
+                    assert measured["file_opens_minus_read_hooks"] == 0, measured
+                    assert decoding, "issued-grant decoding was not observed"
+                    if relevant:
+                        assert len(validations) >= 100, measured
+                    else:
+                        assert not validations, measured
+            known = rows(native_log, instance.process.pid)
+            if report["instrumented"]:
+                assert all(any(kind == expected for kind, _ in known)
+                           for expected in ("read", "parse", "compile")), "known policy load was missed"
+            assert any(kind == "read" for kind, _ in rows(file_log, instance.process.pid)), "known file read was missed"
+            report["known_load_detected"] = True
+            report["origin_deliveries"] = origin.accepts
+    finally:
+        output.write_text(json.dumps(report, indent=2) + "\n")
+        print(f"Issued-access accounting result: {output}")

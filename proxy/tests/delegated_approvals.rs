@@ -718,7 +718,7 @@ async fn assert_grant_readback(f: &Fixture, id: &str, option: &str, active: bool
 #[tokio::test]
 async fn removed_run_grants_keep_the_approved_decision_without_restoring_access() {
     for kind in ["network_grants", "credential_grants"] {
-        let f = Fixture::new().await;
+        let mut f = Fixture::new().await;
         let _backend = Backend(runs(&f));
         let header = if kind == "credential_grants" {
             f.apply(
@@ -758,9 +758,36 @@ async fn removed_run_grants_keep_the_approved_decision_without_restoring_access(
                 .remove(approved["approval_id"].as_str().unwrap())
                 .is_some()
         );
-        // Challenge the current policy snapshot as well as canonical readback:
-        // the saved typed permission has gone before the next policy reload.
-        fs::write(f.root.path().join("policy.toml"), source.to_string()).unwrap();
+        let path = f.root.path().join("policy.toml");
+        // A saved removal, unreadable source and rejected update leave the
+        // published permission in force. Only activation revokes it.
+        fs::write(&path, source.to_string()).unwrap();
+        for saved in [Some("invalid = ["), None] {
+            let observer = tokio::spawn(origin(f.origin.clone()));
+            assert_eq!(
+                f.request("worker", f.address, "GET", "/marker", &header)
+                    .await
+                    .status,
+                200
+            );
+            observer.await.unwrap();
+            if let Some(invalid) = saved {
+                fs::write(&path, invalid).unwrap();
+            } else {
+                fs::remove_file(&path).unwrap();
+            }
+            assert!(f.proxy.reload_policy_if_changed().await.is_err());
+        }
+        let observer = tokio::spawn(origin(f.origin.clone()));
+        assert_eq!(
+            f.request("worker", f.address, "GET", "/marker", &header)
+                .await
+                .status,
+            200
+        );
+        observer.await.unwrap();
+        fs::write(&path, source.to_string()).unwrap();
+        assert!(f.proxy.reload_policy_if_changed().await.unwrap());
         let removed = assert_grant_readback(&f, &id, "run", false).await;
         assert_eq!(removed["result"], approved["result"]);
         assert_eq!(

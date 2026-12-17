@@ -80,3 +80,16 @@ pub(crate) fn parse_document(source: &str) -> Result<toml_edit::DocumentMut, tom
     event("parse", std::panic::Location::caller().file());
     source.parse()
 }
+
+pub(crate) fn deserialize_grant<T: serde::de::DeserializeOwned>(
+    source: &str,
+) -> Result<T, serde_json::Error> {
+    let start = std::time::Instant::now();
+    let result = serde_json::from_str(source);
+    // Measure decoding only. Event output and live validation are outside it.
+    event(
+        "grant_deserialize_ns",
+        &start.elapsed().as_nanos().to_string(),
+    );
+    result
+}

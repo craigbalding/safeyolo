@@ -58,6 +58,15 @@ def instrument(root: Path) -> dict[str, int]:
                                       "std::fs::File::open(path)? }")
         updates[path] = updated
         counts[relative] = reads + parses
+    delegation = root / "proxy/src/policy/delegation.rs"
+    source = updates[delegation]
+    decode = ".and_then(|value| serde_json::from_str(value).ok())"
+    assert source.count(decode) == 1, "issued-grant decoder moved"
+    source = source.replace(decode, ".and_then(|value| crate::policy_accounting::deserialize_grant(value).ok())")
+    validation = "fn active_with_expiry(&self, policy: &Policy, expiry: Option<&str>) -> bool {"
+    assert source.count(validation) == 1, "issued-access validation moved"
+    updates[delegation] = source.replace(validation, validation + '\n'
+        '        crate::policy_accounting::event("issued_validation", self.action["kind"].as_str().unwrap_or("invalid"));')
     policy = root / "proxy/src/policy.rs"
     source = updates[policy]
     for function in ("parse_toml_document", "parse_toml_with_timestamps",
