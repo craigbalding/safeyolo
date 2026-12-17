@@ -268,6 +268,7 @@ def test_issued_access_uses_active_policy_and_matches_scope_before_validation(tm
         ) as instance, _routing_run(instance):
             report["proxy_version"] = subprocess.check_output(
                 [str(instance.root / "bin/safeyolo-proxy"), "--version"], text=True).strip()
+            monkeypatch.setattr(origin.RequestHandlerClass, "do_POST", origin.RequestHandlerClass.do_GET, raising=False)
             with Path(f"/proc/{instance.process.pid}/exe").open("rb") as executable:
                 report["proxy_sha256"] = hashlib.file_digest(executable, "sha256").hexdigest()
 
