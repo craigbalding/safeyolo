@@ -701,7 +701,8 @@ async fn native_guard_live_budget_counts_credential_and_network_charges() {
 }
 #[tokio::test]
 async fn native_parser_to_guard_invalid_utf8_keeps_known_and_unknown_bearers() {
-    let source: Value = serde_json::from_str(include_str!("credential_guard_source.json")).unwrap();
+    let source: Value =
+        serde_json::from_str(include_str!("../credential_guard_source.json")).unwrap();
     let directory = tempfile::tempdir().unwrap();
     let socket = directory.path().join("agent.sock");
     let policy_path = directory.path().join("policy.json");
