@@ -78,6 +78,7 @@ fn host_event(
     Ok(event)
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) async fn write_confirmed(
     agent: &str,
     event: &str,
@@ -110,7 +111,7 @@ pub(crate) async fn write_confirmed(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     #[tokio::test]
     async fn required_event_reports_a_failed_audit_destination() {
