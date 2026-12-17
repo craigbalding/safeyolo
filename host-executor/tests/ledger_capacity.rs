@@ -147,6 +147,190 @@ fn receipt(response: Response) -> Receipt {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn managed_builds_queue_across_principals_until_native_cleanup_and_do_not_replay() {
+    let mut f = Fixture::new();
+    f.limits.database_bytes = 2 * 1024 * 1024;
+    let mut lens = f.target.issuers["issuer"].authority.grants["grant"].clone();
+    lens.principal.run.agent = "lens".into();
+    lens.principal.run.agent_id = "ag-lens".into();
+    f.target
+        .issuers
+        .get_mut("issuer")
+        .unwrap()
+        .authority
+        .grants
+        .insert("lens".into(), lens);
+    // This exercises durable admission, not native runtime qualification.
+    let runtime: NativeRuntime = serde_json::from_value(serde_json::json!({
+        "platform":"linux", "bubblewrap":"/unused/bwrap", "bubblewrap_sha256":"0".repeat(64),
+        "cgroup":"/unused/cgroup", "executable_bytes":1024,
+        "rust_build":{"operation_id":"restart","volume":"/unused", "device":"0:1", "filesystem":"ext4", "reserve_bytes":1,
+            "sources":{},"source_mount":"/unused/source", "snapshots":"/unused/snapshots","artifacts":"/unused/artifacts",
+            "target":"/unused/target","cargo_home":"/unused/cargo-home","scratch":"/unused/scratch","source_bytes":1,"source_files":1}
+    })).unwrap();
+    let mut ledger = f.open();
+    let signed = |action: Action, id: &str, grant: &str| {
+        let mut original: SignedRequest =
+            serde_json::from_slice(&f.signed(action, id, 0, now() + 300)).unwrap();
+        original.request.grant_id = grant.into();
+        original.request.principal = f.target.issuers["issuer"].authority.grants[grant]
+            .principal
+            .clone();
+        original.request.expected = Some(
+            f.target
+                .request_revisions("issuer", grant, &original.request.action)
+                .unwrap(),
+        );
+        serde_json::to_vec(&SignedRequest::sign(original.request, "key".into(), &f.key)).unwrap()
+    };
+    let submit = |ledger: &mut Ledger, id: &str, grant: &str| {
+        let proposal = signed(
+            Action::Propose {
+                invocation: Invocation {
+                    operation_id: "restart".into(),
+                    resource_id: "service:demo".into(),
+                    operation_sha256: f.target.package.operation_sha256("restart").unwrap(),
+                    implementation_sha256: f.target.package.operations["restart"]
+                        .implementation_sha256(),
+                    arguments: BTreeMap::new(),
+                    expected_assessment_sha256: None,
+                },
+            },
+            &format!("{id}-proposal"),
+            grant,
+        );
+        let Response::Proposal { prepared, .. } = ledger
+            .handle_native(&f.target, Verb::Propose.path(), &proposal, now(), &runtime)
+            .unwrap()
+            .response
+        else {
+            panic!("proposal")
+        };
+        let invocation = signed(
+            Action::Invoke {
+                invocation: prepared.invocation,
+            },
+            id,
+            grant,
+        );
+        let admission = ledger
+            .handle_native(&f.target, Verb::Invoke.path(), &invocation, now(), &runtime)
+            .unwrap();
+        assert!(admission.dispatch);
+        let replay = ledger
+            .handle_native(&f.target, Verb::Invoke.path(), &invocation, now(), &runtime)
+            .unwrap();
+        assert!(!replay.dispatch);
+        receipt(admission.response)
+    };
+    let forge = submit(&mut ledger, "forge-build", "grant");
+    let lens = submit(&mut ledger, "lens-build", "lens");
+    assert_eq!(forge.state, JobState::Queued);
+    assert_eq!(lens.state, JobState::Queued);
+    assert!(
+        ledger
+            .begin_queued(&f.target, &lens.job_id, now())
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        ledger
+            .begin_queued(&f.target, &forge.job_id, now())
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        ledger
+            .begin_queued(&f.target, &lens.job_id, now())
+            .unwrap()
+            .is_none()
+    );
+    ledger
+        .finish(
+            &forge.job_id,
+            JobState::Uncertain,
+            false,
+            now(),
+            "compiler descendants remain".into(),
+        )
+        .unwrap();
+    assert!(
+        ledger
+            .begin_queued(&f.target, &lens.job_id, now())
+            .unwrap()
+            .is_none()
+    );
+    ledger
+        .confirm_quiescent(
+            &forge.job_id,
+            now(),
+            "native owner observed an empty cgroup",
+        )
+        .unwrap();
+    assert!(
+        ledger
+            .begin_queued(&f.target, &lens.job_id, now())
+            .unwrap()
+            .is_some()
+    );
+    let cancelled = submit(&mut ledger, "cancelled-build", "grant");
+    let cancel = signed(
+        Action::Cancel {
+            job_id: cancelled.job_id.clone(),
+            expected_revision: cancelled.revision,
+        },
+        "cancel-build",
+        "grant",
+    );
+    ledger
+        .handle_native(&f.target, Verb::Cancel.path(), &cancel, now(), &runtime)
+        .unwrap();
+    assert!(
+        ledger
+            .begin_queued(&f.target, &cancelled.job_id, now())
+            .is_err()
+    );
+    ledger
+        .finish(
+            &cancelled.job_id,
+            JobState::Cancelled,
+            true,
+            now(),
+            "cancelled before launch".into(),
+        )
+        .unwrap();
+    assert_eq!(
+        ledger.observe(&lens.job_id).unwrap().state,
+        JobState::Running
+    );
+    let recovered = ledger.recover(now()).unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].state, JobState::Uncertain);
+    assert!(ledger.begin_queued(&f.target, &lens.job_id, now()).is_err());
+    let fourth = submit(&mut ledger, "after-restart", "grant");
+    assert!(
+        ledger
+            .begin_queued(&f.target, &fourth.job_id, now())
+            .unwrap()
+            .is_none()
+    );
+    ledger
+        .confirm_quiescent(
+            &lens.job_id,
+            now(),
+            "restart cleanup observed native quiescence",
+        )
+        .unwrap();
+    assert!(
+        ledger
+            .begin_queued(&f.target, &fourth.job_id, now())
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
 fn file_results_keep_original_and_current_scope_and_detect_replacement() {
     use base64::{Engine, engine::general_purpose::STANDARD};
     let mut f = Fixture::new();

@@ -21,6 +21,7 @@ use std::{
 };
 
 mod runtime_files;
+pub mod rust_build;
 mod writes;
 
 #[derive(Clone, Copy, Default)]
@@ -85,6 +86,8 @@ pub struct LinuxRuntime {
     /// A dedicated, operator-delegated cgroup v2 subtree for this target.
     pub cgroup: PathBuf,
     pub executable_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rust_build: Option<rust_build::RustBuild>,
 }
 
 fn unavailable(error: impl std::fmt::Display) -> Refusal {
@@ -260,6 +263,9 @@ impl LinuxRuntime {
         )?;
         for operation in target.package.operations.values() {
             self.validate_operation(operation, protected)?;
+        }
+        if let Some(build) = &self.rust_build {
+            build.validate(target)?;
         }
         Ok(())
     }
@@ -471,12 +477,24 @@ impl LinuxRuntime {
         })
     }
 
-    fn run(
+    pub(super) fn run(
         &self,
         operation: &Operation,
         receipt: &Receipt,
         ledger: &Arc<Mutex<Ledger>>,
         protected: &[PathBuf],
+    ) -> Result<NativeObservation, Refusal> {
+        self.run_with_source(operation, receipt, ledger, protected, None, None)
+    }
+
+    pub(super) fn run_with_source(
+        &self,
+        operation: &Operation,
+        receipt: &Receipt,
+        ledger: &Arc<Mutex<Ledger>>,
+        protected: &[PathBuf],
+        source: Option<(&Path, &Path)>,
+        mut cargo_stdout: Option<&mut File>,
     ) -> Result<NativeObservation, Refusal> {
         // Keep descriptor 3 occupied while opening the adapter's other inputs.
         // Only the selected listener is duplicated into 3 in the child.
@@ -592,7 +610,10 @@ impl LinuxRuntime {
             read_paths.extend(crate::endpoints::runtime_reads());
         }
         for path in &read_paths {
-            let file = File::open(path).map_err(unavailable)?;
+            let selected = source
+                .filter(|(destination, _)| *destination == Path::new(path))
+                .map_or(Path::new(path), |(_, snapshot)| snapshot);
+            let file = File::open(selected).map_err(unavailable)?;
             native.args(["--ro-bind-fd", &file.as_raw_fd().to_string(), path]);
             reads.push(file);
         }
@@ -724,10 +745,11 @@ impl LinuxRuntime {
         let stderr = child.stderr.take().expect("piped stderr");
         // A bounded channel applies backpressure rather than accumulating output
         // in memory. Readers hold no ledger lock and stop when its receiver ends.
-        let (tx, rx) = mpsc::sync_channel::<std::io::Result<Vec<u8>>>(2);
+        let (tx, rx) = mpsc::sync_channel::<std::io::Result<(bool, Vec<u8>)>>(2);
         let readers: Vec<_> = [Box::new(stdout) as Box<dyn Read + Send>, Box::new(stderr)]
             .into_iter()
-            .map(|mut pipe| {
+            .enumerate()
+            .map(|(index, mut pipe)| {
                 let tx = tx.clone();
                 std::thread::spawn(move || {
                     let mut bytes = [0; 4096];
@@ -735,7 +757,7 @@ impl LinuxRuntime {
                         match pipe.read(&mut bytes) {
                             Ok(0) => break,
                             Ok(n) => {
-                                if tx.send(Ok(bytes[..n].to_vec())).is_err() {
+                                if tx.send(Ok((index == 0, bytes[..n].to_vec()))).is_err() {
                                     break;
                                 }
                             }
@@ -754,6 +776,11 @@ impl LinuxRuntime {
         let mut truncated = false;
         let mut reason = "exited";
         let mut output_open = true;
+        let managed_build = self
+            .rust_build
+            .as_ref()
+            .filter(|build| receipt.prepared.invocation.operation_id == build.operation_id);
+        let mut storage_checked = Instant::now();
         loop {
             // Once both streams close, continue observing a live background
             // tree without spinning on the disconnected channel.
@@ -761,12 +788,15 @@ impl LinuxRuntime {
                 std::thread::sleep(Duration::from_millis(10));
             }
             match rx.recv_timeout(Duration::from_millis(10)) {
-                Ok(Ok(bytes)) => {
+                Ok(Ok((stdout, bytes))) => {
                     let take = ledger.lock().map_err(unavailable)?.append_output(
                         &receipt.job_id,
                         &bytes,
                         now(),
                     )?;
+                    if stdout && let Some(file) = cargo_stdout.as_deref_mut() {
+                        file.write_all(&bytes[..take]).map_err(unavailable)?;
+                    }
                     if take < bytes.len() {
                         truncated = true;
                         reason = "output_limit";
@@ -789,6 +819,20 @@ impl LinuxRuntime {
             if Instant::now() >= deadline {
                 reason = "timeout";
                 break;
+            }
+            if storage_checked.elapsed() >= Duration::from_secs(1) {
+                if let Some(build) = managed_build
+                    && let Err(error) = build.check_admission()
+                {
+                    ledger.lock().map_err(unavailable)?.append_output(
+                        &receipt.job_id,
+                        format!("\nmanaged Cargo storage refused: {error}\n").as_bytes(),
+                        now(),
+                    )?;
+                    reason = "build_storage_unavailable";
+                    break;
+                }
+                storage_checked = Instant::now();
             }
             if status.is_none() {
                 status = group
@@ -823,12 +867,15 @@ impl LinuxRuntime {
             }
             while output_open {
                 match rx.recv_timeout(Duration::from_millis(10)) {
-                    Ok(Ok(bytes)) => {
+                    Ok(Ok((stdout, bytes))) => {
                         let take = ledger.lock().map_err(unavailable)?.append_output(
                             &receipt.job_id,
                             &bytes,
                             now(),
                         )?;
+                        if stdout && let Some(file) = cargo_stdout.as_deref_mut() {
+                            file.write_all(&bytes[..take]).map_err(unavailable)?;
+                        }
                         truncated |= take < bytes.len();
                     }
                     Ok(Err(e)) => return Err(unavailable(e)),
