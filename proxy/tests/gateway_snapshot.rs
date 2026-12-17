@@ -669,7 +669,7 @@ fn bound_routes_and_runtime_contracts_share_the_same_loaded_document() {
             "X-Auth-Token",
             false
         )),
-        "compatibility:ContractBinding"
+        "OPERATION_NOT_GRANTABLE"
     );
 }
 
@@ -1031,13 +1031,13 @@ fn temporal_cases() -> Vec<Value> {
             None,
         ),
         make(
-            "malformed mapping unused",
+            "malformed mapping with discovery",
             "3",
             "GET",
             "/discovery",
             json!([]),
             "",
-            "selected",
+            "OPERATION_NOT_GRANTABLE",
             None,
         ),
         make(
@@ -1047,49 +1047,52 @@ fn temporal_cases() -> Vec<Value> {
             "/items?name=x",
             json!([]),
             "",
-            "compatibility:ContractBinding",
+            "OPERATION_NOT_GRANTABLE",
             None,
         ),
         make(
-            "malformed mapping header first",
+            "malformed mapping with header",
             "3",
             "POST",
             "/items?name=x",
             json!([["X-Unknown", "x"]]),
             "",
-            "TRANSPORT_HEADER_DENIED",
+            "OPERATION_NOT_GRANTABLE",
             None,
         ),
         make(
-            "malformed mapping unknown first",
+            "malformed mapping with unknown query",
             "3",
             "POST",
             "/items?unknown=x&name=x",
             json!([]),
             "",
-            "CONTRACT_VIOLATION",
-            Some("unknown"),
+            "OPERATION_NOT_GRANTABLE",
+            None,
         ),
         make(
-            "malformed mapping content type first",
+            "malformed mapping with content type",
             "3",
             "POST",
             "/items",
             json!([["Content-Type", "text/plain"]]),
             "{}",
-            "TRANSPORT_CONTENT_TYPE",
+            "OPERATION_NOT_GRANTABLE",
             None,
         ),
     ];
-    for field in ["template", "grantable_operations"] {
+    for (field, expected) in [
+        ("template", "selected"),
+        ("grantable_operations", "OPERATION_NOT_GRANTABLE"),
+    ] {
         let mut case = make(
-            "compiler-only malformed field",
+            &format!("malformed {field}"),
             "{approved: chosen}",
             "POST",
             "/items?name=chosen",
             json!([]),
             "",
-            "selected",
+            expected,
             None,
         );
         case["compiler_field"] = json!(field);

@@ -1,5 +1,5 @@
 use safeyolo_proxy::{
-    contracts::{ContractBinding, ContractRequest, enforce_request},
+    contracts::{ContractBinding, ContractCode, ContractRequest, enforce_request},
     services::{
         Registry, ServiceDefinition,
         authoring::generate,
@@ -133,8 +133,8 @@ fn loader_rejects_a_mapping_shadowed_by_an_operation_outside_the_approved_select
         "{error}"
     );
 
-    // Keep the existing executor boundary visible: a route compiled from only
-    // edit_definition can dispatch to the more specific, unselected operation.
+    // The compiled route matches the more specific, unselected operation.
+    // The executor must deny that operation before checking the request body.
     raw.as_object_mut().unwrap().remove("effect_model");
     let service = ServiceDefinition::from_value(raw).unwrap();
     let contract = service.capabilities["describe_job"]
@@ -166,7 +166,7 @@ fn loader_rejects_a_mapping_shadowed_by_an_operation_outside_the_approved_select
     assert_eq!(routes.len(), 1);
     assert_eq!(routes[0].path, path);
     let headers = vec![("Content-Type".into(), "application/json".into())];
-    let result = enforce_request(
+    let error = enforce_request(
         contract,
         Some(&binding),
         "Authorization",
@@ -177,9 +177,8 @@ fn loader_rejects_a_mapping_shadowed_by_an_operation_outside_the_approved_select
             body: br#"{"steps":["execute"]}"#,
         },
     )
-    .unwrap();
-    assert_eq!(result.operation, "other_edit");
-    assert_eq!(result.body.unwrap()["steps"], json!(["execute"]));
+    .unwrap_err();
+    assert_eq!(error.code, ContractCode::OperationNotGrantable);
 }
 
 #[test]
