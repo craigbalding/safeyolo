@@ -775,9 +775,14 @@ fn job_configuration(linux: Option<&crate::linux_host::Settings>) -> String {
 
 #[test]
 fn native_job_fixture_preserves_selected_optional_linux_settings() {
-    for apparmor_profile in [None, Some("selected-profile".to_owned())] {
+    for (apparmor_profile, worker_cgroup) in [
+        (None, None),
+        (Some("selected-profile".to_owned()), None),
+        (None, Some("/sys/fs/cgroup/selected".into())),
+    ] {
         let root = tempfile::tempdir().unwrap();
         let linux = crate::linux_host::Settings {
+            worker_cgroup,
             host_uid: 1000,
             host_gid: 1000,
             uid_base: 100000,

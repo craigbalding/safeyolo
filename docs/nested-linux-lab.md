@@ -102,10 +102,23 @@ for an owned inner guest. `--sandbox-only` boots without starting a coding model
 before deleting that instance. Do not delete a retained NATS pidfile or signal
 an unverified process.
 
-Without systemd and a usable user bus, the Linux launcher runs runsc directly.
-It reports that inner `MemoryMax` and `CPUQuota` controls are unavailable. The
-outer sandbox still bounds the complete experiment. With a usable user manager,
-the existing `systemd-run --user --scope` path remains active.
+Without a usable systemd user scope, the Linux launcher requires a delegated
+cgroup v2 memory subtree. See
+[Linux worker memory limits](installation.md#linux-worker-memory-limits) for
+the delegation and launcher placement requirements. A limited inner worker
+refuses to start if the launcher cannot apply and verify its own memory
+boundary. A shared outer ceiling does not establish a per-worker limit.
+The virtual cgroup filesystem inside gVisor does not provide this host boundary.
+With a usable user manager, the existing `systemd-run --user --scope` path
+remains active. The native fallback does not add CPU or swap controls.
+
+On a real SafeYOLO Virtualization.framework (VZ) guest, trusted guest init
+mounts or reuses cgroup v2 and delegates `/sys/fs/cgroup/safeyolo-1000` to
+the `agent` account. Init and control services use its `services` leaf.
+Nested workers use distinct leaves under the empty delegated domain.
+This preparation runs before services start. It does not expose writable
+host cgroups to gVisor workers. If preparation fails, the boot log reports
+the missing delegation and limited nested launches refuse to start.
 
 ## Nested worker qualification
 
