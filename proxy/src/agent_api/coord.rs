@@ -653,7 +653,12 @@ impl CoordClient {
             Sender::Operator | Sender::Job { .. } => {
                 let db = self.owner.data_dir.join("v0.db");
                 let room = room.to_owned();
-                let policy = self.current_policy()?;
+                let policy = self
+                    .runtime
+                    .as_ref()
+                    .map(crate::active_policy)
+                    .transpose()
+                    .map_err(|_| CoordError::Unavailable)?;
                 tokio::task::spawn_blocking(move || {
                     read_access_as(&db, &room, "operator", "operator", policy.as_deref())
                 })
@@ -4938,6 +4943,20 @@ mod tests {
             Arc::new(CoordOwner::new(Some(directory.path().join("data/coord")))),
             Some(policy_file),
         )
+    }
+
+    #[tokio::test]
+    async fn offline_operator_keeps_independent_room_access_with_invalid_saved_policy() {
+        let directory = tempfile::tempdir().unwrap();
+        let client = coord_client_with_receive_access(&directory);
+        let conn = open_db(&client.owner.data_dir.join("v0.db"), true).unwrap();
+        conn.execute("INSERT INTO memberships(room_id,principal_kind,principal_id,permissions,granted_at) VALUES('rm-shared','operator','operator','receive,send',8)", []).unwrap();
+        std::fs::write(client.policy_file.as_ref().unwrap(), "[invalid").unwrap();
+        let access = client
+            .sender_access("shared", Sender::Operator)
+            .await
+            .unwrap();
+        assert_eq!(access.permissions, ["receive", "send"]);
     }
 
     #[test]

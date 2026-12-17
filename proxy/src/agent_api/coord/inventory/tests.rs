@@ -849,6 +849,7 @@ async fn active_inventory_reacquires_names_and_authority_after_provider_io() {
         let mut config: crate::Config = serde_json::from_value(json!({
             "native_product":true, "policy_file":path, "data_dir":root.path().join("data"),
             "listeners":[], "admin_port":0, "audit_log_path":root.path().join("audit.jsonl"),
+            "readiness_file":root.path().join("ready.json"),
             "flow_store_enabled":false, "circuit_breaker_enabled":false
         }))
         .unwrap();

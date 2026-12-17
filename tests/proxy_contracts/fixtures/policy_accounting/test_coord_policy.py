@@ -101,6 +101,10 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                 })
                 instance.agent_api("alice", ROOM + "/join", method="POST")
                 saved = instance.policy.read_text()
+                # Private approval views have a separate migration owner. The
+                # measured attention window contains only the room messages.
+                attention_cursor = instance.agent_api(
+                    "bob", "/api/coord/attention/wait?since=0&limit=200&timeout=0.1")["next_cursor"]
 
                 def measured(label, action, repetitions=1):
                     start = time.monotonic_ns()
@@ -132,7 +136,8 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                     state = instance.agent_api("alice", ROOM + "/state")
                     assert {member["display_name"] for member in state["members"]} == {"alice", "bob"}
                     instance.agent_api("alice", ROOM + f"/wait?since={sent[-1]}&timeout=0.1&include_self=true")
-                    attention = instance.agent_api("bob", "/api/coord/attention/wait?since=0&limit=200&timeout=0.1")
+                    attention = instance.agent_api(
+                        "bob", f"/api/coord/attention/wait?since={attention_cursor}&limit=200&timeout=0.1")
                     messages = [edge for edge in attention["edges"] if edge["kind"] == "message" and edge["room_id"] == room]
                     assert len(messages) == 100
                     instance.agent_api("bob", f'/api/coord/attention/{messages[0]["attention_id"]}/object')
