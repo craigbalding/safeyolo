@@ -2416,7 +2416,7 @@ def test_explicit_integration_triggers_keep_full_coverage(history, event):
                                   "shared-before-unknown", "unknown-before-shared", "unclassified-manifest",
                                   "general-ci-unknown", "executor-workflow-unknown", "native-contract-unknown", "fuzz-helper", "fuzz-config",
                                   "command-centre-input", "agent-skill", "nested-input", "diagnostic-input"] + [
-    f"{owner}{suffix}" for owner in ("proxy-package", "proxy-root-rust", "proxy-runtime-unowned",
+    f"{owner}{suffix}" for owner in ("proxy-package", "proxy-root-rust", "proxy-runtime-unowned", "proxy-runtime-test-unowned",
                                     "proxy-renderer-unclassified", "proxy-runtime-manifest-suffix",
                                     "executor-package", "jobs-package", "vm-package", "guest-command-package",
                                     "android-client-input", "windows-client-input")
@@ -2452,6 +2452,7 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
         "proxy-package": "proxy/unclassified-package/src/lib.rs",
         "proxy-root-rust": "proxy/unclassified.rs",
         "proxy-runtime-unowned": "proxy/runtime/unowned.rs",
+        "proxy-runtime-test-unowned": "proxy/runtime/tests/unclassified.rs",
         "proxy-renderer-unclassified": "proxy/operator-output/src/unclassified.rs",
         "proxy-runtime-manifest-suffix": "proxy/runtime/Cargo.toml.extra",
         "executor-package": "host-executor/unclassified/src/lib.rs",
@@ -2998,6 +2999,7 @@ def test_unowned_commander_inputs_remain_unclassified(path):
 @pytest.mark.parametrize("workflow_name,job_name", [("ci.yml", "ci-changes"), ("proxy-rust.yml", "native-changes")])
 @pytest.mark.parametrize("paths", [
     pytest.param(select_ci_checks.NESTED_LINUX_INPUTS, id="nested-linux"),
+    pytest.param(["proxy/runtime/tests/delegated_credential_expiry.rs"], id="delegated-credential-expiry"),
     pytest.param([
         ".github/workflows/commander.yml",
         "command-centre/android/app/build.gradle",
@@ -3025,6 +3027,25 @@ def test_separate_inputs_pass_the_trusted_pr_guard(history, workflow_name, job_n
                             env=dict(os.environ, BASE=base, HEAD=git(root, "rev-parse", "HEAD"),
                                      BASH_ENV=os.devnull))
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("other", [None, "proxy/src/policy/budgets.rs"])
+def test_delegated_expiry_admission_keeps_broad_native_checks(history, event, other):
+    root, base = history
+    paths = ["proxy/runtime/tests/delegated_credential_expiry.rs", *([other] if other else [])]
+    for path in paths:
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("candidate\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "admit expiry test before focused routing")
+    expected = {"rust": "true"}
+    if other:
+        expected.update(policy_tests="true", policy_unit_tests="true")
+    assert run_native(root, base, event) == expected
+    general, _ = run_general(root, base, event)
+    assert general == {key: str(key == "lint").lower() for key in select_ci_checks.CHECKS}
 
 
 # The complete research inventory from #2075, independent of the classifier.
