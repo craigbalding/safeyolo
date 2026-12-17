@@ -67,9 +67,9 @@ def test_delegated_desktop_renewal_uses_effective_expiry_and_still_revokes(deskt
         "decision": "approve", "delegation": "desktop", "option": "once",
     }, caller="bob")
     assert approved["result"]["status"] == "started"
-    issued = approved["result"]["issued_access"]
-    original_expiry = datetime.fromisoformat(issued["expires_at"]).timestamp()
     view = i.admin("GET", f"/admin/approvals/{identifier}")
+    issued = view["result"]["issued_access"]
+    original_expiry = datetime.fromisoformat(issued["expires_at"]).timestamp()
     preview = view["operator_preview"]
     cookie, _ = unlock(preview_port, preview["unlock_code"], host=f"alice.localhost:{preview_port}", origin=False)
     connected = i.stack.enter_context(preview_viewer(preview_port, "alice", cookie))
