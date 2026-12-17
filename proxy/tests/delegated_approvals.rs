@@ -1228,11 +1228,11 @@ async fn host_gateway_credential_approval_keeps_its_token_and_reaches_subscripti
     fs::write(f.root.path().join("services/subscription.yaml"), format!(
         "schema_version: 1\nname: subscription\ndefault_host: {host}\nauth:\n  type: bearer\n  allow_http: true\n  refresh_on_401: true\ncapabilities:\n  inference:\n    routes:\n      - methods: [GET]\n        path: /marker\n")).unwrap();
     assert!(f.proxy.reload_services_if_changed().await.unwrap());
-    // Keep ordinary bearer detection enabled. The synthetic provider has a
-    // detection rule. The internal sgw token is consumed by gateway selection;
-    // the refreshed provider value must still obtain credential approval.
+    // Imported subscriptions skip the default unknown-credential prompt. An
+    // explicit operator rule still requires approval of the refreshed value.
+    // The internal sgw token is consumed before provider credential detection.
     let source = format!(
-        "{}\n[credential.fixture-provider]\nmatch=['synthetic-subscription-[a-z]+']\nheaders=['authorization']\nallowed_hosts=['{host}']\n",
+        "{}\n[credential.fixture-provider]\nmatch=['synthetic-subscription-[a-z]+']\nheaders=['authorization']\nallowed_hosts=['{host}']\n[[hosts.'{host}'.rules]]\naction='credential:use'\nresource='{host}/*'\neffect='prompt'\ncondition={{credential='fixture-provider:*'}}\n",
         f.source()
             .replace("egress='prompt'", "egress='allow'")
             .replace("enabled=false", "enabled=true")
@@ -2094,7 +2094,7 @@ async fn native_inspect_reconnects_to_canonical_pending_and_operator_resolution(
     };
     fn screen(terminal: &mut fs::File) -> String {
         let mut output = Vec::new();
-        while !output.ends_with(b"inspect> ") {
+        while !output.ends_with(b"Choice [q]: ") {
             let mut descriptor = libc::pollfd {
                 fd: terminal.as_raw_fd(),
                 events: libc::POLLIN,
@@ -2116,8 +2116,9 @@ async fn native_inspect_reconnects_to_canonical_pending_and_operator_resolution(
     let _backend = Backend(runs(&f));
     delegate(&f, proposal(&f)).await;
     let blocked = f.network("worker", f.address).await;
+    let request_id = blocked.id();
     let id = f
-        .admin("GET", &format!("/admin/approvals/{}", blocked.id()), None)
+        .admin("GET", &format!("/admin/approvals/{request_id}"), None)
         .await
         .json()["approval_id"]
         .as_str()
@@ -2155,9 +2156,11 @@ async fn native_inspect_reconnects_to_canonical_pending_and_operator_resolution(
             .spawn()
             .unwrap(),
     );
-    assert!(screen(&mut terminal).contains("Agent: worker"));
+    let selected = screen(&mut terminal);
+    assert!(selected.lines().any(|line| line == "worker"));
+    assert!(selected.contains("Requests needing review: 1"));
     terminal.write_all(b"pending\n").unwrap();
-    assert!(screen(&mut terminal).contains(&format!("\"approval_id\": \"{id}\"")));
+    assert!(screen(&mut terminal).contains(&id));
     let Fixture {
         root,
         proxy,
@@ -2181,11 +2184,11 @@ async fn native_inspect_reconnects_to_canonical_pending_and_operator_resolution(
         admin: ready["admin_port"].as_u64().unwrap().try_into().unwrap(),
     };
     terminal.write_all(b"pending\n").unwrap();
-    assert!(screen(&mut terminal).contains(&format!("\"approval_id\": \"{id}\"")));
+    assert!(screen(&mut terminal).contains(&id));
     terminal
         .write_all(format!("approve {id}\n").as_bytes())
         .unwrap();
-    assert!(screen(&mut terminal).contains("Status: approved"));
+    assert!(screen(&mut terminal).contains(&format!("Request {request_id}: approved")));
     assert_eq!(
         f.admin("GET", &format!("/admin/approvals/{id}"), None)
             .await
@@ -2193,7 +2196,9 @@ async fn native_inspect_reconnects_to_canonical_pending_and_operator_resolution(
         "approved"
     );
     terminal.write_all(b"pending\n").unwrap();
-    assert!(!screen(&mut terminal).contains(&format!("\"approval_id\": \"{id}\"")));
+    let cleared = screen(&mut terminal);
+    assert!(cleared.contains("No pending approvals for this selection."));
+    assert!(!cleared.contains(&id));
     terminal.write_all(b"quit\n").unwrap();
     drop(inspector);
     let observer = tokio::spawn(origin(f.origin.clone()));
