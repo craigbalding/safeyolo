@@ -2753,6 +2753,8 @@ async fn https_parent_case(certificate_host: &str, trust_certificate: bool, expe
         "{reply}"
     );
     parent_task.await.unwrap();
+    // The audit writer queues egress events. Drain it before checking the final count.
+    proxy.shutdown().await;
     let recorded = events(&config);
     let egress: Vec<_> = recorded
         .iter()
@@ -2760,7 +2762,6 @@ async fn https_parent_case(certificate_host: &str, trust_certificate: bool, expe
         .collect();
     assert_eq!(egress.len(), 1, "TLS failure must not retry directly");
     assert_eq!(egress[0]["details"]["route"], "parent");
-    proxy.shutdown().await;
 }
 
 #[tokio::test]
