@@ -913,10 +913,24 @@ async fn delegated_gateway_once_reserves_consumes_and_keeps_service_authorizatio
             String::from_utf8_lossy(&blocked.body)
         );
         let id = blocked.id();
-        assert_eq!(
-            decide(&f, "helper", &id, "approve", "run").await.status,
-            200
-        );
+        let decision = decide(&f, "helper", &id, "approve", "run").await;
+        if decision.status != 200 {
+            // Read only: a failed reply does not authorize another decision.
+            // Retain reached state before the fixture is removed on failure.
+            for path in [
+                format!("/admin/approvals/{id}"),
+                "/admin/approval-delegations".into(),
+                "/admin/gateway/grants".into(),
+            ] {
+                let current = f.admin("GET", &path, None).await;
+                eprintln!(
+                    "{disposition}: {path}: status={} body={}",
+                    current.status,
+                    String::from_utf8_lossy(&current.body)
+                );
+            }
+        }
+        assert_eq!(decision.status, 200, "{disposition}: {}", decision.json());
         let approved = assert_grant_readback(&f, &id, "run", true).await;
         let grant_id = approved["result"]["grant_id"].as_str().unwrap();
         if disposition == "removed" {
