@@ -659,7 +659,7 @@ failure. An uncertain cleanup retains the reservation. A restart reconciles
 prior native ownership and does not replay a pending request.
 
 This service does not prevent direct compilation through other worker entry
-points. Worker routing, compiler exclusion, independent controlled test
+points. Worker routing, compiler exclusion, independent worker test
 execution and production activation require their separately selected installed
 configuration. Use matching executor and gateway source: the shared protocol
 includes the `queued` job state and `rust_build` receipt.
@@ -720,37 +720,33 @@ skill. Configure these values once for the selected worker route:
 | `SAFEYOLO_CARGO_RESOURCE` | Selected source resource in that operation. |
 | `SAFEYOLO_CARGO_SOURCE_ROOT` | Corresponding source root inside this worker. The current directory must be inside it. |
 | `SAFEYOLO_CARGO_ARTIFACTS` | Worker directory on its external-volume share for downloaded binaries and receipts. |
-| `SAFEYOLO_CARGO_SELECT_OPERATION`, `SAFEYOLO_CARGO_TEST_OPERATION` | Existing artifact-selection and test code-class members; default to `test-stage:artifact` and `test:artifact`. |
 
-Automatic tests need two explicit issuer and target task-code classes in that
-binding. The selection class pins this candidate's native executor and uses
-the fixed argv recipe `artifact-select --root ADOPTED_ARTIFACT_ROOT --key KEY
---index NUMBER --output FIXED_TEST_PATH`. Its read scope exposes only published
-build artifacts and its runtime inputs. Its write scope covers the selected
-test directory. The test class pins `FIXED_TEST_PATH`, actual loader/libraries
-and required fixtures, with separate isolated scratch and native resource
-limits. Each class selects one fixed resource. Exclude compiler installations,
-build caches, credentials and service state from the test scope. The client
-changes only the selected artifact key/index, test executable digest and
-literal test arguments. Existing issuer and target code-adoption checks still
-qualify those definitions. No shell argument or new path grant is introduced.
+Tests run in the current worker sandbox, with its current directory, environment
+and terminal streams. The host artifact path in a build receipt is not a worker
+path. On first use, the client retrieves the binary through the existing scoped
+file route and verifies its byte count and SHA-256 digest. It keeps that copy
+under its digest in `SAFEYOLO_CARGO_ARTIFACTS`. Later test invocations verify
+the retained copy against the current build receipt and use it without another
+download. A changed copy refuses execution. Build admission, host cache writes
+and worker isolation keep their existing owners.
 
 Formatting, inspection, version and help commands use the worker's existing
 Cargo shim. Build commands submit through the selected gateway. For example,
 `cargo test --lib -- --test-threads=1` compiles or reuses the selected test
-binary, verifies its digest and invokes its separately bounded native test after build
-completion. `cargo test --no-run` downloads artifacts without executing them.
+binary, verifies its digest and runs it in the worker after build completion.
+The command returns the test's exit status. `cargo test --no-run` returns verified
+worker copies without executing them. A later test can reuse those copies.
 Select test executables with `--lib`, `--tests`, `--test`, `--bin`, `--example`
 or `--all-targets` for automatic execution. Documentation tests compile during
 execution and remain on the assigned isolated continuous integration (CI)
 route. The front end reports this limit instead of treating omitted tests as
 passed.
 
-The caller selects, invokes and cancels that native test. It has its own job
-receipt and does not reserve the compilation slot. A missing class, runtime
-library or fixture is a preparation failure. The completed build remains
-available. A test that needs another executable must receive that matching
-input explicitly; a binary digest alone does not establish runtime readiness.
+The worker test does not reserve the compilation slot. It uses the worker's
+runtime libraries and fixtures. A missing runtime input is a preparation
+failure; the completed build remains available. A test that needs another
+executable must receive that matching input explicitly. A binary digest alone
+does not establish runtime readiness.
 
 The client prints its original request identity and receipt directory before
 invocation. A lost reply does not submit another build. Use the existing host

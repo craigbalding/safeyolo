@@ -5,11 +5,11 @@ from __future__ import annotations
 
 import argparse
 import base64
-import copy
 import hashlib
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -145,67 +145,18 @@ def wait_job(binding: str, job_id: str, revisions: dict) -> dict:
         raise
 
 
-def code_class(binding: dict, operation_id: str) -> dict:
-    family = next((family for family in binding.get("agent_code_classes", [])
-                   if operation_id.startswith(family["prefix"]) and operation_id not in family["excluded"]
-                   and family["rule"]["allow_agent_code"]), None)
-    if family is None:
-        raise ValueError(f"The selected binding needs its adopted {operation_id} code class; no test was run")
-    return copy.deepcopy(family["rule"]["ceiling"])
-
-
-def invoke_definition(binding: str, operation_id: str, definition: dict, directory: Path) -> dict:
-    if len(definition["resources"]) != 1:
-        raise ValueError("A managed test code class must select one fixed resource")
-    request_id = "req-" + uuid.uuid4().hex
-    path = directory / (request_id + "-definition.json")
-    path.write_text(json.dumps(definition))
-    adopted = host.adopt_code(argparse.Namespace(binding=binding, request_id=request_id + "-adopt",
-                                                operation=operation_id, definition=str(path)))
-    discovery = checked(host.call(binding, request_id + "-discover", {"kind": "discover"}))["discovery"]
-    operation = next((op for op in discovery["operations"] if op["operation_id"] == operation_id), None)
-    if (operation is None or operation["operation_sha256"] != adopted["operation_sha256"]
-            or discovery["target_id"] != adopted["original"]["request"]["target_id"]):
-        raise ValueError("The selected test operation changed after adoption; inspect that original adoption before another effect")
-    prepared = checked(host.call(binding, request_id + "-propose", {"kind": "propose", "invocation": {
-        "operation_id": operation_id, "resource_id": definition["resources"][0],
-        "operation_sha256": operation["operation_sha256"], "implementation_sha256": operation["implementation_sha256"],
-        "arguments": {}, "expected_assessment_sha256": None,
-    }}, operation["revisions"]))
-    preparation = directory / (request_id + "-prepared.json")
-    preparation.write_text(json.dumps(prepared))
-    print(f"Native test operation {operation_id}: {request_id}", file=sys.stderr, flush=True)
-    result = checked(host.invoke(argparse.Namespace(binding=binding, request_id=request_id, prepared=str(preparation))))
-    receipt = wait_job(binding, result["receipt"]["job_id"], discovery["revisions"])
-    (directory / (request_id + "-receipt.json")).write_text(json.dumps(receipt, indent=2) + "\n")
-    return receipt
-
-
-def native_test(binding_name: str, build: dict, index: int, tests: list[str], directory: Path) -> int:
-    bindings = host.request("/gateway/host")["host_bindings"]
-    binding = next((item for item in bindings if item["binding"] == binding_name), None)
-    if binding is None:
-        raise ValueError("The selected test binding is unavailable; the completed build remains in its receipt")
-    select_id = os.environ.get("SAFEYOLO_CARGO_SELECT_OPERATION", "test-stage:artifact")
-    test_id = os.environ.get("SAFEYOLO_CARGO_TEST_OPERATION", "test:artifact")
-    select = code_class(binding, select_id)
-    test = code_class(binding, test_id)
-    words = select["execution"]["argv"]
-    if (len(words) != 9 or any(word["kind"] != "literal" for word in words)
-            or [words[i]["value"] for i in [0, 1, 3, 5, 7]] != ["artifact-select", "--root", "--key", "--index", "--output"]
-            or words[8]["value"] != test["execution"]["executable"]):
-        raise ValueError("Artifact-selection and test classes must bind the same fixed executable location")
-    words[4]["value"], words[6]["value"] = build["key"], str(index)
-    selected = invoke_definition(binding_name, select_id, select, directory)
-    if selected["state"] != "completed":
-        raise ValueError(f"Artifact selection {selected['state']}; inspect {selected['job_id']} before another effect")
-    test["execution"]["executable_sha256"] = build["artifacts"][index]["sha256"]
-    test["execution"]["argv"] = [{"kind": "literal", "value": value} for value in tests]
-    receipt = invoke_definition(binding_name, test_id, test, directory)
-    if receipt["state"] != "completed":
-        print(f"Native test {receipt['state']}: {receipt['detail']}; job {receipt['job_id']}", file=sys.stderr)
-        return (receipt.get("native") or {}).get("exit_code") or 1
-    return 0
+def worker_binary(binding: str, receipt: dict, artifact: dict, directory: Path, revisions: dict) -> Path:
+    binary = directory.parent / artifact["sha256"]
+    if binary.exists():
+        with binary.open("rb") as cached:
+            digest = hashlib.file_digest(cached, "sha256").hexdigest()
+        if binary.stat().st_size != artifact["bytes"] or digest != artifact["sha256"]:
+            raise ValueError("Managed Cargo cached artifact digest differs; no test was run")
+    else:
+        downloaded = directory / "binary"
+        download(binding, receipt, artifact, downloaded, revisions)
+        downloaded.replace(binary)
+    return binary
 
 
 def run(arguments: list[str]) -> int:
@@ -238,16 +189,14 @@ def run(arguments: list[str]) -> int:
         return 1
     build = receipt["rust_build"]
     print(f"Managed Cargo {'reused' if build['reused'] else 'built'} {build['key']}; source {build['source_sha256']}", file=sys.stderr)
-    for index, artifact in enumerate(build["artifacts"]):
+    for artifact in build["artifacts"]:
+        binary = worker_binary(binding, receipt, artifact, directory, discovery["revisions"])
         if run_tests and artifact["test"]:
-            # The executor verifies the exact cached binary before it runs
-            # the test outside the build slot.
-            result = native_test(binding, build, index, tests, directory)
+            print(f"Managed Cargo test in this worker: {artifact['sha256']}  {binary}", file=sys.stderr, flush=True)
+            result = subprocess.run([str(binary), *tests], check=False).returncode
             if result:
                 return result
             continue
-        binary = directory / f"binary-{index}"
-        download(binding, receipt, artifact, binary, discovery["revisions"])
         print(f"{artifact['sha256']}  {binary}")
     return 0
 
