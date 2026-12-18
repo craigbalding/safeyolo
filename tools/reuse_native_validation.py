@@ -34,6 +34,7 @@ WITNESSES = {
             "Test retained delegated approval cases",
             "Test support authority across four owners",
             "Count support authorization reads and compilations",
+            "Test imported Codex credentials and scoped provider operations",
         ),
         "delegated_expiry_tests": ("Check Rust formatting and lint", "Test delegated credential expiry without application binaries"),
         "runtime_private_tests": ("Check Rust formatting and lint", "Test focused runtime logic"),

@@ -4099,6 +4099,37 @@ def test_private_component_proof_is_required_for_native_reuse():
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("defect", [None, "command", "guard"])
+def test_codex_provider_step_addition_preserves_scope_and_refusals(history, event, defect):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
+    steps = workflow["jobs"]["focused-pr"]["steps"]
+    step = next(step for step in steps
+                if step.get("name") == "Test imported Codex credentials and scoped provider operations")
+    steps.remove(step)
+    path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "workflow before Codex provider tests")
+    base = git(root, "rev-parse", "HEAD")
+    if defect == "command":
+        step["run"] += " --workspace"
+    elif defect == "guard":
+        step["if"] = "true"
+    steps.append(step)
+    path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "select Codex provider tests")
+    if defect:
+        with pytest.raises(subprocess.CalledProcessError):
+            run_native(root, base, event)
+        assert not (root / ".git/native-selection").exists()
+    else:
+        assert run_native(root, base, event) == {"rust": "true"}
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("flag,name", [
     ("inspection_tests", "inspection"), ("audit_tests", "audit"),
     ("archive_tests", "guest archive"), ("boot_tests", "boot"),

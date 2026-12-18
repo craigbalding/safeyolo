@@ -1770,6 +1770,12 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+      - name: Test imported Codex credentials and scoped provider operations
+        if: needs.native-changes.outputs.rust == 'true'
+        run: >-
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml
+          -p safeyolo-proxy --test credential_http codex::
+
       - name: Test the affected proxy library after a shared build
         if: needs.native-changes.outputs.proxy_dependency_tests == 'true'
         env:
