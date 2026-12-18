@@ -107,7 +107,13 @@ fn seven_source_workflows_match_disk_effects_loads_and_accepted_policy() {
                 let label = disk["mtime_ns"].as_str().unwrap();
                 assert!(
                     saved_times
-                        .insert(label.into(), (after_ns, mtime(&after)))
+                        .insert(
+                            label.into(),
+                            (
+                                after_ns,
+                                after.mtime() as f64 + after.mtime_nsec() as f64 * 1e-9
+                            )
+                        )
                         .is_none()
                 );
             }
@@ -172,10 +178,11 @@ fn seven_source_workflows_match_disk_effects_loads_and_accepted_policy() {
             assert_eq!(&json!(remaining), expected_files, "{name}");
             let policy = policy.as_ref().unwrap();
             let observed = &expected["policy"];
-            let times = policy.file_times.unwrap();
+            let times = policy.file_times.as_ref().unwrap();
             let baseline_time = &observed["watermarks"]["baseline"];
             assert_eq!(
-                times.baseline,
+                times.baseline.unwrap().modified.0 as f64
+                    + times.baseline.unwrap().modified.1 as f64 * 1e-9,
                 baseline_time.as_str().map_or_else(
                     || baseline_time.as_f64().unwrap(),
                     |label| saved_times[label].1
@@ -183,11 +190,18 @@ fn seven_source_workflows_match_disk_effects_loads_and_accepted_policy() {
                 "{name}"
             );
             assert_eq!(
-                times.addons,
+                times.addons.map_or(0.0, |time| time.modified.0 as f64
+                    + time.modified.1 as f64 * 1e-9),
                 observed["watermarks"]["addons"].as_f64().unwrap()
             );
             assert_eq!(
-                times.lists,
+                times
+                    .lists
+                    .files
+                    .iter()
+                    .filter_map(|(_, time)| time.as_ref())
+                    .map(|time| time.modified.0 as f64 + time.modified.1 as f64 * 1e-9)
+                    .fold(0.0, f64::max),
                 observed["watermarks"]["lists"].as_f64().unwrap()
             );
             assert_eq!(

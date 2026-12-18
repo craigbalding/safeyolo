@@ -149,7 +149,9 @@ fn constraint(arg: &Argument, name: &str) -> Value {
     constraint
 }
 
-fn catalogue_adoptions(document: &Value) -> Result<BTreeMap<String, CatalogueAdoption>, Error> {
+pub(crate) fn catalogue_adoptions(
+    document: &Value,
+) -> Result<BTreeMap<String, CatalogueAdoption>, Error> {
     let Some(values) = document.get("host_catalogues") else {
         return Ok(BTreeMap::new());
     };
@@ -176,11 +178,10 @@ fn catalogue_adoptions(document: &Value) -> Result<BTreeMap<String, CatalogueAdo
 /// gateway definitions. No publisher-supplied definition or invocation grant is
 /// inserted. Endpoint, credential and agent/task bindings retain their owners.
 pub(crate) fn catalogue_registry(
-    document: &Value,
+    adoptions: &BTreeMap<String, CatalogueAdoption>,
     registry: Option<std::sync::Arc<crate::services::Registry>>,
     now: u64,
 ) -> Result<Option<std::sync::Arc<crate::services::Registry>>, Error> {
-    let adoptions = catalogue_adoptions(document)?;
     if adoptions.is_empty()
         && registry.as_ref().is_none_or(|r| {
             !r.source_by_service
@@ -192,7 +193,7 @@ pub(crate) fn catalogue_registry(
     }
     let mut definitions = Vec::new();
     for (name, adoption) in adoptions {
-        let plan = gateway_plan(&adoption, now)?;
+        let plan = gateway_plan(adoption, now)?;
         let projections = plan.package.projections()?;
         plan.package.verify_projections(&projections)?;
         let services = projections
@@ -203,7 +204,7 @@ pub(crate) fn catalogue_registry(
                 service
             })
             .collect();
-        definitions.push((name, services));
+        definitions.push((name.clone(), services));
     }
     let next = registry
         .as_deref()
@@ -243,15 +244,22 @@ fn gateway_plan(adoption: &CatalogueAdoption, now: u64) -> Result<CataloguePlan,
 }
 
 pub fn catalogue_statuses(document: &Value, now: u64) -> Result<Value, Error> {
-    let statuses = catalogue_adoptions(document)?
-        .into_iter()
-        .map(|(name, adoption)| Ok((name, gateway_plan(&adoption, now)?.status)))
+    catalogue_statuses_for(&catalogue_adoptions(document)?, now)
+}
+
+fn catalogue_statuses_for(
+    adoptions: &BTreeMap<String, CatalogueAdoption>,
+    now: u64,
+) -> Result<Value, Error> {
+    let statuses = adoptions
+        .iter()
+        .map(|(name, adoption)| Ok((name, gateway_plan(adoption, now)?.status)))
         .collect::<Result<BTreeMap<_, _>, Error>>()?;
     Ok(json!(statuses))
 }
 
 pub(crate) fn catalogues_changed(
-    document: &Value,
+    adoptions: &BTreeMap<String, CatalogueAdoption>,
     registry: Option<&crate::services::Registry>,
     now: u64,
 ) -> Result<bool, Error> {
@@ -266,7 +274,7 @@ pub(crate) fn catalogues_changed(
             }
         }
     }
-    Ok(catalogue_statuses(document, now)? != json!(active))
+    Ok(catalogue_statuses_for(adoptions, now)? != json!(active))
 }
 
 /// Automatic updates use the same save/runtime/rollback transaction as policy
@@ -328,32 +336,34 @@ fn reconcile_catalogue_update(
     state: &crate::RuntimeState,
     observed: Option<&SignedCatalogue>,
 ) -> Result<bool, Error> {
-    let (source, path) = {
-        let runtime = state
-            .read()
-            .map_err(|_| "host catalogue runtime unavailable")?;
-        let Some(source) = runtime.policy.as_ref().and_then(|p| p.native_source_text()) else {
-            return Ok(false);
-        };
-        (source.to_owned(), runtime.config.policy_file.clone())
+    let policy = crate::active_policy(state)?;
+    let Some(source) = policy.native_source_text() else {
+        return Ok(false);
     };
-    // Let the normal watcher consume an operator edit before automatic
-    // adoption uses the old snapshot. The transaction still rechecks this race.
-    if let Some(path) = path
-        && std::fs::read_to_string(path)? != source
-    {
-        if observed.is_some() {
+    let Some(adoptions) = policy.host_catalogues() else {
+        return Ok(false);
+    };
+    // Explicit task-code updates retain the saved-edit conflict check. Automatic
+    // idle reconciliation reads source only if a real adoption is pending.
+    if observed.is_some() {
+        let path = state
+            .read()
+            .map_err(|_| "host catalogue runtime unavailable")?
+            .config
+            .policy_file
+            .clone();
+        if let Some(path) = path
+            && std::fs::read_to_string(path)? != source
+        {
             return Err(
                 "saved issuer policy changed; reload it and inspect the original target adoption"
                     .into(),
             );
         }
-        return Ok(false);
     }
-    let parsed = crate::policy::parse_toml_document(&source)?;
     let mut pending = false;
     let mut found = observed.is_none();
-    for mut adoption in catalogue_adoptions(&parsed)?.into_values() {
+    for mut adoption in adoptions.values().cloned() {
         if let Some(observed) = observed {
             found |= observe_agent_code(&mut adoption, observed)?;
         }
@@ -365,6 +375,20 @@ fn reconcile_catalogue_update(
     }
     if !pending {
         return Ok(false);
+    }
+    if observed.is_none() {
+        let path = state
+            .read()
+            .map_err(|_| "host catalogue runtime unavailable")?
+            .config
+            .policy_file
+            .clone();
+        if let Some(path) = path
+            && std::fs::read_to_string(path)? != source
+        {
+            // Consume a saved operator edit through the normal watcher first.
+            return Ok(false);
+        }
     }
     crate::adopt_native_policy(
         state,

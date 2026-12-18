@@ -39,9 +39,10 @@ def instrument(root: Path) -> dict[str, int]:
             updated, alias_reads = re.subn(r"\bfs::read_to_string\(",
                                           "crate::policy_accounting::read_to_string(", updated)
             reads += alias_reads
-            updated = updated.replace("fn lists_max_mtime(path: &Path) -> Result<f64> {",
-                                      "fn lists_max_mtime(path: &Path) -> Result<f64> {\n"
-                                      "    let _scope = crate::policy_accounting::watcher_scope();")
+            updated = updated.replace("fn source_list_files(path: &Path, source: &str) -> Result<ListFileTimes> {",
+                                      "fn source_list_files(path: &Path, source: &str) -> Result<ListFileTimes> {\n"
+                                      "    let _scope = crate::policy_accounting::watcher_scope();\n"
+                                      '    crate::policy_accounting::event("parse", "source_list_files");')
         updated, parses = re.subn(r"\b(source)\s*\.parse::<toml_edit::DocumentMut>\(\)",
                                  r"crate::policy_accounting::parse_document(&\1)", updated)
         if relative == "host_agents.rs":

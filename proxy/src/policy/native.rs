@@ -290,6 +290,8 @@ impl Controls {
 pub(super) struct Snapshot {
     source: Zeroizing<String>,
     pub(super) authored: Value,
+    pub(super) catalogues:
+        std::collections::BTreeMap<String, crate::host_execution::CatalogueAdoption>,
     timestamps: super::TimestampPaths,
     pub(crate) controls: Controls,
     pub(crate) delegations: std::collections::BTreeMap<String, super::delegation::Delegation>,
@@ -507,8 +509,10 @@ impl Policy {
     ) -> Result<(Self, super::ExpiredHosts)> {
         let (mut authored, mut timestamps) = super::parse_toml_with_timestamps(source)?;
         validate_authoring(&authored)?;
+        let catalogues = crate::host_execution::catalogue_adoptions(&authored)
+            .map_err(|error| invalid(format!("host catalogues: {error}")))?;
         let registry = crate::host_execution::catalogue_registry(
-            &authored,
+            &catalogues,
             registry,
             (now_ms / 1000.0) as u64,
         )
@@ -615,6 +619,7 @@ impl Policy {
             delegations: super::delegation::parse(&authored)?,
             source: Zeroizing::new(source.to_owned()),
             authored,
+            catalogues,
             timestamps: authored_timestamps,
             controls,
         });
@@ -797,6 +802,12 @@ impl Policy {
 
     pub(crate) fn project_bindings(&self) -> Option<&Value> {
         self.native.as_ref()?.authored.get("project_bindings")
+    }
+
+    pub(crate) fn host_catalogues(
+        &self,
+    ) -> Option<&std::collections::BTreeMap<String, crate::host_execution::CatalogueAdoption>> {
+        self.native.as_ref().map(|native| &native.catalogues)
     }
 
     pub(crate) fn native_source_text(&self) -> Option<&str> {

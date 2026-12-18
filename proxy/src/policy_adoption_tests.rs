@@ -21,6 +21,39 @@ async fn fixture() -> (tempfile::TempDir, Proxy, PathBuf) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_definitions() {
+    // Curl uses a child-local proxy for the periodic-feed control. The parent
+    // serves only synthetic feed bytes and keeps the test environment unchanged.
+    if std::env::var_os("SAFEYOLO_WATCH_RECONCILE_CHILD").is_none() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let mut count = 0;
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = [0; 4096];
+                socket.read(&mut request).await.unwrap();
+                let body = format!("tick-{count}.invalid\n");
+                socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+                count += 1;
+            }
+        });
+        let output = tokio::time::timeout(Duration::from_secs(60),
+            tokio::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "policy_adoption_tests::catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_definitions", "--nocapture"])
+                .env("SAFEYOLO_WATCH_RECONCILE_CHILD", "1")
+                .env("HTTP_PROXY", &endpoint).env("HTTPS_PROXY", &endpoint)
+                .env("http_proxy", &endpoint).env("https_proxy", &endpoint)
+                .kill_on_drop(true).output()).await.unwrap().unwrap();
+        server.abort();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
     use crate::host_execution::*;
     use base64::{Engine, engine::general_purpose::STANDARD};
     use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -145,6 +178,62 @@ async fn catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_de
         .unwrap()
         .set_times(std::fs::FileTimes::new().set_modified(changed))
         .unwrap();
+    // A persistent transaction failure must keep its retry timer paced while
+    // the existing periodic feed worker still acquires and accepts updates.
+    let policy_root = path.parent().unwrap();
+    crate::policy_feeds::tests::write_check_feed(policy_root, "seed", "seed.invalid", 7200);
+    let feeds = policy_root.join("policy-feeds.toml");
+    let mut feed_config = std::fs::read_to_string(&feeds)
+        .unwrap()
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    feed_config["sources"]["test"]["endpoint"] = toml_edit::value("http://watch-feed.test/list");
+    feed_config["sources"]["test"]["cadence_seconds"] = toml_edit::value(1);
+    feed_config["sources"]["test"]["max_change_percent"] = toml_edit::value(100);
+    std::fs::write(&feeds, feed_config.to_string()).unwrap();
+    let lock = policy_root.join(".policy.toml.lock");
+    std::fs::create_dir(&lock).unwrap();
+    let retained = proxy.runtime.read().unwrap().clone();
+    let snapshot = policy_root.join("data/policy-feeds/test/accepted.json");
+    for attempt in 0..2 {
+        if attempt != 0 {
+            proxy.wait_for_policy_check().await;
+        }
+        assert!(proxy.reload_policy_if_changed().await.is_err());
+        assert!(Arc::ptr_eq(&retained, &proxy.runtime.read().unwrap()));
+        let deadline = proxy.policy_check_at.unwrap();
+        assert!(deadline > tokio::time::Instant::now());
+        let expected = format!("tick-{attempt}.invalid");
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !std::fs::read_to_string(&snapshot)
+                .unwrap()
+                .contains(&expected)
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    assert!(
+        retained
+            .audit
+            .wait_for_drain(Duration::from_secs(5))
+            .unwrap()
+    );
+    let events = std::fs::read_to_string(retained.audit.path()).unwrap();
+    assert!(
+        events
+            .lines()
+            .filter(
+                |line| serde_json::from_str::<Value>(line).unwrap()["event"] == "ops.policy_error"
+            )
+            .count()
+            >= 2
+    );
+    std::fs::remove_dir(lock).unwrap();
+    std::fs::remove_file(feeds).unwrap();
+
     // A saved operator edit takes precedence over a pending automatic update.
     std::fs::write(&path, format!("{adopted}\n# operator source refresh\n")).unwrap();
     assert!(proxy.reload_policy_if_changed().await.unwrap());

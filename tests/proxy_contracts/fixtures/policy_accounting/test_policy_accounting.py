@@ -359,6 +359,48 @@ def test_issued_access_uses_active_policy_and_matches_scope_before_validation(tm
         print(f"Issued-access accounting result: {output}")
 
 
+def watcher_inputs(directory: Path, *, large: bool) -> str:
+    """Use a named list and a signed catalogue without executing a host command."""
+    import base64
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "idle.list").write_text("idle-list.invalid\n")
+    package = json.loads((Path(__file__).resolve().parents[4] / "proxy/tests/fixtures/host_execution/package.json").read_text())
+    operation = package["operations"]["restart"]
+    operation["required_checks"] = []
+    operation["execution"]["dependencies"] = {}
+    operation["enforcement"]["unresolved"] = []
+    key = Ed25519PrivateKey.from_private_bytes(bytes([53]) * 32)
+    now = int(time.time())
+    catalogue = {"publisher": "idle-fixture", "announcement_revision": 1,
+                 "package": package, "observed_at": now - 1, "expires_at": now + 3600,
+                 "withdrawn": False, "previous": None}
+    digest = hashlib.sha256(json.dumps(catalogue, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    signed = {"catalogue": catalogue, "signature": base64.b64encode(
+        key.sign(f"safeyolo.host-catalogue/v1\n{digest}".encode())).decode()}
+    observed = directory / "catalogue.json"
+    observed.write_text(json.dumps(signed))
+    adoption = {"policy": {"publisher": "idle-fixture", "public_key": base64.b64encode(
+        key.public_key().public_bytes_raw()).decode(), "agent_code_keys": {},
+        "package_name": package["name"], "operations": {"restart": {"ceiling": operation,
+        "allow_narrower": True, "allow_implementation_updates": True,
+        "allow_agent_code": False, "agent_dependency_bytes": 0}}, "families": [], "on_withdraw": "retain"},
+        "active": signed, "observed": signed, "previous": None, "pin": None,
+        "observed_file": {"path": str(observed), "max_bytes": 131072}}
+    source = tomlkit.dumps({"lists": {"idle": "idle.list"},
+                           "hosts": {"$idle": {"egress": "deny"}},
+                           "host_catalogues": {package["name"]: json.dumps(adoption)}})
+    parts, size, index = [source], len(source.encode()), 0
+    while large and size < 317_000:
+        rule = f'\n[hosts."idle-unrelated-{index:05d}.invalid"]\negress="deny"\n'
+        parts.append(rule)
+        size += len(rule.encode())
+        index += 1
+    return "".join(parts)
+
+
 @pytest.mark.parametrize("unrelated", [0, 64])
 def test_gateway_grant_hits_and_misses_use_active_state(tmp_path, monkeypatch, unrelated):
     native_log, file_log = configure_policy_observers(tmp_path, monkeypatch)
@@ -373,6 +415,7 @@ scope="remembered"
 created="2026-01-01T00:00:00Z"
 expires="2099-01-01T00:00:00Z"
 ''' for index in range(unrelated))
+    extra += watcher_inputs(tmp_path / "installed", large=unrelated != 0)
     result = {"unrelated_grants": unrelated, "instrumented": os.environ.get("SAFEYOLO_POLICY_ACCOUNTING_EXPECT") == "1", "measurements": []}
     report = tmp_path / "gateway-grants-accounting.json"
     try:
@@ -381,6 +424,17 @@ expires="2099-01-01T00:00:00Z"
             result["proxy_version"] = subprocess.check_output([os.environ["SAFEYOLO_RUST_PROXY"], "--version"], text=True).strip()
             with Path(f"/proc/{instance.process.pid}/exe").open("rb") as executable:
                 result["proxy_sha256"] = hashlib.file_digest(executable, "sha256").hexdigest()
+
+            idle = measure(instance, native_log, file_log, "idle_with_list_and_catalogue",
+                           lambda: time.sleep(4.01), repetitions=1)
+            result["policy_bytes"] = instance.policy.stat().st_size
+            result["measurements"].append(idle)
+            if result["instrumented"]:
+                assert idle["policy_compilations"] == 0, idle
+                assert all(count == 0 for site, count in idle["hook_sites"].items()
+                           if site.startswith("read:") and site.endswith(("/policy/watch.rs", "/host_execution.rs"))), idle
+                assert all(idle["watcher_hooks"].get(kind, 0) == 0 for kind in ("parse", "compile")), idle
+                assert idle["file_opens_minus_read_hooks"] == 0, idle
 
             def send(path, expected):
                 before = len(fixture.sink.deliveries)
