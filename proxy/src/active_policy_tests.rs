@@ -537,5 +537,20 @@ async fn gateway_readers_keep_policy_and_grants_together_through_activation_relo
             .unwrap()
             .is_empty()
     );
+    let selected = proxy.runtime.read().unwrap().clone();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let unselected = path.with_file_name("unselected.toml");
+    std::fs::write(&unselected, &saved).unwrap();
+    let mut activate = native_policy_activation(&proxy.runtime, unselected);
+    assert!(
+        activate(
+            &saved,
+            approvals::PolicyActivation::Candidate,
+            Some(store.view().unwrap())
+        )
+        .is_err()
+    );
+    drop(activate);
+    assert!(Arc::ptr_eq(&selected, &proxy.runtime.read().unwrap()));
     proxy.shutdown().await;
 }

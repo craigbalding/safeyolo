@@ -930,7 +930,12 @@ async fn delegated_gateway_once_reserves_consumes_and_keeps_service_authorizatio
                 );
             }
         }
-        assert_eq!(decision.status, 200, "{disposition}: {}", decision.json());
+        assert_eq!(
+            decision.status,
+            200,
+            "{disposition}: {}",
+            String::from_utf8_lossy(&decision.body)
+        );
         let approved = assert_grant_readback(&f, &id, "run", true).await;
         let grant_id = approved["result"]["grant_id"].as_str().unwrap();
         if disposition == "removed" {

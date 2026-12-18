@@ -1303,6 +1303,9 @@ fn native_policy_activation(
         let current = locked_runtime
             .as_mut()
             .ok_or("runtime lock is unavailable")?;
+        if current.config.policy_file.as_ref() != Some(&path) {
+            return Err("policy source changed before activation; read the current policy".into());
+        }
         let mut runtime = match activation {
             approvals::PolicyActivation::Candidate => {
                 before_activation = Some(Arc::clone(current));

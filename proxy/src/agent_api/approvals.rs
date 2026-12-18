@@ -525,15 +525,7 @@ async fn delegated<B: Body<Data = Bytes> + Unpin>(
             }
             Ok((status,view))
         };
-        Ok(match execute() {
-            Ok(value) => value,
-            Err(error) => {
-                // Keep resolver details on the trusted host. The agent response
-                // must not expose the operator's policy or credential context.
-                eprintln!("Delegated approval {id} failed ({:?}): {error}", error.kind);
-                (409, json!({"error":"decision unavailable or authority changed; read the canonical approval before retrying"}))
-            }
-        })
+        Ok(match execute() { Ok(value)=>value,Err(_)=>(409,json!({"error":"decision unavailable or authority changed; read the canonical approval before retrying"})) })
     }).await;
     Ok(match result {
         Ok(receiver) => match receiver.await {

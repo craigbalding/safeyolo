@@ -182,7 +182,7 @@ impl Completion {
                     lease,
                     result.ok().map(|status| status.as_u16()),
                     time::OffsetDateTime::now_utc(),
-                    |_, _, _| Ok(()),
+                    crate::native_policy_activation(&self.state, store.policy_path().to_path_buf()),
                 ) {
                     Ok(crate::grants::ResponseOutcome::Consumed) => "grant_consumed",
                     Ok(crate::grants::ResponseOutcome::Stale) => "grant_stale",
@@ -891,6 +891,22 @@ mod tests {
         store
             .add_grant(request, time::OffsetDateTime::now_utc(), |_, _, _| Ok(()))
             .unwrap();
+        // Response completion must publish to the runtime that owns this store.
+        {
+            let mut current = fixture.state.write().unwrap();
+            let source = std::fs::read_to_string(&policy).unwrap();
+            let candidate = current
+                .policy
+                .as_ref()
+                .unwrap()
+                .reload_native_source(&source, &policy)
+                .unwrap();
+            let mut runtime = crate::prepare_policy_runtime(&current, candidate).unwrap();
+            runtime.config.policy_file = Some(policy.clone());
+            runtime.gateway_grants = Some(store.clone());
+            runtime.gateway_grant_view = Some(store.view().unwrap());
+            *current = Arc::new(runtime);
+        }
         let lease = store
             .check_grant(
                 crate::grants::RequestScope {
@@ -944,6 +960,20 @@ mod tests {
                 .list_grants(time::OffsetDateTime::now_utc())
                 .unwrap()
                 .is_empty()
+        );
+        let current = fixture.state.read().unwrap().clone();
+        assert!(
+            store
+                .published_and_session_grants(current.gateway_grant_view.as_ref().unwrap())
+                .unwrap()
+                .is_empty(),
+            "successful HTTP completion must publish the consumed grant view"
+        );
+        let saved = std::fs::read_to_string(&policy).unwrap();
+        assert_eq!(
+            current.policy.as_ref().unwrap().native_source_text(),
+            Some(saved.as_str()),
+            "successful HTTP completion must publish the saved policy"
         );
     }
 
