@@ -23,14 +23,14 @@ def instrument(root: Path) -> dict[str, int]:
     # These are the saved-policy readers reached by the selected workload,
     # including identity inventory and issued-access validation. The independent
     # file observer detects a new reader even when it has no hook here.
-    for relative in ("policy.rs", "policy/native.rs", "policy/delegation.rs",
+    for relative in ("lib.rs", "policy.rs", "policy/native.rs", "policy/delegation.rs",
                      "policy/watch.rs", "agent_api/coord.rs", "coord_rooms/inventory.rs",
                      "agent_api/coord/inventory.rs", "host_agents.rs", "grants.rs",
                      "peer_support/authority.rs", "jobs/scheduled.rs", "peer_support.rs",
                      "host_execution.rs", "policy_runtime.rs", "approvals.rs", "approvals/pending.rs",
                      "coord_rooms/membership.rs", "coord_rooms/collaboration.rs"):
         path = root / "proxy/src" / relative
-        source = path.read_text()
+        source = updates.get(path, path.read_text())
         updated, reads = re.subn(r"\bstd::fs::read_to_string\(",
                                 "crate::policy_accounting::read_to_string(", source)
         updated, byte_reads = re.subn(r"\bstd::fs::read\(", "crate::policy_accounting::read(", updated)
@@ -50,6 +50,9 @@ def instrument(root: Path) -> dict[str, int]:
             updated = updated.replace("let document: DocumentMut = source.parse()?;",
                                       "let document = crate::policy_accounting::parse_document(source)?;")
         if relative == "grants.rs":
+            updated, gateway_checks = re.subn(r"(pub\(crate\) fn check_grant_matching\([^{]+\{)",
+                r"\1\n        let _scope = crate::policy_accounting::gateway_scope();", updated, count=1)
+            assert gateway_checks == 1, "gateway reservation moved"
             updated = updated.replace("std::fs::File::open(&self.path)?",
                                       "{ crate::policy_accounting::read_event(&self.path, file!()); "
                                       "std::fs::File::open(&self.path)? }")
@@ -57,6 +60,10 @@ def instrument(root: Path) -> dict[str, int]:
             updated = updated.replace("std::fs::File::open(path)?",
                                       "{ crate::policy_accounting::read_event(path, file!()); "
                                       "std::fs::File::open(path)? }")
+        if relative == "approvals.rs":
+            updated, saves = re.subn(r"(pub\(crate\) fn save_policy_with_metadata\([^{]+\{)",
+                r'\1\n    crate::policy_accounting::event("policy_save", "save_policy_with_metadata");', updated, count=1)
+            assert saves == 1, "durable policy writer moved"
         updates[path] = updated
         counts[relative] = reads + parses
     delegation = root / "proxy/src/policy/delegation.rs"

@@ -472,12 +472,21 @@ for a lifecycle lock, reacquire policy and metadata and reauthorize the selected
 name and ID before execution. Offline host administration continues to use
 `host_agents::list`; runtime consumers must not fall back to that saved-file path.
 
-Consumer migrations belong to the separate #2096 children. In particular,
-#2104 must publish gateway grants at the same successful activation boundary as
-the policy. Reuse `prepare_policy_runtime`, `native_policy_activation` and
-`publish_policy`, including rollback. Do not publish a second grant generation
-or retain a runtime lock across provider I/O. This interface alone does not
-establish that the remaining consumers use active authority.
+Gateway requests use the `gateway_grant_view` from the same `Runtime` as the
+policy. The grant store prepares this immutable view during activation and
+passes it through the existing publication callback. Rollback restores the
+prior policy and grant view together. Store clones retain live session grants,
+once reservations and success-only consumption. Request matching checks expiry
+without reading, hashing, locking or compiling the saved policy file. Expired
+metadata can remain saved; it grants no access at or after its deadline.
+
+Store mutation callbacks retain the `PolicyActivation` distinction between a
+candidate and rollback. A transaction that does not change the document cannot
+publish unrelated saved grants. Process-local session changes remain live.
+The existing runtime lock is released before provider I/O.
+
+Other consumer migrations belong to the separate #2096 children. These accessors
+do not establish that the remaining consumers use active authority.
 
 ### Focused inspection, terminal and maintained-feed checks
 

@@ -182,7 +182,7 @@ impl Completion {
                     lease,
                     result.ok().map(|status| status.as_u16()),
                     time::OffsetDateTime::now_utc(),
-                    |_| Ok(()),
+                    crate::native_policy_activation(&self.state, store.policy_path().to_path_buf()),
                 ) {
                     Ok(crate::grants::ResponseOutcome::Consumed) => "grant_consumed",
                     Ok(crate::grants::ResponseOutcome::Stale) => "grant_stale",
@@ -1006,8 +1006,24 @@ mod tests {
             scope: crate::grants::GrantScope::Once,
         };
         store
-            .add_grant(request, time::OffsetDateTime::now_utc(), |_| Ok(()))
+            .add_grant(request, time::OffsetDateTime::now_utc(), |_, _, _| Ok(()))
             .unwrap();
+        // Response completion must publish to the runtime that owns this store.
+        {
+            let mut current = fixture.state.write().unwrap();
+            let source = std::fs::read_to_string(&policy).unwrap();
+            let candidate = current
+                .policy
+                .as_ref()
+                .unwrap()
+                .reload_native_source(&source, &policy)
+                .unwrap();
+            let mut runtime = crate::prepare_policy_runtime(&current, candidate).unwrap();
+            runtime.config.policy_file = Some(policy.clone());
+            runtime.gateway_grants = Some(store.clone());
+            runtime.gateway_grant_view = Some(store.view().unwrap());
+            *current = Arc::new(runtime);
+        }
         let lease = store
             .check_grant(
                 crate::grants::RequestScope {
@@ -1017,7 +1033,6 @@ mod tests {
                     path: "/v1/send",
                 },
                 time::OffsetDateTime::now_utc(),
-                |_| Ok(()),
             )
             .unwrap()
             .unwrap();
@@ -1046,7 +1061,6 @@ mod tests {
                     path: "/v1/send",
                 },
                 time::OffsetDateTime::now_utc(),
-                |_| Ok(()),
             )
             .unwrap()
             .unwrap();
@@ -1063,6 +1077,20 @@ mod tests {
                 .list_grants(time::OffsetDateTime::now_utc())
                 .unwrap()
                 .is_empty()
+        );
+        let current = fixture.state.read().unwrap().clone();
+        assert!(
+            store
+                .published_and_session_grants(current.gateway_grant_view.as_ref().unwrap())
+                .unwrap()
+                .is_empty(),
+            "successful HTTP completion must publish the consumed grant view"
+        );
+        let saved = std::fs::read_to_string(&policy).unwrap();
+        assert_eq!(
+            current.policy.as_ref().unwrap().native_source_text(),
+            Some(saved.as_str()),
+            "successful HTTP completion must publish the saved policy"
         );
     }
 
@@ -1081,7 +1109,7 @@ mod tests {
             scope: crate::grants::GrantScope::Once,
         };
         store
-            .add_grant(request(), time::OffsetDateTime::now_utc(), |_| Ok(()))
+            .add_grant(request(), time::OffsetDateTime::now_utc(), |_, _, _| Ok(()))
             .unwrap();
         let old = store
             .check_grant(
@@ -1092,7 +1120,6 @@ mod tests {
                     path: "/v1/send",
                 },
                 time::OffsetDateTime::now_utc(),
-                |_| Ok(()),
             )
             .unwrap()
             .unwrap();
@@ -1103,12 +1130,12 @@ mod tests {
                     "alice",
                     &old_id,
                     time::OffsetDateTime::now_utc(),
-                    |_| Ok(())
+                    |_, _, _| Ok(())
                 )
                 .unwrap()
         );
         store
-            .add_grant(request(), time::OffsetDateTime::now_utc(), |_| Ok(()))
+            .add_grant(request(), time::OffsetDateTime::now_utc(), |_, _, _| Ok(()))
             .unwrap();
         let current = store
             .check_grant(
@@ -1119,7 +1146,6 @@ mod tests {
                     path: "/v1/send",
                 },
                 time::OffsetDateTime::now_utc(),
-                |_| Ok(()),
             )
             .unwrap()
             .unwrap();
@@ -1141,8 +1167,7 @@ mod tests {
                         method: "GET",
                         path: "/v1/send",
                     },
-                    time::OffsetDateTime::now_utc(),
-                    |_| Ok(()),
+                    time::OffsetDateTime::now_utc()
                 )
                 .unwrap()
                 .is_none(),
@@ -1150,9 +1175,12 @@ mod tests {
         );
         assert_eq!(
             store
-                .finish_response(current, Some(200), time::OffsetDateTime::now_utc(), |_| Ok(
-                    ()
-                ))
+                .finish_response(
+                    current,
+                    Some(200),
+                    time::OffsetDateTime::now_utc(),
+                    |_, _, _| Ok(())
+                )
                 .unwrap(),
             crate::grants::ResponseOutcome::Consumed
         );
@@ -1461,7 +1489,7 @@ mod tests {
                         scope: crate::grants::GrantScope::Once,
                     },
                     time::OffsetDateTime::now_utc(),
-                    |_| Ok(()),
+                    |_, _, _| Ok(()),
                 )
                 .unwrap();
             let lease = store
@@ -1473,7 +1501,6 @@ mod tests {
                         path: "/v1/send",
                     },
                     time::OffsetDateTime::now_utc(),
-                    |_| Ok(()),
                 )
                 .unwrap()
                 .unwrap();

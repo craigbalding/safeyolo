@@ -890,7 +890,7 @@ def test_remaining_focused_commands_run_only_selected_crates_and_propagate_failu
     for step in workflow["jobs"]["focused-pr"]["steps"]:
         if step.get("name") not in command_names:
             continue
-        if "-p safeyolo-" not in step["run"]:
+        if "-p safeyolo-" not in step.get("run", ""):
             continue
         expression = re.sub(r"needs\.native-changes\.outputs\.([a-z_]+)",
                             lambda match: repr(selected.get(match[1], "")), step["if"])
