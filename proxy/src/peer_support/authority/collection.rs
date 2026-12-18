@@ -115,7 +115,10 @@ pub(crate) fn remote_metadata(
         .map_err(|_| super::super::refuse(400, "invalid authority metadata page selection"))?;
     let result = metadata(&runtime, &policy, Some(&disclosure), query)?;
     let active_runtime = state.read().map_err(|_| "runtime unavailable")?.clone();
-    let active = active_runtime.policy.clone().ok_or("active policy unavailable")?;
+    let active = active_runtime
+        .policy
+        .clone()
+        .ok_or("active policy unavailable")?;
     let current = active
         .authority_disclosure(source, run.map(|run| run.agent_id.as_str()), Some(epoch))
         .map_err(|_| super::super::refuse(403, "authority metadata disclosure was revoked"))?;
@@ -129,7 +132,9 @@ pub(crate) fn remote_metadata(
             "authority metadata disclosure changed",
         ));
     }
-    if snapshot(&active_runtime, &active, Some(&current))?.revision != result["snapshot"]["revision"] {
+    if snapshot(&active_runtime, &active, Some(&current))?.revision
+        != result["snapshot"]["revision"]
+    {
         return Err(super::super::refuse(
             409,
             "owner authority changed during collection",
@@ -194,7 +199,10 @@ pub(crate) async fn collect(
                 } else {
                     (|| {
                         let runtime = state.read().map_err(|_| "runtime unavailable")?.clone();
-                        let policy = runtime.policy.as_deref().ok_or("active policy unavailable")?;
+                        let policy = runtime
+                            .policy
+                            .as_deref()
+                            .ok_or("active policy unavailable")?;
                         metadata(&runtime, policy, None, query.clone())
                     })()
                 }

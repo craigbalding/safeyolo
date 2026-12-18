@@ -95,7 +95,10 @@ where
                 serde_json::from_slice(&content)?,
             )?;
             let current_runtime = state.read().map_err(|_| "runtime unavailable")?.clone();
-            let current = current_runtime.policy.clone().ok_or("active policy unavailable")?;
+            let current = current_runtime
+                .policy
+                .clone()
+                .ok_or("active policy unavailable")?;
             let reader = current
                 .authority_disclosure(&instance, Some(&run.agent_id), None)
                 .map_err(|_| {

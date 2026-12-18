@@ -111,8 +111,7 @@ async fn metadata_guards(owner: &Path, source: &Path, source_id: &str) {
     fs::rename(&unavailable, &policy).unwrap();
     assert_eq!(retained["status"], 200, "{retained}");
     assert_eq!(
-        retained["body"]["snapshot"]["revision"],
-        first["body"]["snapshot"]["revision"],
+        retained["body"]["snapshot"]["revision"], first["body"]["snapshot"]["revision"],
         "first={} unavailable_source={}",
         first["body"]["snapshot"], retained["body"]["snapshot"]
     );
