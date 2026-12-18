@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-18",
+    "end": "2026-12-18"
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Contain worker memory use",
+          "title": "Enforce Linux worker limits without a systemd user session",
+          "body": "Operators can enforce a configured memory limit for each Linux worker even when a systemd user scope is unavailable. Previously, that fallback could start the worker without its own limit, leaving it to share the enclosing memory budget with the proxy and other workers. The merged change uses a delegated Linux control group, or cgroup, for each worker run. It places the launch child inside the boundary before the sandbox starts and verifies the sandbox processes before releasing the workload. On standalone Linux, an administrator or container runtime must supply the memory-controller delegation. SafeYOLO guest init prepares it in managed Linux virtual machines. A missing or unverified boundary makes the limited launch fail with a diagnostic. The existing systemd path remains supported.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Linux worker memory enforcement",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2122"
+            },
+            {
+              "kind": "document",
+              "label": "Delegation and diagnostics guide",
+              "url": "https://github.com/craigbalding/safeyolo/blob/9704bfb1afbbf282fdbfebfe4441b8886f8f32fa/docs/installation.md#linux-worker-memory-limits"
+            }
+          ]
+        },
+        {
+          "theme": "Contain worker memory use",
+          "title": "Distinguish a worker memory failure from a proxy crash",
+          "body": "Worker diagnostics report requested and enforced bytes, ancestor limits and out-of-memory counters. Stop saves final counters before cleanup; restart retains the previous run boundary. Independent tests on standalone Linux and a real SafeYOLO Linux virtual machine exceeded one deliberately small worker limit. The affected worker failed, while the original proxy and both sibling workers stayed healthy. Restart restored the affected worker with a new boundary. These are source and isolated-runtime results, not release qualification or evidence that an existing installation has upgraded. Per-worker limits also do not reserve memory or guarantee that all active workloads fit the host. Operators still need to account for the enclosing memory budget.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "issue",
+              "label": "Independent memory-failure review",
+              "url": "https://github.com/craigbalding/safeyolo/issues/2117#issuecomment-7805534073"
+            },
+            {
+              "kind": "issue",
+              "label": "Independent final acceptance",
+              "url": "https://github.com/craigbalding/safeyolo/issues/2117#issuecomment-7805895270"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
