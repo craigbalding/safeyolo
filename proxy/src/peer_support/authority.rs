@@ -473,6 +473,7 @@ pub(crate) async fn delegation_report(
     )
 }
 
+/// Compare active authority with the report, not with a saved edit candidate.
 pub(crate) fn local_current(policy: &Policy, report: &Report) -> bool {
     let Ok(instance) = super::instance_id() else {
         return false;
