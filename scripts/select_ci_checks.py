@@ -924,12 +924,45 @@ def added_component_test_checks(old: dict, new: dict) -> dict[str, bool] | None:
     return {"component_tests": True} | {known[step["name"]][0]: True for step in added}
 
 
+def shared_authorization_accounting_change(old: dict, new: dict) -> bool:
+    """Match the gateway/approval move to one instrumented executable."""
+    recipes = {step["name"]: step for step in focused_runtime_steps()}
+    gateway = recipes["Count gateway authorization reads and compilations"]
+    additions = [recipes[name] for name in (
+        "Test federated approval activation",
+        "Build proxy for gateway and approval accounting",
+        "Count approval authorization reads and compilations",
+        "Retain approval authorization accounting",
+    )]
+    previous_gateway = gateway | {"run": r'''accounting_source="$RUNNER_TEMP/gateway-accounting-source"
+accounting_results="$RUNNER_TEMP/gateway-accounting-results"
+git worktree add --detach "$accounting_source" HEAD
+python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source"
+mkdir -p "$accounting_results"
+git -C "$accounting_source" diff > "$accounting_results/accounting-hooks.patch"
+CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \
+  scripts/cargo_with_space.sh build --release --locked --manifest-path "$accounting_source/proxy/Cargo.toml" \
+  -p safeyolo-proxy --bin safeyolo-proxy
+cp proxy/target/release/safeyolo-proxy "$accounting_results/safeyolo-proxy"
+export SAFEYOLO_RUST_PROXY="$accounting_results/safeyolo-proxy"
+uv run --frozen pytest -q -s \
+  tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py::test_gateway_grant_hits_and_misses_use_active_state \
+  --basetemp "$accounting_results/tests"
+'''}
+    retained = [previous_gateway if step == gateway else step
+                for step in new["steps"] if step not in additions]
+    return (all(new["steps"].count(step) == 1 for step in [gateway, *additions])
+            and old == new | {"steps": retained})
+
+
 def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool) -> dict[str, bool] | None:
     """Map changed native jobs to their existing contract consumers."""
     desktop_checks = desktop_process_workflow_checks(key, old, new)
     if desktop_checks is not None:
         return desktop_checks
     if key == "focused-pr":
+        if shared_authorization_accounting_change(old, new):
+            return {"rust": True, "policy_tests": True}
         known = support_policy_proof_steps()
         added = [step for step in new["steps"] if step.get("name") not in {
             previous.get("name") for previous in old["steps"]}]
