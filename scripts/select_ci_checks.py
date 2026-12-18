@@ -443,8 +443,10 @@ RUNTIME_INTEGRATION_INPUTS = {
     "proxy/tests/websocket.rs": ("websocket",),
 }
 
-# These data files are also compiled by existing library/component tests.
+# These inputs are also compiled by existing library/component tests.
 RUNTIME_SHARED_TEST_INPUTS = {
+    "proxy/src/http/circuit_completion.rs": ("proxy_dependency_tests",),
+    "proxy/src/http/response_progress.rs": ("proxy_dependency_tests",),
     "proxy/tests/admin_shield_source.json": ("policy", "proxy_dependency_tests"),
     "proxy/tests/admin_budgets_source.json": ("policy", "proxy_dependency_tests"),
     "proxy/tests/circuit_api_source.json": ("policy", "proxy_dependency_tests"),
