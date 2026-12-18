@@ -112,7 +112,9 @@ async fn metadata_guards(owner: &Path, source: &Path, source_id: &str) {
     assert_eq!(retained["status"], 200, "{retained}");
     assert_eq!(
         retained["body"]["snapshot"]["revision"],
-        first["body"]["snapshot"]["revision"]
+        first["body"]["snapshot"]["revision"],
+        "first={} unavailable_source={}",
+        first["body"]["snapshot"], retained["body"]["snapshot"]
     );
     for field in ["destination_instance_id", "origin_instance_id"] {
         let mut forged = base.clone();

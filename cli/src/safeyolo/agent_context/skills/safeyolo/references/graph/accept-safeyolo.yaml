@@ -672,9 +672,9 @@ nodes:
         - path: proxy/src/peer_support/audit_delivery.rs
           sha256: 094266007f3c4ef2fda6afd5d011a5571afc5d655f0c5833e477f0e576cd71c7
         - path: proxy/src/peer_support/authority.rs
-          sha256: 465420f0881dbc7e5cc511fce725f6b07db5fbb09919780abfbe5e25629799ed
+          sha256: d19697ca3980009fd8a6e4750b58143948c5cc92d60a45e798d02dff6fbcece5
         - path: proxy/src/peer_support/authority/collection.rs
-          sha256: b47785789040582cb1a8bc5f3b53c456a9ccdd4f9b7d41deba40e3c09a944221
+          sha256: 062b402c80f3e52d8ea0e7888cb8b13aefc805edd567fbfb30c1192b30743a83
         - path: proxy/src/peer_support/authority/graph.rs
           sha256: 086c0a2e4f62047ebd62f8b4aff18825b5729ba0291e0ce05d719883c03e738f
         - path: proxy/src/peer_support/authority/graph_tests.rs
@@ -682,7 +682,7 @@ nodes:
         - path: proxy/src/policy/authority.rs
           sha256: 5cac59ce9d1f677aa7a7cb5606c920299fab36eecdfb58efcc5d52443d63d815
         - path: proxy/tests/native_coord/federation/support_authority.rs
-          sha256: b6def792469fe15668bcf12aaa0c948b3e4c5badcab7170cdb96d52382bae7bc
+          sha256: 8a84c6db5de6b3f61d8478a067fa6dac7a076f70f6ff431b05fbe3f4d98a1dba
         - path: proxy/tests/native_coord/federation/support_audit.rs
           sha256: 683c4abccca00288ff07645ce96a964b57620039a7f2f652347491228b8f0c64
         - path: proxy/tests/peer_support.rs
@@ -698,7 +698,7 @@ nodes:
         - path: proxy/tests/support/controlled_runs.rs
           sha256: af1ce356a298d4a9bfebe626287bfbe79dda404693e87a4e610785a70b4fcfaf
         - path: proxy/src/agent_api/support.rs
-          sha256: 9af11fcc235f8ddffff33bdd250f2c2aaca8372663ab518dcaaecf9660ca7229
+          sha256: 93f945037833628fc0a81d8bd0006a31458e518a33fc3d1f5c214e4f41d1a628
         - path: proxy/src/agent_api/coord/operational.rs
           sha256: 5d2320572ad95603f2e71b10b6074c688ae5c1caf560197ce9bcd0c37d96bfba
         - path: proxy/src/agent_api/coord/outbox.rs

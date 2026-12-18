@@ -26,12 +26,12 @@ struct Page {
 }
 
 pub(crate) fn metadata(
-    state: &RuntimeState,
+    runtime: &crate::Runtime,
     policy: &Policy,
     disclosure: Option<&crate::policy::authority::Disclosure>,
     query: Query,
 ) -> Result<Value, Error> {
-    let mut snapshot = snapshot(state, policy, disclosure)?;
+    let mut snapshot = snapshot(runtime, policy, disclosure)?;
     if query
         .revision
         .as_ref()
@@ -83,7 +83,8 @@ pub(crate) fn remote_metadata(
     run: Option<&crate::host_runs::AgentRun>,
     query: Value,
 ) -> Result<Value, Error> {
-    let policy = crate::active_policy(state)?;
+    let runtime = state.read().map_err(|_| "runtime unavailable")?.clone();
+    let policy = runtime.policy.clone().ok_or("active policy unavailable")?;
     let root = policy
         .identity_root()
         .ok_or("owner identity store unavailable")?;
@@ -112,8 +113,9 @@ pub(crate) fn remote_metadata(
         })?;
     let query = serde_json::from_value(query)
         .map_err(|_| super::super::refuse(400, "invalid authority metadata page selection"))?;
-    let result = metadata(state, &policy, Some(&disclosure), query)?;
-    let active = crate::active_policy(state)?;
+    let result = metadata(&runtime, &policy, Some(&disclosure), query)?;
+    let active_runtime = state.read().map_err(|_| "runtime unavailable")?.clone();
+    let active = active_runtime.policy.clone().ok_or("active policy unavailable")?;
     let current = active
         .authority_disclosure(source, run.map(|run| run.agent_id.as_str()), Some(epoch))
         .map_err(|_| super::super::refuse(403, "authority metadata disclosure was revoked"))?;
@@ -127,7 +129,7 @@ pub(crate) fn remote_metadata(
             "authority metadata disclosure changed",
         ));
     }
-    if snapshot(state, &active, Some(&current))?.revision != result["snapshot"]["revision"] {
+    if snapshot(&active_runtime, &active, Some(&current))?.revision != result["snapshot"]["revision"] {
         return Err(super::super::refuse(
             409,
             "owner authority changed during collection",
@@ -190,8 +192,11 @@ pub(crate) async fn collect(
                 if owner.instance_id != instance {
                     Err("unselected local identity".into())
                 } else {
-                    crate::active_policy(state)
-                        .and_then(|policy| metadata(state, &policy, None, query.clone()))
+                    (|| {
+                        let runtime = state.read().map_err(|_| "runtime unavailable")?.clone();
+                        let policy = runtime.policy.as_deref().ok_or("active policy unavailable")?;
+                        metadata(&runtime, policy, None, query.clone())
+                    })()
                 }
             } else {
                 let remaining = deadline
