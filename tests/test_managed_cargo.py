@@ -106,7 +106,7 @@ def gateway(tmp_path, monkeypatch):
     return state
 
 
-def test_scoped_submission_downloads_and_runs_the_exact_test_binary(gateway, capfd):
+def test_scoped_submission_runs_the_exact_cached_binary_without_downloading(gateway, capfd):
     assert client.run(["test", "--lib", "selected_test", "--", "--test-threads=1"]) == 0
     assert gateway["proposed"]["arguments"] == {"cargo_args": ["test", "--lib", "--manifest-path", "proxy/Cargo.toml"]}
     assert gateway["proposed"]["resource_id"] == "forge-source"
@@ -115,13 +115,15 @@ def test_scoped_submission_downloads_and_runs_the_exact_test_binary(gateway, cap
     assert gateway["adopted"]["test:artifact"]["execution"]["executable_sha256"] == hashlib.sha256(gateway["binary"]).hexdigest()
     assert gateway["adopted"]["test:artifact"]["execution"]["argv"] == [{"kind": "literal", "value": "selected_test"}, {"kind": "literal", "value": "--test-threads=1"}]
     assert "reused content-key" in err
+    assert all(call is None or call["action"]["kind"] != "file" for call in gateway["calls"])
     assert "private-test-token" not in out + err
 
 
-def test_corrupt_binary_is_not_executed(gateway, capfd):
+def test_corrupt_requested_local_binary_is_rejected(gateway, capfd):
     gateway["corrupt"] = True
     with pytest.raises(ValueError, match="digest differs"):
-        client.run(["test", "--lib"])
+        client.run(["test", "--lib", "--no-run"])
+    assert not gateway["adopted"]
     assert "independent-test" not in capfd.readouterr().out
 
 
