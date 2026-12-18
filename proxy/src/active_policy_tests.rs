@@ -38,8 +38,7 @@ async fn preview_target_and_renewal_use_active_identity_and_current_run() {
     let generation = "1".repeat(32);
     std::fs::write(&context, json!({"generation":generation}).to_string()).unwrap();
     crate::host_platform::in_config(root.path().join("config.toml"), async {
-        crate::host_runs::save("alice", &json!({"run_id":generation,"state":"running"}))
-            .unwrap();
+        crate::host_runs::save("alice", &json!({"run_id":generation,"state":"running"})).unwrap();
         let agent = crate::active_policy(&proxy.runtime)
             .unwrap()
             .agent_metadata("alice")
