@@ -816,7 +816,7 @@ nodes:
         - path: proxy/src/coord_rooms/work/action_tests.rs
           sha256: 61ab87df995c5c5b8360cb1d0bf48208f785bbd9e3f335adec7cc56b89c64454
         - path: proxy/src/coord_rooms/work/actions.rs
-          sha256: 46f75fae0cd3d375beb340fcbd9a12cfc935af0775e7699147ab7a275a473441
+          sha256: 6a87933291a576c47084aa0f47d8a056c2af2f3794df43421d4554e1642b06e9
         - path: proxy/src/coord_rooms/work/tests.rs
           sha256: a59cba9bbc8312da868bd18b55b28435885cdec0f113d0c03a29ebb6c26a6154
         - path: proxy/src/coord_rooms/work/outputs.rs

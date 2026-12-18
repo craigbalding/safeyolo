@@ -201,17 +201,6 @@ fn decision_ready_at(
 
 /// Called only after a successful direct current Agent API read. Internal
 /// preflight, historical, status, action and operator reads never call this.
-pub(crate) fn observe_read(
-    conn: &mut Connection,
-    room: &str,
-    actor: Actor<'_>,
-    id: &str,
-    read_version: i64,
-    acceptance_status: &Value,
-) -> Result<(), WorkError> {
-    observe_read_with_policy(conn, room, actor, id, read_version, acceptance_status, None)
-}
-
 pub(crate) fn observe_read_with_policy(
     conn: &mut Connection,
     room: &str,

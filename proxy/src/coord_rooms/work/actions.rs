@@ -182,6 +182,7 @@ pub(crate) fn for_work_with_status(
     Ok(actions)
 }
 
+#[cfg(test)]
 pub(super) fn for_source(
     conn: &Connection,
     room: &str,
@@ -222,6 +223,7 @@ pub(super) fn for_source_with_policy(
     Ok(actions)
 }
 
+#[cfg(test)]
 pub(crate) fn read(
     conn: &mut Connection,
     room: &str,
