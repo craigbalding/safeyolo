@@ -336,7 +336,14 @@ fn reconcile_catalogue_update(
     state: &crate::RuntimeState,
     observed: Option<&SignedCatalogue>,
 ) -> Result<bool, Error> {
-    let policy = crate::active_policy(state)?;
+    let policy = state
+        .read()
+        .map_err(|_| "host catalogue runtime unavailable")?
+        .policy
+        .clone();
+    let Some(policy) = policy else {
+        return Ok(false);
+    };
     let Some(source) = policy.native_source_text() else {
         return Ok(false);
     };
