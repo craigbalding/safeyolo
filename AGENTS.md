@@ -9,6 +9,11 @@ and large build or test artifacts, then clean them up.
 
 ## Security boundaries and operator policy
 
+For policy implementation and review, follow the
+[policy lifecycle contract](docs/policy-lifecycle.md). Distinguish durable
+configuration, activated authority, decision-time expiry and live state.
+Distinguish the agreed contract from remaining consumer migrations.
+
 Follow the existing [security model](SECURITY.md#security-model): the host and
 operator are trusted; agent code may be compromised. SafeYOLO enforces sandbox
 isolation, explicit host mounts, mediated network access, agent identity,
