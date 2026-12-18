@@ -169,7 +169,7 @@ pub(crate) fn apply(
             .reload_native_source(source, path)
             .map_err(|error| invalid(error.to_string()))?;
         let mut view = preview(&saved, name, &proposal)?;
-        if !super::authority::local_current(&saved, report) {
+        if !super::authority::local_current(policy, report) {
             return Err(invalid(
                 "local authority changed before apply; refresh and acknowledge the report",
             ));

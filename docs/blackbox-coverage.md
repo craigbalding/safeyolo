@@ -977,7 +977,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-proxy-tests-native-coord-federation-support-rs).
 - [proxy/tests/native_coord/federation/support_audit.rs](../proxy/tests/native_coord/federation/support_audit.rs#L42) — Native Coord/NATS; host process; cfg and ignore annotations retain venue limits. Evidence: Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself.
   Exact identities: [source inventory](#witness-proxy-tests-native-coord-federation-support-audit-rs).
-- [proxy/tests/native_coord/federation/support_authority.rs](../proxy/tests/native_coord/federation/support_authority.rs#L202) — Native Coord/NATS; host process; cfg and ignore annotations retain venue limits. Evidence: Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself.
+- [proxy/tests/native_coord/federation/support_authority.rs](../proxy/tests/native_coord/federation/support_authority.rs#L226) — Native Coord/NATS; host process; cfg and ignore annotations retain venue limits. Evidence: Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself.
   Exact identities: [source inventory](#witness-proxy-tests-native-coord-federation-support-authority-rs).
 
 ### BB-26 — Tailscale transport validation
@@ -3653,7 +3653,7 @@ Selection: ignored by default.
 
 Selection: ignored by default.
 
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::support::authority::four_owner_report_discovers_typed_upstream_downstream_and_destination_owned_authority -- --exact --ignored`](../proxy/tests/native_coord/federation/support_authority.rs#L202) — `#[ignore = "requires pinned NATS; four independently initialized roots, identities, TLS roots and brokers"]`
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::support::authority::four_owner_report_discovers_typed_upstream_downstream_and_destination_owned_authority -- --exact --ignored`](../proxy/tests/native_coord/federation/support_authority.rs#L226) — `#[ignore = "requires pinned NATS; four independently initialized roots, identities, TLS roots and brokers"]`
 
 <a id="witness-proxy-tests-native-coord-github-rs"></a>
 ### [`proxy/tests/native_coord/github.rs`](../proxy/tests/native_coord/github.rs)

@@ -260,7 +260,7 @@ pub(crate) fn apply(
             .reload_native_source(source, path)
             .map_err(|e| invalid(e.to_string()))?;
         let mut view = preview(&saved, name, &proposal, state)?;
-        if !crate::peer_support::authority::local_current(&saved, report) {
+        if !crate::peer_support::authority::local_current(current, report) {
             return Err(invalid("local authority changed before apply; refresh and acknowledge the report"));
         }
         view["authority"] = json!(&proposal.authority);
