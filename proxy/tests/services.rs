@@ -14,7 +14,7 @@ fn documents() -> Vec<(String, String)> {
                 format!("{name}.yaml"),
                 std::fs::read_to_string(format!(
                     "{}/../cli/src/safeyolo/services/{name}.yaml",
-                    env!("CARGO_MANIFEST_DIR")
+                    concat!(env!("CARGO_MANIFEST_DIR"), "/..")
                 ))
                 .unwrap(),
             )

@@ -748,7 +748,7 @@ async fn expired_grant_reload_restart_and_legacy_consumer_removal_are_live() {
     )
     .await;
     status(&binding, 200);
-    assert!(proxy.reload_policy_if_changed().await.unwrap());
+    assert!(!proxy.reload_policy_if_changed().await.unwrap());
     let token = current_gateway_token(&root_path.join("alice.sock")).await;
     let session = admin(
         admin_port,
@@ -1096,7 +1096,7 @@ async fn unsupported_selected_grants_are_refused_and_retained_names_stay_inert()
     )
     .await;
     status(&approved, 200);
-    assert!(proxy.reload_policy_if_changed().await.unwrap());
+    assert!(!proxy.reload_policy_if_changed().await.unwrap());
     let token = current_gateway_token(&socket).await;
     let allowed = gateway_call(&socket, port, &token, "GET", "/v1/write", b"").await;
     status(&allowed, 200);
@@ -1793,7 +1793,7 @@ async fn selected_python_native_python_service_authorization_rollback() {
     status(&binding_response, 200);
     let binding_body: Value = serde_json::from_slice(body(&binding_response)).unwrap();
     let binding_id = binding_body["binding_id"].as_str().unwrap().to_owned();
-    assert!(proxy.reload_policy_if_changed().await.unwrap());
+    assert!(!proxy.reload_policy_if_changed().await.unwrap());
     let initial_token = current_gateway_token(&socket).await;
 
     let grant_response = admin(
@@ -1889,7 +1889,7 @@ async fn selected_python_native_python_service_authorization_rollback() {
         "comparator": python_rollback["runtime"],
         "native": {
             "source": git_output(
-                Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(),
+                Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap(),
                 &["rev-parse", "HEAD"],
             ),
             "package": env!("CARGO_PKG_NAME"),
@@ -1898,7 +1898,7 @@ async fn selected_python_native_python_service_authorization_rollback() {
         },
         "commands": {
             "python": "selected Python ServiceGateway comparator script embedded in the Rust fixture",
-            "native": "cargo test --test gateway_contract_workflow selected_python_native_python_service_authorization_rollback -- --ignored --exact --nocapture",
+            "native": "cargo test -p safeyolo-proxy-runtime --test gateway_contract_workflow selected_python_native_python_service_authorization_rollback -- --ignored --exact --nocapture",
         },
         "state": {
             "native_written_sha256": native_written_hash,

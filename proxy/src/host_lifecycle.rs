@@ -1812,7 +1812,10 @@ pub(super) async fn start_inner(
             crate::host_platform::stop_sandbox(&agent.name).await?;
         }
         #[cfg(target_os = "linux")]
-        crate::linux_host::shares::cleanup_stopped(&agent.name).await?;
+        {
+            crate::linux_host::shares::cleanup_stopped(&agent.name).await?;
+            crate::linux_host::worker_memory::cleanup(&agent.name).await?;
+        }
         clear_stopped_command_state(&agent.name)?;
         let slot = crate::host_agents::reserve_network_slot(&agent.name)?;
         let address = u32::from(slot) + 1;
@@ -1821,6 +1824,12 @@ pub(super) async fn start_inner(
             .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
         crate::host_boot::stage(agent, &ip, &run_id).await?;
         let mut run = json!({"name":agent.name,"agent_id":agent.id,"run_id":run_id,"ip":ip,"state":"starting"});
+        #[cfg(target_os = "linux")]
+        if let Some(previous) = crate::host_runs::read(&agent.name)?
+            && previous["worker_memory"].is_object()
+        {
+            run["previous_worker_memory"] = previous["worker_memory"].clone();
+        }
         if cfg!(target_os = "linux") {
             // An observer can retain this receipt across its runsc state query.
             // Mark the new run unready from its first publication.

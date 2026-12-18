@@ -92,3 +92,82 @@ sha2 = "0.11"
 rusqlite = { version = "=0.41.0", default-features = false, features = ["trace"] }
 toml = { version = "1.1", features = ["preserve_order"] }
 tokio = { version = "1", features = ["test-util"] }
+
+# Tests stay outside src and the production definition scan. Shared source
+# paths keep fixtures single-sourced across the two packages.
+
+[[test]]
+name = "runtime_controls"
+path = "../component-tests/runtime/runtime_controls.rs"
+
+[[test]]
+name = "runtime_credentials"
+path = "../component-tests/runtime/runtime_credentials.rs"
+
+[[test]]
+name = "runtime_services"
+path = "../component-tests/runtime/runtime_services.rs"
+
+[[test]]
+name = "runtime_http"
+path = "../component-tests/runtime/runtime_http.rs"
+
+[[test]]
+name = "runtime_host"
+path = "../component-tests/runtime/runtime_host.rs"
+
+[[test]]
+name = "admin_transport"
+path = "../tests/admin_transport.rs"
+
+[[test]]
+name = "audit"
+path = "../tests/audit.rs"
+
+[[test]]
+name = "circuit_persistence_close"
+path = "../tests/circuit_persistence_close.rs"
+
+[[test]]
+name = "gateway_contract_workflow"
+path = "../tests/gateway_contract_workflow.rs"
+
+[[test]]
+name = "grants"
+path = "../tests/grants.rs"
+
+[[test]]
+name = "host_execution"
+path = "../tests/host_execution.rs"
+
+[[test]]
+name = "nats_tls"
+path = "../tests/nats_tls.rs"
+
+[[test]]
+name = "operator_controls"
+path = "../tests/operator_controls.rs"
+
+[[test]]
+name = "peer_support"
+path = "../tests/peer_support.rs"
+
+[[test]]
+name = "shared_approvals"
+path = "../tests/shared_approvals.rs"
+
+[[test]]
+name = "state_policy_transition"
+path = "../tests/state_policy_transition.rs"
+
+[[test]]
+name = "websocket"
+path = "../tests/websocket.rs"
+
+[[test]]
+name = "credential_http_runtime"
+path = "../tests/credential_http_runtime.rs"
+
+[[test]]
+name = "command_centre_installed"
+path = "../tests/command_centre_installed.rs"
