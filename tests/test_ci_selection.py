@@ -4630,6 +4630,23 @@ def test_runtime_artifact_workflow_change_is_classified_before_outputs(history, 
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("path", [
+    "proxy/src/http/circuit_completion.rs",
+    "proxy/src/http/response_progress.rs",
+])
+def test_http_response_progress_changes_select_proxy_library(history, event, path):
+    root, base = history
+    changed = root / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    write_candidate(changed)
+    git(root, "add", path)
+    git(root, "commit", "-qm", "change response progress source")
+    selected = run_native(root, base, event)
+    assert selected["rust"] == selected["proxy_dependency_tests"] == "true"
+    assert "focused-pr" in native_producers(selected, event)
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("path,target,flag", [
     ("proxy/tests/admin_shield_source.json", "runtime_controls", "proxy_dependency_tests"),
     ("proxy/tests/circuit_nonfinite_source.json", "runtime_controls", "circuit_unit_tests"),
