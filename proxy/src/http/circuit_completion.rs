@@ -880,6 +880,9 @@ mod tests {
             let body = progress.downstream(
                 super::super::UpstreamBody {
                     body,
+                    _connection: super::super::HttpTask::unobserved(
+                        tokio::spawn(async {}).abort_handle(),
+                    ),
                     completion: Some(completion.clone()),
                     incomplete_reported: false,
                     live: None,
