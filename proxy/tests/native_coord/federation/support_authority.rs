@@ -558,20 +558,65 @@ async fn four_owner_report_discovers_typed_upstream_downstream_and_destination_o
     );
     // Recreated same-name targets and sources do not inherit the old identity.
     for (root, name) in [(d, "alice"), (b, "bob")] {
+        let bound = admin(c, "/admin/support-grants/b-to-c/report", refresh()).await;
+        assert!(
+            has_effect(
+                &bound["authority"]["considered"],
+                "remaining",
+                &ids[1],
+                &ids[3],
+                "approval_decision"
+            ),
+            "before replacing {name}: {bound}"
+        );
         let original = fs::read_to_string(root.join("policy.toml")).unwrap();
         let mut document: toml_edit::DocumentMut = original.parse().unwrap();
         document["agents"][name]["agent_id"] =
             toml_edit::value("ag-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
-        activate(root, &document.to_string()).await;
+        if root == d {
+            // Alice's deciding delegation still binds her original identity.
+            let rejected = safeyolo_proxy::native_client::admin(
+                &root.join("config.toml"),
+                "/admin/policy/baseline",
+                Method::PUT,
+                json!({"source":document.to_string()}),
+                Duration::from_secs(15),
+            )
+            .await
+            .unwrap_err();
+            let error = rejected.to_string();
+            assert!(
+                error.contains("400") && error.contains("durable identity"),
+                "{error}"
+            );
+        } else {
+            // Keep the stored support grants to test stale bindings at use time.
+            activate(root, &document.to_string()).await;
+        }
         let rebound = admin(c, "/admin/support-grants/b-to-c/report", refresh()).await;
-        assert!(!has_effect(
-            &rebound["authority"]["considered"],
-            "remaining",
-            &ids[1],
-            &ids[3],
-            "approval_decision"
-        ));
+        assert_eq!(
+            has_effect(
+                &rebound["authority"]["considered"],
+                "remaining",
+                &ids[1],
+                &ids[3],
+                "approval_decision"
+            ),
+            root == d,
+            "after replacing {name}: {rebound}"
+        );
         activate(root, &original).await;
+        let restored = admin(c, "/admin/support-grants/b-to-c/report", refresh()).await;
+        assert!(
+            has_effect(
+                &restored["authority"]["considered"],
+                "remaining",
+                &ids[1],
+                &ids[3],
+                "approval_decision"
+            ),
+            "after restoring {name}: {restored}"
+        );
     }
     let mut expired = json!({"expected_revision":narrowed["revision"],"grant":narrowed["after"]});
     expired["grant"]["expires_at"] = json!("2000-01-01T00:00:00Z");
