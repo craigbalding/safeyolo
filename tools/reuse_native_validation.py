@@ -32,6 +32,8 @@ WITNESSES = {
             "Test native OAuth refresh process contracts",
             "Test delegated credential expiry without application binaries",
             "Test retained delegated approval cases",
+            "Test federated approval activation",
+            "Count approval authorization reads and compilations",
         ),
         "delegated_expiry_tests": ("Check Rust formatting and lint", "Test delegated credential expiry without application binaries"),
         "runtime_private_tests": ("Check Rust formatting and lint", "Test focused runtime logic"),
