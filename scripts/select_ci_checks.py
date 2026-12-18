@@ -924,12 +924,32 @@ def added_component_test_checks(old: dict, new: dict) -> dict[str, bool] | None:
     return {"component_tests": True} | {known[step["name"]][0]: True for step in added}
 
 
+def policy_watch_runtime_tests_added(old: dict, new: dict) -> bool:
+    """Recognize the watcher modules and their required passing results."""
+    runtime = next((step for step in old.get("steps", []) if step.get("name") == "Test focused runtime logic"), {})
+    run = runtime.get("run", "")
+    replacements = (
+        ("active_policy_tests:: policy_runtime::tests::",
+         "active_policy_tests:: policy_runtime::tests:: policy::watch:: service_catalog_tests::policy_watch:: policy_adoption_tests::"),
+        ("network_guard::trace_tests; do",
+         "network_guard::trace_tests policy::watch service_catalog_tests::policy_watch policy_adoption_tests; do"),
+    )
+    for before, after in replacements:
+        if run.count(before) != 1:
+            return False
+        run = run.replace(before, after)
+    steps = [runtime | {"run": run} if step is runtime else step for step in old["steps"]]
+    return new == old | {"steps": steps}
+
+
 def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool) -> dict[str, bool] | None:
     """Map changed native jobs to their existing contract consumers."""
     desktop_checks = desktop_process_workflow_checks(key, old, new)
     if desktop_checks is not None:
         return desktop_checks
     if key == "focused-pr":
+        if not changed_recipe and policy_watch_runtime_tests_added(old, new):
+            return {"runtime_private_tests": True}
         known = support_policy_proof_steps()
         added = [step for step in new["steps"] if step.get("name") not in {
             previous.get("name") for previous in old["steps"]}]

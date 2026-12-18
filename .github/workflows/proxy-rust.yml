@@ -2209,9 +2209,9 @@ jobs:
             scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \
               -p safeyolo-proxy-runtime --lib -- agent_api:: tls::tests \
               native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests \
-              active_policy_tests:: policy_runtime::tests:: | tee "$RUNNER_TEMP/runtime-unit-tests.txt"
+              active_policy_tests:: policy_runtime::tests:: policy::watch:: service_catalog_tests::policy_watch:: policy_adoption_tests:: | tee "$RUNNER_TEMP/runtime-unit-tests.txt"
             grep -Eq '^test result: ok[.] [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/runtime-unit-tests.txt"
-            for module in agent_api::audit_tests agent_api::read_tests agent_api::agents_tests agent_api::declarations_tests agent_api::explain_tests agent_api::flow_details_tests agent_api::flows_tests agent_api::memory_tests agent_api::trace_tests tls::tests native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests; do
+            for module in agent_api::audit_tests agent_api::read_tests agent_api::agents_tests agent_api::declarations_tests agent_api::explain_tests agent_api::flow_details_tests agent_api::flows_tests agent_api::memory_tests agent_api::trace_tests tls::tests native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests policy::watch service_catalog_tests::policy_watch policy_adoption_tests; do
               grep -Eq "^test ${module}::.* [.]{3} ok$" "$RUNNER_TEMP/runtime-unit-tests.txt"
             done
           fi
