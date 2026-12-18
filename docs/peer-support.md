@@ -529,13 +529,10 @@ safeyolo --instance-dir "$ROOT" support revoke incident --file revoke.json --jso
 Authority is checked at execution, including after setup, launch and guest-control
 waits. The current authorized target must still match the captured name and
 durable ID. Command and probe checks also retain their verified runtime binding.
-The current support helpers reread saved policy, including edits not yet
-observed by the watcher. This is a transition limit. The
-[policy lifecycle contract](policy-lifecycle.md) requires these checks to use
-the then-active generation while retaining live target and trust checks.
-[#2106](https://github.com/craigbalding/safeyolo/issues/2106) owns the helper
-migration and the final wording in this section. Deliberate edits and explicit
-saved-state inspection retain source access.
+These checks use the then-active generation under the
+[policy lifecycle contract](policy-lifecycle.md), with live target and trust
+checks. Deliberate edits and explicit saved-state inspection retain source
+access.
 Narrowing, revocation or expiry prevents newly unauthorized operations and
 reads. Already-started commands can continue; earlier file changes, repairs
 and disclosure remain. Inspect the actual target before deciding what to do
