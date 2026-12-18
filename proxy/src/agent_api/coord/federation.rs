@@ -371,7 +371,7 @@ impl Drop for ActiveReadWait {
 fn local_run_current(context: &CoordContext<'_>, run: &crate::host_runs::AgentRun) -> bool {
     context
         .runtime
-        .and_then(|runtime| crate::peer_support::current_policy(runtime).ok())
+        .and_then(|runtime| crate::active_policy(runtime).ok())
         .is_some_and(|policy| run.current(&policy))
 }
 

@@ -338,6 +338,8 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
     ("linux", "Test focused runtime logic"),
     ("linux", "Test delegated credential expiry without application binaries"),
     ("linux", "Test retained delegated approval cases"),
+    ("linux", "Test federated approval activation"),
+    ("linux", "Count approval authorization reads and compilations"),
     ("linux", "Test the affected inspection component"),
     ("linux", "Test the affected audit component"),
     ("linux", "Test the affected guest archive component"),

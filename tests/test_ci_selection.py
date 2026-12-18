@@ -4130,6 +4130,68 @@ def test_codex_provider_step_addition_preserves_scope_and_refusals(history, even
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("other_change", [None, "prior_gateway_command", "job_environment"])
+def test_shared_authorization_accounting_recipe_keeps_focused_scope(history, event, other_change):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
+    previous = copy.deepcopy(workflow)
+    additions = {
+        "Test federated approval activation",
+        "Build proxy for gateway and approval accounting",
+        "Count approval authorization reads and compilations",
+        "Retain approval authorization accounting",
+    }
+    job = previous["jobs"]["focused-pr"]
+    job["steps"] = [step for step in job["steps"] if step.get("name") not in additions]
+    gateway = next(step for step in job["steps"] if step.get("name") == "Count gateway authorization reads and compilations")
+    # Actual gateway command before sharing its instrumented executable.
+    gateway["run"] = r'''accounting_source="$RUNNER_TEMP/gateway-accounting-source"
+accounting_results="$RUNNER_TEMP/gateway-accounting-results"
+git worktree add --detach "$accounting_source" HEAD
+python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source"
+mkdir -p "$accounting_results"
+git -C "$accounting_source" diff > "$accounting_results/accounting-hooks.patch"
+CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \
+  scripts/cargo_with_space.sh build --release --locked --manifest-path "$accounting_source/proxy/Cargo.toml" \
+  -p safeyolo-proxy --bin safeyolo-proxy
+cp proxy/target/release/safeyolo-proxy "$accounting_results/safeyolo-proxy"
+export SAFEYOLO_RUST_PROXY="$accounting_results/safeyolo-proxy"
+uv run --frozen pytest -q -s \
+  tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py::test_gateway_grant_hits_and_misses_use_active_state \
+  --basetemp "$accounting_results/tests"
+'''
+    if other_change == "prior_gateway_command":
+        gateway["run"] += "printf 'other command'\n"
+    path.write_text(yaml.dump(previous, Dumper=WORKFLOW_DUMPER))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "workflow before shared authorization accounting")
+    base = git(root, "rev-parse", "HEAD")
+    if other_change == "job_environment":
+        workflow["jobs"]["focused-pr"]["env"]["OTHER_SETTING"] = "changed"
+    path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "share the gateway and approval accounting executable")
+    selected = run_native(root, base, event)
+    if other_change:
+        assert all(selected.get(flag) == "true" for flag in select_ci_checks.FULL_NATIVE_CHECKS)
+        return
+    assert selected == {"rust": "true", "policy_tests": "true", "macos": "true"}
+    assert set(native_producers(selected, event)) == {"focused-pr", "macos-pr"}
+    for step in workflow["jobs"]["focused-pr"]["steps"]:
+        if step.get("name") not in {
+            "Build proxy for gateway and approval accounting",
+            "Count gateway authorization reads and compilations",
+            "Count approval authorization reads and compilations",
+        }:
+            continue
+        condition = re.sub(r"needs\.native-changes\.outputs\.(\w+)",
+                           lambda match: repr(selected.get(match[1], "")), step["if"])
+        assert eval(condition.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {})
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("flag,name", [
     ("inspection_tests", "inspection"), ("audit_tests", "audit"),
     ("archive_tests", "guest archive"), ("boot_tests", "boot"),

@@ -601,14 +601,24 @@ Denials have status `rejected`. This delivery path does not add an expiry to
 requests that have no existing approval expiry.
 
 The [policy lifecycle contract](policy-lifecycle.md) makes successful activation
-the authority boundary. The current integrated approval paths still check both
-active and saved delegation authority for decisions, including rejection and
-typed operator actions. Deferral also checks saved authority and leaves the
-request unchanged. Those paths can therefore observe a saved revocation or
-narrowing before watcher activation. [#2105 / PR #2126](https://github.com/craigbalding/safeyolo/pull/2126)
-owns removal of that extra authorization check and this transition wording.
-Deliberate writes retain document conflict checks and receipt recovery. A later
-response refusal does not undo a decision already admitted by the owner.
+the authority boundary.
+
+Approval lists, reviewer views, decisions and route challenges use the
+successfully activated policy. Saving a revocation or narrowing does not change
+reviewer eligibility. A rejected update leaves the last working generation in
+force. Successful activation changes eligibility at the existing authorization
+checks, including rejection, deferral and typed operator actions. Deferral
+leaves the request unchanged. A later response refusal does not undo a decision
+already admitted by the owner.
+
+Ordinary approval reads and authorization do not read or compile the saved
+policy. A deliberate permission write still checks the document it will edit,
+validates the candidate and retains a receipt. A document conflict or persistence
+failure can prevent that write even when the reviewer remains eligible. Inspect
+the canonical approval and `policy show` for the selected instance before
+retrying. A committed receipt can recover an earlier decision; it does not
+authorize current access or repeat an action. Explicit saved/active assessments
+and adoption comparisons still read the selected document.
 
 A result reports the approval decision. It does not establish current grant
 activation or successful action execution. Read the canonical approval and

@@ -304,7 +304,7 @@ nodes:
         - path: tests/blackbox/execution_receipt.py
           sha256: fe0d1899c1aa9ede28d43dabd4ab616807c0cd1ad2347fa644c251f378e24028
         - path: tests/blackbox/selections.py
-          sha256: 603841e84c5fdece29dc31d5dbcd1c7a61ae404c7c692810ebfe5d8e17032331
+          sha256: 0abd02c9daef7651c4f3ca83127bf2149ca16805c3539b44075be1c06fe58d42
         - path: tests/blackbox/installed_docker_preflight.py
           sha256: d4db49fdcbbc0bf8be9ee27eecb193b990769b847de1ad3b5a63a45798bb713f
         - path: tests/blackbox/installed_provider.py
@@ -405,7 +405,7 @@ nodes:
         - path: tests/blackbox/execution_receipt.py
           sha256: fe0d1899c1aa9ede28d43dabd4ab616807c0cd1ad2347fa644c251f378e24028
         - path: tests/blackbox/selections.py
-          sha256: 603841e84c5fdece29dc31d5dbcd1c7a61ae404c7c692810ebfe5d8e17032331
+          sha256: 0abd02c9daef7651c4f3ca83127bf2149ca16805c3539b44075be1c06fe58d42
         - path: tests/nested-linux/live_mount_backend_proof.py
           sha256: 5155e5fb8bf1f34a695f8d18fa01f1fa8b1c49d453a58bd32e4e52d1befb6b5e
         - path: tests/fixtures/live-mount-holder.c
@@ -694,7 +694,7 @@ nodes:
         - path: proxy/tests/native_coord/federation/support.rs
           sha256: c8f78f5035a79e73677a735f62b204baef461872872c5ecd26193c80a1457bdb
         - path: proxy/tests/native_coord/federation/operator.rs
-          sha256: e64158a2b3f8cc724e637e766458122eb48d364bc8008ca4f7e59a42e617d580
+          sha256: 652d80f5f4623cd47a7c9d9c390b4bf92d9a24777e2f82f685ec2a5a70fee732
         - path: proxy/tests/support/controlled_runs.rs
           sha256: af1ce356a298d4a9bfebe626287bfbe79dda404693e87a4e610785a70b4fcfaf
         - path: proxy/src/agent_api/support.rs
@@ -728,7 +728,7 @@ nodes:
         - path: proxy/src/agent_api/coord.rs
           sha256: d32709a43ad07e225f9d40e99e974500fcf25134d171898629c693042136a509
         - path: proxy/src/agent_api/coord/federation.rs
-          sha256: 930f35c5e09e72325c746cdaaa6ba95b9e5644c32705f746a07aad87e1dda803
+          sha256: de7a6aee6699e61f8f8c2bee4cfe43bbcb0a8c42bd676215862472fcf62973ef
         - path: proxy/src/agent_api/coord/federation/tests.rs
           sha256: 1bd1a7bb1b05f9c8672679b4abc354946887c5fd23c07e8e5695f6bd380cbb5f
         - path: proxy/src/coord_rooms/federation.rs
