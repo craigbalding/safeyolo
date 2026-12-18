@@ -600,11 +600,14 @@ offline. New collaboration requests carry their fixed request deadline.
 Denials have status `rejected`. This delivery path does not add an expiry to
 requests that have no existing approval expiry.
 
-Before a delegated decision changes the canonical request, the deciding
-delegation must authorize the choice in both active and saved policy. This check
-includes rejection and typed operator actions. Deferral also checks current
-saved authority and leaves the request unchanged. A direct policy-file revocation
-or narrowing takes effect at this boundary before watcher activation. A later
+The [policy lifecycle contract](policy-lifecycle.md) makes successful activation
+the authority boundary. The current integrated approval paths still check both
+active and saved delegation authority for decisions, including rejection and
+typed operator actions. Deferral also checks saved authority and leaves the
+request unchanged. Those paths can therefore observe a saved revocation or
+narrowing before watcher activation. [#2105 / PR #2126](https://github.com/craigbalding/safeyolo/pull/2126)
+owns removal of that extra authorization check and this transition wording.
+Deliberate writes retain document conflict checks and receipt recovery. A later
 response refusal does not undo a decision already admitted by the owner.
 
 A result reports the approval decision. It does not establish current grant

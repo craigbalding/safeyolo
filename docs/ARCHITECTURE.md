@@ -263,7 +263,9 @@ limits.
 
 ## Policy and decisions
 
-- **Source of truth**: `policy.toml`. `safeyolo policy check FILE` validates a
+- **Durable configuration**: `policy.toml`. The [policy lifecycle contract](policy-lifecycle.md)
+  separates saved configuration, activated authority, time rules and live state.
+  It identifies the remaining consumer migrations. `safeyolo policy check FILE` validates a
   candidate without activating it. `safeyolo policy apply FILE` validates the
   candidate, requests activation through the Admin API and checks that the
   result is active. `safeyolo policy show` reads active policy state; if the
