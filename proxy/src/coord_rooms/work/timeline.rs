@@ -11,7 +11,7 @@ pub(crate) fn read(
 ) -> Result<Value, WorkError> {
     let stale = options.stale;
     let tx = conn.transaction()?;
-    let room_id = authorize(&tx, room, actor, false)?;
+    let room_id = authorize_with_policy(&tx, room, actor, false, policy)?;
     let root = current(&tx, &room_id, id)?;
     let (pending, truncated) = pending_actions(&tx, &room_id, room, id, policy, stale)?;
     let mut result =
@@ -109,12 +109,13 @@ fn pending_actions(
                     value["ready_at"] = json!(at);
                     value["ready_at_source"] = json!(source);
                 }
-                value["room_access"] = match authorize(conn, room, actor, false) {
-                    Ok(_) => "current",
-                    Err(WorkError(403 | 404, _)) => "unavailable",
-                    Err(_) => "unknown",
-                }
-                .into();
+                value["room_access"] =
+                    match authorize_with_policy(conn, room, actor, false, policy) {
+                        Ok(_) => "current",
+                        Err(WorkError(403 | 404, _)) => "unavailable",
+                        Err(_) => "unknown",
+                    }
+                    .into();
                 if let Some(assignment) =
                     safeyolo_coord_timeline::assignment(&serde_json::to_value(&work)?)
                     && assignment["key"] == value["key"]
@@ -208,11 +209,23 @@ pub(crate) fn observe_read(
     read_version: i64,
     acceptance_status: &Value,
 ) -> Result<(), WorkError> {
+    observe_read_with_policy(conn, room, actor, id, read_version, acceptance_status, None)
+}
+
+pub(crate) fn observe_read_with_policy(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    id: &str,
+    read_version: i64,
+    acceptance_status: &Value,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<(), WorkError> {
     if matches!(actor, Actor::Operator | Actor::Machine(_)) {
         return Ok(());
     }
     let tx = conn.transaction()?;
-    let room_id = authorize(&tx, room, actor, false)?;
+    let room_id = authorize_with_policy(&tx, room, actor, false, policy)?;
     let work = current(&tx, &room_id, id)?;
     if work.version != read_version {
         return Err(conflict(

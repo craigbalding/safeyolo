@@ -418,8 +418,8 @@ pub(super) async fn reconcile(
                 }
             }
             for reference in refs {
-                // Reload the saved policy after observation. A revoke while a
-                // backend probe was in flight must prevent new delivery.
+                // Recheck activated authority after observation. A revoke while
+                // a backend probe was in flight must prevent new delivery.
                 let policy =
                     peer_support::current_policy(runtime).map_err(|_| CoordError::Unavailable)?;
                 let mut recipients = std::collections::BTreeSet::new();

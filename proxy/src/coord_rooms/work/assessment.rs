@@ -38,6 +38,7 @@ pub(super) fn select_profile(
     conn: &Connection,
     actor: Actor<'_>,
     context: Option<&context::Input>,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<Option<context::Input>, WorkError> {
     let Some(input) = context else {
         return Ok(None);
@@ -51,7 +52,7 @@ pub(super) fn select_profile(
         || profile.reference.set != input.reference.set;
     if external {
         profile.record_set_base64.clear();
-        match super::super::records::resolve_context(conn, actor, &mut profile) {
+        match super::super::records::resolve_context(conn, actor, &mut profile, policy) {
             Ok(()) => {}
             Err(WorkError(403 | 404, _)) => return Ok(Some(profile)),
             Err(error) => return Err(error),
@@ -78,6 +79,7 @@ fn profile(
     conn: &Connection,
     work: &Work,
     actor: Actor<'_>,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<Option<(context::Input, Profile)>, WorkError> {
     let Some(selection) = &work.selected_context else {
         return Ok(None);
@@ -94,7 +96,7 @@ fn profile(
         _ => local_profile(context, &link),
     };
     if input.record_set_base64.is_empty() {
-        super::super::records::resolve_context(conn, actor, &mut input)?;
+        super::super::records::resolve_context(conn, actor, &mut input, policy)?;
     }
     let (_, kind, data) = record(&input)?;
     if kind != structural::PROFILE {
@@ -161,6 +163,7 @@ fn exact_child(
     conn: &Connection,
     actor: Actor<'_>,
     output: &structural::ExactOutput,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<(Work, bool), WorkError> {
     let room: String = conn
         .query_row(
@@ -170,7 +173,7 @@ fn exact_child(
         )
         .optional()?
         .ok_or_else(|| WorkError(404, "unavailable".into()))?;
-    authorize(conn, &room, actor, false)?;
+    authorize_with_policy(conn, &room, actor, false, policy)?;
     let current = current(conn, &output.room_id, &output.work_id)?;
     let document: String = conn.query_row(
         "SELECT document_json FROM coord_work_revisions WHERE room_id=?1 AND work_id=?2 AND json_extract(document_json,'$.target_generation')=?3 AND json_extract(document_json,'$.output.work_version')=version LIMIT 1",
@@ -195,6 +198,7 @@ fn child(
     contribution: &structural::Contribution,
     require_current: bool,
     max_records: usize,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<&'static str, safeyolo_records::Error> {
     let check = || -> Result<&'static str, WorkError> {
         let output = &contribution.output;
@@ -211,7 +215,7 @@ fn child(
         {
             return Ok("circular parent contribution");
         }
-        let (snapshot, is_current) = exact_child(conn, actor, output)?;
+        let (snapshot, is_current) = exact_child(conn, actor, output, policy)?;
         if require_current && !is_current {
             return Ok("selected current-child rule requires the current output and context");
         }
@@ -252,7 +256,7 @@ fn child(
                 return Ok("child traversal budget exhausted");
             }
             path.push(key);
-            let (source, _) = exact_child(conn, actor, &next)?;
+            let (source, _) = exact_child(conn, actor, &next, policy)?;
             if let Some(input) = source.output.as_ref().and_then(|o| o.assessment.as_ref()) {
                 let (_, _, data) = record(input)?;
                 let assessment: Assessment = serde_json::from_value(data)?;
@@ -278,8 +282,9 @@ pub(super) fn evaluate(
     work: &Work,
     actor: Actor<'_>,
     at: i64,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<Option<Value>, WorkError> {
-    let (profile_input, profile) = match profile(conn, work, actor) {
+    let (profile_input, profile) = match profile(conn, work, actor, policy) {
         Ok(Some(profile)) => profile,
         Ok(None) => return Ok(None),
         Err(WorkError(403 | 404, _)) => {
@@ -312,7 +317,7 @@ pub(super) fn evaluate(
     };
     let mut resolver = Resolver {
         store: Store::new(conn),
-        view: super::super::records::view(conn, actor)?,
+        view: super::super::records::view_with_policy(conn, actor, policy)?,
         cache: Default::default(),
         inline: vec![
             (context.clone(), to_principal(&json!(selection.author))?),
@@ -353,6 +358,7 @@ pub(super) fn evaluate(
                 contribution,
                 require_current,
                 profile.max_records,
+                policy,
             )
         },
     )?;
@@ -378,11 +384,21 @@ pub(crate) fn read(
     actor: Actor<'_>,
     work_id: &str,
 ) -> Result<Value, WorkError> {
+    read_with_policy(conn, room, actor, work_id, None)
+}
+
+pub(crate) fn read_with_policy(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    work_id: &str,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, WorkError> {
     let tx = conn.transaction()?;
-    let room_id = authorize(&tx, room, actor, false)?;
+    let room_id = authorize_with_policy(&tx, room, actor, false, policy)?;
     let work = current(&tx, &room_id, work_id)?;
-    let evaluation = evaluate(&tx, &work, actor, now())?;
-    let acceptance_status = acceptance::status(&tx, &work)?;
+    let evaluation = evaluate(&tx, &work, actor, now(), policy)?;
+    let acceptance_status = acceptance::status_with_policy(&tx, &work, policy)?;
     let mut rechecks = Vec::new();
     if let Some(requirements) = &work.acceptance_requirements {
         for required in &requirements.checks {
@@ -439,8 +455,11 @@ pub(super) fn require_eligible(
     work: &Work,
     actor: Actor<'_>,
     at: i64,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<(), WorkError> {
-    if evaluate(conn, work, actor, at)?.is_some_and(|evaluation| evaluation["eligible"] != true) {
+    if evaluate(conn, work, actor, at, policy)?
+        .is_some_and(|evaluation| evaluation["eligible"] != true)
+    {
         return Err(conflict(
             "selected criterion evaluation is unresolved or domain-invalid; read current applicability and required reviews before acceptance",
         ));

@@ -748,7 +748,7 @@ async fn execute_locked(
                 .read()
                 .map_err(|_| "runtime unavailable")?
                 .coord
-                .clone();
+                .with_runtime(Some(state));
             let result = client
                 .send_factory_direction(run, input, &authorizing_grant.revision())
                 .await?;

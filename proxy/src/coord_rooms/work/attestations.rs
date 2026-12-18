@@ -20,8 +20,20 @@ pub(crate) fn list(
     after: &str,
     limit: usize,
 ) -> Result<Value, WorkError> {
+    list_with_policy(conn, room, actor, work_id, after, limit, None)
+}
+
+pub(crate) fn list_with_policy(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    work_id: &str,
+    after: &str,
+    limit: usize,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, WorkError> {
     let tx = conn.transaction()?;
-    let room_id = authorize(&tx, room, actor, false)?;
+    let room_id = authorize_with_policy(&tx, room, actor, false, policy)?;
     let work = current(&tx, &room_id, work_id)?;
     if !(1..=MAX_PAGE).contains(&limit) {
         return Err(invalid("limit must be 1..200"));
