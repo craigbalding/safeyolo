@@ -81,11 +81,12 @@ def checked(result: dict) -> dict:
     return result
 
 
-def read_job(binding: str, job_id: str) -> dict:
-    return checked(host.call(binding, "req-" + uuid.uuid4().hex, {"kind": "job", "job_id": job_id}))["receipt"]
+def read_job(binding: str, job_id: str, revisions: dict) -> dict:
+    return checked(host.call(binding, "req-" + uuid.uuid4().hex,
+                             {"kind": "job", "job_id": job_id}, revisions))["receipt"]
 
 
-def download(binding: str, receipt: dict, artifact: dict, destination: Path) -> None:
+def download(binding: str, receipt: dict, artifact: dict, destination: Path, revisions: dict) -> None:
     offset, revision = 0, None
     digest = hashlib.sha256()
     with destination.open("xb") as output:
@@ -94,7 +95,7 @@ def download(binding: str, receipt: dict, artifact: dict, destination: Path) -> 
                 "kind": "file", "job_id": receipt["job_id"], "path": artifact["path"],
                 "offset": offset, "max_bytes": min(65536, receipt["prepared"]["limits"]["output_bytes"]),
                 "expected_file_revision": revision,
-            }))
+            }, revisions))
             data = base64.b64decode(chunk["data_base64"], validate=True)
             if (chunk["offset"] != offset or chunk["total_bytes"] != artifact["bytes"]
                     or hashlib.sha256(data).hexdigest() != chunk["chunk_sha256"]):
@@ -113,16 +114,16 @@ def download(binding: str, receipt: dict, artifact: dict, destination: Path) -> 
     destination.chmod(0o500)
 
 
-def wait_job(binding: str, job_id: str) -> dict:
+def wait_job(binding: str, job_id: str, revisions: dict) -> dict:
     offset = 0
     try:
         while True:
-            receipt = read_job(binding, job_id)
+            receipt = read_job(binding, job_id, revisions)
             while offset < receipt["output_bytes"]:
                 output = checked(host.call(binding, "req-" + uuid.uuid4().hex, {
                     "kind": "output", "job_id": job_id, "offset": offset,
                     "max_bytes": min(65536, receipt["prepared"]["limits"]["output_bytes"]),
-                }))
+                }, revisions))
                 data = base64.b64decode(output["data_base64"], validate=True)
                 if not data:
                     raise ValueError("Managed Cargo output read made no progress")
@@ -132,12 +133,12 @@ def wait_job(binding: str, job_id: str) -> dict:
                 return receipt
             time.sleep(0.25)
     except KeyboardInterrupt:
-        receipt = read_job(binding, job_id)
+        receipt = read_job(binding, job_id, revisions)
         if receipt["state"] in {"queued", "admitted", "running"}:
             cancel_id = "req-" + uuid.uuid4().hex
             print(f"Cancel {job_id}: {cancel_id}", file=sys.stderr, flush=True)
             checked(host.call(binding, cancel_id, {"kind": "cancel", "job_id": job_id,
-                                                   "expected_revision": receipt["revision"]}))
+                                                   "expected_revision": receipt["revision"]}, revisions))
             print(f"Cancellation requested. Inspect {job_id} for descendant cleanup.", file=sys.stderr)
         else:
             print(f"Job {job_id} is {receipt['state']}.", file=sys.stderr)
@@ -175,7 +176,7 @@ def invoke_definition(binding: str, operation_id: str, definition: dict, directo
     preparation.write_text(json.dumps(prepared))
     print(f"Native test operation {operation_id}: {request_id}", file=sys.stderr, flush=True)
     result = checked(host.invoke(argparse.Namespace(binding=binding, request_id=request_id, prepared=str(preparation))))
-    receipt = wait_job(binding, result["receipt"]["job_id"])
+    receipt = wait_job(binding, result["receipt"]["job_id"], discovery["revisions"])
     (directory / (request_id + "-receipt.json")).write_text(json.dumps(receipt, indent=2) + "\n")
     return receipt
 
@@ -230,7 +231,7 @@ def run(arguments: list[str]) -> int:
     preparation.write_text(json.dumps(prepared))
     print(f"Managed Cargo {binding}: {request_id}; receipts {directory}", file=sys.stderr, flush=True)
     result = checked(host.invoke(argparse.Namespace(binding=binding, request_id=request_id, prepared=str(preparation))))
-    receipt = wait_job(binding, result["receipt"]["job_id"])
+    receipt = wait_job(binding, result["receipt"]["job_id"], discovery["revisions"])
     (directory / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     if receipt["state"] != "completed" or "rust_build" not in receipt:
         print(f"Managed Cargo {receipt['state']}: {receipt['detail']}; job {receipt['job_id']}", file=sys.stderr)
@@ -239,7 +240,7 @@ def run(arguments: list[str]) -> int:
     print(f"Managed Cargo {'reused' if build['reused'] else 'built'} {build['key']}; source {build['source_sha256']}", file=sys.stderr)
     for index, artifact in enumerate(build["artifacts"]):
         binary = directory / f"binary-{index}"
-        download(binding, receipt, artifact, binary)
+        download(binding, receipt, artifact, binary, discovery["revisions"])
         print(f"{artifact['sha256']}  {binary}")
         if run_tests and artifact["test"]:
             # The caller selects exact bytes and test arguments. A distinct
