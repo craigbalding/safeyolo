@@ -239,15 +239,16 @@ def run(arguments: list[str]) -> int:
     build = receipt["rust_build"]
     print(f"Managed Cargo {'reused' if build['reused'] else 'built'} {build['key']}; source {build['source_sha256']}", file=sys.stderr)
     for index, artifact in enumerate(build["artifacts"]):
-        binary = directory / f"binary-{index}"
-        download(binding, receipt, artifact, binary, discovery["revisions"])
-        print(f"{artifact['sha256']}  {binary}")
         if run_tests and artifact["test"]:
-            # The caller selects exact bytes and test arguments. A distinct
-            # native operation owns execution outside the compilation slot.
+            # The executor verifies the exact cached binary before it runs
+            # the test outside the build slot.
             result = native_test(binding, build, index, tests, directory)
             if result:
                 return result
+            continue
+        binary = directory / f"binary-{index}"
+        download(binding, receipt, artifact, binary, discovery["revisions"])
+        print(f"{artifact['sha256']}  {binary}")
     return 0
 
 
