@@ -1884,7 +1884,7 @@ async fn selected_python_native_python_service_authorization_rollback() {
         "comparator": python_rollback["runtime"],
         "native": {
             "source": git_output(
-                Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(),
+                Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap(),
                 &["rev-parse", "HEAD"],
             ),
             "package": env!("CARGO_PKG_NAME"),
@@ -1893,7 +1893,7 @@ async fn selected_python_native_python_service_authorization_rollback() {
         },
         "commands": {
             "python": "selected Python ServiceGateway comparator script embedded in the Rust fixture",
-            "native": "cargo test --test gateway_contract_workflow selected_python_native_python_service_authorization_rollback -- --ignored --exact --nocapture",
+            "native": "cargo test -p safeyolo-proxy-runtime --test gateway_contract_workflow selected_python_native_python_service_authorization_rollback -- --ignored --exact --nocapture",
         },
         "state": {
             "native_written_sha256": native_written_hash,

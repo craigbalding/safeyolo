@@ -55,7 +55,7 @@ sys.exit(status)
 PY
 }
 trap 'finish_native_selection "$?"' EXIT
-python3 -c 'import json, sys; scope=json.load(sys.stdin); print("".join(f"{key}={str(value).lower()}\n" for key,value in scope["native_workflow_checks"].items()), end="")' <<< "$projection" >> "$GITHUB_OUTPUT"
+python3 -c 'import json, sys; scope=json.load(sys.stdin); print("".join(f"{key}={str(value).lower()}\n" for key,value in scope["native_workflow_checks"].items()), end=""); print("runtime_test_targets=" + json.dumps(scope["runtime_test_targets"])) if scope["runtime_test_targets"] else None' <<< "$projection" >> "$GITHUB_OUTPUT"
 if [ ! -s "$native_paths" ]; then
   recheck_workflow=.github/workflows/native-validation-recheck.yml
   if [ "$EVENT" = push ] && [ -f "$recheck_workflow" ]; then

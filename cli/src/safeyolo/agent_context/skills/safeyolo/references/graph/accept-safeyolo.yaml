@@ -278,7 +278,7 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: df0830075254f96fc31c4d5d4fe72d62e683ac5d45d5d01ba14095a70bfb0e65
+          sha256: 038769f247c8c4ab70125387bd407f2cdabc3eb082a654fdbd8a264a33abf17c
         - path: proxy/Cargo.lock
           sha256: 75ab385dbbea588a7dc95a5e1c75a394c6ac25037a7fc436a2d73ce295e51007
         - path: proxy/src/lib.rs
@@ -302,7 +302,7 @@ nodes:
         - path: tests/blackbox/installed_boundaries.py
           sha256: 50d667952f5fa67ae308d522bb9835ca23fa3d386c32f657a357c32de5c89172
         - path: tests/blackbox/execution_receipt.py
-          sha256: efeeb706708f10ef4d0ecfb9f5502021cc79d25e00d90f546690bac9b2005f78
+          sha256: fe0d1899c1aa9ede28d43dabd4ab616807c0cd1ad2347fa644c251f378e24028
         - path: tests/blackbox/selections.py
           sha256: 603841e84c5fdece29dc31d5dbcd1c7a61ae404c7c692810ebfe5d8e17032331
         - path: tests/blackbox/installed_docker_preflight.py
@@ -387,7 +387,7 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: df0830075254f96fc31c4d5d4fe72d62e683ac5d45d5d01ba14095a70bfb0e65
+          sha256: 038769f247c8c4ab70125387bd407f2cdabc3eb082a654fdbd8a264a33abf17c
         - path: proxy/Cargo.lock
           sha256: 75ab385dbbea588a7dc95a5e1c75a394c6ac25037a7fc436a2d73ce295e51007
         - path: proxy/src/lib.rs
@@ -403,7 +403,7 @@ nodes:
         - path: tests/blackbox/installed_boundaries.py
           sha256: 50d667952f5fa67ae308d522bb9835ca23fa3d386c32f657a357c32de5c89172
         - path: tests/blackbox/execution_receipt.py
-          sha256: efeeb706708f10ef4d0ecfb9f5502021cc79d25e00d90f546690bac9b2005f78
+          sha256: fe0d1899c1aa9ede28d43dabd4ab616807c0cd1ad2347fa644c251f378e24028
         - path: tests/blackbox/selections.py
           sha256: 603841e84c5fdece29dc31d5dbcd1c7a61ae404c7c692810ebfe5d8e17032331
         - path: tests/nested-linux/live_mount_backend_proof.py

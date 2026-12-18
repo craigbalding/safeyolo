@@ -2134,7 +2134,11 @@ fn selected_python_native_python_native_grants_bindings_transition() {
     );
 
     let native_source = git_output_for_state(
-        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(),
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap(),
         &["rev-parse", "HEAD"],
     );
     let manifest = json!({
@@ -2154,7 +2158,7 @@ fn selected_python_native_python_native_grants_bindings_transition() {
                     .map(|value| PathBuf::from(value).display().to_string())
                     .unwrap_or_default()
             ),
-            "native": "cargo test --test grants selected_python_native_python_native_grants_bindings_transition -- --ignored --exact --nocapture",
+            "native": "cargo test -p safeyolo-proxy-runtime --test grants selected_python_native_python_native_grants_bindings_transition -- --ignored --exact --nocapture",
         },
         "files": {
             "policy": {

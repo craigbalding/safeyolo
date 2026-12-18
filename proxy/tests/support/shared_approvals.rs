@@ -42,7 +42,20 @@ async fn receive(stream: &mut (impl AsyncReadExt + Unpin), phase: &str) -> Reply
     let mut bytes = Vec::new();
     timeout(LIMIT, stream.read_to_end(&mut bytes))
         .await
-        .unwrap_or_else(|_| panic!("{phase}: response timed out"))
+        .unwrap_or_else(|_| {
+            let status = bytes
+                .split(|byte| *byte == b'\n')
+                .next()
+                .filter(|line| line.starts_with(b"HTTP/"))
+                .and_then(|line| std::str::from_utf8(line).ok())
+                .and_then(|line| line.split_whitespace().nth(1))
+                .and_then(|value| value.parse::<u16>().ok());
+            let headers_complete = bytes.windows(4).any(|part| part == b"\r\n\r\n");
+            panic!(
+                "{phase}: response timed out (bytes={}, status={status:?}, headers_complete={headers_complete})",
+                bytes.len()
+            )
+        })
         .unwrap_or_else(|error| panic!("{phase}: response read failed ({:?})", error.kind()));
     let end = bytes
         .windows(4)

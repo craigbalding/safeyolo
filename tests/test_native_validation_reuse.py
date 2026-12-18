@@ -23,6 +23,7 @@ FLAGS = dict.fromkeys(
         "rust",
         "delegated_expiry_tests",
         "runtime_private_tests",
+        "runtime_integration_tests",
         "component_tests",
         "inspection_tests",
         "audit_tests",

@@ -303,6 +303,8 @@ async fn get_reporting_failure_terminates_with_a_categorical_error() {
 fn frozen_facade_rows_match_actual_source_hooks() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .unwrap()
+        .parent()
         .unwrap();
     let source = std::env::var_os("SAFEYOLO_PYTHON_SOURCE")
         .expect("set SAFEYOLO_PYTHON_SOURCE to the historical HTTP comparator checkout");
