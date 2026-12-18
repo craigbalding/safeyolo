@@ -2145,6 +2145,16 @@ jobs:
         if: needs.native-changes.outputs.rust == 'true'
         run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --test delegated_approvals
 
+      - name: Test federated approval activation
+        if: needs.native-changes.outputs.rust == 'true'
+        run: |
+          set -euo pipefail
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml \
+            -p safeyolo-proxy --test native_coord \
+            federation::operator::remote_decisions_use_activated_authority_and_preserve_pending_on_failed_reload \
+            -- --exact --ignored --nocapture | tee "$RUNNER_TEMP/approval-federation.txt"
+          grep -Eq '^test result: ok[.] 1 passed; 0 failed;' "$RUNNER_TEMP/approval-federation.txt"
+
       # These assertions do not measure production optimization. Keep dependency
       # outputs warm and lower code generation only for the private test harness.
       - name: Test focused runtime logic
@@ -2317,6 +2327,43 @@ jobs:
       - name: Test the affected circuit component after a shared build
         if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.circuit_unit_tests == 'true' && needs.native-changes.outputs.coord != 'true'
         run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-circuits
+
+      # Observation hooks belong only to this disposable source and run after
+      # ordinary tests and artifact publication have finished.
+      - name: Count approval authorization reads and compilations
+        if: needs.native-changes.outputs.rust == 'true'
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+          SAFEYOLO_POLICY_ACCOUNTING_EXPECT: '1'
+        run: |
+          set -euo pipefail
+          accounting_source="$RUNNER_TEMP/approval-accounting-source"
+          accounting_results="$RUNNER_TEMP/approval-accounting-results"
+          git worktree add --detach "$accounting_source" HEAD
+          python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source"
+          mkdir -p "$accounting_results"
+          git -C "$accounting_source" diff > "$accounting_results/accounting-hooks.patch"
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \
+            scripts/cargo_with_space.sh build --release --locked --manifest-path "$accounting_source/proxy/Cargo.toml" \
+            -p safeyolo-proxy --bin safeyolo-proxy
+          cp proxy/target/release/safeyolo-proxy "$accounting_results/safeyolo-proxy"
+          export SAFEYOLO_RUST_PROXY="$accounting_results/safeyolo-proxy"
+          uv run --frozen pytest -q -s \
+            tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py \
+            --basetemp "$accounting_results/tests"
+
+      - name: Retain approval authorization accounting
+        if: ${{ always() && needs.native-changes.outputs.rust == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: approval-policy-accounting
+          path: |
+            ${{ runner.temp }}/approval-accounting-results/accounting-hooks.patch
+            ${{ runner.temp }}/approval-accounting-results/tests/**/approval-policy-accounting.json
+            ${{ runner.temp }}/approval-accounting-results/tests/**/process.log
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Prune superseded Linux incremental sessions
         if: ${{ !cancelled() && steps.linux_rust_cache.outcome == 'success' && steps.linux_rust_cache.outputs.cache-hit != 'true' }}

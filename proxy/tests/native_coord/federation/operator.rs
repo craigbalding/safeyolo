@@ -219,7 +219,7 @@ async fn remote_decisions_use_activated_authority_and_preserve_pending_on_failed
         .await
         .unwrap_err()
         .to_string();
-    assert!(error.contains("409"), "{error}");
+    assert!(error.contains("403"), "{error}");
     let approved = canonical(id);
     assert_eq!(
         serde_json::from_str::<Value>(&approved).unwrap()["status"],
