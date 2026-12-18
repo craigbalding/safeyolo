@@ -424,6 +424,7 @@ async fn native_operator_events_follow_complete_selected_log_records() {
     let mut events = connect_events(port, token).await;
     use std::io::Write;
     let mut archive = std::fs::OpenOptions::new()
+        .create(true)
         .append(true)
         .open(config.audit_log_path.as_ref().unwrap())
         .unwrap();
@@ -678,6 +679,7 @@ use_default_credential_rules = false
     // and from a concurrent fast observer. These are actual log records.
     use std::io::Write;
     let mut archive = std::fs::OpenOptions::new()
+        .create(true)
         .append(true)
         .open(config.audit_log_path.as_ref().unwrap())
         .unwrap();

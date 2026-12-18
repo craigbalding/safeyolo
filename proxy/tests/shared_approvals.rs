@@ -241,13 +241,47 @@ async fn equivalent_retry_resolves_one_approval_and_direct_policy_edits_supersed
                 "agent":"worker", "host":fixture.address.ip().to_string(), "port":fixture.address.port()
             }))).await
         };
-        assert_eq!(decision.status, 200, "{}", decision.json());
-        let pending = fixture.admin("GET", "/admin/approvals", None).await.json();
-        assert!(pending["approvals"].as_array().unwrap().is_empty());
+        assert_eq!(
+            decision.status,
+            200,
+            "canonical={canonical}: {}",
+            decision.json()
+        );
+        if !canonical {
+            let pending = fixture.admin("GET", "/admin/approvals", None).await;
+            let view = fixture
+                .admin("GET", &format!("/admin/approvals/{id}"), None)
+                .await;
+            eprintln!(
+                "canonical={canonical}, saved edit: pending HTTP {} {}, view HTTP {} {}",
+                pending.status,
+                pending.json(),
+                view.status,
+                view.json()
+            );
+            assert_eq!(pending.status, 200);
+            assert_eq!(view.status, 200);
+            assert_eq!(pending.json()["approvals"].as_array().unwrap().len(), 1);
+            assert_eq!(pending.json()["approvals"][0]["request_id"], id);
+            assert_eq!(view.json()["status"], "pending");
+            // Saving the host rule does not activate it in this fixture.
+            fixture.apply(&fixture.source()).await;
+        }
+        let pending = fixture.admin("GET", "/admin/approvals", None).await;
         let view = fixture
             .admin("GET", &format!("/admin/approvals/{id}"), None)
-            .await
-            .json();
+            .await;
+        eprintln!(
+            "canonical={canonical}, activated: pending HTTP {} {}, view HTTP {} {}",
+            pending.status,
+            pending.json(),
+            view.status,
+            view.json()
+        );
+        assert_eq!(pending.status, 200);
+        assert_eq!(view.status, 200);
+        assert!(pending.json()["approvals"].as_array().unwrap().is_empty());
+        let view = view.json();
         assert_eq!(
             view["status"],
             if canonical { "approved" } else { "superseded" }

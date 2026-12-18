@@ -28,7 +28,9 @@ def instrument(root: Path) -> dict[str, int]:
                      "agent_api/coord/inventory.rs", "host_agents.rs", "grants.rs",
                      "peer_support/authority.rs", "jobs/scheduled.rs", "peer_support.rs",
                      "host_execution.rs", "policy_runtime.rs", "approvals.rs", "approvals/pending.rs",
-                     "coord_rooms/membership.rs", "coord_rooms/collaboration.rs"):
+                     "coord_rooms/membership.rs", "coord_rooms/collaboration.rs",
+                     "approvals/pending/delegation.rs", "agent_api/route_challenges.rs",
+                     "operator_actions.rs"):
         path = root / "proxy/src" / relative
         source = updates.get(path, path.read_text())
         updated, reads = re.subn(r"\bstd::fs::read_to_string\(",
@@ -116,6 +118,21 @@ def instrument(root: Path) -> dict[str, int]:
                                     source, count=1)
             # The unchanged #2098 comparison predates runtime acquisition.
             assert count == 1 or function == "current_policy", function
+        updates[path] = source
+    # These synchronous functions run on the blocking worker that performs
+    # approval reads and authorization. Deliberate policy writes remain outside
+    # this scope, as do the central watcher's background reads.
+    for relative, functions in {
+        "approvals/pending.rs": ("current_view", "check_active"),
+        "approvals/pending/delegation.rs": ("authorize", "list", "view"),
+    }.items():
+        path = root / "proxy/src" / relative
+        source = updates[path]
+        for function in functions:
+            source, count = re.subn(rf"(fn {function}\([^{{]+\{{)",
+                                    r"\1\n    let _scope = crate::policy_accounting::approval_scope();",
+                                    source, count=1)
+            assert count == 1, function
         updates[path] = source
     for path, updated in updates.items():
         path.write_text(updated)
