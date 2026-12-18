@@ -195,6 +195,9 @@ async fn catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_de
     feed_config["sources"]["test"]["max_change_percent"] = toml_edit::value(100);
     std::fs::write(&feeds, feed_config.to_string()).unwrap();
     let lock = policy_root.join(".policy.toml.lock");
+    // The completed adoption leaves an unlocked lock file. Replace that file
+    // with a directory so the next policy transaction fails when it opens it.
+    std::fs::remove_file(&lock).unwrap();
     std::fs::create_dir(&lock).unwrap();
     let retained = proxy.runtime.read().unwrap().clone();
     let snapshot = policy_root.join("data/policy-feeds/test/accepted.json");
