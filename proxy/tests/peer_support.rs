@@ -626,6 +626,7 @@ fn support_reads_keep_active_authority_without_saved_source() {
             .env("SAFEYOLO_SUPPORT_POLICY_TEST_CHILD", "1")
             .output()
             .unwrap();
+        print!("{}", String::from_utf8_lossy(&output.stdout));
         assert!(
             output.status.success(),
             "{}\n{}",
@@ -702,7 +703,7 @@ async fn check_support_reads_without_saved_source() {
                 .as_ref()
                 .map(|path| fs::read_to_string(path).unwrap());
             if let Some(before) = &before {
-                for kind in ["read", "compile"] {
+                for kind in ["read", "parse", "compile"] {
                     assert!(
                         before
                             .lines()
@@ -770,6 +771,10 @@ async fn check_support_reads_without_saved_source() {
                 assert!(
                     events.is_empty(),
                     "{phase}: authorization policy I/O or compilation: {events:?}"
+                );
+                println!(
+                    "support authorization: diagnostics={diagnostic}, phase={phase}, \
+                     read=0, parse=0, compile=0; positive read/parse/compile controls passed"
                 );
             }
         }

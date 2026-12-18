@@ -32,6 +32,8 @@ WITNESSES = {
             "Test native OAuth refresh process contracts",
             "Test delegated credential expiry without application binaries",
             "Test retained delegated approval cases",
+            "Test support authority across four owners",
+            "Count support authorization reads and compilations",
         ),
         "delegated_expiry_tests": ("Check Rust formatting and lint", "Test delegated credential expiry without application binaries"),
         "runtime_private_tests": ("Check Rust formatting and lint", "Test focused runtime logic"),
@@ -127,6 +129,10 @@ def required_witnesses(selection: dict, platform: str) -> set[str]:
     witnesses = {name for flags, names in WITNESSES[platform].items()
                  if all(selection.get(flag) == "true" for flag in flags.split()) for name in names}
     if platform == "linux":
+        targets = json.loads(selection.get("runtime_test_targets") or "[]")
+        if "peer_support" not in targets:
+            witnesses.discard("Test support authority across four owners")
+            witnesses.discard("Count support authorization reads and compilations")
         if not any(selection.get(flag) == "true" for flag in ("rust", "guest", "linux")):
             witnesses.discard("Test workflow, fixture, deletion, and blackbox runner boundaries")
         if selection.get("coord_tests") == "true":

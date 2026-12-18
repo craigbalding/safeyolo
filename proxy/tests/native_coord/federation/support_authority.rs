@@ -360,17 +360,29 @@ async fn four_owner_report_discovers_typed_upstream_downstream_and_destination_o
         ],
     )
     .await;
-    let plain = host_cli(
-        c,
-        &[
-            "support",
-            "preview",
-            "b-to-c",
-            "--file",
-            proposal_file.to_str().unwrap(),
-        ],
+    // The shared host_cli helper selects JSON for automation. Exercise the
+    // existing human output without that global option.
+    let plain = tokio::time::timeout(
+        Duration::from_secs(15),
+        tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+            .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
+            .arg("--instance-dir")
+            .arg(c)
+            .args([
+                "support",
+                "preview",
+                "b-to-c",
+                "--file",
+                proposal_file.to_str().unwrap(),
+            ])
+            .env("SAFEYOLO_NATS_TEST_INSTANCE", c)
+            .env_remove("SAFEYOLO_NATS_TEST_PORTS")
+            .kill_on_drop(true)
+            .output(),
     )
-    .await;
+    .await
+    .unwrap()
+    .unwrap();
     assert!(
         plain.status.success(),
         "{}",
@@ -380,7 +392,8 @@ async fn four_owner_report_discovers_typed_upstream_downstream_and_destination_o
     assert!(
         plain.contains("Authority impact:")
             && plain.contains("Added or changed effect for")
-            && plain.contains("Report:")
+            && plain.contains("Report:"),
+        "{plain}"
     );
     let report = &preview["authority"]["considered"];
     fs::write(
