@@ -521,14 +521,23 @@ async fn service_lost_canonical_write_and_proxy_restart_recover_the_same_grant_w
     let id = request(&f, json!(["/data/chosen"])).await.id();
     let db = rusqlite::Connection::open(f.root.path().join("data/approvals.sqlite3")).unwrap();
     db.execute_batch("CREATE TRIGGER fail_service_result BEFORE UPDATE ON approvals WHEN json_extract(NEW.record,'$.status')='approved' BEGIN SELECT RAISE(FAIL,'controlled canonical write failure'); END;").unwrap();
-    assert_eq!(
-        decide(&f, "helper", &id, "approve", "run").await.status,
-        409
-    );
+    let interrupted = decide(&f, "helper", &id, "approve", "run").await;
     let accepted = f
         .admin("GET", &format!("/admin/approvals/{id}"), None)
         .await
         .json();
+    assert_eq!(
+        interrupted.status,
+        503,
+        "reply: {}; canonical: {accepted}",
+        interrupted.json()
+    );
+    assert!(
+        interrupted.json()["error"]
+            .as_str()
+            .unwrap()
+            .contains("persistence")
+    );
     assert_eq!(accepted["status"], "approved");
     assert_eq!(accepted["grant_active"], true);
     let old = token(&f).await;
@@ -918,14 +927,23 @@ async fn service_receipt_recovery_reports_an_expired_credential_as_inactive() {
     let id = request(&f, json!(["/data/chosen"])).await.id();
     let db = rusqlite::Connection::open(f.root.path().join("data/approvals.sqlite3")).unwrap();
     db.execute_batch("CREATE TRIGGER fail_service_result BEFORE UPDATE ON approvals WHEN json_extract(NEW.record,'$.status')='approved' BEGIN SELECT RAISE(FAIL,'controlled canonical write failure'); END;").unwrap();
-    assert_eq!(
-        decide(&f, "helper", &id, "approve", "run").await.status,
-        409
-    );
+    let interrupted = decide(&f, "helper", &id, "approve", "run").await;
     let accepted = f
         .admin("GET", &format!("/admin/approvals/{id}"), None)
         .await
         .json();
+    assert_eq!(
+        interrupted.status,
+        503,
+        "reply: {}; canonical: {accepted}",
+        interrupted.json()
+    );
+    assert!(
+        interrupted.json()["error"]
+            .as_str()
+            .unwrap()
+            .contains("persistence")
+    );
     assert_eq!(accepted["status"], "approved");
     assert_eq!(accepted["grant_active"], true);
     let selected = token(&f).await;

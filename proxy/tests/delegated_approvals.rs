@@ -1706,16 +1706,25 @@ async fn operator_reviewer_race_and_lost_canonical_write_do_not_duplicate_grants
     let id = f.network("worker", f.address).await.id();
     let db = rusqlite::Connection::open(f.root.path().join("data/approvals.sqlite3")).unwrap();
     db.execute_batch("CREATE TRIGGER fail_canonical_result BEFORE UPDATE ON approvals WHEN json_extract(NEW.record,'$.status')='approved' BEGIN SELECT RAISE(FAIL,'controlled canonical write failure'); END;").unwrap();
-    assert_eq!(
-        decide(&f, "helper", &id, "approve", "run").await.status,
-        409
-    );
+    let interrupted = decide(&f, "helper", &id, "approve", "run").await;
     // The policy receipt owns the committed permission when the final database
     // status write is lost. Readback is truthful and retry cannot issue again.
     let view = f
         .admin("GET", &format!("/admin/approvals/{id}"), None)
         .await
         .json();
+    assert_eq!(
+        interrupted.status,
+        503,
+        "reply: {}; canonical: {view}",
+        interrupted.json()
+    );
+    assert!(
+        interrupted.json()["error"]
+            .as_str()
+            .unwrap()
+            .contains("persistence")
+    );
     assert_eq!(view["status"], "approved");
     let snapshot = f.source();
     db.execute_batch("DROP TRIGGER fail_canonical_result")
