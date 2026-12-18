@@ -962,7 +962,7 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
         return desktop_checks
     if key == "focused-pr":
         if shared_authorization_accounting_change(old, new):
-            return {"rust": True, "policy_tests": True}
+            return {"rust": True, "policy_tests": True, "macos": True}
         known = support_policy_proof_steps()
         added = [step for step in new["steps"] if step.get("name") not in {
             previous.get("name") for previous in old["steps"]}]

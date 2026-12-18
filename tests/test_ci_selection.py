@@ -4177,7 +4177,8 @@ uv run --frozen pytest -q -s \
     if other_change:
         assert all(selected.get(flag) == "true" for flag in select_ci_checks.FULL_NATIVE_CHECKS)
         return
-    assert selected == {"rust": "true", "policy_tests": "true"}
+    assert selected == {"rust": "true", "policy_tests": "true", "macos": "true"}
+    assert set(native_producers(selected, event)) == {"focused-pr", "macos-pr"}
     for step in workflow["jobs"]["focused-pr"]["steps"]:
         if step.get("name") not in {
             "Build proxy for gateway and approval accounting",
