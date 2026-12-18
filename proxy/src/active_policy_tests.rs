@@ -15,13 +15,104 @@ fn settings(root: &Path) -> Config {
     config
 }
 
-pub(super) async fn fixture() -> (tempfile::TempDir, Proxy, PathBuf) {
+async fn fixture() -> (tempfile::TempDir, Proxy, PathBuf) {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("policy")).unwrap();
     let path = root.path().join("policy/policy.toml");
     std::fs::write(&path, SOURCE).unwrap();
     let proxy = Proxy::start(settings(root.path())).await.unwrap();
     (root, proxy, path)
+}
+
+#[tokio::test]
+async fn preview_target_and_renewal_use_active_identity_and_current_run() {
+    use crate::desktop_preview::{Preview, PreviewAuthority};
+    use std::time::Instant;
+
+    let (root, mut proxy, path) = crate::active_policy_tests::fixture().await;
+    let source = std::fs::read_to_string(&path).unwrap();
+    let context = root
+        .path()
+        .join("agents/alice/config-share/host-launch-context.json");
+    std::fs::create_dir_all(context.parent().unwrap()).unwrap();
+    let generation = "1".repeat(32);
+    std::fs::write(&context, json!({"generation":generation}).to_string()).unwrap();
+    crate::host_platform::in_config(root.path().join("config.toml"), async {
+        crate::host_runs::save("alice", &json!({"run_id":generation,"state":"running"}))
+            .unwrap();
+        let agent = crate::active_policy(&proxy.runtime)
+            .unwrap()
+            .agent_metadata("alice")
+            .unwrap()
+            .unwrap();
+        let mut preview = Preview::start(
+            &proxy.runtime,
+            &agent,
+            0,
+            None,
+            None,
+            PreviewAuthority::OperatorUntil(Instant::now() + Duration::from_secs(3600)),
+        )
+        .await
+        .unwrap();
+        std::fs::write(&path, "[controls.network]\naction='invalid'\n").unwrap();
+        assert!(proxy.reload_policy_if_changed().await.is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert!(preview.is_running());
+        let current = preview.expiring_access().unwrap();
+        let request = crate::expiring_access::Extend {
+            id: current.id,
+            revision: current.revision,
+            add_seconds: 1,
+            mattermost_operator: None,
+        };
+        let extension = preview.extend_expiring_access(&request).unwrap();
+        assert_eq!(
+            extension.current.expires_at.unwrap(),
+            extension.previous.expires_at.unwrap() + 1
+        );
+
+        std::fs::write(&context, json!({"generation":"2".repeat(32)}).to_string()).unwrap();
+        assert!(!preview.is_running());
+        assert!(preview.expiring_access().is_none());
+        assert!(preview.extend_expiring_access(&request).is_err());
+        preview.close().await;
+        std::fs::write(&context, json!({"generation":generation}).to_string()).unwrap();
+        std::fs::write(&path, &source).unwrap();
+        for candidate in [
+            source.replace(&agent.id, "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+            String::new(),
+        ] {
+            crate::apply_native_policy(&proxy.runtime, &source).unwrap();
+            let mut preview = Preview::start(
+                &proxy.runtime,
+                &agent,
+                0,
+                None,
+                None,
+                PreviewAuthority::OperatorUntil(Instant::now() + Duration::from_secs(3600)),
+            )
+            .await
+            .unwrap();
+            let current = preview.expiring_access().unwrap();
+            crate::apply_native_policy(&proxy.runtime, &candidate).unwrap();
+            assert!(!preview.is_running());
+            assert!(preview.expiring_access().is_none());
+            assert!(
+                preview
+                    .extend_expiring_access(&crate::expiring_access::Extend {
+                        id: current.id,
+                        revision: current.revision,
+                        add_seconds: 1,
+                        mattermost_operator: None,
+                    })
+                    .is_err()
+            );
+            preview.close().await;
+        }
+    })
+    .await;
+    proxy.shutdown().await;
 }
 
 #[cfg(target_os = "linux")]

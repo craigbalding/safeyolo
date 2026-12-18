@@ -929,6 +929,13 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
     desktop_checks = desktop_process_workflow_checks(key, old, new)
     if desktop_checks is not None:
         return desktop_checks
+    if key == "focused-pr":
+        known = support_policy_proof_steps()
+        added = [step for step in new["steps"] if step.get("name") not in {
+            previous.get("name") for previous in old["steps"]}]
+        retained = [step for step in new["steps"] if step not in added]
+        if added and all(step in known for step in added) and old == new | {"steps": retained}:
+            return {"rust": True}
     if key == "storage-components":
         return dict.fromkeys(("component_tests", "flow_tests", "trace_tests", "storage_components_only", "storage_callers"), True)
     if key == "host-executor":
@@ -1297,6 +1304,103 @@ def delegated_expiry_steps() -> list[dict]:
     ]
 
 
+def support_policy_proof_steps() -> list[dict]:
+    return [{'name': 'Test support authority across four owners',
+  'if': "needs.native-changes.outputs.rust == 'true' && "
+        "contains(fromJSON(needs.native-changes.outputs.runtime_test_targets || '[]'), 'peer_support')",
+  'env': {'SAFEYOLO_PYTHON': '${{ github.workspace }}/.venv/bin/python',
+          'SAFEYOLO_POLICY_PYTHON': '${{ github.workspace }}/.venv/bin/python'},
+  'run': 'set -euo pipefail\n'
+         'output="$RUNNER_TEMP/support-authority"\n'
+         'mkdir -p "$output"\n'
+         'scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml \\\n'
+         '  -p safeyolo-proxy --test native_coord --no-run --message-format=json > '
+         '"$output/cargo.jsonl"\n'
+         "python3 - <<'PYTHON'\n"
+         'import json, os, shutil\n'
+         'from pathlib import Path\n'
+         "output = Path(os.environ['RUNNER_TEMP']) / 'support-authority'\n"
+         "rows = [json.loads(line) for line in (output / 'cargo.jsonl').read_text().splitlines()]\n"
+         "hits = [row['executable'] for row in rows if row.get('reason') == 'compiler-artifact' and "
+         "row['target']['name'] == 'native_coord' and row.get('executable')]\n"
+         'assert len(hits) == 1, hits\n'
+         "shutil.copy2(hits[0], output / 'native_coord')\n"
+         'PYTHON\n'
+         'printf \'Source: %s\\nProfile: release\\n\' "$SAFEYOLO_BUILD_REVISION" > "$output/build.txt"\n'
+         'rustc -vV >> "$output/build.txt"\n'
+         '"$SAFEYOLO_COORD_NATS_BINARY" --version >> "$output/build.txt"\n'
+         'sha256sum "$output/native_coord" '
+         'proxy/target/release/{safeyolo,safeyolo-coord,safeyolo-proxy} \\\n'
+         '  "$SAFEYOLO_COORD_NATS_BINARY" > "$output/SHA256SUMS"\n'
+         '(cd proxy && "$output/native_coord" \\\n'
+         '  '
+         'federation::support::authority::four_owner_report_discovers_typed_upstream_downstream_and_destination_owned_authority '
+         '\\\n'
+         '  --exact --ignored --nocapture) 2>&1 | tee "$output/tests.txt"\n'
+         'grep -Eq \'^test result: ok[.] 1 passed; 0 failed;\' "$output/tests.txt"\n'},
+ {'name': 'Retain the four-owner support result and executable',
+  'if': "always() && contains(fromJSON(needs.native-changes.outputs.runtime_test_targets || '[]'), "
+        "'peer_support')",
+  'uses': 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f',
+  'with': {'name': 'support-authority-${{ env.SAFEYOLO_BUILD_REVISION }}',
+           'path': '${{ runner.temp }}/support-authority/',
+           'retention-days': 7,
+           'if-no-files-found': 'warn'}},
+ {'name': 'Count support authorization reads and compilations',
+  'if': "${{ !cancelled() && needs.native-changes.outputs.rust == 'true' && "
+        "contains(fromJSON(needs.native-changes.outputs.runtime_test_targets || '[]'), 'peer_support') "
+        '}}',
+  'env': {'SAFEYOLO_PYTHON': '${{ github.workspace }}/.venv/bin/python',
+          'SAFEYOLO_POLICY_PYTHON': '${{ github.workspace }}/.venv/bin/python'},
+  'run': 'set -euo pipefail\n'
+         'accounting_source="$RUNNER_TEMP/support-accounting-source"\n'
+         'output="$RUNNER_TEMP/support-accounting-results"\n'
+         'mkdir -p "$output"\n'
+         'git worktree add --detach "$accounting_source" HEAD\n'
+         'python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py '
+         '"$accounting_source" \\\n'
+         '  | tee "$output/hooks.txt"\n'
+         'git -C "$accounting_source" diff > "$output/accounting-hooks.patch"\n'
+         'cp "$accounting_source/proxy/src/policy_accounting.rs" "$output/"\n'
+         'CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \\\n'
+         '  scripts/cargo_with_space.sh test --release --locked --manifest-path '
+         '"$accounting_source/proxy/Cargo.toml" \\\n'
+         '  -p safeyolo-proxy-runtime --test peer_support --no-run --message-format=json > '
+         '"$output/cargo.jsonl"\n'
+         "python3 - <<'PYTHON'\n"
+         'import json, os, shutil\n'
+         'from pathlib import Path\n'
+         "output = Path(os.environ['RUNNER_TEMP']) / 'support-accounting-results'\n"
+         "rows = [json.loads(line) for line in (output / 'cargo.jsonl').read_text().splitlines()]\n"
+         "artifacts = [row for row in rows if row.get('reason') == 'compiler-artifact']\n"
+         "assert not any('bin' in row['target']['kind'] for row in artifacts), 'application binary "
+         "selected'\n"
+         "hits = [row['executable'] for row in artifacts if row['target']['name'] == 'peer_support' and "
+         "row.get('executable')]\n"
+         'assert len(hits) == 1, hits\n'
+         "shutil.copy2(hits[0], output / 'peer_support')\n"
+         'PYTHON\n'
+         "printf 'Source: %s\\nProfile: release\\nInstrumented source: %s\\n' \\\n"
+         '  "$SAFEYOLO_BUILD_REVISION" "$accounting_source" > "$output/build.txt"\n'
+         'rustc -vV >> "$output/build.txt"\n'
+         'sha256sum "$output/peer_support" > "$output/SHA256SUMS"\n'
+         'export SAFEYOLO_POLICY_ACCOUNTING_LOG="$output/policy-events.tsv"\n'
+         'touch "$SAFEYOLO_POLICY_ACCOUNTING_LOG"\n'
+         '(cd "$accounting_source/proxy/runtime" && "$output/peer_support" \\\n'
+         '  support_reads_keep_active_authority_without_saved_source --exact --nocapture) 2>&1 | tee '
+         '"$output/tests.txt"\n'
+         'grep -Eq \'^test result: ok[.] 1 passed; 0 failed;\' "$output/tests.txt"\n'
+         'test "$(grep -c \'^support authorization:\' "$output/tests.txt")" -eq 6\n'},
+ {'name': 'Retain support authorization accounting and executable',
+  'if': "always() && contains(fromJSON(needs.native-changes.outputs.runtime_test_targets || '[]'), "
+        "'peer_support')",
+  'uses': 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f',
+  'with': {'name': 'support-accounting-${{ env.SAFEYOLO_BUILD_REVISION }}',
+           'path': '${{ runner.temp }}/support-accounting-results/',
+           'retention-days': 7,
+           'if-no-files-found': 'warn'}}]
+
+
 def focused_runtime_steps() -> list[dict]:
     steps = [{
         "name": "Test imported Codex credentials and scoped provider operations",
@@ -1453,6 +1557,7 @@ def validate_added_native_steps(key: str, old: dict, new: dict, macos_steps: lis
     if key == "focused-pr":
         allowed.append(DESKTOP_PROCESS_STEP)
         allowed.extend(focused_runtime_steps())
+        allowed.extend(support_policy_proof_steps())
         allowed.extend(delegated_expiry_steps())
     if key == "storage-components":
         names = {
@@ -1650,7 +1755,7 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
             shared = True
         elif key in {"focused-pr", "macos-pr", "contracts", "guest-inputs", "package-inputs"}:
             if added_steps and not (key == "focused-pr" and all(
-                    step in [*focused_runtime_steps(), *delegated_expiry_steps()] for step in new["steps"]
+                    step in [*focused_runtime_steps(), *delegated_expiry_steps(), *support_policy_proof_steps()] for step in new["steps"]
                     if step.get("name") not in {old_step.get("name") for old_step in old["steps"]})):
                 raise ValueError(f"unclassified native workflow step addition: {key}")
             # Existing shared steps still own broad native proof when they change.

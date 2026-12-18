@@ -4695,3 +4695,34 @@ def test_runtime_shared_data_selects_integration_and_library_consumers(history, 
     assert selected == {"runtime_integration_tests": "true", "runtime_test_targets": json.dumps([target]),
                         "policy": "true", flag: "true"}
     assert native_producers(selected, event) == ["policy-control", "focused-pr"]
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("defect", [None, "command", "guard"])
+def test_support_policy_proof_additions_keep_scope_and_refusals(history, event, defect):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
+    job = workflow["jobs"]["focused-pr"]
+    proofs = select_ci_checks.support_policy_proof_steps()
+    assert all(step in job["steps"] for step in proofs)
+    job["steps"] = [step for step in job["steps"] if step not in proofs]
+    path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "workflow before support policy proof")
+    base = git(root, "rev-parse", "HEAD")
+    if defect == "command":
+        proofs[0]["run"] += "\ncargo build --workspace\n"
+    elif defect == "guard":
+        proofs[0]["if"] = "true"
+    job["steps"].extend(proofs)
+    path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "select support policy proof")
+    if defect:
+        with pytest.raises(subprocess.CalledProcessError):
+            run_native(root, base, event)
+        assert not (root / ".git/native-selection").exists()
+    else:
+        assert run_native(root, base, event) == {"rust": "true"}

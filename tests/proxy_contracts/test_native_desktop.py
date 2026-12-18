@@ -171,7 +171,7 @@ def test_desktop_readiness_failures_are_distinct_private_and_cleaned_up(desktop,
     assert (root / "desktop-ready").exists()
 
 
-@pytest.mark.parametrize("desktop", [{"mode": "compiled", "desktop": {}}], indirect=True)
+@pytest.mark.parametrize("desktop", [{"mode": "passive", "desktop": {}}], indirect=True)
 def test_native_admin_desktop_starts_reuses_unlocks_and_closes(desktop):
     i, root = desktop, desktop.root
     i.environment["SAFEYOLO_PREVIEW_SCREEN_SIZE"] = "1920x1080"
@@ -294,7 +294,7 @@ def test_native_admin_desktop_starts_reuses_unlocks_and_closes(desktop):
     assert original_start == (root / "desktop-start-command").read_bytes()
 
 
-@pytest.mark.parametrize("desktop", [{"mode": "compiled", "desktop": {}}], indirect=True)
+@pytest.mark.parametrize("desktop", [{"mode": "passive", "desktop": {}}], indirect=True)
 def test_named_desktop_previews_keep_agent_run_and_connection_ownership(desktop):
     i, root = desktop, desktop.root
     i.stack.enter_context(owned_run(root, name="bob", generation=uuid.uuid4().hex))
@@ -384,7 +384,7 @@ def test_named_desktop_previews_keep_agent_run_and_connection_ownership(desktop)
             assert any(row["event"] == event and row["agent"] == name and row["details"]["host_port"] == port for row in events), (name, event)
 
 
-@pytest.mark.parametrize("desktop", [{"mode": "compiled", "desktop": {}}], indirect=True)
+@pytest.mark.parametrize("desktop", [{"mode": "passive", "desktop": {}}], indirect=True)
 def test_commander_desktop_uses_durable_id_and_rolls_back_owned_failures(desktop):
     i, root = desktop, desktop.root
     i.environment["SAFEYOLO_PREVIEW_SCREEN_SIZE"] = "1920x1080"

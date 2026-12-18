@@ -978,7 +978,7 @@ pub(crate) fn diagnostic_commands(agent: Option<&str>) -> Value {
 pub(crate) mod guest_relay;
 
 pub(crate) async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Error> {
-    let mut observed = Box::pin(host_lifecycle::operate("status", Some(&agent.id))).await?;
+    let mut observed = Box::pin(host_lifecycle::runtime(agent)).await?;
     observed["diagnostic_commands"] = diagnostic_commands(Some(&agent.name));
     observed["client_observations"] = crate::client_observations::diagnose(
         &host_platform::config_dir().join("agents").join(&agent.name),
