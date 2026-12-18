@@ -14,6 +14,19 @@ async fn admin(root: &Path, path: &str, value: Value) -> Value {
     .unwrap()
 }
 
+async fn activate(root: &Path, source: &str) {
+    let result = safeyolo_proxy::native_client::admin(
+        &root.join("config.toml"),
+        "/admin/policy/baseline",
+        Method::PUT,
+        json!({"source":source}),
+        Duration::from_secs(15),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["status"], "active", "{result}");
+}
+
 async fn configure_broker(root: &Path, peers: &[&Path], nats: &str) -> String {
     coord_json(root, &["stop"]).await;
     let certificate = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()]).unwrap();
@@ -36,7 +49,7 @@ async fn configure_broker(root: &Path, peers: &[&Path], nats: &str) -> String {
     format!("tls://127.0.0.1:{}", record["client_port"])
 }
 
-fn disclose(root: &Path, source: &str, agent: Option<&str>, all: bool, subjects: &[&str]) {
+async fn disclose(root: &Path, source: &str, agent: Option<&str>, all: bool, subjects: &[&str]) {
     let conn = rusqlite::Connection::open(root.join("data/coord/v0.db")).unwrap();
     let epoch: i64 = conn
         .query_row(
@@ -50,7 +63,7 @@ fn disclose(root: &Path, source: &str, agent: Option<&str>, all: bool, subjects:
     if let Some(agent) = agent {
         document.push_str(&format!("agent_id={agent:?}\n"));
     }
-    fs::write(root.join("policy.toml"), document).unwrap();
+    activate(root, &document).await;
 }
 
 fn grant(
@@ -91,6 +104,16 @@ async fn metadata_guards(owner: &Path, source: &Path, source_id: &str) {
     let base = json!({"destination_instance_id":owner_id,"source_run":null,"method":"POST","path":"/support/authority/metadata","body":{"after":0,"revision":null}});
     let first = raw(&conn, &owner_id, source_id, base.clone()).await;
     assert_eq!(first["status"], 200);
+    let policy = owner.join("policy.toml");
+    let unavailable = owner.join("policy-unavailable.toml");
+    fs::rename(&policy, &unavailable).unwrap();
+    let retained = raw(&conn, &owner_id, source_id, base.clone()).await;
+    fs::rename(&unavailable, &policy).unwrap();
+    assert_eq!(retained["status"], 200, "{retained}");
+    assert_eq!(
+        retained["body"]["snapshot"]["revision"],
+        first["body"]["snapshot"]["revision"]
+    );
     for field in ["destination_instance_id", "origin_instance_id"] {
         let mut forged = base.clone();
         forged[field] = json!("sy-forged");
@@ -121,7 +144,7 @@ async fn metadata_guards(owner: &Path, source: &Path, source_id: &str) {
         .unwrap();
     reader["all_agents"] = toml_edit::value(false);
     reader["agent_ids"] = toml_edit::value([ALICE].into_iter().collect::<toml_edit::Array>());
-    fs::write(owner.join("policy.toml"), document.to_string()).unwrap();
+    activate(owner, &document.to_string()).await;
     let selected = raw(&conn, &owner_id, source_id, base.clone()).await;
     assert_eq!(selected["status"], 200);
     assert_eq!(selected["body"]["snapshot"]["all_agents"], false);
@@ -140,15 +163,15 @@ async fn metadata_guards(owner: &Path, source: &Path, source_id: &str) {
             .any(|fact| fact["source_id"] == "c-to-d" && fact["current"] == true)
     );
     document.remove("authority_readers");
-    fs::write(owner.join("policy.toml"), document.to_string()).unwrap();
+    activate(owner, &document.to_string()).await;
     assert_eq!(
         raw(&conn, &owner_id, source_id, base.clone()).await["status"],
         403
     );
-    fs::write(owner.join("policy.toml"), &saved).unwrap();
+    activate(owner, &saved).await;
     // A metadata reader can be authorized without an unrelated room or repair
     // grant. The source host asserts its own current reader, never another peer.
-    disclose(owner, source_id, Some(BOB), false, &[ALICE]);
+    disclose(owner, source_id, Some(BOB), false, &[ALICE]).await;
     let mut reader = base.clone();
     reader["source_run"] =
         json!({"agent":"bob","agent_id":BOB,"run_id":"0123456789abcdef0123456789abcdef"});
@@ -156,7 +179,7 @@ async fn metadata_guards(owner: &Path, source: &Path, source_id: &str) {
         raw(&conn, &owner_id, source_id, reader).await["status"],
         200
     );
-    fs::write(owner.join("policy.toml"), &saved).unwrap();
+    activate(owner, &saved).await;
     assert!(
         !first.to_string().contains(
             fs::read_to_string(source.join("federation-secret"))
@@ -174,7 +197,7 @@ async fn pagination_guards(owner: &Path, source: &Path, source_id: &str) {
     for index in 0..12 {
         document["support_grants"][&format!("page-{index}")] = grant.clone();
     }
-    fs::write(owner.join("policy.toml"), document.to_string()).unwrap();
+    activate(owner, &document.to_string()).await;
     let conn = connection(owner, source, source_id).await;
     let owner_id = instance(owner);
     let mut request = json!({"destination_instance_id":owner_id,"source_run":null,"method":"POST","path":"/support/authority/metadata","body":{"after":0,"revision":null}});
@@ -182,7 +205,7 @@ async fn pagination_guards(owner: &Path, source: &Path, source_id: &str) {
     assert_eq!(page["status"], 200);
     assert!(page["body"]["next_after"].as_u64().is_some());
     document["support_grants"]["concurrent-change"] = grant.clone();
-    fs::write(owner.join("policy.toml"), document.to_string()).unwrap();
+    activate(owner, &document.to_string()).await;
     request["body"] =
         json!({"after":page["body"]["next_after"],"revision":page["body"]["snapshot"]["revision"]});
     assert_eq!(
@@ -192,13 +215,13 @@ async fn pagination_guards(owner: &Path, source: &Path, source_id: &str) {
     for index in 12..710 {
         document["support_grants"][&format!("page-{index}")] = grant.clone();
     }
-    fs::write(owner.join("policy.toml"), document.to_string()).unwrap();
+    activate(owner, &document.to_string()).await;
     request["body"] = json!({"after":0,"revision":null});
     let bounded = raw(&conn, &owner_id, source_id, request).await;
     assert_eq!(bounded["status"], 200);
     assert_eq!(bounded["body"]["snapshot"]["truncated"], true);
     assert!(bounded.to_string().len() <= 64 * 1024 + 256);
-    fs::write(owner.join("policy.toml"), saved).unwrap();
+    activate(owner, &saved).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -317,7 +340,7 @@ async fn four_owner_report_discovers_typed_upstream_downstream_and_destination_o
             .any(|owner| owner["status"] == "disclosure_refused")
     );
     for root in [a, b, d] {
-        disclose(root, &ids[2], None, true, &[]);
+        disclose(root, &ids[2], None, true, &[]).await;
     }
     let before_policies: Vec<_> = roots
         .iter()
@@ -525,7 +548,7 @@ async fn four_owner_report_discovers_typed_upstream_downstream_and_destination_o
         let mut document: toml_edit::DocumentMut = original.parse().unwrap();
         document["agents"][name]["agent_id"] =
             toml_edit::value("ag-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
-        fs::write(root.join("policy.toml"), document.to_string()).unwrap();
+        activate(root, &document.to_string()).await;
         let rebound = admin(c, "/admin/support-grants/b-to-c/report", refresh()).await;
         assert!(!has_effect(
             &rebound["authority"]["considered"],
@@ -534,7 +557,7 @@ async fn four_owner_report_discovers_typed_upstream_downstream_and_destination_o
             &ids[3],
             "approval_decision"
         ));
-        fs::write(root.join("policy.toml"), original).unwrap();
+        activate(root, &original).await;
     }
     let mut expired = json!({"expected_revision":narrowed["revision"],"grant":narrowed["after"]});
     expired["grant"]["expires_at"] = json!("2000-01-01T00:00:00Z");
@@ -570,7 +593,7 @@ async fn four_owner_report_discovers_typed_upstream_downstream_and_destination_o
             .any(|owner| owner["owner"]["instance_id"] == ids[3]
                 && owner["status"] == "disclosure_refused")
     );
-    disclose(d, &ids[2], None, true, &[]);
+    disclose(d, &ids[2], None, true, &[]).await;
     let old_epoch = admin(c, "/admin/support-grants/b-to-c/report", refresh()).await;
     assert!(!has_effect(
         &old_epoch["authority"]["considered"],

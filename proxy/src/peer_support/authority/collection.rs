@@ -83,7 +83,7 @@ pub(crate) fn remote_metadata(
     run: Option<&crate::host_runs::AgentRun>,
     query: Value,
 ) -> Result<Value, Error> {
-    let policy = read_policy(state)?;
+    let policy = crate::active_policy(state)?;
     let root = policy
         .identity_root()
         .ok_or("owner identity store unavailable")?;
@@ -113,8 +113,8 @@ pub(crate) fn remote_metadata(
     let query = serde_json::from_value(query)
         .map_err(|_| super::super::refuse(400, "invalid authority metadata page selection"))?;
     let result = metadata(state, &policy, Some(&disclosure), query)?;
-    let saved = read_policy(state)?;
-    let current = saved
+    let active = crate::active_policy(state)?;
+    let current = active
         .authority_disclosure(source, run.map(|run| run.agent_id.as_str()), Some(epoch))
         .map_err(|_| super::super::refuse(403, "authority metadata disclosure was revoked"))?;
     let trusted: bool = conn.query_row(
@@ -127,7 +127,7 @@ pub(crate) fn remote_metadata(
             "authority metadata disclosure changed",
         ));
     }
-    if snapshot(state, &saved, Some(&current))?.revision != result["snapshot"]["revision"] {
+    if snapshot(state, &active, Some(&current))?.revision != result["snapshot"]["revision"] {
         return Err(super::super::refuse(
             409,
             "owner authority changed during collection",
@@ -190,7 +190,7 @@ pub(crate) async fn collect(
                 if owner.instance_id != instance {
                     Err("unselected local identity".into())
                 } else {
-                    read_policy(state)
+                    crate::active_policy(state)
                         .and_then(|policy| metadata(state, &policy, None, query.clone()))
                 }
             } else {

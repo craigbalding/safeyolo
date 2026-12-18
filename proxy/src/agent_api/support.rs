@@ -71,7 +71,7 @@ where
             Err(error) => return Ok(super::declarations::content_error(error)),
         };
         crate::host_platform::in_config(config, async {
-            let policy = crate::peer_support::authority::read_policy(state)?;
+            let policy = crate::active_policy(state)?;
             if !run.current(&policy) {
                 return Err(crate::peer_support::refuse(
                     403,
@@ -93,7 +93,7 @@ where
                 Some(&disclosure),
                 serde_json::from_slice(&content)?,
             )?;
-            let current = crate::peer_support::authority::read_policy(state)?;
+            let current = crate::active_policy(state)?;
             let reader = current
                 .authority_disclosure(&instance, Some(&run.agent_id), None)
                 .map_err(|_| {

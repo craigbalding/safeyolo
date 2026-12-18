@@ -313,28 +313,6 @@ pub(crate) fn snapshot(
     Ok(snapshot)
 }
 
-pub(crate) fn read_policy(state: &RuntimeState) -> Result<Policy, Error> {
-    use std::io::Read;
-    let runtime = state.read().map_err(|_| "runtime unavailable")?;
-    let policy = runtime.policy.as_ref().ok_or("policy unavailable")?;
-    let path = runtime
-        .config
-        .policy_file
-        .as_ref()
-        .ok_or("policy path unavailable")?;
-    let mut source = String::new();
-    std::fs::File::open(path)?
-        .take(4 * 1024 * 1024 + 1)
-        .read_to_string(&mut source)?;
-    if source.len() > 4 * 1024 * 1024 {
-        return Err(super::refuse(
-            413,
-            "authority metadata policy exceeds the read budget",
-        ));
-    }
-    Ok(policy.reload_native_source(&source, path)?)
-}
-
 /// Build the same report for support and approval previews. A missing selection
 /// explicitly means local coverage, never a fleet-wide independence claim.
 pub(crate) async fn report(
