@@ -59,8 +59,10 @@ def gateway(tmp_path, monkeypatch):
                 action = value["action"]
                 assert set(value) == {"request_id", "expected", "action"}
                 kind = action["kind"]
+                if kind in {"job", "output", "file", "cancel"}:
+                    assert value["expected"] == {"authority": "current-global"}
                 if kind == "discover":
-                    result = {"discovery": {"target_id": "target", "package_sha256": "package", "revisions": {"authority": "current"},
+                    result = {"discovery": {"target_id": "target", "package_sha256": "package", "revisions": {"authority": "current-global"},
                               "operations": [{"operation_id": op, "operation_sha256": "operation-" + op,
                               "implementation_sha256": "implementation", "revisions": {"authority": "current"}}
                               for op in ["rust-build", "test-stage:artifact", "test:artifact"]]}}
@@ -181,5 +183,5 @@ def test_interruption_reads_current_job_and_sends_only_one_needed_cancellation(g
 
     monkeypatch.setattr(client.time, "sleep", interrupt)
     with pytest.raises(KeyboardInterrupt):
-        client.wait_job("build", "job-current")
+        client.wait_job("build", "job-current", {"authority": "current-global"})
     assert sum(call is not None and call["action"]["kind"] == "cancel" for call in gateway["calls"]) == cancellations
