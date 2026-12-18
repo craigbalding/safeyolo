@@ -1326,6 +1326,47 @@ def focused_runtime_steps() -> list[dict]:
                 "SAFEYOLO_RUST_PROXY": "${{ github.workspace }}/proxy/target/release/safeyolo-proxy"},
         "run": 'uv run --frozen pytest -q tests/proxy_contracts/test_native_oauth_refresh.py --basetemp "$RUNNER_TEMP/native-oauth"',
     }]
+    steps.extend([{'name': 'Test federated approval activation',
+      'if': "needs.native-changes.outputs.rust == 'true'",
+      'run': 'set -euo pipefail\n'
+             'scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml \\\n'
+             '  -p safeyolo-proxy --test native_coord \\\n'
+             '  '
+             'federation::operator::remote_decisions_use_activated_authority_and_preserve_pending_on_failed_reload '
+             '\\\n'
+             '  -- --exact --ignored --nocapture | tee "$RUNNER_TEMP/approval-federation.txt"\n'
+             'grep -Eq \'^test result: ok[.] 1 passed; 0 failed;\' "$RUNNER_TEMP/approval-federation.txt"\n'},
+     {'name': 'Count approval authorization reads and compilations',
+      'if': "needs.native-changes.outputs.rust == 'true'",
+      'env': {'SAFEYOLO_NATIVE_ARTIFACTS': '${{ github.workspace }}/proxy/target/release',
+              'SAFEYOLO_NATIVE_CLI': '${{ github.workspace }}/proxy/target/release/safeyolo',
+              'SAFEYOLO_POLICY_ACCOUNTING_EXPECT': '1'},
+      'run': 'set -euo pipefail\n'
+             'accounting_source="$RUNNER_TEMP/approval-accounting-source"\n'
+             'accounting_results="$RUNNER_TEMP/approval-accounting-results"\n'
+             'git worktree add --detach "$accounting_source" HEAD\n'
+             'python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py '
+             '"$accounting_source"\n'
+             'mkdir -p "$accounting_results"\n'
+             'git -C "$accounting_source" diff > "$accounting_results/accounting-hooks.patch"\n'
+             'CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \\\n'
+             '  scripts/cargo_with_space.sh build --release --locked --manifest-path '
+             '"$accounting_source/proxy/Cargo.toml" \\\n'
+             '  -p safeyolo-proxy --bin safeyolo-proxy\n'
+             'cp proxy/target/release/safeyolo-proxy "$accounting_results/safeyolo-proxy"\n'
+             'export SAFEYOLO_RUST_PROXY="$accounting_results/safeyolo-proxy"\n'
+             'uv run --frozen pytest -q -s \\\n'
+             '  tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py \\\n'
+             '  --basetemp "$accounting_results/tests"\n'},
+     {'name': 'Retain approval authorization accounting',
+      'if': "${{ always() && needs.native-changes.outputs.rust == 'true' }}",
+      'uses': 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f',
+      'with': {'name': 'approval-policy-accounting',
+               'path': '${{ runner.temp }}/approval-accounting-results/accounting-hooks.patch\n'
+                       '${{ runner.temp }}/approval-accounting-results/tests/**/approval-policy-accounting.json\n'
+                       '${{ runner.temp }}/approval-accounting-results/tests/**/process.log\n',
+               'if-no-files-found': 'warn',
+               'retention-days': 7}}])
     names = {"inspection_tests": "inspection", "audit_tests": "audit", "archive_tests": "guest archive",
              "boot_tests": "boot", "flow_tests": "flow store", "trace_tests": "request trace", "client_tests": "Coord client",
              "dispatch_component_tests": "Dispatch"}
