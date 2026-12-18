@@ -280,9 +280,11 @@ def test_native_admin_desktop_starts_reuses_unlocks_and_closes(desktop):
     assert status(raw_request(port, "GET", "/_safeyolo_desktop/diagnostics", headers=auth)) == 410
     context.write_bytes(saved)
     policy = i.policy.read_text()
-    i.policy.write_text("")
+    i.policy.write_text("[controls.network]\naction='invalid'\n")
+    assert status(raw_request(port, "GET", "/_safeyolo_desktop/diagnostics", headers=auth)) == 200
+    assert i.admin("PUT", "/admin/policy/baseline", {"source": ""})["status"] == "active"
     assert status(raw_request(port, "GET", "/_safeyolo_desktop/diagnostics", headers=auth)) == 410
-    i.policy.write_text(policy)
+    i.admin("PUT", "/admin/policy/baseline", {"source": policy})
     i.process.terminate()
     assert i.process.wait(timeout=10) == 0
     assert not connectable(port)
@@ -466,5 +468,34 @@ fi
     (root / "agent-stopped").touch()
     present(i, "alice")
     (root / "agent-stopped").unlink()
-    i.policy.write_text("")
+    i.policy.write_text("[controls.network]\naction='invalid'\n")
+    present(i, "alice")
+    i.admin("PUT", "/admin/policy/baseline", {"source": ""})
     present(i, "alice", expected_status=404)
+
+
+@pytest.mark.parametrize("replacement", [False, True], ids=["removed", "same-name-replacement"])
+def test_preview_viewer_keeps_rejected_edits_and_loses_activated_target(desktop, replacement):
+    i, root = desktop, desktop.root
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    settings(i, desktop={"present_host_port": port})
+    i.stack.enter_context(guest_server(root / "guest.sock", lambda stream: preview_guest(stream, "alice")))
+    shown = present(i)
+    cookie, _ = unlock(port, shown["unlock_code"], host=f"alice.localhost:{port}")
+    viewer = i.stack.enter_context(preview_viewer(port, "alice", cookie))
+    source = i.policy.read_text()
+    invalid = "[controls.network]\naction='invalid'\n"
+    i.policy.write_text(invalid)
+    i.admin("PUT", "/admin/policy/baseline", {"source": invalid}, expected_status=400)
+    viewer_message(viewer, "alice")
+    assert present(i)["reused"] is True
+    viewer_message(viewer, "alice")
+    run_before = (root / "agents/alice/runtime.json").read_bytes()
+    candidate = source.replace(ALICE, "ag-33333333333333333333333333333333") if replacement else ""
+    i.admin("PUT", "/admin/policy/baseline", {"source": candidate})
+    closed_connection(viewer)
+    present(i, expected_status=404)
+    assert i.backend.poll() is None, "preview retirement stopped the owned backend"
+    assert (root / "agents/alice/runtime.json").read_bytes() == run_before

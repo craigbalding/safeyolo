@@ -61,6 +61,7 @@ fn new_unlock_code() -> String {
 }
 
 pub(crate) struct Access {
+    state: crate::RuntimeState,
     agent: String,
     agent_id: String,
     run_id: Option<String>,
@@ -149,11 +150,13 @@ impl Access {
     // Permission to inspect a configured target does not depend on its readiness.
     // Each preview retains the agent and sandbox generation captured at opening.
     pub(crate) fn check_target(&self) -> std::io::Result<()> {
-        let agents = crate::host_agents::list()
+        // DOC: docs/DEVELOPERS.md
+        let policy = crate::active_policy(&self.state)
             .map_err(|_| std::io::Error::other("target inspection failed"))?;
-        if !agents
-            .iter()
-            .any(|agent| agent.id == self.agent_id && agent.name == self.agent)
+        let agent = policy
+            .agent_metadata(&self.agent)
+            .map_err(|_| std::io::Error::other("target inspection failed"))?;
+        if agent.is_none_or(|agent| agent.id != self.agent_id)
             || crate::host_runs::id(&self.agent)
                 .is_ok_and(|current| self.run_id.as_ref() != Some(&current))
         {
@@ -236,16 +239,16 @@ impl Preview {
     }
 
     pub(crate) async fn start(
-        agent: &str,
-        agent_id: &str,
+        state: &crate::RuntimeState,
+        agent: &crate::host_agents::Agent,
         host_port: u16,
         tailnet_port: Option<u16>,
         shared: Option<Arc<SharedListener>>,
         authority: PreviewAuthority,
     ) -> Result<Self, Error> {
         Self::start_port(
+            state,
             agent,
-            agent_id,
             host_port,
             tailnet_port,
             shared,
@@ -256,15 +259,15 @@ impl Preview {
     }
 
     pub(crate) async fn start_web(
-        agent: &str,
-        agent_id: &str,
+        state: &crate::RuntimeState,
+        agent: &crate::host_agents::Agent,
         guest_port: u16,
         tailnet_port: Option<u16>,
         authority: PreviewAuthority,
     ) -> Result<Self, Error> {
         Self::start_port(
+            state,
             agent,
-            agent_id,
             0,
             tailnet_port,
             None,
@@ -275,14 +278,16 @@ impl Preview {
     }
 
     async fn start_port(
-        agent: &str,
-        agent_id: &str,
+        state: &crate::RuntimeState,
+        target: &crate::host_agents::Agent,
         host_port: u16,
         tailnet_port: Option<u16>,
         shared: Option<Arc<SharedListener>>,
         authority: PreviewAuthority,
         web_port: Option<u16>,
     ) -> Result<Self, Error> {
+        let agent = target.name.as_str();
+        let agent_id = target.id.as_str();
         let web = web_port.is_some();
         let guest_port = web_port.unwrap_or(GUEST_PORT);
         let named_host = host_port != 0 && tailnet_port.is_none();
@@ -299,6 +304,7 @@ impl Preview {
         };
         let (stop, receiver) = watch::channel(false);
         let access = Arc::new(Access {
+            state: state.clone(),
             agent: agent.to_owned(),
             agent_id: agent_id.to_owned(),
             run_id: crate::host_runs::id(agent).ok(),
@@ -2094,4 +2100,97 @@ async fn waiting_room(
         request.method == "HEAD",
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn preview_target_and_renewal_use_active_identity_and_current_run() {
+        let (root, mut proxy, path) = crate::active_policy_tests::fixture().await;
+        let source = std::fs::read_to_string(&path).unwrap();
+        let context = root
+            .path()
+            .join("agents/alice/config-share/host-launch-context.json");
+        std::fs::create_dir_all(context.parent().unwrap()).unwrap();
+        let generation = "1".repeat(32);
+        std::fs::write(&context, json!({"generation":generation}).to_string()).unwrap();
+        crate::host_platform::in_config(root.path().join("config.toml"), async {
+            crate::host_runs::save("alice", &json!({"run_id":generation,"state":"running"}))
+                .unwrap();
+            let agent = crate::active_policy(&proxy.runtime)
+                .unwrap()
+                .agent_metadata("alice")
+                .unwrap()
+                .unwrap();
+            let mut preview = Preview::start(
+                &proxy.runtime,
+                &agent,
+                0,
+                None,
+                None,
+                PreviewAuthority::OperatorUntil(Instant::now() + Duration::from_secs(3600)),
+            )
+            .await
+            .unwrap();
+            std::fs::write(&path, "[controls.network]\naction='invalid'\n").unwrap();
+            assert!(proxy.reload_policy_if_changed().await.is_err());
+            std::fs::remove_file(&path).unwrap();
+            assert!(preview.is_running());
+            let current = preview.expiring_access().unwrap();
+            let request = crate::expiring_access::Extend {
+                id: current.id,
+                revision: current.revision,
+                add_seconds: 1,
+                mattermost_operator: None,
+            };
+            let extension = preview.extend_expiring_access(&request).unwrap();
+            assert_eq!(
+                extension.current.expires_at.unwrap(),
+                extension.previous.expires_at.unwrap() + 1
+            );
+
+            std::fs::write(&context, json!({"generation":"2".repeat(32)}).to_string()).unwrap();
+            assert!(!preview.is_running());
+            assert!(preview.expiring_access().is_none());
+            assert!(preview.extend_expiring_access(&request).is_err());
+            preview.close().await;
+            std::fs::write(&context, json!({"generation":generation}).to_string()).unwrap();
+            std::fs::write(&path, &source).unwrap();
+            for candidate in [
+                source.replace(&agent.id, "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+                String::new(),
+            ] {
+                crate::apply_native_policy(&proxy.runtime, &source).unwrap();
+                let mut preview = Preview::start(
+                    &proxy.runtime,
+                    &agent,
+                    0,
+                    None,
+                    None,
+                    PreviewAuthority::OperatorUntil(Instant::now() + Duration::from_secs(3600)),
+                )
+                .await
+                .unwrap();
+                let current = preview.expiring_access().unwrap();
+                crate::apply_native_policy(&proxy.runtime, &candidate).unwrap();
+                assert!(!preview.is_running());
+                assert!(preview.expiring_access().is_none());
+                assert!(
+                    preview
+                        .extend_expiring_access(&crate::expiring_access::Extend {
+                            id: current.id,
+                            revision: current.revision,
+                            add_seconds: 1,
+                            mattermost_operator: None,
+                        })
+                        .is_err()
+                );
+                preview.close().await;
+            }
+        })
+        .await;
+        proxy.shutdown().await;
+    }
 }

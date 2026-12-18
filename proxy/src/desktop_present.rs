@@ -538,9 +538,14 @@ async fn desktop_readiness(name: &str) -> Result<(), Diagnostic> {
     Err(error)
 }
 
-pub(crate) async fn present(agent_id: String, allow_listener_name: bool) -> Result<Value, Error> {
+pub(crate) async fn present(
+    state: &crate::RuntimeState,
+    agent_id: String,
+    allow_listener_name: bool,
+) -> Result<Value, Error> {
     let mut presentations = PRESENTATIONS.lock().await;
     present_locked(
+        state,
         agent_id,
         allow_listener_name,
         &mut presentations,
@@ -609,6 +614,7 @@ async fn start_desktop(name: &str, geometry: &str) -> (bool, &'static str) {
 }
 
 async fn present_locked(
+    state: &crate::RuntimeState,
     agent_id: String,
     allow_listener_name: bool,
     presentations: &mut BTreeMap<String, Presentation>,
@@ -621,19 +627,17 @@ async fn present_locked(
     if !available() {
         return Err(Error::Unavailable);
     }
-    let agents = host_agents::list().map_err(|_| Error::Failed)?;
-    let agent = host_agents::by_id(&agents, &agent_id)
-        .map_err(|_| Error::Failed)?
-        .or_else(|| {
-            allow_listener_name
-                .then(|| agents.iter().find(|agent| agent.name == agent_id))
-                .flatten()
-        })
-        .cloned()
+    let policy = crate::active_policy(state).map_err(|_| Error::Failed)?;
+    let name = policy
+        .agent_name(&agent_id)
+        .or_else(|| allow_listener_name.then_some(agent_id.as_str()))
         .ok_or(Error::NotFound)?;
-    host_agents::by_id(&agents, &agent.id).map_err(|_| Error::Failed)?;
-    let id = agent.id;
-    let name = agent.name;
+    let agent = policy
+        .agent_metadata(name)
+        .map_err(|_| Error::Failed)?
+        .ok_or(Error::NotFound)?;
+    let id = agent.id.clone();
+    let name = agent.name.clone();
     if let Some(presentation) = presentations.get_mut(&id)
         && presentation.preview.is_running()
     {
@@ -693,8 +697,8 @@ async fn present_locked(
         .values()
         .find_map(|presentation| presentation.preview.shared_listener(host_port));
     let preview = Preview::start(
-        &name,
-        &id,
+        state,
+        &agent,
         host_port,
         tailnet.map(|(port, _)| port),
         shared,
@@ -738,6 +742,7 @@ async fn present_locked(
 
 /// The approved action uses the same preview, guest launcher and access gate.
 pub(crate) async fn present_action(
+    state: &crate::RuntimeState,
     agent_id: &str,
     parameters: &Parameters,
     route: Route,
@@ -753,15 +758,15 @@ pub(crate) async fn present_action(
             "The host presentation path changed. Request a new preview approval.",
         ));
     }
-    let agents = host_agents::list().map_err(|_| {
+    let policy = crate::active_policy(state).map_err(|_| {
         diagnostic(
             "agent_unavailable",
             "The host agent registry is unavailable.",
         )
     })?;
-    let agent = host_agents::by_id(&agents, agent_id)
-        .ok()
-        .flatten()
+    let agent = policy
+        .agent_name(agent_id)
+        .and_then(|name| policy.agent_metadata(name).ok().flatten())
         .ok_or_else(|| {
             diagnostic(
                 "agent_unavailable",
@@ -776,7 +781,7 @@ pub(crate) async fn present_action(
         ));
     }
     let mut presentations = PRESENTATIONS.lock().await;
-    let (result, guest_started) = present_locked(agent_id.to_owned(), false, &mut presentations, Some(route), authority.clone()).await.map_err(|error| match error {
+    let (result, guest_started) = present_locked(state, agent_id.to_owned(), false, &mut presentations, Some(route), authority.clone()).await.map_err(|error| match error {
         Error::Preview(error) if route == Route::Tailnet => tailnet_diagnostic(&error.to_string()),
         _ => diagnostic("desktop_presentation_failed", "The managed desktop preview could not start. Inspect this agent's desktop diagnostics."),
     })?;

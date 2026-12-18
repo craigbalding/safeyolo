@@ -15,13 +15,70 @@ fn settings(root: &Path) -> Config {
     config
 }
 
-async fn fixture() -> (tempfile::TempDir, Proxy, PathBuf) {
+pub(super) async fn fixture() -> (tempfile::TempDir, Proxy, PathBuf) {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("policy")).unwrap();
     let path = root.path().join("policy/policy.toml");
     std::fs::write(&path, SOURCE).unwrap();
     let proxy = Proxy::start(settings(root.path())).await.unwrap();
     (root, proxy, path)
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn sandbox_inspection_uses_active_targets_and_live_observations() {
+    use crate::operator_actions::host_inspect::{Parameters, observe};
+
+    let (root, mut proxy, path) = fixture().await;
+    let target = || {
+        Parameters::parse(json!({"target":{
+            "kind":"sandbox_workload", "agent_id":"ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }}))
+        .unwrap()
+    };
+    let view = "sandbox_workload_state";
+    assert!(
+        target()
+            .subject(&active_policy(&proxy.runtime).unwrap())
+            .contains("sandbox alice")
+    );
+
+    std::fs::write(&path, "[controls.network]\naction='invalid'\n").unwrap();
+    assert!(proxy.reload_policy_if_changed().await.is_err());
+    std::fs::remove_file(&path).unwrap();
+    let observed = observe(target(), Value::Null, view, &proxy.runtime)
+        .await
+        .unwrap();
+    assert_eq!(observed["agent"], "alice");
+    assert_eq!(observed["backend"], "gvisor");
+    assert_eq!(observed["state"], "stopped");
+
+    // Platform observations remain live even when the policy source is absent.
+    host_platform::with_config(root.path().join("config.toml"), || {
+        host_runs::save("alice", &json!({"state":"running", "run_id":"unverified"})).unwrap();
+    });
+    let changed = observe(target(), Value::Null, view, &proxy.runtime)
+        .await
+        .unwrap();
+    assert_eq!(changed["state"], "unknown");
+
+    std::fs::write(&path, SOURCE).unwrap();
+    for source in [
+        SOURCE.replace(
+            "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        ),
+        String::new(),
+    ] {
+        apply_native_policy(&proxy.runtime, &source).unwrap();
+        assert_eq!(
+            observe(target(), Value::Null, view, &proxy.runtime)
+                .await
+                .unwrap_err(),
+            "Approved sandbox identity unavailable"
+        );
+    }
+    proxy.shutdown().await;
 }
 
 fn effect(policy: &policy::Policy, now: f64, charge: bool) -> policy::Effect {
