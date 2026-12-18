@@ -4,6 +4,13 @@ use safeyolo_proxy::credentials;
 
 const CLIENT: &str = safeyolo_proxy::credential_guard::codex::CLIENT_ID;
 const ACCOUNT: &str = "/backend-api/wham/accounts/check?workspace_id=owned";
+const ANALYTICS: &str = "/backend-api/codex/analytics-events/events";
+const MCP: &str = "/backend-api/ps/mcp";
+const MCP_BOOTSTRAP: [&str; 3] = [
+    r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"codex","version":"0.159.1"}}}"#,
+    r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+    r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"cursor":"next"}}"#,
+];
 const NATIVE_GET_PATHS: [&str; 8] = [
     "/backend-api/plugins/featured",
     "/backend-api/ps/plugins/installed",
@@ -244,6 +251,23 @@ impl Fixture {
         )
         .await
     }
+    async fn mcp(&self, token: &str, body: &str, h2: bool) -> u16 {
+        self.send(
+            0,
+            request(
+                "chatgpt.com",
+                "POST",
+                MCP,
+                &[
+                    ("authorization", &format!("Bearer {token}")),
+                    ("content-type", "application/json"),
+                ],
+                body.as_bytes().to_vec(),
+            ),
+            h2,
+        )
+        .await
+    }
 
     async fn websocket(&self, token: &str) -> u16 {
         tokio::time::timeout(Duration::from_secs(10),async {
@@ -288,6 +312,10 @@ async fn imported_login_two_rotations_reload_restart_and_redaction() {
         for path in NATIVE_GET_PATHS {
             assert_eq!(fixture.access(ACCESS[0], "GET", path, h2).await, 200);
         }
+        assert_eq!(fixture.access(ACCESS[0], "POST", ANALYTICS, h2).await, 200);
+        for body in MCP_BOOTSTRAP {
+            assert_eq!(fixture.mcp(ACCESS[0], body, h2).await, 200);
+        }
         for index in 1..=2 {
             *fixture.response.lock().unwrap() = (
                 200,
@@ -316,6 +344,11 @@ async fn imported_login_two_rotations_reload_restart_and_redaction() {
             );
             proxy.reload(fixture.config.clone()).await.unwrap();
             assert_eq!(fixture.access(ACCESS[index], "GET", ACCOUNT, h2).await, 200);
+            assert_eq!(
+                fixture.access(ACCESS[index], "POST", ANALYTICS, h2).await,
+                200
+            );
+            assert_eq!(fixture.mcp(ACCESS[index], MCP_BOOTSTRAP[2], h2).await, 200);
         }
         // An omitted refresh field retains the exact previously trusted value.
         assert_eq!(fixture.websocket(ACCESS[2]).await, 101);
@@ -328,8 +361,12 @@ async fn imported_login_two_rotations_reload_restart_and_redaction() {
         proxy.shutdown().await;
         let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
         assert_eq!(fixture.access(ACCESS[2], "GET", ACCOUNT, h2).await, 200);
+        assert_eq!(fixture.access(ACCESS[2], "POST", ANALYTICS, h2).await, 200);
+        assert_eq!(fixture.mcp(ACCESS[2], MCP_BOOTSTRAP[2], h2).await, 200);
         let vault = credentials::open(fixture.config.data_dir.as_ref().unwrap()).unwrap();
         vault.remove("owned-codex").unwrap();
+        assert_eq!(fixture.access(ACCESS[2], "POST", ANALYTICS, h2).await, 428);
+        assert_eq!(fixture.mcp(ACCESS[2], MCP_BOOTSTRAP[2], h2).await, 428);
         assert_eq!(
             fixture
                 .access(ACCESS[2], "POST", "/backend-api/codex/responses", h2)
@@ -393,6 +430,138 @@ async fn imported_login_two_rotations_reload_restart_and_redaction() {
 }
 
 #[tokio::test]
+async fn provider_posts_keep_mcp_operations_and_credential_boundaries() {
+    let fixture = Fixture::new().await;
+    fixture.import();
+    let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+    for h2 in [false, true] {
+        for body in [
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete","arguments":{}}}"#,
+            r#"[{"jsonrpc":"2.0","id":1,"method":"tools/list"},{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"delete"}}]"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","method":"tools/call"}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","method":"tools/list"}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{"uri":"private://data"}}"#,
+            r#"{"jsonrpc":"2.0","id":null,"method":"initialize"}"#,
+            r#"{"jsonrpc":"1.0","id":1,"method":"tools/list"}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":[]}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","extra":"tools/call"}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"} {}"#,
+            "{",
+        ] {
+            assert_eq!(fixture.mcp(ACCESS[0], body, h2).await, 428, "{body}");
+        }
+        let oversized = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{{"cursor":"{}"}}}}"#,
+            "x".repeat(64 * 1024)
+        );
+        assert_eq!(fixture.mcp(ACCESS[0], &oversized, h2).await, 428);
+        for token in [ACCESS[1], REFRESH[0], "untrusted-provider-token"] {
+            assert_eq!(fixture.access(token, "POST", ANALYTICS, h2).await, 428);
+            assert_eq!(fixture.mcp(token, MCP_BOOTSTRAP[2], h2).await, 428);
+        }
+        for (path, body) in [(ANALYTICS, "{}"), (MCP, MCP_BOOTSTRAP[2])] {
+            for (agent, host, method, route) in [
+                (1, "chatgpt.com", "POST", path.to_owned()),
+                (0, "other.test", "POST", path.to_owned()),
+                (0, "chatgpt.com", "GET", path.to_owned()),
+                (0, "chatgpt.com", "PUT", path.to_owned()),
+                (0, "chatgpt.com", "POST", format!("{path}/extra")),
+                (0, "chatgpt.com", "POST", format!("{path}/")),
+            ] {
+                assert_eq!(
+                    fixture
+                        .send(
+                            agent,
+                            request(
+                                host,
+                                method,
+                                &route,
+                                &[
+                                    ("authorization", &format!("Bearer {}", ACCESS[0])),
+                                    ("content-type", "application/json"),
+                                ],
+                                body.as_bytes().to_vec(),
+                            ),
+                            h2,
+                        )
+                        .await,
+                    428,
+                    "{host} {method} {route}",
+                );
+            }
+            assert_eq!(
+                fixture
+                    .send(
+                        0,
+                        request(
+                            "chatgpt.com",
+                            "POST",
+                            path,
+                            &[
+                                ("authorization", &format!("Bearer {}", ACCESS[0])),
+                                ("content-type", "application/json"),
+                                ("x-api-key", "companion-protected-1123"),
+                            ],
+                            body.as_bytes().to_vec(),
+                        ),
+                        h2,
+                    )
+                    .await,
+                428,
+            );
+            let plaintext = format!(
+                "POST http://chatgpt.com{path} HTTP/1.1\r\nHost: chatgpt.com\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                ACCESS[0],
+                body.len(),
+            );
+            let reply = super::raw_round_trip(
+                &fixture.config.listeners[0].socket_path,
+                plaintext.as_bytes(),
+            )
+            .await;
+            assert!(reply.starts_with(b"HTTP/1.1 428"));
+        }
+        for extra in [
+            vec![("content-type", "text/plain")],
+            vec![
+                ("content-type", "application/json"),
+                ("content-type", "application/json"),
+            ],
+            vec![
+                ("content-type", "application/json"),
+                ("content-encoding", "gzip"),
+            ],
+        ] {
+            let bearer = format!("Bearer {}", ACCESS[0]);
+            let mut headers = vec![("authorization", bearer.as_str())];
+            headers.extend(extra);
+            assert_eq!(
+                fixture
+                    .send(
+                        0,
+                        request(
+                            "chatgpt.com",
+                            "POST",
+                            MCP,
+                            &headers,
+                            MCP_BOOTSTRAP[2].as_bytes().to_vec()
+                        ),
+                        h2
+                    )
+                    .await,
+                428,
+            );
+        }
+    }
+    assert_eq!(
+        fixture.seen.load(Ordering::SeqCst),
+        0,
+        "refused POST reached origin"
+    );
+    proxy.shutdown().await;
+}
+
+#[tokio::test]
 async fn credentials_do_not_inherit_other_origins_routes_clients_or_beneficiaries() {
     let fixture = Fixture::new().await;
     fixture.import();
@@ -432,6 +601,29 @@ async fn credentials_do_not_inherit_other_origins_routes_clients_or_beneficiarie
             );
         }
     }
+    let mut stream = super::ghcr::connect_tls(
+        &fixture.config.listeners[0].socket_path,
+        fixture.ca.clone(),
+        "chatgpt.com",
+        false,
+    )
+    .await;
+    let body = MCP_BOOTSTRAP[2];
+    stream
+        .write_all(
+            format!(
+                "POST {MCP} HTTP/1.1\r\nHost: chatgpt.com\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nTrailer: x-test\r\nConnection: close\r\n\r\n{:x}\r\n{body}\r\n0\r\nx-test: trailer\r\n\r\n",
+                ACCESS[0], body.len(),
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        super::response_head(&mut stream)
+            .await
+            .starts_with(b"HTTP/1.1 428")
+    );
     assert_eq!(
         fixture
             .access(
@@ -529,6 +721,11 @@ async fn credentials_do_not_inherit_other_origins_routes_clients_or_beneficiarie
         for path in NATIVE_GET_PATHS {
             assert_eq!(fixture.access(ACCESS[0], "GET", path, true).await, status);
         }
+        assert_eq!(
+            fixture.access(ACCESS[0], "POST", ANALYTICS, true).await,
+            status
+        );
+        assert_eq!(fixture.mcp(ACCESS[0], MCP_BOOTSTRAP[2], true).await, status);
         assert_eq!(
             fixture
                 .access(ACCESS[0], "POST", "/backend-api/codex/responses", true)
