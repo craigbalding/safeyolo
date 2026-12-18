@@ -430,6 +430,7 @@ expires="2099-01-01T00:00:00Z"
             result["policy_bytes"] = instance.policy.stat().st_size
             result["measurements"].append(idle)
             if result["instrumented"]:
+                assert idle["watcher_hooks"].get("watcher_check", 0) > 0, "idle watcher was not observed"
                 assert idle["policy_compilations"] == 0, idle
                 assert all(count == 0 for site, count in idle["hook_sites"].items()
                            if site.startswith("read:") and site.endswith(("/policy/watch.rs", "/host_execution.rs"))), idle

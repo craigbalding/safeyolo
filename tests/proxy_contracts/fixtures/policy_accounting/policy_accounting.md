@@ -83,7 +83,9 @@ counter and remain part of live room checks.
 Read hooks include issued-access validation, bounded grant metadata reads,
 host-agent lookup, gateway source hashing, scheduled jobs, peer support,
 host catalogue reconciliation and watcher list discovery.
-Synchronous list discovery marks its nested hooks as `watcher`. Other hook sites
+Synchronous watcher checks and list discovery mark their nested hooks as
+`watcher`. Each instrumented idle window must record a `watcher_check` event
+before zero read, parse and compilation counts can pass. Other hook sites
 remain visible; an idle phase contains background work without request traffic.
 Compare hook reads with independent file opens to find an indirect reader that
 needs a hook. The observer follows replacement of the selected policy path.

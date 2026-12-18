@@ -154,12 +154,32 @@ fn native_restoration_keeps_saved_dependencies_and_later_edits_visible() {
     let mut live = Policy::from_native_path(&path).unwrap();
     live.observe_baseline_files(None).unwrap();
     let active = live.native_view(&path).unwrap();
+    let previous = live.clone();
     let saved = "[lists]\nsaved='saved.list'\n[hosts.'$saved']\negress='allow'\n";
     let lists = Policy::saved_list_files(&path, saved).unwrap();
     put(&path, saved, 60_000_000_000);
     live.observe_restored_native_file(lists).unwrap();
     assert!(!live.baseline_files_changed().unwrap());
     assert_eq!(live.native_view(&path).unwrap(), active);
+    let evaluations = previous.engine_stats().unwrap()["evaluations"]
+        .as_u64()
+        .unwrap();
+    live.evaluate(
+        crate::policy::NetworkRequest {
+            agent: None,
+            host: "chosen.example",
+            port: None,
+            method: "GET",
+            path: "/",
+        },
+        0.,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        previous.engine_stats().unwrap()["evaluations"],
+        evaluations + 1
+    );
     // A later edit to an inactive saved dependency must still be detected.
     put(&saved_list, "other.example", 40_000_000_000);
     assert!(live.baseline_files_changed().unwrap());

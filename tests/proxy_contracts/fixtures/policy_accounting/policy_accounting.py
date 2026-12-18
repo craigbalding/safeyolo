@@ -36,6 +36,11 @@ def instrument(root: Path) -> dict[str, int]:
         updated, byte_reads = re.subn(r"\bstd::fs::read\(", "crate::policy_accounting::read(", updated)
         reads += byte_reads
         if relative == "policy/watch.rs":
+            entry = "pub fn baseline_files_changed(&self) -> Result<bool> {"
+            assert updated.count(entry) == 1, "idle watcher entry moved"
+            updated = updated.replace(entry, entry + '\n'
+                '        let _scope = crate::policy_accounting::watcher_scope();\n'
+                '        crate::policy_accounting::event("watcher_check", "enter");', 1)
             updated, alias_reads = re.subn(r"\bfs::read_to_string\(",
                                           "crate::policy_accounting::read_to_string(", updated)
             reads += alias_reads
