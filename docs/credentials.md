@@ -227,6 +227,21 @@ regional endpoints selected by client configuration, unrelated paths, arbitrary
 methods, or other OpenAI services. Only exact imported or observed credentials
 receive this recognition. The issuer still decides whether a token is valid.
 
+Recognition also covers POST `/backend-api/codex/analytics-events/events` on
+`https://chatgpt.com:443`. Codex uses this route for its configured analytics.
+Analytics is optional: the supported Codex setting `analytics.enabled = false`
+disables the analytics event queue. SafeYOLO does not change that setting. See
+the [Codex analytics client](https://github.com/openai/codex/blob/8e68a98ef03cdde76d2e6800791ebdf1b3b95b24/codex-rs/analytics/src/client.rs#L240-L250).
+
+On POST `/backend-api/ps/mcp` at the same HTTPS origin, recognition covers only
+Model Context Protocol (MCP) startup and tool discovery: `initialize`,
+`notifications/initialized` and `tools/list`. The proxy checks one complete
+JSON-RPC 2.0 message with an `application/json` content type and a body of at
+most 64 KiB. Batches, encoded bodies, trailers, malformed messages and other
+MCP methods retain ordinary credential handling. In particular, this recognition
+does not authorize `tools/call` or access to an app's data. Explicit credential
+and network policy still apply to every recognized operation.
+
 The encrypted imported pair, replacement digests and authorization scope survive
 proxy restart. Recognition stops after revocation, expiry, an agent identity
 change, or the end of a run-scoped authorization. A replacement made without a

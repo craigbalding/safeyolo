@@ -154,18 +154,9 @@ pub(crate) fn refuse(status: u16, message: &'static str) -> Error {
     Box::new(Refusal { status, message })
 }
 
-/// Read the host's current policy source, including edits not yet observed by
-/// the watcher. Call again after a lifecycle-lock wait, before execution.
-pub(crate) fn current_policy(state: &RuntimeState) -> Result<Policy, Error> {
-    let runtime = state.read().map_err(|_| "runtime unavailable")?;
-    let policy = runtime.policy.as_ref().ok_or("policy unavailable")?;
-    let path = runtime
-        .config
-        .policy_file
-        .as_ref()
-        .ok_or("policy path unavailable")?;
-    Ok(policy.reload_native_source(&std::fs::read_to_string(path)?, path)?)
-}
+/// Acquire active authority. Reacquire after existing waits and before disclosure.
+// DOC: docs/peer-support.md
+pub(crate) use crate::active_policy as current_policy;
 
 pub(crate) fn instance_id() -> Result<String, Error> {
     crate::desktop_present::instance_id().map_err(|_| "owning instance identity unavailable".into())
