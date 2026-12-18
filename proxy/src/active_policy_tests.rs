@@ -145,6 +145,7 @@ async fn sandbox_inspection_uses_active_targets_and_live_observations() {
 
     // Platform observations remain live even when the policy source is absent.
     host_platform::with_config(root.path().join("config.toml"), || {
+        std::fs::create_dir_all(host_runs::path("alice").parent().unwrap()).unwrap();
         host_runs::save("alice", &json!({"state":"running", "run_id":"unverified"})).unwrap();
     });
     let changed = observe(target(), Value::Null, view, &proxy.runtime)
