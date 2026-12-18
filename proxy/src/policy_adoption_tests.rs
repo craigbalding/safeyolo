@@ -194,10 +194,10 @@ async fn catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_de
     feed_config["sources"]["test"]["cadence_seconds"] = toml_edit::value(1);
     feed_config["sources"]["test"]["max_change_percent"] = toml_edit::value(100);
     std::fs::write(&feeds, feed_config.to_string()).unwrap();
-    let policy_permissions = std::fs::metadata(policy_root).unwrap().permissions();
-    // Fail policy temporary-file creation while keeping the existing lock and
-    // writable feed directory usable by periodic updates.
-    std::fs::set_permissions(policy_root, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let policy_permissions = std::fs::metadata(&path).unwrap().permissions();
+    // Fail saved-policy reads in both reload paths while keeping the regular
+    // lock and writable feed directory usable by periodic updates.
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
     let retained = proxy.runtime.read().unwrap().clone();
     let snapshot = policy_root.join("data/policy-feeds/test/accepted.json");
     for attempt in 0..2 {
@@ -236,7 +236,7 @@ async fn catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_de
             .count()
             >= 2
     );
-    std::fs::set_permissions(policy_root, policy_permissions).unwrap();
+    std::fs::set_permissions(&path, policy_permissions).unwrap();
     std::fs::remove_file(feeds).unwrap();
 
     // A saved operator edit takes precedence over a pending automatic update.
