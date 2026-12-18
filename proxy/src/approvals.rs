@@ -700,7 +700,7 @@ pub(crate) fn prepare_policy_edit<T>(
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum PolicyActivation {
+pub enum PolicyActivation {
     Candidate,
     Rollback { list_mtime: f64 },
 }

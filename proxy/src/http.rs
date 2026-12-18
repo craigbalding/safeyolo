@@ -3701,9 +3701,13 @@ where
                     let risky_path = gateway_path.split('?').next().unwrap_or("/");
                     let risky_method = gateway_method;
                     let mut granted = None;
-                    if let Some(store) = runtime.gateway_grants.as_ref() {
+                    if let (Some(store), Some(view)) = (
+                        runtime.gateway_grants.as_ref(),
+                        runtime.gateway_grant_view.as_ref(),
+                    ) {
                         granted = store
-                            .check_grant_authority(
+                            .check_active_grant(
+                                view,
                                 crate::grants::RequestScope {
                                     agent: identity
                                         .request_agent()
@@ -3721,7 +3725,6 @@ where
                                         credential.binding_id.as_deref(),
                                     )
                                 }),
-                                |_| Ok(()),
                             )
                             .map_err(|error| -> Error { Box::new(error) })?;
                     }

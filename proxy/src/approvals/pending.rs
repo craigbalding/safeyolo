@@ -1792,7 +1792,7 @@ pub(crate) fn resolve_as(
             drop(runtime);
             let mut activate = crate::native_policy_activation(state, path);
             let result = store.approve_pending_binding(binding, &contract, state, record,
-                |source| activate(source, super::PolicyActivation::Candidate));
+                &mut activate);
             if record.status == "superseded" { return Ok(()); }
             result?;
             record.status = "approved".into(); changed = true;
@@ -1813,7 +1813,7 @@ pub(crate) fn resolve_as(
                 .ok_or_else(|| invalid("policy unavailable"))?;
             let mut activate = crate::native_policy_activation(state, path);
             let result = store.add_approval_grant(request, time::OffsetDateTime::now_utc(), state, record,
-                |source| activate(source, super::PolicyActivation::Candidate));
+                &mut activate);
             if record.status == "superseded" { return Ok(()); }
             result?;
             record.status = "approved".into(); changed = true;

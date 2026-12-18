@@ -25,6 +25,20 @@ impl Drop for ApprovalScope {
     }
 }
 
+thread_local! { static GATEWAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+pub(crate) struct GatewayScope(bool);
+pub(crate) fn gateway_scope() -> GatewayScope {
+    let scope = GatewayScope(GATEWAY.with(|scope| scope.replace(true)));
+    event("gateway_check", "enter");
+    scope
+}
+impl Drop for GatewayScope {
+    fn drop(&mut self) {
+        GATEWAY.with(|scope| scope.set(self.0));
+    }
+}
+
 pub(crate) struct CoordScope(bool);
 pub(crate) fn coord_scope() -> CoordScope {
     let scope = CoordScope(COORD.with(|scope| scope.replace(true)));
@@ -82,6 +96,8 @@ pub(crate) fn event(kind: &str, site: &str) {
             "approval"
         } else if COORD.with(|scope| scope.get()) {
             "coord"
+        } else if GATEWAY.with(|scope| scope.get()) {
+            "gateway"
         } else if ISSUED.with(|scope| scope.get()) {
             "issued"
         } else if WATCHER.with(|scope| scope.get()) {

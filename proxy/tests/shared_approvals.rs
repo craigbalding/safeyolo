@@ -10,6 +10,8 @@ use tokio::{
 mod attention;
 #[path = "shared_approvals/policy_allocations.rs"]
 mod policy_allocations;
+#[path = "shared_approvals/response_reader.rs"]
+mod response_reader;
 #[path = "support/shared_approvals.rs"]
 mod shared_approval_fixture;
 mod test_owned_endpoint;

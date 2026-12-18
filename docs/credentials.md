@@ -419,9 +419,9 @@ values as a JSON object in a host file, then use `services bind AGENT SERVICE
 CAPABILITY --bindings FILE`; `services show` supplies the contract's required
 names and types. Bind derives the template and grantable operation names from the accepted
 catalogue, matching the existing agent binding path. Binding does not add service
-authorization. The existing watcher activates its
-contract-derived routes; wait for `policy show` to report `saved_matches_active`
-and fetch the current service token after that activation.
+authorization. The running proxy activates the binding with its policy and
+grant view. After an offline edit, wait for `policy show` to report
+`saved_matches_active` and fetch the current service token.
 
 Credential policy can also prompt after identifying the injected credential.
 Read `services approvals` and inspect the credential fingerprint and destination.
@@ -433,7 +433,11 @@ current service token and retry. This grants no service capability or risk appro
 A risky route can require a separate approval. Use `services approvals` to read
 pending requests. After checking the reported agent, service, method and path,
 use `services approve AGENT SERVICE METHOD PATH --lifetime once`. Lifetimes are
-`once`, `session` and `remembered`. The agent retries after approval. A grant
+`once`, `session` and `remembered`. The running proxy publishes durable grants
+with the successfully activated policy. Saving a grant alone does not change
+ordinary authorization. A rejected update retains the last working policy and
+grants. After an offline edit, wait for `policy show` to report
+`saved_matches_active`. The agent retries after approval. A grant
 does not widen the capability or replace binding. Inspect and revoke grants
 with `services grants` and `services revoke-grant ID`.
 

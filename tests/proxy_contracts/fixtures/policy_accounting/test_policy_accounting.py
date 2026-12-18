@@ -17,10 +17,12 @@ import sys
 import time
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import tomlkit
 
+from tests.proxy_contracts import test_service_route_challenge as route_challenges
 from tests.proxy_contracts.harness import request
 from tests.proxy_contracts.scenarios import origin_server
 from tests.proxy_contracts.test_codex_approval_fallback import ROUTING_POLICY, _routing_run
@@ -355,3 +357,79 @@ def test_issued_access_uses_active_policy_and_matches_scope_before_validation(tm
     finally:
         output.write_text(json.dumps(report, indent=2) + "\n")
         print(f"Issued-access accounting result: {output}")
+
+
+@pytest.mark.parametrize("unrelated", [0, 64])
+def test_gateway_grant_hits_and_misses_use_active_state(tmp_path, monkeypatch, unrelated):
+    native_log, file_log = configure_policy_observers(tmp_path, monkeypatch)
+    source = route_challenges.FIXTURE.read_text().replace("    routes:\n      - methods: [GET]", "    routes:\n      - methods: [POST]\n        path: /v1/risky\n      - methods: [GET]", 1)
+    source += "  - methods: [POST]\n    path: /v1/risky\n    tactics: [impact]\n"
+    extra = "".join(f'''\n[[agents.alice.grants]]
+grant_id="grt_unrelated_{index}"
+service="unrelated-{index}"
+method="POST"
+path="/unrelated/{index}"
+scope="remembered"
+created="2026-01-01T00:00:00Z"
+expires="2099-01-01T00:00:00Z"
+''' for index in range(unrelated))
+    result = {"unrelated_grants": unrelated, "instrumented": os.environ.get("SAFEYOLO_POLICY_ACCOUNTING_EXPECT") == "1", "measurements": []}
+    report = tmp_path / "gateway-grants-accounting.json"
+    try:
+        with route_challenges.route_fixture(tmp_path / "installed", ttl=3600, extra=extra, service_source=source) as fixture:
+            instance = SimpleNamespace(policy=fixture.directory / "policy.toml", process=fixture.proxy.process)
+            result["proxy_version"] = subprocess.check_output([os.environ["SAFEYOLO_RUST_PROXY"], "--version"], text=True).strip()
+            with Path(f"/proc/{instance.process.pid}/exe").open("rb") as executable:
+                result["proxy_sha256"] = hashlib.file_digest(executable, "sha256").hexdigest()
+
+            def send(path, expected):
+                before = len(fixture.sink.deliveries)
+                status, _, raw = route_challenges._traffic(fixture, path)
+                assert status == expected, (status, raw[:400])
+                assert len(fixture.sink.deliveries) == before + (1 if expected == 200 else 0)
+
+            def measured(label, path, status):
+                start = time.monotonic_ns()
+                entry = measure(instance, native_log, file_log, label, lambda: send(path, status), repetitions=100)
+                end = time.monotonic_ns()
+                gateway = Counter(kind for kind, site in rows(native_log, instance.process.pid, start, end) if site.startswith("gateway:"))
+                entry["gateway_authorization"] = dict(gateway)
+                if result["instrumented"]:
+                    assert gateway["gateway_check"] > 0, "gateway authorization was not observed"
+                    assert all(gateway[kind] == 0 for kind in ("read", "parse", "compile")), entry
+                result["measurements"].append(entry)
+
+            measured("risky_miss", "/v1/risky", 428)
+            measured("missing_route_miss", route_challenges.EXECUTE, 403)
+            challenge = route_challenges._challenge(fixture)
+            route_challenges._escalate(fixture, challenge)
+            route_challenges._decide(fixture, challenge)
+            grant = route_challenges._admin(fixture, "POST", "/admin/gateway/grant", {
+                "agent": "alice", "service": route_challenges.SERVICE, "method": "POST", "path": "/v1/risky", "lifetime": "remembered",
+            })
+            measured("risky_hit", "/v1/risky", 200)
+            measured("missing_route_hit", route_challenges.EXECUTE, 200)
+            route_challenges._admin(fixture, "DELETE", "/admin/gateway/grants/" + grant["grant_id"])
+            route_challenges._admin(fixture, "POST", "/admin/gateway/grant", {
+                "agent": "alice", "service": route_challenges.SERVICE, "method": "POST", "path": "/v1/risky", "lifetime": "once",
+            })
+            before = policy_state(instance.policy)
+            start = time.monotonic_ns()
+            send("/v1/risky", 200)
+            end = time.monotonic_ns()
+            result["durable_once_consumption"] = {"hooks": dict(Counter(kind for kind, _ in rows(native_log, instance.process.pid, start, end))),
+                "file_observer": dict(Counter(kind for kind, _ in rows(file_log, instance.process.pid, start, end)))}
+            result["durable_once_consumption"]["policy_changed"] = policy_state(instance.policy) != before
+            assert result["durable_once_consumption"]["policy_changed"], "once consumption was not persisted"
+            if result["instrumented"]:
+                assert result["durable_once_consumption"]["hooks"].get("policy_save", 0) > 0
+            measured("consumed_once_miss", "/v1/risky", 428)
+            known = rows(native_log, instance.process.pid)
+            if result["instrumented"]:
+                assert all(any(kind == wanted for kind, _ in known) for wanted in ("read", "parse", "compile"))
+            assert all(any(kind == wanted for kind, _ in rows(file_log, instance.process.pid)) for wanted in ("open", "read"))
+            result["known_load_detected"] = True
+            result["origin_deliveries"] = len(fixture.sink.deliveries)
+    finally:
+        report.write_text(json.dumps(result, indent=2) + "\n")
+        print(f"Gateway grant accounting: {report}")

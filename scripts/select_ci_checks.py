@@ -1328,6 +1328,42 @@ def focused_runtime_steps() -> list[dict]:
                 "SAFEYOLO_RUST_PROXY": "${{ github.workspace }}/proxy/target/release/safeyolo-proxy"},
         "run": 'uv run --frozen pytest -q tests/proxy_contracts/test_native_oauth_refresh.py --basetemp "$RUNNER_TEMP/native-oauth"',
     }]
+    steps.extend([{'name': 'Test gateway grant activation and lifecycle',
+      'if': "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'",
+      'run': 'scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p '
+             'safeyolo-proxy --test gateway_workflow'},
+     {'name': 'Count gateway authorization reads and compilations',
+      'if': "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'",
+      'env': {'SAFEYOLO_NATIVE_ARTIFACTS': '${{ github.workspace }}/proxy/target/release',
+              'SAFEYOLO_NATIVE_CLI': '${{ github.workspace }}/proxy/target/release/safeyolo',
+              'SAFEYOLO_POLICY_ACCOUNTING_EXPECT': '1'},
+      'run': 'accounting_source="$RUNNER_TEMP/gateway-accounting-source"\n'
+             'accounting_results="$RUNNER_TEMP/gateway-accounting-results"\n'
+             'git worktree add --detach "$accounting_source" HEAD\n'
+             'python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py '
+             '"$accounting_source"\n'
+             'mkdir -p "$accounting_results"\n'
+             'git -C "$accounting_source" diff > "$accounting_results/accounting-hooks.patch"\n'
+             'CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \\\n'
+             '  scripts/cargo_with_space.sh build --release --locked --manifest-path '
+             '"$accounting_source/proxy/Cargo.toml" \\\n'
+             '  -p safeyolo-proxy --bin safeyolo-proxy\n'
+             'cp proxy/target/release/safeyolo-proxy "$accounting_results/safeyolo-proxy"\n'
+             'export SAFEYOLO_RUST_PROXY="$accounting_results/safeyolo-proxy"\n'
+             'uv run --frozen pytest -q -s \\\n'
+             '  '
+             'tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py::test_gateway_grant_hits_and_misses_use_active_state '
+             '\\\n'
+             '  --basetemp "$accounting_results/tests"\n'},
+     {'name': 'Retain gateway authorization accounting',
+      'if': "${{ always() && needs.native-changes.outputs.rust == 'true' && "
+            "needs.native-changes.outputs.policy_tests == 'true' }}",
+      'uses': 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f',
+      'with': {'name': 'gateway-grant-accounting',
+               'path': '${{ runner.temp }}/gateway-accounting-results/accounting-hooks.patch\n'
+                       '${{ runner.temp }}/gateway-accounting-results/tests/**/gateway-grants-accounting.json\n',
+               'if-no-files-found': 'warn',
+               'retention-days': 7}}])
     steps.extend([{'name': 'Test federated approval activation',
       'if': "needs.native-changes.outputs.rust == 'true'",
       'run': 'set -euo pipefail\n'
