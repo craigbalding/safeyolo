@@ -985,6 +985,12 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
     if key == "coord-client" and changed_recipe:
         return dict.fromkeys(("coord", "coord_tests", "coord_source"), True)
     if key in {"focused-pr", "coord-client"} and not changed_recipe:
+        if key == "focused-pr":
+            codex = next(step for step in focused_runtime_steps()
+                         if step.get("name") == "Test imported Codex credentials and scoped provider operations")
+            retained = [step for step in new["steps"] if step != codex]
+            if new["steps"].count(codex) == 1 and old == new | {"steps": retained}:
+                return {"rust": True}
         if key == "focused-pr" and (components := added_component_test_checks(old, new)) is not None:
             return components
         old_steps = {step.get("name"): step for step in old["steps"]}
@@ -1293,6 +1299,11 @@ def delegated_expiry_steps() -> list[dict]:
 
 def focused_runtime_steps() -> list[dict]:
     steps = [{
+        "name": "Test imported Codex credentials and scoped provider operations",
+        "if": "needs.native-changes.outputs.rust == 'true'",
+        "run": "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml "
+               "-p safeyolo-proxy --test credential_http codex::",
+    }, {
         "name": "Test focused runtime logic",
         "if": "needs.native-changes.outputs.runtime_private_tests == 'true'",
         "timeout-minutes": 10,
