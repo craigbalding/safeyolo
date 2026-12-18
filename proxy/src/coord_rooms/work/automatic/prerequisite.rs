@@ -130,6 +130,7 @@ pub(super) async fn invoke(
             actor,
             &serde_json::from_value(input.clone())?,
             Some(operation),
+            Some(policy.as_ref()),
         )?;
         if request.replay.is_some() {
             return Err(conflict(
