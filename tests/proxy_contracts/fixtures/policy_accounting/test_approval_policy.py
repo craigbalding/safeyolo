@@ -136,6 +136,7 @@ def test_preview_and_renewal_policy_accounting(accounted_desktop):
 
     measured_desktop(accounted_desktop, "run_turnover", turnover, {"preview_target"})
     context.write_bytes(original_context)
+    i.policy.write_text(source)
     # Existing public preview inputs cover activated removal and replacement.
     # Activation events stay outside the synchronous authorization scopes.
     for label, candidate in (("same_name_replacement", source.replace(desktop_fixture.ALICE, BOB)),
@@ -185,6 +186,7 @@ def test_sandbox_inspection_policy_accounting(accounted_desktop):
         })
     removed = tomlkit.parse(source)
     del removed["agents"]["alice"]
+    i.policy.write_text(source)
     for label, candidate in (("same_name_replacement", source.replace(desktop_fixture.ALICE, ALICE)),
                              ("activated_removal", tomlkit.dumps(removed))):
         i.admin("PUT", "/admin/policy/baseline", {"source": source})
