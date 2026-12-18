@@ -1560,14 +1560,15 @@ credential approvals have no added pending timeout.
 
 Policy activation is the boundary specified by the
 [policy lifecycle contract](policy-lifecycle.md). During the current migration,
-approval paths still compare saved and active authority, and gateway grant
-lookups can reread saved policy before reservation. These checks can observe
-an unactivated edit. [#2105 / PR #2126](https://github.com/craigbalding/safeyolo/pull/2126)
-owns the approval eligibility wording here;
-[#2104 / PR #2125](https://github.com/craigbalding/safeyolo/pull/2125) owns active
-gateway grants and the related renewal guidance. Their integrated changes must
-remove these transition limits. The final contract keeps the last working
-generation after a rejected edit and enforces declared expiry at decision time.
+approval paths still compare saved and active authority. These checks can
+observe an unactivated edit.
+[#2105 / PR #2126](https://github.com/craigbalding/safeyolo/pull/2126) owns removal
+of that approval eligibility check and this transition wording. Gateway grant
+lookups use the published policy generation and its grant view, with live
+reservation and consumption checks. The integrated
+[#2104 / PR #2125](https://github.com/craigbalding/safeyolo/pull/2125) change keeps
+the last working generation after a rejected edit and enforces declared expiry
+at decision time. Saving an edit alone does not change gateway grant authority.
 
 Terminal decisions remain inspectable. Repeating a decision returns its saved
 result; it cannot create another grant or change the chosen lifetime. A
