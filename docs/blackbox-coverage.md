@@ -3609,12 +3609,12 @@ Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) 
 <a id="witness-proxy-tests-native-coord-federation-operator-rs"></a>
 ### [`proxy/tests/native_coord/federation/operator.rs`](../proxy/tests/native_coord/federation/operator.rs)
 
-Selection: ignored by default; [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only); step matrix.os == 'ubuntu-latest'`).
+Selection: ignored by default; [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.native-changes.result == 'success' && needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || (needs.native-changes.outputs.component_tests == 'true' && needs.native-changes.outputs.storage_components_only != 'true')) && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only); step matrix.os == 'ubuntu-latest'`).
 
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::operator::remote_saved_deciding_authority_preserves_the_canonical_pending_record -- --exact --ignored`](../proxy/tests/native_coord/federation/operator.rs#L44) — `#![cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; two independently initialized native owners"]`
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::operator::remote_decisions_use_activated_authority_and_preserve_pending_on_failed_reload -- --exact --ignored`](../proxy/tests/native_coord/federation/operator.rs#L44) — `#![cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; two independently initialized native owners"]`
 Selection: ignored by default.
 
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::operator::qualified_operator_direction_and_approval_keep_b_ownership_and_independent_checks -- --exact --ignored`](../proxy/tests/native_coord/federation/operator.rs#L183) — `#![cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; two independently initialized native owners"]`
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::operator::qualified_operator_direction_and_approval_keep_b_ownership_and_independent_checks -- --exact --ignored`](../proxy/tests/native_coord/federation/operator.rs#L258) — `#![cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; two independently initialized native owners"]`
 
 <a id="witness-proxy-tests-native-coord-federation-reliability-rs"></a>
 ### [`proxy/tests/native_coord/federation/reliability.rs`](../proxy/tests/native_coord/federation/reliability.rs)
@@ -4285,7 +4285,7 @@ Selection: [project-contracts](../.github/workflows/proxy-rust.yml) (conditional
 Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.yml) (conditional CI; condition `!cancelled() && needs.native-changes.result == 'success' && needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || (needs.native-changes.outputs.component_tests == 'true' && needs.native-changes.outputs.storage_components_only != 'true')) && (github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.action != 'ready_for_review')); step needs.native-changes.outputs.rust == 'true'`); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual; condition `github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only)`).
 
 - [`tests/proxy_contracts/test_native_desktop_approvals.py::test_typed_desktop_action_binds_approval_and_keeps_preview_access_with_operator`](../tests/proxy_contracts/test_native_desktop_approvals.py#L30)
-- [`tests/proxy_contracts/test_native_desktop_approvals.py::test_interrupted_desktop_action_reports_unknown_without_replaying`](../tests/proxy_contracts/test_native_desktop_approvals.py#L200)
+- [`tests/proxy_contracts/test_native_desktop_approvals.py::test_interrupted_desktop_action_reports_unknown_without_replaying`](../tests/proxy_contracts/test_native_desktop_approvals.py#L201)
 
 <a id="witness-tests-proxy-contracts-test-native-desktop-py"></a>
 ### [`tests/proxy_contracts/test_native_desktop.py`](../tests/proxy_contracts/test_native_desktop.py)
@@ -4473,11 +4473,12 @@ Host CLI selection, ingress reload, lab recovery and ephemeral-instance process 
 - [`tests/proxy_contracts/test_native_host_cli.py`](../tests/proxy_contracts/test_native_host_cli.py)
 - [`tests/proxy_contracts/test_offline_recovery.py`](../tests/proxy_contracts/test_offline_recovery.py)
 
-Policy read, parse and compilation accounting, with active local Coord authority checks. These process fixtures exercise controlled run records and real room grants; they claim no additional BB sandbox security control.
+Policy read, parse and compilation accounting, with active local Coord and approval authority checks. These process fixtures exercise controlled run records and real grants; they claim no additional BB sandbox security control.
 
 - [`tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py`](../tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py)
 - [`tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py`](../tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py)
 - [`tests/proxy_contracts/fixtures/policy_accounting/test_coord_policy.py`](../tests/proxy_contracts/fixtures/policy_accounting/test_coord_policy.py)
+- [`tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py`](../tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py)
 
 Guest artifact publication, preparation, scheduling and supporting contracts; no additional running sandbox-control witness is claimed. These source and workflow tests remain selected by their maintained CI lanes.
 

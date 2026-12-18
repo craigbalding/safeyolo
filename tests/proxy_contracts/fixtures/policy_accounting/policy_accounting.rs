@@ -11,6 +11,19 @@ use std::{
 thread_local! { static WATCHER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static ISSUED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static COORD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+thread_local! { static APPROVAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+pub(crate) struct ApprovalScope(bool);
+pub(crate) fn approval_scope() -> ApprovalScope {
+    let scope = ApprovalScope(APPROVAL.with(|scope| scope.replace(true)));
+    event("approval_check", "enter");
+    scope
+}
+impl Drop for ApprovalScope {
+    fn drop(&mut self) {
+        APPROVAL.with(|scope| scope.set(self.0));
+    }
+}
 
 thread_local! { static GATEWAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 
@@ -79,7 +92,9 @@ pub(crate) fn event(kind: &str, site: &str) {
         );
         let ns = u128::try_from(clock.tv_sec).unwrap() * 1_000_000_000
             + u128::try_from(clock.tv_nsec).unwrap();
-        let scope = if COORD.with(|scope| scope.get()) {
+        let scope = if APPROVAL.with(|scope| scope.get()) {
+            "approval"
+        } else if COORD.with(|scope| scope.get()) {
             "coord"
         } else if GATEWAY.with(|scope| scope.get()) {
             "gateway"

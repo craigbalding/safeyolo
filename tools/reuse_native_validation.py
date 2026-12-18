@@ -32,6 +32,8 @@ WITNESSES = {
             "Test native OAuth refresh process contracts",
             "Test delegated credential expiry without application binaries",
             "Test retained delegated approval cases",
+            "Test federated approval activation",
+            "Count approval authorization reads and compilations",
             "Test support authority across four owners",
             "Count support authorization reads and compilations",
             "Test imported Codex credentials and scoped provider operations",
