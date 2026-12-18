@@ -1558,6 +1558,18 @@ survive restart while its bound inputs remain valid. Known credential expiry
 also expires a request bound to that credential. Ordinary network and inline
 credential approvals have no added pending timeout.
 
+Policy activation is the boundary specified by the
+[policy lifecycle contract](policy-lifecycle.md). During the current migration,
+approval paths still compare saved and active authority. These checks can
+observe an unactivated edit.
+[#2105 / PR #2126](https://github.com/craigbalding/safeyolo/pull/2126) owns removal
+of that approval eligibility check and this transition wording. Gateway grant
+lookups use the published policy generation and its grant view, with live
+reservation and consumption checks. The integrated
+[#2104 / PR #2125](https://github.com/craigbalding/safeyolo/pull/2125) change keeps
+the last working generation after a rejected edit and enforces declared expiry
+at decision time. Saving an edit alone does not change gateway grant authority.
+
 Terminal decisions remain inspectable. Repeating a decision returns its saved
 result; it cannot create another grant or change the chosen lifetime. A
 successful response still consumes a `once` grant under the existing gateway

@@ -600,6 +600,9 @@ offline. New collaboration requests carry their fixed request deadline.
 Denials have status `rejected`. This delivery path does not add an expiry to
 requests that have no existing approval expiry.
 
+The [policy lifecycle contract](policy-lifecycle.md) makes successful activation
+the authority boundary.
+
 Approval lists, reviewer views, decisions and route challenges use the
 successfully activated policy. Saving a revocation or narrowing does not change
 reviewer eligibility. A rejected update leaves the last working generation in

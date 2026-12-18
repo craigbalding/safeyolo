@@ -220,11 +220,15 @@ async fn remote_decisions_use_activated_authority_and_preserve_pending_on_failed
         .unwrap_err()
         .to_string();
     assert!(error.contains("403"), "{error}");
-    let approved = canonical(id);
-    assert_eq!(
-        serde_json::from_str::<Value>(&approved).unwrap()["status"],
-        "approved"
-    );
+    let mut approved: Value = serde_json::from_str(&canonical(id)).unwrap();
+    assert_eq!(approved["status"], "approved");
+    // The broker acknowledgment can arrive after the decision. Compare all
+    // other fields, and require an observed publication receipt to stay fixed.
+    let mut published_sequence = approved["result_delivery"]
+        .as_object_mut()
+        .unwrap()
+        .remove("stream_sequence")
+        .unwrap();
     denied(&remote, "read_approval", json!({"approval_id":id}), "404").await;
     for decision in ["approve", "reject", "defer"] {
         denied(
@@ -234,7 +238,19 @@ async fn remote_decisions_use_activated_authority_and_preserve_pending_on_failed
             "409",
         )
         .await;
-        assert_eq!(canonical(id), approved);
+        let mut current: Value = serde_json::from_str(&canonical(id)).unwrap();
+        let sequence = current["result_delivery"]
+            .as_object_mut()
+            .unwrap()
+            .remove("stream_sequence")
+            .unwrap();
+        assert_eq!(current, approved);
+        if published_sequence.is_null() {
+            assert!(sequence.is_null() || sequence.as_u64().is_some_and(|value| value > 0));
+            published_sequence = sequence;
+        } else {
+            assert_eq!(sequence, published_sequence);
+        }
     }
     for proxy in proxies {
         proxy.shutdown().await;

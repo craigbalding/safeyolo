@@ -15,7 +15,11 @@ and no direct external network interface. The Rust proxy owns policy,
 credential inspection, the Agent and Admin APIs, traffic evidence, and the
 read-only terminal inspector. The CLI reads and updates instance configuration,
 uses the authenticated Admin API, and displays JSON Lines (JSONL) audit events.
-The instance policy file is the source of truth for durable permissions.
+The instance policy file stores durable configuration. Runtime authority comes
+from the last successfully activated generation, together with required live
+checks. Follow the [policy lifecycle contract](policy-lifecycle.md) when changing
+policy detection, publication, expiry or authorization. Its transition guidance
+identifies consumers that still need migration.
 
 The [host execution contract](host-execution-contract.md) defines the shared
 issuer/target protocol, versioned operation package and executable contract

@@ -3613,7 +3613,7 @@ Selection: ignored by default; [focused-pr](../.github/workflows/proxy-rust.yml)
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::operator::remote_decisions_use_activated_authority_and_preserve_pending_on_failed_reload -- --exact --ignored`](../proxy/tests/native_coord/federation/operator.rs#L44) — `#![cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; two independently initialized native owners"]`
 Selection: ignored by default.
 
-- [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::operator::qualified_operator_direction_and_approval_keep_b_ownership_and_independent_checks -- --exact --ignored`](../proxy/tests/native_coord/federation/operator.rs#L242) — `#![cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; two independently initialized native owners"]`
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_coord federation::operator::qualified_operator_direction_and_approval_keep_b_ownership_and_independent_checks -- --exact --ignored`](../proxy/tests/native_coord/federation/operator.rs#L258) — `#![cfg(target_os = "linux")]`; `#[ignore = "requires pinned NATS; two independently initialized native owners"]`
 
 <a id="witness-proxy-tests-native-coord-federation-reliability-rs"></a>
 ### [`proxy/tests/native_coord/federation/reliability.rs`](../proxy/tests/native_coord/federation/reliability.rs)
