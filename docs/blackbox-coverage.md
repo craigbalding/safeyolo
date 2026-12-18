@@ -4294,9 +4294,9 @@ Selection: phase `proxy` (host); [focused-pr](../.github/workflows/proxy-rust.ym
 
 - [`tests/proxy_contracts/test_native_desktop.py::test_desktop_readiness_failures_are_distinct_private_and_cleaned_up`](../tests/proxy_contracts/test_native_desktop.py#L106)
 - [`tests/proxy_contracts/test_native_desktop.py::test_native_admin_desktop_starts_reuses_unlocks_and_closes`](../tests/proxy_contracts/test_native_desktop.py#L175)
-- [`tests/proxy_contracts/test_native_desktop.py::test_named_desktop_previews_keep_agent_run_and_connection_ownership`](../tests/proxy_contracts/test_native_desktop.py#L298)
-- [`tests/proxy_contracts/test_native_desktop.py::test_commander_desktop_uses_durable_id_and_rolls_back_owned_failures`](../tests/proxy_contracts/test_native_desktop.py#L388)
-- [`tests/proxy_contracts/test_native_desktop.py::test_preview_viewer_keeps_rejected_edits_and_loses_activated_target`](../tests/proxy_contracts/test_native_desktop.py#L478)
+- [`tests/proxy_contracts/test_native_desktop.py::test_named_desktop_previews_keep_agent_run_and_connection_ownership`](../tests/proxy_contracts/test_native_desktop.py#L304)
+- [`tests/proxy_contracts/test_native_desktop.py::test_commander_desktop_uses_durable_id_and_rolls_back_owned_failures`](../tests/proxy_contracts/test_native_desktop.py#L394)
+- [`tests/proxy_contracts/test_native_desktop.py::test_preview_viewer_keeps_rejected_edits_and_loses_activated_target`](../tests/proxy_contracts/test_native_desktop.py#L484)
 
 <a id="witness-tests-proxy-contracts-test-native-desktop-delegation-py"></a>
 ### [`tests/proxy_contracts/test_native_desktop_delegation.py`](../tests/proxy_contracts/test_native_desktop_delegation.py)

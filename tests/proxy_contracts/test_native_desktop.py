@@ -177,9 +177,15 @@ def test_native_admin_desktop_starts_reuses_unlocks_and_closes(desktop):
     i.environment["SAFEYOLO_PREVIEW_SCREEN_SIZE"] = "1920x1080"
     i.restart()
     (root / "config.toml").unlink()
-    # Standalone ingress has no run binding. It must not mint desktop authority.
-    i.action("POST", "/desktop/present", {}, status=403)
-    assert i.admin("GET", "/admin/approvals")["approvals"] == []
+    # Withhold the owned run binding so this request cannot mint authority.
+    context_path = root / "agents/alice/config-share/host-launch-context.json"
+    context = context_path.read_bytes()
+    context_path.unlink()
+    try:
+        i.action("POST", "/desktop/present", {}, status=403)
+        assert i.admin("GET", "/admin/approvals")["approvals"] == []
+    finally:
+        context_path.write_bytes(context)
     (root / "agents/alice/current-launch.json").write_text(json.dumps({"agent_id": ALICE, "name": "alice", "state": "exited"}))
     first = present(i, "alice")
     assert first["agent_id"] == ALICE and first["reused"] is False
