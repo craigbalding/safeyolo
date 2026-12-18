@@ -1750,6 +1750,7 @@ async fn narrowing_revokes_new_connect_admission_but_does_not_tear_down_an_opaqu
     let mut input = proposal(&f);
     input["delegation"]["scopes"][0]["actions"] = json!(["request", "connect"]);
     let (mut input, revision) = delegate(&f, input).await;
+    eprintln!("CONNECT denial before initial approval");
     let blocked = f.request("worker", f.address, "CONNECT", "/", "").await;
     assert_eq!(blocked.status, 428);
     assert_eq!(
@@ -1796,6 +1797,7 @@ async fn narrowing_revokes_new_connect_admission_but_does_not_tear_down_an_opaqu
             .status,
         409
     );
+    eprintln!("CONNECT denial after delegation narrowed to request");
     assert_eq!(
         f.request("worker", f.address, "CONNECT", "/", "")
             .await
