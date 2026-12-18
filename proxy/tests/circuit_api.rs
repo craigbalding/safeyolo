@@ -22,6 +22,8 @@ const NOW: f64 = 1000.;
 fn frozen_circuit_api_rows_match_actual_source_hooks() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .unwrap()
+        .parent()
         .unwrap();
     let python_path = format!(
         "{0}/cli/src:{0}",

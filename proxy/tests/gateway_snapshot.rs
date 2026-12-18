@@ -22,7 +22,7 @@ fn definitions() -> Vec<(String, String)> {
             "minifuse.yaml".into(),
             std::fs::read_to_string(format!(
                 "{}/../cli/src/safeyolo/services/minifuse.yaml",
-                env!("CARGO_MANIFEST_DIR")
+                concat!(env!("CARGO_MANIFEST_DIR"), "/..")
             ))
             .unwrap(),
         ),
@@ -580,7 +580,7 @@ fn malformed_callback_prefix_is_an_explicit_inactive_compatibility_gap() {
 fn bound_routes_and_runtime_contracts_share_the_same_loaded_document() {
     let source = std::fs::read_to_string(format!(
         "{}/../cli/src/safeyolo/services/minifuse.yaml",
-        env!("CARGO_MANIFEST_DIR")
+        concat!(env!("CARGO_MANIFEST_DIR"), "/..")
     ))
     .unwrap();
     let registry =
@@ -669,7 +669,7 @@ fn bound_routes_and_runtime_contracts_share_the_same_loaded_document() {
             "X-Auth-Token",
             false
         )),
-        "compatibility:ContractBinding"
+        "OPERATION_NOT_GRANTABLE"
     );
 }
 
@@ -803,6 +803,8 @@ with tempfile.TemporaryDirectory() as temporary:
 json.dump(rows,sys.stdout)
 "#;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
         .parent()
         .unwrap();
     let python = std::env::var("SAFEYOLO_POLICY_PYTHON").expect("Python oracle interpreter");
@@ -1029,13 +1031,13 @@ fn temporal_cases() -> Vec<Value> {
             None,
         ),
         make(
-            "malformed mapping unused",
+            "malformed mapping with discovery",
             "3",
             "GET",
             "/discovery",
             json!([]),
             "",
-            "selected",
+            "OPERATION_NOT_GRANTABLE",
             None,
         ),
         make(
@@ -1045,49 +1047,52 @@ fn temporal_cases() -> Vec<Value> {
             "/items?name=x",
             json!([]),
             "",
-            "compatibility:ContractBinding",
+            "OPERATION_NOT_GRANTABLE",
             None,
         ),
         make(
-            "malformed mapping header first",
+            "malformed mapping with header",
             "3",
             "POST",
             "/items?name=x",
             json!([["X-Unknown", "x"]]),
             "",
-            "TRANSPORT_HEADER_DENIED",
+            "OPERATION_NOT_GRANTABLE",
             None,
         ),
         make(
-            "malformed mapping unknown first",
+            "malformed mapping with unknown query",
             "3",
             "POST",
             "/items?unknown=x&name=x",
             json!([]),
             "",
-            "CONTRACT_VIOLATION",
-            Some("unknown"),
+            "OPERATION_NOT_GRANTABLE",
+            None,
         ),
         make(
-            "malformed mapping content type first",
+            "malformed mapping with content type",
             "3",
             "POST",
             "/items",
             json!([["Content-Type", "text/plain"]]),
             "{}",
-            "TRANSPORT_CONTENT_TYPE",
+            "OPERATION_NOT_GRANTABLE",
             None,
         ),
     ];
-    for field in ["template", "grantable_operations"] {
+    for (field, expected) in [
+        ("template", "selected"),
+        ("grantable_operations", "OPERATION_NOT_GRANTABLE"),
+    ] {
         let mut case = make(
-            "compiler-only malformed field",
+            &format!("malformed {field}"),
             "{approved: chosen}",
             "POST",
             "/items?name=chosen",
             json!([]),
             "",
-            "selected",
+            expected,
             None,
         );
         case["compiler_field"] = json!(field);
@@ -1255,6 +1260,8 @@ with tempfile.TemporaryDirectory() as temporary:
 json.dump(results,sys.stdout)
 "#;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
         .parent()
         .unwrap();
     let mut child =

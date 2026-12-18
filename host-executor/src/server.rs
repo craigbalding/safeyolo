@@ -168,6 +168,10 @@ pub fn load(config: &Path, state: &Path) -> Result<Configuration, Refusal> {
 }
 
 pub fn command(args: Vec<String>) -> Result<(), Refusal> {
+    #[cfg(target_os = "linux")]
+    if crate::linux::rust_build::select_command(&args)? {
+        return Ok(());
+    }
     #[cfg(unix)]
     if crate::enrolment::command(&args)? {
         return Ok(());
@@ -185,6 +189,10 @@ pub fn command(args: Vec<String>) -> Result<(), Refusal> {
         #[cfg(unix)]
         println!(
             "serve uses STATE/control.sock for the shared signed HTTP routes.\nLinux requires pinned bubblewrap and delegated cgroup v2 memory/pids controls, with permission to place jobs from the executor's current cgroup.\nmacOS requires Seatbelt and explicit broader memory and executor_restart authority; a controller crash can leave work running until recovery. Multi-process operations also require broader processes authority, launchd and macOS 14.4 or later. Their kernel coalition retains descendants across fork/exec, posix_spawn and group/session changes. Process count and memory are polled. Cancellation and restart use generation-bound signals and release concurrency after coalition quiescence; prior effects remain uncertain."
+        );
+        #[cfg(target_os = "linux")]
+        println!(
+            "artifact-select --root ADOPTED_ARTIFACT_ROOT --key SHA256 --index NUMBER --output FIXED_TEST_PATH copies verified bytes for a separately bounded test operation. Gateway callers need the adopted artifact-selection and test code classes; this helper grants no path authority."
         );
         #[cfg(windows)]
         println!(
@@ -402,30 +410,18 @@ pub(crate) fn connection(
             std::thread::spawn(move || {
                 #[cfg(windows)]
                 let _executing = executing;
-                // Admission does not freeze an issuer's authority for a later
-                // dispatch. Reload the protected owners immediately before
-                // begin reauthenticates the retained original request.
-                match load_selected(&config, &state, &original) {
-                    Ok(current) => {
-                        let mut protected = vec![config, state];
-                        if let Some(https) = &current.https {
-                            protected
-                                .extend([https.certificate.clone(), https.private_key.clone()]);
-                        }
-                        if let Err(error) =
-                            current
-                                .native
-                                .execute(&current.target, ledger, &job_id, &protected)
-                        {
-                            eprintln!("{job_id}: {error}");
-                        }
-                    }
-                    Err(error) => {
-                        match ledger.lock() {
-                            Ok(mut ledger) => {
+                if let Err(error) = dispatch(&config, &state, &original, ledger.clone(), &job_id) {
+                    if let Ok(mut ledger) = ledger.lock() {
+                        if let Ok(receipt) = ledger.observe(&job_id) {
+                            if matches!(receipt.state, JobState::Admitted | JobState::Queued) {
+                                let next = if receipt.cancellation_requested {
+                                    JobState::Cancelled
+                                } else {
+                                    JobState::Failed
+                                };
                                 if let Err(record_error) = ledger.finish(
                                     &job_id,
-                                    JobState::Failed,
+                                    next,
                                     true,
                                     now(),
                                     format!("no process launched: {error}"),
@@ -433,10 +429,9 @@ pub(crate) fn connection(
                                     eprintln!("{job_id}: {record_error}");
                                 }
                             }
-                            Err(lock_error) => eprintln!("{job_id}: {lock_error}"),
                         }
-                        eprintln!("{job_id}: {error}");
                     }
+                    eprintln!("{job_id}: {error}");
                 }
             });
         }
@@ -453,6 +448,91 @@ pub(crate) fn connection(
     write!(output, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).map_err(unavailable)?;
     output.write_all(&body).map_err(unavailable)?;
     output.flush().map_err(unavailable)
+}
+
+fn dispatch(
+    config: &Path,
+    state: &Path,
+    original: &Configuration,
+    ledger: Arc<Mutex<Ledger>>,
+    job_id: &str,
+) -> Result<(), Refusal> {
+    #[cfg(target_os = "linux")]
+    let mut staged = None;
+    loop {
+        // Refresh protected policy at every pending check and immediately before
+        // begin reauthenticates the original signed request. A lost connection
+        // never releases the process owner's reservation.
+        let current = load_selected(config, state, original)?;
+        let mut protected = vec![config.to_owned(), state.to_owned()];
+        if let Some(https) = &current.https {
+            protected.extend([https.certificate.clone(), https.private_key.clone()]);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let NativeRuntime::Linux(runtime) = &current.native;
+            if let Some(build) = &runtime.rust_build {
+                let receipt = ledger.lock().map_err(unavailable)?.observe(job_id)?;
+                if receipt.prepared.invocation.operation_id == build.operation_id {
+                    ledger.lock().map_err(unavailable)?.queued_authorized(
+                        &current.target,
+                        job_id,
+                        now(),
+                    )?;
+                    if staged.is_none() {
+                        staged = Some(build.stage(
+                            &current.target.package.operations[&build.operation_id],
+                            &receipt,
+                        )?);
+                        continue;
+                    }
+                    let staged = staged.as_ref().expect("staged build");
+                    if let Some(cached) = build.cached(staged)? {
+                        ledger.lock().map_err(unavailable)?.complete_cached(
+                            &current.target,
+                            job_id,
+                            cached,
+                            now(),
+                        )?;
+                        build.discard_snapshot(staged)?;
+                        return Ok(());
+                    }
+                    let started = ledger.lock().map_err(unavailable)?.begin_queued(
+                        &current.target,
+                        job_id,
+                        now(),
+                    )?;
+                    if let Some(receipt) = started {
+                        protected.extend([build.snapshots.clone(), build.artifacts.clone()]);
+                        let result = build.execute(
+                            runtime,
+                            &current.target,
+                            ledger.clone(),
+                            receipt,
+                            staged,
+                            &protected,
+                        );
+                        if ledger
+                            .lock()
+                            .map_err(unavailable)?
+                            .observe(job_id)?
+                            .native
+                            .as_ref()
+                            .is_some_and(|n| n.processes_stopped)
+                        {
+                            build.discard_snapshot(staged)?;
+                        }
+                        return result;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+            }
+        }
+        return current
+            .native
+            .execute(&current.target, ledger, job_id, &protected);
+    }
 }
 
 fn load_selected(

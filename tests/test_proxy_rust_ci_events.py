@@ -214,7 +214,11 @@ def test_quick_acquisition_finishes_before_any_cargo_compilation():
         assert not step.get("continue-on-error")
     nats = next(step for step in steps if step.get("name") == "Prepare the pinned NATS test binary")
     consumer = next(step for step in steps if step.get("name") == "Test current native Coord fixture boundaries")
-    assert nats["if"] == consumer["if"] == "needs.native-changes.outputs.rust == 'true'"
+    assert nats["if"] == (
+        "needs.native-changes.outputs.rust == 'true' || "
+        "needs.native-changes.outputs.runtime_integration_tests == 'true'"
+    )
+    assert consumer["if"] == "needs.native-changes.outputs.rust == 'true'"
     assert "from safeyolo.coord.nats_runtime import ensure_binary" in nats["run"]
     assert "binary = ensure_binary()" in nats["run"]
     assert "SAFEYOLO_COORD_NATS_BINARY={binary}" in nats["run"]
@@ -457,13 +461,14 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
         "Test native desktop and approval process contracts"
     )
     native = steps["Test focused runtime logic"]
-    assert native["if"] == "needs.native-changes.outputs.runtime_private_tests == 'true'"
+    assert native["if"] == ("needs.native-changes.outputs.runtime_private_tests == 'true' || "
+                            "needs.native-changes.outputs.runtime_integration_tests == 'true'")
     assert steps["Check Rust formatting and lint"]["if"] == (
-        "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || "
-        "needs.native-changes.outputs.component_tests == 'true'")
+        "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || "
+        "needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'")
     assert steps["Install the pinned Rust toolchain"]["if"] == (
         "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || "
-        "needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'"
+        "needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'"
     )
     cli_build = steps["Build Linux production inputs"]
     cli_check = steps["Record the native CLI contract witness"]
@@ -640,7 +645,10 @@ def test_focused_native_boundaries_preserve_component_and_caller_failures(tmp_pa
     result = subprocess.run(
         ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", focused["run"]],
         cwd=tmp_path, capture_output=True, text=True,
-        env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path), FIXTURE_CALLS=str(calls), FIXTURE_EXIT="23" if failure else "0"),
+        env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
+                 RUST_SOURCE="true", COMPONENT_TESTS="false", RUNTIME_PRIVATE_TESTS="true",
+                 RUNTIME_INTEGRATION_TESTS="false", RUNTIME_TEST_TARGETS="[]",
+                 FIXTURE_CALLS=str(calls), FIXTURE_EXIT="23" if failure else "0"),
         timeout=10,
     )
     assert result.returncode == (23 if failure else 0), result.stderr
@@ -667,9 +675,12 @@ def test_private_runtime_step_refuses_missing_test_witnesses(tmp_path, missing):
     cargo.write_text(f"#!/bin/sh\ncat {shlex.quote(str(report))}\n")
     cargo.chmod(0o755)
     result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path,
-                            env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path)),
+                            env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
+                                     RUST_SOURCE="true", COMPONENT_TESTS="false", RUNTIME_PRIVATE_TESTS="true",
+                                     RUNTIME_INTEGRATION_TESTS="false", RUNTIME_TEST_TARGETS="[]"),
                             capture_output=True, text=True, timeout=10)
     assert result.returncode == 1, (result.stdout, result.stderr)
+    assert (tmp_path / "runtime-unit-tests.txt").read_text() == report.read_text()
 
 
 
@@ -1528,7 +1539,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
         "coord_tests", "coord_timeline_only", "project", "cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "operator_cli_component_tests", "operator_cli_no_default_tests",
         "shared_linux_process", "shared_linux_coord",
         "project_source", "project_tests", "project_launch_tests", "project_coord_tests", "guest_verifier", "gateway_tests",
-        "proxy_dependency_tests", "runtime_private_tests", "component_tests", "gateway_refresh_tests",
+        "proxy_dependency_tests", "delegated_expiry_tests", "runtime_private_tests", "runtime_integration_tests", "runtime_test_targets", "component_tests", "gateway_refresh_tests",
         "inspection_tests", "audit_tests", "archive_tests", "boot_tests", "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests",
         "reuse_linux", "reuse_macos", "reuse_macos_coord", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
         "reuse_policy", "reuse_project", "reuse_process_linux", "reuse_process_macos",
@@ -2671,3 +2682,14 @@ for index, value in enumerate(args[:-1]):
         assert all((binaries / name).is_file() for name in ("safeyolo", "safeyolo-proxy", "safeyolo-coord"))
     else:
         assert not (binaries / "safeyolo-coord").exists()
+
+
+
+def test_dependency_parser_completion_keeps_five_modules_in_the_runtime_package():
+    from scripts import validate_rust_dependencies
+
+    assert validate_rust_dependencies._product_parser_completion_args() == [
+        "test", "--manifest-path", "proxy/runtime/Cargo.toml", "--test", "runtime_http", "--",
+        "request_completion_h1::", "request_completion_h2::", "response_completion_h1::",
+        "response_completion_h2::", "response_head_capture::", "--test-threads=1", "--nocapture",
+    ]

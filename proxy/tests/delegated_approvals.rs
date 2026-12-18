@@ -2,7 +2,7 @@
 //! proof of guest isolation or model-visible reviewer attention.
 #![cfg(target_os = "linux")]
 use serde_json::{Value, json};
-use std::{fs, sync::Arc, time::Duration};
+use std::{fs, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     time::timeout,
@@ -26,105 +26,10 @@ mod service_authorization;
 mod shared_approval_fixture;
 mod test_owned_endpoint;
 use shared_approval_fixture::*;
-const PEER_ID: &str = "ag-33333333333333333333333333333333";
-
-struct Backend(std::process::Child);
-impl Drop for Backend {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-fn runs(fixture: &Fixture) -> std::process::Child {
-    bound_runs(
-        fixture,
-        "0123456789abcdef0123456789abcdef",
-        &[
-            ("worker", WORKER_ID),
-            ("helper", HELPER_ID),
-            ("peer", PEER_ID),
-        ],
-    )
-}
-fn bound_runs(fixture: &Fixture, generation: &str, agents: &[(&str, &str)]) -> std::process::Child {
-    use std::os::unix::process::CommandExt;
-    // Resolve the installed runtime before selecting the synthetic backend name.
-    let selected = std::process::Command::new("python3")
-        .args(["-c", "import sys; print(sys.executable)"])
-        .output()
-        .unwrap();
-    assert!(selected.status.success());
-    let python = std::str::from_utf8(&selected.stdout).unwrap().trim();
-    let mut command = std::process::Command::new(python);
-    command
-        .arg0("runsc-sandbox")
-        .args([
-            "-c",
-            "import time; time.sleep(300)",
-            "boot",
-            &format!("safeyolo-{generation}"),
-            "--root",
-        ])
-        .arg(fixture.root.path().join("run"));
-    let backend = command.spawn().unwrap();
-    let pid = backend.id();
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
-    let birth = stat
-        .rsplit_once(')')
-        .unwrap()
-        .1
-        .split_whitespace()
-        .nth(19)
-        .unwrap();
-    let token = format!(
-        "linux:{}:{pid}:{birth}",
-        fs::read_to_string("/proc/sys/kernel/random/boot_id")
-            .unwrap()
-            .trim()
-    );
-    for (name, id) in agents {
-        let directory = fixture.root.path().join("agents").join(name);
-        fs::create_dir_all(directory.join("config-share")).unwrap();
-        fs::write(directory.join("runtime.json"),json!({"name":name,"agent_id":id,"run_id":generation,"state":"running","backend_pid":pid,"backend_token":token}).to_string()).unwrap();
-        fs::write(
-            directory.join("config-share/host-launch-context.json"),
-            json!({"agent_id":id,"generation":generation}).to_string(),
-        )
-        .unwrap();
-    }
-    backend
-}
-fn proposal(fixture: &Fixture) -> Value {
-    json!({"expected_revision":null,"delegation":{
-        "reviewers":[{"name":"helper","agent_id":HELPER_ID},{"name":"peer","agent_id":PEER_ID}],
-        "beneficiaries":[{"name":"worker","agent_id":WORKER_ID}],
-        "scopes":[{"type":"network_egress","host":fixture.address.ip().to_string(),"ports":[fixture.address.port()],"all_ports":false,"actions":["request"]}],
-        "expires_at":null,"grant_seconds":null,"gateway_once":true,"acknowledgment":null}})
-}
-async fn delegate(fixture: &Fixture, mut input: Value) -> (Value, String) {
-    let preview = fixture
-        .admin(
-            "POST",
-            "/admin/approval-delegations/local/preview",
-            Some(input.clone()),
-        )
-        .await;
-    assert_eq!(preview.status, 200, "{}", preview.json());
-    let revision = preview.json()["revision"].as_str().unwrap().to_owned();
-    input["delegation"] = preview.json()["after"].clone();
-    input["delegation"]["acknowledgment"] = json!(revision);
-    input["authority"] = preview.json()["authority"].clone();
-    let applied = fixture
-        .admin(
-            "POST",
-            "/admin/approval-delegations/local/apply",
-            Some(input.clone()),
-        )
-        .await;
-    assert_eq!(applied.status, 200, "{}", applied.json());
-    (input, revision)
-}
-
+#[allow(dead_code)]
+#[path = "support/delegated_approvals.rs"]
+mod delegation_fixture;
+use delegation_fixture::*;
 #[tokio::test]
 async fn approval_preview_shows_scoped_deciding_effects_without_inventing_guest_control() {
     let f = Fixture::new().await;
@@ -163,50 +68,6 @@ async fn approval_preview_shows_scoped_deciding_effects_without_inventing_guest_
     );
     f.stop().await;
 }
-async fn decide(f: &Fixture, reviewer: &str, id: &str, decision: &str, option: &str) -> Reply {
-    f.agent(
-        reviewer,
-        "POST",
-        &format!("/approvals/{id}/resolve"),
-        Some(json!({"delegation":"local","decision":decision,"option":option})),
-    )
-    .await
-}
-async fn origin(listener: Arc<tokio::net::TcpListener>) -> Vec<u8> {
-    origin_with_status(listener, 200).await
-}
-async fn origin_with_status(listener: Arc<tokio::net::TcpListener>, status: u16) -> Vec<u8> {
-    let (mut stream, _) = timeout(Duration::from_secs(5), listener.accept())
-        .await
-        .unwrap()
-        .unwrap();
-    let mut bytes = vec![];
-    while !bytes.windows(4).any(|w| w == b"\r\n\r\n") {
-        let mut buffer = [0; 2048];
-        let n = stream.read(&mut buffer).await.unwrap();
-        assert!(n > 0);
-        bytes.extend_from_slice(&buffer[..n]);
-    }
-    stream
-        .write_all(
-            format!(
-                "HTTP/1.1 {status} Fixture\r\nContent-Length: 6\r\nConnection: close\r\n\r\norigin"
-            )
-            .as_bytes(),
-        )
-        .await
-        .unwrap();
-    bytes
-}
-async fn no_origin(f: &Fixture) {
-    assert!(
-        timeout(Duration::from_millis(30), f.origin.accept())
-            .await
-            .is_err(),
-        "forbidden origin effect"
-    );
-}
-
 #[tokio::test]
 async fn delegated_network_race_retry_revocation_and_same_name_controls() {
     let f = Fixture::new().await;
@@ -693,26 +554,6 @@ async fn delegated_credentials_are_run_scoped_and_never_change_the_shared_baseli
     );
     no_origin(&f).await;
     f.stop().await;
-}
-
-async fn assert_grant_readback(f: &Fixture, id: &str, option: &str, active: bool) -> Value {
-    let canonical = f
-        .admin("GET", &format!("/admin/approvals/{id}"), None)
-        .await
-        .json();
-    assert_eq!(canonical["status"], "approved", "{canonical}");
-    assert_eq!(canonical["grant_active"], active, "{canonical}");
-    let before = f.source();
-    let repeated = decide(f, "peer", id, "approve", option).await;
-    assert_eq!(repeated.status, 200, "{}", repeated.json());
-    assert_eq!(repeated.json()["status"], "approved");
-    assert_eq!(repeated.json()["grant_active"], active);
-    assert_eq!(
-        f.source(),
-        before,
-        "terminal resolution issued access again"
-    );
-    canonical
 }
 
 #[tokio::test]
@@ -1387,11 +1228,11 @@ async fn host_gateway_credential_approval_keeps_its_token_and_reaches_subscripti
     fs::write(f.root.path().join("services/subscription.yaml"), format!(
         "schema_version: 1\nname: subscription\ndefault_host: {host}\nauth:\n  type: bearer\n  allow_http: true\n  refresh_on_401: true\ncapabilities:\n  inference:\n    routes:\n      - methods: [GET]\n        path: /marker\n")).unwrap();
     assert!(f.proxy.reload_services_if_changed().await.unwrap());
-    // Keep ordinary bearer detection enabled. The synthetic provider has a
-    // detection rule. The internal sgw token is consumed by gateway selection;
-    // the refreshed provider value must still obtain credential approval.
+    // Imported subscriptions skip the default unknown-credential prompt. An
+    // explicit operator rule still requires approval of the refreshed value.
+    // The internal sgw token is consumed before provider credential detection.
     let source = format!(
-        "{}\n[credential.fixture-provider]\nmatch=['synthetic-subscription-[a-z]+']\nheaders=['authorization']\nallowed_hosts=['{host}']\n",
+        "{}\n[credential.fixture-provider]\nmatch=['synthetic-subscription-[a-z]+']\nheaders=['authorization']\nallowed_hosts=['{host}']\n[[hosts.'{host}'.rules]]\naction='credential:use'\nresource='{host}/*'\neffect='prompt'\ncondition={{credential='fixture-provider:*'}}\n",
         f.source()
             .replace("egress='prompt'", "egress='allow'")
             .replace("enabled=false", "enabled=true")
@@ -1909,6 +1750,7 @@ async fn narrowing_revokes_new_connect_admission_but_does_not_tear_down_an_opaqu
     let mut input = proposal(&f);
     input["delegation"]["scopes"][0]["actions"] = json!(["request", "connect"]);
     let (mut input, revision) = delegate(&f, input).await;
+    eprintln!("CONNECT denial before initial approval");
     let blocked = f.request("worker", f.address, "CONNECT", "/", "").await;
     assert_eq!(blocked.status, 428);
     assert_eq!(
@@ -1955,6 +1797,7 @@ async fn narrowing_revokes_new_connect_admission_but_does_not_tear_down_an_opaqu
             .status,
         409
     );
+    eprintln!("CONNECT denial after delegation narrowed to request");
     assert_eq!(
         f.request("worker", f.address, "CONNECT", "/", "")
             .await
@@ -2126,87 +1969,6 @@ async fn delegation_edits_and_decisions_keep_spent_budgets_and_explicit_denials(
 }
 
 #[tokio::test]
-async fn delegation_expiry_bounds_a_credential_grant_without_policy_reload() {
-    let f = Fixture::new().await;
-    let _backend = Backend(runs(&f));
-    f.apply(
-        &f.source()
-            .replace("egress='prompt'", "egress='allow'")
-            .replace("enabled=false", "enabled=true"),
-    )
-    .await;
-    let header = format!("Authorization: Bearer {SECRET}\r\n");
-    let blocked = f
-        .request("worker", f.address, "GET", "/credential", &header)
-        .await;
-    assert_eq!(blocked.status, 428);
-    let id = blocked.id();
-    let canonical = f
-        .admin("GET", &format!("/admin/approvals/{id}"), None)
-        .await
-        .json();
-    let mut input = proposal(&f);
-    input["delegation"]["scopes"] = json!([{"type":"credential","host":f.address.ip().to_string(),"fingerprints":canonical["action"]["credentials"]}]);
-    let expiry = (time::OffsetDateTime::now_utc()
-        .replace_nanosecond(0)
-        .unwrap()
-        + time::Duration::seconds(3))
-    .format(&time::format_description::well_known::Rfc3339)
-    .unwrap();
-    input["delegation"]["expires_at"] = json!(expiry);
-    delegate(&f, input).await;
-    assert_eq!(
-        decide(&f, "helper", &id, "approve", "run").await.status,
-        200
-    );
-    let issued = assert_grant_readback(&f, &id, "run", true).await;
-    assert_eq!(issued["result"]["issued_access"]["expires_at"], expiry);
-    let observer = tokio::spawn(origin(f.origin.clone()));
-    assert_eq!(
-        f.request("worker", f.address, "POST", "/other-operation", &header)
-            .await
-            .status,
-        200
-    );
-    observer.await.unwrap();
-    let source = f.source();
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        let view = f
-            .admin("GET", &format!("/admin/approvals/{id}"), None)
-            .await
-            .json();
-        if view["grant_active"] == false {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "delegation expiry was not enforced"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert_eq!(
-        f.request("worker", f.address, "POST", "/other-operation", &header)
-            .await
-            .status,
-        428
-    );
-    assert_eq!(
-        decide(&f, "helper", &id, "approve", "run").await.status,
-        409
-    );
-    assert_eq!(f.source(), source);
-    assert_eq!(
-        f.admin("GET", "/admin/approval-delegations", None)
-            .await
-            .json()["delegations"][0]["active"],
-        false
-    );
-    no_origin(&f).await;
-    f.stop().await;
-}
-
-#[tokio::test]
 async fn unavailable_attention_equivalent_requests_and_old_events_preserve_canonical_authority() {
     use std::io::Write;
     let mut f = Fixture::new().await;
@@ -2334,7 +2096,7 @@ async fn native_inspect_reconnects_to_canonical_pending_and_operator_resolution(
     };
     fn screen(terminal: &mut fs::File) -> String {
         let mut output = Vec::new();
-        while !output.ends_with(b"inspect> ") {
+        while !output.ends_with(b"Choice [q]: ") {
             let mut descriptor = libc::pollfd {
                 fd: terminal.as_raw_fd(),
                 events: libc::POLLIN,
@@ -2356,8 +2118,9 @@ async fn native_inspect_reconnects_to_canonical_pending_and_operator_resolution(
     let _backend = Backend(runs(&f));
     delegate(&f, proposal(&f)).await;
     let blocked = f.network("worker", f.address).await;
+    let request_id = blocked.id();
     let id = f
-        .admin("GET", &format!("/admin/approvals/{}", blocked.id()), None)
+        .admin("GET", &format!("/admin/approvals/{request_id}"), None)
         .await
         .json()["approval_id"]
         .as_str()
@@ -2370,6 +2133,12 @@ async fn native_inspect_reconnects_to_canonical_pending_and_operator_resolution(
     .unwrap();
     fs::write(f.root.path().join("config.toml"), "admin_port=0\nadmin_api_token_file='admin_token'\npolicy_file='policy.toml'\nreadiness_file='ready.json'\naudit_log_path='audit.jsonl'\n").unwrap();
     let (mut master, mut slave) = (-1, -1);
+    let window = libc::winsize {
+        ws_row: 24,
+        ws_col: 160,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
     assert_eq!(
         unsafe {
             libc::openpty(
@@ -2377,7 +2146,7 @@ async fn native_inspect_reconnects_to_canonical_pending_and_operator_resolution(
                 &mut slave,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
-                std::ptr::null_mut(),
+                &window,
             )
         },
         0
@@ -2395,9 +2164,15 @@ async fn native_inspect_reconnects_to_canonical_pending_and_operator_resolution(
             .spawn()
             .unwrap(),
     );
-    assert!(screen(&mut terminal).contains("Agent: worker"));
+    let selected = screen(&mut terminal);
+    assert!(selected.lines().any(|line| line == "worker"));
+    assert!(selected.contains("Requests needing review: 1"));
     terminal.write_all(b"pending\n").unwrap();
-    assert!(screen(&mut terminal).contains(&format!("\"approval_id\": \"{id}\"")));
+    let visible_pending = screen(&mut terminal);
+    assert!(
+        visible_pending.contains(&id),
+        "pending approval {id} absent from inspector output: {visible_pending:?}"
+    );
     let Fixture {
         root,
         proxy,
@@ -2421,11 +2196,15 @@ async fn native_inspect_reconnects_to_canonical_pending_and_operator_resolution(
         admin: ready["admin_port"].as_u64().unwrap().try_into().unwrap(),
     };
     terminal.write_all(b"pending\n").unwrap();
-    assert!(screen(&mut terminal).contains(&format!("\"approval_id\": \"{id}\"")));
+    let visible_pending = screen(&mut terminal);
+    assert!(
+        visible_pending.contains(&id),
+        "pending approval {id} absent from inspector output: {visible_pending:?}"
+    );
     terminal
         .write_all(format!("approve {id}\n").as_bytes())
         .unwrap();
-    assert!(screen(&mut terminal).contains("Status: approved"));
+    assert!(screen(&mut terminal).contains(&format!("Request {request_id}: approved")));
     assert_eq!(
         f.admin("GET", &format!("/admin/approvals/{id}"), None)
             .await
@@ -2433,7 +2212,9 @@ async fn native_inspect_reconnects_to_canonical_pending_and_operator_resolution(
         "approved"
     );
     terminal.write_all(b"pending\n").unwrap();
-    assert!(!screen(&mut terminal).contains(&format!("\"approval_id\": \"{id}\"")));
+    let cleared = screen(&mut terminal);
+    assert!(cleared.contains("No pending approvals for this selection."));
+    assert!(!cleared.contains(&id));
     terminal.write_all(b"quit\n").unwrap();
     drop(inspector);
     let observer = tokio::spawn(origin(f.origin.clone()));

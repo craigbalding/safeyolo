@@ -566,6 +566,7 @@ adapter = "Independent service/socket observations distinguish helper lifetime f
 paths = ["proxy/tests/host_execution.rs"]
 controls = ["BB-38"]
 kind = "cargo"
+package = "safeyolo-proxy-runtime"
 target = "host_execution"
 module = ""
 owner = "proxy/tests/host_execution.rs"
@@ -1418,9 +1419,10 @@ controls = ["BB-07", "BB-08", "BB-12"]
 kind = "cargo"
 scope = "Native HTTP; host process; controlled credentials and upstream origins"
 adapter = "Real proxy wire with controlled credential/provider adapters"
-target = "credential_http"
+package = "safeyolo-proxy-runtime"
+target = "credential_http_runtime"
 module = "boundary"
-owner = "proxy/tests/credential_http.rs"
+owner = "proxy/tests/credential_http_runtime.rs"
 
 [[witnesses]]
 paths = ["proxy/tests/credential_http/ghcr.rs"]
@@ -1428,9 +1430,10 @@ controls = ["BB-07"]
 kind = "cargo"
 scope = "Native HTTP; host process; controlled credentials and upstream origins"
 adapter = "Real proxy wire with controlled credential/provider adapters"
-target = "credential_http"
+package = "safeyolo-proxy-runtime"
+target = "credential_http_runtime"
 module = "ghcr"
-owner = "proxy/tests/credential_http.rs"
+owner = "proxy/tests/credential_http_runtime.rs"
 
 [[out_of_scope]]
 paths = ["tests/test_guest_helper_build.py", "tests/test_guest_inputs.py", "tests/test_guest_maintenance_probe.py", "tests/test_guest_oci_publisher.py", "tests/test_guest_promotion.py", "tests/test_guest_release_auth.py", "tests/test_guest_scheduling.py", "tests/test_guest_signatures.py", "tests/test_guest_smoke_upload.py", "tests/test_guest_test_packages.py"]
@@ -1558,9 +1561,10 @@ adapter = "Owned HTTP origins; real native executable"
 paths = ["proxy/tests/network_guard.rs"]
 controls = ["BB-39"]
 kind = "cargo"
-target = "network_guard"
-module = ""
-owner = "proxy/tests/network_guard.rs"
+package = "safeyolo-proxy-runtime"
+target = "runtime_controls"
+module = "network_guard"
+owner = "proxy/component-tests/runtime/runtime_controls.rs"
 scope = "Controlled network-guard decisions"
 adapter = "Real guard ordering over homoglyph, identity and budget gates; no network"
 
@@ -1568,9 +1572,10 @@ adapter = "Real guard ordering over homoglyph, identity and budget gates; no net
 paths = ["proxy/tests/host_names.rs"]
 controls = ["BB-39"]
 kind = "cargo"
-target = "host_names"
-module = ""
-owner = "proxy/tests/host_names.rs"
+package = "safeyolo-proxy-runtime"
+target = "runtime_host"
+module = "host_names"
+owner = "proxy/component-tests/runtime/runtime_host.rs"
 scope = "Decoded host-name handoff to the network guard"
 adapter = "Production codec and guard; no network"
 
@@ -1589,9 +1594,10 @@ adapter = "Checked-in name tables and witnesses; no network"
 paths = ["proxy/tests/credentials.rs"]
 controls = ["BB-40"]
 kind = "cargo"
-target = "credentials"
-module = ""
-owner = "proxy/tests/credentials.rs"
+package = "safeyolo-proxy-runtime"
+target = "runtime_credentials"
+module = "credentials"
+owner = "proxy/component-tests/runtime/runtime_credentials.rs"
 scope = "Host credential store files, keys and passphrase unlock"
 adapter = "Real encrypted store files in temporary directories"
 
@@ -1610,9 +1616,10 @@ adapter = "Private detector checks and opt-in Python oracle; no policy authority
 paths = ["proxy/tests/credential_guard.rs"]
 controls = ["BB-40"]
 kind = "cargo"
-target = "credential_guard"
-module = ""
-owner = "proxy/tests/credential_guard.rs"
+package = "safeyolo-proxy-runtime"
+target = "runtime_credentials"
+module = "credential_guard"
+owner = "proxy/component-tests/runtime/runtime_credentials.rs"
 scope = "Credential guard extraction and evidence"
 adapter = "Controlled requests; fingerprints checked without retained secret values"
 
@@ -1815,3 +1822,14 @@ controls = ["BB-08"]
 kind = "pytest"
 scope = "Native Linux CLI/proxy processes, owned HTTP origins and encrypted credential state; no installed guest or external provider"
 adapter = "Real service approval, held OAuth response, shared refresh across reload, concurrent health/Admin requests, stale-token refusal and persisted-token restart"
+
+[[witnesses]]
+paths = ["proxy/tests/credential_http/runtime.rs"]
+controls = ["BB-07", "BB-08", "BB-12"]
+kind = "cargo"
+package = "safeyolo-proxy-runtime"
+target = "credential_http_runtime"
+module = ""
+owner = "proxy/tests/credential_http_runtime.rs"
+scope = "Native HTTP; host process; controlled credentials and upstream origins"
+adapter = "Real proxy wire with controlled credential/provider adapters"

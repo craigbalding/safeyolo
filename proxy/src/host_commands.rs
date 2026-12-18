@@ -1039,6 +1039,12 @@ pub(crate) async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Err
             "unknown"
         });
         observed["guest_proxy_relay"] = relay;
+        observed["worker_memory"] = crate::linux_host::worker_memory::diagnostics(&agent.name);
+        observed["previous_worker_memory"] = saved_run
+            .as_ref()
+            .map(|run| &run["previous_worker_memory"])
+            .cloned()
+            .unwrap_or(Value::Null);
         observed["shell"] = json!({"state":if observed["exec"]==true {"ready"} else {"unavailable"},"transport":"runsc exec in the recorded namespaces","evidence":"Derived from this status operation's exec observation; no separate shell probe was run."});
     }
     Ok(observed)

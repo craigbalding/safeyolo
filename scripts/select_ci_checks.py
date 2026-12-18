@@ -314,6 +314,153 @@ PROXY_LIBRARY_TEST_INPUTS = {
     "proxy/src/http/traffic/tests.rs",
     "proxy/src/http/traffic/upgrade_stats_tests.rs",
 }
+DELEGATED_EXPIRY_TEST = "proxy/runtime/tests/delegated_credential_expiry.rs"
+
+# Integration tests registered by runtime/Cargo.toml. Source paths stay
+# outside src so tests do not become production definition inputs. Shared
+# fixtures used by executable journeys stay on the existing broad route.
+RUNTIME_INTEGRATION_TARGETS = (
+    "runtime_controls",
+    "runtime_credentials",
+    "runtime_services",
+    "runtime_http",
+    "runtime_host",
+    "admin_transport",
+    "audit",
+    "circuit_persistence_close",
+    "gateway_contract_workflow",
+    "grants",
+    "host_execution",
+    "nats_tls",
+    "operator_controls",
+    "peer_support",
+    "shared_approvals",
+    "state_policy_transition",
+    "websocket",
+    "command_centre_installed",
+    "credential_http_runtime",
+)
+
+RUNTIME_INTEGRATION_INPUTS = {
+    "proxy/component-tests/runtime/runtime_controls.rs": ("runtime_controls",),
+    "proxy/component-tests/runtime/runtime_credentials.rs": ("runtime_credentials",),
+    "proxy/component-tests/runtime/runtime_host.rs": ("runtime_host",),
+    "proxy/component-tests/runtime/runtime_http.rs": ("runtime_http",),
+    "proxy/component-tests/runtime/runtime_services.rs": ("runtime_services",),
+    "proxy/tests/admin_audit_source.json": ("admin_transport",),
+    "proxy/tests/admin_budgets.rs": ("runtime_controls",),
+    "proxy/tests/admin_budgets_oracle.py": ("runtime_controls",),
+    "proxy/tests/admin_budgets_source.json": ("runtime_controls",),
+    "proxy/tests/admin_shield.rs": ("runtime_controls",),
+    "proxy/tests/admin_shield_extra_source.json": ("runtime_controls",),
+    "proxy/tests/admin_shield_failure_source.json": ("runtime_controls",),
+    "proxy/tests/admin_shield_oracle.py": ("runtime_controls",),
+    "proxy/tests/admin_shield_source.json": ("runtime_controls",),
+    "proxy/tests/admin_transport.rs": ("admin_transport",),
+    "proxy/tests/agent_status.rs": ("runtime_controls",),
+    "proxy/tests/agent_status_oracle.py": ("runtime_controls",),
+    "proxy/tests/agent_status_source.json": ("runtime_controls",),
+    "proxy/tests/approvals.rs": ("runtime_credentials",),
+    "proxy/tests/audit.rs": ("audit",),
+    "proxy/tests/audit_durability.rs": ("runtime_host",),
+    "proxy/tests/budget_reset.rs": ("runtime_controls",),
+    "proxy/tests/budget_reset_oracle.py": ("runtime_controls",),
+    "proxy/tests/budget_reset_source.json": ("runtime_controls",),
+    "proxy/tests/budgets.rs": ("runtime_controls",),
+    "proxy/tests/budgets_oracle.py": ("runtime_controls",),
+    "proxy/tests/budgets_source.json": ("runtime_controls",),
+    "proxy/tests/circuit_api.rs": ("runtime_controls",),
+    "proxy/tests/circuit_api_source.json": ("runtime_controls",),
+    "proxy/tests/circuit_api_source.py": ("runtime_controls",),
+    "proxy/tests/circuit_json.rs": ("runtime_controls",),
+    "proxy/tests/circuit_json_oracle.py": ("runtime_controls",),
+    "proxy/tests/circuit_json_source.json": ("runtime_controls",),
+    "proxy/tests/circuit_nonfinite_source.json": ("runtime_controls",),
+    "proxy/tests/circuit_numeric.rs": ("runtime_controls",),
+    "proxy/tests/circuit_numeric_cases.json": ("runtime_controls",),
+    "proxy/tests/circuit_numeric_extra_oracle.py": ("runtime_controls",),
+    "proxy/tests/circuit_numeric_oracle.py": ("runtime_controls",),
+    "proxy/tests/circuit_numeric_source.json": ("runtime_controls",),
+    "proxy/tests/circuit_persistence.rs": ("runtime_controls",),
+    "proxy/tests/circuit_persistence_close.rs": ("circuit_persistence_close",),
+    "proxy/tests/circuit_ratio_source.json": ("runtime_controls",),
+    "proxy/tests/circuits.rs": ("runtime_controls",),
+    "proxy/tests/contracts.rs": ("runtime_controls",),
+    "proxy/tests/credential_guard.rs": ("runtime_credentials",),
+    "proxy/tests/command_centre_installed.rs": ("command_centre_installed",),
+    "proxy/tests/credential_http/boundary.rs": ("credential_http_runtime",),
+    "proxy/tests/credential_http/ghcr.rs": ("credential_http_runtime",),
+    "proxy/tests/credential_http/runtime.rs": ("credential_http_runtime",),
+    "proxy/tests/credential_http_runtime.rs": ("credential_http_runtime",),
+    "proxy/tests/credential_injection.rs": ("runtime_credentials",),
+    "proxy/tests/credential_text.rs": ("runtime_credentials",),
+    "proxy/tests/credentials.rs": ("runtime_credentials",),
+    "proxy/tests/dispatch.rs": ("runtime_services",),
+    "proxy/tests/docker_real_daemon.rs": ("runtime_services",),
+    "proxy/tests/docker_transport.rs": ("runtime_services",),
+    "proxy/tests/engine_stats.rs": ("runtime_controls",),
+    "proxy/tests/engine_stats_oracle.py": ("runtime_controls",),
+    "proxy/tests/engine_stats_source.json": ("runtime_controls",),
+    "proxy/tests/fixtures/circuit_close_fault.c": ("circuit_persistence_close",),
+    "proxy/tests/fixtures/docker/compose-exec-defaults.json": ("runtime_services",),
+    "proxy/tests/fixtures/docker/create-defaults.json": ("runtime_services",),
+    "proxy/tests/fixtures/docker/update-defaults.json": ("runtime_services",),
+    "proxy/tests/fixtures/service-authoring/job.generated.yaml": ("runtime_services",),
+    "proxy/tests/fixtures/service-authoring/job.openapi.json": ("runtime_services",),
+    "proxy/tests/gateway_contract_workflow.rs": ("gateway_contract_workflow",),
+    "proxy/tests/gateway_snapshot.rs": ("runtime_services",),
+    "proxy/tests/github_app.rs": ("runtime_services",),
+    "proxy/tests/github_check_contracts.rs": ("runtime_services",),
+    "proxy/tests/github_git.rs": ("runtime_services",),
+    "proxy/tests/grants.rs": ("grants",),
+    "proxy/tests/guest_command_output.rs": ("runtime_host",),
+    "proxy/tests/guest_probe_recovery.rs": ("runtime_host",),
+    "proxy/tests/host_execution.rs": ("host_execution",),
+    "proxy/tests/host_names.rs": ("runtime_host",),
+    "proxy/tests/host_semantics.rs": ("runtime_host",),
+    "proxy/tests/nats_tls.rs": ("nats_tls",),
+    "proxy/tests/network_guard.rs": ("runtime_controls",),
+    "proxy/tests/oauth.rs": ("runtime_credentials",),
+    "proxy/tests/operator_controls.rs": ("operator_controls",),
+    "proxy/tests/peer_support.rs": ("peer_support",),
+    "proxy/tests/policy.rs": ("runtime_controls",),
+    "proxy/tests/request_completion_h1.rs": ("runtime_http",),
+    "proxy/tests/request_completion_h2.rs": ("runtime_http",),
+    "proxy/tests/response_completion_h1.rs": ("runtime_http",),
+    "proxy/tests/response_completion_h2.rs": ("runtime_http",),
+    "proxy/tests/response_head_capture.rs": ("runtime_http",),
+    "proxy/tests/service_authoring.rs": ("runtime_services",),
+    "proxy/tests/service_effects.rs": ("runtime_services",),
+    "proxy/tests/services.rs": ("runtime_services",),
+    "proxy/tests/shared_approvals.rs": ("shared_approvals",),
+    "proxy/tests/state_policy_transition.rs": ("state_policy_transition",),
+    "proxy/tests/subscription_login.rs": ("runtime_credentials",),
+    "proxy/tests/tasks.rs": ("runtime_controls",),
+    "proxy/tests/tasks_oracle.py": ("runtime_controls",),
+    "proxy/tests/tasks_source.json": ("runtime_controls",),
+    "proxy/tests/test_context.rs": ("runtime_controls",),
+    "proxy/tests/transport.rs": ("runtime_http",),
+    "proxy/tests/websocket.rs": ("websocket",),
+}
+
+# These data files are also compiled by existing library/component tests.
+RUNTIME_SHARED_TEST_INPUTS = {
+    "proxy/tests/admin_shield_source.json": ("policy", "proxy_dependency_tests"),
+    "proxy/tests/admin_budgets_source.json": ("policy", "proxy_dependency_tests"),
+    "proxy/tests/circuit_api_source.json": ("policy", "proxy_dependency_tests"),
+    "proxy/tests/circuit_nonfinite_source.json": ("policy", "circuit_unit_tests"),
+    "proxy/tests/engine_stats_source.json": ("policy", "proxy_dependency_tests"),
+    "proxy/tests/fixtures/docker/create-defaults.json": ("policy", "proxy_dependency_tests"),
+    "proxy/tests/fixtures/docker/compose-exec-defaults.json": ("policy", "proxy_dependency_tests"),
+}
+
+
+def runtime_integration_targets(paths: list[str]) -> list[str]:
+    if any(path.startswith(("proxy/tests/support/", "proxy/tests/test_owned_endpoint/")) for path in paths):
+        return sorted(RUNTIME_INTEGRATION_TARGETS)
+    return sorted({target for path in paths for target in RUNTIME_INTEGRATION_INPUTS.get(path, ())})
+
+
 RUNTIME_PRIVATE_TEST_INPUTS = {
     "proxy/component-tests/runtime/network_trace.rs",
     *(f"proxy/component-tests/runtime/agent_api/{name}.rs" for name in (
@@ -355,7 +502,7 @@ def private_component_test(path: str) -> str | None:
                  if path == prefix or (prefix.endswith("/") and path.startswith(prefix))), None)
 
 FULL_NATIVE_CHECKS = (
-    "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests",
+    "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "delegated_expiry_tests",
     "coord_tests", "project_tests", "project_launch_tests", "project_coord_tests",
     "runtime_private_tests", "component_tests", "gateway_refresh_tests", "circuit_unit_tests",
     *FOCUSED_COMPONENTS,
@@ -398,6 +545,8 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
             and not path.startswith((*component_paths, "proxy/src/bin/")))
            for path in paths):
         selected["runtime_private_tests"] = True
+    if DELEGATED_EXPIRY_TEST in paths:
+        selected["delegated_expiry_tests"] = True
     return selected
 
 
@@ -411,6 +560,7 @@ NATIVE_FILES = {
     "proxy/operator-output/tests/coord_output.rs",
     "proxy/runtime/Cargo.toml",
     "proxy/runtime/build.rs",
+    "proxy/runtime/tests/delegated_credential_expiry.rs",
     *EMBEDDED_PROXY_INPUTS,
     ".cargo/config.toml", "proxy/.cargo/config.toml", "proxy/.gitignore",
     "proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/build.rs", "proxy/definition_inputs.rs",
@@ -1088,6 +1238,57 @@ def macos_coord_inputs_match(workflow: dict) -> bool:
 
 
 
+def delegated_expiry_steps() -> list[dict]:
+    """The focused runtime regression and retained CLI cases."""
+    return [
+        {
+            'name': 'Test delegated credential expiry without application binaries',
+            'if': "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true'",
+            "run": (
+                'set -o pipefail\n'
+                'output="$RUNNER_TEMP/delegated-expiry"\n'
+                'mkdir -p "$output"\n'
+                'python3 tools/review_evidence.py build \\\n'
+                '  --binary "$output/delegated_credential_expiry" --output "$output/build.json" --test-binary \\\n'
+                '  --compiler "$(rustc -vV)" --profile production --target "$(rustc -vV | sed -n \'s/^host: //p\')" \\\n'
+                "  -- bash -euo pipefail -c 'scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml \\\n"
+                '  -p safeyolo-proxy-runtime --test delegated_credential_expiry --no-run --message-format=json \\\n'
+                '  > "$RUNNER_TEMP/delegated-expiry/cargo.jsonl"\n'
+                'python3 -c \'"\'"\'import json, os, shutil\n'
+                'from pathlib import Path\n'
+                'root = Path(os.environ["RUNNER_TEMP"]) / "delegated-expiry"\n'
+                'rows = [json.loads(line) for line in (root / "cargo.jsonl").read_text().splitlines()]\n'
+                'artifacts = [row for row in rows if row.get("reason") == "compiler-artifact"]\n'
+                'applications = [row["target"]["name"] for row in artifacts if "bin" in row["target"]["kind"]]\n'
+                'assert not applications, applications\n'
+                'hits = [row for row in artifacts if row["target"]["name"] == "delegated_credential_expiry" and row.get("executable")]\n'
+                'assert len(hits) == 1, hits\n'
+                'shutil.copy2(hits[0]["executable"], root / "delegated_credential_expiry")\n'
+                'print("Selected target:", hits[0]["package_id"], hits[0]["target"]["name"], "; application binaries: 0")\n'
+                '\'"\'"\'\'\n'
+                'python3 tools/review_evidence.py test --build "$output/build.json" --output "$output/review-evidence.json" \\\n'
+                "  --actions-job 'Native platform validation (Ubuntu)' \\\n"
+                "  --actions-test-step 'Test delegated credential expiry without application binaries' \\\n"
+                "  -- '{binary}' delegation_expiry_bounds_a_credential_grant_without_policy_reload --exact --nocapture\n"
+                'grep -Eq \'^test result: ok[.] 1 passed; 0 failed;\' "$output/review-evidence.log"\n'
+            ),
+        },
+        {
+            'name': 'Retain the delegated expiry test and review evidence',
+            'if': "${{ !cancelled() && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true') }}",
+            'uses': 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f',
+            'with': {'name': 'delegated-credential-expiry', 'path': '${{ runner.temp }}/delegated-expiry', 'retention-days': 7, 'if-no-files-found': 'error'},
+        },
+        {
+            'name': 'Test retained delegated approval cases',
+            'if': "needs.native-changes.outputs.rust == 'true'",
+            "run": (
+                'scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --test delegated_approvals'
+            ),
+        },
+    ]
+
+
 def focused_runtime_steps() -> list[dict]:
     steps = [{
         "name": "Test focused runtime logic",
@@ -1101,6 +1302,19 @@ def focused_runtime_steps() -> list[dict]:
                "for module in agent_api::audit_tests agent_api::read_tests agent_api::agents_tests agent_api::declarations_tests agent_api::explain_tests agent_api::flow_details_tests agent_api::flows_tests agent_api::memory_tests agent_api::trace_tests tls::tests native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests; do\n"
                '  grep -Eq "^test ${module}::.* [.]{3} ok$" "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
                "done\n",
+    }, {
+        "name": "Retain the selected runtime test executables",
+        "if": "always() && env.SAFEYOLO_RUNTIME_INTEGRATION_INPUTS_READY == 'true'",
+        "uses": "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
+        "with": {
+            "name": "runtime-integration-inputs-${{ env.SAFEYOLO_BUILD_REVISION }}",
+            "path": "${{ runner.temp }}/runtime-integration-inputs.tar.gz\n"
+                    "${{ runner.temp }}/runtime-integration-tests.txt\n"
+                    "${{ runner.temp }}/runtime-nats-tls-tests.txt\n",
+            "compression-level": 0,
+            "retention-days": 7,
+            "if-no-files-found": "error",
+        },
     }, {
         "name": "Test the retained-flow process contract after a shared build",
         "if": "needs.native-changes.outputs.rust == 'true'",
@@ -1190,6 +1404,7 @@ def validate_added_native_steps(key: str, old: dict, new: dict, macos_steps: lis
     if key == "focused-pr":
         allowed.append(DESKTOP_PROCESS_STEP)
         allowed.extend(focused_runtime_steps())
+        allowed.extend(delegated_expiry_steps())
     if key == "storage-components":
         names = {
             "Install uv", "Install the storage contract test environment",
@@ -1386,7 +1601,7 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
             shared = True
         elif key in {"focused-pr", "macos-pr", "contracts", "guest-inputs", "package-inputs"}:
             if added_steps and not (key == "focused-pr" and all(
-                    step in focused_runtime_steps() for step in new["steps"]
+                    step in [*focused_runtime_steps(), *delegated_expiry_steps()] for step in new["steps"]
                     if step.get("name") not in {old_step.get("name") for old_step in old["steps"]})):
                 raise ValueError(f"unclassified native workflow step addition: {key}")
             # Existing shared steps still own broad native proof when they change.
@@ -1574,6 +1789,9 @@ def select(paths: list[str], *, assurance_fields: list[str] | None = None) -> di
             # The independent assurance workflows consume this record. General
             # CLI, package, harness, lint and site checks do not read its fields.
             continue
+        if path in RUNTIME_INTEGRATION_INPUTS:
+            selected["lint"] = True
+            continue
         if path in DISPATCH_PYTHON_TEST_INPUTS:
             # These retained oracles have direct generation and command tests.
             # They do not consume installer or blackbox-harness fixtures.
@@ -1642,8 +1860,13 @@ def select(paths: list[str], *, assurance_fields: list[str] | None = None) -> di
 def classify_native_inputs(paths: list[str], base: str, head: str, event: str) -> tuple[list[str], dict, list[str] | None]:
     native_paths = [path for path in paths if is_native_input(path)]
     workflow_checks = focused_native_checks(native_paths, head)
+    workflow_checks.update({flag: True for path in native_paths for flag in RUNTIME_SHARED_TEST_INPUTS.get(path, ())})
+    if runtime_integration_targets(native_paths):
+        workflow_checks["runtime_integration_tests"] = True
     native_paths = [path for path in native_paths
-                    if path not in RUNTIME_PRIVATE_TEST_INPUTS and not private_component_test(path)]
+                    if path != DELEGATED_EXPIRY_TEST and path not in RUNTIME_PRIVATE_TEST_INPUTS
+                    and path not in RUNTIME_INTEGRATION_INPUTS
+                    and not private_component_test(path)]
     changed_dependencies = None
     if PROXY_LIBRARY_TEST_INPUTS.intersection(native_paths):
         native_paths = [path for path in native_paths if path not in PROXY_LIBRARY_TEST_INPUTS]
@@ -1725,6 +1948,7 @@ def main() -> None:
                       "ci_workflow_changed": ".github/workflows/ci.yml" in paths,
                       "proxy_dependency_comparison": {"base": args.base, "head": args.head,
                                                       "changed_packages": changed_dependencies},
+                      "runtime_test_targets": runtime_integration_targets(paths),
                       "native_workflow_checks": workflow_checks}, sort_keys=True))
 
 

@@ -304,6 +304,29 @@ tests also use `SAFEYOLO_COORD_TEST_BINARY` and check its source and profile.
 Cargo compiles every binary in a package for an integration target. An explicit
 `--test` filter alone does not isolate a production proxy build.
 
+The runtime package owns in-process integration tests. Its explicit targets
+are in `proxy/runtime/Cargo.toml`. Grouped targets use modules in
+`proxy/component-tests/runtime/`; their source files and shared fixtures remain
+in `proxy/tests/`. Self-spawning tests retain separate targets and exact names.
+Executable and installed journeys remain with the root application package.
+The root manifest registers those targets explicitly. Register new integration
+tests with their package; the discovery check rejects an unregistered root file.
+
+From the repository root in an ordinary developer checkout, use the pinned
+Rust toolchain and the existing disk-space guard to run the HTTP group:
+
+```sh
+scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --test runtime_http
+```
+
+This command runs the grouped HTTP parser and transport cases without selecting
+application binaries. The existing CI selector maps each verified test or
+private fixture to its owning targets. Mixed changes select the union. Shared
+fixtures and unknown ownership retain broader validation. CI checks the Cargo
+artifact records and discovered test names before execution. The pinned NATS
+TLS case keeps its explicit ignored-test run. Scheduled and release selections
+retain the complete workspace tests and platform checks.
+
 An isolated `proxy/src/policy/budgets.rs` or `evaluation.rs` edit runs the
 policy component's private tests, builds only the production proxy, and runs
 the Agent API and CONNECT budget contracts. It does not compile the proxy's
@@ -780,7 +803,7 @@ and reserve settings for that host:
 
 ```sh
 scripts/cargo_with_space.sh test --manifest-path proxy/Cargo.toml \
-  --locked -p safeyolo-proxy --test host_semantics
+  --locked -p safeyolo-proxy-runtime --test runtime_host
 ```
 
 This suite uses the public host-operation APIs and the shared Windows starter
