@@ -3,7 +3,7 @@
 
 use safeyolo_proxy::{Config, Proxy};
 use serde_json::{Value, json};
-use std::{fs, sync::Arc, time::Duration};
+use std::{fs, io, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpStream, UnixStream},
@@ -38,36 +38,151 @@ impl Reply {
     }
 }
 
-async fn receive(stream: &mut (impl AsyncReadExt + Unpin), phase: &str) -> Reply {
+async fn response_line(
+    stream: &mut (impl AsyncReadExt + Unpin),
+    bytes: &mut Vec<u8>,
+) -> io::Result<Vec<u8>> {
+    let start = bytes.len();
+    loop {
+        bytes.push(stream.read_u8().await?);
+        if bytes[start..].ends_with(b"\r\n") {
+            return Ok(bytes[start..bytes.len() - 2].to_vec());
+        }
+    }
+}
+
+async fn response_bytes(
+    stream: &mut (impl AsyncReadExt + Unpin),
+    bytes: &mut Vec<u8>,
+    length: usize,
+) -> io::Result<Vec<u8>> {
+    let start = bytes.len();
+    stream.take(length as u64).read_to_end(bytes).await?;
+    let received = bytes.len() - start;
+    if received != length {
+        return Err(io::Error::new(
+            io::ErrorKind::UnexpectedEof,
+            format!("truncated body: expected {length} bytes, received {received}"),
+        ));
+    }
+    Ok(bytes[start..].to_vec())
+}
+
+pub(crate) async fn receive(
+    stream: &mut (impl AsyncReadExt + Unpin),
+    phase: &str,
+    method: &str,
+) -> Reply {
     let mut bytes = Vec::new();
-    timeout(LIMIT, stream.read_to_end(&mut bytes))
-        .await
-        .unwrap_or_else(|_| {
-            let status = bytes
-                .split(|byte| *byte == b'\n')
-                .next()
-                .filter(|line| line.starts_with(b"HTTP/"))
-                .and_then(|line| std::str::from_utf8(line).ok())
-                .and_then(|line| line.split_whitespace().nth(1))
-                .and_then(|value| value.parse::<u16>().ok());
-            let headers_complete = bytes.windows(4).any(|part| part == b"\r\n\r\n");
-            panic!(
-                "{phase}: response timed out (bytes={}, status={status:?}, headers_complete={headers_complete})",
-                bytes.len()
-            )
+    let mut status = None;
+    let mut framing = "headers".to_owned();
+    let result = timeout(LIMIT, async {
+        let (head, code) = loop {
+            let mut head = String::new();
+            loop {
+                let line = response_line(stream, &mut bytes).await?;
+                head.push_str(
+                    std::str::from_utf8(&line)
+                        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
+                );
+                head.push_str("\r\n");
+                if line.is_empty() {
+                    break;
+                }
+            }
+            let code = head
+                .split_whitespace()
+                .nth(1)
+                .and_then(|value| value.parse::<u16>().ok())
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "HTTP status"))?;
+            status = Some(code);
+            if !(100..200).contains(&code) || code == 101 {
+                break (head, code);
+            }
+        };
+        let header = |name: &str| {
+            head.lines()
+                .filter_map(|line| line.split_once(':'))
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, value)| value.trim())
+        };
+        let body = if method == "HEAD"
+            || (method == "CONNECT" && (200..300).contains(&code))
+            || matches!(code, 101 | 204 | 304)
+        {
+            framing = "no HTTP body".into();
+            Vec::new()
+        } else if let Some(encoding) = header("transfer-encoding") {
+            framing = format!("transfer-encoding={encoding}");
+            if encoding
+                .split(',')
+                .next_back()
+                .is_some_and(|value| value.trim().eq_ignore_ascii_case("chunked"))
+            {
+                let mut body = Vec::new();
+                loop {
+                    framing = "chunked length".into();
+                    let line = response_line(stream, &mut bytes).await?;
+                    let length = std::str::from_utf8(&line)
+                        .ok()
+                        .and_then(|line| line.split(';').next())
+                        .and_then(|value| usize::from_str_radix(value.trim(), 16).ok())
+                        .ok_or_else(|| {
+                            io::Error::new(io::ErrorKind::InvalidData, "chunk length")
+                        })?;
+                    if length == 0 {
+                        framing = "chunked trailers".into();
+                        while !response_line(stream, &mut bytes).await?.is_empty() {}
+                        break;
+                    }
+                    framing = format!("chunked body: chunk length={length}");
+                    body.extend(response_bytes(stream, &mut bytes, length).await?);
+                    framing = "chunk terminator".into();
+                    if !response_line(stream, &mut bytes).await?.is_empty() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "chunk terminator",
+                        ));
+                    }
+                }
+                body
+            } else {
+                let start = bytes.len();
+                stream.read_to_end(&mut bytes).await?;
+                bytes[start..].to_vec()
+            }
+        } else if let Some(length) = header("content-length") {
+            framing = format!("content-length={length}");
+            let length = length
+                .parse::<usize>()
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            response_bytes(stream, &mut bytes, length).await?
+        } else {
+            framing = "connection-close body".into();
+            let start = bytes.len();
+            stream.read_to_end(&mut bytes).await?;
+            bytes[start..].to_vec()
+        };
+        Ok(Reply {
+            status: code,
+            head,
+            body,
         })
-        .unwrap_or_else(|error| panic!("{phase}: response read failed ({:?})", error.kind()));
-    let end = bytes
-        .windows(4)
-        .position(|part| part == b"\r\n\r\n")
-        .expect("HTTP head")
-        + 4;
-    let head = String::from_utf8(bytes[..end].to_vec()).unwrap();
-    let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
-    Reply {
-        status,
-        head,
-        body: bytes[end..].into(),
+    })
+    .await;
+    let headers_complete = bytes.windows(4).any(|part| part == b"\r\n\r\n");
+    let response = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]);
+    match result {
+        Ok(Ok(reply)) => reply,
+        Ok(Err(error)) => panic!(
+            "{phase}: response read failed ({:?}: {error}; bytes={}, status={status:?}, headers_complete={headers_complete}, framing={framing}, response={response:?})",
+            error.kind(),
+            bytes.len()
+        ),
+        Err(_) => panic!(
+            "{phase}: response timed out (bytes={}, status={status:?}, headers_complete={headers_complete}, framing={framing}, response={response:?})",
+            bytes.len()
+        ),
     }
 }
 
@@ -181,7 +296,12 @@ impl Fixture {
             .await
             .unwrap();
         stream.write_all(format!("{method} http://_safeyolo.proxy.internal{path} HTTP/1.1\r\nHost: _safeyolo.proxy.internal\r\nAuthorization: Bearer synthetic-agent-token\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
-        receive(&mut stream, &format!("agent API {agent} {method} {path}")).await
+        receive(
+            &mut stream,
+            &format!("agent API {agent} {method} {path}"),
+            method,
+        )
+        .await
     }
 
     pub(crate) async fn admin(&self, method: &str, path: &str, value: Option<Value>) -> Reply {
@@ -199,7 +319,7 @@ impl Fixture {
         let body = value.map(|value| value.to_string()).unwrap_or_default();
         let mut stream = TcpStream::connect(("127.0.0.1", self.admin)).await.unwrap();
         stream.write_all(format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
-        receive(&mut stream, &format!("admin API {method} {path}")).await
+        receive(&mut stream, &format!("admin API {method} {path}"), method).await
     }
 
     pub(crate) async fn network(&self, agent: &str, address: std::net::SocketAddr) -> Reply {
@@ -218,7 +338,12 @@ impl Fixture {
             .await
             .unwrap();
         stream.write_all(format!("{method} http://{address}{path} HTTP/1.1\r\nHost: {address}\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
-        receive(&mut stream, &format!("gateway {agent} {method} {path}")).await
+        receive(
+            &mut stream,
+            &format!("gateway {agent} {method} {path}"),
+            method,
+        )
+        .await
     }
 
     pub(crate) async fn apply(&self, source: &str) {
