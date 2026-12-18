@@ -32,7 +32,10 @@ async fn catalogue_discovery_uses_actual_bytes_and_activates_coherent_gateway_de
             loop {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut request = [0; 4096];
-                socket.read(&mut request).await.unwrap();
+                let bytes_read = socket.read(&mut request).await.unwrap();
+                if bytes_read == 0 {
+                    continue;
+                }
                 let body = format!("tick-{count}.invalid\n");
                 socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
                 count += 1;

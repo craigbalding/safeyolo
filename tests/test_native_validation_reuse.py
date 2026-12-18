@@ -51,6 +51,14 @@ FLAGS = dict.fromkeys(
     ),
     "true",
 )
+FLAGS["runtime_test_targets"] = '["peer_support"]'
+
+
+@pytest.mark.parametrize("targets", [None, "", "[]", '["nats_tls"]', '["peer_support"]'])
+def test_support_proof_reuse_requires_the_selected_target(targets):
+    witnesses = reuse.required_witnesses({"rust": "true", "runtime_test_targets": targets}, "linux")
+    for name in ("Test support authority across four owners", "Count support authorization reads and compilations"):
+        assert (name in witnesses) == (targets == '["peer_support"]')
 
 
 @pytest.mark.parametrize("platform,expected", [("linux", True), ("macos", True), ("general", False)])
