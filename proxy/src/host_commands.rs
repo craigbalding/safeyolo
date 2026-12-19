@@ -846,13 +846,11 @@ async fn stop_services(force: bool) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) async fn restore_attachments(
-    config: &mut crate::Config,
-    agents: &[host_agents::Agent],
-) -> Result<(), Error> {
+pub(crate) async fn restore_attachments(config: &mut crate::Config) -> Result<(), Error> {
     let root = host_platform::config_dir();
     // Reconstruct only the owned per-agent projection. Explicit operator
     // listeners retain their existing owner and configuration.
+    let agents = host_agents::list()?;
     config.listeners.retain(|listener| {
         !host_platform::is_managed_agent_listener(listener)
             || agents.iter().any(|agent| agent.name == listener.agent_id)
@@ -878,7 +876,7 @@ pub(crate) async fn restore_attachments(
         )
         .ok()
         .flatten();
-        let Some(ip) = current_attachment_ip(agent, &observed, run.as_ref(), context.as_ref())
+        let Some(ip) = current_attachment_ip(&agent, &observed, run.as_ref(), context.as_ref())
         else {
             continue;
         };

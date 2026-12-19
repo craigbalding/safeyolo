@@ -2478,12 +2478,15 @@ pub(crate) async fn sync_agent_listener_config(
             retained.push(entry.clone());
         }
     }
-    // Reuse startup's backend/generation reconciliation. A prepared start
-    // supplies its listener before the backend exists, so the guest can reach
-    // the proxy from its first instruction. A failed boot removes its listener
-    // without discarding an uncertain backend record. No separate map is written.
+    // Offline commands reconcile all listeners from saved host definitions and
+    // retained runtime evidence. Active operations update only their selected
+    // listener: the active policy's authored inventory does not include every
+    // retained host record. A prepared start supplies its listener before boot;
+    // a failed boot removes that listener and preserves uncertain backend state.
     timing.record("retained_listeners");
-    crate::host_commands::restore_attachments(&mut current, &source.agents()?).await?;
+    if matches!(source, PolicySource::Saved) {
+        crate::host_commands::restore_attachments(&mut current).await?;
+    }
     if let Some((name, ip)) = change {
         current.listeners.retain(|entry| {
             entry.agent_id != name || !crate::host_platform::is_managed_agent_listener(entry)

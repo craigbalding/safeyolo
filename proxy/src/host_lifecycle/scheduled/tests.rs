@@ -77,10 +77,15 @@ async fn admitted_cutoff_survives_policy_removal_but_cannot_stop_a_replacement_r
         assert!(serialized.get("agent_id").is_none());
         let explicit_socket = root.path().join("operator.sock");
         let managed = host_platform::agent_proxy_listener("worker", "10.0.0.2");
+        let retained_listener = host_platform::agent_proxy_listener("retained", "10.0.0.3");
         let listeners = format!(
-            "[[listeners]]\nagent_id='operator'\nsocket_path='{}'\n[[listeners]]\nagent_id='worker'\nsocket_path='{}'\n",
-            explicit_socket.display(), managed.socket_path.display()
+            "[[listeners]]\nagent_id='operator'\nsocket_path='{}'\n[[listeners]]\nagent_id='worker'\nsocket_path='{}'\n[[listeners]]\nagent_id='retained'\nsocket_path='{}'\n",
+            explicit_socket.display(), managed.socket_path.display(), retained_listener.socket_path.display()
         );
+        std::fs::create_dir_all(root.path().join("agents/retained/config-share")).unwrap();
+        let retained_run = json!({"name":"retained","agent_id":"retained","run_id":"11112222333344445555666677778888","state":"running"});
+        let retained_context = json!({"agent_id":"retained","generation":"11112222333344445555666677778888","ip":"10.0.0.3"});
+        let context_path = root.path().join("agents/retained/config-share/host-launch-context.json");
         // Retain a verified dead backend while exercising the live host command.
         let mut backend = tokio::process::Command::new("/bin/sleep")
             .arg("30").kill_on_drop(true).spawn().unwrap();
@@ -92,6 +97,16 @@ async fn admitted_cutoff_survives_policy_removal_but_cannot_stop_a_replacement_r
         for (index, (captured, replacement)) in [
             (None, false), (None, true), (Some(&serialized), false), (Some(&serialized), true),
         ].into_iter().enumerate() {
+            // Alternate retained run and launch evidence across the existing cases.
+            if captured.is_some() {
+                let path = crate::host_runs::path("retained");
+                if path.try_exists().unwrap() {
+                    std::fs::remove_file(path).unwrap();
+                }
+                crate::guest_commands::write_json(&context_path, &retained_context).unwrap();
+            } else {
+                crate::host_runs::save("retained", &retained_run).unwrap();
+            }
             std::fs::write(root.path().join("config.toml"), &listeners).unwrap();
             std::fs::write(&path, source).unwrap();
             crate::apply_native_policy(&runtime, source).unwrap();
@@ -134,6 +149,12 @@ async fn admitted_cutoff_survives_policy_removal_but_cannot_stop_a_replacement_r
             let result = waiting.await.unwrap();
             let listeners = crate::native_config::read(&root.path().join("config.toml")).unwrap().listeners;
             assert!(listeners.iter().any(|entry| entry.agent_id == "operator" && entry.socket_path == explicit_socket));
+            assert!(listeners.iter().any(|entry| entry.agent_id == "retained" && entry.socket_path == retained_listener.socket_path));
+            if captured.is_some() {
+                assert_eq!(crate::guest_commands::read_state(&context_path).unwrap().unwrap(), retained_context);
+            } else {
+                assert_eq!(crate::host_runs::read("retained").unwrap().unwrap(), retained_run);
+            }
             let retained = retained(root.path(), "worker").unwrap().unwrap();
             assert!(retained["cutoff_attempted_at"].is_number());
             if replacement {
@@ -150,7 +171,7 @@ async fn admitted_cutoff_survives_policy_removal_but_cannot_stop_a_replacement_r
                 assert_eq!(retained["phase"], "stopped");
                 assert_eq!(retained["stop_reason"], "mandatory_cutoff");
                 assert_eq!(retained["resources_released"], true);
-                assert_eq!(listeners.len(), 1, "cutoff removes the owned listener and preserves the explicit listener");
+                assert_eq!(listeners.len(), 2, "cutoff removes only the owned listener");
                 let run = crate::host_runs::read("worker").unwrap().unwrap();
                 assert_eq!(run["run_id"], run_id);
                 assert_eq!(run["state"], "stopped");
