@@ -24,6 +24,7 @@ FLAGS = dict.fromkeys(
         "delegated_expiry_tests",
         "runtime_private_tests",
         "runtime_integration_tests",
+        "scheduler_accounting",
         "component_tests",
         "inspection_tests",
         "audit_tests",
@@ -44,6 +45,7 @@ FLAGS = dict.fromkeys(
         "policy_matching_tests",
         "coord",
         "coord_tests",
+        "coord_policy_tests",
         "project_tests",
         "project_launch_tests",
         "circuit_tests",
@@ -63,10 +65,11 @@ def test_support_proof_reuse_requires_the_selected_target(targets):
 
 @pytest.mark.parametrize("platform,expected", [("linux", True), ("macos", True), ("general", False)])
 @pytest.mark.parametrize("native_input", ["tests/proxy_contracts/test_work_timeline.py", "scripts/select_blackbox_artifacts.py"])
-def test_selector_test_correction_keeps_only_equivalent_native_evidence(monkeypatch, platform, expected, native_input):
+@pytest.mark.parametrize("control", ["tests/test_ci_selection.py", "tests/test_proxy_rust_ci_events.py"])
+def test_selector_test_correction_keeps_only_equivalent_native_evidence(monkeypatch, platform, expected, native_input, control):
     context = {"event": "pull_request", "head": "b" * 40}
     previous = {"head_sha": "a" * 40}
-    controls = b"tests/test_ci_selection.py\0tools/reuse_native_validation.py\0tests/test_native_validation_reuse.py\0"
+    controls = (control + "\0tools/reuse_native_validation.py\0tests/test_native_validation_reuse.py\0").encode()
     monkeypatch.setattr(reuse, "capture", lambda *_: controls)
     assert reuse.same_proof_inputs(context, previous, platform) is expected
     monkeypatch.setattr(reuse, "capture", lambda *_: controls + native_input.encode() + b"\0")
@@ -335,11 +338,13 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
     ("linux", "Test native OAuth refresh process contracts"),
     ("linux", "Test gateway grant activation and lifecycle"),
     ("linux", "Count gateway authorization reads and compilations"),
+    ("linux", "Count Coord authorization reads and compilations"),
     ("linux", "Test focused runtime logic"),
     ("linux", "Test delegated credential expiry without application binaries"),
     ("linux", "Test retained delegated approval cases"),
     ("linux", "Test federated approval activation"),
     ("linux", "Count approval authorization reads and compilations"),
+    ("linux", "Count scheduler policy reads and compilations"),
     ("linux", "Test the affected inspection component"),
     ("linux", "Test the affected audit component"),
     ("linux", "Test the affected guest archive component"),
@@ -399,6 +404,18 @@ def test_unselected_gateway_witnesses_keep_unrelated_validation_reuse(push, flag
         "Test gateway grant activation and lifecycle",
         "Count gateway authorization reads and compilations",
     }]
+    assert push["run"]()[0] == {"reuse_linux": "true", "reuse_macos": "true"}
+
+
+@pytest.mark.parametrize("selection", [None, "", "false"])
+def test_unselected_scheduler_accounting_keeps_unrelated_validation_reuse(push, selection):
+    flags = FLAGS | {"scheduler_accounting": selection}
+    if selection is None:
+        flags.pop("scheduler_accounting")
+    push["environment"]["NATIVE_SELECTION"] = json.dumps(flags)
+    job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
+    job["steps"] = [step for step in job["steps"]
+                    if step["name"] != "Count scheduler policy reads and compilations"]
     assert push["run"]()[0] == {"reuse_linux": "true", "reuse_macos": "true"}
 
 

@@ -273,7 +273,7 @@ impl Parameters {
         None
     }
 
-    pub fn subject(&self) -> String {
+    pub fn subject(&self, policy: &crate::policy::Policy) -> String {
         match &self.target {
             Target::DockerWorkload { id } => format!(
                 "Docker container {id} runtime state, restarts, exit, processes and listeners"
@@ -282,12 +282,10 @@ impl Parameters {
                 "{unit} QEMU state, supervisor restart and exit metadata, processes and listeners"
             ),
             Target::SandboxWorkload { agent_id } => {
-                let name = crate::host_agents::list().ok().and_then(|agents| {
-                    crate::host_agents::by_id(&agents, agent_id)
-                        .ok()
-                        .flatten()
-                        .map(|agent| agent.name.clone())
-                });
+                let name = policy
+                    .agent_name(agent_id)
+                    .and_then(|name| policy.agent_metadata(name).ok().flatten())
+                    .map(|agent| agent.name);
                 match name {
                     Some(name) => format!("SafeYOLO sandbox {name} ({agent_id}) runtime state"),
                     None => format!("SafeYOLO sandbox {agent_id} runtime state"),
@@ -645,18 +643,18 @@ pub(crate) async fn observe(
             let config =
                 super::config_path(state).map_err(|_| "Instance configuration unavailable")?;
             return crate::host_platform::in_config(config, async move {
-                let agents =
-                    crate::host_agents::list().map_err(|_| "Agent registry unavailable")?;
-                let agent = crate::host_agents::by_id(&agents, &agent_id)
-                    .ok()
-                    .flatten()
+                let policy =
+                    crate::active_policy(state).map_err(|_| "Agent registry unavailable")?;
+                let agent = policy
+                    .agent_name(&agent_id)
+                    .and_then(|name| policy.agent_metadata(name).ok().flatten())
                     .ok_or("Approved sandbox identity unavailable")?;
                 let observed = crate::host_runs::observe(&agent.name).await;
-                let registered =
-                    crate::host_agents::list().map_err(|_| "Agent registry unavailable")?;
-                let current = crate::host_agents::by_id(&registered, &agent_id)
-                    .ok()
-                    .flatten();
+                let policy =
+                    crate::active_policy(state).map_err(|_| "Agent registry unavailable")?;
+                let current = policy
+                    .agent_name(&agent_id)
+                    .and_then(|name| policy.agent_metadata(name).ok().flatten());
                 if current.is_none_or(|current| current.name != agent.name) {
                     return Err("Approved sandbox identity changed during inspection");
                 }

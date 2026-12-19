@@ -115,8 +115,24 @@ service-grant rechecks also keep their own scopes on their executing threads.
 No thread-local scope crosses an asynchronous wait. Each measured phase requires zero authorization reads,
 parses and compilations. Background source work remains separate in the report.
 The independent file observer retains total file activity.
+Reconciliation uses the same scope on each executing future poll. The scope
+ends before the task suspends. Approval-result scans and canonical result
+checks keep separate scopes on their blocking workers. The idle phase requires
+completed approval, operational and outbox cycles. A separate populated window
+surrounds the existing 100 sends and waits for outbox completion and a successful
+attention notification flush. The original send latency, duration and CPU measurement
+ends before that wait. Both background windows retain independent file-open
+and read totals. Zero scoped authorization counts do not explain unattributed
+opens. The strict Work-route observation check remains separate.
+Named scopes also cover direction access, remote disclosure rechecks, automatic
+Work authority and factory selection. A hook alone does not establish that its
+path ran; those cases need reached measurements in their existing behavior tests.
 The wait control observes a pending NATS pull before activation and live
 revocation. It preserves admitted messages and checks that none are replayed.
+Work reads use delegated room access. They cover filtered and unfiltered pages,
+pagination, derived review and acceptance state, and current linked signals.
+The fixture checks Work and signal refusals after a controlled run change and
+delegation revocation. An invalid saved policy must leave the active reads usable.
 
 Run `test_policy_accounting.py::test_issued_access_uses_active_policy_and_matches_scope_before_validation`
 with the instrumented proxy to check issued access.
@@ -253,3 +269,21 @@ all policy I/O, including background work outside that scope. Setup, explicit
 saved/active assessments, deliberate permission writes and receipt recovery
 remain separate. `approval-policy-accounting.json` retains the binary identity,
 measurements and observed file operations.
+
+For scheduler policy source or counter-fixture changes, the native selector
+enables scheduler accounting. Only that selection adds `--scheduler` hooks and
+builds the existing library witnesses from disposable source. It reuses the shared Cargo target
+and the ordinary release profile with runtime optimisation disabled. Four
+existing witnesses count policy reads, parses and compilations within job and
+lifecycle polls, job execution, activation after a setup-lock wait and mandatory
+cutoff. Task-local scopes follow asynchronous waits without including another
+task's setup or activation. Known setup reads, parses and compilations provide
+positive controls outside those scopes.
+
+The admitted-job witness validates the adopted artifact and claims one current
+occurrence. Its fixture has no installed boot inputs. It records that runner
+setup error and refuses a duplicate occurrence. The cutoff witness retains both
+receipt shapes, the owned host command and replacement-run refusal. Neither
+witness boots a guest. The `scheduler-policy-accounting-<revision>` artifact
+retains the executable, hook delta, compiler/profile, digest, measured counts,
+reached guards and test output for independent review.

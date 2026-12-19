@@ -8,10 +8,37 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
+tokio::task_local! { static SCHEDULER: &'static str; }
+
+pub(crate) async fn scheduler_scope<T>(
+    site: &'static str,
+    action: impl std::future::Future<Output = T>,
+) -> T {
+    SCHEDULER
+        .scope(site, async {
+            event("scheduler_check", "enter");
+            action.await
+        })
+        .await
+}
+
 thread_local! { static WATCHER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static ISSUED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static COORD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static APPROVAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+thread_local! { static DESKTOP: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) }; }
+
+pub(crate) struct DesktopScope(Option<&'static str>);
+pub(crate) fn desktop_scope(site: &'static str) -> DesktopScope {
+    let scope = DesktopScope(DESKTOP.with(|scope| scope.replace(Some(site))));
+    event("desktop_check", "enter");
+    scope
+}
+impl Drop for DesktopScope {
+    fn drop(&mut self) {
+        DESKTOP.with(|scope| scope.set(self.0));
+    }
+}
 
 pub(crate) struct ApprovalScope(bool);
 pub(crate) fn approval_scope() -> ApprovalScope {
@@ -49,6 +76,22 @@ impl Drop for CoordScope {
     fn drop(&mut self) {
         COORD.with(|scope| scope.set(self.0));
     }
+}
+
+// Set the scope on each executing poll. A suspended task must not leave
+// thread-local authority accounting on an unrelated task's executor thread.
+pub(crate) async fn coord_future<F: std::future::Future>(site: &'static str, future: F) -> F::Output {
+    let mut future = std::pin::pin!(future);
+    std::future::poll_fn(|context| {
+        let _scope = coord_scope();
+        event("coord_handler", site);
+        let result = future.as_mut().poll(context);
+        if result.is_ready() {
+            event("coord_cycle_complete", site);
+        }
+        result
+    })
+    .await
 }
 
 // Sensitivity controls run only in the disposable instrumented fixture. The
@@ -114,7 +157,11 @@ pub(crate) fn event(kind: &str, site: &str) {
         );
         let ns = u128::try_from(clock.tv_sec).unwrap() * 1_000_000_000
             + u128::try_from(clock.tv_nsec).unwrap();
-        let scope = if APPROVAL.with(|scope| scope.get()) {
+        let scope = if let Ok(scope) = SCHEDULER.try_with(|scope| *scope) {
+            scope
+        } else if let Some(scope) = DESKTOP.with(|scope| scope.get()) {
+            scope
+        } else if APPROVAL.with(|scope| scope.get()) {
             "approval"
         } else if COORD.with(|scope| scope.get()) {
             "coord"
@@ -153,7 +200,10 @@ pub(crate) fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
 }
 
 pub(crate) fn read_event(path: &Path, site: &str) {
-    if std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_SOURCE").as_deref() == Some(path.as_os_str()) {
+    if std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_SOURCE").as_deref() == Some(path.as_os_str())
+        || (std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_SCHEDULER").is_some()
+            && path.file_name().is_some_and(|name| name == "policy.toml"))
+    {
         event("read", site);
     }
 }

@@ -41,6 +41,7 @@ WITNESSES = {
         "delegated_expiry_tests": ("Check Rust formatting and lint", "Test delegated credential expiry without application binaries"),
         "runtime_private_tests": ("Check Rust formatting and lint", "Test focused runtime logic"),
         "runtime_integration_tests": ("Check Rust formatting and lint", "Test focused runtime logic"),
+        "scheduler_accounting": ("Count scheduler policy reads and compilations",),
         "component_tests": ("Check Rust formatting and lint",),
         "inspection_tests": ("Test the affected inspection component",),
         "audit_tests": ("Test the affected audit component",),
@@ -68,6 +69,7 @@ WITNESSES = {
         ),
         "rust policy_matching_tests": ("Test native policy matching and gateway boundaries after a shared build",),
         "rust circuit_tests": ("Test circuit enforcement, reload and recovery after a shared build",),
+        "rust coord_policy_tests": ("Count Coord authorization reads and compilations",),
         "rust coord_tests": ("Test affected Coord implementation and direct MCP contracts",),
         "rust coord": (
             "Test affected Coord implementation and direct MCP contracts",
@@ -256,7 +258,7 @@ def same_proof_inputs(context: dict, run: dict, platform: str) -> bool:
         # General CI runs these selector and proof tests. Keep all native test
         # inputs and every currently selected native witness in the comparison.
         excluded = {"tools/reuse_native_validation.py", "tests/test_native_validation_reuse.py",
-                    "tests/test_ci_selection.py"}
+                    "tests/test_ci_selection.py", "tests/test_proxy_rust_ci_events.py"}
     changed = capture("git", "diff", "--name-only", "--no-renames", "-z", run["head_sha"], context["head"])
     return all(path.decode() in excluded for path in changed.split(b"\0") if path)
 

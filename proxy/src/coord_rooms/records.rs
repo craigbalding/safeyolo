@@ -56,6 +56,14 @@ impl From<safeyolo_records::Error> for WorkError {
 }
 
 pub(crate) fn view(conn: &Connection, actor: Actor<'_>) -> Result<View, WorkError> {
+    view_with_policy(conn, actor, None)
+}
+
+pub(crate) fn view_with_policy(
+    conn: &Connection,
+    actor: Actor<'_>,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<View, WorkError> {
     let rooms = conn
         .prepare("SELECT name,room_id FROM rooms ORDER BY room_id")?
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
@@ -63,15 +71,14 @@ pub(crate) fn view(conn: &Connection, actor: Actor<'_>) -> Result<View, WorkErro
     let mut owners = std::collections::BTreeSet::new();
     let mut basis = Vec::new();
     for (name, id) in rooms {
-        match work::authorize(conn, &name, actor, false) {
+        match work::authorize_with_policy(conn, &name, actor, false, policy) {
             Ok(_) => {}
             Err(WorkError(403 | 404, _)) => continue,
             Err(error) => return Err(error),
         }
         owners.insert(id.clone());
         if !matches!(actor, Actor::Operator) {
-            let member = membership::effective(conn, &id)
-                .map_err(|e| WorkError(503, e.to_string()))?
+            let member = work::members(conn, &id, policy)?
                 .into_iter()
                 .find(|m| {
                     m.participant.principal_kind == actor.kind()
@@ -309,12 +316,13 @@ pub(crate) fn resolve_context(
     conn: &Connection,
     actor: Actor<'_>,
     input: &mut work::context::Input,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<(), WorkError> {
     if !input.record_set_base64.is_empty() {
         return Ok(());
     }
     let bytes = Store::new(conn).bytes(
-        &view(conn, actor)?,
+        &view_with_policy(conn, actor, policy)?,
         &input.reference.owner,
         &input.reference.set,
     )?;
@@ -329,6 +337,7 @@ pub(crate) fn record_publication(
     owner: &str,
     set: &str,
     publication: &str,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<(), WorkError> {
     // Inline Work inputs may use other namespaces without shared custody.
     let retained: bool = conn.query_row(
@@ -336,7 +345,7 @@ pub(crate) fn record_publication(
         params![owner, set],
         |r| r.get(0),
     )?;
-    if retained && view(conn, actor)?.allows(owner) {
+    if retained && view_with_policy(conn, actor, policy)?.allows(owner) {
         Store::new(conn).published(owner, set, publication)?;
     }
     Ok(())

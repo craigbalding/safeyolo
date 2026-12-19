@@ -281,8 +281,13 @@ impl Follow {
             .ok_or("job configuration has no instance root")?
             .to_owned();
         host_platform::in_config(config.clone(), async {
-            let policy = crate::host_agents::policy_path()?;
-            let jobs = configurations(&policy)?;
+            // DOC: docs/scheduled-jobs.md
+            let active = crate::active_policy(&runtime)?;
+            let policy = active
+                .source_path()
+                .ok_or("job policy path unavailable")?
+                .to_owned();
+            let jobs = active.scheduled_jobs()?;
             if jobs.is_empty() && !coord_rooms::directory(&root)?.join("v0.db").try_exists()? {
                 return Ok(());
             }
@@ -434,23 +439,12 @@ async fn execute(
     occurrence: Value,
 ) -> Result<(), Error> {
     let (config, spec) = {
-        let path = crate::host_agents::policy_path()?;
-        let _lock = crate::approvals::lock_policy(&path)?;
-        let current = runtime.read().map_err(|_| "runtime policy unavailable")?;
-        if current
-            .policy
-            .as_ref()
-            .ok_or("runtime policy unavailable")?
-            .baseline_files_changed()?
-        {
-            return Err(
-                "saved job policy has not been activated; occurrence was not executed".into(),
-            );
-        }
-        let Some(config) = configurations(&path)?.remove(name) else {
+        let active = crate::active_policy(runtime)?;
+        let path = active.source_path().ok_or("job policy path unavailable")?;
+        let Some(config) = active.scheduled_jobs()?.remove(name) else {
             return Ok(());
         };
-        let (spec, revision) = adopted(&path, &config)?;
+        let (spec, revision) = adopted(path, &config)?;
         if !claim(root, name, &config, &revision, &occurrence)? {
             return Ok(());
         }

@@ -150,6 +150,26 @@ def assert_coord_authorization(result, handlers):
     assert result["file_observer"]["open"] == result["policy_read_attempts"], f"unaccounted policy open: {result}"
 
 
+def assert_coord_reconciliation(result, cycles, handlers):
+    """Require completed background cycles as well as their worker checks."""
+    sites = result["hook_sites"]
+    result["coord_authorization"] = {
+        kind: sum(count for site, count in sites.items() if site.startswith(f"{kind}:coord:"))
+        for kind in ("read", "parse", "compile")
+    }
+    for handler, minimum in handlers.items():
+        assert sites.get(f"coord_handler:coord:{handler}", 0) >= minimum, f"{handler} accounting did not run: {result}"
+    assert result["coord_authorization"] == {"read": 0, "parse": 0, "compile": 0}, f"authorization policy I/O: {result}"
+    # Total opens and reads remain independent observations. A background
+    # window can contain unattributed opens; scoped zero does not explain them.
+    for site, minimum in cycles.items():
+        assert sites.get(f"coord_cycle_failed:coord:{site}", 0) == 0, f"{site} reconciliation failed: {result}"
+        completed = result["hook_sites"].get(f"coord_cycle_complete:coord:{site}", 0)
+        assert completed >= minimum, f"{site} reconciliation did not complete: {result}"
+        if site != "outbox_reconcile":
+            assert sites.get(f"coord_cycle_ok:coord:{site}", 0) >= minimum, f"{site} reconciliation did not succeed: {result}"
+
+
 def selected_inputs(instance):
     """Record the installed commands and the proxy that actually runs."""
     inputs = {}

@@ -748,7 +748,7 @@ async fn execute_locked(
                 .read()
                 .map_err(|_| "runtime unavailable")?
                 .coord
-                .clone();
+                .with_runtime(Some(state));
             let result = client
                 .send_factory_direction(run, input, &authorizing_grant.revision())
                 .await?;
@@ -924,6 +924,7 @@ async fn lifecycle(
     lock: crate::host_lifecycle::SetupLock,
 ) -> Result<Value, Error> {
     use crate::host_lifecycle;
+    let source = host_lifecycle::PolicySource::Active(state);
     let check = || authorize_target(state, run, input, target).map(|_| ());
     match operation {
         Lifecycle::StartSandbox => {
@@ -937,20 +938,32 @@ async fn lifecycle(
                 None,
                 false,
                 &check,
+                source,
             )
             .await
         }
         Lifecycle::StartHarness => {
             require_live_owned(target, observed)?;
-            host_lifecycle::start_authorized(target, "start", Some(lock), None, false, &check).await
+            host_lifecycle::start_authorized(
+                target,
+                "start",
+                Some(lock),
+                None,
+                false,
+                &check,
+                source,
+            )
+            .await
         }
         Lifecycle::RestartHarness => {
             require_live_owned(target, observed)?;
-            host_lifecycle::restart_harness(target, lock, &check).await
+            host_lifecycle::restart_harness(target, lock, &check, source).await
         }
-        Lifecycle::StopSandbox => host_lifecycle::stop_authorized(target, Some(lock), &check).await,
+        Lifecycle::StopSandbox => {
+            host_lifecycle::stop_authorized(target, Some(lock), &check, source).await
+        }
         Lifecycle::RestartSandbox => {
-            host_lifecycle::stop_authorized(target, Some(lock), &check).await?;
+            host_lifecycle::stop_authorized(target, Some(lock), &check, source).await?;
             let directory = crate::host_platform::config_dir()
                 .join("agents")
                 .join(&target.name);
@@ -962,7 +975,16 @@ async fn lifecycle(
                     "target changed during sandbox restart; inspect before a new operation".into(),
                 );
             }
-            host_lifecycle::start_authorized(target, "start", Some(lock), None, false, &check).await
+            host_lifecycle::start_authorized(
+                target,
+                "start",
+                Some(lock),
+                None,
+                false,
+                &check,
+                source,
+            )
+            .await
         }
     }
 }
