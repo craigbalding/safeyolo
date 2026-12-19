@@ -1012,8 +1012,9 @@ def scheduler_policy_accounting_change(old: dict, new: dict) -> bool:
     )]
     retained = [previous_builder if step == builder else step
                 for step in new["steps"] if step not in additions]
+    retained_job = new | {"steps": retained}
     return (all(new["steps"].count(step) == 1 for step in [builder, *additions])
-            and old == new | {"steps": retained})
+            and (old == retained_job or scheduled_runtime_tests_added(old, retained_job)))
 
 
 def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool) -> dict[str, bool] | None:

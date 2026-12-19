@@ -4871,15 +4871,8 @@ def test_support_policy_proof_additions_keep_scope_and_refusals(history, event, 
         assert run_native(root, base, event) == {"rust": "true"}
 
 
-@pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("select_checks", [run_native, run_general], ids=["native", "general"])
-@pytest.mark.parametrize("defect", [None, "missing_witness", "extra_command", "job_condition"])
-def test_scheduled_runtime_recipe_keeps_its_consumer_and_unknown_fallback(history, event, select_checks, defect):
-    root, _ = history
-    path = root / ".github/workflows/proxy-rust.yml"
-    current = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
-    before = copy.deepcopy(current)
-    runtime = next(step for step in before["jobs"]["focused-pr"]["steps"]
+def remove_scheduled_runtime_recipe(job):
+    runtime = next(step for step in job["steps"]
                    if step.get("name") == "Test focused runtime logic")
     run = runtime["run"]
     additions = (
@@ -4895,6 +4888,18 @@ def test_scheduled_runtime_recipe_keeps_its_consumer_and_unknown_fallback(histor
         assert run.count(addition) == 1
         run = run.replace(addition, "")
     runtime["run"] = run
+    return runtime
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("select_checks", [run_native, run_general], ids=["native", "general"])
+@pytest.mark.parametrize("defect", [None, "missing_witness", "extra_command", "job_condition"])
+def test_scheduled_runtime_recipe_keeps_its_consumer_and_unknown_fallback(history, event, select_checks, defect):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    current = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
+    before = copy.deepcopy(current)
+    runtime = remove_scheduled_runtime_recipe(before["jobs"]["focused-pr"])
     path.parent.mkdir(parents=True)
     path.write_text(yaml.dump(before, Dumper=WORKFLOW_DUMPER, sort_keys=False))
     git(root, "add", ".")
@@ -4931,14 +4936,17 @@ def test_scheduled_runtime_recipe_keeps_its_consumer_and_unknown_fallback(histor
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("select_checks", [run_native, run_general], ids=["native", "general"])
+@pytest.mark.parametrize("combined", [False, True])
 @pytest.mark.parametrize("defect", [None, "command", "guard", "job_environment"])
-def test_scheduler_accounting_recipe_keeps_scoped_build_and_refusals(history, event, select_checks, defect):
+def test_scheduler_accounting_recipe_keeps_scoped_build_and_refusals(history, event, select_checks, defect, combined):
     root, _ = history
     path = root / ".github/workflows/proxy-rust.yml"
     current = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
     before = copy.deepcopy(current)
     names = {"Count scheduler policy reads and compilations", "Retain scheduler policy accounting and executable"}
     job = before["jobs"]["focused-pr"]
+    if combined:
+        remove_scheduled_runtime_recipe(job)
     job["steps"] = [step for step in job["steps"] if step.get("name") not in names]
     builder = next(step for step in job["steps"] if step.get("name") == "Build proxy for gateway and approval accounting")
     assert builder["run"].count(" --scheduler\n") == 1
