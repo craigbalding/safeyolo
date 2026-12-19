@@ -2520,7 +2520,7 @@ pub(crate) async fn sync_agent_listener_config(
         let parent = path.parent().ok_or("configuration has no parent")?;
         let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
         if native {
-            let mut document: toml_edit::DocumentMut = std::str::from_utf8(&source)?.parse()?;
+            let mut document: toml_edit::DocumentMut = std::str::from_utf8(&bytes)?.parse()?;
             let mut listeners = toml_edit::ArrayOfTables::new();
             for entry in config["listeners"]
                 .as_array()
