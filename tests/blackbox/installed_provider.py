@@ -224,6 +224,10 @@ def run(args):
     def native(*arguments):
         return checked([cli, "--instance-dir", str(root), "--json", *arguments], env=env,
                        diagnostics=output / "native.log")
+
+    def guest_shell(name, command):
+        return checked(guest_command_args(cli, name, command, env=env), env=env,
+                       diagnostics=output / "native.log")
     producer, caller = root / "workspaces/proofspot", root / "workspaces/caller"
     children = []
     capture_failures = []
@@ -254,7 +258,7 @@ def run(args):
             participant = report["participants"][name] = {"runtime": running_guest(root, name, status)}
             participant["ingress"] = runsc_identity(root, name, Path(listener["path"]), platform="systrap")
             # Netlink does not depend on the absent /sys/class/net directory.
-            participant["interfaces"] = json.loads(native("agent", "shell", name, "-c", "ip -j link show"))
+            participant["interfaces"] = json.loads(guest_shell(name, "ip -j link show"))
             assert [link["ifname"] for link in participant["interfaces"]] == ["lo"], participant["interfaces"]
             assert "LOOPBACK" in participant["interfaces"][0]["flags"], participant["interfaces"]
             participant["guest_sha256"] = _sha256(root / "agents" / name / "config-share/safeyolo-guest")
@@ -284,9 +288,8 @@ def run(args):
         server = guest_process("proofspot", "echo $$ > /workspace/server.pid; "
             "exec socat TCP4-LISTEN:8088,bind=127.0.0.1,reuseaddr,fork EXEC:/workspace/provider-origin.sh")
         # Inspect the listener without generating an origin accept.
-        native("agent", "shell", "proofspot", "-c",
-               "for ((i=0;i<200;i++)); do ss -ltnH 'sport = :8088' | "
-               "grep -q . && exit 0; sleep 0.1; done; exit 1")
+        guest_shell("proofspot", "for ((i=0;i<200;i++)); do ss -ltnH 'sport = :8088' | "
+                    "grep -q . && exit 0; sleep 0.1; done; exit 1")
         worker = guest_process("caller", "exec /bin/bash /workspace/provider-caller.sh")
 
         def phase(name, expected, count):
@@ -303,7 +306,7 @@ def run(args):
             assert parent.accepts == 0, "provider route reached the ordinary parent transport"
 
         phase("refusals", {name: {403} for name in ("method", "path", "destination", "port")}, 0)
-        unrelated = native("agent", "shell", "proofspot", "-c",
+        unrelated = guest_shell("proofspot",
             "curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' "
             "-H 'X-SafeYolo-Agent-ID: forged-id' "
             "http://proofspot.safeyolo.internal:8088/api/v1/value")
@@ -325,7 +328,7 @@ def run(args):
         assert report["origin"]["requests"] == [report["origin"]["requests"][0]] * 2
         assert report["clients"]["recovered"]["body_sha256"] == report["clients"]["allowed"]["body_sha256"]
         receipt.checkpoint('revoke-recover', clients=dict(report["clients"]), origin=report["origin"])
-        native("agent", "shell", "proofspot", "-c", 'kill -TERM "$(cat /workspace/server.pid)"')
+        guest_shell("proofspot", 'kill -TERM "$(cat /workspace/server.pid)"')
         server.wait(timeout=20)
         phase("closed", {"closed": {502, 503}}, 2)
         native("agent", "stop", "proofspot")
