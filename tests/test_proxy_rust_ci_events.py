@@ -639,27 +639,45 @@ def test_focused_native_boundaries_preserve_component_and_caller_failures(tmp_pa
                    "--test native_boot" in step.get("run", "") for step in steps)
     (tmp_path / "scripts").mkdir()
     cargo = tmp_path / "scripts/cargo_with_space.sh"
-    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest network_guard::trace_tests::case ... ok\ntest policy::watch::case ... ok\ntest service_catalog_tests::policy_watch::case ... ok\ntest policy_adoption_tests::case ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nexit "$FIXTURE_EXIT"\n')
+    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest network_guard::trace_tests::case ... ok\ntest policy::watch::case ... ok\ntest service_catalog_tests::policy_watch::case ... ok\ntest policy_adoption_tests::case ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nif [ "$RUST_SOURCE" = true ]; then printf \'scheduled broker assertions reached: pending, rejected, active jobs and lifecycle\\n\'; fi\nexit "$FIXTURE_EXIT"\n')
     cargo.chmod(0o755)
     calls = tmp_path / "calls"
-    result = subprocess.run(
-        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", focused["run"]],
-        cwd=tmp_path, capture_output=True, text=True,
-        env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
-                 RUST_SOURCE="true", COMPONENT_TESTS="false", RUNTIME_PRIVATE_TESTS="true",
-                 RUNTIME_INTEGRATION_TESTS="false", RUNTIME_TEST_TARGETS="[]",
-                 FIXTURE_CALLS=str(calls), FIXTURE_EXIT="23" if failure else "0"),
-        timeout=10,
-    )
-    assert result.returncode == (23 if failure else 0), result.stderr
-    assert target in calls.read_text()
-    assert len(calls.read_text().splitlines()) == (1 if failure or "runtime" in target else 2)
+    for rust_source in (["true", "false"] if "runtime" in target else ["true"]):
+        calls.unlink(missing_ok=True)
+        environment = dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
+                           RUST_SOURCE=rust_source, COMPONENT_TESTS="false", RUNTIME_PRIVATE_TESTS="true",
+                           RUNTIME_INTEGRATION_TESTS="false", RUNTIME_TEST_TARGETS="[]",
+                           FIXTURE_CALLS=str(calls), FIXTURE_EXIT="23" if failure else "0")
+        environment.pop("SAFEYOLO_COORD_NATS_BINARY", None)
+        if rust_source == "true":
+            environment["SAFEYOLO_COORD_NATS_BINARY"] = str(cargo)
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", focused["run"]],
+            cwd=tmp_path, capture_output=True, text=True, env=environment, timeout=10,
+        )
+        assert result.returncode == (23 if failure else 0), result.stderr
+        assert target in calls.read_text()
+        assert len(calls.read_text().splitlines()) == (1 if failure or "runtime" in target else 2)
     process = next(step for step in steps if step.get("name") == "Test native OAuth refresh process contracts")
     assert "cargo" not in process["run"] and "test_native_oauth_refresh.py" in process["run"]
 
 
+def test_private_runtime_selection_does_not_prepare_nats():
+    remaining, checks, _ = select_ci_checks.classify_native_inputs(
+        ["proxy/component-tests/runtime/agent_api/agent_api_trace.rs"], "HEAD", "HEAD", "pull_request")
+    assert remaining == []
+    assert checks.get("runtime_private_tests") is True
+    assert not checks.get("rust") and not checks.get("runtime_integration_tests")
+    preparation = next(step for step in rust_workflow()["jobs"]["focused-pr"]["steps"]
+                       if step.get("name") == "Prepare the pinned NATS test binary")
+    condition = preparation["if"]
+    for key in ("rust", "runtime_integration_tests"):
+        condition = condition.replace(f"needs.native-changes.outputs.{key}", repr(str(bool(checks.get(key))).lower()))
+    assert not eval(condition.replace("||", "or"), {"__builtins__": {}}, {})
+
+
 @pytest.mark.parametrize("missing", [
-    "agent_api::audit_tests", "agent_api::read_tests", "agent_api::agents_tests", "agent_api::declarations_tests", "agent_api::explain_tests", "agent_api::flow_details_tests", "agent_api::flows_tests", "agent_api::memory_tests", "agent_api::trace_tests", "tls::tests", "native_configuration_tests", "host_commands::boot_tests", "host_lifecycle::service_process::tests", "network_guard::trace_tests", "policy::watch", "service_catalog_tests::policy_watch", "policy_adoption_tests", "summary",
+    "agent_api::audit_tests", "agent_api::read_tests", "agent_api::agents_tests", "agent_api::declarations_tests", "agent_api::explain_tests", "agent_api::flow_details_tests", "agent_api::flows_tests", "agent_api::memory_tests", "agent_api::trace_tests", "tls::tests", "native_configuration_tests", "host_commands::boot_tests", "host_lifecycle::service_process::tests", "network_guard::trace_tests", "policy::watch", "service_catalog_tests::policy_watch", "policy_adoption_tests", "summary", "scheduled_broker",
 ])
 def test_private_runtime_step_refuses_missing_test_witnesses(tmp_path, missing):
     step = next(step for step in rust_workflow()["jobs"]["focused-pr"]["steps"]
@@ -667,6 +685,8 @@ def test_private_runtime_step_refuses_missing_test_witnesses(tmp_path, missing):
     output = [f"test {module}::case ... ok" for module in (
         "agent_api::audit_tests", "agent_api::read_tests", "agent_api::agents_tests", "agent_api::declarations_tests", "agent_api::explain_tests", "agent_api::flow_details_tests", "agent_api::flows_tests", "agent_api::memory_tests", "agent_api::trace_tests", "tls::tests", "native_configuration_tests", "host_commands::boot_tests", "host_lifecycle::service_process::tests", "network_guard::trace_tests", "policy::watch", "service_catalog_tests::policy_watch", "policy_adoption_tests",
     ) if module != missing]
+    if missing != "scheduled_broker":
+        output.append("scheduled broker assertions reached: pending, rejected, active jobs and lifecycle")
     output.append(f"test result: ok. {0 if missing == 'summary' else 29} passed; 0 failed;")
     report = tmp_path / "cargo-output"
     report.write_text("\n".join(output) + "\n")
@@ -675,7 +695,7 @@ def test_private_runtime_step_refuses_missing_test_witnesses(tmp_path, missing):
     cargo.write_text(f"#!/bin/sh\ncat {shlex.quote(str(report))}\n")
     cargo.chmod(0o755)
     result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path,
-                            env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
+                            env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path), SAFEYOLO_COORD_NATS_BINARY=str(cargo),
                                      RUST_SOURCE="true", COMPONENT_TESTS="false", RUNTIME_PRIVATE_TESTS="true",
                                      RUNTIME_INTEGRATION_TESTS="false", RUNTIME_TEST_TARGETS="[]"),
                             capture_output=True, text=True, timeout=10)

@@ -1141,7 +1141,11 @@ async fn run_named_lifecycle(
         proposed.dangerously_allow_unowned |= allow_unowned;
         let observed = host_lifecycle::runtime(agent).await?;
         if !host_lifecycle::reuses_current_launch(&observed) {
-            host_lifecycle::validate_start_launcher(&proposed, operation)?;
+            host_lifecycle::validate_start_launcher(
+                &proposed,
+                operation,
+                host_lifecycle::PolicySource::Saved,
+            )?;
             #[cfg(target_os = "macos")]
             crate::host_boot::warn_broad_shares(&proposed);
         }

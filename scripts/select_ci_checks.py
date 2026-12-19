@@ -942,6 +942,34 @@ def policy_watch_runtime_tests_added(old: dict, new: dict) -> bool:
     return new == old | {"steps": steps}
 
 
+def scheduled_runtime_tests_added(old: dict, new: dict) -> bool:
+    """Recognize the scheduled runtime filters and their scoped broker witness."""
+    runtime = next((step for step in old.get("steps", []) if step.get("name") == "Test focused runtime logic"), {})
+    run = runtime.get("run", "")
+    replacements = (
+        ('if [ "$RUNTIME_PRIVATE_TESTS" = true ]; then\n',
+         'if [ "$RUNTIME_PRIVATE_TESTS" = true ]; then\n'
+         '  if [ "$RUST_SOURCE" = true ] || [ "$RUNTIME_INTEGRATION_TESTS" = true ]; then\n'
+         '    test -x "$SAFEYOLO_COORD_NATS_BINARY"\n  fi\n'),
+        ('policy_adoption_tests:: | tee "$RUNNER_TEMP/runtime-unit-tests.txt"',
+         'policy_adoption_tests:: \\\n'
+         '    jobs::scheduled::tests host_lifecycle::scheduled:: signals::responses::tests::startup_ \\\n'
+         '    --nocapture | tee "$RUNNER_TEMP/runtime-unit-tests.txt"'),
+        ('  grep -Eq \'^test result: ok[.] [1-9][0-9]* passed; 0 failed;\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n',
+         '  grep -Eq \'^test result: ok[.] [1-9][0-9]* passed; 0 failed;\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
+         '  # Private-only changes do not select the existing NATS producer.\n'
+         '  if [ "$RUST_SOURCE" = true ] || [ "$RUNTIME_INTEGRATION_TESTS" = true ]; then\n'
+         '    grep -Fq \'scheduled broker assertions reached: pending, rejected, active jobs and lifecycle\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
+         '  fi\n'),
+    )
+    for before, after in replacements:
+        if run.count(before) != 1:
+            return False
+        run = run.replace(before, after)
+    steps = [runtime | {"run": run} if step is runtime else step for step in old["steps"]]
+    return new == old | {"steps": steps}
+
+
 def shared_authorization_accounting_change(old: dict, new: dict) -> bool:
     """Match the gateway/approval move to one instrumented executable."""
     recipes = {step["name"]: step for step in focused_runtime_steps()}
@@ -979,7 +1007,7 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
     if desktop_checks is not None:
         return desktop_checks
     if key == "focused-pr":
-        if not changed_recipe and policy_watch_runtime_tests_added(old, new):
+        if not changed_recipe and (policy_watch_runtime_tests_added(old, new) or scheduled_runtime_tests_added(old, new)):
             return {"runtime_private_tests": True}
         if shared_authorization_accounting_change(old, new):
             return {"rust": True, "policy_tests": True, "macos": True}

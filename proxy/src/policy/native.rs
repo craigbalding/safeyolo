@@ -776,6 +776,35 @@ impl Policy {
         Ok(Some(agent))
     }
 
+    /// Host definitions from this activated generation. Policy-only entries
+    /// have no host metadata. An ambiguous host identity remains an error.
+    pub(crate) fn configured_agents(
+        &self,
+    ) -> std::result::Result<Vec<crate::host_agents::Agent>, crate::Error> {
+        let native = self.native.as_ref().ok_or("native policy is unavailable")?;
+        native.authored["agents"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, _)| self.agent_metadata(name).transpose())
+            .collect()
+    }
+
+    pub(crate) fn scheduled_jobs(
+        &self,
+    ) -> std::result::Result<
+        std::collections::BTreeMap<String, crate::jobs::scheduled::Configuration>,
+        crate::Error,
+    > {
+        let native = self.native.as_ref().ok_or("native policy is unavailable")?;
+        native.authored["jobs"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(name, value)| Ok((name.clone(), crate::jobs::scheduled::configuration(value)?)))
+            .collect()
+    }
+
     pub(crate) fn identity_root(&self) -> Option<&Path> {
         self.native
             .as_ref()

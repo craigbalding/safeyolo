@@ -1,5 +1,111 @@
 use super::*;
 
+fn runtime(root: &Path) -> RuntimeState {
+    std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
+        crate::Runtime::new(
+            crate::native_config::read(&root.join("config.toml")).unwrap(),
+            "lifecycle-test",
+            None,
+            None,
+        )
+        .unwrap(),
+    )))
+}
+
+#[tokio::test]
+async fn active_and_offline_configuration_stay_distinct_and_waits_recheck_identity() {
+    let root = work_fixture();
+    host_platform::in_instance(root.path().to_owned(), async {
+        let source = "[agents.worker]\nagent_id='worker'\n[agents.worker.lifecycle]\nmode='on_demand'\nstop_after_seconds=30\n";
+        let path = root.path().join("policy.toml");
+        std::fs::write(&path, source).unwrap();
+        let runtime = runtime(root.path());
+        let active = PolicySource::Active(&runtime);
+        let selected = active.policy().unwrap().agent_metadata("worker").unwrap().unwrap();
+        std::fs::write(&path, source.replace("seconds=30", "seconds=60")).unwrap();
+        assert_eq!(active.agent(&selected).unwrap().lifecycle.unwrap().stop_after_seconds, Some(30));
+        assert_eq!(PolicySource::Saved.agent(&selected).unwrap().lifecycle.unwrap().stop_after_seconds, Some(60));
+        std::fs::write(&path, "[controls.network]\naction='invalid'\n").unwrap();
+        assert!(crate::reload_native_policy(&runtime, None).is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(active.agent(&selected).unwrap().lifecycle.unwrap().stop_after_seconds, Some(30));
+        // The script guard uses active metadata and still protects writable homes.
+        for (directory, allowed) in [("scripts", true), ("agents/worker/home", false)] {
+            use std::os::unix::fs::PermissionsExt;
+            let directory = root.path().join(directory);
+            std::fs::create_dir_all(&directory).unwrap();
+            let script = directory.join("launch");
+            std::fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let result = active.validate_script(&script);
+            if allowed {
+                result.unwrap();
+            } else {
+                assert!(result.unwrap_err().to_string().contains("agent-writable mount"));
+            }
+        }
+        let lock = SetupLock::acquire_in_async(&root.path().join("agents/worker")).await.unwrap();
+        let state = runtime.clone();
+        let task_root = root.path().to_owned();
+        let mut waiting = tokio::spawn(host_platform::in_instance(task_root, async move {
+            activate(&selected, "start", None, None, false, &|| Ok(()), None, PolicySource::Active(&state)).await
+        }));
+        assert!(tokio::time::timeout(Duration::from_millis(30), &mut waiting).await.is_err());
+        crate::apply_native_policy(&runtime, &source.replace("agent_id='worker'", "agent_id='replacement'")).unwrap();
+        drop(lock);
+        let error = waiting.await.unwrap().unwrap_err().to_string();
+        assert!(error.contains("active worker identity changed"), "{error}");
+        assert!(retained(root.path(), "worker").unwrap().is_none());
+    }).await;
+}
+
+#[tokio::test]
+async fn admitted_cutoff_survives_policy_removal_but_cannot_stop_a_replacement_run() {
+    let root = work_fixture();
+    host_platform::in_instance(root.path().to_owned(), async {
+        let source = "[agents.worker]\nagent_id='worker'\n[agents.worker.lifecycle]\nmode='on_demand'\nstop_after_seconds=30\n";
+        let path = root.path().join("policy.toml");
+        std::fs::write(&path, source).unwrap();
+        let runtime = runtime(root.path());
+        let agent = PolicySource::Active(&runtime).policy().unwrap().agent_metadata("worker").unwrap().unwrap();
+        let serialized = serde_json::to_value(&agent).unwrap();
+        assert_eq!(serialized["id"], "worker");
+        assert!(serialized.get("agent_id").is_none());
+        for (index, captured) in [None, Some(serialized)].into_iter().enumerate() {
+            let event = json!({"agent_id":"worker","activation_id":format!("activation-{index}"),"run_id":"old-run",
+                "configuration_revision":revision(&agent).unwrap(),"stop_by":now()});
+            let mut receipt = event.clone();
+            receipt["name"] = json!("worker");
+            receipt["phase"] = json!("active");
+            receipt["configuration"] = serde_json::to_value(&agent.lifecycle).unwrap();
+            if let Some(captured) = captured {
+                receipt["agent_configuration"] = captured;
+            }
+            save(&coord_rooms::open(root.path()).unwrap(), "worker", &receipt).unwrap();
+            let lock = SetupLock::acquire_in_async(&root.path().join("agents/worker")).await.unwrap();
+            let state = runtime.clone();
+            let task_root = root.path().to_owned();
+            let mut waiting = tokio::spawn(host_platform::in_instance(task_root.clone(), async move {
+                // Use the same retained-receipt consumer as broker delivery.
+                let selected = broker::cutoff_agent(&task_root, "worker").unwrap().unwrap();
+                mandatory_stop(selected, &event, PolicySource::Active(&state)).await
+            }));
+            assert!(tokio::time::timeout(Duration::from_millis(30), &mut waiting).await.is_err());
+            if index == 0 {
+                crate::apply_native_policy(&runtime, "").unwrap();
+                std::fs::remove_file(&path).unwrap();
+            }
+            let replacement = json!({"agent_id":"worker","run_id":"replacement-run","state":"stopped"});
+            crate::host_runs::save("worker", &replacement).unwrap();
+            drop(lock);
+            let error = waiting.await.unwrap().unwrap_err().to_string();
+            assert!(error.contains("cutoff does not identify the current sandbox run"), "{error}");
+            assert_eq!(crate::host_runs::read("worker").unwrap().unwrap(), replacement);
+            assert!(retained(root.path(), "worker").unwrap().unwrap()["cutoff_attempted_at"].is_number());
+        }
+    }).await;
+}
+
 #[test]
 fn configured_limits_do_not_become_continuous_defaults() {
     let continuous = configuration(&json!({"mode":"continuous"})).unwrap();

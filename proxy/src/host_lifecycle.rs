@@ -21,6 +21,54 @@ pub(crate) mod scheduled;
 pub(crate) mod service_process;
 pub(crate) use rename::rename;
 
+/// Proxy lifecycle decisions use the activated policy. Explicit offline host
+/// commands use saved configuration. Neither mode falls back to the other.
+#[derive(Clone, Copy)]
+pub(crate) enum PolicySource<'a> {
+    Saved,
+    Active(&'a crate::RuntimeState),
+}
+
+impl PolicySource<'_> {
+    pub(crate) fn policy(self) -> Result<std::sync::Arc<crate::policy::Policy>, Error> {
+        match self {
+            Self::Active(state) => crate::active_policy(state),
+            Self::Saved => Ok(std::sync::Arc::new(
+                crate::policy::Policy::from_native_path(&crate::host_agents::policy_path()?)?,
+            )),
+        }
+    }
+
+    fn agents(self) -> Result<Vec<Agent>, Error> {
+        match self {
+            Self::Saved => crate::host_agents::list(),
+            Self::Active(_) => self.policy()?.configured_agents(),
+        }
+    }
+
+    pub(crate) fn validate_script(self, path: &std::path::Path) -> Result<(), Error> {
+        if !path.is_file() || path.metadata()?.permissions().mode() & 0o111 == 0 {
+            return Err("Host launcher is missing or not executable".into());
+        }
+        self.validate_path(path)
+    }
+
+    fn validate_path(self, path: &std::path::Path) -> Result<(), Error> {
+        validate_host_path_with_agents(path, &self.agents()?)
+    }
+
+    fn agent(self, selected: &Agent) -> Result<Agent, Error> {
+        match self {
+            Self::Saved => crate::host_agents::refresh(selected),
+            Self::Active(_) => self
+                .policy()?
+                .agent_metadata(&selected.name)?
+                .filter(|agent| agent.id == selected.id)
+                .ok_or_else(|| "active worker identity changed or was removed".into()),
+        }
+    }
+}
+
 fn tmux_command() -> tokio::process::Command {
     tokio::process::Command::new(crate::host_platform::config_dir().join("bin/tmux"))
 }
@@ -1730,6 +1778,7 @@ pub(crate) async fn start(
         arguments,
         allow_unowned,
         &|| Ok(()),
+        PolicySource::Saved,
     )
     .await
 }
@@ -1741,6 +1790,7 @@ pub(crate) async fn start_authorized(
     arguments: Option<&[String]>,
     allow_unowned: bool,
     check: &(dyn Fn() -> Result<(), Error> + Send + Sync),
+    source: PolicySource<'_>,
 ) -> Result<Value, Error> {
     scheduled::start(
         agent,
@@ -1749,6 +1799,7 @@ pub(crate) async fn start_authorized(
         arguments,
         allow_unowned,
         check,
+        source,
     )
     .await
 }
@@ -1760,10 +1811,11 @@ pub(super) async fn start_inner(
     arguments: Option<&[String]>,
     allow_unowned: bool,
     check: &(dyn Fn() -> Result<(), Error> + Send + Sync),
+    source: PolicySource<'_>,
 ) -> Result<Value, Error> {
     let interactive = operation == "start-interactive";
     let foreground = operation == "start-foreground";
-    crate::host_agents::refresh(agent)?;
+    source.agent(agent)?;
     let lock_root = agent_dir(&agent.name);
     let _lock = match setup_lock {
         Some(lock) => lock,
@@ -1771,7 +1823,24 @@ pub(super) async fn start_inner(
             tokio::task::spawn_blocking(move || SetupLock::acquire_in(&lock_root, None)).await??
         }
     };
-    let mut current = crate::host_agents::refresh(agent)?;
+    let configured = source.agent(agent)?;
+    if matches!(source, PolicySource::Active(_))
+        && serde_json::to_value(&configured.lifecycle)? != serde_json::to_value(&agent.lifecycle)?
+    {
+        return Err("worker lifecycle changed before start".into());
+    }
+    let reauthorize = || -> Result<(), Error> {
+        check()?;
+        if matches!(source, PolicySource::Active(_))
+            && serde_json::to_value(source.agent(&configured)?)?
+                != serde_json::to_value(&configured)?
+        {
+            return Err("active worker configuration changed during start".into());
+        }
+        Ok(())
+    };
+    let check = &reauthorize;
+    let mut current = configured.clone();
     // Only the local CLI can supply these one-run values. Admin accepts
     // named lifecycle actions against host-owned configuration.
     if let Some(arguments) = arguments {
@@ -1801,7 +1870,7 @@ pub(super) async fn start_inner(
                 .into(),
         );
     }
-    let launcher = validate_start_launcher(agent, operation)?;
+    let launcher = validate_start_launcher(agent, operation, source)?;
     let workspace = crate::host_boot::workspace(
         std::path::Path::new(agent.folder.as_deref().ok_or("missing workspace")?),
         agent.dangerously_allow_unowned,
@@ -1822,7 +1891,7 @@ pub(super) async fn start_inner(
         let ip = format!("10.200.{}.{}", address / 256, address % 256);
         let run_id = scheduled::planned_run(agent)?
             .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
-        crate::host_boot::stage(agent, &ip, &run_id).await?;
+        crate::host_boot::stage_with_policy(agent, &ip, &run_id, source).await?;
         let mut run = json!({"name":agent.name,"agent_id":agent.id,"run_id":run_id,"ip":ip,"state":"starting"});
         #[cfg(target_os = "linux")]
         if let Some(previous) = crate::host_runs::read(&agent.name)?
@@ -1894,7 +1963,7 @@ pub(super) async fn start_inner(
             return Err(error.into());
         }
     }
-    crate::signals::before_work(&crate::host_platform::config_dir(), &agent.name).await?;
+    crate::signals::before_work(&crate::host_platform::config_dir(), &agent.name, source).await?;
     check()?;
     if operation == "sandbox-start" {
         return runtime(agent).await;
@@ -1935,7 +2004,7 @@ pub(super) async fn start_inner(
     if foreground {
         return Ok(record);
     }
-    let result = invoke_launcher(agent, &record).await;
+    let result = invoke_launcher(agent, &record, source).await;
     if let Err(error) = result {
         update_launch(
             &agent.name,
@@ -2013,7 +2082,7 @@ pub async fn rollback_preboot_start(agent: &Agent, run: &Value) -> Result<(), Er
                 "safeyolo-{}",
                 run["run_id"].as_str().ok_or("missing preboot generation")?
             )
-        || crate::host_agents::refresh(agent)?.id != agent.id
+        || saved["agent_id"] != agent.id
     {
         return Err("preboot runtime identity changed; saved state was preserved".into());
     }
@@ -2032,8 +2101,12 @@ pub(crate) fn reuses_current_launch(observed: &Value) -> bool {
 }
 
 /// Resolve and protect the effective launcher before proxy or backend effects.
-pub(crate) fn validate_start_launcher(agent: &Agent, operation: &str) -> Result<Value, Error> {
-    crate::host_boot::validate_sandbox(agent)?;
+pub(crate) fn validate_start_launcher(
+    agent: &Agent,
+    operation: &str,
+    source: PolicySource<'_>,
+) -> Result<Value, Error> {
+    crate::host_boot::validate_sandbox(agent, source)?;
     let launcher = match operation {
         "sandbox-start" => json!({"kind":"sandbox-only","source":"requested"}),
         "start-foreground" => json!({"kind":"foreground","source":"caller terminal"}),
@@ -2043,7 +2116,7 @@ pub(crate) fn validate_start_launcher(agent: &Agent, operation: &str) -> Result<
         _ => selected_launcher(agent)?,
     };
     if let Some(script) = launcher.get("script").and_then(Value::as_str) {
-        crate::host_boot::validate_script_for_agent(agent, script)?;
+        crate::host_boot::validate_script_for_agent(agent, script, source)?;
     }
     Ok(launcher)
 }
@@ -2301,7 +2374,7 @@ pub(crate) async fn finish_interactive(
         }
         Ok(())
     };
-    match stop_authorized(agent, None, &check).await {
+    match stop_authorized(agent, None, &check, PolicySource::Saved).await {
         Ok(result) if result["runtime_state"] == "stopped" => Ok(0),
         _ => Err(crate::cli_spec::template(
             "launch",
@@ -2526,7 +2599,11 @@ pub(crate) async fn sync_agent_listener_config(
     ).into())
 }
 
-async fn invoke_launcher(agent: &Agent, record: &Value) -> Result<(), Error> {
+async fn invoke_launcher(
+    agent: &Agent,
+    record: &Value,
+    source: PolicySource<'_>,
+) -> Result<(), Error> {
     let kind = record
         .pointer("/launcher/kind")
         .and_then(Value::as_str)
@@ -2538,12 +2615,12 @@ async fn invoke_launcher(agent: &Agent, record: &Value) -> Result<(), Error> {
     match kind {
         "supervisor" => {
             if record["supervisor_origin"] == "host" {
-                validate_host_script(
+                source.validate_script(
                     &crate::host_platform::config_dir()
                         .join("bin/safeyolo")
                         .canonicalize()?,
                 )?;
-                validate_host_path(&agent_dir(&agent.name).canonicalize()?)?;
+                source.validate_path(&agent_dir(&agent.name).canonicalize()?)?;
                 let log_path = agent_dir(&agent.name).join("coord-supervisor.log");
                 let log = OpenOptions::new()
                     .create(true)
@@ -2610,21 +2687,24 @@ async fn invoke_launcher(agent: &Agent, record: &Value) -> Result<(), Error> {
             )?;
             Ok(())
         }
-        "tmux-window" | "tmux-pane" | "script" | "manager" => launch_script(agent, record).await,
+        "tmux-window" | "tmux-pane" | "script" | "manager" => {
+            launch_script(agent, record, source).await
+        }
         _ => Err(format!("unsupported agent launcher: {kind}").into()),
     }
 }
 
 pub(crate) fn validate_host_script(path: &std::path::Path) -> Result<(), Error> {
-    if !path.is_file() || path.metadata()?.permissions().mode() & 0o111 == 0 {
-        return Err("Host launcher is missing or not executable".into());
-    }
-    validate_host_path(path)
+    PolicySource::Saved.validate_script(path)
 }
 
 /// Apply the existing writable-mount boundary to protected host state too.
 pub(crate) fn validate_host_path(path: &std::path::Path) -> Result<(), Error> {
-    for agent in crate::host_agents::list()? {
+    PolicySource::Saved.validate_path(path)
+}
+
+fn validate_host_path_with_agents(path: &std::path::Path, agents: &[Agent]) -> Result<(), Error> {
+    for agent in agents {
         let directory = agent_dir(&agent.name);
         let mut writable = vec![
             directory.join("home"),
@@ -2746,13 +2826,17 @@ fn script_command(path: &std::path::Path, action: &str, record: &Value) -> tokio
     command
 }
 
-async fn launch_script(agent: &Agent, record: &Value) -> Result<(), Error> {
+async fn launch_script(
+    agent: &Agent,
+    record: &Value,
+    source: PolicySource<'_>,
+) -> Result<(), Error> {
     let script = record
         .pointer("/launcher/script")
         .and_then(Value::as_str)
         .ok_or("launcher script missing")?;
     let path = std::path::Path::new(script).canonicalize()?;
-    validate_host_script(&path)?;
+    source.validate_script(&path)?;
     let output = script_command(&path, "launch", record)
         .stdin(std::process::Stdio::null())
         .output()
@@ -2796,15 +2880,16 @@ async fn launch_script(agent: &Agent, record: &Value) -> Result<(), Error> {
 }
 
 pub(crate) async fn stop(agent: &Agent, setup_lock: Option<SetupLock>) -> Result<Value, Error> {
-    stop_authorized(agent, setup_lock, &|| Ok(())).await
+    stop_authorized(agent, setup_lock, &|| Ok(()), PolicySource::Saved).await
 }
 
 pub(crate) async fn stop_authorized(
     agent: &Agent,
     setup_lock: Option<SetupLock>,
     check: &(dyn Fn() -> Result<(), Error> + Send + Sync),
+    source: PolicySource<'_>,
 ) -> Result<Value, Error> {
-    crate::host_agents::refresh(agent)?;
+    source.agent(agent)?;
     let directory = agent_dir(&agent.name);
     let _lock = match setup_lock {
         Some(lock) => lock,
@@ -2812,15 +2897,15 @@ pub(crate) async fn stop_authorized(
             tokio::task::spawn_blocking(move || SetupLock::acquire_in(&directory, None)).await??
         }
     };
-    stop_locked(agent, check).await
+    let current = source.agent(agent)?;
+    stop_locked(&current, check, source).await
 }
 
 async fn stop_locked(
     agent: &Agent,
     check: &(dyn Fn() -> Result<(), Error> + Send + Sync),
+    source: PolicySource<'_>,
 ) -> Result<Value, Error> {
-    let current = crate::host_agents::refresh(agent)?;
-    let agent = &current;
     let observed = crate::host_runs::observe(&agent.name).await;
     if observed["runtime_state"] != "stopped" || observed["backend"].is_object() {
         crate::host_platform::check_stop_sandbox(&agent.name).await?;
@@ -2839,7 +2924,7 @@ async fn stop_locked(
         // configured cutoff. Share the existing command-termination interval.
         match tokio::time::timeout(wait, async {
             let supervisor = stop_supervisor(&agent.name).await;
-            let launcher = stop_launcher(agent).await;
+            let launcher = stop_launcher(agent, source).await;
             supervisor.and(launcher)
         })
         .await
@@ -2854,7 +2939,7 @@ async fn stop_locked(
             .await
             .err()
             .map(|error| error.to_string());
-        stop_launcher(agent).await?;
+        stop_launcher(agent, source).await?;
         warning
     };
     let observed = crate::host_runs::observe(&agent.name).await;
@@ -2911,8 +2996,9 @@ pub(crate) async fn restart_harness(
     agent: &Agent,
     setup_lock: SetupLock,
     check: impl Fn() -> Result<(), Error> + Send + Sync,
+    source: PolicySource<'_>,
 ) -> Result<Value, Error> {
-    let current = crate::host_agents::refresh(agent)?;
+    let current = source.agent(agent)?;
     let record = read_json(&launch_path(&agent.name))?.ok_or("no recorded harness to restart")?;
     let sandbox = crate::host_runs::observe(&agent.name).await;
     if record["agent_id"] != current.id || sandbox["exec"] != true {
@@ -2966,7 +3052,16 @@ pub(crate) async fn restart_harness(
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    start_authorized(&current, "start", Some(setup_lock), None, false, &check).await
+    start_authorized(
+        &current,
+        "start",
+        Some(setup_lock),
+        None,
+        false,
+        &check,
+        source,
+    )
+    .await
 }
 
 fn clear_stopped_command_state(name: &str) -> Result<(), Error> {
@@ -3094,7 +3189,7 @@ async fn remove_agent(
     if !apply {
         return Ok(result);
     }
-    let stopped = match stop_locked(&agent, &|| Ok(())).await {
+    let stopped = match stop_locked(&agent, &|| Ok(()), PolicySource::Saved).await {
         Ok(stopped) => stopped,
         Err(error) => return Ok(retirement_failure(result, &agent, "stop", error).await),
     };
@@ -3274,7 +3369,7 @@ async fn stop_supervisor(name: &str) -> Result<(), Error> {
     }
 }
 
-async fn stop_launcher(agent: &Agent) -> Result<(), Error> {
+async fn stop_launcher(agent: &Agent, source: PolicySource<'_>) -> Result<(), Error> {
     let Some(mut record) = read_json(&launch_path(&agent.name))? else {
         return Ok(());
     };
@@ -3307,7 +3402,7 @@ async fn stop_launcher(agent: &Agent) -> Result<(), Error> {
             .and_then(Value::as_str)
             .ok_or("host launcher path missing")?;
         let path = std::path::Path::new(path).canonicalize()?;
-        validate_host_script(&path)?;
+        source.validate_script(&path)?;
         let status = script_command(&path, "stop", &record)
             .kill_on_drop(true)
             .status()
@@ -3924,7 +4019,9 @@ mod tests {
                     "launch_id":"launch-noop","state":"starting",
                     "launcher":{"kind":"script","script":script}});
                 write_json(&launch_path(&agent.name), &record).unwrap();
-                launch_script(&agent, &record).await.unwrap();
+                launch_script(&agent, &record, PolicySource::Saved)
+                    .await
+                    .unwrap();
                 let saved = read_json(&launch_path(&agent.name)).unwrap().unwrap();
                 assert_eq!(saved["state"], "unknown");
                 assert!(!reuses_current_launch(
@@ -4129,13 +4226,13 @@ mod tests {
             .await
             .unwrap();
             agent.launcher = Some("manager:/missing-817-manager".into());
-            assert!(validate_start_launcher(&agent, "start").is_err());
+            assert!(validate_start_launcher(&agent, "start", PolicySource::Saved).is_err());
             assert_eq!(
-                validate_start_launcher(&agent, "start-foreground").unwrap()["kind"],
+                validate_start_launcher(&agent, "start-foreground", PolicySource::Saved).unwrap()["kind"],
                 "foreground"
             );
             assert_eq!(
-                validate_start_launcher(&agent, "sandbox-start").unwrap()["kind"],
+                validate_start_launcher(&agent, "sandbox-start", PolicySource::Saved).unwrap()["kind"],
                 "sandbox-only"
             );
         })
