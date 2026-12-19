@@ -8,6 +8,20 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
+tokio::task_local! { static SCHEDULER: &'static str; }
+
+pub(crate) async fn scheduler_scope<T>(
+    site: &'static str,
+    action: impl std::future::Future<Output = T>,
+) -> T {
+    SCHEDULER
+        .scope(site, async {
+            event("scheduler_check", "enter");
+            action.await
+        })
+        .await
+}
+
 thread_local! { static WATCHER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static ISSUED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static COORD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
@@ -143,7 +157,9 @@ pub(crate) fn event(kind: &str, site: &str) {
         );
         let ns = u128::try_from(clock.tv_sec).unwrap() * 1_000_000_000
             + u128::try_from(clock.tv_nsec).unwrap();
-        let scope = if let Some(scope) = DESKTOP.with(|scope| scope.get()) {
+        let scope = if let Ok(scope) = SCHEDULER.try_with(|scope| *scope) {
+            scope
+        } else if let Some(scope) = DESKTOP.with(|scope| scope.get()) {
             scope
         } else if APPROVAL.with(|scope| scope.get()) {
             "approval"
@@ -184,7 +200,10 @@ pub(crate) fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
 }
 
 pub(crate) fn read_event(path: &Path, site: &str) {
-    if std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_SOURCE").as_deref() == Some(path.as_os_str()) {
+    if std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_SOURCE").as_deref() == Some(path.as_os_str())
+        || (std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_SCHEDULER").is_some()
+            && path.file_name().is_some_and(|name| name == "policy.toml"))
+    {
         event("read", site);
     }
 }

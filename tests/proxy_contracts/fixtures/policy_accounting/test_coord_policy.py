@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
 import pytest
+import tomlkit
 
 from tests.proxy_contracts import test_native_policy_cli
 from tests.proxy_contracts.fixtures.policy_accounting.test_policy_accounting import (
@@ -516,7 +517,11 @@ independent=true
                         break
                     assert time.monotonic() < deadline, "terminal approval was not projected"
                     time.sleep(0.01)
-                changed = saved.replace(ALICE, "ag-" + "4" * 32)
+                replacement = tomlkit.parse(saved)
+                # Replace only the declared identity. Keep the acknowledged
+                # support grant unchanged so activation can reach withdrawal.
+                replacement["agents"]["alice"]["agent_id"] = "ag-" + "4" * 32
+                changed = tomlkit.dumps(replacement)
                 assert changed != saved
                 instance.admin("PUT", "/admin/policy/baseline", {"source": changed})
                 instance.admin("PUT", "/admin/policy/baseline", {"source": saved})

@@ -59,6 +59,39 @@ def executor_workflow() -> dict:
     return select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("host-executor.yml").read_text(encoding="utf-8"))
 
 
+@pytest.mark.parametrize("failure", [None, "read", "parse", "compile", "scope", "guard", "test"])
+def test_scheduler_accounting_refuses_policy_attempts_and_missing_boundaries(tmp_path, monkeypatch, failure):
+    from tests.proxy_contracts.fixtures.policy_accounting import test_scheduler_policy
+
+    binary = tmp_path / "scheduler-tests"
+    binary.write_text(f"#!{sys.executable}\n" + '''import os, sys
+from pathlib import Path
+failure = os.environ.get("FIXTURE_ACCOUNTING_FAILURE")
+rows = [f"1\\t1\\t{kind}\\tother:positive-control" for kind in ("read", "parse", "compile")]
+if failure != "scope":
+    rows.append("2\\t1\\tscheduler_check\\tjob_execution:enter")
+if failure != "guard":
+    rows.append("3\\t1\\tscheduler_guard\\tjob_execution:job_admitted")
+if failure in ("read", "parse", "compile"):
+    rows.append(f"4\\t1\\t{failure}\\tjob_execution:attempt")
+Path(os.environ["SAFEYOLO_POLICY_ACCOUNTING_LOG"]).write_text("\\n".join(rows) + "\\n")
+print("test result: ok. 1 passed; 0 failed;")
+raise SystemExit(19 if failure == "test" else 0)
+''')
+    binary.chmod(0o755)
+    monkeypatch.setenv("SAFEYOLO_BUILD_REVISION", "0" * 40)
+    monkeypatch.setenv("FIXTURE_ACCOUNTING_FAILURE", failure or "")
+    arguments = (tmp_path, (binary, "fixture-digest"), "fixture-case", {"job_execution"}, {"job_admitted"})
+    if failure:
+        with pytest.raises(AssertionError):
+            test_scheduler_policy.test_scheduler_runtime_policy_accounting(*arguments)
+    else:
+        test_scheduler_policy.test_scheduler_runtime_policy_accounting(*arguments)
+    report = json.loads((tmp_path / "scheduler-policy-accounting.json").read_text())
+    assert report["case"] == "fixture-case"
+    assert report["exit_code"] == (19 if failure == "test" else 0)
+
+
 def test_native_workflow_can_be_read_by_the_trusted_assurance_checker():
     helpers = referenced_helpers(WORKFLOW.read_text(encoding="utf-8"), ".github/workflows/proxy-rust.yml")
     assert "tools/reuse_native_validation.py" in helpers
@@ -653,28 +686,46 @@ def test_focused_native_boundaries_preserve_component_and_caller_failures(tmp_pa
     (tmp_path / "scripts").mkdir()
     cargo = tmp_path / "scripts/cargo_with_space.sh"
     work_results = "".join(f"test {witness} ... ok\n" for witness in WORK_POLICY_WITNESSES[2:])
-    cargo.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest network_guard::trace_tests::case ... ok\ntest policy::watch::case ... ok\ntest service_catalog_tests::policy_watch::case ... ok\ntest policy_adoption_tests::case ... ok\ntest coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation ... ok\ntest coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit ... ok\n{work_results}test result: ok. 35 passed; 0 failed;\n\'\nexit "$FIXTURE_EXIT"\n')
+    cargo.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest network_guard::trace_tests::case ... ok\ntest policy::watch::case ... ok\ntest service_catalog_tests::policy_watch::case ... ok\ntest policy_adoption_tests::case ... ok\ntest coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation ... ok\ntest coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit ... ok\n{work_results}test result: ok. 35 passed; 0 failed;\n\'\nif [ "$RUST_SOURCE" = true ]; then printf \'scheduled broker assertions reached: pending, rejected, active jobs and lifecycle\\n\'; fi\nexit "$FIXTURE_EXIT"\n')
     cargo.chmod(0o755)
     calls = tmp_path / "calls"
-    result = subprocess.run(
-        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", focused["run"]],
-        cwd=tmp_path, capture_output=True, text=True,
-        env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
-                 RUST_SOURCE="true", COMPONENT_TESTS="false", RUNTIME_PRIVATE_TESTS="true",
-                 RUNTIME_INTEGRATION_TESTS="false", RUNTIME_TEST_TARGETS="[]",
-                 FIXTURE_CALLS=str(calls), FIXTURE_EXIT="23" if failure else "0"),
-        timeout=10,
-    )
-    assert result.returncode == (23 if failure else 0), result.stderr
-    assert target in calls.read_text()
-    assert len(calls.read_text().splitlines()) == (1 if failure or "runtime" in target else 2)
+    for rust_source in (["true", "false"] if "runtime" in target else ["true"]):
+        calls.unlink(missing_ok=True)
+        environment = dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
+                           RUST_SOURCE=rust_source, COMPONENT_TESTS="false", RUNTIME_PRIVATE_TESTS="true",
+                           RUNTIME_INTEGRATION_TESTS="false", RUNTIME_TEST_TARGETS="[]",
+                           FIXTURE_CALLS=str(calls), FIXTURE_EXIT="23" if failure else "0")
+        environment.pop("SAFEYOLO_COORD_NATS_BINARY", None)
+        if rust_source == "true":
+            environment["SAFEYOLO_COORD_NATS_BINARY"] = str(cargo)
+        result = subprocess.run(
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", focused["run"]],
+            cwd=tmp_path, capture_output=True, text=True, env=environment, timeout=10,
+        )
+        assert result.returncode == (23 if failure else 0), result.stderr
+        assert target in calls.read_text()
+        assert len(calls.read_text().splitlines()) == (1 if failure or "runtime" in target else 2)
     process = next(step for step in steps if step.get("name") == "Test native OAuth refresh process contracts")
     assert "cargo" not in process["run"] and "test_native_oauth_refresh.py" in process["run"]
 
 
+def test_private_runtime_selection_does_not_prepare_nats():
+    remaining, checks, _ = select_ci_checks.classify_native_inputs(
+        ["proxy/component-tests/runtime/agent_api/agent_api_trace.rs"], "HEAD", "HEAD", "pull_request")
+    assert remaining == []
+    assert checks.get("runtime_private_tests") is True
+    assert not checks.get("rust") and not checks.get("runtime_integration_tests")
+    preparation = next(step for step in rust_workflow()["jobs"]["focused-pr"]["steps"]
+                       if step.get("name") == "Prepare the pinned NATS test binary")
+    condition = preparation["if"]
+    for key in ("rust", "runtime_integration_tests"):
+        condition = condition.replace(f"needs.native-changes.outputs.{key}", repr(str(bool(checks.get(key))).lower()))
+    assert not eval(condition.replace("||", "or"), {"__builtins__": {}}, {})
+
+
 @pytest.mark.parametrize("missing", [
     "agent_api::audit_tests", "agent_api::read_tests", "agent_api::agents_tests", "agent_api::declarations_tests", "agent_api::explain_tests", "agent_api::flow_details_tests", "agent_api::flows_tests", "agent_api::memory_tests", "agent_api::trace_tests", "tls::tests", "native_configuration_tests", "host_commands::boot_tests", "host_lifecycle::service_process::tests", "network_guard::trace_tests", "policy::watch", "service_catalog_tests::policy_watch", "policy_adoption_tests",
-    *WORK_POLICY_WITNESSES, "summary",
+    *WORK_POLICY_WITNESSES, "summary", "scheduled_broker",
 ])
 def test_private_runtime_step_refuses_missing_test_witnesses(tmp_path, missing):
     step = next(step for step in rust_workflow()["jobs"]["focused-pr"]["steps"]
@@ -683,6 +734,8 @@ def test_private_runtime_step_refuses_missing_test_witnesses(tmp_path, missing):
         "agent_api::audit_tests", "agent_api::read_tests", "agent_api::agents_tests", "agent_api::declarations_tests", "agent_api::explain_tests", "agent_api::flow_details_tests", "agent_api::flows_tests", "agent_api::memory_tests", "agent_api::trace_tests", "tls::tests", "native_configuration_tests", "host_commands::boot_tests", "host_lifecycle::service_process::tests", "network_guard::trace_tests", "policy::watch", "service_catalog_tests::policy_watch", "policy_adoption_tests",
     ) if module != missing]
     output.extend(f"test {witness} ... ok" for witness in WORK_POLICY_WITNESSES if witness != missing)
+    if missing != "scheduled_broker":
+        output.append("scheduled broker assertions reached: pending, rejected, active jobs and lifecycle")
     output.append(f"test result: ok. {0 if missing == 'summary' else 29} passed; 0 failed;")
     report = tmp_path / "cargo-output"
     report.write_text("\n".join(output) + "\n")
@@ -691,7 +744,7 @@ def test_private_runtime_step_refuses_missing_test_witnesses(tmp_path, missing):
     cargo.write_text(f"#!/bin/sh\ncat {shlex.quote(str(report))}\n")
     cargo.chmod(0o755)
     result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path,
-                            env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path),
+                            env=dict(os.environ, BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path), SAFEYOLO_COORD_NATS_BINARY=str(cargo),
                                      RUST_SOURCE="true", COMPONENT_TESTS="false", RUNTIME_PRIVATE_TESTS="true",
                                      RUNTIME_INTEGRATION_TESTS="false", RUNTIME_TEST_TARGETS="[]"),
                             capture_output=True, text=True, timeout=10)
@@ -1555,7 +1608,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
         "coord_tests", "coord_policy_tests", "coord_timeline_only", "project", "cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "operator_cli_component_tests", "operator_cli_no_default_tests",
         "shared_linux_process", "shared_linux_coord",
         "project_source", "project_tests", "project_launch_tests", "project_coord_tests", "guest_verifier", "gateway_tests",
-        "proxy_dependency_tests", "delegated_expiry_tests", "runtime_private_tests", "runtime_integration_tests", "runtime_test_targets", "component_tests", "gateway_refresh_tests",
+        "proxy_dependency_tests", "delegated_expiry_tests", "runtime_private_tests", "scheduler_accounting", "runtime_integration_tests", "runtime_test_targets", "component_tests", "gateway_refresh_tests",
         "inspection_tests", "audit_tests", "archive_tests", "boot_tests", "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests",
         "reuse_linux", "reuse_macos", "reuse_macos_coord", "reuse_hyperlight", "pending_ubuntu", "pending_macos",
         "reuse_policy", "reuse_project", "reuse_process_linux", "reuse_process_macos",

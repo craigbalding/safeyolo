@@ -266,7 +266,7 @@ nodes:
         - path: proxy/src/audit/file_lock.rs
           sha256: 591fd581ef764b0483a0b40ab4b4a55b9b9044642465d763cde795a3fa331d25
         - path: proxy/src/host_boot.rs
-          sha256: 3dc113efffbca561e1cea0a65fdef61ec6b340c94a077ce0ace5b3e3aa3d8ea5
+          sha256: 45bb653f90ce50e517b9b5b43b033c57d03157744facdc6bc0ba5d7bae9328ec
         - path: guest/build-rootfs.sh
           sha256: ebb58e7846c94e308e5d1c8ba64380c5a5e52e6e5218d4609000698a8afb1612
         - path: proxy/src/jobs.rs
@@ -706,7 +706,7 @@ nodes:
         - path: proxy/src/peer_support.rs
           sha256: 65bfb044e9272989935f49b3a8b73ef5f71838009b7b7ae61fc58b809a7363d6
         - path: proxy/src/peer_support/operations.rs
-          sha256: af9212e3aafa64507a3437b8a29248d78e9b7ea3ae1bd4b1c78b998b273b679e
+          sha256: 9f82ce461f7f95d0ba4ed39a50253c1699bc55d19a2e6abe767185c41a1a3b19
         - path: proxy/src/peer_support/grants.rs
           sha256: a075d3c8830c3b166cfa3db256ae934e48bea2ab585ef3eeb014b9d9d073f98d
         - path: proxy/src/peer_support/events.rs

@@ -361,7 +361,7 @@ pub(super) async fn execute(
         for (logical,agent) in &agents {
             if !supervised.contains(&agent.name) {
                 let check = || selected_agents(&project,&identities).map(|_|());
-                let started = host_lifecycle::start_authorized(agent,"start",None,None,allow_unowned,&check).await.and_then(|observation| {
+                let started = host_lifecycle::start_authorized(agent,"start",None,None,allow_unowned,&check,host_lifecycle::PolicySource::Saved).await.and_then(|observation| {
                     if !host_lifecycle::reuses_current_launch(&observation)
                         && let Some(error)=observation["error"].as_str().filter(|error|!error.is_empty()) {return Err(error.to_owned().into());}
                     Ok(observation)

@@ -32,8 +32,10 @@ safeyolo --instance-dir /srv/safeyolo job schedule status nightly-report
 ```
 
 Configure saves `jobs.nightly-report` in the selected policy. The running proxy
-adopts the schedule through native NATS. Saving is separate from adoption;
-status reports broker validation or adoption errors. If the proxy is stopped,
+uses the schedule from its last successfully activated policy and adopts it
+through native NATS. A pending or rejected edit does not change that schedule.
+Status compares the saved configuration with the broker adoption receipt and
+reports validation or adoption errors. If the proxy is stopped,
 nothing runs. A scheduled job starts its selected job backend without starting
 an agent or a model session.
 
@@ -64,6 +66,11 @@ another calendar. Native interval and one-shot expressions are also supported.
 `window_seconds` is optional and positive. It limits how late an occurrence may
 start, measured from the broker occurrence time. Job execution retains the
 spec's own timeout.
+
+Each occurrence checks the active schedule before execution. The host still
+reads and validates the adopted job spec and its engine artifacts. Occurrence
+identity, pause, operating window and duplicate checks remain live. These
+checks do not read or parse saved policy.
 
 Pause or resume future occurrences with these explicit commands:
 

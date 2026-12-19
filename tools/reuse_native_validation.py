@@ -41,6 +41,7 @@ WITNESSES = {
         "delegated_expiry_tests": ("Check Rust formatting and lint", "Test delegated credential expiry without application binaries"),
         "runtime_private_tests": ("Check Rust formatting and lint", "Test focused runtime logic"),
         "runtime_integration_tests": ("Check Rust formatting and lint", "Test focused runtime logic"),
+        "scheduler_accounting": ("Count scheduler policy reads and compilations",),
         "component_tests": ("Check Rust formatting and lint",),
         "inspection_tests": ("Test the affected inspection component",),
         "audit_tests": ("Test the affected audit component",),
