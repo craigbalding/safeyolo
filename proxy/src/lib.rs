@@ -1207,12 +1207,13 @@ pub(crate) fn adopt_native_policy(
         |_: &str, activation, grant_view: Option<grants::PublishedGrants>| -> Result<(), String> {
             let mut locked = locked.borrow_mut();
             let current = locked.as_mut().ok_or("runtime lock unavailable")?;
+            let candidate_activation = matches!(activation, approvals::PolicyActivation::Candidate);
             let mut runtime = match activation {
                 approvals::PolicyActivation::Candidate => candidate
                     .borrow_mut()
                     .take()
                     .ok_or("candidate unavailable")?,
-                approvals::PolicyActivation::Rollback { list_mtime } => {
+                approvals::PolicyActivation::Rollback { lists } => {
                     let mut runtime = previous
                         .borrow_mut()
                         .take()
@@ -1221,21 +1222,18 @@ pub(crate) fn adopt_native_policy(
                         .clone();
                     if let Some(policy) = runtime.policy.as_mut() {
                         Arc::make_mut(policy)
-                            .observe_restored_native_file(list_mtime)
+                            .observe_restored_native_file(lists)
                             .map_err(|error| error.to_string())?;
                     }
                     runtime
                 }
             };
-            if matches!(activation, approvals::PolicyActivation::Candidate)
-                && let Some(policy) = runtime.policy.as_mut()
-            {
+            if candidate_activation && let Some(policy) = runtime.policy.as_mut() {
                 Arc::make_mut(policy)
                     .observe_baseline_files(current.policy.as_deref())
                     .map_err(|error| error.to_string())?;
             }
-            if matches!(activation, approvals::PolicyActivation::Candidate) && grant_view.is_some()
-            {
+            if candidate_activation && grant_view.is_some() {
                 runtime.gateway_grant_view = grant_view;
             }
             runtime
@@ -1245,7 +1243,7 @@ pub(crate) fn adopt_native_policy(
                 .withhold_revoked_approval_results(current)
                 .map_err(|error| error.to_string())?;
             **current = Arc::new(runtime);
-            if matches!(activation, approvals::PolicyActivation::Candidate) {
+            if candidate_activation {
                 committed.take().ok_or("receipt callback unavailable")?()
                     .map_err(|error| error.to_string())?;
             }
@@ -1306,6 +1304,7 @@ fn native_policy_activation(
         if current.config.policy_file.as_ref() != Some(&path) {
             return Err("policy source changed before activation; read the current policy".into());
         }
+        let candidate_activation = matches!(activation, approvals::PolicyActivation::Candidate);
         let mut runtime = match activation {
             approvals::PolicyActivation::Candidate => {
                 before_activation = Some(Arc::clone(current));
@@ -1321,7 +1320,7 @@ fn native_policy_activation(
                     .map_err(|error| error.to_string())?;
                 prepare_policy_runtime(current, candidate).map_err(|error| error.to_string())?
             }
-            approvals::PolicyActivation::Rollback { list_mtime } => {
+            approvals::PolicyActivation::Rollback { lists } => {
                 // Restored SAVED bytes may never have been live. Restore
                 // the exact pre-apply generation instead of compiling them.
                 let previous = before_activation
@@ -1330,13 +1329,13 @@ fn native_policy_activation(
                 let mut runtime = previous.as_ref().clone();
                 if let Some(policy) = runtime.policy.as_mut() {
                     Arc::make_mut(policy)
-                        .observe_restored_native_file(list_mtime)
+                        .observe_restored_native_file(lists)
                         .map_err(|error| error.to_string())?;
                 }
                 runtime
             }
         };
-        if matches!(activation, approvals::PolicyActivation::Candidate) && grant_view.is_some() {
+        if candidate_activation && grant_view.is_some() {
             runtime.gateway_grant_view = grant_view;
         }
         runtime
@@ -1406,7 +1405,7 @@ fn reload_native_policy(
                         .or_else(|| previous.gateway().and_then(|gateway| gateway.registry())),
                     Some(previous),
                     &current.audit,
-                    observed,
+                    observed.clone(),
                 )?;
                 let mut runtime = prepare_policy_runtime(current, candidate)?;
                 if grant_view.is_some() {
@@ -1417,13 +1416,13 @@ fn reload_native_policy(
                 }
                 runtime
             }
-            approvals::PolicyActivation::Rollback { list_mtime } => {
+            approvals::PolicyActivation::Rollback { lists } => {
                 let previous = before_activation
                     .take()
                     .unwrap_or_else(|| Arc::clone(current));
                 let mut runtime = previous.as_ref().clone();
                 if let Some(policy) = runtime.policy.as_mut() {
-                    Arc::make_mut(policy).observe_restored_native_file(list_mtime)?;
+                    Arc::make_mut(policy).observe_restored_native_file(lists)?;
                 }
                 runtime
             }
@@ -2629,103 +2628,109 @@ impl Proxy {
     /// Reload a changed baseline against the accepted service registry. Keep
     /// file observation and publication separate from catalog change detection.
     pub async fn reload_policy_if_changed(&mut self) -> Result<bool, Error> {
-        let catalogue_activated = host_execution::reconcile_catalogues(&self.runtime)?;
-        let root = self.runtime.read().ok().and_then(|runtime| {
-            runtime
-                .config
-                .native_product
-                .then(|| {
-                    runtime
-                        .config
-                        .policy_file
-                        .as_deref()
-                        .and_then(Path::parent)
-                        .map(Path::to_owned)
-                })
-                .flatten()
-        });
-        let lifecycle_configured = root.is_some();
-        if let Some(root) = root {
-            if let Err(error) = self.feed_refresh.poll(root.clone()).await {
-                eprintln!("Managed feed refresh: {error}");
+        let result = async {
+            let catalogue_result = host_execution::reconcile_catalogues(&self.runtime);
+            let root = self.runtime.read().ok().and_then(|runtime| {
+                runtime
+                    .config
+                    .native_product
+                    .then(|| {
+                        runtime
+                            .config
+                            .policy_file
+                            .as_deref()
+                            .and_then(Path::parent)
+                            .map(Path::to_owned)
+                    })
+                    .flatten()
+            });
+            let lifecycle_configured = root.is_some();
+            if let Some(root) = root {
+                if let Err(error) = self.feed_refresh.poll(root.clone()).await {
+                    eprintln!("Managed feed refresh: {error}");
+                }
+                let services = {
+                    let runtime = self
+                        .runtime
+                        .read()
+                        .map_err(|_| "runtime read lock poisoned")?;
+                    external_ingress::status(&self.ingress_bindings, &runtime.config)
+                };
+                if let Err(error) = self
+                    .signal_follow
+                    .poll(root, self.runtime.clone(), services)
+                    .await
+                {
+                    eprintln!("Signal reconciliation: {error}");
+                }
             }
-            let services = {
-                let runtime = self
+            let result = (|| {
+                let previous = self
                     .runtime
                     .read()
-                    .map_err(|_| "runtime read lock poisoned")?;
-                external_ingress::status(&self.ingress_bindings, &runtime.config)
+                    .map_err(|_| "runtime read lock poisoned")?
+                    .clone();
+                let Some(policy) = previous.policy.as_ref() else {
+                    return Ok(false);
+                };
+                if !policy.baseline_files_changed()? {
+                    return Ok(false);
+                }
+                if previous.config.native_product {
+                    return reload_native_policy(&self.runtime, None);
+                }
+                let candidate = policy_runtime::load(
+                    previous
+                        .config
+                        .policy_file
+                        .as_ref()
+                        .ok_or("policy requires policy_file")?,
+                    policy.gateway().and_then(|gateway| gateway.registry()),
+                    Some(policy),
+                    &previous.audit,
+                )?;
+                self.publish_policy(&previous, candidate, false)?;
+                Ok(true)
+            })();
+            let result = match (catalogue_result, result) {
+                (_, Err(error)) | (Err(error), _) => Err(error),
+                (Ok(catalogue), Ok(policy)) => Ok(catalogue || policy),
             };
-            if let Err(error) = self
-                .signal_follow
-                .poll(root, self.runtime.clone(), services)
-                .await
+            // Native compilation emits policy_loaded before activation. A later
+            // failure must remain visible without recording policy or error text.
+            if lifecycle_configured
+                && result.is_err()
+                && let Ok(current) = self.runtime.read()
             {
-                eprintln!("Signal reconciliation: {error}");
+                let mut event = audit::Event::new(
+                    "ops.policy_error",
+                    audit::Kind::Ops,
+                    audit::Severity::High,
+                    "Native policy watcher reload failed",
+                );
+                event.details =
+                    json!({"native_watcher":"failed","runtime_id":current.instance_id}).into();
+                let _ = current.audit.emit(event);
             }
+            if lifecycle_configured
+                && let Err(error) = self.lifecycle_follow.poll(self.runtime.clone()).await
+            {
+                eprintln!("Worker lifecycle: {error}");
+            }
+            if lifecycle_configured
+                && let Err(error) = self.job_schedule_follow.poll(self.runtime.clone()).await
+            {
+                eprintln!("Job schedules: {error}");
+            }
+            result
         }
-        let result = (|| {
-            let previous = self
-                .runtime
-                .read()
-                .map_err(|_| "runtime read lock poisoned")?
-                .clone();
-            let Some(policy) = previous.policy.as_ref() else {
-                return Ok(false);
-            };
-            if !policy.baseline_files_changed()? {
-                return Ok(false);
-            }
-            if previous.config.native_product {
-                return reload_native_policy(&self.runtime, None);
-            }
-            let candidate = policy_runtime::load(
-                previous
-                    .config
-                    .policy_file
-                    .as_ref()
-                    .ok_or("policy requires policy_file")?,
-                policy.gateway().and_then(|gateway| gateway.registry()),
-                Some(policy),
-                &previous.audit,
-            )?;
-            self.publish_policy(&previous, candidate, false)?;
-            Ok(true)
-        })();
-        // Native compilation emits policy_loaded before activation. A later
-        // failure must remain visible without recording policy or error text.
-        if lifecycle_configured
-            && result.is_err()
-            && let Ok(current) = self.runtime.read()
-        {
-            let mut event = audit::Event::new(
-                "ops.policy_error",
-                audit::Kind::Ops,
-                audit::Severity::High,
-                "Native policy watcher reload failed",
-            );
-            event.details =
-                json!({"native_watcher":"failed","runtime_id":current.instance_id}).into();
-            let _ = current.audit.emit(event);
-        }
-        // Every reached attempt owns its next deadline, including a poisoned
-        // Runtime lock or rejected candidate. Catalog checks have their own wait.
+        .await;
+        // Every attempt owns its next deadline, including an early catalogue
+        // failure or poisoned lock. Pace retries from completion.
         self.policy_check_at = self
             .policy_check_at
             .map(|_| tokio::time::Instant::now() + Duration::from_secs(2));
-        if lifecycle_configured
-            && result.is_ok()
-            && let Err(error) = self.lifecycle_follow.poll(self.runtime.clone()).await
-        {
-            eprintln!("Worker lifecycle: {error}");
-        }
-        if lifecycle_configured
-            && result.is_ok()
-            && let Err(error) = self.job_schedule_follow.poll(self.runtime.clone()).await
-        {
-            eprintln!("Job schedules: {error}");
-        }
-        result.map(|changed| changed || catalogue_activated)
+        result
     }
 
     fn publish_policy(

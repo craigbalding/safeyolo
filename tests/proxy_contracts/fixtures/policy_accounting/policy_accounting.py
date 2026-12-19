@@ -38,12 +38,18 @@ def instrument(root: Path) -> dict[str, int]:
         updated, byte_reads = re.subn(r"\bstd::fs::read\(", "crate::policy_accounting::read(", updated)
         reads += byte_reads
         if relative == "policy/watch.rs":
+            entry = "pub fn baseline_files_changed(&self) -> Result<bool> {"
+            assert updated.count(entry) == 1, "idle watcher entry moved"
+            updated = updated.replace(entry, entry + '\n'
+                '        let _scope = crate::policy_accounting::watcher_scope();\n'
+                '        crate::policy_accounting::event("watcher_check", "enter");', 1)
             updated, alias_reads = re.subn(r"\bfs::read_to_string\(",
                                           "crate::policy_accounting::read_to_string(", updated)
             reads += alias_reads
-            updated = updated.replace("fn lists_max_mtime(path: &Path) -> Result<f64> {",
-                                      "fn lists_max_mtime(path: &Path) -> Result<f64> {\n"
-                                      "    let _scope = crate::policy_accounting::watcher_scope();")
+            updated = updated.replace("fn source_list_files(path: &Path, source: &str) -> Result<ListFileTimes> {",
+                                      "fn source_list_files(path: &Path, source: &str) -> Result<ListFileTimes> {\n"
+                                      "    let _scope = crate::policy_accounting::watcher_scope();\n"
+                                      '    crate::policy_accounting::event("parse", "source_list_files");')
         updated, parses = re.subn(r"\b(source)\s*\.parse::<toml_edit::DocumentMut>\(\)",
                                  r"crate::policy_accounting::parse_document(&\1)", updated)
         if relative == "host_agents.rs":

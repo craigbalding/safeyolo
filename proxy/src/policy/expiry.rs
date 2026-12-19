@@ -13,7 +13,7 @@ pub(crate) fn persist_expired_hosts(
     path: &Path,
     expired: &[(Option<String>, String)],
     loaded_source: Option<&str>,
-) -> Result<Option<f64>> {
+) -> Result<Option<super::watch::FileStamp>> {
     // The source read and replacement are one policy mutation. Without the
     // admin writer's lock, either side can replace the other's committed edit.
     let _lock = match crate::approvals::lock_policy(path) {
@@ -31,7 +31,7 @@ pub(crate) fn persist_expired_hosts_locked(
     path: &Path,
     expired: &[(Option<String>, String)],
     loaded_source: Option<&str>,
-) -> Result<Option<f64>> {
+) -> Result<Option<super::watch::FileStamp>> {
     let source = match fs::read(path) {
         Ok(source) => Zeroizing::new(source),
         Err(error) => {
@@ -81,7 +81,9 @@ pub(crate) fn persist_expired_hosts_locked(
     if changed {
         let changed = Zeroizing::new(document.to_string());
         match crate::approvals::save_policy_with_metadata(path, &changed) {
-            Ok(written) if same_source => return Ok(Some(super::watch::mtime(&written))),
+            Ok(written) if same_source => {
+                return Ok(Some(super::watch::FileStamp::from_metadata(&written)));
+            }
             Ok(_) => {}
             Err(error) => warning(&error.error),
         }

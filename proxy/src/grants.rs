@@ -839,8 +839,9 @@ impl Store {
                     PolicyActivation::Candidate => next.borrow().as_ref().map(Snapshot::view),
                     PolicyActivation::Rollback { .. } => Some(current.view()),
                 };
+                let candidate_activation = matches!(activation, PolicyActivation::Candidate);
                 let changed = activate.borrow_mut()(source, activation, view)?;
-                if matches!(activation, PolicyActivation::Candidate) {
+                if candidate_activation {
                     activated.set(changed);
                 }
                 Ok(())
