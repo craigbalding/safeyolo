@@ -320,7 +320,7 @@ impl Policy {
         )?;
         replacement.evaluation.retain_state(&self.evaluation);
         replacement.baseline_path = self.baseline_path.clone();
-        replacement.file_times = self.file_times;
+        replacement.file_times = self.file_times.clone();
         replacement.task = self.task.clone();
         Ok(replacement)
     }

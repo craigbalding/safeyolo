@@ -112,9 +112,9 @@ def test_preview_and_renewal_policy_accounting(accounted_desktop):
 
     def renew():
         viewer_message(viewer, "alice")
-        items = i.admin("GET", "/admin/expiring-access")["items"]
+        items = i.admin("GET", "/admin/previews")["items"]
         item = next(item for item in items if item["kind"] == "desktop_preview" and item["agent"] == "alice")
-        extension = i.admin("POST", "/admin/expiring-access", {
+        extension = i.admin("POST", "/admin/previews", {
             "id": item["id"], "revision": item["revision"], "add_seconds": 1,
         })["extension"]
         assert extension["current"]["expires_at"] == extension["previous"]["expires_at"] + 1

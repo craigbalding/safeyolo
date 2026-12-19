@@ -882,7 +882,7 @@ def test_remaining_focused_commands_run_only_selected_crates_and_propagate_failu
     commands = tmp_path / "scripts"
     commands.mkdir()
     cargo = commands / "cargo_with_space.sh"
-    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest network_guard::trace_tests::case ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nexit "$RESULT"\n')
+    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest network_guard::trace_tests::case ... ok\ntest policy::watch::case ... ok\ntest service_catalog_tests::policy_watch::case ... ok\ntest policy_adoption_tests::case ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nexit "$RESULT"\n')
     cargo.chmod(0o755)
     calls = tmp_path / "calls"
     command_names = {step["name"] for step in select_ci_checks.focused_runtime_steps() if "run" in step}
@@ -4676,6 +4676,87 @@ def test_runtime_integration_step_builds_only_selected_targets_and_checks_discov
     assert upload['if'] == "always() && env.SAFEYOLO_RUNTIME_INTEGRATION_INPUTS_READY == 'true'"
     assert '${{ runner.temp }}/runtime-integration-inputs.tar.gz' in upload['with']['path']
     assert '${{ runner.temp }}/runtime-integration-tests.txt' in upload['with']['path']
+
+
+@pytest.mark.parametrize("missing", [None, "policy::watch", "service_catalog_tests::policy_watch", "policy_adoption_tests"])
+def test_private_runtime_step_selects_and_requires_policy_module_results(tmp_path, missing):
+    step = next(step for step in load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr"]["steps"]
+                if step.get("name") == "Test focused runtime logic")
+    modules = [
+        "agent_api::audit_tests", "agent_api::read_tests", "agent_api::agents_tests", "agent_api::declarations_tests",
+        "agent_api::explain_tests", "agent_api::flow_details_tests", "agent_api::flows_tests", "agent_api::memory_tests",
+        "agent_api::trace_tests", "tls::tests", "native_configuration_tests", "host_commands::boot_tests",
+        "host_lifecycle::service_process::tests", "network_guard::trace_tests", "policy::watch",
+        "service_catalog_tests::policy_watch", "policy_adoption_tests",
+    ]
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    cargo = scripts / "cargo_with_space.sh"
+    cargo.write_text(f"#!{sys.executable}\nimport json, sys\nfrom pathlib import Path\n"
+                     "args = sys.argv[1:]\nPath('calls.json').write_text(json.dumps(args))\n"
+                     "filters = args[args.index('--') + 1:]\n"
+                     f"for module in {modules!r}:\n"
+                     f" if module != {missing!r} and any(f in module + '::case' for f in filters):\n"
+                     "  print(f'test {module}::case ... ok')\n"
+                     "print('test result: ok. 1 passed; 0 failed;')\n")
+    cargo.chmod(0o755)
+    result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=tmp_path,
+                            env=dict(os.environ, RUST_SOURCE="false", COMPONENT_TESTS="false",
+                                     RUNTIME_PRIVATE_TESTS="true", RUNTIME_INTEGRATION_TESTS="false",
+                                     RUNNER_TEMP=str(tmp_path), BASH_ENV=os.devnull),
+                            capture_output=True, text=True, timeout=10)
+    assert (result.returncode == 0) == (missing is None), result.stdout + result.stderr
+    args = json.loads((tmp_path / "calls.json").read_text())
+    assert args[args.index("-p") + 1] == "safeyolo-proxy-runtime"
+    assert "--lib" in args and "--test" not in args
+    assert {"policy::watch::", "service_catalog_tests::policy_watch::", "policy_adoption_tests::"} <= set(args[args.index("--") + 1:])
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("select_checks", [run_native, run_general], ids=["native", "general"])
+@pytest.mark.parametrize("defect", [None, "missing_witness", "extra_command", "job_condition"])
+def test_policy_runtime_module_workflow_change_keeps_its_selected_consumer(history, event, select_checks, defect):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    current = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
+    before = copy.deepcopy(current)
+    runtime = next(step for step in before["jobs"]["focused-pr"]["steps"]
+                   if step.get("name") == "Test focused runtime logic")
+    runtime["run"] = runtime["run"].replace(
+        " policy::watch:: service_catalog_tests::policy_watch:: policy_adoption_tests::", "").replace(
+        " policy::watch service_catalog_tests::policy_watch policy_adoption_tests; do", "; do")
+    path.parent.mkdir(parents=True)
+    path.write_text(yaml.dump(before, Dumper=WORKFLOW_DUMPER, sort_keys=False))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "workflow before policy module selection")
+    base = git(root, "rev-parse", "HEAD")
+    job = current["jobs"]["focused-pr"]
+    runtime = next(step for step in job["steps"] if step.get("name") == runtime["name"])
+    if defect == "missing_witness":
+        runtime["run"] = runtime["run"].replace(" service_catalog_tests::policy_watch policy_adoption_tests; do", " policy_adoption_tests; do")
+    elif defect == "extra_command":
+        runtime["run"] += "cargo build --workspace\n"
+    elif defect == "job_condition":
+        job["if"] += " || true"
+    path.write_text(yaml.dump(current, Dumper=WORKFLOW_DUMPER, sort_keys=False))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "select policy modules and require their results")
+    selected = select_checks(root, base, event)
+    if select_checks is run_native:
+        if defect:
+            assert all(selected[flag] == "true" for flag in select_ci_checks.FULL_NATIVE_CHECKS)
+        else:
+            assert selected == {"runtime_private_tests": "true"}
+            changed = root / "proxy/src/http.rs"
+            changed.parent.mkdir(parents=True)
+            write_candidate(changed)
+            git(root, "add", "proxy/src/http.rs")
+            git(root, "commit", "-qm", "retain the source-selected runtime build")
+            assert run_native(root, base, event) == {"runtime_private_tests": "true", "rust": "true"}
+    else:
+        assert selected[0] == dict.fromkeys(select_ci_checks.CHECKS, "false") | {
+            "lint": "true", "native_input_tests": "true",
+        }
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
