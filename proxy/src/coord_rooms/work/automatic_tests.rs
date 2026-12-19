@@ -799,9 +799,12 @@ async fn prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempote
             let cli = &super::super::super::work_cli::run;
             let id = invocation["id"].as_str().unwrap();
             assert_eq!(
-                cli(root.path(), &["prerequisite".into(), "owned".into(), id.into()])
-                    .await
-                    .unwrap(),
+                cli(
+                    root.path(),
+                    &["prerequisite".into(), "owned".into(), id.into()]
+                )
+                .await
+                .unwrap(),
                 invocation
             );
             // Saved adoption permits recovery, but only the running owner can
@@ -828,9 +831,11 @@ async fn prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempote
                 assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
                 assert_eq!(provider.effects.load(Ordering::SeqCst), 1);
             }
-            crate::Proxy::start(crate::native_config::read(&root.path().join("config.toml")).unwrap())
-                .await
-                .unwrap()
+            crate::Proxy::start(
+                crate::native_config::read(&root.path().join("config.toml")).unwrap(),
+            )
+            .await
+            .unwrap()
         } else {
             proxy
         };
@@ -1831,7 +1836,10 @@ async fn check_pending_adopted_job_change() {
     provider.release.notify_one();
     let error = pending.await.unwrap().unwrap_err();
     assert_eq!(error.0, 409);
-    assert!(error.1.contains("adopted job definition changed"), "{error}");
+    assert!(
+        error.1.contains("adopted job definition changed"),
+        "{error}"
+    );
     let conn = super::super::super::open(root.path()).unwrap();
     assert_eq!(
         conn.query_row("SELECT count(*) FROM coord_work", [], |r| r
