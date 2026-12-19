@@ -149,7 +149,7 @@ def test_preview_and_renewal_policy_accounting(accounted_desktop):
             i.admin("PUT", "/admin/policy/baseline", {"source": candidate})
             closed_connection(connection)
 
-        measured_desktop(accounted_desktop, label, retire, {"preview_target", "preview_running"})
+        measured_desktop(accounted_desktop, label, retire, {"preview_target"})
         assert i.backend.poll() is None, "preview retirement stopped the owned backend"
 
 
