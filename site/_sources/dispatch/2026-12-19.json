@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-19",
+    "end": "2026-12-19"
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Make live policy changes coherent",
+          "title": "Keep approval and support access on the active policy",
+          "body": "Operators can edit policy without partially changing live approval or peer-support access. These paths now use the last successfully activated policy. Saving an edit alone does not change permission. If activation fails, the previous permissions remain active, including permissions the rejected edit tried to remove. Correct the edit and verify successful activation to apply that removal. Support still checks current target identity, trust and expiry. Deliberate permission writes still check the saved document for conflicts and retain recovery receipts. Independent Linux tests cover approval decisions and support across four owners. These merged changes do not establish an installed upgrade or completion of every policy consumer.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Approval authority",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2126"
+            },
+            {
+              "kind": "pr",
+              "label": "Peer-support authority",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2140"
+            },
+            {
+              "kind": "issue",
+              "label": "Independent support acceptance",
+              "url": "https://github.com/craigbalding/safeyolo/issues/2106#issuecomment-7850940410"
+            },
+            {
+              "kind": "document",
+              "label": "Activation and failed removals",
+              "url": "https://github.com/craigbalding/safeyolo/blob/f00486dd7cca4e4c5e1688c5d3d0ef9b8e7197d4/docs/policy-lifecycle.md#save-detect-and-activate"
+            }
+          ]
+        },
+        {
+          "theme": "Make live policy changes coherent",
+          "title": "Run scheduled work from activated definitions",
+          "body": "Scheduled jobs and worker lifecycle now use activated schedules, agent identities and completion settings. Pending or rejected saved edits leave those settings in force. Checks after waits use current active authority and live run ownership. Existing job-artifact validation and duplicate checks remain. Independent Linux accounting found no saved-policy reads, parses or compilations in the measured polling, execution, activation and cutoff checks. The job witness reached admission but stopped at missing boot inputs. Cutoff proof used an owned host command with a verified dead backend. This does not prove a successful guest launch or a live-backend stop.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Activated scheduled work",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2146"
+            },
+            {
+              "kind": "issue",
+              "label": "Independent scheduler proof and limits",
+              "url": "https://github.com/craigbalding/safeyolo/issues/2108#issuecomment-7863844123"
+            }
+          ]
+        },
+        {
+          "theme": "Recover from policy errors",
+          "title": "Space failed retries and keep the last working policy",
+          "body": "A persistent policy or catalogue error should remain visible without causing continuous retry work. The watcher now reuses activated dependency information and advances its retry deadline after reconciliation fails. Tests forced repeated failures, confirmed that the previous policy stayed active and errors remained visible, then restored access and verified recovery. Time-driven feed updates continued during the failures. Separate idle measurements recorded no watcher policy reads, parses or compilations; other consumers still performed some idle reads. This is focused source and Linux runtime evidence, not a measured startup improvement or installed-bundle qualification.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Watcher retries and dependency reuse",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2143"
+            },
+            {
+              "kind": "issue",
+              "label": "Independent watcher recovery review",
+              "url": "https://github.com/craigbalding/safeyolo/issues/2101#issuecomment-7857703521"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
