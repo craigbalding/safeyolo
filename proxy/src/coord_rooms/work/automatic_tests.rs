@@ -916,8 +916,24 @@ async fn prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot
     proxy.shutdown().await;
 }
 
-#[tokio::test]
-async fn prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit() {
+#[test]
+fn prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit() {
+    // Keep the private unoptimized witness's stack local to its test thread.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(check_prerequisite_pending_revocation())
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+async fn check_prerequisite_pending_revocation() {
     let provider = Provider::start().await;
     let (root, proxy, _) = fixture_proxy(&provider).await;
     adopt_prerequisite(root.path(), &proxy, &provider, true);
