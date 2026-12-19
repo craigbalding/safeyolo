@@ -478,7 +478,7 @@ independent=true
 
                 observed("invalid_saved_automatic_factory_work", create_work, {
                     "automatic_runtime": 1, "automatic_configuration": 1, "automatic_current": 1,
-                    "factory_work": 1, "work": 1,
+                    "factory_work": 1,
                 })
 
                 def direction():
