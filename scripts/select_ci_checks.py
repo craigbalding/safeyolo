@@ -1788,6 +1788,7 @@ def focused_runtime_steps() -> list[dict]:
                   '${{ runner.temp }}/coord-accounting-results/build.txt\n'
                   '${{ runner.temp }}/coord-accounting-results/SHA256SUMS\n'
                   '${{ runner.temp }}/coord-accounting-results/tests/**/coord-policy-accounting.json\n'
+                  '${{ runner.temp }}/coord-accounting-results/tests/**/coord-metadata-accounting.json\n'
                   '${{ runner.temp }}/coord-accounting-results/tests/**/work-page-accounting.json\n'
                   '${{ runner.temp }}/coord-accounting-results/tests/**/work-regression-accounting.json\n'
                   '${{ runner.temp }}/coord-accounting-results/tests/**/process.log\n',
