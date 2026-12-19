@@ -18,6 +18,7 @@ import pytest
 
 from tests.proxy_contracts import test_native_policy_cli
 from tests.proxy_contracts.fixtures.policy_accounting.test_policy_accounting import (
+    API,
     assert_coord_authorization,
     assert_coord_reconciliation,
     configure_policy_observers,
@@ -34,13 +35,25 @@ from tests.proxy_contracts.fixtures.policy_accounting.test_work_page import (
     STRUCTURED,
     prepare_work,
 )
-from tests.proxy_contracts.harness import connection
+from tests.proxy_contracts.harness import connection, request
 from tests.proxy_contracts.test_codex_approval_fallback import _routing_run
 from tests.proxy_contracts.test_native_policy_cli import AGENT_TOKEN, native_instance
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux policy accounting observers")
 ALICE, BOB = "ag-" + "a" * 32, "ag-" + "b" * 32
 ROOM = "/api/coord/rooms/activated-policy"
+
+
+def bind_bob(alice):
+    """Reuse the controlled current-run fixture for the second identity."""
+    bob = alice.parent / "bob"
+    shutil.copytree(alice, bob)
+    run = json.loads((bob / "runtime.json").read_text())
+    run.update(name="bob", agent_id=BOB)
+    (bob / "runtime.json").write_text(json.dumps(run))
+    (bob / "config-share/host-launch-context.json").write_text(
+        json.dumps({"agent_id": BOB, "generation": run["run_id"]}))
+    return bob
 
 
 def wait_for_reconciliation(native_log, pid, start, cycles, *, notification=False):
@@ -70,13 +83,7 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
             report["inputs"] = selected_inputs(instance)
             # Reuse the controlled backend for both current-run identities, as
             # in delegated_approvals::bound_runs. This does not boot a guest.
-            bob = alice.parent / "bob"
-            shutil.copytree(alice, bob)
-            run = json.loads((bob / "runtime.json").read_text())
-            run.update(name="bob", agent_id=BOB)
-            (bob / "runtime.json").write_text(json.dumps(run))
-            context = bob / "config-share/host-launch-context.json"
-            context.write_text(json.dumps({"agent_id": BOB, "generation": run["run_id"]}))
+            bob = bind_bob(alice)
             instance.environment["PATH"] += os.pathsep + os.defpath
 
             def cli(*args):
@@ -373,6 +380,165 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                 assert any(kind == "read" for kind, _ in rows(file_log, instance.process.pid))
             finally:
                 cli("stop")
+                shutil.rmtree(bob)
+    finally:
+        output = tmp_path / "coord-policy-accounting.json"
+        output.write_text(json.dumps(report, indent=2, default=str) + "\n")
+        print(f"Coord policy accounting: {output}")
+
+
+def test_direction_automatic_work_and_withheld_results_use_activated_policy(tmp_path, monkeypatch):
+    native_log, file_log = configure_policy_observers(tmp_path, monkeypatch)
+    instrumented = os.environ.get("SAFEYOLO_POLICY_ACCOUNTING_EXPECT") == "1"
+    report = {"instrumented": instrumented, "measurements": []}
+    try:
+        with native_instance(tmp_path, SMALL, source_fixture=True, link_binaries=True,
+                             guest_assets=False, agent_api=True) as instance, _routing_run(instance) as alice:
+            bob = bind_bob(alice)
+            report["inputs"] = selected_inputs(instance)
+            instance.environment["PATH"] += os.pathsep + os.defpath
+
+            def cli(*args):
+                result = instance.cli(*args, timeout=60)
+                assert result.returncode == 0, (result.stdout, result.stderr)
+                return json.loads(result.stdout)
+
+            def observed(label, action, handlers, cycles=None):
+                result = measure(instance, native_log, file_log, label, action, repetitions=1)
+                report["measurements"].append(result)
+                if instrumented:
+                    # These windows include the existing background workers.
+                    # Keep independent file totals separate from scoped counts.
+                    assert_coord_reconciliation(result, cycles or {}, handlers)
+
+            start = ["coord", "start"]
+            if binary := os.environ.get("SAFEYOLO_COORD_NATS_BINARY"):
+                start += ["--binary", binary]
+            cli(*start)
+            try:
+                cli("coord", "room", "create", "activated-policy")
+                for agent in ("alice", "bob"):
+                    cli("coord", "grant", "activated-policy", agent)
+                (instance.root / "role.md").write_text("Use assigned native Work and independent review.\n")
+                factory = instance.root / "factory.toml"
+                factory.write_text('''schema="safeyolo.factory/v1"
+name="accounting"
+room="activated-policy"
+[roles.owner]
+agent="alice"
+contract="role.md"
+[roles.reviewer]
+agent="bob"
+contract="role.md"
+[operator_input]
+to="owner"
+types=["DIRECTION"]
+[work]
+creators=["owner"]
+authorities=["reviewer"]
+deciders=["reviewer"]
+independent=true
+[[work.checks]]
+reviewer="reviewer"
+criterion="Inspect the exact retained output"
+independent=true
+''')
+                approved = instance.cli("factory", "approve", str(factory), "--yes", timeout=60)
+                assert approved.returncode == 0, (approved.stdout, approved.stderr)
+                snapshot = (instance.root / "factories/accounting/approved").read_text().strip()
+                reference = {"name": "accounting", "snapshot_id": snapshot}
+                identity = (instance.root / "data/instance_id").read_text().strip()
+                grant = {"expected_revision": None, "grant": {
+                    "instance_id": identity, "support": {"name": "bob", "agent_id": BOB},
+                    "targets": [{"name": "alice", "agent_id": ALICE}], "guest_admin": False,
+                    "guest_logs": [], "lifecycle": [], "notifications": [], "signal_rooms": [],
+                    "factory_directions": [{"factory": "accounting", "snapshot_id": snapshot,
+                                             "types": ["DIRECTION"]}],
+                    "expires_at": None, "acknowledgment": None,
+                }}
+                grant_path = instance.root / "support.json"
+                grant_path.write_text(json.dumps(grant))
+                preview = cli("support", "preview", "direction", "--file", str(grant_path), "--json")
+                grant["grant"] = preview["after"]
+                grant["grant"]["acknowledgment"] = preview["acknowledgment"]
+                grant["authority"] = preview["authority"]
+                grant_path.write_text(json.dumps(grant))
+                cli("support", "apply", "direction", "--file", str(grant_path), "--json")
+                saved = instance.policy.read_text()
+                instance.policy.write_text("[invalid")
+
+                def create_work():
+                    work = instance.agent_api("alice", ROOM + "/work", method="POST", body={
+                        "action": "create", "title": "Active automatic configuration", "factory": reference,
+                        "operation_id": "active-automatic-configuration",
+                    })["work"]
+                    assert work["created_by"] == {"kind": "agent", "id": ALICE}
+                    assert work["factory"]["checks"][0]["reviewer"] == {"kind": "agent", "id": BOB}
+                    report["factory_work_id"] = work["work_id"]
+
+                observed("invalid_saved_automatic_factory_work", create_work, {
+                    "automatic_runtime": 1, "automatic_configuration": 1, "automatic_current": 1,
+                    "factory_work": 1, "work": 1,
+                })
+
+                def direction():
+                    result = instance.agent_api("bob", "/support/operations", method="POST", body={
+                        "purpose": "Deliver the selected factory direction", "operation_id": "direction-accounting",
+                        "grant": "direction", "instance_id": identity, "target_id": ALICE,
+                        "expected_run": json.loads((alice / "runtime.json").read_text())["run_id"],
+                        "operation": {"action": "factory_direction", "factory": "accounting",
+                                      "snapshot_id": snapshot, "kind": "DIRECTION", "text": "Keep the assigned Work."},
+                    })
+                    publication = result["result"]["publication"]
+                    envelope = publication["envelope"]
+                    assert envelope["sender_kind"] == "agent" and envelope["sender_agent_id"] == BOB
+                    assert [recipient["agent_id"] for recipient in publication["attention_recipients"]] == [ALICE]
+                    assert envelope["factory_direction"]["initiator"]["agent_id"] == BOB
+                    report["direction_sequence"] = publication["sequence"]
+
+                observed("invalid_saved_factory_direction", direction, {"factory_direction": 1, "direction_access": 1})
+
+                # Prepare one real terminal approval result through its owner.
+                # Identity withdrawal makes its delivery permanently private.
+                instance.policy.write_text(saved)
+                cli("coord", "room", "create", "private-result")
+                pending = instance.agent_api("alice", "/api/coord/request-access", method="POST", body={
+                    "room_name": "private-result", "permissions": ["receive"], "operation_id": "private-result",
+                })
+                approval = pending["approval_id"]
+                instance.admin("POST", f"/admin/approvals/{approval}", {"decision": "reject", "option": "run"})
+                deadline = time.monotonic() + 10
+                while True:
+                    with sqlite3.connect(instance.root / "data/coord/v0.db") as database:
+                        edge = database.execute("SELECT attention_id FROM coord_attention_edges "
+                                                "WHERE object_id=? AND kind='approval_result'", (approval,)).fetchone()
+                    if edge:
+                        break
+                    assert time.monotonic() < deadline, "terminal approval was not projected"
+                    time.sleep(0.01)
+                changed = saved.replace(ALICE, "ag-" + "4" * 32)
+                assert changed != saved
+                instance.admin("PUT", "/admin/policy/baseline", {"source": changed})
+                instance.admin("PUT", "/admin/policy/baseline", {"source": saved})
+                own = instance.agent_api("alice", f"/approvals/{approval}")
+                assert own["status"] == "rejected" and own["result_delivery"]["status"] == "withheld"
+                instance.policy.write_text("[invalid")
+
+                def withheld():
+                    start = time.monotonic_ns()
+                    page = instance.agent_api("alice", "/api/coord/attention/wait?since=0&limit=200&timeout=0.1")
+                    assert all(item["object_id"] != approval for item in page["edges"])
+                    status, _, raw = request(instance.paths["alice"], API + f"/api/coord/attention/{edge[0]}/object",
+                                             headers={"Authorization": f"Bearer {AGENT_TOKEN}"})
+                    assert status == 404, (status, raw)
+                    if instrumented:
+                        wait_for_reconciliation(native_log, instance.process.pid, start, {"approval_reconcile": 2})
+
+                observed("withheld_private_result_reconciliation", withheld, {"approval_page": 2, "approval_result": 1},
+                         {"approval_reconcile": 2} if instrumented else {})
+                report["withheld_approval_id"] = approval
+            finally:
+                cli("coord", "stop")
                 shutil.rmtree(bob)
     finally:
         output = tmp_path / "coord-policy-accounting.json"
