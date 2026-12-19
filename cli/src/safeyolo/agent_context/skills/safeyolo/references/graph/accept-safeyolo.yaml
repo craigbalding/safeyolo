@@ -266,7 +266,7 @@ nodes:
         - path: proxy/src/audit/file_lock.rs
           sha256: 591fd581ef764b0483a0b40ab4b4a55b9b9044642465d763cde795a3fa331d25
         - path: proxy/src/host_boot.rs
-          sha256: 45bb653f90ce50e517b9b5b43b033c57d03157744facdc6bc0ba5d7bae9328ec
+          sha256: 8392b117701d792141aa355ab65620b136e107cfc070c542d86cc9aea1b34e18
         - path: guest/build-rootfs.sh
           sha256: ebb58e7846c94e308e5d1c8ba64380c5a5e52e6e5218d4609000698a8afb1612
         - path: proxy/src/jobs.rs
@@ -282,7 +282,7 @@ nodes:
         - path: proxy/Cargo.lock
           sha256: 75ab385dbbea588a7dc95a5e1c75a394c6ac25037a7fc436a2d73ce295e51007
         - path: proxy/src/lib.rs
-          sha256: acd54beabdd0182a92ee20520123198e1a5f2fc4d90b3b4b02fd380177a58d15
+          sha256: 9acc86a8f7d06f08f9ddcc2be24fb94a00819058dcec4f4dc3d73957ff10253b
         - path: proxy/src/bin/safeyolo.rs
           sha256: e9f8e3ed9051a2abb0b7a7acde52e9cc2141c6174da1b972b3e765242e904c9c
         - path: scripts/run_claude_blackbox.py
@@ -391,7 +391,7 @@ nodes:
         - path: proxy/Cargo.lock
           sha256: 75ab385dbbea588a7dc95a5e1c75a394c6ac25037a7fc436a2d73ce295e51007
         - path: proxy/src/lib.rs
-          sha256: acd54beabdd0182a92ee20520123198e1a5f2fc4d90b3b4b02fd380177a58d15
+          sha256: 9acc86a8f7d06f08f9ddcc2be24fb94a00819058dcec4f4dc3d73957ff10253b
         - path: proxy/src/bin/safeyolo.rs
           sha256: e9f8e3ed9051a2abb0b7a7acde52e9cc2141c6174da1b972b3e765242e904c9c
         - path: proxy/src/jobs/vz-guest-init.sh
@@ -792,7 +792,7 @@ nodes:
         - path: proxy/coord/build.rs
           sha256: 5f2be06f0bfeed52b8a061e1a2fb03a2f06bf8af6755df78e7b45276db931ab1
         - path: proxy/coord/src/main.rs
-          sha256: d9f02cdeaa0728990e87b4c55059af09ae5d796ce778d411616b521924df7161
+          sha256: c439da977e8e4ffae535132432424e99f12cfdd93c7a811e6ec7e36f040bda27
         - path: proxy/src/coord_supervisor.rs
           sha256: e9309d9d3f88ddf3950f8ac14212e25f3b8d20d7b9df884da2a9ce9c8bce8e83
         - path: proxy/coord-client/src/agent_http.rs

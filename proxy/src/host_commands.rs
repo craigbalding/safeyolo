@@ -249,7 +249,7 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
                     .and_then(|script| crate::host_harness::from_script(Path::new(script)))
                     .map_or_else(
                         || operator_agent::launcher_label(&entry["launcher"]),
-                        |h| h.label,
+                        |h| h.label.to_owned(),
                     )
                     .into();
                 if let Some(workspace) = entry
