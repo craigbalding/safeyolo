@@ -702,7 +702,7 @@ nodes:
         - path: proxy/src/agent_api/coord/operational.rs
           sha256: c34c37f5d07ceb45645d169f9742378a3b7f70c9bbc8d0736c16f99b3d243d9d
         - path: proxy/src/agent_api/coord/outbox.rs
-          sha256: 1dcbad1526f5426a2925255bf05bf09906a1902d4c7f376cfc4ed0fa26f7a3f4
+          sha256: 671354fdfc43f144b9a0fb2b8d61168ad9278dbbd3a1aef272f0afb855282cab
         - path: proxy/src/peer_support.rs
           sha256: 65bfb044e9272989935f49b3a8b73ef5f71838009b7b7ae61fc58b809a7363d6
         - path: proxy/src/peer_support/operations.rs

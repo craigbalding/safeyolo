@@ -465,10 +465,13 @@ mod tests {
         }))
         .unwrap();
         grant.acknowledgment = Some(grant.revision());
-        let source =
-            json!({"agents":{"alice":{"agent_id":target}},"support_grants":{"peer":grant}});
-        let path = root.path().join("policy.json");
-        fs::write(&path, source.to_string()).unwrap();
+        let revoked = format!("[agents.alice]\nagent_id='{target}'\n");
+        let mut document = revoked.parse::<toml_edit::DocumentMut>().unwrap();
+        document["support_grants"]["peer"] =
+            toml_edit::value(serde_json::to_string(&grant).unwrap());
+        let source = document.to_string();
+        let path = root.path().join("policy.toml");
+        fs::write(&path, &source).unwrap();
         let mut config: crate::Config = serde_json::from_value(json!({
             "native_product":true,"policy_file":path,"data_dir":root.path().join("data"),
             "listeners":[],"admin_port":0,"audit_log_path":root.path().join("audit.jsonl"),
@@ -488,13 +491,11 @@ mod tests {
         fs::write(&path, "{").unwrap();
         assert!(proxy.reload_policy_if_changed().await.is_err());
         assert!(remote_hint_allowed(&client, peer, &principal, attention, 1).unwrap());
-        let mut revoked = source.clone();
-        revoked["support_grants"] = json!({});
-        fs::write(&path, revoked.to_string()).unwrap();
+        fs::write(&path, &revoked).unwrap();
         assert!(remote_hint_allowed(&client, peer, &principal, attention, 1).unwrap());
         assert!(proxy.reload_policy_if_changed().await.unwrap());
         assert!(!remote_hint_allowed(&client, peer, &principal, attention, 1).unwrap());
-        fs::write(&path, source.to_string()).unwrap();
+        fs::write(&path, &source).unwrap();
         assert!(proxy.reload_policy_if_changed().await.unwrap());
         assert!(remote_hint_allowed(&client, peer, &principal, attention, 1).unwrap());
         conn.execute(
