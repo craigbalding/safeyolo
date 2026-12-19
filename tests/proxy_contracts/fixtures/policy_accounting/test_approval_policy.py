@@ -134,12 +134,14 @@ def test_preview_and_renewal_policy_accounting(accounted_desktop):
         context.write_text(json.dumps({"agent_id": desktop_fixture.ALICE, "generation": "2" * 32}))
         closed_connection(viewer)
 
-    measured_desktop(accounted_desktop, "run_turnover", turnover, {"preview_target"})
+    measured_desktop(accounted_desktop, "run_turnover", turnover, {"preview_authority"})
     context.write_bytes(original_context)
     i.policy.write_text(source)
     # Existing public preview inputs cover activated removal and replacement.
     # Activation events stay outside the synchronous authorization scopes.
-    for label, candidate in (("same_name_replacement", source.replace(desktop_fixture.ALICE, BOB)),
+    replacement = tomlkit.parse(source)
+    replacement["agents"]["alice"]["agent_id"] = BOB
+    for label, candidate in (("same_name_replacement", tomlkit.dumps(replacement)),
                              ("activated_removal", "")):
         i.admin("PUT", "/admin/policy/baseline", {"source": source})
         shown = present(i)
@@ -185,10 +187,20 @@ def test_sandbox_inspection_policy_accounting(accounted_desktop):
             "inspection_before_observe", "inspection_after_observe", "configuration_current",
         })
     removed = tomlkit.parse(source)
+    inspection_grant = removed["agents"]["bob"]["service_triage_grants"][identifier]
+    assert json.loads(inspection_grant)["action"]["parameters"]["target"] == {
+        "kind": "sandbox_workload", "agent_id": desktop_fixture.ALICE,
+    }
     del removed["agents"]["alice"]
+    replacement = tomlkit.parse(source)
+    replacement["agents"]["alice"]["agent_id"] = ALICE
     i.policy.write_text(source)
-    for label, candidate in (("same_name_replacement", source.replace(desktop_fixture.ALICE, ALICE)),
+    for label, candidate in (("same_name_replacement", tomlkit.dumps(replacement)),
                              ("activated_removal", tomlkit.dumps(removed))):
+        configured = tomlkit.parse(candidate)["agents"]
+        assert configured["bob"]["service_triage_grants"][identifier].as_string() == inspection_grant.as_string()
+        if label == "same_name_replacement":
+            assert configured["alice"]["agent_id"] == ALICE
         i.admin("PUT", "/admin/policy/baseline", {"source": source})
         i.admin("PUT", "/admin/policy/baseline", {"source": candidate})
         measured_desktop(accounted_desktop, label, lambda: i.action(
