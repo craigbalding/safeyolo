@@ -23,6 +23,17 @@ WORKFLOW_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 
 ROOT = Path(__file__).resolve().parents[1]
 
+WORK_POLICY_WITNESSES = (
+    "coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation",
+    "coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit",
+    "coord_rooms::work::tests::automatic_tests::prerequisite_completed_effect_does_not_restore_revoked_requester_membership",
+    "coord_rooms::work::tests::automatic_tests::prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress",
+    "coord_rooms::work::tests::automatic_tests::prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry",
+    "coord_rooms::work::tests::automatic_tests::automatic_adopted_job_change_while_pending_prevents_work_commit",
+    "coord_rooms::work::tests::automatic_tests::automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_status",
+    "coord_rooms::work::tests::automatic_tests::automatic_current_authority_read_invalidates_a_previously_accepted_finding",
+)
+
 
 @lru_cache(maxsize=16)
 def _parsed_workflow(source: bytes):
@@ -882,7 +893,8 @@ def test_remaining_focused_commands_run_only_selected_crates_and_propagate_failu
     commands = tmp_path / "scripts"
     commands.mkdir()
     cargo = commands / "cargo_with_space.sh"
-    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest network_guard::trace_tests::case ... ok\ntest policy::watch::case ... ok\ntest service_catalog_tests::policy_watch::case ... ok\ntest policy_adoption_tests::case ... ok\ntest coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation ... ok\ntest coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nexit "$RESULT"\n')
+    work_results = "".join(f"test {witness} ... ok\n" for witness in WORK_POLICY_WITNESSES[2:])
+    cargo.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest network_guard::trace_tests::case ... ok\ntest policy::watch::case ... ok\ntest service_catalog_tests::policy_watch::case ... ok\ntest policy_adoption_tests::case ... ok\ntest coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation ... ok\ntest coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit ... ok\n{work_results}test result: ok. 35 passed; 0 failed;\n\'\nexit "$RESULT"\n')
     cargo.chmod(0o755)
     calls = tmp_path / "calls"
     command_names = {step["name"] for step in select_ci_checks.focused_runtime_steps() if "run" in step}
@@ -4214,7 +4226,7 @@ def test_coord_accounting_reuses_the_existing_producer(history, event, work_witn
     if work_witnesses:
         runtime = next(step for step in job["steps"] if step.get("name") == "Test focused runtime logic")
         run = runtime["run"]
-        for witness in ('coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation', 'coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit'):
+        for witness in WORK_POLICY_WITNESSES:
             run = run.replace(' \\\n    ' + witness, '')
         start = run.index("  for witness in ")
         end = run.index("  done\n", start) + len("  done\n")
@@ -4821,7 +4833,7 @@ def test_private_runtime_step_selects_and_requires_policy_module_results(tmp_pat
         "host_lifecycle::service_process::tests", "network_guard::trace_tests", "policy::watch",
         "service_catalog_tests::policy_watch", "policy_adoption_tests",
     ]
-    witnesses = ('coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation', 'coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit')
+    witnesses = WORK_POLICY_WITNESSES
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     cargo = scripts / "cargo_with_space.sh"

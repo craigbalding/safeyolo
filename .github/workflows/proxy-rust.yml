@@ -2217,26 +2217,23 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$RUNTIME_PRIVATE_TESTS" = true ]; then
-            work_witnesses=(
-              coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation
-              coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit
-              coord_rooms::work::tests::automatic_tests::prerequisite_completed_effect_does_not_restore_revoked_requester_membership
-              coord_rooms::work::tests::automatic_tests::prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress
-              coord_rooms::work::tests::automatic_tests::prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry
-              coord_rooms::work::tests::automatic_tests::automatic_adopted_job_change_while_pending_prevents_work_commit
-              coord_rooms::work::tests::automatic_tests::automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_status
-              coord_rooms::work::tests::automatic_tests::automatic_current_authority_read_invalidates_a_previously_accepted_finding
-            )
             scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \
               -p safeyolo-proxy-runtime --lib -- agent_api:: tls::tests \
               native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests \
               active_policy_tests:: policy_runtime::tests:: policy::watch:: service_catalog_tests::policy_watch:: policy_adoption_tests:: \
-              "${work_witnesses[@]}" | tee "$RUNNER_TEMP/runtime-unit-tests.txt"
+              coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation \
+              coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit \
+              coord_rooms::work::tests::automatic_tests::prerequisite_completed_effect_does_not_restore_revoked_requester_membership \
+              coord_rooms::work::tests::automatic_tests::prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress \
+              coord_rooms::work::tests::automatic_tests::prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry \
+              coord_rooms::work::tests::automatic_tests::automatic_adopted_job_change_while_pending_prevents_work_commit \
+              coord_rooms::work::tests::automatic_tests::automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_status \
+              coord_rooms::work::tests::automatic_tests::automatic_current_authority_read_invalidates_a_previously_accepted_finding | tee "$RUNNER_TEMP/runtime-unit-tests.txt"
             grep -Eq '^test result: ok[.] [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/runtime-unit-tests.txt"
             for module in agent_api::audit_tests agent_api::read_tests agent_api::agents_tests agent_api::declarations_tests agent_api::explain_tests agent_api::flow_details_tests agent_api::flows_tests agent_api::memory_tests agent_api::trace_tests tls::tests native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests policy::watch service_catalog_tests::policy_watch policy_adoption_tests; do
               grep -Eq "^test ${module}::.* [.]{3} ok$" "$RUNNER_TEMP/runtime-unit-tests.txt"
             done
-            for witness in "${work_witnesses[@]}"; do
+            for witness in coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit coord_rooms::work::tests::automatic_tests::prerequisite_completed_effect_does_not_restore_revoked_requester_membership coord_rooms::work::tests::automatic_tests::prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress coord_rooms::work::tests::automatic_tests::prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry coord_rooms::work::tests::automatic_tests::automatic_adopted_job_change_while_pending_prevents_work_commit coord_rooms::work::tests::automatic_tests::automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_status coord_rooms::work::tests::automatic_tests::automatic_current_authority_read_invalidates_a_previously_accepted_finding; do
               grep -Fxq "test ${witness} ... ok" "$RUNNER_TEMP/runtime-unit-tests.txt"
             done
           fi

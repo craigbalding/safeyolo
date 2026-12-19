@@ -1002,6 +1002,12 @@ def coord_policy_accounting_checks(old: dict, new: dict) -> dict[str, bool] | No
         witnesses = (
             "coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation",
             "coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit",
+            "coord_rooms::work::tests::automatic_tests::prerequisite_completed_effect_does_not_restore_revoked_requester_membership",
+            "coord_rooms::work::tests::automatic_tests::prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress",
+            "coord_rooms::work::tests::automatic_tests::prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry",
+            "coord_rooms::work::tests::automatic_tests::automatic_adopted_job_change_while_pending_prevents_work_commit",
+            "coord_rooms::work::tests::automatic_tests::automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_status",
+            "coord_rooms::work::tests::automatic_tests::automatic_current_authority_read_invalidates_a_previously_accepted_finding",
         )
         run = previous_runtime.get("run", "")
         filters = "policy_adoption_tests:: | tee"
