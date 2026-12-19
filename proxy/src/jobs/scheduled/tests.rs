@@ -107,7 +107,7 @@ async fn execution_uses_active_schedule_and_still_validates_the_adopted_spec() {
                 .await
                 .is_err()
         );
-        let count: u64 = coord_rooms::open(root.path())
+        let count: i64 = coord_rooms::open(root.path())
             .unwrap()
             .query_row("SELECT count(*) FROM coord_job_runs", [], |r| r.get(0))
             .unwrap();

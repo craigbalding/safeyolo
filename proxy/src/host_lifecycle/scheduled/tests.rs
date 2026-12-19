@@ -61,6 +61,8 @@ async fn active_and_offline_configuration_stay_distinct_and_waits_recheck_identi
 
 #[tokio::test]
 async fn admitted_cutoff_survives_policy_removal_but_cannot_stop_a_replacement_run() {
+    use std::os::unix::process::ExitStatusExt;
+
     let root = work_fixture();
     host_platform::in_instance(root.path().to_owned(), async {
         let source = "[agents.worker]\nagent_id='worker'\n[agents.worker.lifecycle]\nmode='on_demand'\nstop_after_seconds=30\n";
@@ -71,17 +73,39 @@ async fn admitted_cutoff_survives_policy_removal_but_cannot_stop_a_replacement_r
         let serialized = serde_json::to_value(&agent).unwrap();
         assert_eq!(serialized["id"], "worker");
         assert!(serialized.get("agent_id").is_none());
-        for (index, captured) in [None, Some(serialized)].into_iter().enumerate() {
-            let event = json!({"agent_id":"worker","activation_id":format!("activation-{index}"),"run_id":"old-run",
+        // Retain a verified dead backend while exercising the live host command.
+        let mut backend = tokio::process::Command::new("/bin/sleep")
+            .arg("30").kill_on_drop(true).spawn().unwrap();
+        let backend_pid = backend.id().unwrap();
+        let backend_token = super::super::process_token(i64::from(backend_pid)).unwrap();
+        backend.kill().await.unwrap();
+        backend.wait().await.unwrap();
+        let run_id = "0123456789abcdef0123456789abcdef";
+        for (index, (captured, replacement)) in [
+            (None, false), (None, true), (Some(&serialized), false), (Some(&serialized), true),
+        ].into_iter().enumerate() {
+            std::fs::write(&path, source).unwrap();
+            crate::apply_native_policy(&runtime, source).unwrap();
+            let event = json!({"agent_id":"worker","activation_id":format!("activation-{index}-{replacement}"),"run_id":run_id,
                 "configuration_revision":revision(&agent).unwrap(),"stop_by":now()});
             let mut receipt = event.clone();
             receipt["name"] = json!("worker");
             receipt["phase"] = json!("active");
             receipt["configuration"] = serde_json::to_value(&agent.lifecycle).unwrap();
             if let Some(captured) = captured {
-                receipt["agent_configuration"] = captured;
+                receipt["agent_configuration"] = captured.clone();
             }
             save(&coord_rooms::open(root.path()).unwrap(), "worker", &receipt).unwrap();
+            let mut command = tokio::process::Command::new("/bin/sleep")
+                .arg("30").kill_on_drop(true).spawn().unwrap();
+            let pid = command.id().unwrap();
+            crate::guest_commands::write_json(&super::super::launch_path("worker"),
+                &json!({"agent_id":"worker","name":"worker","launch_id":"cutoff-command","state":"running",
+                    "launcher":{"kind":"foreground"},"pid":pid,
+                    "process_token":super::super::process_token(i64::from(pid)).unwrap()})).unwrap();
+            let mut current_run = json!({"agent_id":"worker","run_id":run_id,
+                "state":"running","backend_pid":backend_pid,"backend_token":backend_token});
+            crate::host_runs::save("worker", &current_run).unwrap();
             let lock = SetupLock::acquire_in_async(&root.path().join("agents/worker")).await.unwrap();
             let state = runtime.clone();
             let task_root = root.path().to_owned();
@@ -91,17 +115,36 @@ async fn admitted_cutoff_survives_policy_removal_but_cannot_stop_a_replacement_r
                 mandatory_stop(selected, &event, PolicySource::Active(&state)).await
             }));
             assert!(tokio::time::timeout(Duration::from_millis(30), &mut waiting).await.is_err());
-            if index == 0 {
-                crate::apply_native_policy(&runtime, "").unwrap();
-                std::fs::remove_file(&path).unwrap();
+            crate::apply_native_policy(&runtime, "").unwrap();
+            std::fs::remove_file(&path).unwrap();
+            if replacement {
+                current_run["run_id"] = json!("fedcba9876543210fedcba9876543210");
+                crate::host_runs::save("worker", &current_run).unwrap();
             }
-            let replacement = json!({"agent_id":"worker","run_id":"replacement-run","state":"stopped"});
-            crate::host_runs::save("worker", &replacement).unwrap();
             drop(lock);
-            let error = waiting.await.unwrap().unwrap_err().to_string();
-            assert!(error.contains("cutoff does not identify the current sandbox run"), "{error}");
-            assert_eq!(crate::host_runs::read("worker").unwrap().unwrap(), replacement);
-            assert!(retained(root.path(), "worker").unwrap().unwrap()["cutoff_attempted_at"].is_number());
+            let result = waiting.await.unwrap();
+            let retained = retained(root.path(), "worker").unwrap().unwrap();
+            assert!(retained["cutoff_attempted_at"].is_number());
+            if replacement {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains("cutoff does not identify the current sandbox run"), "{error}");
+                assert_eq!(crate::host_runs::read("worker").unwrap().unwrap(), current_run);
+                assert!(command.try_wait().unwrap().is_none());
+                command.kill().await.unwrap();
+                command.wait().await.unwrap();
+            } else {
+                let result = result.unwrap();
+                assert_eq!(result["runtime_state"], "stopped");
+                assert_eq!(retained["phase"], "stopped");
+                assert_eq!(retained["stop_reason"], "mandatory_cutoff");
+                assert_eq!(retained["resources_released"], true);
+                let run = crate::host_runs::read("worker").unwrap().unwrap();
+                assert_eq!(run["run_id"], run_id);
+                assert_eq!(run["state"], "stopped");
+                let status = tokio::time::timeout(Duration::from_secs(5), command.wait())
+                    .await.unwrap().unwrap();
+                assert_eq!(status.signal(), Some(libc::SIGTERM));
+            }
         }
     }).await;
 }
