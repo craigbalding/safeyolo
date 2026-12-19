@@ -476,6 +476,13 @@ for a lifecycle lock, reacquire policy and metadata and reauthorize the selected
 name and ID before execution. Offline host administration continues to use
 `host_agents::list`; runtime consumers must not fall back to that saved-file path.
 
+Desktop previews keep the agent name, durable ID and run captured when they open.
+Their target and renewal checks acquire current published metadata and check the
+live run. Sandbox inspection resolves the published target before and after its
+platform observation. Desktop settings and instance configuration still come
+from `config.toml`; process and run records remain live operational evidence.
+These reads do not refresh saved policy authority.
+
 Gateway requests use the `gateway_grant_view` from the same `Runtime` as the
 policy. The grant store prepares this immutable view during activation and
 passes it through the existing publication callback. Rollback restores the
