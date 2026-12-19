@@ -65,10 +65,11 @@ def test_support_proof_reuse_requires_the_selected_target(targets):
 
 @pytest.mark.parametrize("platform,expected", [("linux", True), ("macos", True), ("general", False)])
 @pytest.mark.parametrize("native_input", ["tests/proxy_contracts/test_work_timeline.py", "scripts/select_blackbox_artifacts.py"])
-def test_selector_test_correction_keeps_only_equivalent_native_evidence(monkeypatch, platform, expected, native_input):
+@pytest.mark.parametrize("control", ["tests/test_ci_selection.py", "tests/test_proxy_rust_ci_events.py"])
+def test_selector_test_correction_keeps_only_equivalent_native_evidence(monkeypatch, platform, expected, native_input, control):
     context = {"event": "pull_request", "head": "b" * 40}
     previous = {"head_sha": "a" * 40}
-    controls = b"tests/test_ci_selection.py\0tools/reuse_native_validation.py\0tests/test_native_validation_reuse.py\0"
+    controls = (control + "\0tools/reuse_native_validation.py\0tests/test_native_validation_reuse.py\0").encode()
     monkeypatch.setattr(reuse, "capture", lambda *_: controls)
     assert reuse.same_proof_inputs(context, previous, platform) is expected
     monkeypatch.setattr(reuse, "capture", lambda *_: controls + native_input.encode() + b"\0")

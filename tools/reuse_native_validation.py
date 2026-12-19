@@ -258,7 +258,7 @@ def same_proof_inputs(context: dict, run: dict, platform: str) -> bool:
         # General CI runs these selector and proof tests. Keep all native test
         # inputs and every currently selected native witness in the comparison.
         excluded = {"tools/reuse_native_validation.py", "tests/test_native_validation_reuse.py",
-                    "tests/test_ci_selection.py"}
+                    "tests/test_ci_selection.py", "tests/test_proxy_rust_ci_events.py"}
     changed = capture("git", "diff", "--name-only", "--no-renames", "-z", run["head_sha"], context["head"])
     return all(path.decode() in excluded for path in changed.split(b"\0") if path)
 
