@@ -425,7 +425,7 @@ async fn checked_stop(
         }
         Ok(())
     };
-    super::super::stop_authorized(agent, Some(lock), &guard).await
+    super::super::stop_authorized(agent, Some(lock), &guard, PolicySource::Active(state)).await
 }
 
 fn close_scope(

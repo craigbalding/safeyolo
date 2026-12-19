@@ -1289,13 +1289,17 @@ pub(super) fn startup_rules(root: &Path, agent: &str) -> Result<Vec<String>, Err
 
 /// The booted guest remains available for authorized maintenance/recovery while
 /// coding launches wait for the already adopted signal response owner.
-pub(super) async fn before_work(root: &Path, agent: &str) -> Result<(), Error> {
+pub(super) async fn before_work(
+    root: &Path,
+    agent: &str,
+    source: crate::host_lifecycle::PolicySource<'_>,
+) -> Result<(), Error> {
     let config = configuration(root)?;
     let rules = startup_rules(root, agent)?;
     if rules.is_empty() {
         return Ok(());
     }
-    let policy = Policy::from_native_path(&root.join("policy.toml"))?;
+    let policy = source.policy()?;
     let run = policy
         .agent_run(agent)
         .ok_or("startup maintenance needs a current owned guest")?;
@@ -1330,12 +1334,12 @@ pub(super) async fn before_work(root: &Path, agent: &str) -> Result<(), Error> {
             .checked_add(Duration::from_secs(timeout))
             .ok_or("startup maintenance deadline is outside the supported range")?;
         loop {
-            if digest(&configuration(root)?) != digest(&config)
-                || !run.current(&Policy::from_native_path(&root.join("policy.toml"))?)
-            {
+            let current_policy = source.policy()?;
+            if digest(&configuration(root)?) != digest(&config) || !run.current(&current_policy) {
                 return Err("startup maintenance policy or guest changed; inspect the same agent before starting work".into());
             }
-            let collection = guest_inventory::status(root, &name, rule, agent, Some(&policy))?;
+            let collection =
+                guest_inventory::status(root, &name, rule, agent, Some(&current_policy))?;
             let selection = crate::guest_commands::read_state(
                 &path(root, &name, agent).with_extension("status.json"),
             )?
@@ -1416,7 +1420,13 @@ mod tests {
     async fn startup_is_explicit_and_unknown_evidence_does_not_open_the_work_gate() {
         let root = tempfile::tempdir().unwrap();
         assert!(startup_rules(root.path(), "alice").unwrap().is_empty());
-        before_work(root.path(), "alice").await.unwrap();
+        before_work(
+            root.path(),
+            "alice",
+            crate::host_lifecycle::PolicySource::Saved,
+        )
+        .await
+        .unwrap();
         let config:Configuration=serde_json::from_value(json!({"sources":{"test":super::super::tests::source()},"rules":{"packages":{
             "source":"test","agents":["alice"],"min_severity":7,"authority":"standing","on_stale":"retain","on_inactive":"release",
             "startup_before_work":true,"guest_inventory":{"timeout_seconds":1,"max_output_bytes":65536},"inventory_max_age_seconds":60,
@@ -1433,13 +1443,41 @@ mod tests {
         );
         assert!(startup_rules(root.path(), "bob").unwrap().is_empty());
         fs::write(root.path().join("policy.toml"),"[agents.alice]\nagent_id='ag-11111111111111111111111111111111'\n[hosts.'*']\negress='deny'\n").unwrap();
-        assert!(
-            before_work(root.path(), "alice")
+        crate::host_platform::in_instance(root.path().to_owned(), async {
+            assert!(
+                before_work(
+                    root.path(),
+                    "alice",
+                    crate::host_lifecycle::PolicySource::Saved
+                )
                 .await
                 .unwrap_err()
                 .to_string()
                 .contains("current owned guest")
-        );
+            );
+            fs::create_dir(root.path().join("builtin-services")).unwrap();
+            fs::write(root.path().join("config.toml"), "").unwrap();
+            let state = std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
+                crate::Runtime::new(
+                    crate::native_config::read(&root.path().join("config.toml")).unwrap(),
+                    "startup-test",
+                    None,
+                    None,
+                )
+                .unwrap(),
+            )));
+            fs::write(root.path().join("policy.toml"), "invalid policy").unwrap();
+            let error = before_work(
+                root.path(),
+                "alice",
+                crate::host_lifecycle::PolicySource::Active(&state),
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+            assert!(error.contains("current owned guest"), "{error}");
+        })
+        .await;
     }
     #[cfg(target_os = "linux")]
     #[test]

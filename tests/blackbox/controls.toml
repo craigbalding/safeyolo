@@ -764,8 +764,8 @@ paths = ["tests/proxy_contracts/test_native_host_journeys.py", "tests/proxy_cont
 reason = "Host CLI selection, ingress reload, lab recovery and ephemeral-instance process cleanup. These tests do not create an agent sandbox or assert an additional BB control."
 
 [[out_of_scope]]
-paths = ["tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py", "tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py", "tests/proxy_contracts/fixtures/policy_accounting/test_coord_policy.py", "tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py"]
-reason = "Policy read, parse and compilation accounting, with active local Coord and approval authority checks. These process fixtures exercise controlled run records and real grants; they claim no additional BB sandbox security control."
+paths = ["tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py", "tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py", "tests/proxy_contracts/fixtures/policy_accounting/test_coord_policy.py", "tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py", "tests/proxy_contracts/fixtures/policy_accounting/test_scheduler_policy.py"]
+reason = "Policy read, parse and compilation accounting, with active local Coord, approval and scheduler authority checks. These process and library fixtures exercise controlled run records, real grants and scheduler guards; they claim no additional BB sandbox security control."
 
 [[witnesses]]
 paths = ["tests/blackbox/isolation/test_vm_isolation.py"]

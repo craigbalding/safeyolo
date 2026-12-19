@@ -476,6 +476,15 @@ for a lifecycle lock, reacquire policy and metadata and reauthorize the selected
 name and ID before execution. Offline host administration continues to use
 `host_agents::list`; runtime consumers must not fall back to that saved-file path.
 
+Scheduled jobs use `scheduled_jobs` from the published policy. Lifecycle polls
+use `configured_agents`; per-agent checks use `agent_metadata`. Shared lifecycle
+helpers take an explicit `PolicySource`: proxy decisions use `Active`, and
+offline host configuration and setup use `Saved`. Reacquire active metadata and
+completion authority after existing waits. Retained activation and cutoff
+receipts, live run ownership, adopted job artifacts, occurrence identities and
+duplicate checks remain separate. A mandatory cutoff uses the admitted run and
+its captured limits, including after removal of its active definition.
+
 Desktop previews keep the agent name, durable ID and run captured when they open.
 Their target and renewal checks acquire current published metadata and check the
 live run. Sandbox inspection resolves the published target before and after its
