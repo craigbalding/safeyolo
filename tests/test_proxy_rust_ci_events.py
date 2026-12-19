@@ -23,6 +23,19 @@ WORKFLOW_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "proxy-rust.yml"
 
+WORK_POLICY_WITNESSES = (
+    "coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation",
+    *("coord_rooms::work::tests::automatic_tests::" + name for name in (
+        "prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit",
+        "prerequisite_completed_effect_does_not_restore_revoked_requester_membership",
+        "prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress",
+        "prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry",
+        "automatic_adopted_job_change_while_pending_prevents_work_commit",
+        "automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_status",
+        "automatic_current_authority_read_invalidates_a_previously_accepted_finding",
+    )),
+)
+
 
 MAC_TEST_CONFIG = "${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0' || '' }}"
 
@@ -672,7 +685,8 @@ def test_focused_native_boundaries_preserve_component_and_caller_failures(tmp_pa
                    "--test native_boot" in step.get("run", "") for step in steps)
     (tmp_path / "scripts").mkdir()
     cargo = tmp_path / "scripts/cargo_with_space.sh"
-    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest network_guard::trace_tests::case ... ok\ntest policy::watch::case ... ok\ntest service_catalog_tests::policy_watch::case ... ok\ntest policy_adoption_tests::case ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nif [ "$RUST_SOURCE" = true ]; then printf \'scheduled broker assertions reached: pending, rejected, active jobs and lifecycle\\n\'; fi\nexit "$FIXTURE_EXIT"\n')
+    work_results = "".join(f"test {witness} ... ok\n" for witness in WORK_POLICY_WITNESSES[2:])
+    cargo.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "$FIXTURE_CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest network_guard::trace_tests::case ... ok\ntest policy::watch::case ... ok\ntest service_catalog_tests::policy_watch::case ... ok\ntest policy_adoption_tests::case ... ok\ntest coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation ... ok\ntest coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit ... ok\n{work_results}test result: ok. 35 passed; 0 failed;\n\'\nif [ "$RUST_SOURCE" = true ]; then printf \'scheduled broker assertions reached: pending, rejected, active jobs and lifecycle\\n\'; fi\nexit "$FIXTURE_EXIT"\n')
     cargo.chmod(0o755)
     calls = tmp_path / "calls"
     for rust_source in (["true", "false"] if "runtime" in target else ["true"]):
@@ -710,7 +724,8 @@ def test_private_runtime_selection_does_not_prepare_nats():
 
 
 @pytest.mark.parametrize("missing", [
-    "agent_api::audit_tests", "agent_api::read_tests", "agent_api::agents_tests", "agent_api::declarations_tests", "agent_api::explain_tests", "agent_api::flow_details_tests", "agent_api::flows_tests", "agent_api::memory_tests", "agent_api::trace_tests", "tls::tests", "native_configuration_tests", "host_commands::boot_tests", "host_lifecycle::service_process::tests", "network_guard::trace_tests", "policy::watch", "service_catalog_tests::policy_watch", "policy_adoption_tests", "summary", "scheduled_broker",
+    "agent_api::audit_tests", "agent_api::read_tests", "agent_api::agents_tests", "agent_api::declarations_tests", "agent_api::explain_tests", "agent_api::flow_details_tests", "agent_api::flows_tests", "agent_api::memory_tests", "agent_api::trace_tests", "tls::tests", "native_configuration_tests", "host_commands::boot_tests", "host_lifecycle::service_process::tests", "network_guard::trace_tests", "policy::watch", "service_catalog_tests::policy_watch", "policy_adoption_tests",
+    *WORK_POLICY_WITNESSES, "summary", "scheduled_broker",
 ])
 def test_private_runtime_step_refuses_missing_test_witnesses(tmp_path, missing):
     step = next(step for step in rust_workflow()["jobs"]["focused-pr"]["steps"]
@@ -718,6 +733,7 @@ def test_private_runtime_step_refuses_missing_test_witnesses(tmp_path, missing):
     output = [f"test {module}::case ... ok" for module in (
         "agent_api::audit_tests", "agent_api::read_tests", "agent_api::agents_tests", "agent_api::declarations_tests", "agent_api::explain_tests", "agent_api::flow_details_tests", "agent_api::flows_tests", "agent_api::memory_tests", "agent_api::trace_tests", "tls::tests", "native_configuration_tests", "host_commands::boot_tests", "host_lifecycle::service_process::tests", "network_guard::trace_tests", "policy::watch", "service_catalog_tests::policy_watch", "policy_adoption_tests",
     ) if module != missing]
+    output.extend(f"test {witness} ... ok" for witness in WORK_POLICY_WITNESSES if witness != missing)
     if missing != "scheduled_broker":
         output.append("scheduled broker assertions reached: pending, rejected, active jobs and lifecycle")
     output.append(f"test result: ok. {0 if missing == 'summary' else 29} passed; 0 failed;")
@@ -1589,7 +1605,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert set(jobs["native-changes"]["outputs"]) == {
         "rust", "linux", "macos", "guest", "guest_command_tests", "executor", "hyperlight", "storage_components_only", "storage_callers", "policy",
         "coord", "coord_source", "policy_tests", "policy_unit_tests", "policy_source", "policy_matching_tests", "circuit_tests", "circuit_unit_tests",
-        "coord_tests", "coord_timeline_only", "project", "cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "operator_cli_component_tests", "operator_cli_no_default_tests",
+        "coord_tests", "coord_policy_tests", "coord_timeline_only", "project", "cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "operator_cli_component_tests", "operator_cli_no_default_tests",
         "shared_linux_process", "shared_linux_coord",
         "project_source", "project_tests", "project_launch_tests", "project_coord_tests", "guest_verifier", "gateway_tests",
         "proxy_dependency_tests", "delegated_expiry_tests", "runtime_private_tests", "scheduler_accounting", "runtime_integration_tests", "runtime_test_targets", "component_tests", "gateway_refresh_tests",

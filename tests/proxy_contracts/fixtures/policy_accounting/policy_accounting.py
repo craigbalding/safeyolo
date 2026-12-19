@@ -9,11 +9,84 @@ from __future__ import annotations
 import argparse
 import re
 import shutil
+import textwrap
 from pathlib import Path
+
+# These migrated functions use an activated policy or live operational state.
+# Offline loaders, persistence, watcher and explicit diagnostics have separate
+# entry points. Check functions, rather than exempting their parent directories.
+AUTHORIZATION_FUNCTIONS = {
+    "agent_api/coord.rs": ("principal_id", "bound_current"),
+    "agent_api/coord/inventory.rs": ("configured_agents", "read_current"),
+    "agent_api/coord/work.rs": ("respond",),
+    "agent_api/coord/signals.rs": ("respond",),
+    "policy/delegation.rs": ("active_with_expiry",),
+    "grants.rs": ("check_grant_matching",),
+    "approvals/pending.rs": ("check_active",),
+    "peer_support/authority.rs": ("local_current",),
+    "host_agents.rs": ("from_active",),
+}
+SOURCE_READ = re.compile(
+    r"\b(?:Policy|Self)\s*::\s*(?:from_(?:native_)?path\w*|parse\w*|load_\w+)\b"
+    r"|\b(?:fs\s*::\s*(?:read\w*|File\s*::\s*open)|File\s*::\s*open)\s*\("
+    r"|\.\s*read_to_(?:string|end)\s*\("
+    r"|\b(?:parse_toml\w*|parse_document)\s*\("
+    r"|\b(?:toml|toml_edit)\s*::\s*(?:from_str|from_slice|de\s*::\s*from_str)\s*\("
+    r"|\bDocumentMut\s*::\s*from_str\s*\("
+    r"|\.\s*parse\s*::\s*<\s*(?:toml_edit\s*::\s*)?DocumentMut\s*>"
+)
+ACCOUNTING_SOURCES = (
+    "lib.rs", "policy.rs", "policy/native.rs", "policy/delegation.rs",
+    "policy/watch.rs", "agent_api/coord.rs", "coord_rooms/inventory.rs",
+    "agent_api/coord/inventory.rs", "host_agents.rs", "grants.rs",
+    "peer_support/authority.rs", "jobs/scheduled.rs", "peer_support.rs",
+    "host_execution.rs", "policy_runtime.rs", "approvals.rs", "approvals/pending.rs",
+    "coord_rooms/membership.rs", "coord_rooms/collaboration.rs",
+    "approvals/pending/delegation.rs", "agent_api/route_challenges.rs",
+    "operator_actions.rs", "agent_api/coord/work.rs", "agent_api/coord/signals.rs",
+    "desktop_preview.rs", "operator_actions/host_inspect.rs",
+    "agent_api/coord/operational.rs", "agent_api/coord/approval_results.rs",
+    "agent_api/coord/outbox.rs", "agent_api/coord/federation.rs",
+    "coord_rooms/work/automatic.rs", "factory/work.rs",
+)
+
+COORD_ASYNC_SCOPES = {
+    "agent_api/coord/operational.rs": {"reconcile": "operational_reconcile"},
+    "agent_api/coord/approval_results.rs": {
+        "reconcile": "approval_reconcile", "canonical": "approval_canonical",
+    },
+    "agent_api/coord/outbox.rs": {
+        "drain_destination": "outbox_reconcile", "deliver": "outbox_deliver",
+    },
+    "agent_api/coord.rs": {"send_factory_direction": "factory_direction"},
+}
+
+
+def function_source(source: str, function: str) -> str:
+    """Select one rustfmt function; fail if its declaration or boundary moves."""
+    entries = list(re.finditer(rf"(?m)^([ \t]*)(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn {function}\b[^{{]*\{{", source))
+    assert len(entries) == 1, f"expected one function {function}"
+    entry = entries[0]
+    end = re.search(rf"(?m)^{entry[1]}\}}", source[entry.end():])
+    assert end is not None, f"missing function end: {function}"
+    return source[entry.start():entry.end() + end.end()]
+
+
+def check_authorization_sources(root: Path) -> None:
+    """Reject direct loaders in the selected migrated authorization functions."""
+    for relative, functions in AUTHORIZATION_FUNCTIONS.items():
+        source = (root / "proxy/src" / relative).read_text()
+        for function in functions:
+            body = function_source(source, function)
+            # Comments are guidance, not executable reads. This is a focused
+            # spelling check, not a Rust parser or a transitive call graph.
+            body = re.sub(r"//[^\n]*", "", body)
+            assert not SOURCE_READ.search(body), f"saved-policy loader or direct read in {relative}::{function}"
 
 
 def instrument(root: Path, *, scheduler: bool = False) -> dict[str, int]:
     """Change only observation points; refuse an already instrumented tree."""
+    check_authorization_sources(root)
     library = root / "proxy/src/lib.rs"
     source = library.read_text()
     assert "mod policy_accounting;" not in source, "accounting already installed"
@@ -23,14 +96,7 @@ def instrument(root: Path, *, scheduler: bool = False) -> dict[str, int]:
     # These are the saved-policy readers reached by the selected workload,
     # including identity inventory and issued-access validation. The independent
     # file observer detects a new reader even when it has no hook here.
-    readers = ("lib.rs", "policy.rs", "policy/native.rs", "policy/delegation.rs",
-               "policy/watch.rs", "agent_api/coord.rs", "coord_rooms/inventory.rs",
-               "agent_api/coord/inventory.rs", "host_agents.rs", "grants.rs",
-               "peer_support/authority.rs", "jobs/scheduled.rs", "peer_support.rs",
-               "host_execution.rs", "policy_runtime.rs", "approvals.rs", "approvals/pending.rs",
-               "coord_rooms/membership.rs", "coord_rooms/collaboration.rs",
-               "approvals/pending/delegation.rs", "agent_api/route_challenges.rs",
-               "operator_actions.rs", "desktop_preview.rs", "operator_actions/host_inspect.rs")
+    readers = ACCOUNTING_SOURCES
     if scheduler:
         readers += ("host_lifecycle.rs", "host_lifecycle/scheduled.rs",
                     "host_lifecycle/scheduled/broker.rs", "host_lifecycle/scheduled/completion.rs",
@@ -111,7 +177,7 @@ def instrument(root: Path, *, scheduler: bool = False) -> dict[str, int]:
     # This separates authorization from the central watcher's source reads.
     for relative, functions in {
         "agent_api/coord.rs": ("current_policy", "room_members", "read_attention_feed"),
-        "agent_api/coord/inventory.rs": ("configured_agents", "read_inventory"),
+        "agent_api/coord/inventory.rs": ("configured_agents", "read_inventory", "retain_active_grants"),
         "coord_rooms/membership.rs": ("effective_with_sources",),
         "coord_rooms/collaboration.rs": ("members_with_policy",),
     }.items():
@@ -124,6 +190,94 @@ def instrument(root: Path, *, scheduler: bool = False) -> dict[str, int]:
             # The unchanged #2098 comparison predates runtime acquisition.
             assert count == 1 or function == "current_policy", function
         updates[path] = source
+    # Keep the scope alive across the synchronous caller recheck and projection
+    # on the actual blocking worker. current_policy's scope ends at its return.
+    for relative, handler, anchor in (
+        ("agent_api/coord/work.rs", "work", "let result = tokio::task::spawn_blocking(move || {\n        caller"),
+        ("agent_api/coord/signals.rs", "signals", "let result = tokio::task::spawn_blocking(move || {\n        caller"),
+        ("agent_api/coord/inventory.rs", "room_state", "tokio::task::spawn_blocking(move || {\n        read_inventory("),
+    ):
+        path = root / "proxy/src" / relative
+        source = updates[path]
+        assert source.count(anchor) == 1, f"{handler} blocking projection moved"
+        declaration, body = anchor.split("\n", 1)
+        updates[path] = source.replace(anchor, declaration + '\n'
+            '        let _handler_scope = crate::policy_accounting::coord_scope();\n'
+            f'        crate::policy_accounting::event("coord_handler", "{handler}");\n'
+            f'        crate::policy_accounting::coord_regression("{handler}");\n' + body, 1)
+    coord = root / "proxy/src/agent_api/coord.rs"
+    entry = "fn bound_current(&self) -> Result<(), CoordError> {"
+    assert updates[coord].count(entry) == 1, "live caller recheck moved"
+    updates[coord] = updates[coord].replace(entry, entry + '\n'
+        '        let _run_scope = crate::policy_accounting::coord_scope();\n'
+        '        crate::policy_accounting::coord_regression("run_check");', 1)
+    for relative, functions in COORD_ASYNC_SCOPES.items():
+        path = root / "proxy/src" / relative
+        source = updates[path]
+        for function, site in functions.items():
+            body = function_source(source, function)
+            declaration, statements = body.split("{", 1)
+            indentation = re.match(r"[ \t]*", body)[0]
+            statement = "" if function == "drain_destination" else "let result = "
+            outcome = ""
+            if statement:
+                outcome = (';\n' + indentation + '    let _scope = crate::policy_accounting::coord_scope();\n'
+                    + indentation + f'    crate::policy_accounting::event(if result.is_ok() {{ "coord_cycle_ok" }} else {{ "coord_cycle_failed" }}, "{site}");\n'
+                    + indentation + '    result')
+            source = source.replace(body, declaration + '{\n'
+                + indentation + f'    {statement}crate::policy_accounting::coord_future("{site}", async {{'
+                + textwrap.indent(statements[:-1].rstrip(), "    ")
+                + '\n' + indentation + '    }).await' + outcome + '\n' + indentation + '}', 1)
+        updates[path] = source
+    # These closures execute on different threads from their parent futures.
+    # Cover canonical privacy checks and pending-result scans on those workers.
+    results = root / "proxy/src/agent_api/coord/approval_results.rs"
+    for call, site in (("store.result(&reference, &policy)", "approval_result"),
+                       ("store.result_page(&page_policy, after)", "approval_page")):
+        anchor = f"move || {call}"
+        assert updates[results].count(anchor) == 1, f"{site} worker moved"
+        updates[results] = updates[results].replace(anchor, 'move || {\n'
+            '                let _scope = crate::policy_accounting::coord_scope();\n'
+            f'                crate::policy_accounting::event("coord_handler", "{site}");\n'
+            f'                {call}\n            }}', 1)
+    for relative, functions in {
+        "agent_api/coord/outbox.rs": {"remote_hint_allowed": "remote_hint"},
+        "coord_rooms/work/automatic.rs": {"current": "automatic_current", "runtime": "automatic_runtime"},
+        "factory/work.rs": {"resolve": "factory_work"},
+    }.items():
+        path = root / "proxy/src" / relative
+        for function, site in functions.items():
+            body = function_source(updates[path], function)
+            updates[path] = updates[path].replace(body, body.replace("{", '{\n'
+                '    let _scope = crate::policy_accounting::coord_scope();\n'
+                f'    crate::policy_accounting::event("coord_handler", "{site}");', 1), 1)
+    automatic = root / "proxy/src/coord_rooms/work/automatic.rs"
+    anchor = "let policy = if let Some(prepared) = prepared {"
+    assert updates[automatic].count(anchor) == 1, "online/offline work configuration moved"
+    updates[automatic] = updates[automatic].replace(anchor, anchor + '\n'
+        '        let _scope = crate::policy_accounting::coord_scope();\n'
+        '        crate::policy_accounting::event("coord_handler", "automatic_configuration");', 1)
+    federation = root / "proxy/src/agent_api/coord/federation.rs"
+    anchor = 'tokio::task::spawn_blocking(move || {\n            trust::authorize('
+    assert updates[federation].count(anchor) == 1, "federated disclosure recheck moved"
+    updates[federation] = updates[federation].replace(anchor,
+        'tokio::task::spawn_blocking(move || {\n'
+        '            let _scope = crate::policy_accounting::coord_scope();\n'
+        '            crate::policy_accounting::event("coord_handler", "federation_recheck");\n'
+        '            trust::authorize(', 1)
+    anchor = 'tokio::task::spawn_blocking(move || {\n                    read_access_as(&db, &room, "operator", "operator", Some(&policy))'
+    assert updates[coord].count(anchor) == 1, "direction access worker moved"
+    updates[coord] = updates[coord].replace(anchor,
+        'tokio::task::spawn_blocking(move || {\n'
+        '                    let _scope = crate::policy_accounting::coord_scope();\n'
+        '                    crate::policy_accounting::event("coord_handler", "direction_access");\n'
+        '                    read_access_as(&db, &room, "operator", "operator", Some(&policy))', 1)
+    outbox = root / "proxy/src/agent_api/coord/outbox.rs"
+    body = function_source(updates[outbox], "deliver")
+    anchor = 'connection.flush().await?;'
+    assert body.count(anchor) == 1, "attention notification flush moved"
+    updates[outbox] = updates[outbox].replace(body, body.replace(anchor, anchor + '\n'
+        '            crate::policy_accounting::event("coord_delivery", destination);', 1), 1)
     # These synchronous functions run on the blocking worker that performs
     # approval reads and authorization. Deliberate policy writes remain outside
     # this scope, as do the central watcher's background reads.

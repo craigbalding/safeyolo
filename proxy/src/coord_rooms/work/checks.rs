@@ -34,9 +34,10 @@ pub(super) fn request(
     independent: bool,
     external_ref: Option<String>,
     at: i64,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<Work, WorkError> {
     subjects::evidence(&criterion, &[])?;
-    reviewer.validate(conn, room)?;
+    reviewer.validate(conn, room, policy)?;
     let subject = subjects::bind(conn, room, reference)?;
     if independent {
         subjects::independent(&subject, &reviewer)?;

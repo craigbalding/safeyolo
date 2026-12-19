@@ -51,7 +51,17 @@ pub(crate) fn read(
     actor: Actor<'_>,
     id: &str,
 ) -> Result<Value, WorkError> {
-    let room_id = authorize(conn, room, actor, false)?;
+    read_with_policy(conn, room, actor, id, None)
+}
+
+pub(crate) fn read_with_policy(
+    conn: &Connection,
+    room: &str,
+    actor: Actor<'_>,
+    id: &str,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, WorkError> {
+    let room_id = authorize_with_policy(conn, room, actor, false, policy)?;
     if id.starts_with("publication-") {
         return checks::execution::publication::read(conn, &room_id, id)
             .map_err(|e| invalid(&e.to_string()));
@@ -120,6 +130,7 @@ pub(super) async fn invoke(
             actor,
             &serde_json::from_value(input.clone())?,
             Some(operation),
+            Some(policy.as_ref()),
         )?;
         if request.replay.is_some() {
             return Err(conflict(
@@ -263,7 +274,7 @@ pub(crate) fn prepare_recovery(
         ),
         _ => return Ok(None),
     };
-    let room_id = authorize(conn, room, actor, true)?;
+    let room_id = authorize_with_policy(conn, room, actor, true, configured.policy.as_deref())?;
     let mut invocation = load(conn, id)?
         .filter(|i| i.room_id == room_id)
         .ok_or_else(|| invalid("prerequisite invocation not found in this room"))?;

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import platform
@@ -13,7 +12,6 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from pathlib import Path
 from urllib.parse import urlencode
 
 import pytest
@@ -21,9 +19,11 @@ import pytest
 from tests.proxy_contracts import test_native_policy_cli
 from tests.proxy_contracts.fixtures.policy_accounting.test_policy_accounting import (
     API,
+    assert_coord_authorization,
     configure_policy_observers,
     measure,
     rows,
+    selected_inputs,
 )
 from tests.proxy_contracts.harness import connection
 from tests.proxy_contracts.test_codex_approval_fallback import ROUTING_POLICY, _routing_run
@@ -91,12 +91,11 @@ def test_work_page_policy_accounting(tmp_path, monkeypatch, variant):
     try:
         with native_instance(tmp_path, source=source, source_fixture=True, link_binaries=True,
                              guest_assets=False, agent_api=True) as instance, _routing_run(instance):
-            report["proxy_version"] = subprocess.check_output(
-                [str(instance.root / "bin/safeyolo-proxy"), "--version"], text=True).strip()
+            report["inputs"] = selected_inputs(instance)
+            report["proxy_version"] = report["inputs"]["safeyolo-proxy"]["version"]
             report["source"] = next(field.removeprefix("commit=") for field in report["proxy_version"].split()
                                     if field.startswith("commit="))
-            with Path(f"/proc/{instance.process.pid}/exe").open("rb") as binary:
-                report["proxy_sha256"] = hashlib.file_digest(binary, "sha256").hexdigest()
+            report["proxy_sha256"] = report["inputs"]["safeyolo-proxy"]["sha256"]
             instance.environment["PATH"] += os.pathsep + os.defpath
             start = ["start"]
             if binary := os.environ.get("SAFEYOLO_COORD_NATS_BINARY"):
@@ -176,7 +175,7 @@ def test_work_page_policy_accounting(tmp_path, monkeypatch, variant):
                 report["pagination_pages"] = pagination
                 report["equivalent_paginated_results"] = True
 
-                def measured(label, action):
+                def measured(label, action, handlers):
                     before = len(client)
                     result = measure(instance, native_log, file_log, label, action)
                     calls = client[before:]
@@ -184,6 +183,10 @@ def test_work_page_policy_accounting(tmp_path, monkeypatch, variant):
                     result["requests"] = len(calls)
                     result["client_calls"] = calls
                     report["measurements"].append(result)
+                    if report["instrumented"]:
+                        assert_coord_authorization(result, {
+                            handler: per_sample * result["samples"] for handler, per_sample in handlers.items()
+                        })
 
                 def read_work(state=None):
                     page = read(work_path(state))
@@ -192,10 +195,10 @@ def test_work_page_policy_accounting(tmp_path, monkeypatch, variant):
                     return page
 
                 for state in STATES:
-                    measured(f"list_work_{state}", lambda state=state: read_work(state))
-                measured("list_work_unfiltered", read_work)
-                measured("list_signals_current", lambda: read(signal_path))
-                measured("get_room_state", lambda: read(state_path))
+                    measured(f"list_work_{state}", lambda state=state: read_work(state), {"work": 1})
+                measured("list_work_unfiltered", read_work, {"work": 1})
+                measured("list_signals_current", lambda: read(signal_path), {"signals": 1})
+                measured("get_room_state", lambda: read(state_path), {"room_state": 2})
                 started = time.monotonic_ns()
                 batch_details = []
                 with ThreadPoolExecutor(max_workers=4) as pool:
@@ -221,7 +224,7 @@ def test_work_page_policy_accounting(tmp_path, monkeypatch, variant):
                         calls = client[before:]
                         critical = max(call["total_ms"] for call in calls[:4]) + sum(call["total_ms"] for call in calls[4:])
                         batch_details.append({"elapsed_ms": elapsed, "client_scheduling_and_validation_ms": elapsed - critical})
-                    measured("work_refresh_six_calls", refresh)
+                    measured("work_refresh_six_calls", refresh, {"work": 4, "signals": 1, "room_state": 2})
                 report["measurements"][-1]["batch_details"] = batch_details
                 if report["instrumented"]:
                     hooks = rows(native_log, instance.process.pid)
@@ -233,3 +236,45 @@ def test_work_page_policy_accounting(tmp_path, monkeypatch, variant):
     finally:
         output.write_text(json.dumps(report, indent=2) + "\n")
         print(f"Work page accounting result: {output}")
+
+
+@pytest.mark.skipif(os.environ.get("SAFEYOLO_POLICY_ACCOUNTING_EXPECT") != "1",
+                    reason="intentional regressions require the disposable instrumented proxy")
+@pytest.mark.parametrize("regression", ["direct_read", "indirect_compile"])
+def test_work_route_guard_rejects_policy_regressions(tmp_path, monkeypatch, regression):
+    native_log, file_log = configure_policy_observers(tmp_path, monkeypatch)
+    monkeypatch.setenv("SAFEYOLO_POLICY_ACCOUNTING_REGRESSION", regression)
+    report = {"regression": regression}
+    try:
+        with native_instance(tmp_path, source=SMALL, source_fixture=True, link_binaries=True,
+                             guest_assets=False, agent_api=True) as instance, _routing_run(instance):
+            report["inputs"] = selected_inputs(instance)
+            instance.environment["PATH"] += os.pathsep + os.defpath
+            start = ["start"]
+            if binary := os.environ.get("SAFEYOLO_COORD_NATS_BINARY"):
+                start += ["--binary", binary]
+            for arguments in (start, ["room", "create", "work-baseline"],
+                              ["grant", "work-baseline", "alice"]):
+                command = instance.cli("coord", *arguments, timeout=60)
+                assert command.returncode == 0, command.stderr
+            try:
+                result = measure(instance, native_log, file_log, "list_work_regression",
+                                 lambda: instance.agent_api("alice", ROOM + "/work?limit=100"), repetitions=1)
+                report["measurement"] = result
+                # The actual Work handler must reach the injected direct read
+                # or reconstruct a Policy inside its live run recheck.
+                with pytest.raises(AssertionError, match="authorization policy I/O"):
+                    assert_coord_authorization(result, {"work": 1})
+                assert result["coord_authorization"]["read"] > 0
+                assert result["file_observer"]["open"] == result["policy_read_attempts"] > 0
+                if regression == "indirect_compile":
+                    assert result["coord_authorization"]["parse"] > 0
+                    assert result["coord_authorization"]["compile"] > 0
+                report["guard_rejected_regression"] = True
+            finally:
+                stopped = instance.cli("coord", "stop", timeout=30)
+                assert stopped.returncode == 0, stopped.stderr
+    finally:
+        output = tmp_path / "work-regression-accounting.json"
+        output.write_text(json.dumps(report, indent=2) + "\n")
+        print(f"Work regression result: {output}")

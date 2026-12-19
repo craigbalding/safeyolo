@@ -108,11 +108,31 @@ authorization. It sends 100 messages through a real delegated room grant.
 It also checks reads, receive, waits, attention, the populated six-call Work
 refresh, invalid saved policy and successful activation. The `coord` hook scope
 covers synchronous policy acquisition and shared room projections on their
-executing threads. Each measured phase requires zero authorization reads,
+executing threads. Work and signal handlers keep the scope alive inside their
+blocking closures, across the caller recheck and list projection. Room state
+keeps the scope around each blocking inventory read. Synchronous live caller and
+service-grant rechecks also keep their own scopes on their executing threads.
+No thread-local scope crosses an asynchronous wait. Each measured phase requires zero authorization reads,
 parses and compilations. Background source work remains separate in the report.
 The independent file observer retains total file activity.
+Reconciliation uses the same scope on each executing future poll. The scope
+ends before the task suspends. Approval-result scans and canonical result
+checks keep separate scopes on their blocking workers. The idle phase requires
+completed approval, operational and outbox cycles. A separate populated window
+surrounds the existing 100 sends and waits for outbox completion and a successful
+attention notification flush. The original send latency, duration and CPU measurement
+ends before that wait. Both background windows retain independent file-open
+and read totals. Zero scoped authorization counts do not explain unattributed
+opens. The strict Work-route observation check remains separate.
+Named scopes also cover direction access, remote disclosure rechecks, automatic
+Work authority and factory selection. A hook alone does not establish that its
+path ran; those cases need reached measurements in their existing behavior tests.
 The wait control observes a pending NATS pull before activation and live
 revocation. It preserves admitted messages and checks that none are replayed.
+Work reads use delegated room access. They cover filtered and unfiltered pages,
+pagination, derived review and acceptance state, and current linked signals.
+The fixture checks Work and signal refusals after a controlled run change and
+delegation revocation. An invalid saved policy must leave the active reads usable.
 
 Run `test_policy_accounting.py::test_issued_access_uses_active_policy_and_matches_scope_before_validation`
 with the instrumented proxy to check issued access.
@@ -154,6 +174,74 @@ time minus the longest of the four list calls and the two serial calls. It
 includes the driver's result assertions. Application rendering is excluded.
 Keep this six-call workload fixed for the proxy comparison. An unfiltered list
 is measured separately; it does not replace that refresh.
+
+Each instrumented route requires its own reached handler marker. The fixed
+refresh requires markers for four Work lists, one signal list and both room-state
+inventory reads. A marker from `current_policy` alone cannot satisfy that check.
+Each route requires zero scoped reads, parses and compilations. Total hooked
+reads must match independent policy-file opens. Background watcher reads stay
+outside the authorization counts and remain visible in the total counts.
+
+## Guard migrated authorization paths
+
+The existing accounting installer checks selected migrated functions before it
+changes source. `AUTHORIZATION_FUNCTIONS` in `policy_accounting.py` selects those
+functions. The check rejects direct policy loaders, filesystem readers and TOML
+parsers there. The selection includes principal lookup, configured inventory,
+the online inventory caller, Work and signal handlers, issued access, gateway
+matching, approval checks, support checks and activated host-agent conversion.
+Add a migrated consumer at its real enforcement function. Do not exempt its
+parent directory or allow a current runtime deviation.
+
+`test_accounting_guards.py` checks clean source and inserts direct-read or loader
+regressions into the real selected functions. It also checks the placement of
+blocking-handler scopes. The existing hosted accounting build runs these controls
+before compilation. The new Coord consumer reuses that producer's retained
+instrumented proxy and snapshots matching CLI and Coord commands into the same
+directory. The native fixture selects that directory through
+`SAFEYOLO_NATIVE_ARTIFACTS`; `SAFEYOLO_RUST_PROXY` alone does not select its proxy.
+The Coord artifact retains the observation patch, build identity and results.
+Each Coord result records all three consumed executable identities and verifies
+the running proxy against `/proc`.
+The new Coord run and its retention require the `coord_policy_tests` selection.
+The complete diff selects that consumer for affected authorization source and
+accounting fixtures. Unrelated Rust, evaluator-only, standalone Coord, desktop,
+lifecycle and documentation edits keep their existing consumers. They do not
+select the new Coord run. Existing gateway and approval conditions and inputs
+stay the same. The new Coord consumer uses the retained instrumented proxy
+instead of the main target path, which later Cargo commands can replace.
+An approval-only fixture edit keeps its existing producer without selecting the
+Coord run. Shared accounting helpers and actual Coord fixtures select that run.
+
+`test_work_route_guard_rejects_policy_regressions` sends a real Work-list request
+for each test-only regression. One case reads the saved file in the blocking
+handler. The other reconstructs a policy indirectly during its live caller
+recheck. Both cases must reach the handler, record actual policy reads and make
+the zero-count assertion fail. The indirect case must also record parsing and
+compilation. The test treats that expected refusal as success and retains the
+counts in `work-regression-accounting.json`. These controls exist only in the
+disposable instrumented build. Normal product builds have no regression switch.
+
+Keep these boundaries distinct:
+
+| Boundary | Source reads |
+|---|---|
+| Ordinary authorization in the selected migrated paths | Zero reads, parses and compilations. |
+| Central watcher | Separate `watcher` scope; its observations remain visible. |
+| Deliberate persistence and activation | Separate setup or write phase; no authorization allowance. |
+| Explicit offline tools | May load saved policy when no activated runtime exists. |
+| Explicit saved-versus-active diagnostics | May inspect source; does not establish runtime authority. |
+
+The source check recognizes common spellings in selected rustfmt functions. It
+does not parse Rust or follow arbitrary helpers, aliases, macros or new threads.
+Behavioral counts complement that check only on exercised routes and inputs.
+Missing markers fail; an unexecuted route has unknown coverage. File interposition
+does not observe direct system calls or memory-mapped reads. Total file activity
+does not identify the authorization thread. The scoped hooks provide that
+distinction; unmatched file opens fail rather than prove zero authorization I/O.
+The Linux observer does not establish macOS or installed-factory behavior.
+Record missing migrated handlers or executable inputs as limits. Do not infer
+their results from another executable, shared helper or source-only check.
 
 Run `test_policy_accounting.py::test_gateway_grant_hits_and_misses_use_active_state`
 with the same instrumented proxy to check gateway grants. It sends 100 requests for each risky and missing-route hit and miss,

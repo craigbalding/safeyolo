@@ -183,7 +183,7 @@ pub struct CoordClient {
     relay_config: Option<PathBuf>,
     request_run: Option<Arc<SourceRun>>,
     collaboration_config: crate::config::CollaborationConfig,
-    // Only request-scoped clones retain the runtime. The runtime-owned facade
+    // Request and background clients retain the runtime. The runtime-owned facade
     // has no back-reference, so it cannot form an Arc cycle.
     runtime: Option<crate::RuntimeState>,
 }
@@ -211,7 +211,7 @@ impl CoordClient {
         }
     }
 
-    fn with_runtime(&self, runtime: Option<&crate::RuntimeState>) -> Self {
+    pub(crate) fn with_runtime(&self, runtime: Option<&crate::RuntimeState>) -> Self {
         let mut client = self.clone();
         if let Some(runtime) = runtime {
             client.runtime = Some(runtime.clone());
