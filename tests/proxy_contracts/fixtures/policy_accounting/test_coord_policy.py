@@ -76,10 +76,11 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                 report["proxy_version"] = report["inputs"]["safeyolo-proxy"]["version"]
                 room = cli("room", "create", "activated-policy")["room_id"]
                 cli("grant", "activated-policy", "bob")
-                cli("room", "create", "work-baseline")
+                work_room = cli("room", "create", "work-baseline")["room_id"]
                 for agent in ("alice", "bob"):
                     cli("grant", "work-baseline", agent)
                 expected_work, expected_signals = prepare_work(instance)
+                cli("revoke", "work-baseline", "alice")
                 with sqlite3.connect(instance.root / "data/coord/v0.db") as database:
                     participants = [{"principal_kind": kind, "principal_id": principal,
                                      "permissions": permissions.split(",")}
@@ -93,7 +94,9 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                     "reviewers": [{"name": "bob", "agent_id": BOB}],
                     "beneficiaries": [{"name": "alice", "agent_id": ALICE}],
                     "scopes": [{"type": "coord_room", "room_id": room, "permissions": ["receive", "send"],
-                                "participants": participants}],
+                                "participants": participants},
+                               {"type": "coord_room", "room_id": work_room,
+                                "permissions": ["receive", "send"], "participants": participants}],
                     "expires_at": None, "grant_seconds": None, "gateway_once": False, "acknowledgment": None,
                 }}
                 preview = instance.admin("POST", "/admin/approval-delegations/coord/preview", delegation)
@@ -106,7 +109,51 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                 instance.agent_api("bob", f'/approvals/{pending["approval_id"]}/resolve', method="POST", body={
                     "decision": "approve", "delegation": "coord", "option": "run",
                 })
+                work_access = instance.agent_api("alice", "/api/coord/request-access", method="POST", body={
+                    "room_name": "work-baseline", "permissions": ["receive", "send"],
+                    "operation_id": "work-active",
+                })
+                instance.agent_api("bob", f'/approvals/{work_access["approval_id"]}/resolve', method="POST", body={
+                    "decision": "approve", "delegation": "coord", "option": "run",
+                })
                 instance.agent_api("alice", ROOM + "/join", method="POST")
+                instance.agent_api("alice", WORK_ROOM + "/join", method="POST")
+
+                # Populate derived review/acceptance state and a linked signal.
+                selected_id = next(key for key, state in expected_work.items() if state == "open")
+                work = instance.agent_api("alice", WORK_ROOM + f"/work?work_id={selected_id}")
+                work = instance.agent_api("alice", WORK_ROOM + "/work", method="POST", body={
+                    "action": "claim", "work_id": selected_id, "expected_version": work["version"],
+                    "expected_generation": work["claim_generation"], "operation_id": "selected-claim",
+                })["work"]
+                artifact = tmp_path / "work-result.txt"
+                artifact.write_text("Retained synthetic result\n")
+                work = instance.agent_api("alice", WORK_ROOM + "/work", method="POST", body={
+                    "action": "publish_output", "work_id": selected_id, "expected_version": work["version"],
+                    "expected_generation": work["claim_generation"], "expected_target_generation": 0,
+                    "target_ref": artifact.as_uri(), "execution_outcome": "succeeded",
+                    "summary": "Retained synthetic result", "operation_id": "selected-publish",
+                })["work"]
+                check = instance.agent_api("alice", WORK_ROOM + "/work", method="POST", body={
+                    "action": "request_check", "subject": {"kind": "output", "work_id": selected_id,
+                                                           "target_generation": work["target_generation"]},
+                    "criterion": "Inspect the retained result", "reviewer": {"kind": "agent", "id": BOB},
+                    "independent": True, "operation_id": "selected-check",
+                })["work"]
+                instance.agent_api("alice", WORK_ROOM + "/work", method="POST", body={
+                    "action": "set_requirements", "work_id": selected_id, "expected_version": work["version"],
+                    "expected_generation": work["claim_generation"], "expected_requirements_version": 0,
+                    "authorities": [{"kind": "agent", "id": ALICE}], "deciders": [{"kind": "agent", "id": BOB}],
+                    "independent": True, "checks": [{"work_id": check["work_id"], "version": check["version"]}],
+                    "challenges": [], "reason": "Require the named independent review", "operation_id": "selected-reviews",
+                })
+                expected_work[selected_id] = "claimed"
+                expected_work[check["work_id"]] = "open"
+                linked = instance.agent_api("alice", WORK_ROOM + "/signals", method="POST", body={
+                    "action": "create", "kind": "result", "basis": "observed", "work_id": selected_id,
+                    "summary": "Synthetic linked result", "operation_id": "linked-result",
+                })["signal"]
+                expected_signals.add(linked["signal_id"])
                 saved = instance.policy.read_text()
                 # Private approval views have a separate migration owner. The
                 # measured attention window contains only the room messages.
@@ -174,12 +221,62 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                             "alice", WORK_ROOM + f"/work?state={state}&limit=100"), STATES))
                     actual = {work["work_id"]: work["state"] for page in pages for work in page["items"]}
                     assert actual == expected_work
+                    listed = {work["work_id"]: work for page in pages for work in page["items"]}
+                    assert listed[selected_id]["acceptance_status"]["state"] == "pending"
+                    assert listed[check["work_id"]]["review_status"] == {
+                        "kind": "check", "subject_current": True, "state": "pending",
+                    }
                     signals = instance.agent_api("alice", WORK_ROOM + "/signals?state=current&limit=100")
                     assert {item["signal"]["signal_id"] for item in signals["items"]} == expected_signals
+                    assert next(item["signal"] for item in signals["items"]
+                                if item["signal"]["signal_id"] == linked["signal_id"])["work_id"] == selected_id
                     state = instance.agent_api("alice", WORK_ROOM + "/state")
                     assert {member["display_name"] for member in state["members"]} == {"alice", "bob"}
 
                 measured("work_refresh_six_calls", work_refresh, handlers={"work": 4, "signals": 1, "room_state": 2})
+
+                def paginated_work():
+                    full = instance.agent_api("alice", WORK_ROOM + "/work?limit=100")["items"]
+                    for state in (None, *STATES):
+                        items, after = [], ""
+                        while True:
+                            suffix = f"&state={state}" if state else ""
+                            page = instance.agent_api("alice", WORK_ROOM + f"/work?limit=7&after={after}{suffix}")
+                            items.extend(page["items"])
+                            after = page["next_after"]
+                            if after is None:
+                                break
+                        expected = [item for item in full if state is None or item["state"] == state]
+                        assert sorted(items, key=lambda item: item["work_id"]) == sorted(
+                            expected, key=lambda item: item["work_id"])
+
+                measured("delegated_work_pagination_and_derived_state", paginated_work, handlers={"work": 1})
+                instance.policy.write_text("[invalid")
+                measured("invalid_saved_work_refresh", work_refresh, handlers={"work": 4, "signals": 1, "room_state": 2})
+                activate(12003)
+
+                def denied_reads():
+                    for path in (WORK_ROOM + "/work?limit=100", WORK_ROOM + "/signals?state=current"):
+                        wire = connection(instance.paths["alice"], timeout=15)
+                        try:
+                            wire.request("GET", "http://_safeyolo.proxy.internal" + path,
+                                         headers={"Authorization": f"Bearer {AGENT_TOKEN}"})
+                            response = wire.getresponse()
+                            raw = response.read()
+                            assert response.status in (403, 404), (response.status, raw)
+                            assert "items" not in json.loads(raw)
+                        finally:
+                            wire.close()
+
+                current_run = (alice / "runtime.json").read_text()
+                changed_run = json.loads(current_run)
+                changed_run["run_id"] = "1" * 32
+                (alice / "runtime.json").write_text(json.dumps(changed_run))
+                try:
+                    measured("changed_run_work_and_signals_refused", denied_reads)
+                finally:
+                    (alice / "runtime.json").write_text(current_run)
+                measured("current_run_work_refresh", work_refresh, handlers={"work": 4, "signals": 1, "room_state": 2})
 
                 monitor_port = json.loads((instance.root / "data/coord/nats/process.json").read_text())["monitor_port"]
 
@@ -222,6 +319,7 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                     instance.agent_api("bob", ROOM + "/send", method="POST", body={"body": "wake-after-revoke", "notify": "room"})
                     status, result = waiting.result(timeout=12)
                     assert status == 404 or (status == 200 and result["messages"] == []), (status, result)
+                measured("revoked_work_and_signals_refused", denied_reads)
                 # Previously admitted messages remain exactly once. An independent
                 # grant restores only its own rights and a new receive generation.
                 cli("grant", "activated-policy", "alice", "receive")

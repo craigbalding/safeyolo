@@ -882,7 +882,7 @@ def test_remaining_focused_commands_run_only_selected_crates_and_propagate_failu
     commands = tmp_path / "scripts"
     commands.mkdir()
     cargo = commands / "cargo_with_space.sh"
-    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest network_guard::trace_tests::case ... ok\ntest policy::watch::case ... ok\ntest service_catalog_tests::policy_watch::case ... ok\ntest policy_adoption_tests::case ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nexit "$RESULT"\n')
+    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest network_guard::trace_tests::case ... ok\ntest policy::watch::case ... ok\ntest service_catalog_tests::policy_watch::case ... ok\ntest policy_adoption_tests::case ... ok\ntest coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation ... ok\ntest coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nexit "$RESULT"\n')
     cargo.chmod(0o755)
     calls = tmp_path / "calls"
     command_names = {step["name"] for step in select_ci_checks.focused_runtime_steps() if "run" in step}
@@ -4201,8 +4201,9 @@ uv run --frozen pytest -q -s \
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("defect", [None, "command", "inputs", "job_environment"])
-def test_coord_accounting_reuses_the_existing_producer(history, event, defect):
+@pytest.mark.parametrize("work_witnesses", [False, True])
+@pytest.mark.parametrize("defect", [None, "command", "inputs", "job_environment", "missing_work_witness"])
+def test_coord_accounting_reuses_the_existing_producer(history, event, work_witnesses, defect):
     root, _ = history
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
@@ -4210,6 +4211,14 @@ def test_coord_accounting_reuses_the_existing_producer(history, event, defect):
     previous = copy.deepcopy(candidate)
     additions = {"Count Coord authorization reads and compilations", "Retain Coord authorization accounting"}
     job = previous["jobs"]["focused-pr"]
+    if work_witnesses:
+        runtime = next(step for step in job["steps"] if step.get("name") == "Test focused runtime logic")
+        run = runtime["run"]
+        for witness in ('coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation', 'coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit'):
+            run = run.replace(' \\\n    ' + witness, '')
+        start = run.index("  for witness in ")
+        end = run.index("  done\n", start) + len("  done\n")
+        runtime["run"] = run[:start] + run[end:]
     job["steps"] = [step for step in job["steps"] if step.get("name") not in additions]
     build = next(step for step in job["steps"] if step.get("name") == "Build proxy for gateway and approval accounting")
     build["run"] = r'''accounting_source="$RUNNER_TEMP/authorization-accounting-source"
@@ -4237,6 +4246,9 @@ cp proxy/target/release/safeyolo-proxy "$accounting_build/safeyolo-proxy"
         coord["run"] += "other-command\n"
     elif defect == "inputs":
         coord["env"]["SAFEYOLO_NATIVE_ARTIFACTS"] = "other-input"
+    elif defect == "missing_work_witness":
+        runtime = next(step for step in current["steps"] if step.get("name") == "Test focused runtime logic")
+        runtime["run"] = runtime["run"].replace('grep -Fxq "test ${witness} ... ok"', 'echo "test ${witness} ... ok"')
     elif defect == "job_environment":
         current["env"]["OTHER_SETTING"] = "changed"
     path.write_text(yaml.dump(candidate, Dumper=WORKFLOW_DUMPER))
@@ -4251,7 +4263,8 @@ cp proxy/target/release/safeyolo-proxy "$accounting_build/safeyolo-proxy"
     if defect:
         assert all(selected.get(flag) == "true" for flag in select_ci_checks.FULL_NATIVE_CHECKS)
         return
-    assert selected == {"rust": "true", "coord_policy_tests": "true"}
+    assert selected == ({"rust": "true", "coord_policy_tests": "true"}
+                        | ({"runtime_private_tests": "true"} if work_witnesses else {}))
     assert native_producers(selected, event) == ["focused-pr"]
     for step in current["steps"]:
         if step.get("name") in {"Count gateway authorization reads and compilations", "Count approval authorization reads and compilations"}:
@@ -4808,6 +4821,7 @@ def test_private_runtime_step_selects_and_requires_policy_module_results(tmp_pat
         "host_lifecycle::service_process::tests", "network_guard::trace_tests", "policy::watch",
         "service_catalog_tests::policy_watch", "policy_adoption_tests",
     ]
+    witnesses = ('coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation', 'coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit')
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     cargo = scripts / "cargo_with_space.sh"
@@ -4817,6 +4831,8 @@ def test_private_runtime_step_selects_and_requires_policy_module_results(tmp_pat
                      f"for module in {modules!r}:\n"
                      f" if module != {missing!r} and any(f in module + '::case' for f in filters):\n"
                      "  print(f'test {module}::case ... ok')\n"
+                     f"for witness in {witnesses!r}:\n"
+                     " if witness in filters: print(f'test {witness} ... ok')\n"
                      "print('test result: ok. 1 passed; 0 failed;')\n")
     cargo.chmod(0o755)
     result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=tmp_path,

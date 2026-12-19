@@ -991,8 +991,32 @@ uv run --frozen pytest -q -s \
             and old == new | {"steps": retained})
 
 
-def coord_policy_accounting_change(old: dict, new: dict) -> bool:
+def coord_policy_accounting_checks(old: dict, new: dict) -> dict[str, bool] | None:
     """Keep the new Coord controls in the existing Linux accounting producer."""
+    checks = {"rust": True, "coord_policy_tests": True}
+    previous_runtime = next((step for step in old["steps"] if step.get("name") == "Test focused runtime logic"), None)
+    runtime = next((step for step in new["steps"] if step.get("name") == "Test focused runtime logic"), None)
+    if previous_runtime is None or runtime is None:
+        return None
+    if runtime != previous_runtime:
+        witnesses = (
+            "coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation",
+            "coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit",
+        )
+        run = previous_runtime.get("run", "")
+        filters = "policy_adoption_tests:: | tee"
+        boundary = "fi\n# A full native selection covers changed build inputs."
+        if run.count(filters) != 1 or run.count(boundary) != 1:
+            return None
+        run = run.replace(filters, "policy_adoption_tests:: \\\n    " + " \\\n    ".join(witnesses) + " | tee")
+        results = ('  for witness in ' + ' '.join(witnesses) + '; do\n'
+                   '    grep -Fxq "test ${witness} ... ok" "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
+                   '  done\n')
+        run = run.replace(boundary, results + boundary)
+        if runtime != previous_runtime | {"run": run}:
+            return None
+        new = new | {"steps": [previous_runtime if step is runtime else step for step in new["steps"]]}
+        checks["runtime_private_tests"] = True
     recipes = {step["name"]: step for step in focused_runtime_steps()}
     additions = [recipes[name] for name in (
         "Count Coord authorization reads and compilations", "Retain Coord authorization accounting",
@@ -1004,9 +1028,9 @@ def coord_policy_accounting_change(old: dict, new: dict) -> bool:
     replacements = {build["name"]: before_build}
     selected = [*additions, *(recipes[name] for name in replacements)]
     if not all(new["steps"].count(step) == 1 for step in selected):
-        return False
+        return None
     retained = [replacements.get(step.get("name"), step) for step in new["steps"] if step not in additions]
-    return old == new | {"steps": retained}
+    return checks if old == new | {"steps": retained} else None
 
 
 def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool) -> dict[str, bool] | None:
@@ -1015,8 +1039,9 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
     if desktop_checks is not None:
         return desktop_checks
     if key == "focused-pr":
-        if coord_policy_accounting_change(old, new):
-            return {"rust": True, "coord_policy_tests": True}
+        accounting = coord_policy_accounting_checks(old, new)
+        if accounting is not None:
+            return accounting
         if not changed_recipe and policy_watch_runtime_tests_added(old, new):
             return {"runtime_private_tests": True}
         if shared_authorization_accounting_change(old, new):

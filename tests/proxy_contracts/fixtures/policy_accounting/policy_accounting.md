@@ -117,6 +117,10 @@ parses and compilations. Background source work remains separate in the report.
 The independent file observer retains total file activity.
 The wait control observes a pending NATS pull before activation and live
 revocation. It preserves admitted messages and checks that none are replayed.
+Work reads use delegated room access. They cover filtered and unfiltered pages,
+pagination, derived review and acceptance state, and current linked signals.
+The fixture checks Work and signal refusals after a controlled run change and
+delegation revocation. An invalid saved policy must leave the active reads usable.
 
 Run `test_policy_accounting.py::test_issued_access_uses_active_policy_and_matches_scope_before_validation`
 with the instrumented proxy to check issued access.
