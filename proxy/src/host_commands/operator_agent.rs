@@ -294,11 +294,7 @@ pub(super) async fn config(args: &[String]) -> Result<i32, Error> {
         .as_deref()
         .and_then(|path| Path::new(path).file_name())
         .and_then(|name| name.to_str())
-        .map(|name| match name {
-            "claude-host-setup.sh" => "Claude",
-            "codex-host-setup.sh" => "Codex",
-            _ => name,
-        })
+        .map(|name| crate::host_harness::from_script(Path::new(name)).map_or(name, |h| h.label))
         .unwrap_or("not configured");
     let workspace = saved
         .folder

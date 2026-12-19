@@ -6,6 +6,7 @@ pub mod agent_http;
 pub mod capability_inputs;
 pub mod client_login;
 pub mod client_observations;
+pub mod client_setup;
 pub mod client_tls;
 pub mod coding_client;
 mod completion_notes;

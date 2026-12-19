@@ -113,8 +113,8 @@ headers=["authorization"]
 
 
 @pytest.mark.parametrize("choice", ["decline", "interrupt"])
-@pytest.mark.parametrize("harness", ["claude", "codex"])
-def test_launch_refusal_has_no_setup_service_or_agent_effect(tmp_path, choice, harness):
+@pytest.mark.parametrize("harness,guided", [("claude", True), ("codex", False), ("pi", False), ("pi", True)])
+def test_launch_refusal_has_no_setup_service_or_agent_effect(tmp_path, choice, harness, guided):
     artifacts, _, _ = native_inputs()
     binary = artifacts / "safeyolo"
     root, workspace = tmp_path / "installed", tmp_path / "workspace"
@@ -129,12 +129,12 @@ def test_launch_refusal_has_no_setup_service_or_agent_effect(tmp_path, choice, h
     shutil.copy2(REPO / f"contrib/{harness}-host-setup.sh", scripts)
     instance = SimpleNamespace(root=root, environment={**os.environ, "SAFEYOLO_DANGEROUSLY_ALLOW_ROOT": "1", "TERM": "xterm-256color"})
     policy = (root / "policy.toml").read_bytes()
-    # Keep guided Claude selection as well as explicit Codex selection.
-    arguments = ["agent", "launch", "--auth", "client"] + (["--harness", harness] if harness == "codex" else [])
+    # Exercise guided and explicit selection before any setup effect.
+    arguments = ["agent", "launch", "--auth", "client"] + ([] if guided else ["--harness", harness])
     with terminal(instance, arguments, cwd=workspace) as (process, master, until):
-        if harness == "claude":
+        if guided:
             until(prompt("launch", "harness_prompt"))
-            os.write(master, b"1\n")
+            os.write(master, b"3\n" if harness == "pi" else b"1\n")
         output = until(prompt("launch", "consent_prompt"))
         assert b"Shared read/write:" in output and b"runs in YOLO mode" in output
         canonical_workspace = workspace.resolve()
@@ -920,7 +920,7 @@ headers=["authorization"]
     ["rootfs-base.ext4", "Image", "initramfs.cpio.gz", "helper"]
     if os.uname().sysname == "Darwin" else ["rootfs-tree"]
 ))
-@pytest.mark.parametrize("harness,host_settings", [("claude", False), ("claude", True), ("codex", False)])
+@pytest.mark.parametrize("harness,host_settings", [("claude", False), ("claude", True), ("codex", False), ("pi", False)])
 def test_missing_guest_retry_keeps_agent_setup_services_and_unrelated_traffic(missing_input, harness, host_settings):
     policy = 'budget=12000\n[hosts]\n"*"={egress="allow",unknown_creds="allow"}\n'
     # Agent listeners use the installed root, not the fixture's separate proxy
@@ -992,6 +992,13 @@ def test_missing_guest_retry_keeps_agent_setup_services_and_unrelated_traffic(mi
             runtime = instance.root / "agents/first/runtime.json"
             assert not runtime.exists()
             assert json.loads(instance.cli("agent", "status", "first").stdout)["runtime_state"] == "stopped"
+            if harness == "pi":
+                observed = json.loads(instance.cli("agent", "status", "first").stdout)
+                assert observed["harness"] == "pi"
+                assert observed["harness_capabilities"]["authentication"] == ["client"]
+                auth_report = instance.cli("agent", "auth", "first", "--json")
+                assert auth_report.returncode == 0, auth_report.stderr
+                assert json.loads(auth_report.stdout)["provider_validity"] == "unknown"
             policy_bytes = instance.policy.read_bytes()
             command = instance.root / "agents/first/home/.safeyolo-command"
             previous = command.stat()
@@ -1033,6 +1040,15 @@ def test_missing_guest_retry_keeps_agent_setup_services_and_unrelated_traffic(mi
             assert not runtime.exists()
             assert instance.policy.read_bytes() == policy_bytes
             assert command.stat().st_ino == previous.st_ino and command.read_bytes() == command_bytes
+            if harness == "pi":
+                for selection in ([str(workspace)], ["--name", "first"]):
+                    with terminal(instance, ["agent", "launch", *selection]) as (process, master, until):
+                        output = until(diagnostic, timeout=30)
+                        assert prompt("launch", "harness_prompt") not in output
+                        assert prompt("launch", "consent_prompt") not in output
+                        assert wait_terminal_exit(process, master, bytearray(), timeout=5) != 0
+                    assert instance.policy.read_bytes() == policy_bytes
+                    assert command.read_bytes() == command_bytes
             command.unlink()
             with terminal(instance, ["agent", "launch", str(workspace), *harness_args]) as (process, master, until):
                 until(prompt("launch", "consent_prompt"))

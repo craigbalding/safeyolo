@@ -244,15 +244,14 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
             let mut inventory = agents.clone();
             inventory.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
             for entry in &mut inventory {
-                entry["harness"] = match entry["host_script"]
+                entry["harness"] = entry["host_script"]
                     .as_str()
-                    .and_then(|script| Path::new(script).file_name())
-                    .and_then(|name| name.to_str())
-                {
-                    Some("claude-host-setup.sh") => "Claude".into(),
-                    Some("codex-host-setup.sh") => "Codex".into(),
-                    _ => operator_agent::launcher_label(&entry["launcher"]).into(),
-                };
+                    .and_then(|script| crate::host_harness::from_script(Path::new(script)))
+                    .map_or_else(
+                        || operator_agent::launcher_label(&entry["launcher"]),
+                        |h| h.label,
+                    )
+                    .into();
                 if let Some(workspace) = entry
                     .pointer("/next_start_configuration/workspace")
                     .and_then(Value::as_str)
