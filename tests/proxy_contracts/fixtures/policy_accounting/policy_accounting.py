@@ -43,6 +43,7 @@ ACCOUNTING_SOURCES = (
     "coord_rooms/membership.rs", "coord_rooms/collaboration.rs",
     "approvals/pending/delegation.rs", "agent_api/route_challenges.rs",
     "operator_actions.rs", "agent_api/coord/work.rs", "agent_api/coord/signals.rs",
+    "desktop_preview.rs", "operator_actions/host_inspect.rs",
 )
 
 
@@ -205,6 +206,52 @@ def instrument(root: Path) -> dict[str, int]:
                                     source, count=1)
             assert count == 1, function
         updates[path] = source
+    # These checks are synchronous, including the two identity resolutions
+    # around asynchronous sandbox observation. Never carry a thread-local
+    # scope across that await.
+    for relative, functions in {
+        "desktop_preview.rs": {
+            "check_target": "preview_target", "is_running": "preview_running",
+            "expiring_access": "preview_expiry", "extend_expiring_access": "preview_extend",
+            "active": "preview_authority",
+        },
+        "operator_actions.rs": {"configuration_current": "configuration_current"},
+    }.items():
+        path = root / "proxy/src" / relative
+        source = updates.get(path, path.read_text())
+        for function, scope in functions.items():
+            source, count = re.subn(rf"(fn {function}\([^{{]+\{{)",
+                                    rf'\1\n    let _scope = crate::policy_accounting::desktop_scope("{scope}");',
+                                    source, count=1)
+            assert count == 1, function
+        updates[path] = source
+    inspection = root / "proxy/src/operator_actions/host_inspect.rs"
+    source = updates[inspection]
+    before = '''                let policy =
+                    crate::active_policy(state).map_err(|_| "Agent registry unavailable")?;
+                let agent = policy
+                    .agent_name(&agent_id)
+                    .and_then(|name| policy.agent_metadata(name).ok().flatten())
+                    .ok_or("Approved sandbox identity unavailable")?;'''
+    after = '''                let policy =
+                    crate::active_policy(state).map_err(|_| "Agent registry unavailable")?;
+                let current = policy
+                    .agent_name(&agent_id)
+                    .and_then(|name| policy.agent_metadata(name).ok().flatten());'''
+    assert source.count(before) == source.count(after) == 1, "sandbox identity resolution moved"
+    source = source.replace(before, '''                let agent = {
+                    let _scope = crate::policy_accounting::desktop_scope("inspection_before_observe");
+                    let policy = crate::active_policy(state).map_err(|_| "Agent registry unavailable")?;
+                    policy.agent_name(&agent_id)
+                        .and_then(|name| policy.agent_metadata(name).ok().flatten())
+                        .ok_or("Approved sandbox identity unavailable")?
+                };''', 1)
+    updates[inspection] = source.replace(after, '''                let current = {
+                    let _scope = crate::policy_accounting::desktop_scope("inspection_after_observe");
+                    let policy = crate::active_policy(state).map_err(|_| "Agent registry unavailable")?;
+                    policy.agent_name(&agent_id)
+                        .and_then(|name| policy.agent_metadata(name).ok().flatten())
+                };''', 1)
     for path, updated in updates.items():
         path.write_text(updated)
     shutil.copyfile(Path(__file__).with_suffix(".rs"), root / "proxy/src/policy_accounting.rs")

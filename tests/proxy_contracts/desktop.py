@@ -156,21 +156,16 @@ def desktop(tmp_path, monkeypatch, request):
             running = RunningProxy(paths, root / "audit.jsonl", process, root / "ready")
         else:
             running = stack.enter_context(launch_proxy(
-                "rust", root, POLICY, native_product=mode == "native", agent_api=True,
+                "rust", root, POLICY, native_product=True, agent_api=True,
                 agent_api_token=AGENT_TOKEN.encode(), admin_port=0, admin_api_token_file=str(root / "token"),
                 desktop_settings=settings, process_group=True,
             ))
-            config_path = root / ("config.toml" if mode == "native" else "proxy.json")
-            if mode != "native":
-                (root / "config.toml").write_text(tomlkit.dumps({
-                    "admin_api_token_file": "token", "readiness_file": "ready", "desktop": settings,
-                    "audit_log_path": "audit.jsonl", "policy_file": "policy.toml",
-                }))
+            config_path = root / "config.toml"
         instance = DesktopInstance(root, running.process, running.paths, environment)
         instance.backend, instance.stack = backend, stack
         instance.proxy_binary, instance.readiness_file = proxy, running.readiness_file
         instance.config_path = config_path
-        environment["SAFEYOLO_DATA_DIR"] = str(root / ("api-data" if mode == "compiled" else "data"))
+        environment["SAFEYOLO_DATA_DIR"] = str(root / "data")
         configuration = tomlkit.parse((root / "config.toml").read_text())
         configuration["admin_port"] = instance.port
         (root / "config.toml").write_text(tomlkit.dumps(configuration))
