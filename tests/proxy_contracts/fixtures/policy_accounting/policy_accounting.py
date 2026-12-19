@@ -20,6 +20,9 @@ AUTHORIZATION_FUNCTIONS = {
     "agent_api/coord/inventory.rs": ("configured_agents", "read_current"),
     "agent_api/coord/work.rs": ("respond",),
     "agent_api/coord/signals.rs": ("respond",),
+    "agent_api/coord/operational.rs": ("reconcile",),
+    "agent_api/coord/diagnostics.rs": ("diagnostic_room",),
+    "agent_watch.rs": ("recipient_cursor",),
     "policy/delegation.rs": ("active_with_expiry",),
     "grants.rs": ("check_grant_matching",),
     "approvals/pending.rs": ("check_active",),
@@ -34,9 +37,11 @@ SOURCE_READ = re.compile(
     r"|\b(?:toml|toml_edit)\s*::\s*(?:from_str|from_slice|de\s*::\s*from_str)\s*\("
     r"|\bDocumentMut\s*::\s*from_str\s*\("
     r"|\.\s*parse\s*::\s*<\s*(?:toml_edit\s*::\s*)?DocumentMut\s*>"
+    r"|\bhost_agents\s*::\s*(?:list|list_from|read_document|refresh)\s*\("
+    r"|\bmembership\s*::\s*effective\s*\("
 )
 ACCOUNTING_SOURCES = (
-    "lib.rs", "policy.rs", "policy/native.rs", "policy/delegation.rs",
+    "lib.rs", "policy.rs", "policy/native.rs", "policy/delegation.rs", "agent_watch.rs",
     "policy/watch.rs", "agent_api/coord.rs", "coord_rooms/inventory.rs",
     "agent_api/coord/inventory.rs", "host_agents.rs", "grants.rs",
     "peer_support/authority.rs", "jobs/scheduled.rs", "peer_support.rs",
@@ -46,12 +51,14 @@ ACCOUNTING_SOURCES = (
     "operator_actions.rs", "agent_api/coord/work.rs", "agent_api/coord/signals.rs",
     "desktop_preview.rs", "operator_actions/host_inspect.rs",
     "agent_api/coord/operational.rs", "agent_api/coord/approval_results.rs",
+    "agent_api/coord/diagnostics.rs",
     "agent_api/coord/outbox.rs", "agent_api/coord/federation.rs",
     "coord_rooms/work/automatic.rs", "factory/work.rs",
 )
 
 COORD_ASYNC_SCOPES = {
     "agent_api/coord/operational.rs": {"reconcile": "operational_reconcile"},
+    "agent_api/coord/diagnostics.rs": {"diagnostic_room": "diagnostic_room"},
     "agent_api/coord/approval_results.rs": {
         "reconcile": "approval_reconcile", "canonical": "approval_canonical",
     },
@@ -229,6 +236,11 @@ def instrument(root: Path, *, scheduler: bool = False) -> dict[str, int]:
                 + textwrap.indent(statements[:-1].rstrip(), "    ")
                 + '\n' + indentation + '    }).await' + outcome + '\n' + indentation + '}', 1)
         updates[path] = source
+    operational = root / "proxy/src/agent_api/coord/operational.rs"
+    target_loop = "for agent in &agents[*after..end] {"
+    assert updates[operational].count(target_loop) == 1, "operational target observation moved"
+    updates[operational] = updates[operational].replace(target_loop, target_loop + '\n'
+        '                crate::policy_accounting::event("coord_handler", "operational_target");', 1)
     # These closures execute on different threads from their parent futures.
     # Cover canonical privacy checks and pending-result scans on those workers.
     results = root / "proxy/src/agent_api/coord/approval_results.rs"

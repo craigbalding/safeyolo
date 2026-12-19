@@ -505,8 +505,10 @@ candidate and rollback. A transaction that does not change the document cannot
 publish unrelated saved grants. Process-local session changes remain live.
 The existing runtime lock is released before provider I/O.
 
-Other consumer migrations belong to the separate #2096 children. These accessors
-do not establish that the remaining consumers use active authority.
+The #2096 consumer changes are integrated. Their focused checks cover their
+named authorization boundaries. #2111 owns integrated platform qualification
+and review of remaining direct and indirect source readers. These accessors
+alone do not establish whole-process zero policy I/O or installed behavior.
 
 ### Focused inspection, terminal and maintained-feed checks
 

@@ -515,6 +515,7 @@ COORD_POLICY_INPUTS = {
     "proxy/src/agent_api/coord.rs", "proxy/src/agent_api/coord/work.rs",
     "proxy/src/agent_api/coord/signals.rs", "proxy/src/agent_api/coord/inventory.rs",
     "proxy/src/agent_api/coord/outbox.rs", "proxy/src/coord_rooms/membership.rs",
+    "proxy/src/agent_api/coord/diagnostics.rs", "proxy/src/peer_support/diagnostics.rs", "proxy/src/agent_watch.rs",
     "proxy/src/agent_api/coord/federation.rs", "proxy/src/agent_api/coord/operational.rs",
     "proxy/src/coord_rooms/records.rs", "proxy/src/peer_support/operations.rs",
     "proxy/src/coord_rooms/collaboration.rs", "proxy/src/coord_rooms/work.rs",
@@ -523,7 +524,7 @@ COORD_POLICY_INPUTS = {
 POLICY_ACCOUNTING_DIRECTORY = "tests/proxy_contracts/fixtures/policy_accounting/"
 COORD_POLICY_FIXTURES = {
     POLICY_ACCOUNTING_DIRECTORY + name for name in (
-        "policy_accounting.py", "policy_accounting.rs", "policy_file_observer.c",
+        "policy_accounting.py", "policy_accounting.rs", "policy_file_observer.c", "policy_file_observer_darwin.c",
         "test_accounting_guards.py", "test_coord_policy.py", "test_work_page.py", "test_policy_accounting.py",
     )
 }
@@ -1787,6 +1788,7 @@ def focused_runtime_steps() -> list[dict]:
                   '${{ runner.temp }}/coord-accounting-results/build.txt\n'
                   '${{ runner.temp }}/coord-accounting-results/SHA256SUMS\n'
                   '${{ runner.temp }}/coord-accounting-results/tests/**/coord-policy-accounting.json\n'
+                  '${{ runner.temp }}/coord-accounting-results/tests/**/coord-metadata-accounting.json\n'
                   '${{ runner.temp }}/coord-accounting-results/tests/**/work-page-accounting.json\n'
                   '${{ runner.temp }}/coord-accounting-results/tests/**/work-regression-accounting.json\n'
                   '${{ runner.temp }}/coord-accounting-results/tests/**/process.log\n',

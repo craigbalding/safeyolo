@@ -6,9 +6,12 @@ import copy
 import re
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from tests.blackbox.harness.process_identity import process_start_token
+from tests.proxy_contracts.fixtures.policy_accounting import test_policy_accounting as observation
 from tests.proxy_contracts.fixtures.policy_accounting.policy_accounting import (
     ACCOUNTING_SOURCES,
     AUTHORIZATION_FUNCTIONS,
@@ -21,8 +24,49 @@ from tests.proxy_contracts.fixtures.policy_accounting.test_policy_accounting imp
     assert_coord_authorization,
     assert_coord_reconciliation,
 )
+from tests.proxy_contracts.test_codex_approval_fallback import _routing_run
 
 ROOT = Path(__file__).resolve().parents[4]
+
+
+def test_controlled_routing_identity_has_a_native_birth(tmp_path):
+    with _routing_run(SimpleNamespace(root=tmp_path)) as agent:
+        import json
+
+        record = json.loads((agent / "runtime.json").read_text())
+        assert record["backend_token"] == process_start_token(record["backend_pid"])
+        first = observation.proxy_image(record["backend_pid"])
+        assert first["birth"] == record["backend_token"]
+        assert observation.proxy_image(record["backend_pid"]) == first
+        assert observation.cpu_seconds(record["backend_pid"]) >= 0
+    assert not (tmp_path / "agents").exists()
+
+
+def test_accounting_ports_preserve_defaults_and_explicit_selection(monkeypatch):
+    monkeypatch.delenv("SAFEYOLO_POLICY_ACCOUNTING_PORTS", raising=False)
+    monkeypatch.setattr(observation.sys, "platform", "linux")
+    assert observation.accounting_ports() == (0, 0, None, None)
+    monkeypatch.setattr(observation.sys, "platform", "darwin")
+    with pytest.raises(AssertionError, match="four permitted ports"):
+        observation.accounting_ports()
+    monkeypatch.setenv("SAFEYOLO_POLICY_ACCOUNTING_PORTS", "46370,46371,46372,46373")
+    assert observation.accounting_ports() == (46370, 46371, 46372, 46373)
+    monkeypatch.setenv("SAFEYOLO_POLICY_ACCOUNTING_PORTS", "46370,46370,46372,46373")
+    with pytest.raises(AssertionError):
+        observation.accounting_ports()
+
+
+@pytest.mark.parametrize("missing", [None, "read", "parse", "compile", "file_read"])
+def test_known_load_requires_both_observers(tmp_path, missing):
+    native, files = tmp_path / "hooks.tsv", tmp_path / "files.tsv"
+    native.write_text("".join(f"1\t123\t{kind}\tsource\n" for kind in ("read", "parse", "compile")
+                              if kind != missing))
+    files.write_text("1\t123\topen\t0\n" + ("" if missing == "file_read" else "1\t123\tread\t1\n"))
+    if missing:
+        with pytest.raises(AssertionError, match="known policy"):
+            observation.assert_known_policy_load(native, files, 123, True)
+    else:
+        observation.assert_known_policy_load(native, files, 123, True)
 
 
 def test_migrated_authorization_sources():
@@ -35,6 +79,10 @@ def test_migrated_authorization_sources():
     ("agent_api/coord/inventory.rs", "read_current", "let _: DocumentMut = source.parse::<DocumentMut>()?;"),
     ("agent_api/coord/work.rs", "respond", "let _ = Policy::from_native_path(path);"),
     ("agent_api/coord/signals.rs", "respond", "let _ = Policy::parse(source, Format::Toml);"),
+    ("agent_api/coord/operational.rs", "reconcile", "let _ = crate::host_agents::list();"),
+    ("agent_api/coord/diagnostics.rs", "diagnostic_room", "let _ = crate::host_agents::list();"),
+    ("agent_api/coord/diagnostics.rs", "diagnostic_room", "let _ = crate::coord_rooms::membership::effective(conn, room);"),
+    ("agent_watch.rs", "recipient_cursor", "let _ = host_agents::refresh(agent);"),
 ])
 def test_source_guard_rejects_direct_reads_and_loaders(tmp_path, relative, function, regression):
     for name in AUTHORIZATION_FUNCTIONS:
@@ -85,6 +133,11 @@ def test_instrumentation_spans_the_real_blocking_projections(tmp_path):
                 assert '"coord_cycle_failed"' in body
                 assert re.search(r"\bresult\s*\}$", body)
     results = (tmp_path / "proxy/src/agent_api/coord/approval_results.rs").read_text()
+    operational = (tmp_path / "proxy/src/agent_api/coord/operational.rs").read_text()
+    marker = operational.index('event("coord_handler", "operational_target")')
+    inventory = re.search(r"\bpolicy\s*\.\s*configured_agents\(\)", operational)
+    assert inventory is not None
+    assert inventory.start() < marker < operational.index("events::observe(", marker)
     for function, call, site in (("canonical", "store.result(", "approval_result"),
                                  ("reconcile", "store.result_page(", "approval_page")):
         body = function_source(results, function)

@@ -2,9 +2,9 @@
 
 This is the policy activation contract for SafeYOLO development and review.
 [Epic #2096](https://github.com/craigbalding/safeyolo/issues/2096) records the
-operator decisions and implementation owners. Some consumers are still being
-migrated. The [transition guidance](#consumer-migration-and-guidance) identifies
-those limits; this contract does not establish integrated or installed proof.
+operator decisions and implementation owners. The consumer changes are
+integrated. The [consumer guidance](#consumer-migration-and-guidance) identifies
+their boundaries. This contract does not establish integrated or installed proof.
 
 ## Four kinds of state
 
@@ -127,22 +127,20 @@ describes the current interfaces.
 
 ## Consumer migration and guidance
 
-The contract above is the agreed final behavior. Current source still has
-saved-policy authorization paths. A child's acceptance covers that child's
-scope; it does not prove that every consumer or installed instance follows
-this contract. The following existing owners must reconcile their affected
-guidance with their implementation:
+The #2096 consumer changes use activated authority in the integrated source.
+A child's acceptance covers that child's scope. It does not prove that every
+indirect caller or installed instance follows this contract. The following
+guidance describes the integrated behavior:
 
-| Current passage or source boundary | Existing implementation owner and final wording |
+| Current passage or source boundary | Implementation and retained boundary |
 |---|---|
 | [Delegated approval results](delegated-approvals.md#receive-a-private-approval-result) explains activated authority for approval views, decisions, challenges and operator actions. Ordinary approval authorization does not read saved policy. Deliberate writes retain document conflict checks and receipt recovery. | [#2105](https://github.com/craigbalding/safeyolo/issues/2105), [PR #2126](https://github.com/craigbalding/safeyolo/pull/2126): persistence failures and receipt recovery remain separate from reviewer eligibility. |
-| [Pending approval state](operator-guide.md#inspect-a-pending-approval) describes policy changes that supersede old authority. [Expiring access](operator-guide.md#extend-expiring-access) describes delegated grant renewal. Gateway authorization uses the published policy and grant view; `check_grant_matching` in `proxy/src/grants.rs` reserves from that view without reading saved policy. | [#2104](https://github.com/craigbalding/safeyolo/issues/2104), [PR #2125](https://github.com/craigbalding/safeyolo/pull/2125), integrated active grant views and reservations. #2105 still owns approval eligibility wording. Saved edits do not change gateway authority until successful activation; deadline and live consumption checks still apply. |
+| [Pending approval state](operator-guide.md#inspect-a-pending-approval) describes policy changes that supersede old authority. [Expiring access](operator-guide.md#extend-expiring-access) describes delegated grant renewal. Gateway authorization uses the published policy and grant view; `check_grant_matching` in `proxy/src/grants.rs` reserves from that view without reading saved policy. | [#2104](https://github.com/craigbalding/safeyolo/issues/2104), [PR #2125](https://github.com/craigbalding/safeyolo/pull/2125), supplies active grant views and reservations. [#2105](https://github.com/craigbalding/safeyolo/issues/2105) supplies active approval eligibility. Saved edits do not change authority until successful activation; deadline and live consumption checks still apply. |
 | [Support change and revocation](peer-support.md#narrow-or-revoke) uses activated policy after setup, launch and guest-control waits and before disclosure. Support discovery, metadata, diagnostics and receipt reads use the active generation. | [#2106](https://github.com/craigbalding/safeyolo/issues/2106) covers these active permission checks and the shared authority reports. Live identity, trust and expiry checks still apply. Deliberate edits retain saved-document conflict checks; explicit saved-state inspection retains source access. |
 
-Each implementation change must replace its transition wording when the new
-behavior is integrated. [#2111](https://github.com/craigbalding/safeyolo/issues/2111)
-owns final reconciliation of the contract, developer guidance and remaining
-direct or indirect source readers.
+[#2111](https://github.com/craigbalding/safeyolo/issues/2111) owns integrated
+qualification and review of remaining direct or indirect source readers. Keep
+source acceptance, platform measurements and installed behavior separate.
 
 ## Regression expectations and ownership
 

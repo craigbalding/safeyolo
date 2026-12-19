@@ -356,7 +356,9 @@ pub(super) async fn reconcile(
             return Ok(());
         }
         crate::coord_rooms::bootstrap(&root).map_err(|_| CoordError::Unavailable)?;
-        let agents = crate::host_agents::list().map_err(|_| CoordError::Unavailable)?;
+        let agents = policy
+            .configured_agents()
+            .map_err(|_| CoordError::Unavailable)?;
         let agents: Vec<_> = agents
             .iter()
             .filter(|agent| targets.contains(&agent.id))
