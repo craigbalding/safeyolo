@@ -177,6 +177,7 @@ else:
     ("startup", None), ("startup", RuntimeError("fixture stop failure")),
     ("startup", subprocess.TimeoutExpired("fixture stop", 1)), ("startup", OSError("fixture stop failure")),
     ("loopback", None), ("extra_interface", None), ("no_interfaces", None), ("corrupt_clients", None),
+    ("listener_error", None),
 ])
 def test_network_observation_and_owned_cleanup_on_partial_failure(tmp_path, monkeypatch, stage, stop_error):
     """Use live process births with controlled native startup, netlink and stop results."""
@@ -193,6 +194,11 @@ def test_network_observation_and_owned_cleanup_on_partial_failure(tmp_path, monk
 
     def native(command, **_kwargs):
         arguments = command[3:]
+        if arguments[0] == "--json":
+            arguments = arguments[1:]
+            assert arguments[:2] != ["agent", "shell"], "raw shell output rejects global JSON mode"
+        else:
+            assert arguments[:2] == ["agent", "shell"], "native result readers need JSON mode"
         calls.append(arguments)
         if arguments[:2] == ["agent", "create"]:
             directory = root / "agents" / arguments[2] / "config-share"
@@ -240,7 +246,8 @@ def test_network_observation_and_owned_cleanup_on_partial_failure(tmp_path, monk
     monkeypatch.setattr(installed_provider, "prepare", prepare_instance)
     monkeypatch.setattr(installed_provider, "inputs", selected_inputs)
     monkeypatch.setattr(installed_provider, "_agent_listeners", lambda *_: [
-        {"agent_id": name, "path": str(root / f"{name}.sock")} for name in installed_provider.NAMES])
+        {"agent_id": name, "path": str(root / ("x" * 120 if stage == "listener_error" else f"{name}.sock"))}
+        for name in installed_provider.NAMES])
     monkeypatch.setattr(installed_provider, "runsc_identity", lambda *_args, **_kwargs: {})
     monkeypatch.setattr(installed_provider, "_native_config", lambda *_: {})
     monkeypatch.setattr(installed_provider, "_runtime_observation", after_interfaces)
@@ -255,7 +262,7 @@ def test_network_observation_and_owned_cleanup_on_partial_failure(tmp_path, monk
         assert report["status"] == "failed"
         assert report["revision"] == "fixture" and report["runtime_revision"] == "runtime"
         assert calls[-3:] == [["agent", "stop", "proofspot"], ["agent", "stop", "caller"], ["stop"]]
-        assert report["cleanup"] == ("failed" if stop_error or stage == "corrupt_clients" else "stopped")
+        assert report["cleanup"] == ("failed" if stop_error or stage in {"corrupt_clients", "listener_error"} else "stopped")
         if stop_error:
             assert any("agent stop proofspot:" in finding for finding in report["cleanup_failures"])
             assert any("global stop:" in finding for finding in report["cleanup_failures"])
@@ -266,6 +273,10 @@ def test_network_observation_and_owned_cleanup_on_partial_failure(tmp_path, monk
             if stage == "corrupt_clients":
                 assert len(report["cleanup_failures"]) == 1
                 assert report["cleanup_failures"][0].startswith("cannot read clients observations:")
+            elif stage == "listener_error":
+                assert len(report["cleanup_failures"]) == 2
+                assert all(message.startswith("cannot inspect owned agent listener:")
+                           for message in report["cleanup_failures"])
             else:
                 assert report["cleanup_failures"] == []
         if stage == "startup":

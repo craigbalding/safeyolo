@@ -135,3 +135,121 @@ def test_continuity_observation_and_report_write_failure_keep_primary_error(tmp_
     stderr = capsys.readouterr().err
     assert "Continuity report write failed" in stderr
     assert "primary setup failure" in stderr and str(marker) in stderr
+
+
+class NextOperation(RuntimeError):
+    """Stop before the first installed proxy operation."""
+
+
+@pytest.mark.parametrize("case", ["agents_parse", "policy_parse", "coord_text",
+                                  "coord_empty", "coord_nonzero", "coord_partial_nonzero", "coord_json"])
+def test_actual_driver_parse_and_cleanup_selection(tmp_path, monkeypatch, case):
+    root = tmp_path / "instance"
+    output = tmp_path / "reports/installed-continuity.json"
+    cli = tmp_path / "safeyolo"
+    calls = []
+    proxy_stops = []
+    marker = root / "data/coord/nats/process.json"
+    child = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.buffer.read()"],
+                             stdin=subprocess.PIPE)
+    listeners = [socket.socket(), socket.socket()]
+    for listener in listeners:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+    nats_record = {"pid": child.pid, "token": continuity._process_start_token(child.pid),
+                   "client_port": listeners[0].getsockname()[1],
+                   "monitor_port": listeners[1].getsockname()[1]}
+    assert nats_record["token"]
+
+    def prepare(source, destination):
+        assert destination == root
+        for directory in ("data", "logs", "certs"):
+            (root / directory).mkdir(exist_ok=True)
+        (root / "config.toml").write_text("")
+        (root / "policy.toml").write_text('[hosts."*"]\negress="deny"\n')
+
+    def completed(command, **kwargs):
+        calls.append(command)
+        original_command = command
+        command = [item for item in command if item != "--json"]
+        stdout, stderr, status = "", "", 0
+        if command[1:3] == ["-I", "-c"]:
+            stage = "agents" if "save_agent" in command[3] else "policy"
+            stdout = "invalid fixture JSON" if case == stage + "_parse" else json.dumps({stage: "created"})
+        elif command[1:3] == ["policy", "check"]:
+            stdout = "Valid policy\n"
+        elif command[1:3] == ["coord", "start"]:
+            assert original_command == [str(cli), "--json", "coord", "start"]
+            if case in ("coord_nonzero", "coord_partial_nonzero"):
+                status, stderr = 17, "controlled startup refusal"
+                if case == "coord_partial_nonzero":
+                    marker.parent.mkdir(parents=True)
+                    marker.write_text(json.dumps(nats_record))
+            else:
+                marker.parent.mkdir(parents=True)
+                marker.write_text(json.dumps(nats_record))
+                if case == "coord_text":
+                    stdout = (f"client_port: {nats_record['client_port']}\n"
+                              f"monitor_port: {nats_record['monitor_port']}\n"
+                              "Use --json for full receipts, permissions and evidence.\n")
+                elif case == "coord_empty":
+                    stdout = ""
+                else:
+                    stdout = json.dumps(nats_record)
+        elif command[1:3] == ["coord", "stop"]:
+            marker.unlink()
+            child.terminate()
+            child.wait(timeout=5)
+            for listener in listeners:
+                listener.close()
+            stdout = '{"stopped":true}\n'
+        else:
+            raise AssertionError(f"unexpected controlled command: {command[:3]}")
+        return subprocess.CompletedProcess(command, status, stdout, stderr)
+
+    def next_operation(*args):
+        raise NextOperation("stopped before the first installed proxy operation")
+
+    monkeypatch.setattr(sys, "argv", ["continuity", "--cli", str(cli),
+                                     "--install-commit", "6fe618fdb5e4fd71fa5371153eac37c590b26af2",
+                                     "--state-parent", str(tmp_path), "--config-dir", str(root),
+                                     "--output", str(output), "--prepared-config", str(tmp_path / "prepared"),
+                                     "--origin-host", "127.0.0.1"])
+    monkeypatch.setattr(continuity, "installed_identity", lambda *args: {"package_root": str(tmp_path)})
+    monkeypatch.setattr(continuity, "native_cli", lambda cli, **kwargs: cli)
+    monkeypatch.setattr(continuity, "copy_prepared_nats", lambda *args: None)
+    monkeypatch.setattr(continuity, "prepare_native_instance", prepare)
+    monkeypatch.setattr(continuity, "store_credential", lambda *args, **kwargs: None)
+    monkeypatch.setattr(continuity.subprocess, "run", completed)
+    monkeypatch.setattr(continuity, "start", next_operation)
+    monkeypatch.setattr(continuity, "stop", lambda *args: proxy_stops.append(args))
+    expected_error = (NextOperation if case == "coord_json" else continuity.PreparationError
+                      if case in ("coord_nonzero", "coord_partial_nonzero") else json.JSONDecodeError)
+    try:
+        with pytest.raises(expected_error) as caught:
+            continuity.main()
+        report = json.loads(output.read_text())
+        procedure = json.loads((output.parent / "procedure.json").read_text())
+        assert report["error_type"] == expected_error.__name__
+        assert report["error"] == str(caught.value)
+        assert report["runtimes"] == report["provider_checks"] == []
+        assert procedure["checkpoints"] == [] and not procedure["finished"]
+        assert not report["runtime_markers"][0]["present"]
+        coord_calls = [c[1:] for c in calls if "coord" in c]
+        if case.startswith("coord_"):
+            assert coord_calls[0] == ["--json", "coord", "start"]
+            assert coord_calls[1:] == ([] if case == "coord_nonzero" else [["coord", "stop"]])
+        else:
+            assert coord_calls == []
+        if case in ("coord_text", "coord_empty"):
+            assert caught.value.pos == 0
+        assert report["cleanup"] == "stopped" and not report["cleanup_failures"]
+        assert not report["runtime_markers"][1]["present"]
+        assert proxy_stops == ([] if case != "coord_json" else [(cli, root, continuity.env_for(root))])
+    finally:
+        for listener in listeners:
+            listener.close()
+        if child.poll() is None:
+            child.terminate()
+            child.wait(timeout=5)
+        child.stdin.close()

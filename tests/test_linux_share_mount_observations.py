@@ -216,7 +216,11 @@ def test_linux_driver_prepares_native_holder_and_keeps_failed_startup(tmp_path, 
     "share-mounted", "share-error", "run-marker", "running-status", "exec-enabled", "run-socket",
     "holder-running", "backend-running", "launcher-running", "gofer-running",
 ])
-def test_public_driver_checks_partial_startup_cleanup(tmp_path, mount_holder, monkeypatch, failure):
+def test_public_driver_checks_partial_startup_cleanup(tmp_path, monkeypatch, failure):
+    # These controls replace every CLI/process response. The holder is copied
+    # but never executed; kernel holder checks use the compiled fixture above.
+    mount_holder = tmp_path / "controlled-holder"
+    mount_holder.write_bytes(b"controlled, unexecuted holder input")
     root = tmp_path / "root"
     root.mkdir()
     (root / "config.toml").write_text('[linux]\nrunsc="controlled-runsc"\n')

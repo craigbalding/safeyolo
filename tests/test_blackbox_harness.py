@@ -3428,7 +3428,8 @@ def test_desktop_sharing_uses_body_approval_and_saves_viewer_before_cessation(tm
                 resolved.add(current["identifier"])
             return SimpleNamespace(stdout=json.dumps({"status": 200, "body": "{}"}))
         assert arguments[:3] == ["selected-cli", "--instance-dir", str(tmp_path)]
-        if arguments[3:5] == ["agent", "status"]:
+        if arguments[3] == "--json":
+            assert arguments[4:6] == ["agent", "status"]
             return SimpleNamespace(stdout=json.dumps({"agent_id": "ag-worker", "run_id": "run-after"}))
         assert arguments[3:5] in (["agent", "stop"], ["agent", "start"])
         return SimpleNamespace(stdout="")
@@ -4288,3 +4289,92 @@ def test_continuity_missing_report_is_an_observation_gap_with_clean_outer_state(
     assert first["cleanup"] == "stopped" and not first["cleanup_failures"]
     assert first["continuity"]["observation_error"]
     assert second["result"] == "passed"
+
+
+
+def test_operator_terminal_keeps_json_out_of_real_pty_and_independent_shell(tmp_path):
+    cli = tmp_path / "terminal-cli"
+    cli.write_text(f"#!{sys.executable}\n" + r"""
+import json, os, pathlib, sys, tty
+args = sys.argv[1:]
+assert args[0] == '--instance-dir'
+root = pathlib.Path(args[1])
+words = args[2:]
+structured = words[0] == '--json'
+if structured:
+    words.pop(0)
+assert words.pop(0) == 'agent'
+action = words[0]
+with (root / 'calls.jsonl').open('a') as log:
+    log.write(json.dumps({'action': action, 'json': structured}) + '\n')
+if action == 'status':
+    assert structured
+    print(json.dumps({'agent_state': 'running', 'agent_id': 'ag-worker',
+                      'run_id': 'run-before', 'launch_id': 'launch-before'}))
+elif action == 'attach':
+    assert not structured
+    tty.setraw(0)
+    print('owned-terminal-marker', flush=True)
+    assert os.read(0, 2) == b'\x02d'
+elif action == 'shell':
+    assert not structured
+    print(os.getpid())
+    print(1000)
+else:
+    assert action in ('configure', 'start')
+""")
+    cli.chmod(0o755)
+    result = installed_access.operator_terminal(str(cli), tmp_path, "worker", "owned-terminal-marker")
+    assert result["detached_command_running"] and result["shell_uid"] == 1000
+    assert (result["agent_id"], result["run_id"], result["launch_id"]) == (
+        "ag-worker", "run-before", "launch-before")
+    calls = [json.loads(line) for line in (tmp_path / "calls.jsonl").read_text().splitlines()]
+    assert [row["action"] for row in calls] == ["configure", "start", "status", "attach", "shell", "status"]
+    assert all(row["json"] == (row["action"] == "status") for row in calls)
+
+
+@pytest.mark.parametrize("platform", ["systrap", "vz"])
+@pytest.mark.parametrize("same_run", [False, True])
+def test_operator_restart_reads_json_status_and_rejects_reused_runs(tmp_path, monkeypatch, platform, same_run):
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data/instance_id").write_text("owned-instance\n")
+    (tmp_path / "policy.toml").write_text("unchanged policy\n")
+    calls, status_calls = [], []
+
+    def command(arguments, **_kwargs):
+        assert arguments[:3] == ["selected-cli", "--instance-dir", str(tmp_path)]
+        words = arguments[3:]
+        calls.append(words)
+        if words[0] == "--json":
+            assert words[1:] == ["agent", "status", "worker"]
+            status_calls.append(words)
+            value = ({"runtime_state": "stopped"} if len(status_calls) == 1 else {
+                "runtime_state": "running", "agent_id": "ag-worker",
+                "run_id": "run-before" if same_run else "run-after"})
+            return SimpleNamespace(stdout=json.dumps(value))
+        assert words[:2] in (["agent", "stop"], ["agent", "start"], ["coord", "start"]) or words in (["stop"], ["start"])
+        return SimpleNamespace(stdout="")
+
+    def attach(arguments, **_kwargs):
+        assert arguments[3:] == ["agent", "attach", "worker"]
+        return SimpleNamespace(returncode=1, stderr="terminal is stopped")
+
+    monkeypatch.setattr(installed_access, "checked", command)
+    monkeypatch.setattr(installed_access.subprocess, "run", attach)
+    monkeypatch.setattr(installed_access, "prepare_guest_tests", lambda *_args: None)
+    monkeypatch.setattr(installed_access, "guest", lambda *_args, **_kwargs: {"retained": True})
+    sinkhole = SimpleNamespace(get_requests=lambda: [
+        SimpleNamespace(host="api.github.com", path=f"/installed-flow/marker-{phase}/worker")
+        for phase in ("before", "after")])
+    terminal = {"agent_id": "ag-worker", "run_id": "run-before"}
+    if same_run:
+        with pytest.raises(AssertionError, match="restart reused the stopped guest run"):
+            installed_access.operator_restart("selected-cli", tmp_path, "worker", "marker", terminal, sinkhole, platform=platform)
+    else:
+        result = installed_access.operator_restart(
+            "selected-cli", tmp_path, "worker", "marker", terminal, sinkhole, platform=platform)
+        assert result["before_run_id"] != result["after_run_id"]
+        assert result["retained_coord"] == {"retained": True} and result["allowed_origin_deliveries"] == 2
+    assert len(status_calls) == 2
+    nats = [words for words in calls if words[:2] == ["coord", "start"]]
+    assert nats == ([["coord", "start", "--client-port", "46370", "--monitor-port", "46372"]] if platform == "vz" else [])
