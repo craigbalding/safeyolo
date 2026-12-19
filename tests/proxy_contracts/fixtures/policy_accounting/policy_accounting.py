@@ -269,10 +269,10 @@ def instrument(root: Path) -> dict[str, int]:
         '                    read_access_as(&db, &room, "operator", "operator", Some(&policy))', 1)
     outbox = root / "proxy/src/agent_api/coord/outbox.rs"
     body = function_source(updates[outbox], "deliver")
-    anchor = 'async {'
-    assert body.count(anchor) == 1, "outbox delivery accounting moved"
+    anchor = 'connection.flush().await?;'
+    assert body.count(anchor) == 1, "attention notification flush moved"
     updates[outbox] = updates[outbox].replace(body, body.replace(anchor, anchor + '\n'
-        '        crate::policy_accounting::event("coord_delivery", destination);', 1), 1)
+        '            crate::policy_accounting::event("coord_delivery", destination);', 1), 1)
     # These synchronous functions run on the blocking worker that performs
     # approval reads and authorization. Deliberate policy writes remain outside
     # this scope, as do the central watcher's background reads.

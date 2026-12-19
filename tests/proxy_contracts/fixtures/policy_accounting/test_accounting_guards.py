@@ -97,6 +97,10 @@ def test_instrumentation_spans_the_real_blocking_projections(tmp_path):
     assert '"automatic_configuration"' in online
     assert "coord_scope()" not in offline
     assert "Policy::from_native_path" in offline
+    delivery = function_source((tmp_path / "proxy/src/agent_api/coord/outbox.rs").read_text(), "deliver")
+    marker = delivery.index('event("coord_delivery", destination)')
+    assert delivery.index('"attention-nats" =>') < delivery.index("connection.flush().await?;") < marker
+    assert marker < delivery.index('"federation-nats" =>')
     with pytest.raises(AssertionError, match="already installed"):
         instrument(tmp_path)
 

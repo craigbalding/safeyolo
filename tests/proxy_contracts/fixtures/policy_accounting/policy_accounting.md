@@ -119,8 +119,8 @@ Reconciliation uses the same scope on each executing future poll. The scope
 ends before the task suspends. Approval-result scans and canonical result
 checks keep separate scopes on their blocking workers. The idle phase requires
 completed approval, operational and outbox cycles. A separate populated window
-surrounds the existing 100 sends and waits for outbox completion and an attention
-notification attempt. The original send latency, duration and CPU measurement
+surrounds the existing 100 sends and waits for outbox completion and a successful
+attention notification flush. The original send latency, duration and CPU measurement
 ends before that wait. Both background windows retain independent file-open
 and read totals. Zero scoped authorization counts do not explain unattributed
 opens. The strict Work-route observation check remains separate.
