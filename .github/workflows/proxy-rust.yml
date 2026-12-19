@@ -176,6 +176,7 @@ jobs:
       rust: ${{ steps.changes.outputs.rust }}
       delegated_expiry_tests: ${{ steps.changes.outputs.delegated_expiry_tests }}
       runtime_private_tests: ${{ steps.changes.outputs.runtime_private_tests }}
+      scheduler_accounting: ${{ steps.changes.outputs.scheduler_accounting }}
       runtime_integration_tests: ${{ steps.changes.outputs.runtime_integration_tests }}
       runtime_test_targets: ${{ steps.changes.outputs.runtime_test_targets }}
       component_tests: ${{ steps.changes.outputs.component_tests }}
@@ -2393,11 +2394,15 @@ jobs:
       # This uses the shared dependencies after all ordinary executable tests.
       - name: Build proxy for gateway and approval accounting
         if: needs.native-changes.outputs.rust == 'true'
+        env:
+          SCHEDULER_ACCOUNTING: ${{ needs.native-changes.outputs.scheduler_accounting }}
         run: |
           accounting_source="$RUNNER_TEMP/authorization-accounting-source"
           accounting_build="$RUNNER_TEMP/authorization-accounting-build"
           git worktree add --detach "$accounting_source" HEAD
-          python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source" --scheduler
+          accounting_hooks=()
+          if [ "$SCHEDULER_ACCOUNTING" = true ]; then accounting_hooks+=(--scheduler); fi
+          python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source" "${accounting_hooks[@]}"
           mkdir -p "$accounting_build"
           git -C "$accounting_source" diff > "$accounting_build/accounting-hooks.patch"
           CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \
@@ -2462,7 +2467,7 @@ jobs:
           retention-days: 7
 
       - name: Count scheduler policy reads and compilations
-        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.runtime_private_tests == 'true'
+        if: needs.native-changes.outputs.scheduler_accounting == 'true'
         run: |
           set -euo pipefail
           accounting_source="$RUNNER_TEMP/authorization-accounting-source"
@@ -2498,7 +2503,7 @@ jobs:
             --basetemp "$output/tests"
 
       - name: Retain scheduler policy accounting and executable
-        if: ${{ always() && needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.runtime_private_tests == 'true' }}
+        if: ${{ always() && needs.native-changes.outputs.scheduler_accounting == 'true' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: scheduler-policy-accounting-${{ env.SAFEYOLO_BUILD_REVISION }}

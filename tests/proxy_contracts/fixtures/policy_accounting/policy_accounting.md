@@ -182,8 +182,9 @@ saved/active assessments, deliberate permission writes and receipt recovery
 remain separate. `approval-policy-accounting.json` retains the binary identity,
 measurements and observed file operations.
 
-The focused runtime route also builds the existing library tests from this
-disposable source with `--scheduler` hooks. It reuses the shared Cargo target
+For scheduler policy source or counter-fixture changes, the native selector
+enables scheduler accounting. Only that selection adds `--scheduler` hooks and
+builds the existing library witnesses from disposable source. It reuses the shared Cargo target
 and the ordinary release profile with runtime optimisation disabled. Four
 existing witnesses count policy reads, parses and compilations within job and
 lifecycle polls, job execution, activation after a setup-lock wait and mandatory

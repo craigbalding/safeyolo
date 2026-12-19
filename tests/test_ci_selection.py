@@ -4949,8 +4949,13 @@ def test_scheduler_accounting_recipe_keeps_scoped_build_and_refusals(history, ev
         remove_scheduled_runtime_recipe(job)
     job["steps"] = [step for step in job["steps"] if step.get("name") not in names]
     builder = next(step for step in job["steps"] if step.get("name") == "Build proxy for gateway and approval accounting")
-    assert builder["run"].count(" --scheduler\n") == 1
-    builder["run"] = builder["run"].replace(" --scheduler\n", "\n")
+    hooks = ('accounting_hooks=()\n'
+             'if [ "$SCHEDULER_ACCOUNTING" = true ]; then accounting_hooks+=(--scheduler); fi\n'
+             'python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source" "${accounting_hooks[@]}"\n')
+    assert builder["run"].count(hooks) == 1
+    builder["run"] = builder["run"].replace(hooks,
+        'python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source"\n')
+    builder.pop("env")
     path.parent.mkdir(parents=True)
     path.write_text(yaml.dump(before, Dumper=WORKFLOW_DUMPER, sort_keys=False))
     git(root, "add", ".")
@@ -4975,8 +4980,88 @@ def test_scheduler_accounting_recipe_keeps_scoped_build_and_refusals(history, ev
         if defect:
             assert all(selected[flag] == "true" for flag in select_ci_checks.FULL_NATIVE_CHECKS)
         else:
-            assert selected == {"rust": "true", "runtime_private_tests": "true"}
+            assert selected == {"rust": "true", "runtime_private_tests": "true", "scheduler_accounting": "true"}
     else:
         assert select_checks(root, base, event)[0] == dict.fromkeys(select_ci_checks.CHECKS, "false") | {
             "lint": "true", "native_input_tests": "true",
         }
+
+
+@pytest.mark.parametrize("path,accounting", [
+    ("proxy/src/jobs/scheduled.rs", True),
+    ("proxy/src/http.rs", False),
+    ("proxy/component-tests/runtime/agent_api/agent_api_trace.rs", False),
+])
+def test_scheduler_accounting_selects_hooks_and_build_only_for_its_paths(history, path, accounting):
+    root, _ = history
+    base = git(root, "rev-parse", "HEAD")
+    changed = root / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "change one native consumer")
+    selected = run_native(root, base)
+    assert (selected.get("scheduler_accounting") == "true") is accounting
+    commands = root / "commands"
+    commands.mkdir()
+    calls = root / "calls.jsonl"
+    stub = f"#!{sys.executable}\n" + '''import json, os, sys
+from pathlib import Path
+name = Path(sys.argv[0]).name
+args = sys.argv[1:]
+if name == "python3" and args == ["-"]:
+    os.execv(sys.executable, [sys.executable, "-"])
+with Path(os.environ["FIXTURE_CALLS"]).open("a") as output:
+    output.write(json.dumps({"command": name, "args": args}) + "\\n")
+if name == "git":
+    if args[0] == "worktree":
+        (Path(args[3]) / "proxy/src").mkdir(parents=True)
+    else:
+        print("fixture hook delta")
+elif name == "python3":
+    (Path(args[1]) / "proxy/src/policy_accounting.rs").write_text("fixture hooks")
+elif name == "cargo_with_space.sh":
+    target = Path(os.environ["GITHUB_WORKSPACE"]) / "proxy/target/release"
+    target.mkdir(parents=True, exist_ok=True)
+    binary = target / ("scheduler-tests" if args[0] == "test" else "safeyolo-proxy")
+    binary.write_text("fixture executable")
+    if args[0] == "test":
+        print(json.dumps({"reason": "compiler-artifact", "target": {"name": "safeyolo_proxy", "kind": ["lib"]},
+                          "profile": {"test": True}, "executable": str(binary)}))
+elif name == "rustc":
+    print("fixture compiler")
+'''
+    for name in ("git", "python3", "rustc", "uv"):
+        command = commands / name
+        command.write_text(stub)
+        command.chmod(0o755)
+    compiler = root / "scripts/cargo_with_space.sh"
+    compiler.write_text(stub)
+    compiler.chmod(0o755)
+    temporary = root / "runner"
+    temporary.mkdir()
+    environment = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", BASH_ENV=os.devnull,
+                       FIXTURE_CALLS=str(calls), GITHUB_WORKSPACE=str(root), RUNNER_TEMP=str(temporary),
+                       SAFEYOLO_BUILD_REVISION="0" * 40,
+                       SCHEDULER_ACCOUNTING=selected.get("scheduler_accounting", ""))
+    steps = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr"]["steps"]
+    for name in ("Build proxy for gateway and approval accounting", "Count scheduler policy reads and compilations"):
+        step = next(step for step in steps if step.get("name") == name)
+        condition = re.sub(r"needs\.native-changes\.outputs\.(\w+)",
+                           lambda match: repr(selected.get(match[1], "")), step["if"])
+        if eval(condition.replace("&&", "and"), {"__builtins__": {}}, {}):
+            subprocess.run(["bash", "-e", "-c", step["run"]], cwd=root, env=environment,
+                           check=True, capture_output=True, text=True, timeout=30)
+    observed = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
+    hooks = [row["args"] for row in observed if row["command"] == "python3"]
+    builds = [row["args"] for row in observed if row["command"] == "cargo_with_space.sh"]
+    if selected.get("rust") == "true":
+        assert len(hooks) == 1
+        assert ("--scheduler" in hooks[0]) is accounting
+        assert [args[0] for args in builds] == (["build", "test"] if accounting else ["build"])
+    else:
+        assert not hooks and not builds
+    if accounting:
+        assert "--lib" in builds[1] and "--no-run" in builds[1]
+        assert "profile.release.package.safeyolo-proxy-runtime.opt-level=0" in builds[1]
+    print(json.dumps({"changed_path": path, "scheduler_accounting": accounting, "hooks": hooks, "builds": builds}))
