@@ -4277,6 +4277,7 @@ cp proxy/target/release/safeyolo-proxy "$accounting_build/safeyolo-proxy"
     (["tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py"], True),
     (["tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.rs"], True),
     (["tests/proxy_contracts/fixtures/policy_accounting/policy_file_observer.c"], True),
+    pytest.param(["tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py"], False, id="approval-only"),
     (["tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.md"], False),
     (["proxy/src/policy/evaluation.rs"], False),
     (["proxy/src/http.rs"], False),
@@ -4297,6 +4298,9 @@ def test_coord_accounting_selects_authorization_inputs_without_unrelated_rust(hi
     git(root, "commit", "-qm", "complete authorization accounting input change")
     selected = run_native(root, base, event)
     assert (selected.get("coord_policy_tests") == "true") == wanted
+    if paths == ["tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py"]:
+        assert selected == {"rust": "true"}
+        assert native_producers(selected, event) == ["focused-pr"]
     steps = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr"]["steps"]
     for name in ("Count Coord authorization reads and compilations", "Retain Coord authorization accounting"):
         step = next(step for step in steps if step.get("name") == name)

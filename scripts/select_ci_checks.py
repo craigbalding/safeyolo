@@ -520,7 +520,13 @@ COORD_POLICY_INPUTS = {
     "proxy/src/coord_rooms/collaboration.rs", "proxy/src/coord_rooms/work.rs",
     "proxy/src/coord_rooms/signals.rs", "proxy/src/factory/work.rs",
 }
-COORD_POLICY_FIXTURES = "tests/proxy_contracts/fixtures/policy_accounting/"
+POLICY_ACCOUNTING_DIRECTORY = "tests/proxy_contracts/fixtures/policy_accounting/"
+COORD_POLICY_FIXTURES = {
+    POLICY_ACCOUNTING_DIRECTORY + name for name in (
+        "policy_accounting.py", "policy_accounting.rs", "policy_file_observer.c",
+        "test_accounting_guards.py", "test_coord_policy.py", "test_work_page.py", "test_policy_accounting.py",
+    )
+}
 
 
 def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
@@ -2175,13 +2181,13 @@ def select(paths: list[str], *, assurance_fields: list[str] | None = None) -> di
 def classify_native_inputs(paths: list[str], base: str, head: str, event: str) -> tuple[list[str], dict, list[str] | None]:
     native_paths = [path for path in paths if is_native_input(path)]
     workflow_checks = focused_native_checks(native_paths, head)
-    accounting_fixtures = {path for path in native_paths if path.startswith(COORD_POLICY_FIXTURES)}
-    if accounting_fixtures - {COORD_POLICY_FIXTURES + "policy_accounting.md"}:
+    if COORD_POLICY_FIXTURES.intersection(native_paths):
         workflow_checks.update(rust=True, coord_policy_tests=True)
     if any(path in COORD_POLICY_INPUTS or path.startswith(("proxy/src/coord_rooms/work/", "proxy/src/coord_rooms/signals/"))
            for path in native_paths):
         workflow_checks.update(rust=True, coord_policy_tests=True)
-    native_paths = [path for path in native_paths if path not in accounting_fixtures]
+    native_paths = [path for path in native_paths if path not in COORD_POLICY_FIXTURES
+                    and path != POLICY_ACCOUNTING_DIRECTORY + "policy_accounting.md"]
     workflow_checks.update({flag: True for path in native_paths for flag in RUNTIME_SHARED_TEST_INPUTS.get(path, ())})
     if runtime_integration_targets(native_paths):
         workflow_checks["runtime_integration_tests"] = True

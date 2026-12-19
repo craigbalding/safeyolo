@@ -194,6 +194,8 @@ lifecycle and documentation edits keep their existing consumers. They do not
 select the new Coord run. Existing gateway and approval conditions and inputs
 stay the same. The new Coord consumer uses the retained instrumented proxy
 instead of the main target path, which later Cargo commands can replace.
+An approval-only fixture edit keeps its existing producer without selecting the
+Coord run. Shared accounting helpers and actual Coord fixtures select that run.
 
 `test_work_route_guard_rejects_policy_regressions` sends a real Work-list request
 for each test-only regression. One case reads the saved file in the blocking
