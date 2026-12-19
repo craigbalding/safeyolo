@@ -485,6 +485,13 @@ receipts, live run ownership, adopted job artifacts, occurrence identities and
 duplicate checks remain separate. A mandatory cutoff uses the admitted run and
 its captured limits, including after removal of its active definition.
 
+Desktop previews keep the agent name, durable ID and run captured when they open.
+Their target and renewal checks acquire current published metadata and check the
+live run. Sandbox inspection resolves the published target before and after its
+platform observation. Desktop settings and instance configuration still come
+from `config.toml`; process and run records remain live operational evidence.
+These reads do not refresh saved policy authority.
+
 Gateway requests use the `gateway_grant_view` from the same `Runtime` as the
 policy. The grant store prepares this immutable view during activation and
 passes it through the existing publication callback. Rollback restores the

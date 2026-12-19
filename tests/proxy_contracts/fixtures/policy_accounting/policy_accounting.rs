@@ -12,6 +12,19 @@ thread_local! { static WATCHER: std::cell::Cell<bool> = const { std::cell::Cell:
 thread_local! { static ISSUED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static COORD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static APPROVAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+thread_local! { static DESKTOP: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) }; }
+
+pub(crate) struct DesktopScope(Option<&'static str>);
+pub(crate) fn desktop_scope(site: &'static str) -> DesktopScope {
+    let scope = DesktopScope(DESKTOP.with(|scope| scope.replace(Some(site))));
+    event("desktop_check", "enter");
+    scope
+}
+impl Drop for DesktopScope {
+    fn drop(&mut self) {
+        DESKTOP.with(|scope| scope.set(self.0));
+    }
+}
 
 pub(crate) struct ApprovalScope(bool);
 pub(crate) fn approval_scope() -> ApprovalScope {
@@ -92,7 +105,9 @@ pub(crate) fn event(kind: &str, site: &str) {
         );
         let ns = u128::try_from(clock.tv_sec).unwrap() * 1_000_000_000
             + u128::try_from(clock.tv_nsec).unwrap();
-        let scope = if APPROVAL.with(|scope| scope.get()) {
+        let scope = if let Some(scope) = DESKTOP.with(|scope| scope.get()) {
+            scope
+        } else if APPROVAL.with(|scope| scope.get()) {
             "approval"
         } else if COORD.with(|scope| scope.get()) {
             "coord"

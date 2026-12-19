@@ -51,6 +51,7 @@ async fn active_and_offline_configuration_stay_distinct_and_waits_recheck_identi
             activate(&selected, "start", None, None, false, &|| Ok(()), None, PolicySource::Active(&state)).await
         }));
         assert!(tokio::time::timeout(Duration::from_millis(30), &mut waiting).await.is_err());
+        std::fs::write(&path, source).unwrap();
         crate::apply_native_policy(&runtime, &source.replace("agent_id='worker'", "agent_id='replacement'")).unwrap();
         drop(lock);
         let error = waiting.await.unwrap().unwrap_err().to_string();
@@ -64,6 +65,7 @@ async fn admitted_cutoff_survives_policy_removal_but_cannot_stop_a_replacement_r
     use std::os::unix::process::ExitStatusExt;
 
     let root = work_fixture();
+    std::fs::create_dir_all(root.path().join("agents/worker")).unwrap();
     host_platform::in_instance(root.path().to_owned(), async {
         let source = "[agents.worker]\nagent_id='worker'\n[agents.worker.lifecycle]\nmode='on_demand'\nstop_after_seconds=30\n";
         let path = root.path().join("policy.toml");
