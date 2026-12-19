@@ -181,3 +181,20 @@ all policy I/O, including background work outside that scope. Setup, explicit
 saved/active assessments, deliberate permission writes and receipt recovery
 remain separate. `approval-policy-accounting.json` retains the binary identity,
 measurements and observed file operations.
+
+The focused runtime route also builds the existing library tests from this
+disposable source with `--scheduler` hooks. It reuses the shared Cargo target
+and the ordinary release profile with runtime optimisation disabled. Four
+existing witnesses count policy reads, parses and compilations within job and
+lifecycle polls, job execution, activation after a setup-lock wait and mandatory
+cutoff. Task-local scopes follow asynchronous waits without including another
+task's setup or activation. Known setup reads, parses and compilations provide
+positive controls outside those scopes.
+
+The admitted-job witness validates the adopted artifact and claims one current
+occurrence. Its fixture has no installed boot inputs. It records that runner
+setup error and refuses a duplicate occurrence. The cutoff witness retains both
+receipt shapes, the owned host command and replacement-run refusal. Neither
+witness boots a guest. The `scheduler-policy-accounting-<revision>` artifact
+retains the executable, hook delta, compiler/profile, digest, measured counts,
+reached guards and test output for independent review.

@@ -2397,7 +2397,7 @@ jobs:
           accounting_source="$RUNNER_TEMP/authorization-accounting-source"
           accounting_build="$RUNNER_TEMP/authorization-accounting-build"
           git worktree add --detach "$accounting_source" HEAD
-          python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source"
+          python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source" --scheduler
           mkdir -p "$accounting_build"
           git -C "$accounting_source" diff > "$accounting_build/accounting-hooks.patch"
           CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \
@@ -2458,6 +2458,51 @@ jobs:
             ${{ runner.temp }}/approval-accounting-results/accounting-hooks.patch
             ${{ runner.temp }}/approval-accounting-results/tests/**/approval-policy-accounting.json
             ${{ runner.temp }}/approval-accounting-results/tests/**/process.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Count scheduler policy reads and compilations
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.runtime_private_tests == 'true'
+        run: |
+          set -euo pipefail
+          accounting_source="$RUNNER_TEMP/authorization-accounting-source"
+          output="$RUNNER_TEMP/scheduler-accounting-results"
+          mkdir -p "$output"
+          cp "$RUNNER_TEMP/authorization-accounting-build/accounting-hooks.patch" "$output/"
+          cp "$accounting_source/proxy/src/policy_accounting.rs" "$output/"
+          started=$SECONDS
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \
+            scripts/cargo_with_space.sh test --release --locked \
+            --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \
+            --manifest-path "$accounting_source/proxy/Cargo.toml" \
+            -p safeyolo-proxy-runtime --lib --no-run --message-format=json > "$output/cargo.jsonl"
+          printf 'Source: %s\nProfile: release; safeyolo-proxy-runtime opt-level=0\nBuild seconds: %s\nInstrumented source: %s\n' \
+            "$SAFEYOLO_BUILD_REVISION" "$((SECONDS-started))" "$accounting_source" > "$output/build.txt"
+          rustc -vV >> "$output/build.txt"
+          python3 - <<'PYTHON'
+          import json, os, shutil
+          from pathlib import Path
+          output = Path(os.environ['RUNNER_TEMP']) / 'scheduler-accounting-results'
+          rows = [json.loads(line) for line in (output / 'cargo.jsonl').read_text().splitlines()]
+          artifacts = [row for row in rows if row.get('reason') == 'compiler-artifact']
+          assert not any('bin' in row['target']['kind'] for row in artifacts), 'application binary selected'
+          hits = [row['executable'] for row in artifacts if row['target']['name'] == 'safeyolo_proxy'
+                  and row['profile']['test'] and row.get('executable')]
+          assert len(hits) == 1, hits
+          shutil.copy2(hits[0], output / 'scheduler-tests')
+          PYTHON
+          sha256sum "$output/scheduler-tests" > "$output/SHA256SUMS"
+          export SAFEYOLO_SCHEDULER_TEST_BINARY="$output/scheduler-tests"
+          uv run --frozen pytest -q -s \
+            tests/proxy_contracts/fixtures/policy_accounting/test_scheduler_policy.py \
+            --basetemp "$output/tests"
+
+      - name: Retain scheduler policy accounting and executable
+        if: ${{ always() && needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.runtime_private_tests == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: scheduler-policy-accounting-${{ env.SAFEYOLO_BUILD_REVISION }}
+          path: ${{ runner.temp }}/scheduler-accounting-results/
           if-no-files-found: warn
           retention-days: 7
 

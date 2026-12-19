@@ -12,7 +12,7 @@ import shutil
 from pathlib import Path
 
 
-def instrument(root: Path) -> dict[str, int]:
+def instrument(root: Path, *, scheduler: bool = False) -> dict[str, int]:
     """Change only observation points; refuse an already instrumented tree."""
     library = root / "proxy/src/lib.rs"
     source = library.read_text()
@@ -23,14 +23,19 @@ def instrument(root: Path) -> dict[str, int]:
     # These are the saved-policy readers reached by the selected workload,
     # including identity inventory and issued-access validation. The independent
     # file observer detects a new reader even when it has no hook here.
-    for relative in ("lib.rs", "policy.rs", "policy/native.rs", "policy/delegation.rs",
-                     "policy/watch.rs", "agent_api/coord.rs", "coord_rooms/inventory.rs",
-                     "agent_api/coord/inventory.rs", "host_agents.rs", "grants.rs",
-                     "peer_support/authority.rs", "jobs/scheduled.rs", "peer_support.rs",
-                     "host_execution.rs", "policy_runtime.rs", "approvals.rs", "approvals/pending.rs",
-                     "coord_rooms/membership.rs", "coord_rooms/collaboration.rs",
-                     "approvals/pending/delegation.rs", "agent_api/route_challenges.rs",
-                     "operator_actions.rs", "desktop_preview.rs", "operator_actions/host_inspect.rs"):
+    readers = ("lib.rs", "policy.rs", "policy/native.rs", "policy/delegation.rs",
+               "policy/watch.rs", "agent_api/coord.rs", "coord_rooms/inventory.rs",
+               "agent_api/coord/inventory.rs", "host_agents.rs", "grants.rs",
+               "peer_support/authority.rs", "jobs/scheduled.rs", "peer_support.rs",
+               "host_execution.rs", "policy_runtime.rs", "approvals.rs", "approvals/pending.rs",
+               "coord_rooms/membership.rs", "coord_rooms/collaboration.rs",
+               "approvals/pending/delegation.rs", "agent_api/route_challenges.rs",
+               "operator_actions.rs", "desktop_preview.rs", "operator_actions/host_inspect.rs")
+    if scheduler:
+        readers += ("host_lifecycle.rs", "host_lifecycle/scheduled.rs",
+                    "host_lifecycle/scheduled/broker.rs", "host_lifecycle/scheduled/completion.rs",
+                    "agent_api/lifecycle.rs")
+    for relative in readers:
         path = root / "proxy/src" / relative
         source = updates.get(path, path.read_text())
         updated, reads = re.subn(r"\bstd::fs::read_to_string\(",
@@ -180,6 +185,42 @@ def instrument(root: Path) -> dict[str, int]:
                     policy.agent_name(&agent_id)
                         .and_then(|name| policy.agent_metadata(name).ok().flatten())
                 };''', 1)
+    if scheduler:
+        # Task-local scopes follow these futures across waits. Spawned broker
+        # consumers and explicit setup/activation keep their own scopes.
+        for relative, function, indent, scope in (
+            ("jobs/scheduled.rs", "poll", "    ", "jobs_poll"),
+            ("jobs/scheduled.rs", "execute", "", "job_execution"),
+            ("host_lifecycle/scheduled/broker.rs", "poll", "    ", "lifecycle_poll"),
+            ("host_lifecycle/scheduled.rs", "activate", "", "lifecycle_activation"),
+            ("host_lifecycle/scheduled.rs", "mandatory_stop", "", "lifecycle_cutoff"),
+        ):
+            path = root / "proxy/src" / relative
+            source = updates.get(path, path.read_text())
+            pattern = rf"(^{indent}(?:pub\(crate\) )?async fn {function}\([^{{]+\{{)(.*?)(^{indent}\}})"
+            source, count = re.subn(
+                pattern,
+                lambda match: (
+                    match[1] + f'\n{indent}    crate::policy_accounting::scheduler_scope("{scope}", async {{'
+                    + match[2] + f"{indent}    }}).await\n" + match[3]
+                ),
+                source, count=1, flags=re.MULTILINE | re.DOTALL,
+            )
+            assert count == 1, f"scheduler boundary moved: {relative}:{function}"
+            updates[path] = source
+        lifecycle = root / "proxy/src/host_lifecycle/scheduled.rs"
+        source = updates[lifecycle]
+        entry = "    let agent = source.agent(agent)?;\n    check()?;\n    let config ="
+        assert source.count(entry) == 1, "activation after-wait check moved"
+        source = source.replace(entry, '    crate::policy_accounting::event("scheduler_guard", "activation_after_wait");\n' + entry, 1)
+        entry = "    let guard = || {\n        let run ="
+        assert source.count(entry) == 1, "cutoff exact-run guard moved"
+        updates[lifecycle] = source.replace(entry, '    let guard = || {\n        crate::policy_accounting::event("scheduler_guard", "cutoff_current_run");\n        let run =', 1)
+        jobs = root / "proxy/src/jobs/scheduled.rs"
+        source = updates[jobs]
+        entry = '    let mut run = json!({"name":name,"occurrence":occurrence,"state":"running"'
+        assert source.count(entry) == 1, "admitted job boundary moved"
+        updates[jobs] = source.replace(entry, '    crate::policy_accounting::event("scheduler_guard", "job_admitted");\n' + entry, 1)
     for path, updated in updates.items():
         path.write_text(updated)
     shutil.copyfile(Path(__file__).with_suffix(".rs"), root / "proxy/src/policy_accounting.rs")
@@ -189,4 +230,6 @@ def instrument(root: Path) -> dict[str, int]:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="disposable checkout to instrument")
-    print(instrument(parser.parse_args().source.resolve()))
+    parser.add_argument("--scheduler", action="store_true", help="scope the existing scheduler runtime witnesses")
+    arguments = parser.parse_args()
+    print(instrument(arguments.source.resolve(), scheduler=arguments.scheduler))

@@ -4927,3 +4927,48 @@ def test_scheduled_runtime_recipe_keeps_its_consumer_and_unknown_fallback(histor
         assert selected[0] == dict.fromkeys(select_ci_checks.CHECKS, "false") | {
             "lint": "true", "native_input_tests": "true",
         }
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("select_checks", [run_native, run_general], ids=["native", "general"])
+@pytest.mark.parametrize("defect", [None, "command", "guard", "job_environment"])
+def test_scheduler_accounting_recipe_keeps_scoped_build_and_refusals(history, event, select_checks, defect):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    current = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
+    before = copy.deepcopy(current)
+    names = {"Count scheduler policy reads and compilations", "Retain scheduler policy accounting and executable"}
+    job = before["jobs"]["focused-pr"]
+    job["steps"] = [step for step in job["steps"] if step.get("name") not in names]
+    builder = next(step for step in job["steps"] if step.get("name") == "Build proxy for gateway and approval accounting")
+    assert builder["run"].count(" --scheduler\n") == 1
+    builder["run"] = builder["run"].replace(" --scheduler\n", "\n")
+    path.parent.mkdir(parents=True)
+    path.write_text(yaml.dump(before, Dumper=WORKFLOW_DUMPER, sort_keys=False))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "workflow before scheduler accounting")
+    base = git(root, "rev-parse", "HEAD")
+    job = current["jobs"]["focused-pr"]
+    counter = next(step for step in job["steps"] if step.get("name") == "Count scheduler policy reads and compilations")
+    if defect == "command":
+        counter["run"] += "cargo build --workspace\n"
+    elif defect == "guard":
+        counter["if"] = "true"
+    elif defect == "job_environment":
+        job["env"]["OTHER_SETTING"] = "changed"
+    path.write_text(yaml.dump(current, Dumper=WORKFLOW_DUMPER, sort_keys=False))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "select scoped scheduler accounting")
+    if defect in {"command", "guard"}:
+        with pytest.raises(subprocess.CalledProcessError):
+            select_checks(root, base, event)
+    elif select_checks is run_native:
+        selected = select_checks(root, base, event)
+        if defect:
+            assert all(selected[flag] == "true" for flag in select_ci_checks.FULL_NATIVE_CHECKS)
+        else:
+            assert selected == {"rust": "true", "runtime_private_tests": "true"}
+    else:
+        assert select_checks(root, base, event)[0] == dict.fromkeys(select_ci_checks.CHECKS, "false") | {
+            "lint": "true", "native_input_tests": "true",
+        }

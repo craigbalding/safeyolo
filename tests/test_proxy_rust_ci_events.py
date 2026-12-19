@@ -46,6 +46,39 @@ def executor_workflow() -> dict:
     return select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("host-executor.yml").read_text(encoding="utf-8"))
 
 
+@pytest.mark.parametrize("failure", [None, "read", "parse", "compile", "scope", "guard", "test"])
+def test_scheduler_accounting_refuses_policy_attempts_and_missing_boundaries(tmp_path, monkeypatch, failure):
+    from tests.proxy_contracts.fixtures.policy_accounting import test_scheduler_policy
+
+    binary = tmp_path / "scheduler-tests"
+    binary.write_text(f"#!{sys.executable}\n" + '''import os, sys
+from pathlib import Path
+failure = os.environ.get("FIXTURE_ACCOUNTING_FAILURE")
+rows = [f"1\\t1\\t{kind}\\tother:positive-control" for kind in ("read", "parse", "compile")]
+if failure != "scope":
+    rows.append("2\\t1\\tscheduler_check\\tjob_execution:enter")
+if failure != "guard":
+    rows.append("3\\t1\\tscheduler_guard\\tjob_execution:job_admitted")
+if failure in ("read", "parse", "compile"):
+    rows.append(f"4\\t1\\t{failure}\\tjob_execution:attempt")
+Path(os.environ["SAFEYOLO_POLICY_ACCOUNTING_LOG"]).write_text("\\n".join(rows) + "\\n")
+print("test result: ok. 1 passed; 0 failed;")
+raise SystemExit(19 if failure == "test" else 0)
+''')
+    binary.chmod(0o755)
+    monkeypatch.setenv("SAFEYOLO_BUILD_REVISION", "0" * 40)
+    monkeypatch.setenv("FIXTURE_ACCOUNTING_FAILURE", failure or "")
+    arguments = (tmp_path, (binary, "fixture-digest"), "fixture-case", {"job_execution"}, {"job_admitted"})
+    if failure:
+        with pytest.raises(AssertionError):
+            test_scheduler_policy.test_scheduler_runtime_policy_accounting(*arguments)
+    else:
+        test_scheduler_policy.test_scheduler_runtime_policy_accounting(*arguments)
+    report = json.loads((tmp_path / "scheduler-policy-accounting.json").read_text())
+    assert report["case"] == "fixture-case"
+    assert report["exit_code"] == (19 if failure == "test" else 0)
+
+
 def test_native_workflow_can_be_read_by_the_trusted_assurance_checker():
     helpers = referenced_helpers(WORKFLOW.read_text(encoding="utf-8"), ".github/workflows/proxy-rust.yml")
     assert "tools/reuse_native_validation.py" in helpers

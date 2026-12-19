@@ -116,6 +116,44 @@ async fn execution_uses_active_schedule_and_still_validates_the_adopted_spec() {
             count, 0,
             "no pending, rejected, paused or stale occurrence executed"
         );
+        // Reach admission with the valid adopted artifact and no saved policy.
+        // This fixture has no installed boot inputs, so the runner records its
+        // setup error after admission without starting a guest.
+        std::fs::write(
+            root.path().join("job.json"),
+            serde_json::to_vec(&super::super::tests::spec()).unwrap(),
+        )
+        .unwrap();
+        let current = crate::active_policy(&runtime)
+            .unwrap()
+            .scheduled_jobs()
+            .unwrap()
+            .remove("report")
+            .unwrap();
+        let (_, current_revision) = adopted(&path, &current).unwrap();
+        let admitted = json!({"sequence":5,"at":now(),"configuration_revision":current_revision});
+        execute(root.path(), &runtime, "report", admitted.clone())
+            .await
+            .unwrap();
+        let conn = coord_rooms::open(root.path()).unwrap();
+        let encoded: String = conn
+            .query_row("SELECT document_json FROM coord_job_runs", [], |r| r.get(0))
+            .unwrap();
+        let run: Value = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(run["state"], "completed");
+        assert_eq!(run["occurrence"]["sequence"], 5);
+        assert!(run["observation_error"].is_string());
+        execute(root.path(), &runtime, "report", admitted)
+            .await
+            .unwrap();
+        let count: i64 = conn
+            .query_row("SELECT count(*) FROM coord_job_runs", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1, "an admitted occurrence cannot execute twice");
+        let unchanged: String = conn
+            .query_row("SELECT document_json FROM coord_job_runs", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(unchanged, encoded);
     })
     .await;
 }
