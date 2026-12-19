@@ -4,6 +4,7 @@ use futures_util::FutureExt;
 fn setup() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(root.path().join("data")).unwrap();
+    std::fs::create_dir(root.path().join("builtin-services")).unwrap();
     std::fs::write(root.path().join("data/instance_id"), "sy-job-schedule-test").unwrap();
     std::fs::write(root.path().join("config.toml"), "").unwrap();
     std::fs::write(root.path().join("policy.toml"), "").unwrap();

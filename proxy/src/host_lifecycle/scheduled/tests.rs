@@ -197,6 +197,7 @@ fn cutoff_is_exact_and_never_replays_an_uncertain_effect() {
 pub(super) fn work_fixture() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("data")).unwrap();
+    std::fs::create_dir(root.path().join("builtin-services")).unwrap();
     std::fs::write(root.path().join("config.toml"), "").unwrap();
     std::fs::write(root.path().join("data/instance_id"), "sy-lifecycle-proof").unwrap();
     coord_rooms::bootstrap(root.path()).unwrap();

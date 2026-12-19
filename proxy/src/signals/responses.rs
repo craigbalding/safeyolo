@@ -1443,18 +1443,19 @@ mod tests {
         );
         assert!(startup_rules(root.path(), "bob").unwrap().is_empty());
         fs::write(root.path().join("policy.toml"),"[agents.alice]\nagent_id='ag-11111111111111111111111111111111'\n[hosts.'*']\negress='deny'\n").unwrap();
-        assert!(
-            before_work(
-                root.path(),
-                "alice",
-                crate::host_lifecycle::PolicySource::Saved
-            )
-            .await
-            .unwrap_err()
-            .to_string()
-            .contains("current owned guest")
-        );
         crate::host_platform::in_instance(root.path().to_owned(), async {
+            assert!(
+                before_work(
+                    root.path(),
+                    "alice",
+                    crate::host_lifecycle::PolicySource::Saved
+                )
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("current owned guest")
+            );
+            fs::create_dir(root.path().join("builtin-services")).unwrap();
             fs::write(root.path().join("config.toml"), "").unwrap();
             let state = std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
                 crate::Runtime::new(
