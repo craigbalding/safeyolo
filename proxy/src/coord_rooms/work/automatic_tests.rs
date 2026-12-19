@@ -15,6 +15,25 @@ use tokio::{
 const ALICE: &str = "ag-alice";
 const BOB: &str = "ag-bob";
 
+fn run_with_coord_fixture_stack<F: std::future::Future<Output = ()>>(
+    test: impl FnOnce() -> F + Send + 'static,
+) {
+    // Keep the private unoptimized Coord fixture's stack local to its test.
+    // Construct and pin the future here, away from the default test stack.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(Box::pin(test()))
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 struct Provider {
     port: u16,
     github_ca: String,
@@ -765,8 +784,12 @@ async fn prerequisite_changed_selector_cannot_escape_retained_operation_identity
     proxy.shutdown().await;
 }
 
-#[tokio::test]
-async fn prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry() {
+#[test]
+fn prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry() {
+    run_with_coord_fixture_stack(check_prerequisite_lost_reply);
+}
+
+async fn check_prerequisite_lost_reply() {
     for complete_retry in [false, true] {
         let provider = Provider::start().await;
         let (root, proxy, _) = fixture_proxy(&provider).await;
@@ -919,8 +942,12 @@ async fn prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempote
     }
 }
 
-#[tokio::test]
-async fn prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress() {
+#[test]
+fn prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress() {
+    run_with_coord_fixture_stack(check_prerequisite_revoked_recovery);
+}
+
+async fn check_prerequisite_revoked_recovery() {
     let provider = Provider::start().await;
     let (root, proxy, _) = fixture_proxy(&provider).await;
     adopt_prerequisite(root.path(), &proxy, &provider, false);
@@ -963,19 +990,7 @@ async fn prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot
 
 #[test]
 fn prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit() {
-    // Keep the private unoptimized witness's stack local to its test thread.
-    std::thread::Builder::new()
-        .stack_size(8 * 1024 * 1024)
-        .spawn(|| {
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap()
-                .block_on(check_prerequisite_pending_revocation())
-        })
-        .unwrap()
-        .join()
-        .unwrap();
+    run_with_coord_fixture_stack(check_prerequisite_pending_revocation);
 }
 
 async fn check_prerequisite_pending_revocation() {
@@ -1051,8 +1066,12 @@ async fn check_prerequisite_pending_revocation() {
     proxy.shutdown().await;
 }
 
-#[tokio::test]
-async fn prerequisite_completed_effect_does_not_restore_revoked_requester_membership() {
+#[test]
+fn prerequisite_completed_effect_does_not_restore_revoked_requester_membership() {
+    run_with_coord_fixture_stack(check_prerequisite_completed_requester_revocation);
+}
+
+async fn check_prerequisite_completed_requester_revocation() {
     let provider = Provider::start().await;
     let (root, proxy, _) = fixture_proxy(&provider).await;
     adopt_prerequisite(root.path(), &proxy, &provider, false);
@@ -1784,18 +1803,7 @@ async fn automatic_pending_admission_revalidates_revocation_without_holding_coor
 
 #[test]
 fn automatic_adopted_job_change_while_pending_prevents_work_commit() {
-    std::thread::Builder::new()
-        .stack_size(8 * 1024 * 1024)
-        .spawn(|| {
-            tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap()
-                .block_on(check_pending_adopted_job_change())
-        })
-        .unwrap()
-        .join()
-        .unwrap();
+    run_with_coord_fixture_stack(check_pending_adopted_job_change);
 }
 
 async fn check_pending_adopted_job_change() {
