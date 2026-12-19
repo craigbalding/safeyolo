@@ -239,9 +239,10 @@ def test_completed_check_survives_run_approval_and_receipt(tmp_path_factory, mon
 
 
 @contextmanager
-def route_fixture(directory, *, ttl=30, extra="", service_source=None, prepared=None):
-    if sys.platform != "linux":
-        pytest.skip("current-run fixture observes a Linux backend birth and argv")
+def route_fixture(directory, *, ttl=30, extra="", service_source=None, prepared=None, origin_port=0, admin_port=0,
+                  macos_accounting=False):
+    if sys.platform != "linux" and not (sys.platform == "darwin" and macos_accounting and prepared is None):
+        pytest.skip("controlled identities need Linux/macOS; prepared guests need Linux")
     if prepared is None:
         directory.mkdir(parents=True, exist_ok=True)
         linux_settings = None
@@ -263,8 +264,12 @@ def route_fixture(directory, *, ttl=30, extra="", service_source=None, prepared=
     data.mkdir(exist_ok=True)
     store_credential(data, VAULT_NAME, VAULT_VALUE)
     (directory / "run").mkdir(exist_ok=True)
-    backend = subprocess.Popen(["runsc-sandbox", "-c", "import time; time.sleep(300)", "boot", "safeyolo-" + RUN,
-                                "--root", str(directory / "run")], executable=sys.executable)
+    if sys.platform == "darwin":
+        from tests.proxy_contracts.test_codex_approval_fallback import start_routing_backend
+        backend = start_routing_backend(directory, RUN)
+    else:
+        backend = subprocess.Popen(["runsc-sandbox", "-c", "import time; time.sleep(300)", "boot", "safeyolo-" + RUN,
+                                    "--root", str(directory / "run")], executable=sys.executable)
     try:
         for agent, identity in IDS.items():
             owned = directory / "agents" / agent
@@ -272,12 +277,12 @@ def route_fixture(directory, *, ttl=30, extra="", service_source=None, prepared=
             (owned / "runtime.json").write_text(json.dumps({"name": agent, "agent_id": identity, "run_id": RUN,
                 "state": "running", "backend_pid": backend.pid, "backend_token": _process_start_token(backend.pid)}))
             (owned / "config-share/host-launch-context.json").write_text(json.dumps({"agent_id": identity, "generation": RUN}))
-        with _origin() as sink:
+        with _origin(origin_port) as sink:
             sink.release_post.set()
             port = sink.server_address[1]
             source = _policy(port, ttl=ttl, extra=extra)
             with launch_proxy("rust", directory, source, native_product=True, agent_api=True,
-                              agent_api_token=AGENT_TOKEN.encode(), admin_port=0, admin_api_token_file=token_file,
+                              agent_api_token=AGENT_TOKEN.encode(), admin_port=admin_port, admin_api_token_file=token_file,
                               gateway_services_dir=services, gateway_builtin_services_dir=builtin,
                               linux_settings=linux_settings) as proxy:
                 fixture = SimpleNamespace(directory=directory, proxy=proxy, port=port, sink=sink, tokens={}, source=source)

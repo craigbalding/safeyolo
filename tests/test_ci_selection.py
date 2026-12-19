@@ -4214,7 +4214,7 @@ uv run --frozen pytest -q -s \
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("work_witnesses", [False, True])
-@pytest.mark.parametrize("defect", [None, "command", "inputs", "job_environment", "missing_work_witness"])
+@pytest.mark.parametrize("defect", [None, "command", "inputs", "upload", "job_environment", "missing_work_witness"])
 def test_coord_accounting_reuses_the_existing_producer(history, event, work_witnesses, defect):
     root, _ = history
     path = root / ".github/workflows/proxy-rust.yml"
@@ -4250,6 +4250,9 @@ def test_coord_accounting_reuses_the_existing_producer(history, event, work_witn
         coord["run"] += "other-command\n"
     elif defect == "inputs":
         coord["env"]["SAFEYOLO_NATIVE_ARTIFACTS"] = "other-input"
+    elif defect == "upload":
+        upload = next(step for step in current["steps"] if step.get("name") == "Retain Coord authorization accounting")
+        upload["with"]["path"] += "${{ runner.temp }}/unrelated.json\n"
     elif defect == "missing_work_witness":
         runtime = next(step for step in current["steps"] if step.get("name") == "Test focused runtime logic")
         runtime["run"] = runtime["run"].replace('grep -Fxq "test ${witness} ... ok"', 'echo "test ${witness} ... ok"')
@@ -4258,7 +4261,7 @@ def test_coord_accounting_reuses_the_existing_producer(history, event, work_witn
     path.write_text(yaml.dump(candidate, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "reuse shared proxy for Coord accounting")
-    if defect in {"command", "inputs"}:
+    if defect in {"command", "inputs", "upload"}:
         with pytest.raises(subprocess.CalledProcessError) as failed:
             run_native(root, base, event)
         assert "unclassified native workflow step addition" in failed.value.stderr
@@ -4286,6 +4289,9 @@ def test_coord_accounting_reuses_the_existing_producer(history, event, work_witn
     (["proxy/src/agent_api/coord/signals.rs"], True),
     (["proxy/src/agent_api/coord/inventory.rs"], True),
     (["proxy/src/agent_api/coord/outbox.rs"], True),
+    (["proxy/src/agent_api/coord/diagnostics.rs"], True),
+    (["proxy/src/peer_support/diagnostics.rs"], True),
+    (["proxy/src/agent_watch.rs"], True),
     (["proxy/src/coord_rooms/work/automatic.rs"], True),
     (["proxy/src/coord_rooms/signals.rs"], True),
     (["proxy/src/factory/work.rs"], True),
@@ -4294,6 +4300,7 @@ def test_coord_accounting_reuses_the_existing_producer(history, event, work_witn
     (["tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py"], True),
     (["tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.rs"], True),
     (["tests/proxy_contracts/fixtures/policy_accounting/policy_file_observer.c"], True),
+    (["tests/proxy_contracts/fixtures/policy_accounting/policy_file_observer_darwin.c"], True),
     pytest.param(["tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py"], False, id="approval-only"),
     (["tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.md"], False),
     (["proxy/src/policy/evaluation.rs"], False),
