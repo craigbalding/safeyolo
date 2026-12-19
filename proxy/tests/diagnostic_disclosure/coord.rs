@@ -264,14 +264,22 @@ async fn selected_coord_runtime_and_private_results_survive_notification_outage(
     assert_eq!(retained.status, 200, "{}", retained.json());
     let retained = retained.json();
     assert!(
-        retained["rows"].as_array().unwrap().iter().any(|r|
-            r["source"] == "coord_attention"
+        retained["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["source"] == "coord_attention"
                 && r["subject_id"] == PEER_ID
                 && r["record"]["recipient_cursor"]["safe_cursor"] == 7),
         "{retained}"
     );
-    assert!(retained["rows"].as_array().unwrap().iter().any(|r|
-        r["source"] == "coord_membership"));
+    assert!(
+        retained["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["source"] == "coord_membership")
+    );
     fs::write(f.config.policy_file.as_ref().unwrap(), saved).unwrap();
 
     assert_eq!(

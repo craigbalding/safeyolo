@@ -135,7 +135,9 @@ def test_instrumentation_spans_the_real_blocking_projections(tmp_path):
     results = (tmp_path / "proxy/src/agent_api/coord/approval_results.rs").read_text()
     operational = (tmp_path / "proxy/src/agent_api/coord/operational.rs").read_text()
     marker = operational.index('event("coord_handler", "operational_target")')
-    assert operational.index("policy.configured_agents()") < marker < operational.index("events::observe(", marker)
+    inventory = re.search(r"\bpolicy\s*\.\s*configured_agents\(\)", operational)
+    assert inventory is not None
+    assert inventory.start() < marker < operational.index("events::observe(", marker)
     for function, call, site in (("canonical", "store.result(", "approval_result"),
                                  ("reconcile", "store.result_page(", "approval_page")):
         body = function_source(results, function)

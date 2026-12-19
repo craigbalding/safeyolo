@@ -92,7 +92,8 @@ impl CoordClient {
             // No attention object resolver and no impersonated recipient. The
             // projection contains only delivery references in selected rooms.
             for subject in &grant.targets {
-                let cursor = policy.agent_metadata(&subject.name)
+                let cursor = policy
+                    .agent_metadata(&subject.name)
                     .ok()
                     .flatten()
                     .filter(|agent| agent.id == subject.agent_id)

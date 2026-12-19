@@ -142,10 +142,15 @@ def test_notification_targets_and_diagnostic_rooms_keep_activated_metadata(tmp_p
                 })
                 approval = pending["approval_id"]
                 reviewed = instance.admin("GET", f"/admin/approvals/{approval}")
-                instance.admin("POST", f"/admin/approvals/{approval}", {
+                decision = instance.admin("POST", f"/admin/approvals/{approval}", {
                     "decision": "approve", "option": "diagnostics",
-                    "expected_selection_revision": reviewed["result"]["selection_revision"],
+                    "expected_selection_revision": (reviewed["result"] or {}).get("selection_revision"),
                 })
+                assert decision["status"] == "approved", decision
+                assert decision["result"]["permission_changed"] is True, decision
+                report["approval_decision"] = {
+                    "approval_id": approval, "status": decision["status"], "permission_changed": True,
+                }
                 assert_known_policy_load(native_log, file_log, instance.process.pid, True)
                 instance.policy.write_text("[invalid")
 
