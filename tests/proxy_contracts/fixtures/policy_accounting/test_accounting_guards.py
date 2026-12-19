@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import copy
+import json
+import os
 import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -31,8 +35,6 @@ ROOT = Path(__file__).resolve().parents[4]
 
 def test_controlled_routing_identity_has_a_native_birth(tmp_path):
     with _routing_run(SimpleNamespace(root=tmp_path)) as agent:
-        import json
-
         record = json.loads((agent / "runtime.json").read_text())
         assert record["backend_token"] == process_start_token(record["backend_pid"])
         first = observation.proxy_image(record["backend_pid"])
@@ -61,12 +63,89 @@ def test_known_load_requires_both_observers(tmp_path, missing):
     native, files = tmp_path / "hooks.tsv", tmp_path / "files.tsv"
     native.write_text("".join(f"1\t123\t{kind}\tsource\n" for kind in ("read", "parse", "compile")
                               if kind != missing))
-    files.write_text("1\t123\topen\t0\n" + ("" if missing == "file_read" else "1\t123\tread\t1\n"))
+    events = [("open", 0)] + ([] if missing == "file_read" else [("read", 1)])
+    files.write_text("".join(f"1\t123\t{kind}\t" + (
+        json.dumps({"bytes": size, "identity": "current"}) if sys.platform == "linux" else str(size)
+    ) + "\n" for kind, size in events))
     if missing:
         with pytest.raises(AssertionError, match="known policy"):
             observation.assert_known_policy_load(native, files, 123, True)
     else:
         observation.assert_known_policy_load(native, files, 123, True)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux policy file identities and open flags")
+def test_file_observer_distinguishes_replacement_and_stale_descriptors(tmp_path, monkeypatch):
+    root = tmp_path / "installed"
+    root.mkdir()
+    policy, old, replacement, unrelated = [root / name for name in ("policy.toml", "old", "replacement", "unrelated")]
+    policy.write_text("original policy")
+    os.link(policy, old)
+    replacement.write_text("replacement policy")
+    unrelated.write_text("unrelated file")
+    initial = [policy.stat().st_dev, policy.stat().st_ino]
+    current = [replacement.stat().st_dev, replacement.stat().st_ino]
+    source, binary = tmp_path / "replacement-control.c", tmp_path / "replacement-control"
+    source.write_text(r'''
+#define _GNU_SOURCE
+#include <assert.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    assert(argc == 6);
+    char byte;
+    int retained = open(argv[1], O_RDONLY | O_CLOEXEC);
+    assert(retained >= 0 && read(retained, &byte, 1) == 1);
+    int fd = open(argv[2], O_RDONLY);
+    assert(fd >= 0 && close(fd) == 0);
+    assert(rename(argv[3], argv[1]) == 0);
+    assert(read(retained, &byte, 1) == 1);
+    fd = open(argv[2], O_RDONLY);
+    assert(fd >= 0 && read(fd, &byte, 1) == 1 && close(fd) == 0);
+    fd = open(argv[1], O_WRONLY | O_APPEND);
+    assert(fd >= 0 && write(fd, "x", 1) == 1 && close(fd) == 0);
+    assert(chdir(argv[5]) == 0);
+    fd = openat(AT_FDCWD, "policy.toml", O_PATH | O_CLOEXEC);
+    assert(fd >= 0 && close(fd) == 0);
+    fd = openat(AT_FDCWD, "policy.toml", O_RDONLY | O_CLOEXEC);
+    assert(fd >= 0 && read(fd, &byte, 1) == 1 && close(fd) == 0);
+    fd = open(argv[4], O_RDONLY);
+    assert(fd >= 0 && read(fd, &byte, 1) == 1 && close(fd) == 0);
+    assert(unlink(argv[1]) == 0);
+    fd = open(argv[2], O_RDONLY);
+    assert(fd >= 0 && read(fd, &byte, 1) == 1 && close(fd) == 0);
+    assert(close(retained) == 0);
+    errno = 0;
+    assert(open(argv[1], O_RDONLY) == -1 && errno == ENOENT);
+    return 0;
+}
+''')
+    subprocess.run(["cc", "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(binary)], check=True)
+    _, log = observation.configure_policy_observers(tmp_path, monkeypatch)
+    with subprocess.Popen([str(binary), *map(str, (policy, old, replacement, unrelated, root))]) as child:
+        assert child.wait(timeout=10) == 0
+    result = observation.file_observations(log, child.pid)
+    assert result["file_observer"] == {"open": 5, "read": 2, "write": 1}
+    assert result["file_stale_observer"] == {"open": 2, "read": 3, "write": 0}
+    assert result["file_unresolved_observer"] == {"open": 0, "read": 0, "write": 0}
+    assert result["file_read_bytes"] == 2 and result["file_stale_read_bytes"] == 3
+    opens = result["file_open_identities"]
+    assert sum(event["count"] for event in opens) == 7
+    assert all(event["initial"] == initial for event in opens)
+    current_opens = [event for event in opens if event["identity"] == "current"]
+    assert all(event["opened"] == event["current"] for event in current_opens)
+    assert [event["opened"] for event in current_opens] == [initial, initial, current, current, current]
+    assert [event["exact_path"] for event in current_opens] == [True, False, True, False, False]
+    assert [event["flags"] for event in current_opens] == [
+        os.O_RDONLY | os.O_CLOEXEC, os.O_RDONLY, os.O_WRONLY | os.O_APPEND,
+        os.O_PATH | os.O_CLOEXEC, os.O_RDONLY | os.O_CLOEXEC,
+    ]
+    stale = [event for event in opens if event["identity"] == "stale"]
+    assert [event["opened"] for event in stale] == [initial, initial]
+    assert [event["current"] for event in stale] == [current, None]
+    assert observation.file_observations(log, child.pid + 1)["file_open_identities"] == []
 
 
 def test_migrated_authorization_sources():
@@ -158,7 +237,7 @@ def test_instrumentation_spans_the_real_blocking_projections(tmp_path):
         instrument(tmp_path)
 
 
-@pytest.mark.parametrize("defect", [None, "marker", "read", "parse", "compile", "unobserved_open"])
+@pytest.mark.parametrize("defect", [None, "marker", "read", "parse", "compile", "unobserved_open", "unresolved_identity"])
 def test_route_assertions_require_observation_and_zero_counts(defect):
     result = {"hook_sites": {"coord_handler:coord:work": 1},
               "file_observer": {"open": 0}, "policy_read_attempts": 0}
@@ -166,6 +245,8 @@ def test_route_assertions_require_observation_and_zero_counts(defect):
         result["hook_sites"].clear()
     elif defect == "unobserved_open":
         result["file_observer"]["open"] = 1
+    elif defect == "unresolved_identity":
+        result["file_unresolved_observer"] = {"open": 1, "read": 0, "write": 0}
     elif defect:
         result["hook_sites"][f"{defect}:coord:indirect_helper"] = 1
     if defect:

@@ -27,6 +27,7 @@ from tests.proxy_contracts.fixtures.policy_accounting.test_policy_accounting imp
     configure_policy_observers,
     coord_start_arguments,
     event_clock_ns,
+    file_observations,
     measure,
     rows,
     selected_inputs,
@@ -494,7 +495,7 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                 if instrumented:
                     startup = rows(native_log, instance.process.pid)
                     assert all(any(kind == wanted for kind, _ in startup) for wanted in ("read", "parse", "compile"))
-                assert any(kind == "read" for kind, _ in rows(file_log, instance.process.pid))
+                assert file_observations(file_log, instance.process.pid)["file_observer"]["read"] > 0
             finally:
                 cli("stop")
                 shutil.rmtree(bob)

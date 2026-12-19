@@ -27,6 +27,7 @@ from tests.proxy_contracts.desktop_transport import (
 from tests.proxy_contracts.fixtures.policy_accounting.test_policy_accounting import (
     ISSUED_ACCESS_POLICY,
     configure_policy_observers,
+    file_observations,
     measure,
     rows,
 )
@@ -60,9 +61,9 @@ def accounted_desktop(tmp_path, monkeypatch, request):
         with Path(f"/proc/{instance.process.pid}/exe").open("rb") as binary:
             report["proxy_sha256"] = hashlib.file_digest(binary, "sha256").hexdigest()
         native = Counter(kind for kind, _ in rows(native_log, instance.process.pid))
-        files = Counter(kind for kind, _ in rows(file_log, instance.process.pid))
-        report["startup_control"] = {"hooks": dict(native), "file_observer": dict(files)}
-        assert files["open"] > 0 and files["read"] > 0, "independent policy observer did not run"
+        files = file_observations(file_log, instance.process.pid)
+        report["startup_control"] = {"hooks": dict(native), **files}
+        assert all(files["file_observer"][kind] > 0 for kind in ("open", "read")), "independent policy observer did not run"
         if report["instrumented"]:
             assert all(native[kind] > 0 for kind in ("read", "parse", "compile")), report["startup_control"]
         yield instance, native_log, file_log, report
@@ -86,7 +87,8 @@ def measured_desktop(accounted, label, action, required):
                        "checks": {scope: dict(count) for scope, count in counts.items()},
                        "other_hook_sites": dict(Counter(f"{kind}:{site}" for kind, site in native
                                                         if site.split(":", 1)[0] not in DESKTOP_SCOPES)),
-                       "file_observer": dict(Counter(kind for kind, _ in rows(file_log, instance.process.pid, start, end)))}
+                       "proxy_pid": instance.process.pid, "window_ns": [start, end],
+                       **file_observations(file_log, instance.process.pid, start, end)}
         report["measurements"].append(measurement)
     if report["instrumented"]:
         assert all(counts[scope]["desktop_check"] > 0 for scope in required), measurement

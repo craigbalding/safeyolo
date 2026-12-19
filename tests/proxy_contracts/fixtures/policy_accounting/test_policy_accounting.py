@@ -96,6 +96,33 @@ def rows(path: Path, pid: int, start=0, end=2**64) -> list[tuple[str, str]]:
     return result
 
 
+def file_observations(path: Path, pid: int, start=0, end=2**64) -> dict:
+    """Keep current policy I/O separate from stale and unresolved identities."""
+    observed = rows(path, pid, start, end)
+    if sys.platform != "linux":
+        counts = Counter(kind for kind, _ in observed)
+        return {"file_observer": {kind: counts[kind] for kind in ("open", "read", "write")},
+                "file_read_bytes": sum(int(size) for kind, size in observed if kind == "read")}
+    counts = {identity: Counter() for identity in ("current", "stale", "unresolved")}
+    read_bytes = Counter()
+    opens = Counter()
+    for kind, detail in observed:
+        event = json.loads(detail)
+        identity = event["identity"]
+        counts[identity][kind] += 1
+        if kind == "read":
+            read_bytes[identity] += event["bytes"]
+        if kind == "open":
+            opens[detail] += 1
+    result = {"file_observer": {kind: counts["current"][kind] for kind in ("open", "read", "write")},
+              "file_read_bytes": read_bytes["current"],
+              "file_open_identities": [{**json.loads(detail), "count": count} for detail, count in opens.items()]}
+    for identity in ("stale", "unresolved"):
+        result[f"file_{identity}_observer"] = {kind: counts[identity][kind] for kind in ("open", "read", "write")}
+        result[f"file_{identity}_read_bytes"] = read_bytes[identity]
+    return result
+
+
 @functools.cache
 def darwin_cpu_unit_seconds():
     """Convert libproc's Mach CPU ticks, without claiming update resolution."""
@@ -185,8 +212,8 @@ def assert_known_policy_load(native_log, file_log, pid, instrumented):
         hooks = rows(native_log, pid)
         assert all(any(kind == wanted for kind, _ in hooks) for wanted in ("read", "parse", "compile")), \
             "known policy load did not trigger read, parse and compile accounting"
-    observed = rows(file_log, pid)
-    assert all(any(kind == wanted for kind, _ in observed) for wanted in ("open", "read")), \
+    observed = file_observations(file_log, pid)["file_observer"]
+    assert all(observed[kind] > 0 for kind in ("open", "read")), \
         "known policy file read was missed"
 
 
@@ -209,13 +236,13 @@ def measure(instance, native_log, file_log, label, action, *, repetitions=3):
     end = event_clock_ns()
     cpu = cpu_seconds(instance.process.pid) - before_cpu
     native = rows(native_log, instance.process.pid, start, end)
-    observed = rows(file_log, instance.process.pid, start, end)
+    observed = file_observations(file_log, instance.process.pid, start, end)
     assert policy_state(instance.policy) == before_policy, "measurement changed saved policy"
     if image is not None:
         assert proxy_image(instance.process.pid) == image, "proxy executable identity changed"
     native_counts = Counter(kind for kind, _ in native)
-    file_counts = Counter(kind for kind, _ in observed)
     return {"path": label, "requests": repetitions, "duration_ms": (end - start) / 1e6,
+            "proxy_pid": instance.process.pid, "window_ns": [start, end],
             "proxy_cpu_seconds": cpu, "latency_ms": latencies,
             "median_latency_ms": statistics.median(latencies),
             "policy_read_attempts": native_counts["read"] if native_log.exists() else None,
@@ -223,10 +250,9 @@ def measure(instance, native_log, file_log, label, action, *, repetitions=3):
             "policy_compilations": native_counts["compile"] if native_log.exists() else None,
             "watcher_hooks": dict(Counter(kind for kind, site in native if site.startswith("watcher:"))),
             "hook_sites": dict(Counter(f"{kind}:{site}" for kind, site in native)),
-            "file_observer": {kind: file_counts[kind] for kind in ("open", "read", "write")},
-            "file_opens_minus_read_hooks": (file_counts["open"] - native_counts["read"]
+            **observed,
+            "file_opens_minus_read_hooks": (observed["file_observer"]["open"] - native_counts["read"]
                                              if native_log.exists() else None),
-            "file_read_bytes": sum(int(size) for kind, size in observed if kind == "read"),
             "policy_unchanged": True, **({"proxy_image": image} if image is not None else {})}
 
 
@@ -242,6 +268,7 @@ def assert_coord_authorization(result, handlers):
     for handler, minimum in handlers.items():
         assert result["coord_handlers"][handler] >= minimum, f"{handler} accounting did not run: {result}"
     assert result["coord_authorization"] == {"read": 0, "parse": 0, "compile": 0}, f"authorization policy I/O: {result}"
+    assert not any(result.get("file_unresolved_observer", {}).values()), f"unresolved policy identity: {result}"
     assert result["file_observer"]["open"] == result["policy_read_attempts"], f"unaccounted policy open: {result}"
 
 
@@ -379,8 +406,8 @@ def test_real_proxy_policy_accounting(tmp_path, monkeypatch, large):
                 if result["instrumented"]:
                     assert all(any(kind == wanted for kind, _ in startup)
                                for wanted in ("read", "parse", "compile")), "known load did not trigger accounting"
-                assert all(any(kind == wanted for kind, _ in rows(file_log, instance.process.pid))
-                           for wanted in ("open", "read")), "known file read was missed"
+                assert all(file_observations(file_log, instance.process.pid)["file_observer"][kind] > 0
+                           for kind in ("open", "read")), "known file read was missed"
                 result["known_load_detected"] = True
                 result["origin_deliveries"] = origin.accepts
             finally:
@@ -496,7 +523,7 @@ def test_issued_access_uses_active_policy_and_matches_scope_before_validation(tm
             if report["instrumented"]:
                 assert all(any(kind == expected for kind, _ in known)
                            for expected in ("read", "parse", "compile")), "known policy load was missed"
-            assert any(kind == "read" for kind, _ in rows(file_log, instance.process.pid)), "known file read was missed"
+            assert file_observations(file_log, instance.process.pid)["file_observer"]["read"] > 0, "known file read was missed"
             report["known_load_detected"] = True
             report["origin_deliveries"] = origin.accepts
     finally:
@@ -619,7 +646,8 @@ expires="2099-01-01T00:00:00Z"
             send("/v1/risky", 200)
             end = event_clock_ns()
             result["durable_once_consumption"] = {"hooks": dict(Counter(kind for kind, _ in rows(native_log, instance.process.pid, start, end))),
-                "file_observer": dict(Counter(kind for kind, _ in rows(file_log, instance.process.pid, start, end)))}
+                "proxy_pid": instance.process.pid, "window_ns": [start, end],
+                **file_observations(file_log, instance.process.pid, start, end)}
             result["durable_once_consumption"]["policy_changed"] = policy_state(instance.policy) != before
             assert result["durable_once_consumption"]["policy_changed"], "once consumption was not persisted"
             if result["instrumented"]:
@@ -628,7 +656,7 @@ expires="2099-01-01T00:00:00Z"
             known = rows(native_log, instance.process.pid)
             if result["instrumented"]:
                 assert all(any(kind == wanted for kind, _ in known) for wanted in ("read", "parse", "compile"))
-            assert all(any(kind == wanted for kind, _ in rows(file_log, instance.process.pid)) for wanted in ("open", "read"))
+            assert all(file_observations(file_log, instance.process.pid)["file_observer"][kind] > 0 for kind in ("open", "read"))
             result["known_load_detected"] = True
             result["origin_deliveries"] = len(fixture.sink.deliveries)
     finally:

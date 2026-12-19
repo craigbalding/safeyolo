@@ -64,6 +64,23 @@ path. Retain the result and normal test output. The file observer uses
 children. It records successful policy opens,
 positive read calls and writes, without recording file contents. The normal
 proxy has no source accounting hooks, so parse and compilation fields are null.
+On Linux, `file_observer` counts descriptors that match the current policy's
+device and inode at observation time. `file_stale_observer` counts known policy
+descriptors that no longer match. `file_unresolved_observer` records an exact
+path match whose identity cannot be confirmed; these events do not prove zero
+policy I/O. Open records include the supplied flags, exact-path match, opened
+device and inode, current policy identity and initial policy identity.
+`file_open_identities` groups equal open records and retains their counts.
+The report keeps the proxy process ID and monotonic window boundaries. The
+Linux `policy-file.tsv` has time, process ID, event kind and a JSON observation
+in its four columns. Native hook rows keep their separate call-site format.
+The Linux observer holds an unlogged `O_PATH` descriptor for the initial file
+until process exit, so an unrelated file cannot reuse that inode. Current-file
+aliases still count after replacement. Reads through an already open descriptor
+are checked against the current identity again. An `O_PATH` open is recorded
+as an open, not as a content read. The supplied flags apply to open events;
+read and write events use `-1` for that field. The macOS observer and its
+unclassified file counts are unchanged by this Linux correction.
 macOS event windows use explicit `CLOCK_MONOTONIC`, matching the C and Rust
 observers. macOS executable checks use the process birth, canonical path,
 file metadata and digest before and after each measurement. The fixture keeps
@@ -71,8 +88,11 @@ private read-only executable copies. These checks do not provide Linux's
 running-image handle. The controlled macOS waiting child supplies managed
 identity only; it proves no VM or sandbox isolation.
 
-Interposition does not observe arbitrary direct syscalls or memory mapping.
-The macOS observer also does not cover arbitrary `pread` calls. Require the
+Neither observer covers arbitrary direct syscalls, memory mapping or `pread`
+calls. The Linux current-identity check is a separate metadata lookup after
+the observed operation, so a concurrent replacement can leave an unresolved
+identity. Opens of an untracked older replacement through another alias also
+remain outside the Linux observation. Require the
 known-load controls on the exact proxy. Unavailable observation is unknown,
 never zero. A helper probe does not establish real-proxy platform qualification.
 

@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -14,20 +15,38 @@
 #include <time.h>
 #include <unistd.h>
 
+/* 1: a known policy descriptor; 2: only its supplied path matched. */
 static _Atomic unsigned char selected[65536];
 static int output = -1;
 static dev_t device;
 static ino_t inode;
 static const char *source_path;
 
-static void record(const char *kind, long bytes) {
+static int same_file(const struct stat *left, const struct stat *right) {
+    return left->st_dev == right->st_dev && left->st_ino == right->st_ino;
+}
+
+static void record(const char *kind, long bytes, const char *identity, int flags,
+                   int exact_path, const struct stat *opened, const struct stat *current) {
     if (output < 0) return;
     int saved = errno;
     struct timespec clock;
     clock_gettime(CLOCK_MONOTONIC, &clock);
-    char row[128];
-    int length = snprintf(row, sizeof(row), "%ld%09ld\t%ld\t%s\t%ld\n",
-                          clock.tv_sec, clock.tv_nsec, (long)getpid(), kind, bytes);
+    char current_identity[96];
+    if (current) {
+        snprintf(current_identity, sizeof(current_identity), "[%ju,%ju]",
+                 (uintmax_t)current->st_dev, (uintmax_t)current->st_ino);
+    } else {
+        strcpy(current_identity, "null");
+    }
+    char row[512];
+    int length = snprintf(row, sizeof(row),
+        "%ld%09ld\t%ld\t%s\t{\"bytes\":%ld,\"identity\":\"%s\",\"flags\":%d,"
+        "\"exact_path\":%s,\"opened\":[%ju,%ju],\"current\":%s,\"initial\":[%ju,%ju]}\n",
+        clock.tv_sec, clock.tv_nsec, (long)getpid(), kind, bytes, identity, flags,
+        exact_path ? "true" : "false", (uintmax_t)opened->st_dev, (uintmax_t)opened->st_ino,
+        current_identity, (uintmax_t)device, (uintmax_t)inode);
+    if (length < 0 || (size_t)length >= sizeof(row)) _exit(97);
     if (syscall(SYS_write, output, row, length) != length) _exit(97);
     errno = saved;
 }
@@ -36,7 +55,12 @@ __attribute__((constructor)) static void start_observer(void) {
     const char *path = getenv("SAFEYOLO_POLICY_ACCOUNTING_SOURCE");
     const char *log = getenv("SAFEYOLO_POLICY_FILE_LOG");
     struct stat status;
-    if (!path || !log || stat(path, &status)) return;
+    if (!path || !log) return;
+    /* Keep the initial inode alive after replacement. Otherwise an unrelated
+     * file can reuse that inode and be mistaken for the original policy. */
+    int original = syscall(SYS_openat, AT_FDCWD, path, O_PATH | O_CLOEXEC, 0);
+    if (original < 0) return;
+    if (fstat(original, &status)) _exit(97);
     device = status.st_dev;
     inode = status.st_ino;
     source_path = path;
@@ -47,11 +71,17 @@ __attribute__((constructor)) static void start_observer(void) {
 static int observed_open(int directory, const char *path, int flags, mode_t mode) {
     int fd = syscall(SYS_openat, directory, path, flags, mode);
     int saved = errno;
-    struct stat status;
-    if (fd >= 0 && fd < 65536 && output >= 0 && !fstat(fd, &status)
-        && (!strcmp(path, source_path) || (status.st_dev == device && status.st_ino == inode))) {
-        selected[fd] = 1;
-        record("open", 0);
+    struct stat status, current;
+    if (fd >= 0 && fd < 65536 && output >= 0 && !fstat(fd, &status)) {
+        int has_current = !stat(source_path, &current);
+        int is_current = has_current && same_file(&status, &current);
+        int is_initial = status.st_dev == device && status.st_ino == inode;
+        int exact_path = !strcmp(path, source_path);
+        selected[fd] = is_current || is_initial ? 1 : exact_path ? 2 : 0;
+        if (selected[fd]) {
+            record("open", 0, is_current ? "current" : is_initial ? "stale" : "unresolved",
+                   flags, exact_path, &status, has_current ? &current : NULL);
+        }
     }
     errno = saved;
     return fd;
@@ -79,15 +109,27 @@ int name(int directory, const char *path, int flags, ...) { \
 OPENAT(openat)
 OPENAT(openat64)
 
+static void observed_io(const char *kind, int fd, ssize_t bytes) {
+    int saved = errno;
+    struct stat status, current;
+    if (fd >= 0 && fd < 65536 && selected[fd] && bytes > 0 && !fstat(fd, &status)) {
+        int has_current = !stat(source_path, &current);
+        const char *identity = has_current && same_file(&status, &current) ? "current"
+            : selected[fd] == 1 ? "stale" : "unresolved";
+        record(kind, bytes, identity, -1, 0, &status, has_current ? &current : NULL);
+    }
+    errno = saved;
+}
+
 ssize_t read(int fd, void *buffer, size_t count) {
     ssize_t result = syscall(SYS_read, fd, buffer, count);
-    if (fd >= 0 && fd < 65536 && selected[fd] && result > 0) record("read", result);
+    observed_io("read", fd, result);
     return result;
 }
 
 ssize_t write(int fd, const void *buffer, size_t count) {
     ssize_t result = syscall(SYS_write, fd, buffer, count);
-    if (fd >= 0 && fd < 65536 && selected[fd] && result > 0) record("write", result);
+    observed_io("write", fd, result);
     return result;
 }
 
