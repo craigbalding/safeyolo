@@ -51,6 +51,28 @@ impl Drop for CoordScope {
     }
 }
 
+// Sensitivity controls run only in the disposable instrumented fixture. The
+// indirect case reconstructs a real Policy during the live caller recheck.
+pub(crate) fn coord_regression(site: &str) {
+    if !COORD.with(|scope| scope.get()) {
+        return;
+    }
+    let Ok(regression) = std::env::var("SAFEYOLO_POLICY_ACCOUNTING_REGRESSION") else {
+        return;
+    };
+    let path = std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_SOURCE").unwrap();
+    match (site, regression.as_str()) {
+        ("work", "direct_read") => {
+            let _ = read_to_string(path).expect("intentional authorization read");
+        }
+        ("run_check", "indirect_compile") => {
+            let _ = crate::policy::Policy::from_native_path(Path::new(&path))
+                .expect("intentional authorization reconstruction");
+        }
+        _ => {}
+    }
+}
+
 pub(crate) struct WatcherScope(bool);
 pub(crate) fn watcher_scope() -> WatcherScope {
     WatcherScope(WATCHER.with(|scope| scope.replace(true)))

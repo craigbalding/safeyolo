@@ -176,6 +176,7 @@ jobs:
       rust: ${{ steps.changes.outputs.rust }}
       delegated_expiry_tests: ${{ steps.changes.outputs.delegated_expiry_tests }}
       runtime_private_tests: ${{ steps.changes.outputs.runtime_private_tests }}
+      coord_policy_tests: ${{ steps.changes.outputs.coord_policy_tests }}
       runtime_integration_tests: ${{ steps.changes.outputs.runtime_integration_tests }}
       runtime_test_targets: ${{ steps.changes.outputs.runtime_test_targets }}
       component_tests: ${{ steps.changes.outputs.component_tests }}
@@ -2388,6 +2389,7 @@ jobs:
           accounting_source="$RUNNER_TEMP/authorization-accounting-source"
           accounting_build="$RUNNER_TEMP/authorization-accounting-build"
           git worktree add --detach "$accounting_source" HEAD
+          uv run --frozen pytest -q tests/proxy_contracts/fixtures/policy_accounting/test_accounting_guards.py
           python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source"
           mkdir -p "$accounting_build"
           git -C "$accounting_source" diff > "$accounting_build/accounting-hooks.patch"
@@ -2449,6 +2451,44 @@ jobs:
             ${{ runner.temp }}/approval-accounting-results/accounting-hooks.patch
             ${{ runner.temp }}/approval-accounting-results/tests/**/approval-policy-accounting.json
             ${{ runner.temp }}/approval-accounting-results/tests/**/process.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Count Coord authorization reads and compilations
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_policy_tests == 'true'
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ runner.temp }}/authorization-accounting-build
+          SAFEYOLO_NATIVE_CLI: ${{ runner.temp }}/authorization-accounting-build/safeyolo
+          SAFEYOLO_POLICY_ACCOUNTING_EXPECT: '1'
+        run: |
+          set -euo pipefail
+          accounting_build="$RUNNER_TEMP/authorization-accounting-build"
+          accounting_results="$RUNNER_TEMP/coord-accounting-results"
+          mkdir -p "$accounting_results"
+          cp "$accounting_build/accounting-hooks.patch" "$accounting_results/"
+          cp proxy/target/release/{safeyolo,safeyolo-coord} "$accounting_build/"
+          printf 'Source: %s\nProfile: production\n' "$SAFEYOLO_BUILD_REVISION" > "$accounting_results/build.txt"
+          rustc -vV >> "$accounting_results/build.txt"
+          sha256sum "$accounting_build"/{safeyolo,safeyolo-coord,safeyolo-proxy} > "$accounting_results/SHA256SUMS"
+          export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"
+          uv run --frozen pytest -q -s \
+            tests/proxy_contracts/fixtures/policy_accounting/test_coord_policy.py \
+            tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py \
+            --basetemp "$accounting_results/tests"
+
+      - name: Retain Coord authorization accounting
+        if: ${{ always() && needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_policy_tests == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: coord-policy-accounting
+          path: |
+            ${{ runner.temp }}/coord-accounting-results/accounting-hooks.patch
+            ${{ runner.temp }}/coord-accounting-results/build.txt
+            ${{ runner.temp }}/coord-accounting-results/SHA256SUMS
+            ${{ runner.temp }}/coord-accounting-results/tests/**/coord-policy-accounting.json
+            ${{ runner.temp }}/coord-accounting-results/tests/**/work-page-accounting.json
+            ${{ runner.temp }}/coord-accounting-results/tests/**/work-regression-accounting.json
+            ${{ runner.temp }}/coord-accounting-results/tests/**/process.log
           if-no-files-found: warn
           retention-days: 7
 

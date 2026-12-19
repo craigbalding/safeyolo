@@ -4472,12 +4472,13 @@ Host CLI selection, ingress reload, lab recovery and ephemeral-instance process 
 - [`tests/proxy_contracts/test_native_host_cli.py`](../tests/proxy_contracts/test_native_host_cli.py)
 - [`tests/proxy_contracts/test_offline_recovery.py`](../tests/proxy_contracts/test_offline_recovery.py)
 
-Policy read, parse and compilation accounting, with active local Coord and approval authority checks. These process fixtures exercise controlled run records and real grants; they claim no additional BB sandbox security control.
+Policy read, parse and compilation accounting, with source/observer guards and active local Coord and approval authority checks. Source controls and process fixtures exercise instrumentation, controlled run records and real grants; they claim no additional BB sandbox security control.
 
 - [`tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py`](../tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py)
 - [`tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py`](../tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py)
 - [`tests/proxy_contracts/fixtures/policy_accounting/test_coord_policy.py`](../tests/proxy_contracts/fixtures/policy_accounting/test_coord_policy.py)
 - [`tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py`](../tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py)
+- [`tests/proxy_contracts/fixtures/policy_accounting/test_accounting_guards.py`](../tests/proxy_contracts/fixtures/policy_accounting/test_accounting_guards.py)
 
 Guest artifact publication, preparation, scheduling and supporting contracts; no additional running sandbox-control witness is claimed. These source and workflow tests remain selected by their maintained CI lanes.
 

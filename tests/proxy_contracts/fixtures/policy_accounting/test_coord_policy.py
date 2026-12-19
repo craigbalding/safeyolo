@@ -8,7 +8,6 @@ import os
 import re
 import shutil
 import sqlite3
-import subprocess
 import sys
 import time
 from collections import Counter
@@ -19,9 +18,11 @@ import pytest
 
 from tests.proxy_contracts import test_native_policy_cli
 from tests.proxy_contracts.fixtures.policy_accounting.test_policy_accounting import (
+    assert_coord_authorization,
     configure_policy_observers,
     measure,
     rows,
+    selected_inputs,
 )
 from tests.proxy_contracts.fixtures.policy_accounting.test_work_page import (
     ROOM as WORK_ROOM,
@@ -50,6 +51,7 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
     try:
         with native_instance(tmp_path, source, source_fixture=True, link_binaries=True,
                              guest_assets=False, agent_api=True) as instance, _routing_run(instance) as alice:
+            report["inputs"] = selected_inputs(instance)
             # Reuse the controlled backend for both current-run identities, as
             # in delegated_approvals::bound_runs. This does not boot a guest.
             bob = alice.parent / "bob"
@@ -71,8 +73,7 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                 start += ["--binary", binary]
             cli(*start)
             try:
-                report["proxy_version"] = subprocess.check_output(
-                    [str(instance.root / "bin/safeyolo-proxy"), "--version"], text=True).strip()
+                report["proxy_version"] = report["inputs"]["safeyolo-proxy"]["version"]
                 room = cli("room", "create", "activated-policy")["room_id"]
                 cli("grant", "activated-policy", "bob")
                 cli("room", "create", "work-baseline")
@@ -120,7 +121,7 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                     activated = instance.admin("PUT", "/admin/policy/baseline", {"source": source})
                     assert activated["status"] == "active"
 
-                def measured(label, action, repetitions=1):
+                def measured(label, action, repetitions=1, handlers=None):
                     start = time.monotonic_ns()
                     result = measure(instance, native_log, file_log, label, action, repetitions=repetitions)
                     hooks = rows(native_log, instance.process.pid, start, time.monotonic_ns())
@@ -131,6 +132,8 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                     if instrumented:
                         assert counts["coord_check"] > 0, "Coord authorization accounting did not run"
                         assert result["coord_authorization"] == {"read": 0, "parse": 0, "compile": 0}, result
+                        if handlers:
+                            assert_coord_authorization(result, handlers)
                     return result
 
                 sent = []
@@ -176,7 +179,7 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                     state = instance.agent_api("alice", WORK_ROOM + "/state")
                     assert {member["display_name"] for member in state["members"]} == {"alice", "bob"}
 
-                measured("work_refresh_six_calls", work_refresh)
+                measured("work_refresh_six_calls", work_refresh, handlers={"work": 4, "signals": 1, "room_state": 2})
 
                 monitor_port = json.loads((instance.root / "data/coord/nats/process.json").read_text())["monitor_port"]
 
