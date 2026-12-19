@@ -19,6 +19,7 @@ import pytest
 from tests.proxy_contracts import test_native_policy_cli
 from tests.proxy_contracts.fixtures.policy_accounting.test_policy_accounting import (
     assert_coord_authorization,
+    assert_coord_reconciliation,
     configure_policy_observers,
     measure,
     rows,
@@ -40,6 +41,21 @@ from tests.proxy_contracts.test_native_policy_cli import AGENT_TOKEN, native_ins
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux policy accounting observers")
 ALICE, BOB = "ag-" + "a" * 32, "ag-" + "b" * 32
 ROOM = "/api/coord/rooms/activated-policy"
+
+
+def wait_for_reconciliation(native_log, pid, start, cycles, *, notification=False):
+    """Observe the existing workers without changing their intervals."""
+    deadline = time.monotonic() + 20
+    while True:
+        sites = Counter(f"{kind}:{site}" for kind, site in rows(native_log, pid, start))
+        assert not any(sites[f"coord_cycle_failed:coord:{site}"] for site in cycles), "selected reconciliation worker failed"
+        complete = all(sites[f"coord_cycle_complete:coord:{site}"] >= minimum
+                       and (site == "outbox_reconcile" or sites[f"coord_cycle_ok:coord:{site}"] >= minimum)
+                       for site, minimum in cycles.items())
+        if complete and (not notification or sites["coord_delivery:coord:attention-nats"] > 0):
+            return
+        assert time.monotonic() < deadline, "selected reconciliation workers did not complete"
+        time.sleep(0.05)
 
 
 @pytest.mark.parametrize("source", [SMALL, STRUCTURED], ids=["small", "structured"])
@@ -74,6 +90,14 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
             cli(*start)
             try:
                 report["proxy_version"] = report["inputs"]["safeyolo-proxy"]["version"]
+                if instrumented:
+                    cycles = {"approval_reconcile": 2, "operational_reconcile": 1, "outbox_reconcile": 3}
+                    idle = measure(instance, native_log, file_log, "idle_reconciliation",
+                                   lambda: wait_for_reconciliation(native_log, instance.process.pid,
+                                                                   time.monotonic_ns(), cycles),
+                                   repetitions=1)
+                    report["measurements"].append(idle)
+                    assert_coord_reconciliation(idle, cycles, {"approval_page": 2})
                 room = cli("room", "create", "activated-policy")["room_id"]
                 cli("grant", "activated-policy", "bob")
                 work_room = cli("room", "create", "work-baseline")["room_id"]
@@ -191,7 +215,21 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                     })
                     sent.append(result["sequence"])
 
-                measured("delegated_100_sends", send, repetitions=100)
+                def send_batch():
+                    start = time.monotonic_ns()
+                    measured("delegated_100_sends", send, repetitions=100)
+                    if instrumented:
+                        wait_for_reconciliation(native_log, instance.process.pid, start,
+                                                {"outbox_reconcile": 3}, notification=True)
+
+                if instrumented:
+                    populated = measure(instance, native_log, file_log, "populated_reconciliation",
+                                        send_batch, repetitions=1)
+                    report["measurements"].append(populated)
+                    assert_coord_reconciliation(populated, {"outbox_reconcile": 3}, {"outbox_deliver": 1})
+                    assert populated["hook_sites"]["coord_delivery:coord:attention-nats"] > 0
+                else:
+                    send_batch()
                 assert len(set(sent)) == 100
 
                 def read_paths():

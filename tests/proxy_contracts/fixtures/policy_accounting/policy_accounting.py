@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import re
 import shutil
+import textwrap
 from pathlib import Path
 
 # These migrated functions use an activated policy or live operational state.
@@ -44,7 +45,21 @@ ACCOUNTING_SOURCES = (
     "approvals/pending/delegation.rs", "agent_api/route_challenges.rs",
     "operator_actions.rs", "agent_api/coord/work.rs", "agent_api/coord/signals.rs",
     "desktop_preview.rs", "operator_actions/host_inspect.rs",
+    "agent_api/coord/operational.rs", "agent_api/coord/approval_results.rs",
+    "agent_api/coord/outbox.rs", "agent_api/coord/federation.rs",
+    "coord_rooms/work/automatic.rs", "factory/work.rs",
 )
+
+COORD_ASYNC_SCOPES = {
+    "agent_api/coord/operational.rs": {"reconcile": "operational_reconcile"},
+    "agent_api/coord/approval_results.rs": {
+        "reconcile": "approval_reconcile", "canonical": "approval_canonical",
+    },
+    "agent_api/coord/outbox.rs": {
+        "drain_destination": "outbox_reconcile", "deliver": "outbox_deliver",
+    },
+    "agent_api/coord.rs": {"send_factory_direction": "factory_direction"},
+}
 
 
 def function_source(source: str, function: str) -> str:
@@ -191,6 +206,73 @@ def instrument(root: Path) -> dict[str, int]:
     updates[coord] = updates[coord].replace(entry, entry + '\n'
         '        let _run_scope = crate::policy_accounting::coord_scope();\n'
         '        crate::policy_accounting::coord_regression("run_check");', 1)
+    for relative, functions in COORD_ASYNC_SCOPES.items():
+        path = root / "proxy/src" / relative
+        source = updates[path]
+        for function, site in functions.items():
+            body = function_source(source, function)
+            declaration, statements = body.split("{", 1)
+            indentation = re.match(r"[ \t]*", body)[0]
+            statement = "" if function == "drain_destination" else "let result = "
+            outcome = ""
+            if statement:
+                outcome = (';\n' + indentation + '    let _scope = crate::policy_accounting::coord_scope();\n'
+                    + indentation + f'    crate::policy_accounting::event(if result.is_ok() {{ "coord_cycle_ok" }} else {{ "coord_cycle_failed" }}, "{site}");\n'
+                    + indentation + '    result')
+            source = source.replace(body, declaration + '{\n'
+                + indentation + f'    {statement}crate::policy_accounting::coord_future("{site}", async {{'
+                + textwrap.indent(statements[:-1].rstrip(), "    ")
+                + '\n' + indentation + '    }).await' + outcome + '\n' + indentation + '}', 1)
+        updates[path] = source
+    # These closures execute on different threads from their parent futures.
+    # Cover canonical privacy checks and pending-result scans on those workers.
+    results = root / "proxy/src/agent_api/coord/approval_results.rs"
+    for call, site in (("store.result(&reference, &policy)", "approval_result"),
+                       ("store.result_page(&page_policy, after)", "approval_page")):
+        anchor = f"move || {call}"
+        assert updates[results].count(anchor) == 1, f"{site} worker moved"
+        updates[results] = updates[results].replace(anchor, 'move || {\n'
+            '                let _scope = crate::policy_accounting::coord_scope();\n'
+            f'                crate::policy_accounting::event("coord_handler", "{site}");\n'
+            f'                {call}\n            }}', 1)
+    for relative, functions in {
+        "agent_api/coord/outbox.rs": {"remote_hint_allowed": "remote_hint"},
+        "coord_rooms/work/automatic.rs": {"current": "automatic_current", "runtime": "automatic_runtime"},
+        "factory/work.rs": {"resolve": "factory_work"},
+    }.items():
+        path = root / "proxy/src" / relative
+        for function, site in functions.items():
+            body = function_source(updates[path], function)
+            updates[path] = updates[path].replace(body, body.replace("{", '{\n'
+                '    let _scope = crate::policy_accounting::coord_scope();\n'
+                f'    crate::policy_accounting::event("coord_handler", "{site}");', 1), 1)
+    automatic = root / "proxy/src/coord_rooms/work/automatic.rs"
+    anchor = "let policy = if let Some(prepared) = prepared {"
+    assert updates[automatic].count(anchor) == 1, "online/offline work configuration moved"
+    updates[automatic] = updates[automatic].replace(anchor, anchor + '\n'
+        '        let _scope = crate::policy_accounting::coord_scope();\n'
+        '        crate::policy_accounting::event("coord_handler", "automatic_configuration");', 1)
+    federation = root / "proxy/src/agent_api/coord/federation.rs"
+    anchor = 'tokio::task::spawn_blocking(move || {\n            trust::authorize('
+    assert updates[federation].count(anchor) == 1, "federated disclosure recheck moved"
+    updates[federation] = updates[federation].replace(anchor,
+        'tokio::task::spawn_blocking(move || {\n'
+        '            let _scope = crate::policy_accounting::coord_scope();\n'
+        '            crate::policy_accounting::event("coord_handler", "federation_recheck");\n'
+        '            trust::authorize(', 1)
+    anchor = 'tokio::task::spawn_blocking(move || {\n                    read_access_as(&db, &room, "operator", "operator", Some(&policy))'
+    assert updates[coord].count(anchor) == 1, "direction access worker moved"
+    updates[coord] = updates[coord].replace(anchor,
+        'tokio::task::spawn_blocking(move || {\n'
+        '                    let _scope = crate::policy_accounting::coord_scope();\n'
+        '                    crate::policy_accounting::event("coord_handler", "direction_access");\n'
+        '                    read_access_as(&db, &room, "operator", "operator", Some(&policy))', 1)
+    outbox = root / "proxy/src/agent_api/coord/outbox.rs"
+    body = function_source(updates[outbox], "deliver")
+    anchor = 'async {'
+    assert body.count(anchor) == 1, "outbox delivery accounting moved"
+    updates[outbox] = updates[outbox].replace(body, body.replace(anchor, anchor + '\n'
+        '        crate::policy_accounting::event("coord_delivery", destination);', 1), 1)
     # These synchronous functions run on the blocking worker that performs
     # approval reads and authorization. Deliberate policy writes remain outside
     # this scope, as do the central watcher's background reads.

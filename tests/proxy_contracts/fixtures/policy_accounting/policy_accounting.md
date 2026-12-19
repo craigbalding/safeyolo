@@ -115,6 +115,18 @@ service-grant rechecks also keep their own scopes on their executing threads.
 No thread-local scope crosses an asynchronous wait. Each measured phase requires zero authorization reads,
 parses and compilations. Background source work remains separate in the report.
 The independent file observer retains total file activity.
+Reconciliation uses the same scope on each executing future poll. The scope
+ends before the task suspends. Approval-result scans and canonical result
+checks keep separate scopes on their blocking workers. The idle phase requires
+completed approval, operational and outbox cycles. A separate populated window
+surrounds the existing 100 sends and waits for outbox completion and an attention
+notification attempt. The original send latency, duration and CPU measurement
+ends before that wait. Both background windows retain independent file-open
+and read totals. Zero scoped authorization counts do not explain unattributed
+opens. The strict Work-route observation check remains separate.
+Named scopes also cover direction access, remote disclosure rechecks, automatic
+Work authority and factory selection. A hook alone does not establish that its
+path ran; those cases need reached measurements in their existing behavior tests.
 The wait control observes a pending NATS pull before activation and live
 revocation. It preserves admitted messages and checks that none are replayed.
 Work reads use delegated room access. They cover filtered and unfiltered pages,

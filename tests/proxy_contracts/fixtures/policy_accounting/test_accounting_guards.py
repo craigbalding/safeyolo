@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import shutil
 from pathlib import Path
 
@@ -11,11 +12,15 @@ import pytest
 from tests.proxy_contracts.fixtures.policy_accounting.policy_accounting import (
     ACCOUNTING_SOURCES,
     AUTHORIZATION_FUNCTIONS,
+    COORD_ASYNC_SCOPES,
     check_authorization_sources,
     function_source,
     instrument,
 )
-from tests.proxy_contracts.fixtures.policy_accounting.test_policy_accounting import assert_coord_authorization
+from tests.proxy_contracts.fixtures.policy_accounting.test_policy_accounting import (
+    assert_coord_authorization,
+    assert_coord_reconciliation,
+)
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -68,6 +73,30 @@ def test_instrumentation_spans_the_real_blocking_projections(tmp_path):
     assert recheck.index("let _run_scope") < recheck.index('coord_regression("run_check")')
     grants = function_source((tmp_path / "proxy/src/agent_api/coord/inventory.rs").read_text(), "retain_active_grants")
     assert grants.index("coord_scope()") < grants.index("state.read()")
+    for relative, functions in COORD_ASYNC_SCOPES.items():
+        source = (tmp_path / "proxy/src" / relative).read_text()
+        for function, site in functions.items():
+            body = function_source(source, function)
+            assert f'coord_future("{site}", async {{' in body
+            if function == "drain_destination":
+                assert re.search(r"\}\)\.await\s*\}$", body)
+            else:
+                assert 'if result.is_ok()' in body
+                assert '"coord_cycle_failed"' in body
+                assert re.search(r"\bresult\s*\}$", body)
+    results = (tmp_path / "proxy/src/agent_api/coord/approval_results.rs").read_text()
+    for function, call, site in (("canonical", "store.result(", "approval_result"),
+                                 ("reconcile", "store.result_page(", "approval_page")):
+        body = function_source(results, function)
+        worker = body.index("tokio::task::spawn_blocking(move || {")
+        marker = body.index(f'event("coord_handler", "{site}")', worker)
+        assert worker < body.index("coord_scope()", worker) < marker < body.index(call, marker)
+    automatic = (tmp_path / "proxy/src/coord_rooms/work/automatic.rs").read_text()
+    configuration = function_source(automatic, "configuration")
+    online, offline = configuration.split("} else {", 1)
+    assert '"automatic_configuration"' in online
+    assert "coord_scope()" not in offline
+    assert "Policy::from_native_path" in offline
     with pytest.raises(AssertionError, match="already installed"):
         instrument(tmp_path)
 
@@ -88,3 +117,38 @@ def test_route_assertions_require_observation_and_zero_counts(defect):
     else:
         assert_coord_authorization(result, {"work": 1})
         assert result["coord_authorization"] == {"read": 0, "parse": 0, "compile": 0}
+
+
+@pytest.mark.parametrize("defect", [None, "unfinished", "unconfirmed", "failed", "missing_worker", "read", "parse", "compile"])
+def test_reconciliation_requires_completed_cycles_and_worker_observation(defect):
+    result = {"hook_sites": {"coord_handler:coord:approval_page": 1,
+                             "coord_cycle_ok:coord:approval_reconcile": 1,
+                             "coord_cycle_complete:coord:approval_reconcile": 1},
+              "file_observer": {"open": 0}, "policy_read_attempts": 0}
+    if defect == "unfinished":
+        del result["hook_sites"]["coord_cycle_complete:coord:approval_reconcile"]
+    elif defect == "unconfirmed":
+        del result["hook_sites"]["coord_cycle_ok:coord:approval_reconcile"]
+    elif defect == "failed":
+        result["hook_sites"]["coord_cycle_failed:coord:approval_reconcile"] = 1
+    elif defect == "missing_worker":
+        del result["hook_sites"]["coord_handler:coord:approval_page"]
+    elif defect:
+        result["hook_sites"][f"{defect}:coord:indirect_helper"] = 1
+    if defect:
+        with pytest.raises(AssertionError):
+            assert_coord_reconciliation(result, {"approval_reconcile": 1}, {"approval_page": 1})
+    else:
+        assert_coord_reconciliation(result, {"approval_reconcile": 1}, {"approval_page": 1})
+
+
+def test_reconciliation_keeps_unattributed_opens_separate_from_scoped_counts():
+    result = {"hook_sites": {"coord_handler:coord:approval_page": 1,
+                             "coord_cycle_ok:coord:approval_reconcile": 1,
+                             "coord_cycle_complete:coord:approval_reconcile": 1},
+              "file_observer": {"open": 4, "read": 2}, "policy_read_attempts": 2,
+              "file_opens_minus_read_hooks": 2}
+    assert_coord_reconciliation(result, {"approval_reconcile": 1}, {"approval_page": 1})
+    assert result["coord_authorization"] == {"read": 0, "parse": 0, "compile": 0}
+    assert result["file_observer"] == {"open": 4, "read": 2}
+    assert result["file_opens_minus_read_hooks"] == 2

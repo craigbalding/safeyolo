@@ -64,6 +64,22 @@ impl Drop for CoordScope {
     }
 }
 
+// Set the scope on each executing poll. A suspended task must not leave
+// thread-local authority accounting on an unrelated task's executor thread.
+pub(crate) async fn coord_future<F: std::future::Future>(site: &'static str, future: F) -> F::Output {
+    let mut future = std::pin::pin!(future);
+    std::future::poll_fn(|context| {
+        let _scope = coord_scope();
+        event("coord_handler", site);
+        let result = future.as_mut().poll(context);
+        if result.is_ready() {
+            event("coord_cycle_complete", site);
+        }
+        result
+    })
+    .await
+}
+
 // Sensitivity controls run only in the disposable instrumented fixture. The
 // indirect case reconstructs a real Policy during the live caller recheck.
 pub(crate) fn coord_regression(site: &str) {
