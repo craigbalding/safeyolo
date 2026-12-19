@@ -24,6 +24,7 @@ FLAGS = dict.fromkeys(
         "delegated_expiry_tests",
         "runtime_private_tests",
         "runtime_integration_tests",
+        "scheduler_accounting",
         "component_tests",
         "inspection_tests",
         "audit_tests",
@@ -340,6 +341,7 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
     ("linux", "Test retained delegated approval cases"),
     ("linux", "Test federated approval activation"),
     ("linux", "Count approval authorization reads and compilations"),
+    ("linux", "Count scheduler policy reads and compilations"),
     ("linux", "Test the affected inspection component"),
     ("linux", "Test the affected audit component"),
     ("linux", "Test the affected guest archive component"),
@@ -399,6 +401,18 @@ def test_unselected_gateway_witnesses_keep_unrelated_validation_reuse(push, flag
         "Test gateway grant activation and lifecycle",
         "Count gateway authorization reads and compilations",
     }]
+    assert push["run"]()[0] == {"reuse_linux": "true", "reuse_macos": "true"}
+
+
+@pytest.mark.parametrize("selection", [None, "", "false"])
+def test_unselected_scheduler_accounting_keeps_unrelated_validation_reuse(push, selection):
+    flags = FLAGS | {"scheduler_accounting": selection}
+    if selection is None:
+        flags.pop("scheduler_accounting")
+    push["environment"]["NATIVE_SELECTION"] = json.dumps(flags)
+    job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
+    job["steps"] = [step for step in job["steps"]
+                    if step["name"] != "Count scheduler policy reads and compilations"]
     assert push["run"]()[0] == {"reuse_linux": "true", "reuse_macos": "true"}
 
 

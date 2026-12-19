@@ -61,8 +61,24 @@ async fn idle_polls_ignore_saved_jobs_and_lifecycle_until_activation() {
     }).await;
 }
 
-#[tokio::test]
-async fn execution_uses_active_schedule_and_still_validates_the_adopted_spec() {
+#[test]
+fn execution_uses_active_schedule_and_still_validates_the_adopted_spec() {
+    // Keep the private unoptimized witness's stack local to its test thread.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(check_active_schedule_and_adopted_spec())
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+async fn check_active_schedule_and_adopted_spec() {
     let root = setup();
     host_platform::in_instance(root.path().to_owned(), async {
         let source = "[jobs.report]\nspec='job.json'\nschedule='@every 1s'\npaused=true\n";
