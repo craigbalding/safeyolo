@@ -2511,6 +2511,7 @@ jobs:
             ${{ runner.temp }}/coord-accounting-results/build.txt
             ${{ runner.temp }}/coord-accounting-results/SHA256SUMS
             ${{ runner.temp }}/coord-accounting-results/tests/**/coord-policy-accounting.json
+            ${{ runner.temp }}/coord-accounting-results/tests/**/coord-metadata-accounting.json
             ${{ runner.temp }}/coord-accounting-results/tests/**/work-page-accounting.json
             ${{ runner.temp }}/coord-accounting-results/tests/**/work-regression-accounting.json
             ${{ runner.temp }}/coord-accounting-results/tests/**/process.log

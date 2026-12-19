@@ -167,8 +167,10 @@ def test_notification_targets_and_diagnostic_rooms_keep_activated_metadata(tmp_p
                     report["diagnostic_result"] = value
                     membership = [entry for entry in value["rows"] if entry["source"] == "coord_membership"]
                     assert len(membership) == 1
-                    assert any(member["participant"]["id"] == ALICE
-                               for member in membership[0]["record"]["members"])
+                    participants = [member["participant"] for member in membership[0]["record"]["members"]]
+                    assert any(participant["principal_kind"] == "agent" and participant["principal_id"] == ALICE
+                               and set(participant["permissions"]) == {"receive", "send"}
+                               for participant in participants)
                     assert any(entry["source"] == "coord_attention" and entry["subject_id"] == ALICE
                                and entry["record"].get("recipient_cursor", {}).get("safe_cursor") == 7
                                for entry in value["rows"])
