@@ -882,7 +882,7 @@ def test_remaining_focused_commands_run_only_selected_crates_and_propagate_failu
     commands = tmp_path / "scripts"
     commands.mkdir()
     cargo = commands / "cargo_with_space.sh"
-    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest network_guard::trace_tests::case ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nexit "$RESULT"\n')
+    cargo.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\nprintf \'test agent_api::audit_tests::case ... ok\ntest agent_api::read_tests::case ... ok\ntest agent_api::agents_tests::case ... ok\ntest agent_api::declarations_tests::case ... ok\ntest agent_api::explain_tests::case ... ok\ntest agent_api::flow_details_tests::case ... ok\ntest agent_api::flows_tests::case ... ok\ntest agent_api::memory_tests::case ... ok\ntest agent_api::trace_tests::case ... ok\ntest tls::tests::case ... ok\ntest native_configuration_tests::case ... ok\ntest host_commands::boot_tests::case ... ok\ntest host_lifecycle::service_process::tests::case ... ok\ntest network_guard::trace_tests::case ... ok\ntest policy::watch::case ... ok\ntest service_catalog_tests::policy_watch::case ... ok\ntest policy_adoption_tests::case ... ok\ntest result: ok. 29 passed; 0 failed;\n\'\nexit "$RESULT"\n')
     cargo.chmod(0o755)
     calls = tmp_path / "calls"
     command_names = {step["name"] for step in select_ci_checks.focused_runtime_steps() if "run" in step}
@@ -1306,7 +1306,7 @@ def test_verifier_and_gateway_fixtures_select_their_required_jobs(history, paths
     (["proxy/src/policy/circuit_settings.rs", "proxy/src/http.rs"],
      {"circuit_tests", "rust", "runtime_private_tests"}, ["focused-pr"]),
     (["tests/proxy_contracts/test_operator_circuits.py", "proxy/Cargo.lock"],
-     {"circuit_tests", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests",
+     {"circuit_tests", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "coord_policy_tests",
       "project_tests", "project_launch_tests", "project_coord_tests", "delegated_expiry_tests", "runtime_private_tests", "component_tests",
       "gateway_refresh_tests", "circuit_unit_tests", "inspection_tests", "audit_tests", "archive_tests", "boot_tests",
       "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests"}, ["focused-pr", "macos-pr"]),
@@ -1394,6 +1394,7 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     assert "tests/test_codeql_selection.py tests/test_check_codeql.py" in focus["run"]
 
 
+@pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("paths,expected", [
     (["proxy/src/policy/budgets.rs"], {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
     (["proxy/src/policy/evaluation.rs"], {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
@@ -1446,7 +1447,7 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     ([".github/codeql/codeql-config.yml", "unclassified-build-input"], None),
 ])
 @pytest.mark.parametrize("with_website", [False, True])
-def test_native_routing_keeps_component_and_shared_consumers(history, paths, expected, with_website):
+def test_native_routing_keeps_component_and_shared_consumers(history, paths, expected, with_website, event):
     root, base = history
     if with_website:
         paths = [*paths, "website/index.html"]
@@ -1456,16 +1457,24 @@ def test_native_routing_keeps_component_and_shared_consumers(history, paths, exp
         write_candidate(changed)
     git(root, "add", ".")
     git(root, "commit", "-qm", "candidate")
+    # Pushes reuse the existing policy-only merge proof for these source and
+    # budget controls. A website change still needs its separate merge smoke.
+    policy_merge_paths = {
+        *(f"proxy/src/policy/{name}.rs" for name in ("budgets", "evaluation", "tests", "matching")),
+        *(f"tests/proxy_contracts/test_{name}.py" for name in ("agent_api_budgets", "connect_budgets", "operator_budgets")),
+    }
+    if event == "push" and len(paths) == 1 and paths[0] in policy_merge_paths:
+        expected = expected | {"policy_only_merge": "true"}
     if expected is None:
         with pytest.raises(subprocess.CalledProcessError) as failed:
-            run_native(root, base)
+            run_native(root, base, event)
         assert "unclassified CI input" in failed.value.stderr
         with pytest.raises(subprocess.CalledProcessError):
-            run_general(root, base)
+            run_general(root, base, event)
         return
-    assert run_native(root, base) == expected
+    assert run_native(root, base, event) == expected
     if with_website:
-        assert run_general(root, base)[0]["site"] == "true"
+        assert run_general(root, base, event)[0]["site"] == "true"
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
@@ -4192,6 +4201,116 @@ uv run --frozen pytest -q -s \
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("defect", [None, "command", "inputs", "job_environment"])
+def test_coord_accounting_reuses_the_existing_producer(history, event, defect):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    candidate = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
+    previous = copy.deepcopy(candidate)
+    additions = {"Count Coord authorization reads and compilations", "Retain Coord authorization accounting"}
+    job = previous["jobs"]["focused-pr"]
+    job["steps"] = [step for step in job["steps"] if step.get("name") not in additions]
+    build = next(step for step in job["steps"] if step.get("name") == "Build proxy for gateway and approval accounting")
+    build["run"] = r'''accounting_source="$RUNNER_TEMP/authorization-accounting-source"
+accounting_build="$RUNNER_TEMP/authorization-accounting-build"
+git worktree add --detach "$accounting_source" HEAD
+python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source"
+mkdir -p "$accounting_build"
+git -C "$accounting_source" diff > "$accounting_build/accounting-hooks.patch"
+CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \
+  scripts/cargo_with_space.sh build --release --locked --manifest-path "$accounting_source/proxy/Cargo.toml" \
+  -p safeyolo-proxy --bin safeyolo-proxy
+cp proxy/target/release/safeyolo-proxy "$accounting_build/safeyolo-proxy"
+'''
+    for step in job["steps"]:
+        if step.get("name") in {"Count gateway authorization reads and compilations", "Count approval authorization reads and compilations"}:
+            step["env"]["SAFEYOLO_NATIVE_ARTIFACTS"] = "${{ github.workspace }}/proxy/target/release"
+            step["env"]["SAFEYOLO_NATIVE_CLI"] = "${{ github.workspace }}/proxy/target/release/safeyolo"
+    path.write_text(yaml.dump(previous, Dumper=WORKFLOW_DUMPER))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "existing shared accounting producer")
+    base = git(root, "rev-parse", "HEAD")
+    current = candidate["jobs"]["focused-pr"]
+    coord = next(step for step in current["steps"] if step.get("name") == "Count Coord authorization reads and compilations")
+    if defect == "command":
+        coord["run"] += "other-command\n"
+    elif defect == "inputs":
+        coord["env"]["SAFEYOLO_NATIVE_ARTIFACTS"] = "other-input"
+    elif defect == "job_environment":
+        current["env"]["OTHER_SETTING"] = "changed"
+    path.write_text(yaml.dump(candidate, Dumper=WORKFLOW_DUMPER))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "reuse shared proxy for Coord accounting")
+    if defect in {"command", "inputs"}:
+        with pytest.raises(subprocess.CalledProcessError) as failed:
+            run_native(root, base, event)
+        assert "unclassified native workflow step addition" in failed.value.stderr
+        return
+    selected = run_native(root, base, event)
+    if defect:
+        assert all(selected.get(flag) == "true" for flag in select_ci_checks.FULL_NATIVE_CHECKS)
+        return
+    assert selected == {"rust": "true", "coord_policy_tests": "true"}
+    assert native_producers(selected, event) == ["focused-pr"]
+    for step in current["steps"]:
+        if step.get("name") in {"Count gateway authorization reads and compilations", "Count approval authorization reads and compilations"}:
+            assert step["env"]["SAFEYOLO_NATIVE_ARTIFACTS"] == "${{ github.workspace }}/proxy/target/release"
+            assert step["env"]["SAFEYOLO_NATIVE_CLI"] == "${{ github.workspace }}/proxy/target/release/safeyolo"
+    assert coord["env"]["SAFEYOLO_NATIVE_ARTIFACTS"] == "${{ runner.temp }}/authorization-accounting-build"
+    assert coord["env"]["SAFEYOLO_NATIVE_CLI"] == "${{ runner.temp }}/authorization-accounting-build/safeyolo"
+    assert "cargo" not in coord["run"]
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("paths,wanted", [
+    (["proxy/src/agent_api/coord.rs"], True),
+    (["proxy/src/agent_api/coord/work.rs"], True),
+    (["proxy/src/agent_api/coord/signals.rs"], True),
+    (["proxy/src/agent_api/coord/inventory.rs"], True),
+    (["proxy/src/agent_api/coord/outbox.rs"], True),
+    (["proxy/src/coord_rooms/work/automatic.rs"], True),
+    (["proxy/src/coord_rooms/signals.rs"], True),
+    (["proxy/src/factory/work.rs"], True),
+    (["tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py"], True),
+    (["tests/proxy_contracts/fixtures/policy_accounting/test_coord_policy.py"], True),
+    (["tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py"], True),
+    (["tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.rs"], True),
+    (["tests/proxy_contracts/fixtures/policy_accounting/policy_file_observer.c"], True),
+    pytest.param(["tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py"], False, id="approval-only"),
+    (["tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.md"], False),
+    (["proxy/src/policy/evaluation.rs"], False),
+    (["proxy/src/http.rs"], False),
+    (["proxy/coord/src/main.rs"], False),
+    (["proxy/src/desktop_present.rs"], False),
+    (["proxy/src/host_lifecycle/service_process.rs"], False),
+    (["docs/operator-guide.md"], False),
+    (["proxy/src/http.rs", "docs/operator-guide.md"], False),
+    (["proxy/src/agent_api/coord/work.rs", "proxy/src/http.rs"], True),
+])
+def test_coord_accounting_selects_authorization_inputs_without_unrelated_rust(history, event, paths, wanted):
+    root, base = history
+    for path in paths:
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        write_candidate(target)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "complete authorization accounting input change")
+    selected = run_native(root, base, event)
+    assert (selected.get("coord_policy_tests") == "true") == wanted
+    if paths == ["tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py"]:
+        assert selected == {"rust": "true"}
+        assert native_producers(selected, event) == ["focused-pr"]
+    steps = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr"]["steps"]
+    for name in ("Count Coord authorization reads and compilations", "Retain Coord authorization accounting"):
+        step = next(step for step in steps if step.get("name") == name)
+        condition = re.sub(r"needs\.native-changes\.outputs\.(\w+)",
+                           lambda match: repr(selected.get(match[1], "")), step["if"])
+        condition = condition.removeprefix("${{ ").removesuffix(" }}").replace("always()", "True")
+        assert bool(eval(condition.replace("&&", "and"), {"__builtins__": {}}, {})) == wanted
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("flag,name", [
     ("inspection_tests", "inspection"), ("audit_tests", "audit"),
     ("archive_tests", "guest archive"), ("boot_tests", "boot"),
@@ -4676,6 +4795,87 @@ def test_runtime_integration_step_builds_only_selected_targets_and_checks_discov
     assert upload['if'] == "always() && env.SAFEYOLO_RUNTIME_INTEGRATION_INPUTS_READY == 'true'"
     assert '${{ runner.temp }}/runtime-integration-inputs.tar.gz' in upload['with']['path']
     assert '${{ runner.temp }}/runtime-integration-tests.txt' in upload['with']['path']
+
+
+@pytest.mark.parametrize("missing", [None, "policy::watch", "service_catalog_tests::policy_watch", "policy_adoption_tests"])
+def test_private_runtime_step_selects_and_requires_policy_module_results(tmp_path, missing):
+    step = next(step for step in load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr"]["steps"]
+                if step.get("name") == "Test focused runtime logic")
+    modules = [
+        "agent_api::audit_tests", "agent_api::read_tests", "agent_api::agents_tests", "agent_api::declarations_tests",
+        "agent_api::explain_tests", "agent_api::flow_details_tests", "agent_api::flows_tests", "agent_api::memory_tests",
+        "agent_api::trace_tests", "tls::tests", "native_configuration_tests", "host_commands::boot_tests",
+        "host_lifecycle::service_process::tests", "network_guard::trace_tests", "policy::watch",
+        "service_catalog_tests::policy_watch", "policy_adoption_tests",
+    ]
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    cargo = scripts / "cargo_with_space.sh"
+    cargo.write_text(f"#!{sys.executable}\nimport json, sys\nfrom pathlib import Path\n"
+                     "args = sys.argv[1:]\nPath('calls.json').write_text(json.dumps(args))\n"
+                     "filters = args[args.index('--') + 1:]\n"
+                     f"for module in {modules!r}:\n"
+                     f" if module != {missing!r} and any(f in module + '::case' for f in filters):\n"
+                     "  print(f'test {module}::case ... ok')\n"
+                     "print('test result: ok. 1 passed; 0 failed;')\n")
+    cargo.chmod(0o755)
+    result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=tmp_path,
+                            env=dict(os.environ, RUST_SOURCE="false", COMPONENT_TESTS="false",
+                                     RUNTIME_PRIVATE_TESTS="true", RUNTIME_INTEGRATION_TESTS="false",
+                                     RUNNER_TEMP=str(tmp_path), BASH_ENV=os.devnull),
+                            capture_output=True, text=True, timeout=10)
+    assert (result.returncode == 0) == (missing is None), result.stdout + result.stderr
+    args = json.loads((tmp_path / "calls.json").read_text())
+    assert args[args.index("-p") + 1] == "safeyolo-proxy-runtime"
+    assert "--lib" in args and "--test" not in args
+    assert {"policy::watch::", "service_catalog_tests::policy_watch::", "policy_adoption_tests::"} <= set(args[args.index("--") + 1:])
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("select_checks", [run_native, run_general], ids=["native", "general"])
+@pytest.mark.parametrize("defect", [None, "missing_witness", "extra_command", "job_condition"])
+def test_policy_runtime_module_workflow_change_keeps_its_selected_consumer(history, event, select_checks, defect):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    current = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
+    before = copy.deepcopy(current)
+    runtime = next(step for step in before["jobs"]["focused-pr"]["steps"]
+                   if step.get("name") == "Test focused runtime logic")
+    runtime["run"] = runtime["run"].replace(
+        " policy::watch:: service_catalog_tests::policy_watch:: policy_adoption_tests::", "").replace(
+        " policy::watch service_catalog_tests::policy_watch policy_adoption_tests; do", "; do")
+    path.parent.mkdir(parents=True)
+    path.write_text(yaml.dump(before, Dumper=WORKFLOW_DUMPER, sort_keys=False))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "workflow before policy module selection")
+    base = git(root, "rev-parse", "HEAD")
+    job = current["jobs"]["focused-pr"]
+    runtime = next(step for step in job["steps"] if step.get("name") == runtime["name"])
+    if defect == "missing_witness":
+        runtime["run"] = runtime["run"].replace(" service_catalog_tests::policy_watch policy_adoption_tests; do", " policy_adoption_tests; do")
+    elif defect == "extra_command":
+        runtime["run"] += "cargo build --workspace\n"
+    elif defect == "job_condition":
+        job["if"] += " || true"
+    path.write_text(yaml.dump(current, Dumper=WORKFLOW_DUMPER, sort_keys=False))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "select policy modules and require their results")
+    selected = select_checks(root, base, event)
+    if select_checks is run_native:
+        if defect:
+            assert all(selected[flag] == "true" for flag in select_ci_checks.FULL_NATIVE_CHECKS)
+        else:
+            assert selected == {"runtime_private_tests": "true"}
+            changed = root / "proxy/src/http.rs"
+            changed.parent.mkdir(parents=True)
+            write_candidate(changed)
+            git(root, "add", "proxy/src/http.rs")
+            git(root, "commit", "-qm", "retain the source-selected runtime build")
+            assert run_native(root, base, event) == {"runtime_private_tests": "true", "rust": "true"}
+    else:
+        assert selected[0] == dict.fromkeys(select_ci_checks.CHECKS, "false") | {
+            "lint": "true", "native_input_tests": "true",
+        }
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])

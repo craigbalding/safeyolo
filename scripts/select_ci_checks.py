@@ -505,10 +505,28 @@ def private_component_test(path: str) -> str | None:
 
 FULL_NATIVE_CHECKS = (
     "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "delegated_expiry_tests",
-    "coord_tests", "project_tests", "project_launch_tests", "project_coord_tests",
+    "coord_tests", "coord_policy_tests", "project_tests", "project_launch_tests", "project_coord_tests",
     "runtime_private_tests", "component_tests", "gateway_refresh_tests", "circuit_unit_tests",
     *FOCUSED_COMPONENTS,
 )
+COORD_POLICY_INPUTS = {
+    "proxy/src/lib.rs", "proxy/src/policy_runtime.rs", "proxy/src/policy.rs",
+    "proxy/src/policy/native.rs", "proxy/src/policy/delegation.rs", "proxy/src/host_agents.rs",
+    "proxy/src/agent_api/coord.rs", "proxy/src/agent_api/coord/work.rs",
+    "proxy/src/agent_api/coord/signals.rs", "proxy/src/agent_api/coord/inventory.rs",
+    "proxy/src/agent_api/coord/outbox.rs", "proxy/src/coord_rooms/membership.rs",
+    "proxy/src/agent_api/coord/federation.rs", "proxy/src/agent_api/coord/operational.rs",
+    "proxy/src/coord_rooms/records.rs", "proxy/src/peer_support/operations.rs",
+    "proxy/src/coord_rooms/collaboration.rs", "proxy/src/coord_rooms/work.rs",
+    "proxy/src/coord_rooms/signals.rs", "proxy/src/factory/work.rs",
+}
+POLICY_ACCOUNTING_DIRECTORY = "tests/proxy_contracts/fixtures/policy_accounting/"
+COORD_POLICY_FIXTURES = {
+    POLICY_ACCOUNTING_DIRECTORY + name for name in (
+        "policy_accounting.py", "policy_accounting.rs", "policy_file_observer.c",
+        "test_accounting_guards.py", "test_coord_policy.py", "test_work_page.py", "test_policy_accounting.py",
+    )
+}
 
 
 def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
@@ -924,6 +942,24 @@ def added_component_test_checks(old: dict, new: dict) -> dict[str, bool] | None:
     return {"component_tests": True} | {known[step["name"]][0]: True for step in added}
 
 
+def policy_watch_runtime_tests_added(old: dict, new: dict) -> bool:
+    """Recognize the watcher modules and their required passing results."""
+    runtime = next((step for step in old.get("steps", []) if step.get("name") == "Test focused runtime logic"), {})
+    run = runtime.get("run", "")
+    replacements = (
+        ("active_policy_tests:: policy_runtime::tests::",
+         "active_policy_tests:: policy_runtime::tests:: policy::watch:: service_catalog_tests::policy_watch:: policy_adoption_tests::"),
+        ("network_guard::trace_tests; do",
+         "network_guard::trace_tests policy::watch service_catalog_tests::policy_watch policy_adoption_tests; do"),
+    )
+    for before, after in replacements:
+        if run.count(before) != 1:
+            return False
+        run = run.replace(before, after)
+    steps = [runtime | {"run": run} if step is runtime else step for step in old["steps"]]
+    return new == old | {"steps": steps}
+
+
 def shared_authorization_accounting_change(old: dict, new: dict) -> bool:
     """Match the gateway/approval move to one instrumented executable."""
     recipes = {step["name"]: step for step in focused_runtime_steps()}
@@ -955,12 +991,34 @@ uv run --frozen pytest -q -s \
             and old == new | {"steps": retained})
 
 
+def coord_policy_accounting_change(old: dict, new: dict) -> bool:
+    """Keep the new Coord controls in the existing Linux accounting producer."""
+    recipes = {step["name"]: step for step in focused_runtime_steps()}
+    additions = [recipes[name] for name in (
+        "Count Coord authorization reads and compilations", "Retain Coord authorization accounting",
+    )]
+    build = recipes["Build proxy for gateway and approval accounting"]
+    before_build = build | {"run": build["run"].replace(
+        "uv run --frozen pytest -q tests/proxy_contracts/fixtures/policy_accounting/test_accounting_guards.py\n", "",
+    )}
+    replacements = {build["name"]: before_build}
+    selected = [*additions, *(recipes[name] for name in replacements)]
+    if not all(new["steps"].count(step) == 1 for step in selected):
+        return False
+    retained = [replacements.get(step.get("name"), step) for step in new["steps"] if step not in additions]
+    return old == new | {"steps": retained}
+
+
 def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool) -> dict[str, bool] | None:
     """Map changed native jobs to their existing contract consumers."""
     desktop_checks = desktop_process_workflow_checks(key, old, new)
     if desktop_checks is not None:
         return desktop_checks
     if key == "focused-pr":
+        if coord_policy_accounting_change(old, new):
+            return {"rust": True, "coord_policy_tests": True}
+        if not changed_recipe and policy_watch_runtime_tests_added(old, new):
+            return {"runtime_private_tests": True}
         if shared_authorization_accounting_change(old, new):
             return {"rust": True, "policy_tests": True, "macos": True}
         known = support_policy_proof_steps()
@@ -1481,33 +1539,35 @@ def focused_runtime_steps() -> list[dict]:
       'run': 'scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p '
              'safeyolo-proxy --test gateway_workflow'},
      {'name': 'Build proxy for gateway and approval accounting',
-      'if': "needs.native-changes.outputs.rust == 'true'",
-      'run': 'accounting_source="$RUNNER_TEMP/authorization-accounting-source"\n'
-             'accounting_build="$RUNNER_TEMP/authorization-accounting-build"\n'
-             'git worktree add --detach "$accounting_source" HEAD\n'
-             'python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source"\n'
-             'mkdir -p "$accounting_build"\n'
-             'git -C "$accounting_source" diff > "$accounting_build/accounting-hooks.patch"\n'
-             'CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \\\n'
-             '  scripts/cargo_with_space.sh build --release --locked --manifest-path '
-             '"$accounting_source/proxy/Cargo.toml" \\\n'
-             '  -p safeyolo-proxy --bin safeyolo-proxy\n'
-             'cp proxy/target/release/safeyolo-proxy "$accounting_build/safeyolo-proxy"\n'},
+ 'if': "needs.native-changes.outputs.rust == 'true'",
+ 'run': 'accounting_source="$RUNNER_TEMP/authorization-accounting-source"\n'
+        'accounting_build="$RUNNER_TEMP/authorization-accounting-build"\n'
+        'git worktree add --detach "$accounting_source" HEAD\n'
+        'uv run --frozen pytest -q '
+        'tests/proxy_contracts/fixtures/policy_accounting/test_accounting_guards.py\n'
+        'python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source"\n'
+        'mkdir -p "$accounting_build"\n'
+        'git -C "$accounting_source" diff > "$accounting_build/accounting-hooks.patch"\n'
+        'CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \\\n'
+        '  scripts/cargo_with_space.sh build --release --locked --manifest-path '
+        '"$accounting_source/proxy/Cargo.toml" \\\n'
+        '  -p safeyolo-proxy --bin safeyolo-proxy\n'
+        'cp proxy/target/release/safeyolo-proxy "$accounting_build/safeyolo-proxy"\n'},
      {'name': 'Count gateway authorization reads and compilations',
-      'if': "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'",
-      'env': {'SAFEYOLO_NATIVE_ARTIFACTS': '${{ github.workspace }}/proxy/target/release',
-              'SAFEYOLO_NATIVE_CLI': '${{ github.workspace }}/proxy/target/release/safeyolo',
-              'SAFEYOLO_POLICY_ACCOUNTING_EXPECT': '1'},
-      'run': 'accounting_build="$RUNNER_TEMP/authorization-accounting-build"\n'
-             'accounting_results="$RUNNER_TEMP/gateway-accounting-results"\n'
-             'mkdir -p "$accounting_results"\n'
-             'cp "$accounting_build/accounting-hooks.patch" "$accounting_results/accounting-hooks.patch"\n'
-             'export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"\n'
-             'uv run --frozen pytest -q -s \\\n'
-             '  '
-             'tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py::test_gateway_grant_hits_and_misses_use_active_state '
-             '\\\n'
-             '  --basetemp "$accounting_results/tests"\n'},
+ 'if': "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'",
+ 'env': {'SAFEYOLO_NATIVE_ARTIFACTS': '${{ github.workspace }}/proxy/target/release',
+         'SAFEYOLO_NATIVE_CLI': '${{ github.workspace }}/proxy/target/release/safeyolo',
+         'SAFEYOLO_POLICY_ACCOUNTING_EXPECT': '1'},
+ 'run': 'accounting_build="$RUNNER_TEMP/authorization-accounting-build"\n'
+        'accounting_results="$RUNNER_TEMP/gateway-accounting-results"\n'
+        'mkdir -p "$accounting_results"\n'
+        'cp "$accounting_build/accounting-hooks.patch" "$accounting_results/accounting-hooks.patch"\n'
+        'export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"\n'
+        'uv run --frozen pytest -q -s \\\n'
+        '  '
+        'tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py::test_gateway_grant_hits_and_misses_use_active_state '
+        '\\\n'
+        '  --basetemp "$accounting_results/tests"\n'},
      {'name': 'Retain gateway authorization accounting',
       'if': "${{ always() && needs.native-changes.outputs.rust == 'true' && "
             "needs.native-changes.outputs.policy_tests == 'true' }}",
@@ -1528,19 +1588,19 @@ def focused_runtime_steps() -> list[dict]:
              '  -- --exact --ignored --nocapture | tee "$RUNNER_TEMP/approval-federation.txt"\n'
              'grep -Eq \'^test result: ok[.] 1 passed; 0 failed;\' "$RUNNER_TEMP/approval-federation.txt"\n'},
      {'name': 'Count approval authorization reads and compilations',
-      'if': "needs.native-changes.outputs.rust == 'true'",
-      'env': {'SAFEYOLO_NATIVE_ARTIFACTS': '${{ github.workspace }}/proxy/target/release',
-              'SAFEYOLO_NATIVE_CLI': '${{ github.workspace }}/proxy/target/release/safeyolo',
-              'SAFEYOLO_POLICY_ACCOUNTING_EXPECT': '1'},
-      'run': 'set -euo pipefail\n'
-             'accounting_build="$RUNNER_TEMP/authorization-accounting-build"\n'
-             'accounting_results="$RUNNER_TEMP/approval-accounting-results"\n'
-             'mkdir -p "$accounting_results"\n'
-             'cp "$accounting_build/accounting-hooks.patch" "$accounting_results/accounting-hooks.patch"\n'
-             'export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"\n'
-             'uv run --frozen pytest -q -s \\\n'
-             '  tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py \\\n'
-             '  --basetemp "$accounting_results/tests"\n'},
+ 'if': "needs.native-changes.outputs.rust == 'true'",
+ 'env': {'SAFEYOLO_NATIVE_ARTIFACTS': '${{ github.workspace }}/proxy/target/release',
+         'SAFEYOLO_NATIVE_CLI': '${{ github.workspace }}/proxy/target/release/safeyolo',
+         'SAFEYOLO_POLICY_ACCOUNTING_EXPECT': '1'},
+ 'run': 'set -euo pipefail\n'
+        'accounting_build="$RUNNER_TEMP/authorization-accounting-build"\n'
+        'accounting_results="$RUNNER_TEMP/approval-accounting-results"\n'
+        'mkdir -p "$accounting_results"\n'
+        'cp "$accounting_build/accounting-hooks.patch" "$accounting_results/accounting-hooks.patch"\n'
+        'export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"\n'
+        'uv run --frozen pytest -q -s \\\n'
+        '  tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py \\\n'
+        '  --basetemp "$accounting_results/tests"\n'},
      {'name': 'Retain approval authorization accounting',
       'if': "${{ always() && needs.native-changes.outputs.rust == 'true' }}",
       'uses': 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f',
@@ -1568,6 +1628,42 @@ def focused_runtime_steps() -> list[dict]:
         steps.append({"name": f"Test the affected {name} component after a shared build",
                       "if": f"needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.{flag} == 'true'" + guard,
                       "run": "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p " + packages})
+    steps.extend([{'name': 'Count Coord authorization reads and compilations',
+ 'if': "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_policy_tests == "
+       "'true'",
+ 'env': {'SAFEYOLO_NATIVE_ARTIFACTS': '${{ runner.temp }}/authorization-accounting-build',
+         'SAFEYOLO_NATIVE_CLI': '${{ runner.temp }}/authorization-accounting-build/safeyolo',
+         'SAFEYOLO_POLICY_ACCOUNTING_EXPECT': '1'},
+ 'run': 'set -euo pipefail\n'
+        'accounting_build="$RUNNER_TEMP/authorization-accounting-build"\n'
+        'accounting_results="$RUNNER_TEMP/coord-accounting-results"\n'
+        'mkdir -p "$accounting_results"\n'
+        'cp "$accounting_build/accounting-hooks.patch" "$accounting_results/"\n'
+        'cp proxy/target/release/{safeyolo,safeyolo-coord} "$accounting_build/"\n'
+        'printf \'Source: %s\\nProfile: production\\n\' "$SAFEYOLO_BUILD_REVISION" > '
+        '"$accounting_results/build.txt"\n'
+        'rustc -vV >> "$accounting_results/build.txt"\n'
+        'sha256sum "$accounting_build"/{safeyolo,safeyolo-coord,safeyolo-proxy} > '
+        '"$accounting_results/SHA256SUMS"\n'
+        'export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"\n'
+        'uv run --frozen pytest -q -s \\\n'
+        '  tests/proxy_contracts/fixtures/policy_accounting/test_coord_policy.py \\\n'
+        '  tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py \\\n'
+        '  --basetemp "$accounting_results/tests"\n'},
+     {'name': 'Retain Coord authorization accounting',
+ 'if': "${{ always() && needs.native-changes.outputs.rust == 'true' && "
+       "needs.native-changes.outputs.coord_policy_tests == 'true' }}",
+ 'uses': 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f',
+ 'with': {'name': 'coord-policy-accounting',
+          'path': '${{ runner.temp }}/coord-accounting-results/accounting-hooks.patch\n'
+                  '${{ runner.temp }}/coord-accounting-results/build.txt\n'
+                  '${{ runner.temp }}/coord-accounting-results/SHA256SUMS\n'
+                  '${{ runner.temp }}/coord-accounting-results/tests/**/coord-policy-accounting.json\n'
+                  '${{ runner.temp }}/coord-accounting-results/tests/**/work-page-accounting.json\n'
+                  '${{ runner.temp }}/coord-accounting-results/tests/**/work-regression-accounting.json\n'
+                  '${{ runner.temp }}/coord-accounting-results/tests/**/process.log\n',
+          'if-no-files-found': 'warn',
+          'retention-days': 7}}])
     return steps
 
 
@@ -2085,6 +2181,13 @@ def select(paths: list[str], *, assurance_fields: list[str] | None = None) -> di
 def classify_native_inputs(paths: list[str], base: str, head: str, event: str) -> tuple[list[str], dict, list[str] | None]:
     native_paths = [path for path in paths if is_native_input(path)]
     workflow_checks = focused_native_checks(native_paths, head)
+    if COORD_POLICY_FIXTURES.intersection(native_paths):
+        workflow_checks.update(rust=True, coord_policy_tests=True)
+    if any(path in COORD_POLICY_INPUTS or path.startswith(("proxy/src/coord_rooms/work/", "proxy/src/coord_rooms/signals/"))
+           for path in native_paths):
+        workflow_checks.update(rust=True, coord_policy_tests=True)
+    native_paths = [path for path in native_paths if path not in COORD_POLICY_FIXTURES
+                    and path != POLICY_ACCOUNTING_DIRECTORY + "policy_accounting.md"]
     workflow_checks.update({flag: True for path in native_paths for flag in RUNTIME_SHARED_TEST_INPUTS.get(path, ())})
     if runtime_integration_targets(native_paths):
         workflow_checks["runtime_integration_tests"] = True
