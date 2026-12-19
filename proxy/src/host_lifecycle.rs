@@ -3630,24 +3630,20 @@ mod tests {
             assert!(config.reload_id.is_none());
             assert_eq!(std::fs::metadata(&path).unwrap().ino(), before.ino());
             assert_eq!(std::fs::read(&path).unwrap(), original);
-            let changed = sync_agent_listener_config(
-                Some(("alice", Some("10.0.0.2"))),
-                PolicySource::Saved,
-            )
-            .await
-            .unwrap()
-            .unwrap();
+            let changed =
+                sync_agent_listener_config(Some(("alice", Some("10.0.0.2"))), PolicySource::Saved)
+                    .await
+                    .unwrap()
+                    .unwrap();
             assert_eq!(changed.listeners.len(), 1);
             assert!(changed.reload_id.is_some());
             let published = std::fs::read(&path).unwrap();
             let before = std::fs::metadata(&path).unwrap();
-            let repeated = sync_agent_listener_config(
-                Some(("alice", Some("10.0.0.2"))),
-                PolicySource::Saved,
-            )
-            .await
-            .unwrap()
-            .unwrap();
+            let repeated =
+                sync_agent_listener_config(Some(("alice", Some("10.0.0.2"))), PolicySource::Saved)
+                    .await
+                    .unwrap()
+                    .unwrap();
             assert_eq!(repeated.reload_id, changed.reload_id);
             assert_eq!(std::fs::metadata(&path).unwrap().ino(), before.ino());
             assert_eq!(std::fs::read(&path).unwrap(), published);
