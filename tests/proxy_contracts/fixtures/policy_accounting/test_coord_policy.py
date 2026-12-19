@@ -20,9 +20,13 @@ import tomlkit
 from tests.proxy_contracts import test_native_policy_cli
 from tests.proxy_contracts.fixtures.policy_accounting.test_policy_accounting import (
     API,
+    accounting_ports,
     assert_coord_authorization,
     assert_coord_reconciliation,
+    assert_known_policy_load,
     configure_policy_observers,
+    coord_start_arguments,
+    event_clock_ns,
     measure,
     rows,
     selected_inputs,
@@ -40,7 +44,7 @@ from tests.proxy_contracts.harness import connection, request
 from tests.proxy_contracts.test_codex_approval_fallback import _routing_run
 from tests.proxy_contracts.test_native_policy_cli import AGENT_TOKEN, native_instance
 
-pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux policy accounting observers")
+pytestmark = pytest.mark.skipif(sys.platform not in {"linux", "darwin"}, reason="Linux and macOS policy observers")
 ALICE, BOB = "ag-" + "a" * 32, "ag-" + "b" * 32
 ROOM = "/api/coord/rooms/activated-policy"
 
@@ -72,6 +76,113 @@ def wait_for_reconciliation(native_log, pid, start, cycles, *, notification=Fals
         time.sleep(0.05)
 
 
+@pytest.mark.skipif(os.environ.get("SAFEYOLO_POLICY_ACCOUNTING_EXPECT") != "1",
+                    reason="requires the exact instrumented proxy")
+def test_notification_targets_and_diagnostic_rooms_keep_activated_metadata(tmp_path, monkeypatch):
+    native_log, file_log = configure_policy_observers(tmp_path, monkeypatch)
+    report = {"measurements": []}
+    try:
+        with native_instance(tmp_path, SMALL, source_fixture=True, link_binaries=True, guest_assets=False,
+                             agent_api=True, admin_port=accounting_ports()[1]) as instance, _routing_run(instance) as alice:
+            bob = bind_bob(alice)
+            report["inputs"] = selected_inputs(instance)
+            instance.environment["PATH"] += os.pathsep + os.defpath
+
+            def cli(*arguments):
+                result = instance.cli("coord", *arguments, timeout=60)
+                assert result.returncode == 0, result.stderr
+                return json.loads(result.stdout)
+
+            cli(*coord_start_arguments())
+            try:
+                room = cli("room", "create", "metadata-active")["room_id"]
+                cli("grant", "metadata-active", "bob")
+                pending = instance.agent_api("alice", "/api/coord/request-access", method="POST", body={
+                    "room_name": "metadata-active", "permissions": ["receive", "send"],
+                    "operation_id": "metadata-room-access",
+                })
+                instance.admin("POST", f'/admin/approvals/{pending["approval_id"]}',
+                               {"decision": "approve", "option": "run"})
+                instance.agent_api("alice", "/api/coord/rooms/metadata-active/join", method="POST")
+                supervisor = alice / "home/.safeyolo"
+                supervisor.mkdir(parents=True)
+                (supervisor / "coord-supervisor.json").write_text(json.dumps({
+                    "agent_name": "alice", "rooms": ["metadata-active"], "coordinators": ["bob"],
+                }))
+                (supervisor / "coord-supervisor-state.json").write_text(json.dumps({
+                    "schema": "safeyolo.coord-supervisor/v1", "harness": "codex", "thread_id": None,
+                    "safe_cursor": 7, "recent_attention_ids": [], "in_flight": [], "awaiting_handoffs": [],
+                    "briefs": {}, "consecutive_failures": 0, "owned_process": None,
+                    "repair_selection": None, "phase": "idle",
+                }))
+                identity = (instance.root / "data/instance_id").read_text().strip()
+                grant = {"expected_revision": None, "grant": {
+                    "instance_id": identity, "support": {"name": "bob", "agent_id": BOB},
+                    "targets": [{"name": "alice", "agent_id": ALICE}], "guest_admin": False,
+                    "guest_logs": [], "lifecycle": [], "notifications": ["observation_health"],
+                    "signal_rooms": [], "expires_at": None, "acknowledgment": None,
+                }}
+                path = instance.root / "support.json"
+                path.write_text(json.dumps(grant))
+                preview = instance.cli("support", "preview", "metadata", "--file", str(path), "--json")
+                assert preview.returncode == 0, preview.stderr
+                preview = json.loads(preview.stdout)
+                grant["grant"] = preview["after"]
+                grant["grant"]["acknowledgment"] = preview["acknowledgment"]
+                grant["authority"] = preview["authority"]
+                path.write_text(json.dumps(grant))
+                applied = instance.cli("support", "apply", "metadata", "--file", str(path), "--json")
+                assert applied.returncode == 0, applied.stderr
+                pending = instance.agent_api("bob", "/support/diagnostics/requests", method="POST", body={
+                    "operation_id": "metadata-diagnostics", "instance_id": identity, "subjects": ["alice"],
+                    "scope": {"audit": False, "runtime": False, "system_categories": [],
+                              "rooms": [{"room_id": room, "history": False, "membership": True, "attention": True}],
+                              "history": {"since": None, "until": None, "future": True}, "snapshot": False},
+                    "expires_at": None, "reason": "Observe the selected synthetic room and recipient",
+                })
+                approval = pending["approval_id"]
+                reviewed = instance.admin("GET", f"/admin/approvals/{approval}")
+                instance.admin("POST", f"/admin/approvals/{approval}", {
+                    "decision": "approve", "option": "diagnostics",
+                    "expected_selection_revision": reviewed["result"]["selection_revision"],
+                })
+                assert_known_policy_load(native_log, file_log, instance.process.pid, True)
+                instance.policy.write_text("[invalid")
+
+                def observe():
+                    start = event_clock_ns()
+                    deadline = time.monotonic() + 20
+                    while not any(kind == "coord_handler" and site == "coord:operational_target"
+                                  for kind, site in rows(native_log, instance.process.pid, start)):
+                        assert time.monotonic() < deadline, "active notification target was not observed"
+                        time.sleep(0.05)
+                    value = instance.agent_api("bob", "/support/diagnostics/query", method="POST", body={
+                        "operation_id": "metadata-query", "grant": approval, "limit": 200,
+                    })
+                    report["diagnostic_result"] = value
+                    membership = [entry for entry in value["rows"] if entry["source"] == "coord_membership"]
+                    assert len(membership) == 1
+                    assert any(member["participant"]["id"] == ALICE
+                               for member in membership[0]["record"]["members"])
+                    assert any(entry["source"] == "coord_attention" and entry["subject_id"] == ALICE
+                               and entry["record"].get("recipient_cursor", {}).get("safe_cursor") == 7
+                               for entry in value["rows"])
+
+                measured = measure(instance, native_log, file_log, "active_notification_and_diagnostic_metadata",
+                                   observe, repetitions=1)
+                report["measurements"].append(measured)
+                assert_coord_reconciliation(measured, {"diagnostic_room": 1}, {"diagnostic_room": 1})
+                assert measured["hook_sites"].get("coord_handler:coord:operational_target", 0) > 0
+                report["limits"] = "Controlled backend identity; operational probe availability is not guest health proof."
+            finally:
+                cli("stop")
+                shutil.rmtree(bob)
+    finally:
+        output = tmp_path / "coord-metadata-accounting.json"
+        output.write_text(json.dumps(report, indent=2) + "\n")
+        print(f"Coord metadata accounting: {output}")
+
+
 @pytest.mark.parametrize("source", [SMALL, STRUCTURED], ids=["small", "structured"])
 def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, monkeypatch, source):
     native_log, file_log = configure_policy_observers(tmp_path, monkeypatch)
@@ -80,7 +191,7 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
     report = {"instrumented": instrumented, "measurements": []}
     try:
         with native_instance(tmp_path, source, source_fixture=True, link_binaries=True,
-                             guest_assets=False, agent_api=True) as instance, _routing_run(instance) as alice:
+                             guest_assets=False, agent_api=True, admin_port=accounting_ports()[1]) as instance, _routing_run(instance) as alice:
             report["inputs"] = selected_inputs(instance)
             # Reuse the controlled backend for both current-run identities, as
             # in delegated_approvals::bound_runs. This does not boot a guest.
@@ -92,9 +203,7 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                 assert result.returncode == 0, result.stderr
                 return json.loads(result.stdout)
 
-            start = ["start"]
-            if binary := os.environ.get("SAFEYOLO_COORD_NATS_BINARY"):
-                start += ["--binary", binary]
+            start = coord_start_arguments()
             cli(*start)
             try:
                 report["proxy_version"] = report["inputs"]["safeyolo-proxy"]["version"]
@@ -102,7 +211,7 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                     cycles = {"approval_reconcile": 2, "operational_reconcile": 1, "outbox_reconcile": 3}
                     idle = measure(instance, native_log, file_log, "idle_reconciliation",
                                    lambda: wait_for_reconciliation(native_log, instance.process.pid,
-                                                                   time.monotonic_ns(), cycles),
+                                                                   event_clock_ns(), cycles),
                                    repetitions=1)
                     report["measurements"].append(idle)
                     assert_coord_reconciliation(idle, cycles, {"approval_page": 2})
@@ -201,9 +310,9 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                     assert activated["status"] == "active"
 
                 def measured(label, action, repetitions=1, handlers=None):
-                    start = time.monotonic_ns()
+                    start = event_clock_ns()
                     result = measure(instance, native_log, file_log, label, action, repetitions=repetitions)
-                    hooks = rows(native_log, instance.process.pid, start, time.monotonic_ns())
+                    hooks = rows(native_log, instance.process.pid, start, event_clock_ns())
                     counts = Counter(kind for kind, site in hooks if site.startswith("coord:"))
                     result["coord_authorization"] = {key: counts[key] for key in ("read", "parse", "compile")}
                     result["coord_config_parses"] = counts["config_parse"]
@@ -224,7 +333,7 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
                     sent.append(result["sequence"])
 
                 def send_batch():
-                    start = time.monotonic_ns()
+                    start = event_clock_ns()
                     measured("delegated_100_sends", send, repetitions=100)
                     if instrumented:
                         wait_for_reconciliation(native_log, instance.process.pid, start,
@@ -388,13 +497,14 @@ def test_local_coord_uses_activated_policy_with_delegated_membership(tmp_path, m
         print(f"Coord policy accounting: {output}")
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="uses the Linux host executor fixture")
 def test_direction_automatic_work_and_withheld_results_use_activated_policy(tmp_path, monkeypatch):
     native_log, file_log = configure_policy_observers(tmp_path, monkeypatch)
     instrumented = os.environ.get("SAFEYOLO_POLICY_ACCOUNTING_EXPECT") == "1"
     report = {"instrumented": instrumented, "measurements": []}
     try:
         with native_instance(tmp_path, SMALL, source_fixture=True, link_binaries=True,
-                             guest_assets=False, agent_api=True) as instance, _routing_run(instance) as alice:
+                             guest_assets=False, agent_api=True, admin_port=accounting_ports()[1]) as instance, _routing_run(instance) as alice:
             bob = bind_bob(alice)
             report["inputs"] = selected_inputs(instance)
             instance.environment["PATH"] += os.pathsep + os.defpath
@@ -530,7 +640,7 @@ independent=true
                 instance.policy.write_text("[invalid")
 
                 def withheld():
-                    start = time.monotonic_ns()
+                    start = event_clock_ns()
                     page = instance.agent_api("alice", "/api/coord/attention/wait?since=0&limit=200&timeout=0.1")
                     assert all(item["object_id"] != approval for item in page["edges"])
                     status, _, raw = request(instance.paths["alice"], API + f"/api/coord/attention/{edge[0]}/object",

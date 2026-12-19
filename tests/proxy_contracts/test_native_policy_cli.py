@@ -18,6 +18,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import tomllib
@@ -398,7 +399,8 @@ class NativeInstance:
 @contextmanager
 def native_instance(directory, source=DENY, *, services=False, parent_proxy=None, agent_api=False,
                     capture=False, extra_config="", platform_assets=None, agent_addresses=None, service_sources=None,
-                    source_fixture=False, link_binaries=False, guest_assets=True, guest_binaries=GUEST_BINARIES):
+                    source_fixture=False, link_binaries=False, guest_assets=True, guest_binaries=GUEST_BINARIES,
+                    admin_port=0):
     artifacts, guest_artifacts, profile = native_inputs()
     root = directory / "installed"
     installation_started = time.monotonic()
@@ -423,10 +425,14 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
                 # Read-only fixture binaries can share disk blocks with their
                 # matching producer. Keep ordinary copies for fixtures that
                 # mutate executables, and for inputs on another filesystem.
-                if link_binaries and source.stat().st_dev == destination.parent.stat().st_dev:
+                if link_binaries and sys.platform != "darwin" and source.stat().st_dev == destination.parent.stat().st_dev:
                     os.link(source, destination)
                 else:
                     shutil.copy2(source, destination)
+                    if link_binaries and sys.platform == "darwin":
+                        # Darwin has no /proc/PID/exe running-image handle.
+                        # Keep a private, read-only copy for path/digest checks.
+                        destination.chmod(destination.stat().st_mode & ~0o222)
 
             # A controlled guest transport needs native commands and source
             # assets, but consumes neither an installed package nor runsc.
@@ -477,7 +483,7 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
             paths = {name: str(Path(sockets) / f"{name}.sock") for name in ("alice", "bob")}
             if agent_addresses is not None:
                 paths = {name: str(Path(sockets) / f"{name}.sock") for name in agent_addresses}
-            configuration = (f'admin_port = 0\nflow_store_enabled = {str(capture).lower()}\n'
+            configuration = (f'admin_port = {admin_port}\nflow_store_enabled = {str(capture).lower()}\n'
                              f'agent_api_enabled = {str(services or agent_api).lower()}\n')
             if parent_proxy:
                 configuration += f'parent_proxy = {json.dumps(parent_proxy)}\n'

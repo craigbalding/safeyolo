@@ -444,7 +444,7 @@ async fn collect(
             });
         }
     }
-    let client = state.read().ok().map(|s| s.coord.clone());
+    let client = state.read().ok().map(|s| s.coord.with_runtime(Some(state)));
     if !scope.rooms.is_empty() || scope.system_categories.iter().any(|s| s == "coord_health") {
         if let Some(client) = client {
             sources.extend(client.diagnostic_evidence(grant).await);

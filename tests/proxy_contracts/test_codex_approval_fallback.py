@@ -13,11 +13,11 @@ import subprocess
 import sys
 import time
 from contextlib import contextmanager
-from pathlib import Path
 
 import pytest
 import tomlkit
 
+from tests.blackbox.harness.process_identity import process_start_token
 from tests.proxy_contracts.harness import read_events, request
 from tests.proxy_contracts.test_authority_consistency import _connect, _peers
 from tests.proxy_contracts.test_native_policy_cli import native_instance
@@ -38,22 +38,39 @@ agent_id="ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 '''
 
 
+def start_routing_backend(root, generation):
+    """Start a controlled identity child; no guest or isolation is claimed."""
+    if sys.platform == "darwin":
+        binary = root / "bin/safeyolo-vm"
+        binary.parent.mkdir(exist_ok=True)
+        source = root / "waiting-backend.c"
+        source.write_text('#include <unistd.h>\nint main(void) { char c; while (read(0, &c, 1) > 0) {} return 0; }\n')
+        subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", str(source), "-o", str(binary)], check=True)
+        # The existing delegated fixture shares one child between two managed
+        # identities. Each Darwin verifier requires its own control argument.
+        arguments = [str(binary)]
+        for name in ("alice", "bob"):
+            arguments += ["--control-socket", str(root / f"data/vm-control/{name}.sock")]
+        return subprocess.Popen(arguments, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return subprocess.Popen(
+        ["runsc-sandbox", "-c", "read line", f"--root={root / 'run'}", "boot", f"safeyolo-{generation}"],
+        executable="/bin/sh", stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+
+
 @contextmanager
 def _routing_run(instance, generation="0123456789abcdef0123456789abcdef"):
     # This existing sentry-shaped process contract supplies a controlled run
     # identity. It does not claim a booted guest or namespace isolation.
     agent = instance.root / "agents/alice"
     (agent / "config-share").mkdir(parents=True)
-    backend = subprocess.Popen(
-        ["runsc-sandbox", "-c", "read line", f"--root={instance.root / 'run'}", "boot", f"safeyolo-{generation}"],
-        executable="/bin/sh", stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
+    backend = start_routing_backend(instance.root, generation)
     try:
-        birth = Path(f"/proc/{backend.pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
-        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        token = process_start_token(backend.pid)
+        assert token, "controlled backend birth is unavailable"
         (agent / "runtime.json").write_text(json.dumps({
             "name": "alice", "agent_id": "ag-" + "a" * 32, "run_id": generation, "state": "running",
-            "backend_pid": backend.pid, "backend_token": f"linux:{boot}:{backend.pid}:{birth}",
+            "backend_pid": backend.pid, "backend_token": token,
         }))
         (agent / "config-share/host-launch-context.json").write_text(json.dumps({
             "agent_id": "ag-" + "a" * 32, "generation": generation,
