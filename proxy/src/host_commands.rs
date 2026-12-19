@@ -39,9 +39,12 @@ pub async fn prepare_proxy(config: &mut crate::Config) -> Result<(), Error> {
     if let Some(path) = config.native_config_path.clone() {
         host_platform::in_config(path.clone(), async {
             let mut timing = crate::startup_timings::StartupTimings::new("listener_preparation");
-            *config = host_lifecycle::sync_agent_listener_config(None)
-                .await?
-                .ok_or("proxy configuration disappeared during listener reconciliation")?;
+            *config = host_lifecycle::sync_agent_listener_config(
+                None,
+                host_lifecycle::PolicySource::Saved,
+            )
+            .await?
+            .ok_or("proxy configuration disappeared during listener reconciliation")?;
             timing.record("projection");
             Ok::<_, Error>(())
         })
@@ -843,11 +846,13 @@ async fn stop_services(force: bool) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) async fn restore_attachments(config: &mut crate::Config) -> Result<(), Error> {
+pub(crate) async fn restore_attachments(
+    config: &mut crate::Config,
+    agents: &[host_agents::Agent],
+) -> Result<(), Error> {
     let root = host_platform::config_dir();
     // Reconstruct only the owned per-agent projection. Explicit operator
     // listeners retain their existing owner and configuration.
-    let agents = host_agents::list()?;
     config.listeners.retain(|listener| {
         !host_platform::is_managed_agent_listener(listener)
             || agents.iter().any(|agent| agent.name == listener.agent_id)
@@ -873,7 +878,7 @@ pub(crate) async fn restore_attachments(config: &mut crate::Config) -> Result<()
         )
         .ok()
         .flatten();
-        let Some(ip) = current_attachment_ip(&agent, &observed, run.as_ref(), context.as_ref())
+        let Some(ip) = current_attachment_ip(agent, &observed, run.as_ref(), context.as_ref())
         else {
             continue;
         };

@@ -71,7 +71,7 @@ fn execution_uses_active_schedule_and_still_validates_the_adopted_spec() {
                 .enable_all()
                 .build()
                 .unwrap()
-                .block_on(check_active_schedule_and_adopted_spec())
+                .block_on(Box::pin(check_active_schedule_and_adopted_spec()))
         })
         .unwrap()
         .join()

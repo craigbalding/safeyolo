@@ -1906,11 +1906,11 @@ pub(super) async fn start_inner(
         }
         let prepared: Result<(), Error> = async {
             crate::host_runs::save(&agent.name, &run)?;
-            sync_agent_listeners(Some((&agent.name, Some(&ip)))).await
+            sync_agent_listeners(Some((&agent.name, Some(&ip))), source).await
         }
         .await;
         if let Err(error) = prepared {
-            if let Err(rollback) = rollback_preboot_start(agent, &run).await {
+            if let Err(rollback) = rollback_preboot_start_with_policy(agent, &run, source).await {
                 return Err(format!("{error}; preboot rollback failed: {rollback}").into());
             }
             return Err(error);
@@ -1926,7 +1926,9 @@ pub(super) async fn start_inner(
             ) {
                 Ok(child) => child,
                 Err(error) => {
-                    if let Err(rollback) = rollback_preboot_start(agent, &run).await {
+                    if let Err(rollback) =
+                        rollback_preboot_start_with_policy(agent, &run, source).await
+                    {
                         return Err(format!("{error}; preboot rollback failed: {rollback}").into());
                     }
                     return Err(error.into());
@@ -1946,7 +1948,9 @@ pub(super) async fn start_inner(
             #[cfg(target_os = "linux")]
             let error = match error {
                 crate::host_platform::LinuxStartError::BeforeBackend(error) => {
-                    if let Err(rollback) = rollback_preboot_start(agent, &run).await {
+                    if let Err(rollback) =
+                        rollback_preboot_start_with_policy(agent, &run, source).await
+                    {
                         return Err(format!("{error}; preboot rollback failed: {rollback}").into());
                     }
                     return Err(error.into());
@@ -1954,7 +1958,7 @@ pub(super) async fn start_inner(
                 crate::host_platform::LinuxStartError::Backend(error) => error,
             };
             let mut failures = Vec::new();
-            if let Err(rollback) = sync_agent_listeners(Some((&agent.name, None))).await {
+            if let Err(rollback) = sync_agent_listeners(Some((&agent.name, None)), source).await {
                 failures.push(format!("listener rollback failed: {rollback}"));
             }
             if !failures.is_empty() {
@@ -2073,6 +2077,14 @@ pub(super) async fn start_inner(
 // this known preboot record active.
 // A changed record or generation no longer belongs to this failed start.
 pub async fn rollback_preboot_start(agent: &Agent, run: &Value) -> Result<(), Error> {
+    rollback_preboot_start_with_policy(agent, run, PolicySource::Saved).await
+}
+
+async fn rollback_preboot_start_with_policy(
+    agent: &Agent,
+    run: &Value,
+    source: PolicySource<'_>,
+) -> Result<(), Error> {
     let Some(saved) = crate::host_runs::read(&agent.name)? else {
         return Ok(());
     };
@@ -2089,7 +2101,7 @@ pub async fn rollback_preboot_start(agent: &Agent, run: &Value) -> Result<(), Er
     #[cfg(target_os = "linux")]
     crate::host_runs::require_absent_preboot_controls(&agent.name)?;
     std::fs::remove_file(crate::host_runs::path(&agent.name))?;
-    sync_agent_listeners(Some((&agent.name, None))).await
+    sync_agent_listeners(Some((&agent.name, None)), source).await
 }
 
 /// Reuse a live launch without selecting another launcher.
@@ -2402,12 +2414,14 @@ fn tmux_session() -> Result<String, Error> {
 
 pub(crate) async fn sync_agent_listeners(
     change: Option<(&str, Option<&str>)>,
+    source: PolicySource<'_>,
 ) -> Result<(), Error> {
-    sync_agent_listener_config(change).await.map(|_| ())
+    sync_agent_listener_config(change, source).await.map(|_| ())
 }
 
 pub(crate) async fn sync_agent_listener_config(
     change: Option<(&str, Option<&str>)>,
+    source: PolicySource<'_>,
 ) -> Result<Option<crate::Config>, Error> {
     let path = crate::host_platform::config_path();
     if !path.is_file() {
@@ -2424,14 +2438,14 @@ pub(crate) async fn sync_agent_listener_config(
             .await??;
     timing.record("locks");
     let cwd = crate::host_platform::config_dir();
-    let source = std::fs::read(&path)?;
+    let bytes = std::fs::read(&path)?;
     let native = path
         .extension()
         .is_some_and(|extension| extension == "toml");
     let mut current: crate::Config = if native {
-        crate::native_config::from_source(&path, std::str::from_utf8(&source)?)?
+        crate::native_config::from_source(&path, std::str::from_utf8(&bytes)?)?
     } else {
-        serde_json::from_slice(&source)?
+        serde_json::from_slice(&bytes)?
     };
     let mut config = serde_json::to_value(&current)?;
     timing.record("configuration_read");
@@ -2469,7 +2483,7 @@ pub(crate) async fn sync_agent_listener_config(
     // the proxy from its first instruction. A failed boot removes its listener
     // without discarding an uncertain backend record. No separate map is written.
     timing.record("retained_listeners");
-    crate::host_commands::restore_attachments(&mut current).await?;
+    crate::host_commands::restore_attachments(&mut current, &source.agents()?).await?;
     if let Some((name, ip)) = change {
         current.listeners.retain(|entry| {
             entry.agent_id != name || !crate::host_platform::is_managed_agent_listener(entry)
@@ -2952,7 +2966,7 @@ async fn stop_locked(
         run["state"] = "stopped".into();
         crate::host_runs::save(&agent.name, &run)?;
     }
-    sync_agent_listeners(Some((&agent.name, None))).await?;
+    sync_agent_listeners(Some((&agent.name, None)), source).await?;
     crate::host_events::write(
         &agent.name,
         "agent.stopped",
@@ -3605,23 +3619,32 @@ mod tests {
         crate::host_platform::in_instance(temp.path().to_owned(), async {
             let original = std::fs::read(&path).unwrap();
             let before = std::fs::metadata(&path).unwrap();
-            let config = sync_agent_listener_config(None).await.unwrap().unwrap();
+            let config = sync_agent_listener_config(None, PolicySource::Saved)
+                .await
+                .unwrap()
+                .unwrap();
             assert!(config.listeners.is_empty());
             assert!(config.reload_id.is_none());
             assert_eq!(std::fs::metadata(&path).unwrap().ino(), before.ino());
             assert_eq!(std::fs::read(&path).unwrap(), original);
-            let changed = sync_agent_listener_config(Some(("alice", Some("10.0.0.2"))))
-                .await
-                .unwrap()
-                .unwrap();
+            let changed = sync_agent_listener_config(
+                Some(("alice", Some("10.0.0.2"))),
+                PolicySource::Saved,
+            )
+            .await
+            .unwrap()
+            .unwrap();
             assert_eq!(changed.listeners.len(), 1);
             assert!(changed.reload_id.is_some());
             let published = std::fs::read(&path).unwrap();
             let before = std::fs::metadata(&path).unwrap();
-            let repeated = sync_agent_listener_config(Some(("alice", Some("10.0.0.2"))))
-                .await
-                .unwrap()
-                .unwrap();
+            let repeated = sync_agent_listener_config(
+                Some(("alice", Some("10.0.0.2"))),
+                PolicySource::Saved,
+            )
+            .await
+            .unwrap()
+            .unwrap();
             assert_eq!(repeated.reload_id, changed.reload_id);
             assert_eq!(std::fs::metadata(&path).unwrap().ino(), before.ino());
             assert_eq!(std::fs::read(&path).unwrap(), published);
@@ -3629,7 +3652,7 @@ mod tests {
                 crate::native_config::read(&path).unwrap().reload_id,
                 repeated.reload_id
             );
-            let removed = sync_agent_listener_config(Some(("alice", None)))
+            let removed = sync_agent_listener_config(Some(("alice", None)), PolicySource::Saved)
                 .await
                 .unwrap()
                 .unwrap();

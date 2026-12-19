@@ -187,7 +187,9 @@ def instrument(root: Path, *, scheduler: bool = False) -> dict[str, int]:
                 };''', 1)
     if scheduler:
         # Task-local scopes follow these futures across waits. Spawned broker
-        # consumers and explicit setup/activation keep their own scopes.
+        # consumers and explicit setup/activation keep their own scopes. Box
+        # each measured body so these wrappers do not multiply its stack size
+        # in the private unoptimized test executable.
         for relative, function, indent, scope in (
             ("jobs/scheduled.rs", "poll", "    ", "jobs_poll"),
             ("jobs/scheduled.rs", "execute", "", "job_execution"),
@@ -201,8 +203,8 @@ def instrument(root: Path, *, scheduler: bool = False) -> dict[str, int]:
             source, count = re.subn(
                 pattern,
                 lambda match: (
-                    match[1] + f'\n{indent}    crate::policy_accounting::scheduler_scope("{scope}", async {{'
-                    + match[2] + f"{indent}    }}).await\n" + match[3]
+                    match[1] + f'\n{indent}    crate::policy_accounting::scheduler_scope("{scope}", Box::pin(async {{'
+                    + match[2] + f"{indent}    }})).await\n" + match[3]
                 ),
                 source, count=1, flags=re.MULTILINE | re.DOTALL,
             )

@@ -75,6 +75,12 @@ async fn admitted_cutoff_survives_policy_removal_but_cannot_stop_a_replacement_r
         let serialized = serde_json::to_value(&agent).unwrap();
         assert_eq!(serialized["id"], "worker");
         assert!(serialized.get("agent_id").is_none());
+        let explicit_socket = root.path().join("operator.sock");
+        let managed = host_platform::agent_proxy_listener("worker", "10.0.0.2");
+        let listeners = format!(
+            "[[listeners]]\nagent_id='operator'\nsocket_path='{}'\n[[listeners]]\nagent_id='worker'\nsocket_path='{}'\n",
+            explicit_socket.display(), managed.socket_path.display()
+        );
         // Retain a verified dead backend while exercising the live host command.
         let mut backend = tokio::process::Command::new("/bin/sleep")
             .arg("30").kill_on_drop(true).spawn().unwrap();
@@ -86,6 +92,7 @@ async fn admitted_cutoff_survives_policy_removal_but_cannot_stop_a_replacement_r
         for (index, (captured, replacement)) in [
             (None, false), (None, true), (Some(&serialized), false), (Some(&serialized), true),
         ].into_iter().enumerate() {
+            std::fs::write(root.path().join("config.toml"), &listeners).unwrap();
             std::fs::write(&path, source).unwrap();
             crate::apply_native_policy(&runtime, source).unwrap();
             let event = json!({"agent_id":"worker","activation_id":format!("activation-{index}-{replacement}"),"run_id":run_id,
@@ -125,12 +132,15 @@ async fn admitted_cutoff_survives_policy_removal_but_cannot_stop_a_replacement_r
             }
             drop(lock);
             let result = waiting.await.unwrap();
+            let listeners = crate::native_config::read(&root.path().join("config.toml")).unwrap().listeners;
+            assert!(listeners.iter().any(|entry| entry.agent_id == "operator" && entry.socket_path == explicit_socket));
             let retained = retained(root.path(), "worker").unwrap().unwrap();
             assert!(retained["cutoff_attempted_at"].is_number());
             if replacement {
                 let error = result.unwrap_err().to_string();
                 assert!(error.contains("cutoff does not identify the current sandbox run"), "{error}");
                 assert_eq!(crate::host_runs::read("worker").unwrap().unwrap(), current_run);
+                assert!(listeners.iter().any(|entry| entry.agent_id == "worker"));
                 assert!(command.try_wait().unwrap().is_none());
                 command.kill().await.unwrap();
                 command.wait().await.unwrap();
@@ -140,6 +150,7 @@ async fn admitted_cutoff_survives_policy_removal_but_cannot_stop_a_replacement_r
                 assert_eq!(retained["phase"], "stopped");
                 assert_eq!(retained["stop_reason"], "mandatory_cutoff");
                 assert_eq!(retained["resources_released"], true);
+                assert_eq!(listeners.len(), 1, "cutoff removes the owned listener and preserves the explicit listener");
                 let run = crate::host_runs::read("worker").unwrap().unwrap();
                 assert_eq!(run["run_id"], run_id);
                 assert_eq!(run["state"], "stopped");
