@@ -2424,6 +2424,13 @@ jobs:
               environment.write(f'SAFEYOLO_NATS_TLS_TEST_BINARY={binary}\n')
           PYTHON
 
+      - name: Install the pinned Rust toolchain
+        if: needs.native-changes.outputs.rust == 'true'
+        working-directory: proxy
+        run: |
+          rustup show active-toolchain
+          printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+
       - name: Download built Linux production inputs
         if: needs.native-changes.outputs.rust == 'true'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -3029,13 +3036,14 @@ jobs:
             --config profile.release.package.safeyolo-proxy.opt-level=0 \
             --manifest-path "$accounting_source/proxy/Cargo.toml" \
             -p safeyolo-proxy --bin safeyolo-proxy
+          cp "$RUNNER_TEMP/production-host"/{safeyolo,safeyolo-coord} "$accounting_build/"
           cp proxy/target/release/safeyolo-proxy "$accounting_build/safeyolo-proxy"
 
       - name: Count gateway authorization reads and compilations
         if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'
         env:
-          SAFEYOLO_NATIVE_ARTIFACTS: ${{ runner.temp }}/production-host
-          SAFEYOLO_NATIVE_CLI: ${{ runner.temp }}/production-host/safeyolo
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ runner.temp }}/authorization-accounting-build
+          SAFEYOLO_NATIVE_CLI: ${{ runner.temp }}/authorization-accounting-build/safeyolo
           SAFEYOLO_POLICY_ACCOUNTING_EXPECT: '1'
         run: |
           accounting_build="$RUNNER_TEMP/authorization-accounting-build"
@@ -3061,8 +3069,8 @@ jobs:
       - name: Count approval authorization reads and compilations
         if: needs.native-changes.outputs.rust == 'true'
         env:
-          SAFEYOLO_NATIVE_ARTIFACTS: ${{ runner.temp }}/production-host
-          SAFEYOLO_NATIVE_CLI: ${{ runner.temp }}/production-host/safeyolo
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ runner.temp }}/authorization-accounting-build
+          SAFEYOLO_NATIVE_CLI: ${{ runner.temp }}/authorization-accounting-build/safeyolo
           SAFEYOLO_POLICY_ACCOUNTING_EXPECT: '1'
         run: |
           set -euo pipefail

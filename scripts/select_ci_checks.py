@@ -1675,11 +1675,12 @@ def focused_runtime_steps() -> list[dict]:
              '  --config profile.release.package.safeyolo-proxy.opt-level=0 \\\n'
              '  --manifest-path "$accounting_source/proxy/Cargo.toml" \\\n'
              '  -p safeyolo-proxy --bin safeyolo-proxy\n'
+             'cp "$RUNNER_TEMP/production-host"/{safeyolo,safeyolo-coord} "$accounting_build/"\n'
              'cp proxy/target/release/safeyolo-proxy "$accounting_build/safeyolo-proxy"\n'},
      {'name': 'Count gateway authorization reads and compilations',
  'if': "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'",
- 'env': {'SAFEYOLO_NATIVE_ARTIFACTS': '${{ runner.temp }}/production-host',
-         'SAFEYOLO_NATIVE_CLI': '${{ runner.temp }}/production-host/safeyolo',
+ 'env': {'SAFEYOLO_NATIVE_ARTIFACTS': '${{ runner.temp }}/authorization-accounting-build',
+         'SAFEYOLO_NATIVE_CLI': '${{ runner.temp }}/authorization-accounting-build/safeyolo',
          'SAFEYOLO_POLICY_ACCOUNTING_EXPECT': '1'},
  'run': 'accounting_build="$RUNNER_TEMP/authorization-accounting-build"\n'
         'accounting_results="$RUNNER_TEMP/gateway-accounting-results"\n'
@@ -1715,8 +1716,8 @@ def focused_runtime_steps() -> list[dict]:
              'grep -Eq \'^test result: ok[.] 1 passed; 0 failed;\' "$RUNNER_TEMP/approval-federation.txt"\n'},
      {'name': 'Count approval authorization reads and compilations',
  'if': "needs.native-changes.outputs.rust == 'true'",
- 'env': {'SAFEYOLO_NATIVE_ARTIFACTS': '${{ runner.temp }}/production-host',
-         'SAFEYOLO_NATIVE_CLI': '${{ runner.temp }}/production-host/safeyolo',
+ 'env': {'SAFEYOLO_NATIVE_ARTIFACTS': '${{ runner.temp }}/authorization-accounting-build',
+         'SAFEYOLO_NATIVE_CLI': '${{ runner.temp }}/authorization-accounting-build/safeyolo',
          'SAFEYOLO_POLICY_ACCOUNTING_EXPECT': '1'},
  'run': 'set -euo pipefail\n'
         'accounting_build="$RUNNER_TEMP/authorization-accounting-build"\n'

@@ -4253,8 +4253,8 @@ def test_coord_accounting_reuses_the_existing_producer(history, event, work_witn
     )
     for step in job["steps"]:
         if step.get("name") in {"Count gateway authorization reads and compilations", "Count approval authorization reads and compilations"}:
-            step["env"]["SAFEYOLO_NATIVE_ARTIFACTS"] = "${{ runner.temp }}/production-host"
-            step["env"]["SAFEYOLO_NATIVE_CLI"] = "${{ runner.temp }}/production-host/safeyolo"
+            step["env"]["SAFEYOLO_NATIVE_ARTIFACTS"] = "${{ runner.temp }}/authorization-accounting-build"
+            step["env"]["SAFEYOLO_NATIVE_CLI"] = "${{ runner.temp }}/authorization-accounting-build/safeyolo"
     path.write_text(yaml.dump(previous, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "existing shared accounting producer")
@@ -4291,8 +4291,8 @@ def test_coord_accounting_reuses_the_existing_producer(history, event, work_witn
     assert native_producers(selected, event) == ["focused-pr"]
     for step in current["steps"]:
         if step.get("name") in {"Count gateway authorization reads and compilations", "Count approval authorization reads and compilations"}:
-            assert step["env"]["SAFEYOLO_NATIVE_ARTIFACTS"] == "${{ runner.temp }}/production-host"
-            assert step["env"]["SAFEYOLO_NATIVE_CLI"] == "${{ runner.temp }}/production-host/safeyolo"
+            assert step["env"]["SAFEYOLO_NATIVE_ARTIFACTS"] == "${{ runner.temp }}/authorization-accounting-build"
+            assert step["env"]["SAFEYOLO_NATIVE_CLI"] == "${{ runner.temp }}/authorization-accounting-build/safeyolo"
     assert coord["env"]["SAFEYOLO_NATIVE_ARTIFACTS"] == "${{ runner.temp }}/authorization-accounting-build"
     assert coord["env"]["SAFEYOLO_NATIVE_CLI"] == "${{ runner.temp }}/authorization-accounting-build/safeyolo"
     assert "cargo" not in coord["run"]
