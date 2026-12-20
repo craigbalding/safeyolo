@@ -1007,6 +1007,29 @@ def test_pi_gateway_selection_reaches_native_launcher_without_fallback(tmp_path:
     assert arguments.count(b"--provider") == 1
     assert arguments[arguments.index(b"--provider") + 1] == b"user-choice"
 
+    # Pi owns the explicit configuration directory. Broken home defaults must
+    # not block it or inject a provider that the selected directory lacks.
+    alternate = tmp_path / "other Pi profile"
+    alternate.mkdir()
+    (alternate / "settings.json").write_text(json.dumps({"defaultProvider": "user-choice", "defaultModel": "user-model"}))
+    Path(env["TEST_PI_EXEC_LOG"]).unlink()
+    selected = subprocess.run(
+        [str(home / ".safeyolo-command"), "--agent-dir", str(alternate), "--print", "fixture"],
+        env=env, capture_output=True, text=True,
+    )
+    assert selected.returncode == 0, selected.stderr
+    arguments = Path(env["TEST_PI_EXEC_LOG"]).read_bytes().split(b"\0")
+    assert arguments[arguments.index(b"--agent-dir") + 1] == os.fsencode(alternate)
+    assert b"--provider" not in arguments
+    assert b"--model" not in arguments
+
+    literal = subprocess.run(
+        [str(home / ".safeyolo-command"), "--print", "--", "--agent-dir", str(alternate)],
+        env=env, capture_output=True, text=True,
+    )
+    assert literal.returncode != 0
+    assert "No fallback was selected" in literal.stderr
+
 
 @pytest.mark.parametrize("cancel", [False, True])
 def test_pi_gateway_first_launch_terminal_selection(tmp_path: Path, cancel: bool) -> None:

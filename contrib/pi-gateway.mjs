@@ -217,7 +217,7 @@ export async function main(args) {
     }
     if (args[0] === 'selection') {
         const nativeArgs = args.slice(1);
-        const explicit = ['--provider', '--model', '--session', '--session-id', '--continue', '-c', '--resume', '-r', '--list-models', '--help', '-h', '--version', '-v', '--export'];
+        const explicit = ['--agent-dir', '--provider', '--model', '--session', '--session-id', '--continue', '-c', '--resume', '-r', '--list-models', '--help', '-h', '--version', '-v', '--export'];
         const command = ['auth', 'mcp', 'install', 'remove', 'uninstall', 'update', 'list', 'config'].includes(nativeArgs[0]);
         if (command || nativeArgs.slice(0, nativeArgs.includes('--') ? nativeArgs.indexOf('--') : undefined).some(arg => explicit.includes(arg))) {
             process.stdout.write('\0\0');
