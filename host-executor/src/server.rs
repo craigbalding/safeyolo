@@ -43,6 +43,32 @@ fn unavailable(error: impl std::fmt::Display) -> Refusal {
     }
 }
 
+#[cfg(unix)]
+pub(crate) fn protected_path_metadata(path: &Path) -> Result<fs::Metadata, Refusal> {
+    #[cfg(target_os = "linux")]
+    {
+        // virtiofs path attributes can disagree with an opened descriptor. Use
+        // the descriptor for access checks and the path only for identity.
+        // O_PATH observes metadata without requiring directory read access or
+        // opening a device/FIFO for I/O. O_NOFOLLOW pins a symlink itself.
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(path)
+            .map_err(unavailable)?;
+        let metadata = file.metadata().map_err(unavailable)?;
+        let observed = fs::symlink_metadata(path).map_err(unavailable)?;
+        require(
+            (metadata.dev(), metadata.ino()) == (observed.dev(), observed.ino()),
+            RefusalCode::Unavailable,
+            "protected path changed while opening it",
+        )?;
+        Ok(metadata)
+    }
+    #[cfg(not(target_os = "linux"))]
+    fs::symlink_metadata(path).map_err(unavailable)
+}
+
 /// Protect the path and its parents. A workload cannot replace target inputs by
 /// renaming a file in a writable parent, following a symlink or adding an alias.
 #[cfg(unix)]
@@ -55,7 +81,7 @@ pub(crate) fn protected(path: &Path, directory: bool) -> Result<PathBuf, Refusal
     )?;
     let uid = unsafe { libc::geteuid() };
     for parent in canonical.ancestors() {
-        let meta = fs::symlink_metadata(parent).map_err(unavailable)?;
+        let meta = protected_path_metadata(parent)?;
         require(
             (meta.uid() == 0 || meta.uid() == uid)
                 && (meta.mode() & 0o022 == 0 || meta.is_dir() && meta.mode() & 0o1000 != 0),
@@ -63,7 +89,7 @@ pub(crate) fn protected(path: &Path, directory: bool) -> Result<PathBuf, Refusal
             "configuration/state parents must prevent replacement by another account; writable shared parents require the sticky bit",
         )?;
     }
-    let meta = fs::symlink_metadata(path).map_err(unavailable)?;
+    let meta = protected_path_metadata(path)?;
     require(
         if directory {
             meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0
@@ -809,6 +835,142 @@ fn request(stream: &mut impl Read, max: u64) -> Result<(String, Vec<u8>), Refusa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    fn protected_root() -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!(
+            "host-protected-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        root.canonicalize().unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn protected_paths_preserve_private_modes_links_and_types() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let root = protected_root();
+        let state = root.join("state");
+        fs::create_dir(&state).unwrap();
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+        let config = root.join("config.json");
+        fs::write(&config, b"{}").unwrap();
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(protected(&state, true).unwrap(), state);
+        assert_eq!(protected(&config, false).unwrap(), config);
+        assert!(protected(&state, false).is_err());
+        assert!(protected(&config, true).is_err());
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o710)).unwrap();
+        assert!(protected(&state, true).is_err());
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(protected(&state, true).is_err());
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o1777)).unwrap();
+        assert!(protected(&state, true).is_ok());
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::hard_link(&config, root.join("config-alias.json")).unwrap();
+        assert!(protected(&config, false).is_err());
+        fs::remove_file(root.join("config-alias.json")).unwrap();
+        symlink(&state, root.join("state-link")).unwrap();
+        assert!(protected(&root.join("state-link"), true).is_err());
+        symlink(&root, root.join("parent-link")).unwrap();
+        assert!(protected(&root.join("parent-link/state"), true).is_err());
+        assert!(protected(&config, false).is_ok());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a C compiler for controlled path-versus-descriptor metadata"]
+    fn protected_paths_use_descriptor_attributes_when_path_owner_differs() {
+        if let Some(path) = std::env::var_os("SAFEYOLO_TEST_PATH_METADATA") {
+            let path = PathBuf::from(path);
+            let observed = fs::symlink_metadata(&path).unwrap();
+            let opened = fs::File::open(&path).unwrap().metadata().unwrap();
+            assert_ne!(observed.uid(), opened.uid());
+            if std::env::var_os("SAFEYOLO_TEST_PATH_INODE_MISMATCH").is_some() {
+                assert_ne!(observed.ino(), opened.ino());
+                assert!(
+                    protected(&path, true)
+                        .unwrap_err()
+                        .message
+                        .contains("protected path changed while opening it")
+                );
+            } else {
+                assert_eq!(observed.ino(), opened.ino());
+                assert_eq!(observed.dev(), opened.dev());
+                protected(&path, true).unwrap();
+                let ledger = Ledger::open(
+                    &path,
+                    "fixture",
+                    LedgerLimits {
+                        jobs: 1,
+                        mutation_records: 2,
+                        output_bytes: 4096,
+                        database_bytes: 128 * 1024,
+                        request_bytes: 4096,
+                    },
+                )
+                .unwrap();
+                drop(ledger);
+                // Every path observation remains stale. No lookup refresh is
+                // needed for either the path guard or the ledger to validate.
+                assert_ne!(fs::symlink_metadata(&path).unwrap().uid(), opened.uid());
+            }
+            return;
+        }
+        use std::{os::unix::fs::PermissionsExt, process::Command};
+        let root = protected_root();
+        let state = root.join("state");
+        fs::create_dir(&state).unwrap();
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+        let library = root.join("path-metadata.so");
+        let compilation = Command::new("cc")
+            .args(["-shared", "-fPIC", "-Wall", "-Wextra", "-Werror"])
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/path_metadata.c"))
+            .arg("-o")
+            .arg(&library)
+            .arg("-ldl")
+            .output()
+            .unwrap();
+        assert!(
+            compilation.status.success(),
+            "{}",
+            String::from_utf8_lossy(&compilation.stderr)
+        );
+        for mismatch in [false, true] {
+            let mut child = Command::new(std::env::current_exe().unwrap());
+            child
+                .args([
+                    "--exact",
+                    "server::tests::protected_paths_use_descriptor_attributes_when_path_owner_differs",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env("LD_PRELOAD", &library)
+                .env("SAFEYOLO_TEST_PATH_METADATA", &state)
+                .env_remove("SAFEYOLO_TEST_PATH_INODE_MISMATCH");
+            if mismatch {
+                child.env("SAFEYOLO_TEST_PATH_INODE_MISMATCH", "1");
+            }
+            let output = child.output().unwrap();
+            assert!(
+                output.status.success(),
+                "inode mismatch={mismatch}: {}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn bounded_http_framing_preserves_signed_bytes_and_rejects_ambiguous_lengths() {
         let data = b"POST /v1/host-execution/job HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}";
