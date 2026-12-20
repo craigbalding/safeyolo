@@ -2819,6 +2819,50 @@ def test_a_push_build_cannot_publish_a_nightly(monkeypatch):
     nightly.producer_for_source(42, 'master', NIGHTLY_SOURCE)
 
 
+@pytest.mark.parametrize("conclusion", ["success", "failure"])
+def test_nightly_publish_retry_uses_the_retained_producer_attempt(tmp_path, monkeypatch, conclusion):
+    platform = "linux-arm64"
+    retained_run = {"id": 42, "head_branch": "master", "head_sha": NIGHTLY_SOURCE}
+    artifact = {"name": f"nightly-host-{platform}-production", "expired": False,
+                "digest": "sha256:" + "d" * 64, "workflow_run": retained_run}
+    producer_run = {**retained_run, "event": "schedule", "path": nightly.packages.HOST_WORKFLOW}
+    runs = {"actions/runs/42": {**producer_run, "run_attempt": 2},
+            "actions/runs/42/attempts/1": {**producer_run, "run_attempt": 1}}
+    monkeypatch.setattr(nightly.packages, "gh", runs.__getitem__)
+
+    def list_original_jobs(endpoint, field):
+        assert endpoint == "actions/runs/42/attempts/1/jobs?per_page=100"
+        assert field == "jobs"
+        return [{"id": 101, "name": "guest-inputs (arm64) / build",
+                 "status": "completed", "conclusion": conclusion}]
+
+    def read_retained_zip(selected, destination, names):
+        assert selected == artifact
+        assert set(names) == {"safeyolo-linux-arm64-production.tar.gz",
+                              "safeyolo-linux-arm64-production-guest-download.tar.gz",
+                              "SHA256SUMS", "build.json"}
+        (destination / "build.json").write_text(json.dumps({"producer": {"run_attempt": 1}}))
+
+    def verify_retained_archive(selected, destination, actual_platform, branch):
+        assert selected["producer"] == {
+            "repository": nightly.REPO, "workflow": nightly.packages.HOST_WORKFLOW,
+            "run_id": 42, "run_attempt": 1, "job_id": 101,
+        }
+        assert actual_platform == platform and branch == "master"
+        assert (destination / "build.json").is_file()
+
+    monkeypatch.setattr(nightly.packages, "pages", list_original_jobs)
+    monkeypatch.setattr(nightly.packages, "download_artifact", read_retained_zip)
+    monkeypatch.setattr(nightly.packages, "verify_host", verify_retained_archive)
+    nightly.producer_for_source(42, "master", NIGHTLY_SOURCE)
+    if conclusion == "failure":
+        with pytest.raises(ValueError, match="producer job did not complete successfully"):
+            nightly.retain_package([artifact], tmp_path / "host", platform, "master", NIGHTLY_SOURCE, 42)
+    else:
+        build = nightly.retain_package([artifact], tmp_path / "host", platform, "master", NIGHTLY_SOURCE, 42)
+        assert build["producer"]["run_attempt"] == 1
+
+
 def test_publish_verifies_all_assets_before_making_release_latest(tmp_path, monkeypatch):
     path = tmp_path / 'host.tar.gz'
     path.write_bytes(b'host archive')

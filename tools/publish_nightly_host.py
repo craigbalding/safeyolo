@@ -85,22 +85,47 @@ def pending_run(draft: dict | None, source: str, run_id: int) -> int:
     return original_run
 
 
+def retain_package(artifacts: list[dict], directory: Path, platform: str, branch: str,
+                   source: str, run_id: int) -> dict:
+    name = f"nightly-host-{platform}-production"
+    matches = [artifact for artifact in artifacts if artifact["name"] == name and not artifact["expired"]]
+    if len(matches) != 1:
+        raise ValueError(f"Expected one available production artifact for {platform}")
+    artifact = matches[0]
+    run = artifact["workflow_run"]
+    if (run["id"], run["head_sha"], run["head_branch"]) != (run_id, source, branch):
+        raise ValueError(f"{platform} artifact differs from the selected nightly")
+
+    archive = f"safeyolo-{platform}-production"
+    packages.digest(artifact["digest"])
+    directory.mkdir()
+    packages.download_artifact(artifact, directory, [
+        f"{archive}.tar.gz", f"{archive}-guest-download.tar.gz", "SHA256SUMS", "build.json",
+    ])
+    build = json.loads((directory / "build.json").read_bytes())
+    # A publisher-only retry increments the run's attempt but retains the original package ZIP.
+    attempt = build["producer"]["run_attempt"]
+    producer = {"repository": REPO, "workflow": packages.HOST_WORKFLOW,
+                "run_id": run_id, "run_attempt": attempt}
+    architecture = platform.rsplit("-", 1)[1]
+    job_key = "macos-host" if platform == "darwin-arm64" else "build"
+    job_name = f"guest-inputs ({architecture}) / {job_key}"
+    job = packages.verify_producer({**producer, "job_name": job_name}, source, packages.HOST_WORKFLOW, branch)
+    packages.verify_host({**artifact, "producer": {**producer, "job_id": job["id"]}}, directory, platform, branch)
+    return build
+
+
 def prepare_assets(directory: Path, branch: str, source: str, run_id: int) -> dict[str, Path]:
     checkout = subprocess.check_output(["git", "-C", packages.ROOT, "rev-parse", "HEAD"], text=True).strip()
     if checkout != source:
         raise ValueError("Release bootstrap must come from the selected source checkout")
-    command("run", "download", str(run_id), "--repo", REPO,
-            "--pattern", "nightly-host-*-production", "--dir", str(directory))
+    artifacts = packages.pages(f"actions/runs/{run_id}/artifacts?per_page=100", "artifacts")
     assets = {}
     sums = []
     for platform in packages.PLATFORMS:
-        artifact = packages.select_host(platform, branch, run_id)
-        folder = directory / artifact["name"]
-        host = packages.verify_host(artifact, folder, platform, branch)
-        if host["source_revision"] != source:
-            raise ValueError(f"{platform} package differs from the selected source")
+        folder = directory / platform
+        receipt = retain_package(artifacts, folder, platform, branch, source, run_id)
         metadata = folder / "build.json"
-        receipt = json.loads(metadata.read_text())
         for archive in (receipt["archive"], receipt["guest_download"]):
             name = archive["name"]
             assets[name] = folder / name
