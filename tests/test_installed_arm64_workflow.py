@@ -137,7 +137,7 @@ def test_manual_route_separates_acquisition_and_pins_read_only_qualification():
     assert preparation == "tests/blackbox/prepare-systrap-host.sh"
     source_preparation = next(item for item in nightly["jobs"]["systrap"]["steps"]
                               if item.get("name") == "Prepare the supported systrap host")
-    assert source_preparation["run"] == "tests/blackbox/prepare-systrap-host.sh"
+    assert source_preparation["run"].strip() == "tests/blackbox/prepare-retained-systrap-host.sh"
 
 
 @pytest.fixture
