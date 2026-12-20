@@ -392,7 +392,7 @@ pub(crate) async fn capability_observation(
         Value::Null
     };
     json!({"observation":"current","observed_at_ms":crate::policy::current_time_ms(),
-        "definition_version":env!("SAFEYOLO_DEFINITION_VERSION"),"grant_revision":grant.revision(),
+        "definition_version":crate::definition_version(),"grant_revision":grant.revision(),
         "policy_revision":current.policy_hash(),"supported":true,"granted":active && permitted,
         "requestable":true,"request_route":"operator support preview/apply",
         "prohibited":active && !permitted,"unavailable":unavailable,
