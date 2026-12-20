@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 from scripts import diagnose_ci_apt, select_ci_checks
+from tools import publish_nightly_host as nightly
 from tools.assurance.blackbox_changes import referenced_helpers
 
 # Use the safe C emitter for large workflow fixtures when available.
@@ -2762,3 +2763,122 @@ def test_dependency_parser_completion_keeps_five_modules_in_the_runtime_package(
         "request_completion_h1::", "request_completion_h2::", "response_completion_h1::",
         "response_completion_h2::", "response_head_capture::", "--test-threads=1", "--nocapture",
     ]
+
+
+NIGHTLY_SOURCE = 'a' * 40
+PREVIOUS_NIGHTLY_SOURCE = 'b' * 40
+
+
+@pytest.mark.parametrize(('status', 'should_publish'), [('ahead', True), ('behind', False)])
+def test_latest_moves_only_forward(monkeypatch, status, should_publish):
+    monkeypatch.setattr(nightly, 'latest', lambda: {'tag_name': f'host-{PREVIOUS_NIGHTLY_SOURCE}'})
+    monkeypatch.setattr(nightly, 'command', lambda *args: json.dumps({'status': status}))
+    assert nightly.newer_than_latest(NIGHTLY_SOURCE) is should_publish
+
+
+def test_same_commit_does_not_publish_again(monkeypatch):
+    monkeypatch.setattr(nightly, 'latest', lambda: {'tag_name': f'host-{NIGHTLY_SOURCE}'})
+    assert nightly.newer_than_latest(NIGHTLY_SOURCE) is False
+
+
+def test_incomplete_or_different_draft_asset_is_not_published(tmp_path):
+    archive = tmp_path / 'host.tar.gz'
+    archive.write_bytes(b'host archive')
+    assets = {archive.name: archive}
+    assert nightly.missing_assets([], assets) == [archive.name]
+    published = {'name': archive.name, 'state': 'uploaded', 'size': archive.stat().st_size,
+                 'digest': f'sha256:{nightly.sha256(archive)}'}
+    assert not nightly.missing_assets([published], assets)
+    with pytest.raises(ValueError, match='differs'):
+        nightly.missing_assets([{**published, 'digest': 'sha256:' + '0' * 64}], assets)
+
+
+def test_existing_nightly_is_the_only_automatic_publisher():
+    job = rust_workflow()["jobs"]["publish-nightly-host"]
+    assert job['needs'] == 'guest-inputs'
+    assert "github.event_name == 'schedule'" in job['if']
+    assert 'github.event.repository.default_branch' in job['if']
+    assert job['permissions'] == {'actions': 'read', 'contents': 'write'}
+
+
+def test_owned_draft_resumes_original_nightly():
+    draft = {'isDraft': True, 'isPrerelease': False, 'targetCommitish': NIGHTLY_SOURCE,
+             'body': nightly.release_notes(NIGHTLY_SOURCE, 123)}
+    assert nightly.pending_run(draft, NIGHTLY_SOURCE, 456) == 123
+    with pytest.raises(ValueError, match='not created'):
+        nightly.pending_run({**draft, 'body': 'Manual draft'}, NIGHTLY_SOURCE, 456)
+
+
+def test_a_push_build_cannot_publish_a_nightly(monkeypatch):
+    run = {'event': 'push', 'head_branch': 'master', 'head_sha': NIGHTLY_SOURCE,
+           'path': nightly.packages.HOST_WORKFLOW}
+    monkeypatch.setattr(nightly.packages, 'gh', lambda _: run)
+    with pytest.raises(ValueError, match='scheduled default-branch'):
+        nightly.producer_for_source(42, 'master', NIGHTLY_SOURCE)
+    run['event'] = 'schedule'
+    nightly.producer_for_source(42, 'master', NIGHTLY_SOURCE)
+
+
+@pytest.mark.parametrize("conclusion", ["success", "failure"])
+def test_nightly_publish_retry_uses_the_retained_producer_attempt(tmp_path, monkeypatch, conclusion):
+    platform = "linux-arm64"
+    retained_run = {"id": 42, "head_branch": "master", "head_sha": NIGHTLY_SOURCE}
+    artifact = {"name": f"nightly-host-{platform}-production", "expired": False,
+                "digest": "sha256:" + "d" * 64, "workflow_run": retained_run}
+    producer_run = {**retained_run, "event": "schedule", "path": nightly.packages.HOST_WORKFLOW}
+    runs = {"actions/runs/42": {**producer_run, "run_attempt": 2},
+            "actions/runs/42/attempts/1": {**producer_run, "run_attempt": 1}}
+    monkeypatch.setattr(nightly.packages, "gh", runs.__getitem__)
+
+    def list_original_jobs(endpoint, field):
+        assert endpoint == "actions/runs/42/attempts/1/jobs?per_page=100"
+        assert field == "jobs"
+        return [{"id": 101, "name": "guest-inputs (arm64) / build",
+                 "status": "completed", "conclusion": conclusion}]
+
+    def read_retained_zip(selected, destination, names):
+        assert selected == artifact
+        assert set(names) == {"safeyolo-linux-arm64-production.tar.gz",
+                              "safeyolo-linux-arm64-production-guest-download.tar.gz",
+                              "SHA256SUMS", "build.json"}
+        (destination / "build.json").write_text(json.dumps({"producer": {"run_attempt": 1}}))
+
+    def verify_retained_archive(selected, destination, actual_platform, branch):
+        assert selected["producer"] == {
+            "repository": nightly.REPO, "workflow": nightly.packages.HOST_WORKFLOW,
+            "run_id": 42, "run_attempt": 1, "job_id": 101,
+        }
+        assert actual_platform == platform and branch == "master"
+        assert (destination / "build.json").is_file()
+
+    monkeypatch.setattr(nightly.packages, "pages", list_original_jobs)
+    monkeypatch.setattr(nightly.packages, "download_artifact", read_retained_zip)
+    monkeypatch.setattr(nightly.packages, "verify_host", verify_retained_archive)
+    nightly.producer_for_source(42, "master", NIGHTLY_SOURCE)
+    if conclusion == "failure":
+        with pytest.raises(ValueError, match="producer job did not complete successfully"):
+            nightly.retain_package([artifact], tmp_path / "host", platform, "master", NIGHTLY_SOURCE, 42)
+    else:
+        build = nightly.retain_package([artifact], tmp_path / "host", platform, "master", NIGHTLY_SOURCE, 42)
+        assert build["producer"]["run_attempt"] == 1
+
+
+def test_publish_verifies_all_assets_before_making_release_latest(tmp_path, monkeypatch):
+    path = tmp_path / 'host.tar.gz'
+    path.write_bytes(b'host archive')
+    tag = f'host-{NIGHTLY_SOURCE}'
+    asset = {'name': path.name, 'state': 'uploaded', 'size': path.stat().st_size,
+             'digest': f'sha256:{nightly.sha256(path)}'}
+    draft = {'isDraft': True, 'isPrerelease': False, 'targetCommitish': NIGHTLY_SOURCE,
+             'body': nightly.release_notes(NIGHTLY_SOURCE, 42), 'assets': []}
+    views = iter((None, draft, {**draft, 'assets': [asset]}))
+    monkeypatch.setattr(nightly, 'release_view', lambda _: next(views))
+    monkeypatch.setattr(nightly, 'newer_than_latest', lambda _: True)
+    monkeypatch.setattr(nightly, 'latest', lambda: {'tag_name': tag, 'draft': False, 'prerelease': False,
+                                                    'assets': [asset], 'html_url': 'https://example.test/release'})
+    commands = []
+    monkeypatch.setattr(nightly, 'command', lambda *args, **kwargs: commands.append(args))
+    nightly.publish(tag, NIGHTLY_SOURCE, 42, {path.name: path})
+    assert [args[1] for args in commands if args[0] == 'release'] == ['create', 'upload', 'edit']
+    assert '--draft' in commands[0]
+    assert '--latest' in commands[-1]
