@@ -416,6 +416,7 @@ def record_smoke(args: argparse.Namespace) -> dict:
         frozen = json.loads((args.reports / "selection.json").read_bytes())
         result = {"schema": "safeyolo.guest-smoke/v1", "index_digest": frozen["guest"]["index"]["digest"],
                   "platform": frozen["platform"], "result": "failed", "finished_at": stamp(),
+                  "host": frozen["host"],
                   "controller_revision": frozen["controller_revision"], "gate_url": args.gate_url,
                   "reason": str(exc) if isinstance(exc, ValueError) else type(exc).__name__}
     index, _ = selection.manifest(f"{selection.GUEST_REPOSITORY}@{result['index_digest']}")

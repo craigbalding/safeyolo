@@ -715,11 +715,11 @@ def test_inspection_locates_historical_subject_by_exact_job_attempt(tmp_path, mo
 
 
 @pytest.mark.parametrize("state,controller,host,expected", [
-    ("missing", "c" * 40, "d" * 64, True),
-    ("failed", "c" * 40, "d" * 64, True),
-    ("failed", "b" * 40, "c" * 64, False),
-    ("failed", "b" * 40, "d" * 64, True),
-    ("passed", "c" * 40, "d" * 64, False),
+    ("missing", "c" * 40, "d" * 40, True),
+    ("failed", "c" * 40, "d" * 40, True),
+    ("failed", "b" * 40, "b" * 40, False),
+    ("failed", "b" * 40, "d" * 40, True),
+    ("passed", "c" * 40, "d" * 40, False),
 ])
 def test_daily_slot_retries_eligible_smoke_once_per_repaired_inputs(monkeypatch, producer, state, controller, host, expected):
     value, newer = candidate(), candidate(86400, "d")
@@ -748,9 +748,9 @@ def test_retry_keeps_quarantine_and_does_not_fall_back_to_older_green(monkeypatc
         reads.append(index)
         return []
     monkeypatch.setattr(release.selection, "records", records)
-    assert release.selection.smoke_retry([(young, {})], "linux-amd64", "master", "c" * 40, "d" * 64) is None
+    assert release.selection.smoke_retry([(young, {})], "linux-amd64", "master", "c" * 40, "d" * 40) is None
     assert not reads
-    assert release.selection.smoke_retry([(old, {}), (young, {}), (eligible, {})], "linux-amd64", "master", "c" * 40, "d" * 64) == eligible
+    assert release.selection.smoke_retry([(old, {}), (young, {}), (eligible, {})], "linux-amd64", "master", "c" * 40, "d" * 40) == eligible
     assert reads == [eligible["index"]]
 
 
@@ -760,7 +760,7 @@ def test_retry_rejects_receipt_identity_failure(monkeypatch, producer):
     monkeypatch.setattr(release.selection, "datetime", SimpleNamespace(now=lambda zone: NOW, fromisoformat=datetime.fromisoformat))
     monkeypatch.setattr(release.selection, "records", lambda *args: proof)
     with pytest.raises(ValueError, match="identity differs"):
-        release.selection.smoke_retry([(value, {})], "linux-amd64", "master", "c" * 40, "d" * 64)
+        release.selection.smoke_retry([(value, {})], "linux-amd64", "master", "c" * 40, "d" * 40)
 
 
 def test_failed_exact_candidate_retries_then_reaches_normal_promotion(tmp_path, monkeypatch):
@@ -781,18 +781,19 @@ def test_failed_exact_candidate_retries_then_reaches_normal_promotion(tmp_path, 
         release.promote(args)
     assert state["writes"] == []
     selected = release.selection.select_guest("v1", "linux-amd64", "master", None,
-                                             retry_inputs=("c" * 40, "d" * 64))
+                                             retry_inputs=("c" * 40, "d" * 40))
     assert selected["index"] == value["index"] and selected["selection_reason"] == "eligible-retry"
     # The next attempt with these exact inputs is bounded, even if it fails.
     proof.append({**proof[0], "controller_revision": "c" * 40,
-                  "host": {**proof[0]["host"], "archive": {"sha256": "d" * 64}}, "finished_at": NOW.isoformat()})
+                  "host": {**proof[0]["host"], "source_revision": "d" * 40, "archive": {"sha256": "d" * 64}},
+                  "finished_at": NOW.isoformat()})
     selected = release.selection.select_guest("v1", "linux-amd64", "master", None,
-                                             retry_inputs=("c" * 40, "d" * 64))
+                                             retry_inputs=("c" * 40, "d" * 40))
     assert selected["index"] == newer["index"] and selected["selection_reason"] == "newest-staged"
     # An explicit dispatch still selects its exact requested digest.
     monkeypatch.setattr(release.selection, "staged_guest_candidates", lambda *args: ([(value, content)], []))
     assert release.selection.select_guest("v1", "linux-amd64", "master", value["index"]["digest"],
-                                         retry_inputs=("c" * 40, "d" * 64))["selection_reason"] == "explicit"
+                                         retry_inputs=("c" * 40, "d" * 40))["selection_reason"] == "explicit"
     proof[-1].update(result="passed")
     assert release.promote(args)["decision"] == "promoted"
     assert len(state["writes"]) == 1

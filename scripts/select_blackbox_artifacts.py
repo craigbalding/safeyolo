@@ -1106,8 +1106,8 @@ def staged_guest_candidates(compatibility: str, explicit: str | None) -> tuple[l
 
 
 def smoke_retry(candidates: list[tuple[dict, dict]], platform: str, branch: str,
-                controller: str, host_sha256: str) -> dict | None:
-    """Use one daily slot per repaired controller/host pair for the promotion candidate."""
+                controller: str, host_revision: str) -> dict | None:
+    """Bound eligible retries by controller and host source revisions on this platform."""
     candidate = newest_eligible(candidates, branch, datetime.now(UTC))
     if candidate is None:
         return None
@@ -1124,7 +1124,8 @@ def smoke_retry(candidates: list[tuple[dict, dict]], platform: str, branch: str,
     if latest["result"] != "failed":
         raise ValueError("smoke receipt result is invalid")
     if any(row.get("controller_revision") == controller
-           and row.get("host", {}).get("archive", {}).get("sha256") == host_sha256 for row in evidence):
+           and row.get("host", {}).get("source_revision") == host_revision
+           and row.get("host", {}).get("platform") == platform for row in evidence):
         return None
     return candidate
 
@@ -1250,7 +1251,7 @@ def select(directory: Path, platform: str, host_run: int | None = None, guest_in
         if retry_eligible and not guest_index:
             if not report["controller_revision"]:
                 raise ValueError("eligible smoke retry requires a clean controller revision")
-            retry["retry_inputs"] = (report["controller_revision"], host["archive"]["sha256"])
+            retry["retry_inputs"] = (report["controller_revision"], host["source_revision"])
         report["guest"] = select_guest(host["compatibility"], platform, branch, guest_index, **retry)
         if utc(report["guest"]["staged_at"]) > datetime.now(UTC):
             raise ValueError("guest staging timestamp is in the future")
@@ -1276,7 +1277,7 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True, help="New blackbox selection directory, or CI executable directory")
     parser.add_argument("--host-run", type=int, help="Exact trusted default-branch producer run, instead of newest build")
     parser.add_argument("--guest-index", help="Exact staged index, instead of newest completed compatible staging")
-    parser.add_argument("--retry-eligible", action="store_true", help="Use the daily slot once per controller/host pair for missing or failed eligible smoke")
+    parser.add_argument("--retry-eligible", action="store_true", help="Use the daily slot once per controller and host source revision on this platform for missing or failed eligible smoke")
     parser.add_argument("--download-guest-archive", action="store_true", help="Also retain the exact platform archive for offline hardware execution")
     parser.add_argument("--native-input", choices=("host", "guest", "guest-oci-verifier", "coord", "coord-pair", "proxy", "policy-proxy"), help="Reuse exact-source CI executables instead of selecting installed blackbox inputs")
     parser.add_argument("--reuse-runsc", action="store_true", help="Reuse a matching Linux AMD64 test runtime")

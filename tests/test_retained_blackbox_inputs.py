@@ -14,11 +14,13 @@ import tarfile
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
 from scripts import build_host_packages as package_builder
+from scripts import guest_release
 from scripts import select_blackbox_artifacts as selector
 from tests.blackbox import retained_inputs
 from tests.test_guest_acquisition import descriptor, release
@@ -69,17 +71,19 @@ def retained(tmp_path, monkeypatch):
                                  "started_at": start, "completed_at": finished}]
     name = f"safeyolo-{PLATFORM}-production.tar.gz"
 
-    def pack():
+    def pack(mtime=0):
         archive = io.BytesIO()
         info = (f"source_commit={data['source']}\nprofile=production\nplatform={PLATFORM}\n"
                 f"guest_repository={selector.GUEST_REPOSITORY}\nguest_compatibility=v1\n").encode()
         with tarfile.open(fileobj=archive, mode="w:gz") as output:
             member = tarfile.TarInfo(name.removesuffix(".tar.gz") + "/package-info")
+            member.mtime = mtime
             member.size = len(info)
             output.addfile(member, io.BytesIO(info))
             checksums = "".join(f"{hashlib.sha256(name.encode()).hexdigest()}  ./{name}\n"
                                 for name in selector.installed_binaries(PLATFORM)).encode()
             member = tarfile.TarInfo(name.removesuffix(".tar.gz") + "/SHA256SUMS")
+            member.mtime = mtime
             member.size = len(checksums)
             output.addfile(member, io.BytesIO(checksums))
         checksum = hashlib.sha256(archive.getvalue()).hexdigest()
@@ -229,6 +233,55 @@ def test_freeze_has_independent_sources_producers_and_quarantined_guest(retained
     retained["tags"].clear()
     assert (tmp_path / "selection/selection.json").read_bytes() == frozen
     assert all(call[:2] != ("oras", "tag") for call in retained["calls"])
+
+
+def test_hosted_failed_writer_bounds_legacy_retry_across_host_repackaging(retained, tmp_path, monkeypatch):
+    now = datetime.now(UTC)
+    retained["receipt"]["staged_at"] = (now - timedelta(days=3)).isoformat()
+    retained["jobs"][20][0]["started_at"] = (now - timedelta(days=4)).isoformat()
+    newest = retained["add_candidate"]("guest-2026-10-17.2", (now - timedelta(minutes=45)).isoformat())
+    # Historical hosted failures have no host binding. Give them one retry.
+    receipts = [{"schema": "safeyolo.guest-smoke/v1", "index_digest": retained["index"]["digest"],
+                 "platform": PLATFORM, "result": "failed", "controller_revision": "d" * 40,
+                 "finished_at": (now - timedelta(hours=1)).isoformat(), "reason": "FileNotFoundError"}]
+    records = selector.records
+    monkeypatch.setattr(selector, "records", lambda index, kind: receipts if kind == selector.SMOKE_TYPE else records(index, kind))
+    reports = tmp_path / "legacy-retry"
+    selected = selector.select(reports, PLATFORM, retry_eligible=True)
+    assert selected["guest"]["index"] == retained["index"]
+    assert selected["guest"]["selection_reason"] == "eligible-retry"
+
+    # Call the real hosted failure writer with a verified frozen selection and
+    # missing execution reports, rather than editing successful smoke evidence.
+    writes = []
+    with monkeypatch.context() as hosted:
+        for key, value in {"GITHUB_ACTIONS": "true", "GITHUB_JOB": "systrap", "GITHUB_RUN_ID": "99",
+                           "GITHUB_RUN_ATTEMPT": "1", "RUNNER_NAME": "installed-runner",
+                           "GITHUB_WORKFLOW_REF": f"{selector.REPOSITORY}/.github/workflows/blackbox.yml@refs/heads/master"}.items():
+            hosted.setenv(key, value)
+        hosted.setattr(selector, "pages", lambda *args: [{"id": 991, "runner_name": "installed-runner", "status": "in_progress"}])
+        hosted.setattr(guest_release, "attach", lambda index, kind, receipt, files: writes.append(json.loads(json.dumps(receipt))))
+        failed = guest_release.record_smoke(SimpleNamespace(reports=reports, gate_url="https://example.invalid/failed-run"))
+    assert failed["result"] == "failed" and failed["reason"] == "FileNotFoundError"
+    assert failed["host"] == selected["host"]
+    assert failed["producer"]["job_id"] == 991 and writes == [failed]
+    receipts.extend(writes)
+    bounded = selector.select(tmp_path / "bounded", PLATFORM, retry_eligible=True)
+    assert bounded["guest"]["index"] == newest
+
+    # Archive timestamps change bytes, but the verified source and platform do
+    # not change. This must not spend another eligible-image attempt.
+    retained["pack"](mtime=1)
+    repacked = selector.select(tmp_path / "repacked", PLATFORM, retry_eligible=True)
+    assert repacked["host"]["archive"]["sha256"] != failed["host"]["archive"]["sha256"]
+    assert repacked["host"]["source_revision"] == failed["host"]["source_revision"]
+    assert repacked["guest"]["index"] == newest
+
+    retained["source"] = retained["host"]["source_revision"] = retained["runs"][10]["head_sha"] = "f" * 40
+    retained["pack"](mtime=2)
+    retained["artifact"]["workflow_run"]["head_sha"] = "f" * 40
+    changed_host = selector.select(tmp_path / "changed-host", PLATFORM, retry_eligible=True)
+    assert changed_host["guest"]["index"] == retained["index"]
 
 
 def test_producer_completing_during_selection_is_not_mistaken_for_future_input(retained, tmp_path, monkeypatch):
