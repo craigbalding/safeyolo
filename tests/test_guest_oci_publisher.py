@@ -997,7 +997,7 @@ def test_real_oras_receipt_attachment_discovery_and_inventory_retrieval(tmp_path
     shutil.rmtree(provenance)
     # Retry without the original local files. The trustworthy original remains.
     assert guest_release.stage(args)["staged_at"] == receipt["staged_at"]
-    assert guest_release.records(index, guest_release.STAGING) == [receipt]
+    assert guest_release.selection.records(index, guest_release.STAGING) == [receipt]
     recovered = guest_release.selection.staging_receipt(index, REVISION)
     assert recovered["producer"]["run_attempt"] == 2
     assert recovered["staged_at"] == receipt["staged_at"]
@@ -1104,7 +1104,7 @@ def test_real_oras_receipt_attachment_discovery_and_inventory_retrieval(tmp_path
     assert all(registry[1][key] == value for key, value in saved_blobs.items())
     assert all(registry[2][key] == value for key, value in saved_manifests.items())
     assert tags["guest-2026-10-11.1"] == old_index
-    assert {row["decision"] for row in guest_release.records(index, guest_release.DECISION)} == {"held", "qualified", "promoted"}
+    assert {row["decision"] for row in guest_release.selection.records(index, guest_release.DECISION)} == {"held", "qualified", "promoted"}
 
 
 

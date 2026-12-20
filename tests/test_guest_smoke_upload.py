@@ -223,7 +223,7 @@ def upload(tmp_path, monkeypatch):
         return {"permission": state["permission"]}
     monkeypatch.setattr(release.selection, "gh", gh)
     monkeypatch.setattr(release.selection, "manifest", lambda *args: (INDEX, {}))
-    monkeypatch.setattr(release, "referrers", lambda *args: [])
+    monkeypatch.setattr(release.selection, "referrers", lambda *args: [])
     monkeypatch.setattr(release, "attach", lambda index, kind, result, files: state["writes"].append(
         (index, kind, copy.deepcopy(result), [path.read_bytes() for path in files])))
     return SimpleNamespace(reports=reports, gate_url=GATE), state
@@ -374,7 +374,7 @@ def test_installed_publication_keeps_its_execution_producer_and_failed_attempts(
 def test_upload_refuses_invalid_environment_before_registry_write(upload, monkeypatch, field, value):
     args, state = upload
     monkeypatch.setenv(field, value)
-    with pytest.raises(ValueError, match="upload"):
+    with pytest.raises(ValueError, match="origin differs" if field == "GITHUB_SHA" else "default-branch guest workflow dispatch"):
         release.record_smoke(args)
     assert not state["writes"]
 
@@ -393,7 +393,7 @@ def test_upload_refuses_mismatched_api_origin(upload, field, value):
 def test_upload_requires_existing_operator_permission(upload, permission):
     args, state = upload
     state["permission"] = permission
-    with pytest.raises(ValueError, match="authorized repository operator"):
+    with pytest.raises(ValueError, match="repository write, maintain or admin permission"):
         release.record_smoke(args)
     assert not state["writes"]
 
@@ -446,7 +446,7 @@ def test_upload_skips_only_an_exact_subject_bound_success(upload, monkeypatch, d
     if different == "subject":
         manifest["subject"]["size"] += 1
     descriptor = {"digest": "sha256:" + "f" * 64}
-    monkeypatch.setattr(release, "referrers", lambda *args: [descriptor])
+    monkeypatch.setattr(release.selection, "referrers", lambda *args: [descriptor])
     monkeypatch.setattr(release.selection, "manifest", lambda ref: (INDEX, {}) if ref.endswith(INDEX["digest"]) else (descriptor, manifest))
     monkeypatch.setattr(release.selection, "capture", lambda *args: blobs[args[-1].split("@")[-1]])
     if different == "subject":
