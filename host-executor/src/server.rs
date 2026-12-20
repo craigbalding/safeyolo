@@ -890,6 +890,8 @@ mod tests {
     #[test]
     #[ignore = "requires a C compiler for controlled path-versus-descriptor metadata"]
     fn protected_paths_use_descriptor_attributes_when_path_owner_differs() {
+        // Opening a directory can refresh virtiofs path attributes. Keep path
+        // ownership stale through both real callers without changing the filesystem.
         if let Some(path) = std::env::var_os("SAFEYOLO_TEST_PATH_METADATA") {
             let path = PathBuf::from(path);
             let observed = fs::symlink_metadata(&path).unwrap();
@@ -934,7 +936,10 @@ mod tests {
         let library = root.join("path-metadata.so");
         let compilation = Command::new("cc")
             .args(["-shared", "-fPIC", "-Wall", "-Wextra", "-Werror"])
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/path_metadata.c"))
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/path_metadata.c"
+            ))
             .arg("-o")
             .arg(&library)
             .arg("-ldl")
