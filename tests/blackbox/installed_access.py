@@ -55,8 +55,8 @@ else:
     from installed_workloads import control
 from urllib.parse import urlencode, urlsplit
 
-from websockets.exceptions import ConnectionClosed, InvalidStatus
-from websockets.sync.client import connect
+from websockets.exceptions import ConnectionClosed, ConnectionClosedError, InvalidStatus
+from websockets.sync.client import ClientConnection, connect
 
 from safeyolo.api import AdminAPI, APIError
 from safeyolo.operator_approvals import approve
@@ -516,17 +516,34 @@ def operator_desktop(api: AdminAPI, agent_id: str, *, presentation=None, after_b
 
 def refused_viewer(url, cookie, *, retired=False):
     """Observe refusal before a viewer can deliver any VNC bytes."""
+    connection = None
+
+    def observe_connection(*args, **kwargs):
+        nonlocal connection
+        connection = ClientConnection(*args, **kwargs)
+        return connection
+
     try:
-        with connect(f"ws://{url.netloc}/_safeyolo_desktop/viewer", origin=f"http://{url.netloc}",
-                     additional_headers={"Cookie": cookie}, subprotocols=["binary"], proxy=None,
-                     sock=socket.create_connection(("127.0.0.1", url.port), timeout=5)):
-            raise AssertionError("unauthorized viewer completed its upgrade")
+        websocket = connect(f"ws://{url.netloc}/_safeyolo_desktop/viewer", origin=f"http://{url.netloc}",
+                            additional_headers={"Cookie": cookie}, subprotocols=["binary"], proxy=None,
+                            sock=socket.create_connection(("127.0.0.1", url.port), timeout=5),
+                            create_connection=observe_connection)
     except InvalidStatus as error:
         assert error.response.status_code in {401, 403, 404, 410}, "unexpected viewer refusal"
         return error.response.status_code
     except ConnectionRefusedError:
         assert retired, "live viewer observer was unavailable"
         return "listener-closed"
+    except ConnectionClosedError as error:
+        assert retired, "live viewer observer was unavailable"
+        assert connection is not None and connection.response is None, "viewer closed after an HTTP response"
+        assert error.rcvd is None and error.sent is None, "unexpected viewer close frame"
+        # A verified retired listener can close after TCP acceptance but before
+        # the WebSocket handshake. No HTTP upgrade or viewer bytes arrived.
+        return "listener-closed-before-upgrade"
+    else:
+        with websocket:
+            raise AssertionError("unauthorized viewer completed its upgrade")
 
 
 def desktop_action_observation(response: dict) -> dict:
@@ -651,6 +668,14 @@ def desktop_sharing(api, cli, root, worker, output):
                     raise AssertionError("retired desktop kept delivering viewer bytes")
                 phase_report.update(observation)
                 save(path, report)
+                retired = api.approval(identifier)
+                observation["retired_authority"] = {
+                    "grant_active": retired.get("grant_active"),
+                    "preview_active": retired["result"].get("preview_active"),
+                }
+                phase_report.update(observation)
+                save(path, report)
+                assert all(value is False for value in observation["retired_authority"].values()), "retired desktop authority is active or unknown"
                 observation["old_session"] = refused_viewer(url, cookie, retired=True)
                 phase_report.update(observation)
                 save(path, report)
