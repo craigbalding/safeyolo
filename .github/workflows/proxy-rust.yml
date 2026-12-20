@@ -1734,7 +1734,9 @@ jobs:
           name: linux-runtime-qualification-diagnostics
           path: |
             ${{ runner.temp }}/gvisor-preparation.log
-            ${{ runner.temp }}/runtime-qualification/
+            ${{ runner.temp }}/runtime-qualification/package-info
+            ${{ runner.temp }}/runtime-qualification/SHA256SUMS
+            ${{ runner.temp }}/runtime-qualification/*/reports/
           retention-days: 7
           if-no-files-found: ignore
 
