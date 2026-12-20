@@ -3652,7 +3652,7 @@ def test_native_clients_install_and_reenter_without_node(tmp_path, harness, entr
     assert f"install --force {tool}@{expected}" in calls
     if harness == "codex":
         # Empty installed selections do not need a possibly remote `where`.
-        assert sum(call.startswith("where ") for call in calls) == 2, calls
+        assert sum(call.startswith("where ") for call in calls) == 1, calls
     assert not any("node" in call or "npm:" in call for call in calls)
     assert not (home / ".mise/installs/node").exists()
     assert not (home / ".mise/installs/npm-openai-codex").exists()
@@ -3843,7 +3843,8 @@ def test_codex_full_zstd_package_with_real_mise_github_installer(tmp_path, bad_d
         else:
             # Keep the real default branch. Redirect only its upstream API to
             # this local release, as the explicit-spec control does above.
-            command.write_text(command.read_text().replace(
+            helper = home / ".safeyolo/harness-version.sh"
+            helper.write_text(helper.read_text().replace(
                 'version_prefix=rust-v,bin_path=bin]"',
                 f'version_prefix=rust-v,bin_path=bin,api_url=http://127.0.0.1:{server.server_port}]"'))
             imported = home / ".safeyolo/codex-package"
@@ -3892,9 +3893,10 @@ def test_codex_full_zstd_package_with_real_mise_github_installer(tmp_path, bad_d
                                     capture_output=True, text=True)
             assert linked.returncode == 0, linked.stderr
         config = home / ".mise/config.toml"
-        config.write_text('[tools]\nnode = "22.0.0"\n')
+        selection = f'"{backend}:openai/codex" = "{selected_version}"\n' if healthy else ""
+        config.write_text('[tools]\nnode = "22.0.0"\n' + selection)
         result = subprocess.run([str(command), "--probe"], env=env, capture_output=True, text=True, timeout=30)
-        reused = healthy or prefetched in ("match", "installed-broken", "custom-age")
+        reused = healthy or prefetched in ("match", "installed-broken")
         if prefetched == "custom-age-young":
             assert result.returncode != 0, result.stdout
             assert "ready" not in result.stdout
@@ -3918,7 +3920,7 @@ def test_codex_full_zstd_package_with_real_mise_github_installer(tmp_path, bad_d
                 assert namespace.samefile(selected), "the healthy installed selection must retain precedence"
                 assert not namespace.samefile(imported / "payload")
                 if backend == "github":
-                    assert "0.163.0 is available; not upgrading automatically" in result.stderr
+                    assert "is available" not in result.stderr
                     calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
                     assert not any(call.startswith(("use ", "link ")) for call in calls), calls
             for name, payload in expected_members.items():
@@ -3930,7 +3932,7 @@ def test_codex_full_zstd_package_with_real_mise_github_installer(tmp_path, bad_d
             if prefetched == "match":
                 assert requests == []
                 calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
-                assert calls == [f"link --force {tool}@0.163.0 {imported / 'payload'}"], calls
+                assert [call for call in calls if call.startswith(("link ", "install ", "use "))] == [f"link --force {tool}@0.163.0 {imported / 'payload'}"], calls
             elif prefetched == "installed-broken":
                 # Mise reads exact release metadata when an installed path is
                 # damaged; it does not repeat selection or package transfer.
@@ -3943,8 +3945,11 @@ def test_codex_full_zstd_package_with_real_mise_github_installer(tmp_path, bad_d
         assert not (home / ".mise/installs/node").exists()
         assert not (home / ".mise/installs/npm-openai-codex").exists()
         if healthy or prefetched in ("match", "installed-broken"):
-            assert tomllib.loads(config.read_text()) == {"tools": {"node": "22.0.0"}}
-        assert any(path.split("?", 1)[0].endswith("/releases") for path in requests), requests
+            expected_config = {"tools": {"node": "22.0.0"}}
+            if healthy:
+                expected_config["tools"][f"{backend}:openai/codex"] = selected_version
+            assert tomllib.loads(config.read_text()) == expected_config
+        assert not any(path.split("?", 1)[0].endswith("/releases/latest") for path in requests), requests
         if prefetched == "match":
             # Reentry must repair resources removed from a linked payload too.
             shutil.rmtree(imported / "payload/codex-resources")

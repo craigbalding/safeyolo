@@ -23,7 +23,12 @@ sy_harness_initialize codex "$@"
 if [ "$SY_HARNESS_ROUTE" = native ]; then
     sy_spec="$SAFEYOLO_CODEX_NATIVE_SPEC"
     sy_expected="$SY_HARNESS_VERSION"
-    sy_root="$(mise where "$sy_spec" 2>/dev/null)" || sy_root=""
+    sy_root=""
+    if [ "$SY_HARNESS_SOURCE" != reviewed_default ] || [ -n "${MISE_INSTALLS_DIR:-}" ] ||
+       [ -d "$MISE_DATA_DIR/installs/github-openai-codex" ] ||
+       [ -d "$MISE_DATA_DIR/installs/aqua-openai-codex" ]; then
+        sy_root="$(mise where "$sy_spec" 2>/dev/null)" || sy_root=""
+    fi
     sy_native_ready() {
         [ -n "$sy_root" ] &&
         [ -x "$sy_root/bin/codex-code-mode-host" ] &&
@@ -40,6 +45,7 @@ if [ "$SY_HARNESS_ROUTE" = native ]; then
         if [ "$(uname -s)" = Darwin ]; then sy_platform=apple-darwin; fi
         sy_imported=0
         if [ "$SY_HARNESS_SOURCE" = reviewed_default ] &&
+           [ "${SAFEYOLO_MIN_RELEASE_AGE:-24h}" = 24h ] &&
            [ -f "$sy_import/version" ] && [ -f "$sy_import/target" ] &&
            [ "$(cat "$sy_import/version")" = "$sy_expected" ] &&
            [ "$(cat "$sy_import/target")" = "${sy_arch}-${sy_platform}" ]; then
@@ -54,6 +60,15 @@ if [ "$SY_HARNESS_ROUTE" = native ]; then
             export MISE_MINIMUM_RELEASE_AGE="${SAFEYOLO_MIN_RELEASE_AGE:-24h}"
             if ! mise settings get minimum_release_age >/dev/null 2>&1; then
                 echo "mise cannot apply minimum_release_age=$MISE_MINIMUM_RELEASE_AGE; no delayed-deployment protection on this build" >&2
+            fi
+            if [ "$SY_HARNESS_SOURCE" = reviewed_default ] && [ "$MISE_MINIMUM_RELEASE_AGE" != 24h ]; then
+                # Exact installs can bypass mise's age resolver. Resolve this
+                # pin as a prefix, then require the same reviewed version.
+                sy_eligible="$(mise latest "${sy_spec%@*}@prefix:$sy_expected" 2>/dev/null)" || sy_eligible=""
+                [ "$sy_eligible" = "$sy_expected" ] || {
+                    echo "codex-host-setup: reviewed Codex $sy_expected is unavailable under minimum_release_age=$MISE_MINIMUM_RELEASE_AGE; the selection is unchanged" >&2
+                    exit 1
+                }
             fi
             mise install --force "$sy_spec" >&2
             sy_root="$(mise where "$sy_spec")"
