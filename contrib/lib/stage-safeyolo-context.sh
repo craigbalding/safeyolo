@@ -245,6 +245,37 @@ stage_safeyolo_context() {
     fi
     cp "$guide_src" "$managed_root/AGENTS.md"
 
+    if [ "$consumer" != none ]; then
+        local version_helper="$managed_root/harness-version.sh"
+        if [ -L "$version_helper" ] || { [ -e "$version_helper" ] && [ ! -f "$version_helper" ]; }; then
+            echo "Refusing unsafe managed harness version helper $version_helper" >&2
+            return 1
+        fi
+        local version_tmp
+        version_tmp="$(mktemp "$managed_root/.harness-version.XXXXXX")" || return 1
+        if ! { cp "$helper_dir/harness-version.sh" "$version_tmp" &&
+               chmod 0755 "$version_tmp" && mv -f "$version_tmp" "$version_helper"; }; then
+            rm -f "$version_tmp"
+            echo "Could not atomically publish the managed harness version helper" >&2
+            return 1
+        fi
+        local version_command="$agent_home/.local/bin/harness-version"
+        local version_target="../../.safeyolo/harness-version.sh"
+        _stage_refuse_unsafe_parent "$agent_home/.local/bin"
+        if [ -L "$version_command" ]; then
+            if [ "$(readlink "$version_command")" != "$version_target" ]; then
+                echo "Refusing to replace existing command $version_command" >&2
+                return 1
+            fi
+        elif [ -e "$version_command" ]; then
+            echo "Refusing to replace existing command $version_command" >&2
+            return 1
+        else
+            mkdir -p "$agent_home/.local/bin"
+            ln -s "$version_target" "$version_command"
+        fi
+    fi
+
     if [ -n "$link_dir" ]; then
         mkdir -p "$link_dir"
         if [ "$consumer" = "pi" ]; then

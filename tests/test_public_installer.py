@@ -178,7 +178,7 @@ def test_native_gzip_or_tar_failure_stops_bootstrap_and_allows_retry(public_rele
     assert (root / "config.toml").is_file()
 
 
-def codex_release(tmp_path, contents, *, young_latest=False, version="9.9.9"):
+def codex_release(tmp_path, contents, *, young_latest=False, version="0.163.0"):
     """Complete controlled ELF package for the real native acquisition boundary."""
     payload = tmp_path / "codex-release"
     for name in ("bin/codex", "bin/codex-code-mode-host", "codex-path/rg"):
@@ -227,7 +227,7 @@ def test_codex_prefetch_decodes_compressed_metadata_before_selection(registry, n
         assert requests == [releases]
     else:
         assert result.returncode == 0, result.stderr
-        assert (output / "version").read_text().strip() == "9.9.9"
+        assert (output / "version").read_text().strip() == "0.163.0"
         assert (output / "upstream.json").read_text() == json.dumps(metadata)
         assert requests == [releases, asset]
 
@@ -235,14 +235,14 @@ def test_codex_prefetch_decodes_compressed_metadata_before_selection(registry, n
 @pytest.mark.parametrize("fault", ["young", "future", "draft", "prerelease", "tag", "date",
                                    "missing-asset", "missing-digest", "url", "duplicate-asset",
                                    "missing-date"])
-def test_codex_prefetch_selects_newest_eligible_complete_release(registry, native_cli, tmp_path, fault):
+def test_codex_prefetch_keeps_reviewed_default_while_upstream_changes(registry, native_cli, tmp_path, fault):
     contents, requests, _faults, environment = registry
-    _payload, asset, metadata = codex_release(tmp_path, contents, version="9.10.0")
+    _payload, asset, metadata = codex_release(tmp_path, contents, version="0.163.0")
     metadata["published_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 24 * 3600 - 60))
-    lower = {**metadata, "tag_name": "rust-v9.9.9", "assets": [
-        {**metadata["assets"][0], "browser_download_url": "https://github.com" + asset.replace("9.10.0", "9.9.9")}]}
+    lower = {**metadata, "tag_name": "rust-v0.160.0", "assets": [
+        {**metadata["assets"][0], "browser_download_url": "https://github.com" + asset.replace("0.163.0", "0.160.0")}]}
     excluded = {**metadata, "tag_name": "rust-v10.0.0", "assets": [
-        {**metadata["assets"][0], "browser_download_url": "https://github.com" + asset.replace("9.10.0", "10.0.0")}]}
+        {**metadata["assets"][0], "browser_download_url": "https://github.com" + asset.replace("0.163.0", "10.0.0")}]}
     if fault in ("young", "future"):
         offset = -24 * 3600 + 60 if fault == "young" else 3600
         excluded["published_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + offset))
@@ -262,7 +262,7 @@ def test_codex_prefetch_selects_newest_eligible_complete_release(registry, nativ
         excluded["assets"] *= 2
     elif fault == "missing-date":
         del excluded["published_at"]
-    # Neither response order nor lexicographic version order selects 9.10.0.
+    # Newer releases do not change the reviewed launch default.
     contents["/repos/openai/codex/releases"] = json.dumps([metadata, excluded, lower]).encode()
     environment["CURL_CA_BUNDLE"] = environment["SSL_CERT_FILE"]
     output = tmp_path / "prefetched"
@@ -272,7 +272,7 @@ def test_codex_prefetch_selects_newest_eligible_complete_release(registry, nativ
         assert requests == ["/repos/openai/codex/releases"]
     else:
         assert result.returncode == 0, result.stderr
-        assert (output / "version").read_text().strip() == "9.10.0"
+        assert (output / "version").read_text().strip() == "0.163.0"
         assert (output / "upstream.json").read_text() == json.dumps(metadata)
         assert requests == ["/repos/openai/codex/releases", asset]
 
@@ -284,14 +284,14 @@ def test_verified_prefetch_reaches_guest_without_second_selection_or_transfer(re
         pytest.skip("real mise is required to check existing installed selections")
     contents, requests, _faults, environment = registry
     payload, asset, metadata = codex_release(tmp_path, contents, young_latest=True)
-    contents["/repos/openai/codex/releases/tags/rust-v9.9.9"] = json.dumps(metadata).encode()
+    contents["/repos/openai/codex/releases/tags/rust-v0.163.0"] = json.dumps(metadata).encode()
     environment = {key: value for key, value in environment.items()
                    if not key.startswith(("MISE_", "__MISE_", "SAFEYOLO_CODEX_")) and key != "BASH_ENV"}
     environment["CURL_CA_BUNDLE"] = environment["SSL_CERT_FILE"]
     output = tmp_path / "prefetched"
     result = run(str(native_cli), "codex", "prefetch", str(output), env=environment)
     assert result.returncode == 0, result.stderr
-    assert (output / "version").read_text().strip() == "9.9.9"
+    assert (output / "version").read_text().strip() == "0.163.0"
     assert json.loads((output / "upstream.json").read_text())["tag_name"] == metadata["tag_name"]
     assert requests == ["/repos/openai/codex/releases", asset]
     home = tmp_path / "agent"
@@ -316,13 +316,18 @@ def test_verified_prefetch_reaches_guest_without_second_selection_or_transfer(re
     for path in payload.rglob("*"):
         if path.is_file():
             assert (managed / "codex-package/payload" / path.relative_to(payload)).read_bytes() == path.read_bytes()
+    # This fixture isolates prefetch/import and package launch. The observer
+    # forwards the unchanged client-exec boundary; it is no Coord/model proof.
+    shutil.copyfile(REPO / "contrib/lib/harness-version.sh", managed / "harness-version.sh")
+    observer = managed / "safeyolo-coord"
+    observer.write_text('#!/bin/sh\n[ "$1" = client-exec ] && [ "$2" = codex ] || exit 89\nshift 2\nexec "$@"\n')
+    observer.chmod(0o755)
     environment.update(HOME=str(home), PATH=f"{Path(mise).parent}:/usr/bin:/bin")
     first = run(str(REPO / "contrib/codex-command.sh"), "--probe", env=environment)
     assert first.returncode == 0, first.stderr
-    assert first.stdout.strip() == "codex-cli 9.9.9"
+    assert first.stdout.strip() == "codex-cli 0.163.0"
     assert requests == ["/repos/openai/codex/releases", asset]
-    # A newly eligible version must be reported on reentry, without replacing
-    # the complete payload selected for this agent's first launch.
+    # Reentry keeps the reviewed package without discovering upstream releases.
     available = json.loads(contents["/repos/openai/codex/releases/latest"])
     for field in ("published_at", "created_at"):
         available[field] = metadata[field]
@@ -331,12 +336,12 @@ def test_verified_prefetch_reaches_guest_without_second_selection_or_transfer(re
     contents["/repos/openai/codex/releases/tags/rust-v9.10.0"] = json.dumps(available).encode()
     repeat = run(str(REPO / "contrib/codex-command.sh"), "--probe", env=environment)
     assert repeat.returncode == 0, repeat.stderr
-    assert repeat.stdout.strip() == "codex-cli 9.9.9"
-    assert "9.10.0 is available; not upgrading automatically" in repeat.stderr
-    assert f"run: mise use -g github:openai/codex[asset_pattern={Path(asset).name},version_prefix=rust-v,bin_path=bin]@9.10.0" in repeat.stderr
+    assert repeat.stdout.strip() == "codex-cli 0.163.0"
+    assert "9.10.0" not in repeat.stderr
+    assert requests == ["/repos/openai/codex/releases", asset]
     assert requests.count(asset) == 1
     assert available["assets"][0]["browser_download_url"].removeprefix("https://github.com") not in requests
-    selected, = (home / ".mise/installs/github-openai-codex").glob("9.9.9*")
+    selected, = (home / ".mise/installs/github-openai-codex").glob("0.163.0*")
     assert (selected / "bin/codex").samefile(managed / "codex-package/payload/bin/codex")
     assert (managed / "codex-package/payload/LICENSE").read_bytes() == (payload / "LICENSE").read_bytes()
 
@@ -365,7 +370,7 @@ def test_interrupted_codex_prefetch_removes_partial_package_and_can_retry(regist
     faults["pause"] = None
     retried = run(str(native_cli), "codex", "prefetch", str(output), env=environment)
     assert retried.returncode == 0, retried.stderr
-    assert (output / "version").read_text().strip() == "9.9.9"
+    assert (output / "version").read_text().strip() == "0.163.0"
 
 
 @pytest.mark.parametrize("fault", [None, "digest", "partial", "young", "custom-age", "pin"])
@@ -381,7 +386,7 @@ def test_native_codex_prefetch_verifies_complete_package_and_preserves_selection
     elif fault == "custom-age":
         environment["SAFEYOLO_MIN_RELEASE_AGE"] = "72h"
     elif fault == "pin":
-        environment["SAFEYOLO_CODEX_NATIVE_SPEC"] = "aqua:openai/codex@9.9.9"
+        environment["SAFEYOLO_CODEX_NATIVE_SPEC"] = "aqua:openai/codex@0.163.0"
     contents["/repos/openai/codex/releases/latest"] = json.dumps(metadata).encode()
     contents["/repos/openai/codex/releases"] = json.dumps([metadata]).encode()
     environment["CURL_CA_BUNDLE"] = environment["SSL_CERT_FILE"]
@@ -403,7 +408,7 @@ def test_native_codex_prefetch_verifies_complete_package_and_preserves_selection
         for path in payload.rglob("*"):
             if path.is_file():
                 assert (output / "payload" / path.relative_to(payload)).read_bytes() == path.read_bytes()
-        assert (output / "version").read_text().strip() == "9.9.9"
+        assert (output / "version").read_text().strip() == "0.163.0"
         assert requests.count(asset) == (2 if fault else 1)
     assert not [path for path in tmp_path.glob("codex-*") if path != payload]
 

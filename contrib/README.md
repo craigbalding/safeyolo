@@ -15,7 +15,7 @@ Example integrations. Copy and adapt for your own use.
 | `../cli/src/safeyolo/agent_context/skills/safeyolo-factory/` | Codex operator skill for designing, cross-reviewing, proving, and troubleshooting supervised factories |
 | `claude-host-setup.sh` | Host setup for Claude Code -- stages auth/extensions and the default coord MCP server, injects the baseline, links `/safeyolo`, and installs the native release on first run |
 | `codex-host-setup.sh` | Host setup for OpenAI Codex CLI -- stages agent-local settings and the default coord MCP server, injects the baseline, links `$safeyolo`, `$safeyolo-lab-controller`, and `$safeyolo-factory`, installs the `safeyolo-lab` guest command, and installs the complete native Codex release on first run |
-| `pi-host-setup.sh` | Host setup for Pi coding agent -- installs `@earendil-works/pi-coding-agent@1.10.0` with a fixed integrity and Node boundary, stages the baseline/shared skill and `repo-map`, and writes an install-on-first-run foreground command |
+| `pi-host-setup.sh` | Host setup for Pi coding agent -- defaults to reviewed `@earendil-works/pi-coding-agent@1.10.0` with integrity and Node checks, stages the baseline/shared skill and `repo-map`, and writes an install-on-first-run foreground command |
 | `pi-coord-host-setup.sh` | `@pi-coord` factory setup; stages Pi's Coord `send` tool and runs bounded JSON turns under the common supervisor |
 | [`pi-clear-images.ts`](#limit-images-in-pi) | Optional Pi extension that keeps recent images in model requests and shows the counts in the footer |
 | `pi-coord-extension.ts` | Minimal native Pi adapter for canonical Coord sends using the agent's transport identity |
@@ -30,6 +30,8 @@ Example integrations. Copy and adapt for your own use.
 | `alpine-minimal/build-alpine-rootfs.sh` | Minimal custom rootfs example -- Alpine Linux via skopeo+umoci+apk |
 | `kali-pentest/build-kali-rootfs.sh` | Kali Linux pentest toolkit rootfs (nuclei, httpx, ffuf, sqlmap, ...) |
 | `kali-pentest/pentest-tools.md` | Tool reference for the Kali rootfs -- usage, proxy integration notes |
+
+For Codex, Claude Code and Pi, use the [harness version commands](HOST_SCRIPT_GUIDE.md#inspect-and-change-a-harness-version) to inspect, select, upgrade, roll back or restore the reviewed default for one agent. Launch reuses the saved choice and does not check upstream for updates.
 
 The supervisor owns the bounded Coord attention wait and launches the selected
 harness only after actionable canonical work is checkpointed. Codex uses its
