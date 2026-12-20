@@ -1448,19 +1448,16 @@ jobs:
     if: needs.native-changes.outputs.hyperlight == 'true' && needs.native-changes.outputs.reuse_hyperlight != 'true'
     uses: ./.github/workflows/hyperlight-adapter.yml
 
-  focused-pr:
-    name: Native platform validation (Ubuntu)
+  focused-pr-build:
+    name: Build native Linux inputs (Ubuntu)
     needs: [native-changes, recheck-ubuntu]
     if: >-
       !cancelled() && needs.native-changes.result == 'success' &&
       needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' &&
-      (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || (needs.native-changes.outputs.component_tests == 'true' && needs.native-changes.outputs.storage_components_only != 'true')) &&
+      (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true') &&
       (github.event_name == 'push' ||
       (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
     runs-on: ${{ needs.native-changes.outputs.shared_linux_coord == 'true' && 'ubuntu-24.04' || 'ubuntu-latest' }}
-    concurrency:
-      group: safeyolo-native-ubuntu-${{ github.event.pull_request.head.sha || github.sha }}
-      queue: max
     permissions:
       contents: read
       actions: read
@@ -1474,28 +1471,28 @@ jobs:
           fetch-depth: 0
 
       - name: Free unused Android SDK space for native checks
-        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'
         run: |
           df -Pk .
-          # This job uses Rust, Python, Node and musl, but no Android tools.
+          # This job uses Rust, Python and musl, but no Android tools.
           sudo -n rm -rf -- /usr/local/lib/android
           df -Pk .
 
       - name: Install uv
-        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true'
+        if: needs.native-changes.outputs.rust == 'true'
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.12.8"
           prune-cache: true
 
       - name: Install the native CLI test environment
-        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true'
+        if: needs.native-changes.outputs.rust == 'true'
         run: |
           uv python install 3.12
           uv sync --frozen --group dev --python 3.12
 
       - name: Install preview test system dependency
-        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true'
+        if: needs.native-changes.outputs.rust == 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends socat tmux uidmap zstd
@@ -1507,42 +1504,6 @@ jobs:
         run: |
           df -Pk "$RUNNER_TEMP"
           test "$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')" -ge 10485760
-
-      - name: Prepare the pinned NATS test binary
-        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true'
-        env:
-          SAFEYOLO_NATS_TEST_INSTANCE: quick-inputs
-          SAFEYOLO_COORD_DATA_DIR: ${{ runner.temp }}/nats-inputs
-        run: |
-          PYTHONPATH=tests/reference uv run --frozen python - <<'PYTHON'
-          import os
-          from safeyolo.coord.nats_runtime import ensure_binary
-
-          binary = ensure_binary()
-          with open(os.environ['GITHUB_ENV'], 'a') as environment:
-              environment.write(f'SAFEYOLO_COORD_NATS_BINARY={binary}\n')
-              environment.write(f'SAFEYOLO_NATS_TLS_TEST_BINARY={binary}\n')
-          PYTHON
-
-      - name: Install the pinned Codex execpolicy test consumer
-        if: needs.native-changes.outputs.rust == 'true'
-        run: |
-          mkdir -p "$RUNNER_TEMP/codex-execpolicy"
-          cp tools/codex-execpolicy/package{,-lock}.json "$RUNNER_TEMP/codex-execpolicy/"
-          npm ci --prefix "$RUNNER_TEMP/codex-execpolicy"
-          # npm can omit a corrupt optional package. Refuse global module fallback.
-          node - "$RUNNER_TEMP/codex-execpolicy" <<'JS'
-          const path = require('node:path');
-          const { createRequire } = require('node:module');
-          const modules = path.resolve(process.argv[2], 'node_modules');
-          const wrapper = path.join(modules, '@openai/codex/package.json');
-          const platform = `@openai/codex-${process.platform}-${process.arch}/package.json`;
-          if (createRequire(wrapper).resolve(platform) !== path.join(modules, platform)) {
-            throw new Error('Codex must use the locked local platform package');
-          }
-          JS
-          test "$("$RUNNER_TEMP/codex-execpolicy/node_modules/.bin/codex" --version)" = 'codex-cli 0.159.1'
-          printf '%s\n' "$RUNNER_TEMP/codex-execpolicy/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Restore the verified patched gVisor runtime
         id: runsc_cache
@@ -1602,14 +1563,14 @@ jobs:
           if-no-files-found: error
 
       - name: Install the pinned Rust toolchain
-        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'
         working-directory: proxy
         run: |
           rustup show active-toolchain
           printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
 
       - name: Restore Rust dependency cache
-        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
@@ -1621,7 +1582,7 @@ jobs:
           cache-on-failure: true
 
       - name: Restore Linux workspace outputs
-        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'
         id: linux_rust_cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
@@ -1634,7 +1595,7 @@ jobs:
             native-linux-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-
 
       - name: Record runner resources and enable incremental compilation
-        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'
         run: |
           python3 scripts/cargo_cache_source_times.py restore proxy/target
           printf 'Available CPUs: %s\n' "$(nproc)"
@@ -1662,70 +1623,6 @@ jobs:
           sudo -n apt-get install -y -qq --no-install-recommends musl-tools
           rustup target add "$(uname -m)-unknown-linux-musl"
 
-      - name: Test delegated credential expiry without application binaries
-        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true'
-        run: |
-          set -o pipefail
-          output="$RUNNER_TEMP/delegated-expiry"
-          mkdir -p "$output"
-          python3 tools/review_evidence.py build \
-            --binary "$output/delegated_credential_expiry" --output "$output/build.json" --test-binary \
-            --compiler "$(rustc -vV)" --profile production --target "$(rustc -vV | sed -n 's/^host: //p')" \
-            -- bash -euo pipefail -c 'scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml \
-            -p safeyolo-proxy-runtime --test delegated_credential_expiry --no-run --message-format=json \
-            > "$RUNNER_TEMP/delegated-expiry/cargo.jsonl"
-          python3 -c '"'"'import json, os, shutil
-          from pathlib import Path
-          root = Path(os.environ["RUNNER_TEMP"]) / "delegated-expiry"
-          rows = [json.loads(line) for line in (root / "cargo.jsonl").read_text().splitlines()]
-          artifacts = [row for row in rows if row.get("reason") == "compiler-artifact"]
-          applications = [row["target"]["name"] for row in artifacts if "bin" in row["target"]["kind"]]
-          assert not applications, applications
-          hits = [row for row in artifacts if row["target"]["name"] == "delegated_credential_expiry" and row.get("executable")]
-          assert len(hits) == 1, hits
-          shutil.copy2(hits[0]["executable"], root / "delegated_credential_expiry")
-          print("Selected target:", hits[0]["package_id"], hits[0]["target"]["name"], "; application binaries: 0")
-          '"'"''
-          python3 tools/review_evidence.py test --build "$output/build.json" --output "$output/review-evidence.json" \
-            --actions-job 'Native platform validation (Ubuntu)' \
-            --actions-test-step 'Test delegated credential expiry without application binaries' \
-            -- '{binary}' delegation_expiry_bounds_a_credential_grant_without_policy_reload --exact --nocapture
-          grep -Eq '^test result: ok[.] 1 passed; 0 failed;' "$output/review-evidence.log"
-      - name: Retain the delegated expiry test and review evidence
-        if: ${{ !cancelled() && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true') }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: delegated-credential-expiry
-          path: ${{ runner.temp }}/delegated-expiry
-          retention-days: 7
-          if-no-files-found: error
-
-      - name: Check Rust formatting and lint
-        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'
-        env:
-          RUST_SOURCE: ${{ needs.native-changes.outputs.rust }}
-          COMPONENT_TESTS: ${{ needs.native-changes.outputs.component_tests }}
-          RUNTIME_PRIVATE_TESTS: ${{ needs.native-changes.outputs.runtime_private_tests }}
-        working-directory: proxy
-        run: |
-          df -Pk .
-          ../scripts/cargo_with_space.sh fmt --all -- --check
-          if [ "$RUST_SOURCE" != true ]; then
-            if [ "$RUNTIME_PRIVATE_TESTS" = true ]; then
-              ../scripts/cargo_with_space.sh clippy --release --locked -p safeyolo-proxy-runtime --lib -- -D warnings
-            fi
-          elif [ "$COMPONENT_TESTS" = true ] && [ "$RUNTIME_PRIVATE_TESTS" != true ]; then
-            ../scripts/cargo_with_space.sh clippy --release --locked -p safeyolo-proxy --bins -- -D warnings
-          else
-            ../scripts/cargo_with_space.sh clippy --release --locked --all-targets -- -D warnings
-          fi
-
-      # Native Cargo tests write the default release binary. Run them before
-      # staging musl helpers and their checksums for the native installer.
-      - name: Check native guest command operations
-        if: needs.native-changes.outputs.guest_command_tests == 'true'
-        run: bash guest/command/check-ci.sh
-
       - name: Build the native guest command artifact
         id: linux_guest_inputs
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'
@@ -1740,6 +1637,9 @@ jobs:
             scripts/build_guest_command.sh --guest-only
           fi
 
+      # Production binaries compile safeyolo-proxy-runtime once in --release
+      # without dev-dependency feature unification. Test targets run in
+      # focused-pr-rust-tests so they never recompile or overwrite these binaries.
       - name: Build Linux production inputs
         id: linux_host_inputs
         if: needs.native-changes.outputs.rust == 'true'
@@ -1757,133 +1657,24 @@ jobs:
               cp proxy/target/release/safeyolo "$RUNNER_TEMP/review-evidence/safeyolo"
             '
 
-      - name: Test support authority across four owners
-        if: needs.native-changes.outputs.rust == 'true' && contains(fromJSON(needs.native-changes.outputs.runtime_test_targets || '[]'), 'peer_support')
-        env:
-          SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
-          SAFEYOLO_POLICY_PYTHON: ${{ github.workspace }}/.venv/bin/python
-        run: |
-          set -euo pipefail
-          output="$RUNNER_TEMP/support-authority"
-          mkdir -p "$output"
-          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml \
-            -p safeyolo-proxy --test native_coord --no-run --message-format=json > "$output/cargo.jsonl"
-          python3 - <<'PYTHON'
-          import json, os, shutil
-          from pathlib import Path
-          output = Path(os.environ['RUNNER_TEMP']) / 'support-authority'
-          rows = [json.loads(line) for line in (output / 'cargo.jsonl').read_text().splitlines()]
-          hits = [row['executable'] for row in rows if row.get('reason') == 'compiler-artifact' and row['target']['name'] == 'native_coord' and row.get('executable')]
-          assert len(hits) == 1, hits
-          shutil.copy2(hits[0], output / 'native_coord')
-          PYTHON
-          printf 'Source: %s\nProfile: release\n' "$SAFEYOLO_BUILD_REVISION" > "$output/build.txt"
-          rustc -vV >> "$output/build.txt"
-          "$SAFEYOLO_COORD_NATS_BINARY" --version >> "$output/build.txt"
-          sha256sum "$output/native_coord" proxy/target/release/{safeyolo,safeyolo-coord,safeyolo-proxy} \
-            "$SAFEYOLO_COORD_NATS_BINARY" > "$output/SHA256SUMS"
-          (cd proxy && "$output/native_coord" \
-            federation::support::authority::four_owner_report_discovers_typed_upstream_downstream_and_destination_owned_authority \
-            --exact --ignored --nocapture) 2>&1 | tee "$output/tests.txt"
-          grep -Eq '^test result: ok[.] 1 passed; 0 failed;' "$output/tests.txt"
+      - name: Build the native CLI for guest recovery
+        id: guest_recovery_cli
+        if: needs.native-changes.outputs.guest == 'true' && needs.native-changes.outputs.rust != 'true'
+        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo
 
-      - name: Retain the four-owner support result and executable
-        if: always() && contains(fromJSON(needs.native-changes.outputs.runtime_test_targets || '[]'), 'peer_support')
+      - name: Retain guest recovery inputs
+        if: >-
+          ${{ !cancelled() && needs.native-changes.outputs.guest == 'true' &&
+              needs.native-changes.outputs.rust != 'true' &&
+              steps.linux_guest_inputs.outcome == 'success' && steps.guest_recovery_cli.outcome == 'success' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: support-authority-${{ env.SAFEYOLO_BUILD_REVISION }}
-          path: ${{ runner.temp }}/support-authority/
+          name: linux-guest-recovery-amd64
+          path: |
+            proxy/target/release/safeyolo
+            guest/command/target/release/safeyolo-guest*
           retention-days: 7
-          if-no-files-found: warn
-
-      - name: Test imported Codex credentials and scoped provider operations
-        if: needs.native-changes.outputs.rust == 'true'
-        run: >-
-          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml
-          -p safeyolo-proxy --test credential_http codex::
-
-      - name: Test the affected proxy library after a shared build
-        if: needs.native-changes.outputs.proxy_dependency_tests == 'true'
-        env:
-          SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
-        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib
-      - name: Test affected project contracts after a shared build
-        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.project_tests == 'true'
-        env:
-          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
-          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
-          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
-        run: |
-          uv run --frozen pytest -q tests/proxy_contracts/test_native_project_cli.py tests/proxy_contracts/test_project_reconciliation.py \
-            tests/proxy_contracts/test_project_adoption.py tests/proxy_contracts/test_project_lifecycle.py \
-            --proxy-backend rust --basetemp "$RUNNER_TEMP/affected-project"
-
-      - name: Test the affected project component after a shared build
-        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.project_tests == 'true'
-        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/project/Cargo.toml
-
-      - name: Test affected project launch contracts after a shared build
-        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.project_launch_tests == 'true'
-        env:
-          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
-          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
-          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
-        run: uv run --frozen pytest -q tests/proxy_contracts/test_project_launch.py --proxy-backend rust --basetemp "$RUNNER_TEMP/affected-project-launch"
-
-      - name: Test the affected policy implementation after a shared build
-        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_unit_tests == 'true'
-        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/src/policy/Cargo.toml
-
-      - name: Test affected budget API and CONNECT contracts with the built proxy
-        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'
-        env:
-          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
-        run: uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py --basetemp "$RUNNER_TEMP/policy-budget-contracts"
-
-      - name: Test native policy matching and gateway boundaries after a shared build
-        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_matching_tests == 'true'
-        env:
-          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
-          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
-          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
-        run: >-
-          uv run --frozen pytest -q --proxy-backend rust
-          tests/proxy_contracts/test_native_network_policy.py
-          tests/proxy_contracts/test_gateway_scope.py
-          tests/proxy_contracts/test_native_policy_cli.py::test_candidate_evaluation_reports_actions_without_destination_contact
-          --basetemp "$RUNNER_TEMP/policy-matching-contracts"
-
-      - name: Test circuit enforcement, reload and recovery after a shared build
-        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.circuit_tests == 'true'
-        env:
-          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
-        run: |
-          uv run --frozen pytest -q --proxy-backend rust --basetemp "$RUNNER_TEMP/circuit-contracts" \
-            tests/proxy_contracts/test_circuit_bypass.py \
-            tests/proxy_contracts/test_circuit_completion.py \
-            tests/proxy_contracts/test_circuit_failure_recovery.py \
-            tests/proxy_contracts/test_circuit_reload.py \
-            tests/proxy_contracts/test_operator_circuits.py
-
-      - name: Test affected Coord implementation and direct MCP contracts
-        if: >-
-          needs.native-changes.outputs.rust == 'true' &&
-          (needs.native-changes.outputs.coord_tests == 'true' || needs.native-changes.outputs.shared_linux_coord == 'true')
-        env:
-          SAFEYOLO_COORD_TEST_BINARY: ${{ github.workspace }}/proxy/target/release/safeyolo-coord
-        run: |
-          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-client --lib
-          uv run --frozen pytest -q cli/tests/test_coord_mcp_adapter.py --basetemp "$RUNNER_TEMP/coord-client-contracts"
-
-      - name: Test the affected circuit implementation alongside Coord
-        if: needs.native-changes.outputs.shared_linux_coord == 'true' && needs.native-changes.outputs.circuit_unit_tests == 'true'
-        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/src/circuits/Cargo.toml
-
-      - name: Test real MCP, work authority and host supervision without Rust test compilation
-        if: needs.native-changes.outputs.shared_linux_coord == 'true'
-        env:
-          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
-        run: uv run --frozen pytest -q tests/proxy_contracts/test_work_timeline.py --basetemp /tmp/safeyolo-coord-work
+          if-no-files-found: error
 
       - name: Assemble the matching installed test package
         id: installed_package
@@ -1907,8 +1698,8 @@ jobs:
           scripts/qualify_runsc_host_uds.sh "$package/libexec" "$RUNNER_TEMP/runtime-qualification/host-uds"
           scripts/qualify_runsc_nofollow.sh "$package/libexec" "$RUNNER_TEMP/runtime-qualification/nofollow"
 
-      # Make matching inputs available while the remaining checks continue.
-      # Failed runs retain successful matching builds for diagnosis, not release.
+      # Make matching inputs available to downstream parallel test lanes and
+      # diagnosis. Failed runs retain successful matching builds, not releases.
       - name: Retain built Linux production inputs
         if: >-
           ${{ !cancelled() && needs.native-changes.outputs.rust == 'true' &&
@@ -1922,6 +1713,7 @@ jobs:
             proxy/target/release/safeyolo-proxy
           retention-days: 7
           if-no-files-found: error
+
       - name: Retain matching Linux guest inputs
         if: >-
           ${{ !cancelled() && needs.native-changes.outputs.rust == 'true' &&
@@ -1935,6 +1727,19 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      - name: Retain runtime qualification diagnostics
+        if: always() && needs.native-changes.outputs.rust == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: linux-runtime-qualification-diagnostics
+          path: |
+            ${{ runner.temp }}/gvisor-preparation.log
+            ${{ runner.temp }}/runtime-qualification/package-info
+            ${{ runner.temp }}/runtime-qualification/SHA256SUMS
+            ${{ runner.temp }}/runtime-qualification/*/reports/
+          retention-days: 7
+          if-no-files-found: ignore
+
       - name: Record the required host and guest Coord inputs
         if: >-
           github.event_name == 'push' && github.ref_name == github.event.repository.default_branch &&
@@ -1947,6 +1752,7 @@ jobs:
           done
           python3 scripts/select_blackbox_artifacts.py --native-input coord-pair --save-native-input \
             --platform linux-amd64 --profile production --revision "$SAFEYOLO_BUILD_REVISION" --output "$RUNNER_TEMP/coord-pair"
+
       - name: Retain the required host and guest Coord inputs
         if: >-
           github.event_name == 'push' && github.ref_name == github.event.repository.default_branch &&
@@ -1957,19 +1763,6 @@ jobs:
           path: ${{ runner.temp }}/coord-pair
           retention-days: 7
           if-no-files-found: error
-
-      - name: Verify stock installed Linux guest proxy relay
-        if: github.event_name == 'pull_request' && needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.guest == 'true'
-        env:
-          RELAY_BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-          if git diff --quiet "$RELAY_BASE...HEAD" -- guest/command/src/proxy_forwarder.rs guest/command/src/proxy_forwarder/ cli/src/safeyolo/guest-proxy-forwarder.sh proxy/src/host_commands/guest_relay.rs tests/blackbox/installed_guest_proxy_relay.py tests/blackbox/fixtures/relay_h2_client.go; then exit 0; fi
-          case_dir=$(mktemp -d "$HOME/relay.XXXXXX")
-          "$RUNNER_TEMP/uds-host-package/install.sh" --instance-dir "$case_dir/instance" --command-dir "$case_dir/bin" --yes
-          codex=$(find "$RUNNER_TEMP/codex-execpolicy/node_modules/@openai/codex-linux-x64" -type f -name codex -print -quit)
-          test -x "$codex"
-          PYTHONPATH="$PWD/tests/reference" .venv/bin/python -m tests.blackbox.installed_guest_proxy_relay --instance "$case_dir/instance" --project "$case_dir/project" --codex "$codex"
 
       - name: Verify production proxy diagnostics
         if: needs.native-changes.outputs.rust == 'true'
@@ -1987,28 +1780,6 @@ jobs:
           test "$before" = "$(stat --format='%n %s %y' proxy/target/release/safeyolo{,-coord,-proxy})"
           printf 'Verified diagnostics rebuilt no shipping executable.\n'
 
-      - name: Build the native CLI for guest recovery
-        if: needs.native-changes.outputs.guest == 'true' && needs.native-changes.outputs.rust != 'true'
-        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo
-
-      - name: Test Python-compatible JSON component
-        if: needs.native-changes.outputs.rust == 'true'
-        env:
-          SAFEYOLO_POLICY_PYTHON: ${{ github.workspace }}/.venv/bin/python
-        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/python-json/Cargo.toml
-
-      - name: Test native human CLI contracts
-        if: needs.native-changes.outputs.rust == 'true'
-        env:
-          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
-          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
-          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
-        run: |
-          uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py \
-            tests/proxy_contracts/test_native_help.py tests/proxy_contracts/test_native_host_cli.py \
-            tests/proxy_contracts/test_native_host_journeys.py \
-            --basetemp "$RUNNER_TEMP/native-discovery" --junitxml "$RUNNER_TEMP/native-discovery.xml" -o junit_logging=system-out
-
       - name: Record the native CLI contract witness
         id: cli_contract_witness
         if: ${{ !cancelled() && steps.linux_host_inputs.outcome == 'success' }}
@@ -2017,7 +1788,7 @@ jobs:
           python3 tools/review_evidence.py test \
             --build "$RUNNER_TEMP/review-evidence/review-build.json" \
             --output "$RUNNER_TEMP/review-evidence/review-evidence.json" \
-            --actions-job 'Native platform validation (Ubuntu)' \
+            --actions-job 'Build native Linux inputs (Ubuntu)' \
             --actions-test-step 'Record the native CLI contract witness' \
             -- '{binary}' --instance-dir "$RUNNER_TEMP/cli-contract-witness" factory setup docs/factories/backlog-native/backlog.toml --preview --json
 
@@ -2053,6 +1824,652 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      - name: Prune superseded Linux incremental sessions
+        if: ${{ !cancelled() && steps.linux_rust_cache.outcome == 'success' && steps.linux_rust_cache.outputs.cache-hit != 'true' }}
+        run: |
+          python3 scripts/prune_ci_cargo_cache.py proxy/target guest/command/target
+          python3 scripts/cargo_cache_source_times.py save proxy/target
+
+      - name: Save Linux workspace outputs
+        if: ${{ !cancelled() && steps.linux_rust_cache.outcome == 'success' && steps.linux_rust_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            proxy/target
+            guest/command/target
+          key: ${{ steps.linux_rust_cache.outputs.cache-primary-key }}
+
+  focused-pr-rust-tests:
+    name: Native Rust tests (Ubuntu)
+    needs: [native-changes, recheck-ubuntu]
+    if: >-
+      !cancelled() && needs.native-changes.result == 'success' &&
+      needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' &&
+      (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || (needs.native-changes.outputs.component_tests == 'true' && needs.native-changes.outputs.storage_components_only != 'true') || needs.native-changes.outputs.guest_command_tests == 'true') &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
+    runs-on: ${{ needs.native-changes.outputs.shared_linux_coord == 'true' && 'ubuntu-24.04' || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      SAFEYOLO_CARGO_SPACE_POLL_SECONDS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Free unused Android SDK space for native checks
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest_command_tests == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'
+        run: |
+          df -Pk .
+          # This job uses Rust, Python and Node, but no Android tools.
+          sudo -n rm -rf -- /usr/local/lib/android
+          df -Pk .
+
+      - name: Install uv
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.proxy_dependency_tests == 'true'
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.12.8"
+          prune-cache: true
+
+      - name: Install the native CLI test environment
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.proxy_dependency_tests == 'true'
+        run: |
+          uv python install 3.12
+          uv sync --frozen --group dev --python 3.12
+
+      - name: Install preview test system dependency
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends socat tmux uidmap zstd
+          getsubids "$USER"
+          getsubids -g "$USER"
+
+      - name: Prepare the pinned NATS test binary
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true'
+        env:
+          SAFEYOLO_NATS_TEST_INSTANCE: quick-inputs
+          SAFEYOLO_COORD_DATA_DIR: ${{ runner.temp }}/nats-inputs
+        run: |
+          PYTHONPATH=tests/reference uv run --frozen python - <<'PYTHON'
+          import os
+          from safeyolo.coord.nats_runtime import ensure_binary
+
+          binary = ensure_binary()
+          with open(os.environ['GITHUB_ENV'], 'a') as environment:
+              environment.write(f'SAFEYOLO_COORD_NATS_BINARY={binary}\n')
+              environment.write(f'SAFEYOLO_NATS_TLS_TEST_BINARY={binary}\n')
+          PYTHON
+
+      - name: Install the pinned Codex execpolicy test consumer
+        if: needs.native-changes.outputs.rust == 'true'
+        run: &install_codex_execpolicy |
+          mkdir -p "$RUNNER_TEMP/codex-execpolicy"
+          cp tools/codex-execpolicy/package{,-lock}.json "$RUNNER_TEMP/codex-execpolicy/"
+          npm ci --prefix "$RUNNER_TEMP/codex-execpolicy"
+          # npm can omit a corrupt optional package. Refuse global module fallback.
+          node - "$RUNNER_TEMP/codex-execpolicy" <<'JS'
+          const path = require('node:path');
+          const { createRequire } = require('node:module');
+          const modules = path.resolve(process.argv[2], 'node_modules');
+          const wrapper = path.join(modules, '@openai/codex/package.json');
+          const platform = `@openai/codex-${process.platform}-${process.arch}/package.json`;
+          if (createRequire(wrapper).resolve(platform) !== path.join(modules, platform)) {
+            throw new Error('Codex must use the locked local platform package');
+          }
+          JS
+          test "$("$RUNNER_TEMP/codex-execpolicy/node_modules/.bin/codex" --version)" = 'codex-cli 0.159.1'
+          printf '%s\n' "$RUNNER_TEMP/codex-execpolicy/node_modules/.bin" >> "$GITHUB_PATH"
+
+      - name: Install the pinned Rust toolchain
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest_command_tests == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'
+        working-directory: proxy
+        run: |
+          rustup show active-toolchain
+          printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+
+      - name: Restore Rust dependency cache
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest_command_tests == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
+          workspaces: |
+            proxy -> target
+            guest/command -> target
+          shared-key: production-focused-pr
+          cache-bin: false
+          cache-on-failure: true
+
+      - name: Restore Linux workspace outputs
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest_command_tests == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'
+        id: linux_rust_cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            proxy/target
+            guest/command/target
+          key: native-linux-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/cargo_cache_source_times.py', 'scripts/build_guest_command.sh') }}
+          restore-keys: |
+            native-linux-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-
+
+      - name: Record runner resources and enable incremental compilation
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest_command_tests == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'
+        run: |
+          python3 scripts/cargo_cache_source_times.py restore proxy/target
+          printf 'Available CPUs: %s\n' "$(nproc)"
+          printf 'CARGO_BUILD_JOBS=%s\n' "${CARGO_BUILD_JOBS:-$(nproc)}" | tee -a "$GITHUB_ENV"
+          free -m
+          df -Pk . "$RUNNER_TEMP"
+          for target in proxy/target guest/command/target; do
+            if [[ -d "$target" ]]; then
+              du -sk "$target"
+              find "$target" -type d -name .fingerprint -print | sort
+              printf 'Restored compiled libraries in %s: ' "$target"
+              find "$target" -type f -name '*.rlib' | wc -l
+              find "$target" -type f \( -name 'liblibc-*.rlib' -o -name 'libfoldhash-*.rlib' -o -name 'libtypenum-*.rlib' \) -exec ls -l {} +
+            fi
+          done
+          printf 'CARGO_INCREMENTAL=1\n' >> "$GITHUB_ENV"
+
+      - name: Check Rust formatting and lint
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'
+        env:
+          RUST_SOURCE: ${{ needs.native-changes.outputs.rust }}
+          COMPONENT_TESTS: ${{ needs.native-changes.outputs.component_tests }}
+          RUNTIME_PRIVATE_TESTS: ${{ needs.native-changes.outputs.runtime_private_tests }}
+        working-directory: proxy
+        run: |
+          df -Pk .
+          ../scripts/cargo_with_space.sh fmt --all -- --check
+          if [ "$RUST_SOURCE" != true ]; then
+            if [ "$RUNTIME_PRIVATE_TESTS" = true ]; then
+              ../scripts/cargo_with_space.sh clippy --release --locked -p safeyolo-proxy-runtime --lib -- -D warnings
+            fi
+          elif [ "$COMPONENT_TESTS" = true ] && [ "$RUNTIME_PRIVATE_TESTS" != true ]; then
+            ../scripts/cargo_with_space.sh clippy --release --locked -p safeyolo-proxy --bins -- -D warnings
+          else
+            ../scripts/cargo_with_space.sh clippy --release --locked --all-targets -- -D warnings
+          fi
+
+      - name: Check native guest command operations
+        if: needs.native-changes.outputs.guest_command_tests == 'true'
+        run: bash guest/command/check-ci.sh
+
+      - name: Build host Coord binary for Rust tests
+        if: needs.native-changes.outputs.rust == 'true'
+        run: scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord --bin safeyolo-coord
+
+      # Keep third-party dependencies in release mode while lowering codegen for
+      # the two large workspace crates in test binaries. Production binaries are
+      # built separately at full release optimization in focused-pr-build.
+      - name: Test delegated credential expiry without application binaries
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true'
+        run: |
+          set -o pipefail
+          output="$RUNNER_TEMP/delegated-expiry"
+          mkdir -p "$output"
+          python3 tools/review_evidence.py build \
+            --binary "$output/delegated_credential_expiry" --output "$output/build.json" --test-binary \
+            --compiler "$(rustc -vV)" --profile production --target "$(rustc -vV | sed -n 's/^host: //p')" \
+            -- bash -euo pipefail -c 'scripts/cargo_with_space.sh test --release --locked \
+            --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \
+            --manifest-path proxy/Cargo.toml \
+            -p safeyolo-proxy-runtime --test delegated_credential_expiry --no-run --message-format=json \
+            > "$RUNNER_TEMP/delegated-expiry/cargo.jsonl"
+          python3 -c '"'"'import json, os, shutil
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "delegated-expiry"
+          rows = [json.loads(line) for line in (root / "cargo.jsonl").read_text().splitlines()]
+          artifacts = [row for row in rows if row.get("reason") == "compiler-artifact"]
+          applications = [row["target"]["name"] for row in artifacts if "bin" in row["target"]["kind"]]
+          assert not applications, applications
+          hits = [row for row in artifacts if row["target"]["name"] == "delegated_credential_expiry" and row.get("executable")]
+          assert len(hits) == 1, hits
+          shutil.copy2(hits[0]["executable"], root / "delegated_credential_expiry")
+          print("Selected target:", hits[0]["package_id"], hits[0]["target"]["name"], "; application binaries: 0")
+          '"'"''
+          python3 tools/review_evidence.py test --build "$output/build.json" --output "$output/review-evidence.json" \
+            --actions-job 'Native Rust tests (Ubuntu)' \
+            --actions-test-step 'Test delegated credential expiry without application binaries' \
+            -- '{binary}' delegation_expiry_bounds_a_credential_grant_without_policy_reload --exact --nocapture
+          grep -Eq '^test result: ok[.] 1 passed; 0 failed;' "$output/review-evidence.log"
+
+      - name: Retain the delegated expiry test and review evidence
+        if: ${{ !cancelled() && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true') }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: delegated-credential-expiry
+          path: ${{ runner.temp }}/delegated-expiry
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Test support authority across four owners
+        if: needs.native-changes.outputs.rust == 'true' && contains(fromJSON(needs.native-changes.outputs.runtime_test_targets || '[]'), 'peer_support')
+        env:
+          SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
+          SAFEYOLO_POLICY_PYTHON: ${{ github.workspace }}/.venv/bin/python
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/support-authority"
+          mkdir -p "$output"
+          scripts/cargo_with_space.sh test --release --locked \
+            --manifest-path proxy/Cargo.toml \
+            -p safeyolo-proxy --test native_coord --no-run --message-format=json > "$output/cargo.jsonl"
+          python3 - <<'PYTHON'
+          import json, os, shutil
+          from pathlib import Path
+          output = Path(os.environ['RUNNER_TEMP']) / 'support-authority'
+          rows = [json.loads(line) for line in (output / 'cargo.jsonl').read_text().splitlines()]
+          hits = [row['executable'] for row in rows if row.get('reason') == 'compiler-artifact' and row['target']['name'] == 'native_coord' and row.get('executable')]
+          assert len(hits) == 1, hits
+          shutil.copy2(hits[0], output / 'native_coord')
+          PYTHON
+          printf 'Source: %s\nProfile: release\n' "$SAFEYOLO_BUILD_REVISION" > "$output/build.txt"
+          rustc -vV >> "$output/build.txt"
+          "$SAFEYOLO_COORD_NATS_BINARY" --version >> "$output/build.txt"
+          sha256sum "$output/native_coord" proxy/target/release/{safeyolo,safeyolo-coord,safeyolo-proxy} \
+            "$SAFEYOLO_COORD_NATS_BINARY" > "$output/SHA256SUMS"
+          (cd proxy && "$output/native_coord" \
+            federation::support::authority::four_owner_report_discovers_typed_upstream_downstream_and_destination_owned_authority \
+            --exact --ignored --nocapture) 2>&1 | tee "$output/tests.txt"
+          grep -Eq '^test result: ok[.] 1 passed; 0 failed;' "$output/tests.txt"
+
+      - name: Retain the four-owner support result and executable
+        if: always() && contains(fromJSON(needs.native-changes.outputs.runtime_test_targets || '[]'), 'peer_support')
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: support-authority-${{ env.SAFEYOLO_BUILD_REVISION }}
+          path: ${{ runner.temp }}/support-authority/
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Test imported Codex credentials and scoped provider operations
+        if: needs.native-changes.outputs.rust == 'true'
+        run: >-
+          scripts/cargo_with_space.sh test --release --locked
+          --manifest-path proxy/Cargo.toml
+          -p safeyolo-proxy --test credential_http codex::
+
+      - name: Test retained delegated approval cases
+        if: needs.native-changes.outputs.rust == 'true'
+        run: >-
+          scripts/cargo_with_space.sh test --release --locked
+          --manifest-path proxy/Cargo.toml -p safeyolo-proxy --test delegated_approvals
+
+      - name: Test federated approval activation
+        if: needs.native-changes.outputs.rust == 'true'
+        run: |
+          set -euo pipefail
+          scripts/cargo_with_space.sh test --release --locked \
+            --manifest-path proxy/Cargo.toml \
+            -p safeyolo-proxy --test native_coord \
+            federation::operator::remote_decisions_use_activated_authority_and_preserve_pending_on_failed_reload \
+            -- --exact --ignored --nocapture | tee "$RUNNER_TEMP/approval-federation.txt"
+          grep -Eq '^test result: ok[.] 1 passed; 0 failed;' "$RUNNER_TEMP/approval-federation.txt"
+
+      - name: Test gateway grant activation and lifecycle
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'
+        run: >-
+          scripts/cargo_with_space.sh test --release --locked
+          --manifest-path proxy/Cargo.toml
+          -p safeyolo-proxy --test gateway_workflow
+
+      # These assertions do not measure production optimization. Keep dependency
+      # outputs warm and lower code generation only for the private test harness.
+      - name: Test focused runtime logic
+        if: needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true'
+        timeout-minutes: 25
+        env:
+          RUST_SOURCE: ${{ needs.native-changes.outputs.rust }}
+          COMPONENT_TESTS: ${{ needs.native-changes.outputs.component_tests }}
+          RUNTIME_PRIVATE_TESTS: ${{ needs.native-changes.outputs.runtime_private_tests }}
+          RUNTIME_INTEGRATION_TESTS: ${{ needs.native-changes.outputs.runtime_integration_tests }}
+          RUNTIME_TEST_TARGETS: ${{ needs.native-changes.outputs.runtime_test_targets }}
+          SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
+          SAFEYOLO_POLICY_PYTHON: ${{ github.workspace }}/.venv/bin/python
+        run: |
+          set -euo pipefail
+          if [ "$RUNTIME_PRIVATE_TESTS" = true ]; then
+            if [ "$RUST_SOURCE" = true ] || [ "$RUNTIME_INTEGRATION_TESTS" = true ]; then
+              test -x "$SAFEYOLO_COORD_NATS_BINARY"
+            fi
+            scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \
+              -p safeyolo-proxy-runtime --lib -- agent_api:: tls::tests \
+              native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests \
+              active_policy_tests:: policy_runtime::tests:: policy::watch:: service_catalog_tests::policy_watch:: policy_adoption_tests:: \
+              coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation \
+              coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit \
+              coord_rooms::work::tests::automatic_tests::prerequisite_completed_effect_does_not_restore_revoked_requester_membership \
+              coord_rooms::work::tests::automatic_tests::prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress \
+              coord_rooms::work::tests::automatic_tests::prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry \
+              coord_rooms::work::tests::automatic_tests::automatic_adopted_job_change_while_pending_prevents_work_commit \
+              coord_rooms::work::tests::automatic_tests::automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_status \
+              coord_rooms::work::tests::automatic_tests::automatic_current_authority_read_invalidates_a_previously_accepted_finding \
+              jobs::scheduled::tests host_lifecycle::scheduled:: signals::responses::tests::startup_ \
+              --nocapture | tee "$RUNNER_TEMP/runtime-unit-tests.txt"
+            grep -Eq '^test result: ok[.] [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/runtime-unit-tests.txt"
+            # Private-only changes do not select the existing NATS producer.
+            if [ "$RUST_SOURCE" = true ] || [ "$RUNTIME_INTEGRATION_TESTS" = true ]; then
+              grep -Fq 'scheduled broker assertions reached: pending, rejected, active jobs and lifecycle' "$RUNNER_TEMP/runtime-unit-tests.txt"
+            fi
+            for module in agent_api::audit_tests agent_api::read_tests agent_api::agents_tests agent_api::declarations_tests agent_api::explain_tests agent_api::flow_details_tests agent_api::flows_tests agent_api::memory_tests agent_api::trace_tests tls::tests native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests policy::watch service_catalog_tests::policy_watch policy_adoption_tests; do
+              grep -Eq "^test ${module}::.* [.]{3} ok$" "$RUNNER_TEMP/runtime-unit-tests.txt"
+            done
+            for witness in coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit coord_rooms::work::tests::automatic_tests::prerequisite_completed_effect_does_not_restore_revoked_requester_membership coord_rooms::work::tests::automatic_tests::prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress coord_rooms::work::tests::automatic_tests::prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry coord_rooms::work::tests::automatic_tests::automatic_adopted_job_change_while_pending_prevents_work_commit coord_rooms::work::tests::automatic_tests::automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_status coord_rooms::work::tests::automatic_tests::automatic_current_authority_read_invalidates_a_previously_accepted_finding; do
+              grep -Fxq "test ${witness} ... ok" "$RUNNER_TEMP/runtime-unit-tests.txt"
+            done
+          fi
+          # A full native selection covers changed build inputs. A Rust-only
+          # selection keeps its existing scope; test edits select their owners.
+          if [ "$RUNTIME_INTEGRATION_TESTS" = true ] || { [ "$RUST_SOURCE" = true ] && [ "$COMPONENT_TESTS" = true ] && [ "$RUNTIME_PRIVATE_TESTS" = true ]; }; then
+            mapfile -t targets < <(python3 - <<'PYTHON'
+          import json, os
+          from scripts.select_ci_checks import RUNTIME_INTEGRATION_TARGETS
+          full = all(os.environ.get(key) == 'true' for key in ('RUST_SOURCE', 'COMPONENT_TESTS', 'RUNTIME_PRIVATE_TESTS'))
+          targets = list(RUNTIME_INTEGRATION_TARGETS) if full else json.loads(os.environ['RUNTIME_TEST_TARGETS'])
+          assert targets and set(targets) <= set(RUNTIME_INTEGRATION_TARGETS), targets
+          print('\n'.join(targets))
+          PYTHON
+            )
+            test "${#targets[@]}" -gt 0
+            args=()
+            for target in "${targets[@]}"; do args+=(--test "$target"); done
+            printf 'Runtime integration target: %s\n' "${targets[@]}"
+            if [ "$RUST_SOURCE" != true ]; then
+              scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml \
+                -p safeyolo-proxy-runtime "${args[@]}" -- -D warnings
+            fi
+            scripts/cargo_with_space.sh test --release --locked \
+              --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \
+              --manifest-path proxy/Cargo.toml \
+              -p safeyolo-proxy-runtime "${args[@]}" --no-run --message-format=json \
+              > "$RUNNER_TEMP/runtime-integration-build.jsonl"
+            python3 - "${targets[@]}" <<'PYTHON'
+          import hashlib, io, json, os, subprocess, sys, tarfile
+          from pathlib import Path
+          records = [json.loads(line) for line in (Path(os.environ['RUNNER_TEMP']) / 'runtime-integration-build.jsonl').read_text().splitlines()]
+          artifacts = [row for row in records if row.get('reason') == 'compiler-artifact']
+          assert not any('bin' in row['target']['kind'] for row in artifacts), 'application binary selected'
+          executables = {row['target']['name']: row['executable'] for row in artifacts if row.get('executable') and 'test' in row['target']['kind']}
+          assert set(executables) == set(sys.argv[1:]), executables
+          # Retain the already-built inputs before discovery or execution can
+          # fail. Independent review must not need another worker build.
+          receipt = Path(os.environ['RUNNER_TEMP']) / 'runtime-integration-build.jsonl'
+          with tarfile.open(receipt.with_name('runtime-integration-inputs.tar.gz'), 'w:gz', compresslevel=1) as archive:
+              archive.add(receipt, arcname=receipt.name)
+              details = (f"Source: {os.environ['SAFEYOLO_BUILD_REVISION']}\nProfile: release\n"
+                         'Build: scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --manifest-path proxy/Cargo.toml '
+                         '-p safeyolo-proxy-runtime ' + ' '.join('--test ' + target for target in sys.argv[1:]) +
+                         ' --no-run --message-format=json\nWorking directory for execution: proxy/runtime\n' +
+                         subprocess.check_output(['rustc', '-vV'], text=True))
+              checksums = []
+              for target, executable in sorted(executables.items()):
+                  archive.add(executable, arcname='bin/' + target)
+                  with open(executable, 'rb') as binary:
+                      checksums.append(hashlib.file_digest(binary, 'sha256').hexdigest() + '  bin/' + target)
+              for name, content in [('build.txt', details), ('SHA256SUMS', '\n'.join(checksums) + '\n')]:
+                  data = content.encode()
+                  member = tarfile.TarInfo(name)
+                  member.size = len(data)
+                  archive.addfile(member, io.BytesIO(data))
+          with open(os.environ['GITHUB_ENV'], 'a') as output:
+              print('SAFEYOLO_RUNTIME_INTEGRATION_INPUTS_READY=true', file=output)
+          for target, executable in sorted(executables.items()):
+              listing = subprocess.run([executable, '--list'], cwd='proxy/runtime', capture_output=True, text=True, check=True).stdout
+              print(f'{target}:\n{listing}', end='')
+              assert any(line.endswith(': test') for line in listing.splitlines()), f'{target}: no discovered tests'
+          print(f'{len(artifacts)} Cargo artifacts; zero application binary targets')
+          PYTHON
+            scripts/cargo_with_space.sh test --release --locked \
+              --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \
+              --manifest-path proxy/Cargo.toml \
+              -p safeyolo-proxy-runtime "${args[@]}" | tee "$RUNNER_TEMP/runtime-integration-tests.txt"
+            for target in "${targets[@]}"; do
+              if [ "$target" = nats_tls ]; then
+                scripts/cargo_with_space.sh test --release --locked \
+                  --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \
+                  --manifest-path proxy/Cargo.toml \
+                  -p safeyolo-proxy-runtime --test nats_tls -- --include-ignored | tee "$RUNNER_TEMP/runtime-nats-tls-tests.txt"
+              fi
+            done
+          fi
+
+      - name: Retain the selected runtime test executables
+        if: always() && env.SAFEYOLO_RUNTIME_INTEGRATION_INPUTS_READY == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: runtime-integration-inputs-${{ env.SAFEYOLO_BUILD_REVISION }}
+          path: |
+            ${{ runner.temp }}/runtime-integration-inputs.tar.gz
+            ${{ runner.temp }}/runtime-integration-tests.txt
+            ${{ runner.temp }}/runtime-nats-tls-tests.txt
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Test Python-compatible JSON component
+        if: needs.native-changes.outputs.rust == 'true'
+        env:
+          SAFEYOLO_POLICY_PYTHON: ${{ github.workspace }}/.venv/bin/python
+        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/python-json/Cargo.toml
+
+      - name: Test the affected proxy library after a shared build
+        if: needs.native-changes.outputs.proxy_dependency_tests == 'true'
+        env:
+          SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
+        run: scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib
+
+      - name: Test the affected project component after a shared build
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.project_tests == 'true'
+        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/project/Cargo.toml
+
+      - name: Test the affected policy implementation after a shared build
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_unit_tests == 'true'
+        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/src/policy/Cargo.toml
+
+      - name: Test affected Coord implementation and direct MCP contracts
+        if: >-
+          needs.native-changes.outputs.rust == 'true' &&
+          (needs.native-changes.outputs.coord_tests == 'true' || needs.native-changes.outputs.shared_linux_coord == 'true')
+        env:
+          SAFEYOLO_COORD_TEST_BINARY: ${{ github.workspace }}/proxy/target/release/safeyolo-coord
+        run: |
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-client --lib
+          uv run --frozen pytest -q cli/tests/test_coord_mcp_adapter.py --basetemp "$RUNNER_TEMP/coord-client-contracts"
+
+      - name: Test the affected circuit implementation alongside Coord
+        if: needs.native-changes.outputs.shared_linux_coord == 'true' && needs.native-changes.outputs.circuit_unit_tests == 'true'
+        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/src/circuits/Cargo.toml
+
+      - name: Test the affected inspection component
+        if: needs.native-changes.outputs.inspection_tests == 'true'
+        run: |
+          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-inspection --all-targets -- -D warnings
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-inspection
+
+      - name: Test the affected audit component
+        if: needs.native-changes.outputs.audit_tests == 'true'
+        run: |
+          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-audit-log --all-targets -- -D warnings
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-audit-log
+
+      - name: Test the affected guest archive component
+        if: needs.native-changes.outputs.archive_tests == 'true'
+        run: |
+          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-guest-archive --all-targets -- -D warnings
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-guest-archive
+
+      - name: Test the affected boot component
+        if: needs.native-changes.outputs.boot_tests == 'true'
+        run: |
+          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-boot --all-targets -- -D warnings
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-boot
+
+      - name: Test the affected flow store component
+        if: needs.native-changes.outputs.flow_tests == 'true'
+        run: |
+          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-flow-store --all-targets -- -D warnings
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-flow-store
+
+      - name: Test the affected request trace component
+        if: needs.native-changes.outputs.trace_tests == 'true'
+        run: |
+          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-request-trace --all-targets -- -D warnings
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-request-trace
+
+      - name: Test the affected Coord client component
+        if: needs.native-changes.outputs.client_tests == 'true' && needs.native-changes.outputs.coord_tests != 'true'
+        run: |
+          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-client --all-targets -- -D warnings
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-client
+
+      - name: Test the affected Dispatch component
+        if: needs.native-changes.outputs.dispatch_component_tests == 'true'
+        run: |
+          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-dispatch --all-targets -- -D warnings
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-dispatch --lib
+
+      - name: Test the affected operator CLI component after a shared build
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.operator_cli_component_tests == 'true'
+        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-operator-cli -p safeyolo-operator-output
+
+      - name: Test the affected circuit component after a shared build
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.circuit_unit_tests == 'true' && needs.native-changes.outputs.coord != 'true'
+        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-circuits
+
+      - name: Prune superseded Linux incremental sessions
+        if: ${{ !cancelled() && steps.linux_rust_cache.outcome == 'success' && steps.linux_rust_cache.outputs.cache-hit != 'true' }}
+        run: |
+          python3 scripts/prune_ci_cargo_cache.py proxy/target guest/command/target
+          python3 scripts/cargo_cache_source_times.py save proxy/target
+
+      - name: Save Linux workspace outputs
+        if: ${{ !cancelled() && steps.linux_rust_cache.outcome == 'success' && steps.linux_rust_cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            proxy/target
+            guest/command/target
+          key: ${{ steps.linux_rust_cache.outputs.cache-primary-key }}
+
+  focused-pr-cli-contracts:
+    name: Native CLI and host contracts (Ubuntu)
+    needs: [native-changes, recheck-ubuntu, focused-pr-build]
+    if: >-
+      !cancelled() && needs.native-changes.result == 'success' &&
+      needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' &&
+      (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') &&
+      ((needs.native-changes.outputs.rust != 'true' && needs.native-changes.outputs.guest != 'true') || needs.focused-pr-build.result == 'success') &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.12.8"
+          prune-cache: true
+
+      - name: Install the native CLI test environment
+        run: |
+          uv python install 3.12
+          uv sync --frozen --group dev --python 3.12
+
+      - name: Install preview test system dependency
+        if: needs.native-changes.outputs.rust == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends socat tmux uidmap zstd
+          getsubids "$USER"
+          getsubids -g "$USER"
+
+      - name: Prepare the pinned NATS test binary
+        if: needs.native-changes.outputs.rust == 'true'
+        env:
+          SAFEYOLO_NATS_TEST_INSTANCE: quick-inputs
+          SAFEYOLO_COORD_DATA_DIR: ${{ runner.temp }}/nats-inputs
+        run: |
+          PYTHONPATH=tests/reference uv run --frozen python - <<'PYTHON'
+          import os
+          from safeyolo.coord.nats_runtime import ensure_binary
+
+          binary = ensure_binary()
+          with open(os.environ['GITHUB_ENV'], 'a') as environment:
+              environment.write(f'SAFEYOLO_COORD_NATS_BINARY={binary}\n')
+              environment.write(f'SAFEYOLO_NATS_TLS_TEST_BINARY={binary}\n')
+          PYTHON
+
+      - name: Install the pinned Rust toolchain
+        if: needs.native-changes.outputs.rust == 'true'
+        working-directory: proxy
+        run: |
+          rustup show active-toolchain
+          printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+
+      - name: Download built Linux production inputs
+        if: needs.native-changes.outputs.rust == 'true'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: linux-host-amd64-production
+          path: proxy/target/release
+
+      - name: Download matching Linux guest inputs
+        if: needs.native-changes.outputs.rust == 'true'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: linux-guest-amd64-production
+          path: guest/command/target/release
+
+      - name: Download guest recovery inputs
+        if: needs.native-changes.outputs.guest == 'true' && needs.native-changes.outputs.rust != 'true'
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: linux-guest-recovery-amd64
+          path: .
+
+      - name: Restore Linux executable permissions
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'
+        run: |
+          for binary in proxy/target/release/safeyolo proxy/target/release/safeyolo-coord proxy/target/release/safeyolo-proxy guest/command/target/release/safeyolo-guest guest/command/target/release/safeyolo-coord; do
+            if [ -f "$binary" ]; then chmod +x "$binary"; fi
+          done
+
+      - name: Test native human CLI contracts
+        if: needs.native-changes.outputs.rust == 'true'
+        env:
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+        run: |
+          uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py \
+            tests/proxy_contracts/test_native_help.py tests/proxy_contracts/test_native_host_cli.py \
+            tests/proxy_contracts/test_native_host_journeys.py \
+            --basetemp "$RUNNER_TEMP/native-discovery" --junitxml "$RUNNER_TEMP/native-discovery.xml" -o junit_logging=system-out
+
+      - name: Retain native CLI discovery diagnostics
+        if: always() && needs.native-changes.outputs.rust == 'true'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: native-discovery-results
+          path: ${{ runner.temp }}/native-discovery.xml
+          retention-days: 7
+          if-no-files-found: ignore
+
       - name: Test workflow, fixture, deletion, and blackbox runner boundaries
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true'
         run: |
@@ -2081,6 +2498,142 @@ jobs:
         run: |
           uv run --frozen pytest -q cli/tests/test_agent_command_supervisor.py \
             cli/tests/test_vm_recovery_recipe.py
+
+      - name: Test the retained-flow process contract after a shared build
+        if: needs.native-changes.outputs.rust == 'true'
+        run: uv run --frozen pytest -q tests/proxy_contracts/test_native_flow_lookup.py --basetemp "$RUNNER_TEMP/storage-contracts"
+
+      - name: Test native OAuth refresh process contracts
+        if: needs.native-changes.outputs.rust == 'true'
+        env:
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+        run: uv run --frozen pytest -q tests/proxy_contracts/test_native_oauth_refresh.py --basetemp "$RUNNER_TEMP/native-oauth"
+
+      - name: Test changed Linux platform boundaries
+        if: needs.native-changes.outputs.linux == 'true' && needs.native-changes.outputs.rust == 'true'
+        run: uv run --frozen pytest -q tests/test_native_runtime_dependency.py
+
+  focused-pr-installed-contracts:
+    name: Installed native contracts (Ubuntu)
+    needs: [native-changes, recheck-ubuntu, focused-pr-build]
+    if: >-
+      !cancelled() && needs.native-changes.result == 'success' &&
+      needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' &&
+      needs.native-changes.outputs.rust == 'true' &&
+      needs.focused-pr-build.result == 'success' &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.12.8"
+          prune-cache: true
+
+      - name: Install the native CLI test environment
+        run: |
+          uv python install 3.12
+          uv sync --frozen --group dev --python 3.12
+
+      - name: Install preview test system dependency
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends socat tmux uidmap zstd
+          getsubids "$USER"
+          getsubids -g "$USER"
+
+      - name: Prepare the pinned NATS test binary
+        env:
+          SAFEYOLO_NATS_TEST_INSTANCE: quick-inputs
+          SAFEYOLO_COORD_DATA_DIR: ${{ runner.temp }}/nats-inputs
+        run: |
+          PYTHONPATH=tests/reference uv run --frozen python - <<'PYTHON'
+          import os
+          from safeyolo.coord.nats_runtime import ensure_binary
+
+          binary = ensure_binary()
+          with open(os.environ['GITHUB_ENV'], 'a') as environment:
+              environment.write(f'SAFEYOLO_COORD_NATS_BINARY={binary}\n')
+              environment.write(f'SAFEYOLO_NATS_TLS_TEST_BINARY={binary}\n')
+          PYTHON
+
+      - name: Install the pinned Codex execpolicy test consumer
+        run: *install_codex_execpolicy
+
+      - name: Download built Linux production inputs
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: linux-host-amd64-production
+          path: proxy/target/release
+
+      - name: Download matching Linux guest inputs
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: linux-guest-amd64-production
+          path: guest/command/target/release
+
+      - name: Download the complete patched gVisor runtime
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: runsc-linux-amd64
+          path: ${{ runner.temp }}/gvisor-runtime
+
+      - name: Download runtime qualification diagnostics
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: linux-runtime-qualification-diagnostics
+          path: ${{ runner.temp }}
+
+      - name: Restore Linux executable permissions and validate gVisor runtime
+        id: linux_host_inputs
+        shell: bash
+        run: |
+          chmod +x proxy/target/release/safeyolo proxy/target/release/safeyolo-coord proxy/target/release/safeyolo-proxy
+          chmod +x guest/command/target/release/safeyolo-guest guest/command/target/release/safeyolo-coord
+          chmod +x "$RUNNER_TEMP/gvisor-runtime/runsc" "$RUNNER_TEMP/gvisor-runtime/gvisor-bin/"*
+          (cd "$RUNNER_TEMP/gvisor-runtime"; sha256sum --check --strict SHA256SUMS)
+          source scripts/native_package.sh
+          verify_native_artifacts "$PWD/proxy/target/release" "$PWD/guest/command/target/release" production "$(host_platform)"
+          verify_runsc_payload "$RUNNER_TEMP/gvisor-runtime" "$(host_platform)"
+          printf 'SAFEYOLO_RUNSC_ARTIFACTS=%s/gvisor-runtime\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Assemble the matching installed test package
+        id: installed_package
+        if: "!cancelled() && steps.linux_host_inputs.outcome == 'success'"
+        run: |
+          set -euo pipefail
+          package="$RUNNER_TEMP/uds-host-package"
+          TIMEFORMAT='native-policy bundle-assembly invocations=1 seconds=%R'
+          time scripts/build_host_packages.sh --directory "$package" --profile production \
+            --artifacts "$PWD/proxy/target/release" \
+            --guest-artifacts "$PWD/guest/command/target/release" \
+            --runtime-artifacts "$(dirname "$(command -v tmux)")"
+
+      - name: Verify stock installed Linux guest proxy relay
+        if: github.event_name == 'pull_request' && needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.guest == 'true'
+        env:
+          RELAY_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet "$RELAY_BASE...HEAD" -- guest/command/src/proxy_forwarder.rs guest/command/src/proxy_forwarder/ cli/src/safeyolo/guest-proxy-forwarder.sh proxy/src/host_commands/guest_relay.rs tests/blackbox/installed_guest_proxy_relay.py tests/blackbox/fixtures/relay_h2_client.go; then exit 0; fi
+          case_dir=$(mktemp -d "$HOME/relay.XXXXXX")
+          "$RUNNER_TEMP/uds-host-package/install.sh" --instance-dir "$case_dir/instance" --command-dir "$case_dir/bin" --yes
+          codex=$(find "$RUNNER_TEMP/codex-execpolicy/node_modules/@openai/codex-linux-x64" -type f -name codex -print -quit)
+          test -x "$codex"
+          PYTHONPATH="$PWD/tests/reference" .venv/bin/python -m tests.blackbox.installed_guest_proxy_relay --instance "$case_dir/instance" --project "$case_dir/project" --codex "$codex"
 
       - name: Test installed native policy commands
         id: installed_policy
@@ -2190,13 +2743,84 @@ jobs:
             ${{ runner.temp }}/uds-host-package/libexec/gvisor-bin/gvisor-sentry-prewarmer
             ${{ runner.temp }}/uds-host-package/libexec/gvisor-bin/runsc-fd-parking
             ${{ runner.temp }}/uds-host-package/libexec/gvisor-bin/gvisor-proc-umounter
-            ${{ runner.temp }}/native-discovery.xml
             ${{ runner.temp }}/native-policy.xml
             ${{ runner.temp }}/native-factory.xml
             ${{ runner.temp }}/native-host.xml
             ${{ runner.temp }}/native-*-result.md
           retention-days: 7
           if-no-files-found: ignore
+
+  focused-pr-feature-contracts:
+    name: Native desktop and feature contracts (Ubuntu)
+    needs: [native-changes, recheck-ubuntu, focused-pr-build]
+    if: >-
+      !cancelled() && needs.native-changes.result == 'success' &&
+      needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' &&
+      needs.native-changes.outputs.rust == 'true' &&
+      needs.focused-pr-build.result == 'success' &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
+    runs-on: ${{ needs.native-changes.outputs.shared_linux_coord == 'true' && 'ubuntu-24.04' || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.12.8"
+          prune-cache: true
+
+      - name: Install the native CLI test environment
+        run: |
+          uv python install 3.12
+          uv sync --frozen --group dev --python 3.12
+
+      - name: Install preview test system dependency
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends socat tmux uidmap zstd
+          getsubids "$USER"
+          getsubids -g "$USER"
+
+      - name: Prepare the pinned NATS test binary
+        env:
+          SAFEYOLO_NATS_TEST_INSTANCE: quick-inputs
+          SAFEYOLO_COORD_DATA_DIR: ${{ runner.temp }}/nats-inputs
+        run: |
+          PYTHONPATH=tests/reference uv run --frozen python - <<'PYTHON'
+          import os
+          from safeyolo.coord.nats_runtime import ensure_binary
+
+          binary = ensure_binary()
+          with open(os.environ['GITHUB_ENV'], 'a') as environment:
+              environment.write(f'SAFEYOLO_COORD_NATS_BINARY={binary}\n')
+              environment.write(f'SAFEYOLO_NATS_TLS_TEST_BINARY={binary}\n')
+          PYTHON
+
+      - name: Download built Linux production inputs
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: linux-host-amd64-production
+          path: proxy/target/release
+
+      - name: Download matching Linux guest inputs
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: linux-guest-amd64-production
+          path: guest/command/target/release
+
+      - name: Restore Linux executable permissions
+        run: |
+          chmod +x proxy/target/release/safeyolo proxy/target/release/safeyolo-coord proxy/target/release/safeyolo-proxy
+          chmod +x guest/command/target/release/safeyolo-guest guest/command/target/release/safeyolo-coord
 
       - name: Test native desktop and approval process contracts
         if: needs.native-changes.outputs.rust == 'true'
@@ -2208,226 +2832,178 @@ jobs:
           tests/proxy_contracts/test_native_desktop_optional.py tests/proxy_contracts/test_native_web_publication.py tests/proxy_contracts/test_native_agent_lifecycle.py
           --basetemp "$RUNNER_TEMP/native-desktop"
 
-      - name: Test changed Linux platform boundaries
-        if: needs.native-changes.outputs.linux == 'true' && needs.native-changes.outputs.rust == 'true'
-        run: uv run --frozen pytest -q tests/test_native_runtime_dependency.py
-
-      - name: Test retained delegated approval cases
-        if: needs.native-changes.outputs.rust == 'true'
-        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --test delegated_approvals
-
-      - name: Test federated approval activation
-        if: needs.native-changes.outputs.rust == 'true'
-        run: |
-          set -euo pipefail
-          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml \
-            -p safeyolo-proxy --test native_coord \
-            federation::operator::remote_decisions_use_activated_authority_and_preserve_pending_on_failed_reload \
-            -- --exact --ignored --nocapture | tee "$RUNNER_TEMP/approval-federation.txt"
-          grep -Eq '^test result: ok[.] 1 passed; 0 failed;' "$RUNNER_TEMP/approval-federation.txt"
-
-      # These assertions do not measure production optimization. Keep dependency
-      # outputs warm and lower code generation only for the private test harness.
-      - name: Test focused runtime logic
-        if: needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true'
-        timeout-minutes: 25
+      - name: Test affected project contracts after a shared build
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.project_tests == 'true'
         env:
-          RUST_SOURCE: ${{ needs.native-changes.outputs.rust }}
-          COMPONENT_TESTS: ${{ needs.native-changes.outputs.component_tests }}
-          RUNTIME_PRIVATE_TESTS: ${{ needs.native-changes.outputs.runtime_private_tests }}
-          RUNTIME_INTEGRATION_TESTS: ${{ needs.native-changes.outputs.runtime_integration_tests }}
-          RUNTIME_TEST_TARGETS: ${{ needs.native-changes.outputs.runtime_test_targets }}
-          SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
-          SAFEYOLO_POLICY_PYTHON: ${{ github.workspace }}/.venv/bin/python
-        run: |
-          set -euo pipefail
-          if [ "$RUNTIME_PRIVATE_TESTS" = true ]; then
-            if [ "$RUST_SOURCE" = true ] || [ "$RUNTIME_INTEGRATION_TESTS" = true ]; then
-              test -x "$SAFEYOLO_COORD_NATS_BINARY"
-            fi
-            scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \
-              -p safeyolo-proxy-runtime --lib -- agent_api:: tls::tests \
-              native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests \
-              active_policy_tests:: policy_runtime::tests:: policy::watch:: service_catalog_tests::policy_watch:: policy_adoption_tests:: \
-              coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation \
-              coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit \
-              coord_rooms::work::tests::automatic_tests::prerequisite_completed_effect_does_not_restore_revoked_requester_membership \
-              coord_rooms::work::tests::automatic_tests::prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress \
-              coord_rooms::work::tests::automatic_tests::prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry \
-              coord_rooms::work::tests::automatic_tests::automatic_adopted_job_change_while_pending_prevents_work_commit \
-              coord_rooms::work::tests::automatic_tests::automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_status \
-              coord_rooms::work::tests::automatic_tests::automatic_current_authority_read_invalidates_a_previously_accepted_finding \
-              jobs::scheduled::tests host_lifecycle::scheduled:: signals::responses::tests::startup_ \
-              --nocapture | tee "$RUNNER_TEMP/runtime-unit-tests.txt"
-            grep -Eq '^test result: ok[.] [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/runtime-unit-tests.txt"
-            # Private-only changes do not select the existing NATS producer.
-            if [ "$RUST_SOURCE" = true ] || [ "$RUNTIME_INTEGRATION_TESTS" = true ]; then
-              grep -Fq 'scheduled broker assertions reached: pending, rejected, active jobs and lifecycle' "$RUNNER_TEMP/runtime-unit-tests.txt"
-            fi
-            for module in agent_api::audit_tests agent_api::read_tests agent_api::agents_tests agent_api::declarations_tests agent_api::explain_tests agent_api::flow_details_tests agent_api::flows_tests agent_api::memory_tests agent_api::trace_tests tls::tests native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests policy::watch service_catalog_tests::policy_watch policy_adoption_tests; do
-              grep -Eq "^test ${module}::.* [.]{3} ok$" "$RUNNER_TEMP/runtime-unit-tests.txt"
-            done
-            for witness in coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit coord_rooms::work::tests::automatic_tests::prerequisite_completed_effect_does_not_restore_revoked_requester_membership coord_rooms::work::tests::automatic_tests::prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress coord_rooms::work::tests::automatic_tests::prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry coord_rooms::work::tests::automatic_tests::automatic_adopted_job_change_while_pending_prevents_work_commit coord_rooms::work::tests::automatic_tests::automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_status coord_rooms::work::tests::automatic_tests::automatic_current_authority_read_invalidates_a_previously_accepted_finding; do
-              grep -Fxq "test ${witness} ... ok" "$RUNNER_TEMP/runtime-unit-tests.txt"
-            done
-          fi
-          # A full native selection covers changed build inputs. A Rust-only
-          # selection keeps its existing scope; test edits select their owners.
-          if [ "$RUNTIME_INTEGRATION_TESTS" = true ] || { [ "$RUST_SOURCE" = true ] && [ "$COMPONENT_TESTS" = true ] && [ "$RUNTIME_PRIVATE_TESTS" = true ]; }; then
-            mapfile -t targets < <(python3 - <<'PYTHON'
-          import json, os
-          from scripts.select_ci_checks import RUNTIME_INTEGRATION_TARGETS
-          full = all(os.environ.get(key) == 'true' for key in ('RUST_SOURCE', 'COMPONENT_TESTS', 'RUNTIME_PRIVATE_TESTS'))
-          targets = list(RUNTIME_INTEGRATION_TARGETS) if full else json.loads(os.environ['RUNTIME_TEST_TARGETS'])
-          assert targets and set(targets) <= set(RUNTIME_INTEGRATION_TARGETS), targets
-          print('\n'.join(targets))
-          PYTHON
-            )
-            test "${#targets[@]}" -gt 0
-            args=()
-            for target in "${targets[@]}"; do args+=(--test "$target"); done
-            printf 'Runtime integration target: %s\n' "${targets[@]}"
-            if [ "$RUST_SOURCE" != true ]; then
-              scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml \
-                -p safeyolo-proxy-runtime "${args[@]}" -- -D warnings
-            fi
-            scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml \
-              -p safeyolo-proxy-runtime "${args[@]}" --no-run --message-format=json \
-              > "$RUNNER_TEMP/runtime-integration-build.jsonl"
-            python3 - "${targets[@]}" <<'PYTHON'
-          import hashlib, io, json, os, subprocess, sys, tarfile
-          from pathlib import Path
-          records = [json.loads(line) for line in (Path(os.environ['RUNNER_TEMP']) / 'runtime-integration-build.jsonl').read_text().splitlines()]
-          artifacts = [row for row in records if row.get('reason') == 'compiler-artifact']
-          assert not any('bin' in row['target']['kind'] for row in artifacts), 'application binary selected'
-          executables = {row['target']['name']: row['executable'] for row in artifacts if row.get('executable') and 'test' in row['target']['kind']}
-          assert set(executables) == set(sys.argv[1:]), executables
-          # Retain the already-built inputs before discovery or execution can
-          # fail. Independent review must not need another worker build.
-          receipt = Path(os.environ['RUNNER_TEMP']) / 'runtime-integration-build.jsonl'
-          with tarfile.open(receipt.with_name('runtime-integration-inputs.tar.gz'), 'w:gz', compresslevel=1) as archive:
-              archive.add(receipt, arcname=receipt.name)
-              details = (f"Source: {os.environ['SAFEYOLO_BUILD_REVISION']}\nProfile: release\n"
-                         'Build: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml '
-                         '-p safeyolo-proxy-runtime ' + ' '.join('--test ' + target for target in sys.argv[1:]) +
-                         ' --no-run --message-format=json\nWorking directory for execution: proxy/runtime\n' +
-                         subprocess.check_output(['rustc', '-vV'], text=True))
-              checksums = []
-              for target, executable in sorted(executables.items()):
-                  archive.add(executable, arcname='bin/' + target)
-                  with open(executable, 'rb') as binary:
-                      checksums.append(hashlib.file_digest(binary, 'sha256').hexdigest() + '  bin/' + target)
-              for name, content in [('build.txt', details), ('SHA256SUMS', '\n'.join(checksums) + '\n')]:
-                  data = content.encode()
-                  member = tarfile.TarInfo(name)
-                  member.size = len(data)
-                  archive.addfile(member, io.BytesIO(data))
-          with open(os.environ['GITHUB_ENV'], 'a') as output:
-              print('SAFEYOLO_RUNTIME_INTEGRATION_INPUTS_READY=true', file=output)
-          for target, executable in sorted(executables.items()):
-              listing = subprocess.run([executable, '--list'], cwd='proxy/runtime', capture_output=True, text=True, check=True).stdout
-              print(f'{target}:\n{listing}', end='')
-              assert any(line.endswith(': test') for line in listing.splitlines()), f'{target}: no discovered tests'
-          print(f'{len(artifacts)} Cargo artifacts; zero application binary targets')
-          PYTHON
-            scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml \
-              -p safeyolo-proxy-runtime "${args[@]}" | tee "$RUNNER_TEMP/runtime-integration-tests.txt"
-            for target in "${targets[@]}"; do
-              if [ "$target" = nats_tls ]; then
-                scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml \
-                  -p safeyolo-proxy-runtime --test nats_tls -- --include-ignored | tee "$RUNNER_TEMP/runtime-nats-tls-tests.txt"
-              fi
-            done
-          fi
-
-      - name: Retain the selected runtime test executables
-        if: always() && env.SAFEYOLO_RUNTIME_INTEGRATION_INPUTS_READY == 'true'
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: runtime-integration-inputs-${{ env.SAFEYOLO_BUILD_REVISION }}
-          path: |
-            ${{ runner.temp }}/runtime-integration-inputs.tar.gz
-            ${{ runner.temp }}/runtime-integration-tests.txt
-            ${{ runner.temp }}/runtime-nats-tls-tests.txt
-          compression-level: 0
-          retention-days: 7
-          if-no-files-found: error
-
-      - name: Test the retained-flow process contract after a shared build
-        if: needs.native-changes.outputs.rust == 'true'
-        run: uv run --frozen pytest -q tests/proxy_contracts/test_native_flow_lookup.py --basetemp "$RUNNER_TEMP/storage-contracts"
-
-      - name: Test native OAuth refresh process contracts
-        if: needs.native-changes.outputs.rust == 'true'
-        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
           SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
           SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
-        run: uv run --frozen pytest -q tests/proxy_contracts/test_native_oauth_refresh.py --basetemp "$RUNNER_TEMP/native-oauth"
-
-      - name: Test the affected inspection component
-        if: needs.native-changes.outputs.inspection_tests == 'true'
         run: |
-          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-inspection --all-targets -- -D warnings
-          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-inspection
+          uv run --frozen pytest -q tests/proxy_contracts/test_native_project_cli.py tests/proxy_contracts/test_project_reconciliation.py \
+            tests/proxy_contracts/test_project_adoption.py tests/proxy_contracts/test_project_lifecycle.py \
+            --proxy-backend rust --basetemp "$RUNNER_TEMP/affected-project"
 
-      - name: Test the affected audit component
-        if: needs.native-changes.outputs.audit_tests == 'true'
-        run: |
-          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-audit-log --all-targets -- -D warnings
-          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-audit-log
+      - name: Test affected project launch contracts after a shared build
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.project_launch_tests == 'true'
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+        run: uv run --frozen pytest -q tests/proxy_contracts/test_project_launch.py --proxy-backend rust --basetemp "$RUNNER_TEMP/affected-project-launch"
 
-      - name: Test the affected guest archive component
-        if: needs.native-changes.outputs.archive_tests == 'true'
-        run: |
-          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-guest-archive --all-targets -- -D warnings
-          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-guest-archive
-
-      - name: Test the affected boot component
-        if: needs.native-changes.outputs.boot_tests == 'true'
-        run: |
-          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-boot --all-targets -- -D warnings
-          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-boot
-
-      - name: Test the affected flow store component
-        if: needs.native-changes.outputs.flow_tests == 'true'
-        run: |
-          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-flow-store --all-targets -- -D warnings
-          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-flow-store
-
-      - name: Test the affected request trace component
-        if: needs.native-changes.outputs.trace_tests == 'true'
-        run: |
-          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-request-trace --all-targets -- -D warnings
-          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-request-trace
-
-      - name: Test the affected Coord client component
-        if: needs.native-changes.outputs.client_tests == 'true' && needs.native-changes.outputs.coord_tests != 'true'
-        run: |
-          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-client --all-targets -- -D warnings
-          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-client
-
-      - name: Test the affected Dispatch component
-        if: needs.native-changes.outputs.dispatch_component_tests == 'true'
-        run: |
-          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-dispatch --all-targets -- -D warnings
-          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-dispatch --lib
-
-      - name: Test the affected operator CLI component after a shared build
-        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.operator_cli_component_tests == 'true'
-        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-operator-cli -p safeyolo-operator-output
-
-      - name: Test the affected circuit component after a shared build
-        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.circuit_unit_tests == 'true' && needs.native-changes.outputs.coord != 'true'
-        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-circuits
-
-      - name: Test gateway grant activation and lifecycle
+      - name: Test affected budget API and CONNECT contracts with the built proxy
         if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'
+        env:
+          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+        run: uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py --basetemp "$RUNNER_TEMP/policy-budget-contracts"
+
+      - name: Test native policy matching and gateway boundaries after a shared build
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_matching_tests == 'true'
+        env:
+          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
         run: >-
-          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml
-          -p safeyolo-proxy --test gateway_workflow
+          uv run --frozen pytest -q --proxy-backend rust
+          tests/proxy_contracts/test_native_network_policy.py
+          tests/proxy_contracts/test_gateway_scope.py
+          tests/proxy_contracts/test_native_policy_cli.py::test_candidate_evaluation_reports_actions_without_destination_contact
+          --basetemp "$RUNNER_TEMP/policy-matching-contracts"
+
+      - name: Test circuit enforcement, reload and recovery after a shared build
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.circuit_tests == 'true'
+        env:
+          SAFEYOLO_RUST_PROXY: ${{ github.workspace }}/proxy/target/release/safeyolo-proxy
+        run: |
+          uv run --frozen pytest -q --proxy-backend rust --basetemp "$RUNNER_TEMP/circuit-contracts" \
+            tests/proxy_contracts/test_circuit_bypass.py \
+            tests/proxy_contracts/test_circuit_completion.py \
+            tests/proxy_contracts/test_circuit_failure_recovery.py \
+            tests/proxy_contracts/test_circuit_reload.py \
+            tests/proxy_contracts/test_operator_circuits.py
+
+      - name: Test real MCP, work authority and host supervision without Rust test compilation
+        if: needs.native-changes.outputs.shared_linux_coord == 'true'
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+        run: uv run --frozen pytest -q tests/proxy_contracts/test_work_timeline.py --basetemp /tmp/safeyolo-coord-work
+
+  focused-pr-accounting:
+    name: Native authorization accounting (Ubuntu)
+    needs: [native-changes, recheck-ubuntu, focused-pr-build]
+    if: >-
+      !cancelled() && needs.native-changes.result == 'success' &&
+      needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' &&
+      (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.scheduler_accounting == 'true') &&
+      needs.focused-pr-build.result == 'success' &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+      SAFEYOLO_CARGO_SPACE_POLL_SECONDS: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Free unused Android SDK space for native checks
+        run: |
+          df -Pk .
+          sudo -n rm -rf -- /usr/local/lib/android
+          df -Pk .
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.12.8"
+          prune-cache: true
+
+      - name: Install the native CLI test environment
+        run: |
+          uv python install 3.12
+          uv sync --frozen --group dev --python 3.12
+
+      - name: Install preview test system dependency
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends socat tmux uidmap zstd
+          getsubids "$USER"
+          getsubids -g "$USER"
+
+      - name: Prepare the pinned NATS test binary
+        env:
+          SAFEYOLO_NATS_TEST_INSTANCE: quick-inputs
+          SAFEYOLO_COORD_DATA_DIR: ${{ runner.temp }}/nats-inputs
+        run: |
+          PYTHONPATH=tests/reference uv run --frozen python - <<'PYTHON'
+          import os
+          from safeyolo.coord.nats_runtime import ensure_binary
+
+          binary = ensure_binary()
+          with open(os.environ['GITHUB_ENV'], 'a') as environment:
+              environment.write(f'SAFEYOLO_COORD_NATS_BINARY={binary}\n')
+              environment.write(f'SAFEYOLO_NATS_TLS_TEST_BINARY={binary}\n')
+          PYTHON
+
+      - name: Download built Linux production inputs
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: linux-host-amd64-production
+          path: ${{ runner.temp }}/production-host
+
+      - name: Restore Linux executable permissions
+        run: |
+          chmod +x "$RUNNER_TEMP/production-host/safeyolo" "$RUNNER_TEMP/production-host/safeyolo-coord" "$RUNNER_TEMP/production-host/safeyolo-proxy"
+          printf 'SAFEYOLO_COORD_TEST_BINARY=%s/production-host/safeyolo-coord\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Install the pinned Rust toolchain
+        working-directory: proxy
+        run: |
+          rustup show active-toolchain
+          printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+
+      - name: Restore Rust dependency cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
+          workspaces: proxy -> target
+          shared-key: production-focused-pr
+          cache-bin: false
+          cache-on-failure: true
+
+      - name: Restore Linux workspace outputs
+        id: linux_rust_cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: proxy/target
+          key: native-linux-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/cargo_cache_source_times.py', 'scripts/build_guest_command.sh') }}
+          restore-keys: |
+            native-linux-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-
+
+      - name: Record runner resources and enable incremental compilation
+        run: |
+          python3 scripts/cargo_cache_source_times.py restore proxy/target
+          printf 'Available CPUs: %s\n' "$(nproc)"
+          printf 'CARGO_BUILD_JOBS=%s\n' "${CARGO_BUILD_JOBS:-$(nproc)}" | tee -a "$GITHUB_ENV"
+          free -m
+          df -Pk . "$RUNNER_TEMP"
+          for target in proxy/target; do
+            if [[ -d "$target" ]]; then
+              du -sk "$target"
+              find "$target" -type d -name .fingerprint -print | sort
+              printf 'Restored compiled libraries in %s: ' "$target"
+              find "$target" -type f -name '*.rlib' | wc -l
+              find "$target" -type f \( -name 'liblibc-*.rlib' -o -name 'libfoldhash-*.rlib' -o -name 'libtypenum-*.rlib' \) -exec ls -l {} +
+            fi
+          done
+          printf 'CARGO_INCREMENTAL=1\n' >> "$GITHUB_ENV"
 
       # Keep accounting hooks out of the published candidate and product inputs.
-      # This uses the shared dependencies after all ordinary executable tests.
       - name: Build proxy for gateway and approval accounting
         if: needs.native-changes.outputs.rust == 'true'
         env:
@@ -2443,21 +3019,23 @@ jobs:
           mkdir -p "$accounting_build"
           git -C "$accounting_source" diff > "$accounting_build/accounting-hooks.patch"
           CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \
-            scripts/cargo_with_space.sh build --release --locked --manifest-path "$accounting_source/proxy/Cargo.toml" \
+            scripts/cargo_with_space.sh build --release --locked \
+            --manifest-path "$accounting_source/proxy/Cargo.toml" \
             -p safeyolo-proxy --bin safeyolo-proxy
           cp proxy/target/release/safeyolo-proxy "$accounting_build/safeyolo-proxy"
 
       - name: Count gateway authorization reads and compilations
         if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'
         env:
-          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
-          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ runner.temp }}/authorization-accounting-build
+          SAFEYOLO_NATIVE_CLI: ${{ runner.temp }}/authorization-accounting-build/safeyolo
           SAFEYOLO_POLICY_ACCOUNTING_EXPECT: '1'
         run: |
           accounting_build="$RUNNER_TEMP/authorization-accounting-build"
           accounting_results="$RUNNER_TEMP/gateway-accounting-results"
           mkdir -p "$accounting_results"
           cp "$accounting_build/accounting-hooks.patch" "$accounting_results/accounting-hooks.patch"
+          cp "$RUNNER_TEMP/production-host"/{safeyolo,safeyolo-coord} "$accounting_build/"
           export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"
           uv run --frozen pytest -q -s \
             tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py::test_gateway_grant_hits_and_misses_use_active_state \
@@ -2477,8 +3055,8 @@ jobs:
       - name: Count approval authorization reads and compilations
         if: needs.native-changes.outputs.rust == 'true'
         env:
-          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
-          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ runner.temp }}/authorization-accounting-build
+          SAFEYOLO_NATIVE_CLI: ${{ runner.temp }}/authorization-accounting-build/safeyolo
           SAFEYOLO_POLICY_ACCOUNTING_EXPECT: '1'
         run: |
           set -euo pipefail
@@ -2486,6 +3064,7 @@ jobs:
           accounting_results="$RUNNER_TEMP/approval-accounting-results"
           mkdir -p "$accounting_results"
           cp "$accounting_build/accounting-hooks.patch" "$accounting_results/accounting-hooks.patch"
+          cp "$RUNNER_TEMP/production-host"/{safeyolo,safeyolo-coord} "$accounting_build/"
           export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"
           uv run --frozen pytest -q -s \
             tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py \
@@ -2515,7 +3094,7 @@ jobs:
           accounting_results="$RUNNER_TEMP/coord-accounting-results"
           mkdir -p "$accounting_results"
           cp "$accounting_build/accounting-hooks.patch" "$accounting_results/"
-          cp proxy/target/release/{safeyolo,safeyolo-coord} "$accounting_build/"
+          cp "$RUNNER_TEMP/production-host"/{safeyolo,safeyolo-coord} "$accounting_build/"
           printf 'Source: %s\nProfile: production\n' "$SAFEYOLO_BUILD_REVISION" > "$accounting_results/build.txt"
           rustc -vV >> "$accounting_results/build.txt"
           sha256sum "$accounting_build"/{safeyolo,safeyolo-coord,safeyolo-proxy} > "$accounting_results/SHA256SUMS"
@@ -2603,7 +3182,9 @@ jobs:
           git -C "$accounting_source" diff > "$output/accounting-hooks.patch"
           cp "$accounting_source/proxy/src/policy_accounting.rs" "$output/"
           CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \
-            scripts/cargo_with_space.sh test --release --locked --manifest-path "$accounting_source/proxy/Cargo.toml" \
+            scripts/cargo_with_space.sh test --release --locked \
+            --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \
+            --manifest-path "$accounting_source/proxy/Cargo.toml" \
             -p safeyolo-proxy-runtime --test peer_support --no-run --message-format=json > "$output/cargo.jsonl"
           python3 - <<'PYTHON'
           import json, os, shutil
@@ -2639,17 +3220,68 @@ jobs:
       - name: Prune superseded Linux incremental sessions
         if: ${{ !cancelled() && steps.linux_rust_cache.outcome == 'success' && steps.linux_rust_cache.outputs.cache-hit != 'true' }}
         run: |
-          python3 scripts/prune_ci_cargo_cache.py proxy/target guest/command/target
+          python3 scripts/prune_ci_cargo_cache.py proxy/target
           python3 scripts/cargo_cache_source_times.py save proxy/target
 
       - name: Save Linux workspace outputs
         if: ${{ !cancelled() && steps.linux_rust_cache.outcome == 'success' && steps.linux_rust_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: |
-            proxy/target
-            guest/command/target
+          path: proxy/target
           key: ${{ steps.linux_rust_cache.outputs.cache-primary-key }}
+
+  focused-pr:
+    name: Native platform validation (Ubuntu)
+    needs: [native-changes, recheck-ubuntu, focused-pr-build, focused-pr-rust-tests, focused-pr-cli-contracts, focused-pr-installed-contracts, focused-pr-feature-contracts, focused-pr-accounting]
+    if: >-
+      !cancelled() && needs.native-changes.result == 'success' &&
+      needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' &&
+      (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || (needs.native-changes.outputs.component_tests == 'true' && needs.native-changes.outputs.storage_components_only != 'true')) &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
+    runs-on: ubuntu-latest
+    concurrency:
+      group: safeyolo-native-ubuntu-${{ github.event.pull_request.head.sha || github.sha }}
+      queue: max
+    permissions:
+      contents: read
+    steps:
+      - name: Verify all selected Ubuntu validation lanes succeeded
+        env:
+          BUILD_EXPECTED: ${{ needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' }}
+          RUST_TESTS_EXPECTED: ${{ needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || (needs.native-changes.outputs.component_tests == 'true' && needs.native-changes.outputs.storage_components_only != 'true') || needs.native-changes.outputs.guest_command_tests == 'true' }}
+          CLI_CONTRACTS_EXPECTED: ${{ needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true' }}
+          INSTALLED_CONTRACTS_EXPECTED: ${{ needs.native-changes.outputs.rust == 'true' }}
+          FEATURE_CONTRACTS_EXPECTED: ${{ needs.native-changes.outputs.rust == 'true' }}
+          ACCOUNTING_EXPECTED: ${{ needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.scheduler_accounting == 'true' }}
+          BUILD_RESULT: ${{ needs.focused-pr-build.result }}
+          RUST_TESTS_RESULT: ${{ needs.focused-pr-rust-tests.result }}
+          CLI_CONTRACTS_RESULT: ${{ needs.focused-pr-cli-contracts.result }}
+          INSTALLED_CONTRACTS_RESULT: ${{ needs.focused-pr-installed-contracts.result }}
+          FEATURE_CONTRACTS_RESULT: ${{ needs.focused-pr-feature-contracts.result }}
+          ACCOUNTING_RESULT: ${{ needs.focused-pr-accounting.result }}
+        run: |
+          failed=0
+          check_lane() {
+            local name="$1" expected="$2" actual="$3"
+            printf 'Lane %-32s expected=%-5s result=%s\n' "$name" "$expected" "$actual"
+            if [ "$expected" = true ]; then
+              if [ "$actual" != success ]; then
+                echo "::error::Required Ubuntu validation lane '$name' did not succeed (result: $actual)"
+                failed=1
+              fi
+            elif [ "$actual" != skipped ] && [ "$actual" != success ]; then
+              echo "::error::Ubuntu validation lane '$name' failed unexpectedly (result: $actual)"
+              failed=1
+            fi
+          }
+          check_lane focused-pr-build "$BUILD_EXPECTED" "$BUILD_RESULT"
+          check_lane focused-pr-rust-tests "$RUST_TESTS_EXPECTED" "$RUST_TESTS_RESULT"
+          check_lane focused-pr-cli-contracts "$CLI_CONTRACTS_EXPECTED" "$CLI_CONTRACTS_RESULT"
+          check_lane focused-pr-installed-contracts "$INSTALLED_CONTRACTS_EXPECTED" "$INSTALLED_CONTRACTS_RESULT"
+          check_lane focused-pr-feature-contracts "$FEATURE_CONTRACTS_EXPECTED" "$FEATURE_CONTRACTS_RESULT"
+          check_lane focused-pr-accounting "$ACCOUNTING_EXPECTED" "$ACCOUNTING_RESULT"
+          exit "$failed"
 
   contracts:
     name: Overnight native contracts (${{ matrix.os }})

@@ -121,6 +121,14 @@ JOB_NAMES = {
     "process_macos": "Native CLI and host process contracts (macos-latest)",
     "general": "Test Addons (Python 3.12)",
 }
+LINUX_LANE_JOBS = (
+    "Build native Linux inputs (Ubuntu)",
+    "Native Rust tests (Ubuntu)",
+    "Native CLI and host contracts (Ubuntu)",
+    "Installed native contracts (Ubuntu)",
+    "Native desktop and feature contracts (Ubuntu)",
+    "Native authorization accounting (Ubuntu)",
+)
 PENDING_OUTPUTS = {key: f"pending_{'ubuntu' if key == 'linux' else key}" for key in JOB_NAMES}
 GENERAL_WORKFLOW = ".github/workflows/ci.yml"
 HYPERLIGHT_JOBS = (
@@ -173,6 +181,31 @@ def successful_job(jobs: list[dict], name: str, witnesses: set[str], merged_at: 
 
 def successful_validation_jobs(jobs: list[dict], platform: str, witnesses: set[str],
                                cutoff: str, *, attempt: int) -> bool:
+    if platform == "linux":
+        if not successful_job(jobs, JOB_NAMES["linux"], set(), cutoff, attempt=attempt):
+            return False
+        lane_jobs = [job for job in jobs if job["name"] in LINUX_LANE_JOBS]
+        if not lane_jobs:
+            return successful_job(jobs, JOB_NAMES["linux"], witnesses, cutoff, attempt=attempt)
+        seen_names: set[str] = set()
+        executed_lanes: list[dict] = []
+        for job in lane_jobs:
+            if job["name"] in seen_names:
+                return False
+            seen_names.add(job["name"])
+            if job.get("run_attempt") != attempt or job["status"] != "completed":
+                return False
+            if job["conclusion"] == "skipped":
+                continue
+            if job["conclusion"] != "success" or utc(job["completed_at"]) > utc(cutoff):
+                return False
+            executed_lanes.append(job)
+        for witness in witnesses:
+            steps = [step for job in executed_lanes for step in job["steps"] if step["name"] == witness]
+            if (len(steps) != 1 or steps[0]["conclusion"] != "success"
+                    or utc(steps[0]["completed_at"]) > utc(cutoff)):
+                return False
+        return True
     if platform == "general":
         native = witnesses.intersection(WITNESSES["general"]["native_input_tests"])
         if native and not successful_job(jobs, "Lint", native, cutoff, attempt=attempt):
