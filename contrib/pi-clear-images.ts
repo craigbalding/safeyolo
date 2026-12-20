@@ -38,31 +38,12 @@ function saveLimit(limit: number) {
     }
 }
 
-function activeMessages(ctx: ExtensionContext): Message[] {
-    const sm = ctx.sessionManager as ExtensionContext["sessionManager"] & {
-        buildSessionProjection?: () => { messages: Messages };
-        buildSessionContext?: () => { messages: Messages };
-    };
-    if (sm.buildSessionProjection) return sm.buildSessionProjection().messages;
-    if (sm.buildSessionContext) return sm.buildSessionContext().messages;
-
-    // Pi 0.85 exposes active entries after compaction on its read-only session API.
-    const messages: Message[] = [];
-    for (const entry of sm.buildContextEntries()) {
-        if (entry.type === "message") messages.push(entry.message);
-        if (entry.type === "custom_message") {
-            messages.push({ timestamp: Date.parse(entry.timestamp), content: entry.content });
-        }
-    }
-    return messages;
-}
-
 // Walk backwards within each message too, so one tool result can span the limit.
 function inspectImages(ctx: ExtensionContext, outgoing?: Messages) {
     const limit = readLimit(ctx);
     const last = ctx.sessionManager.getBranch().reverse().find(e => e.type === "custom" && e.customType === marker);
     const through = last?.type === "custom" ? (last.data as { through?: number })?.through ?? -1 : -1;
-    const source: Message[] = outgoing ?? activeMessages(ctx);
+    const source: Message[] = outgoing ?? ctx.sessionManager.buildSessionProjection().messages;
     let messages: Messages | undefined;
     let kept = 0;
     let filtered = 0;

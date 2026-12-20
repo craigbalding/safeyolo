@@ -59,9 +59,9 @@ you enable this mode.
 
 ## Limit images in Pi
 
-If a model rejects a chat with too many screenshots, [this extension](pi-clear-images.ts)
-keeps the five newest images in each request by default. It preserves the
-original images and text in Pi's saved history.
+This optional [Pi 1.10.0 extension](pi-clear-images.ts) keeps the five newest
+images in each model request by default. It preserves the original images and
+text in Pi's saved history. The normal SafeYOLO Pi launcher does not install it.
 
 From the SafeYOLO repository root, run these commands as the user who runs Pi.
 For a guest session, run them inside the guest. The copy replaces any existing
@@ -80,6 +80,10 @@ means Pi kept five images out of a limit of five and omitted 16 from the request
 - `/clear-images` hides earlier images on the current branch. `/clear-images undo`
   reverses that action while keeping the global limit.
 - `/clear-images status` shows the current counts and limit.
+
+If the saved limit is invalid or unreadable, the extension warns and hides all
+images from requests. Run `/clear-images 5` to save a valid limit. If saving
+fails, Pi reports `Limit not saved` and keeps the previous setting.
 
 ## Agent launchers and explicit supervision
 
