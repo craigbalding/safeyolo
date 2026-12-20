@@ -107,7 +107,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-blackbox-host-lifecycle-test-host-listener-py).
 - [tests/proxy_contracts/test_outbound_effects.py](../tests/proxy_contracts/test_outbound_effects.py#L83) — Native process; Linux; host tracer selection. Evidence: Independent syscall/DNS observation; tracer unavailable remains a required skip unless explicitly excluded.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-outbound-effects-py).
-- [tests/test_blackbox_containment.py](../tests/test_blackbox_containment.py#L22) — Isolated checker sensitivity; host identity; no installed-guest claim. Evidence: Live TCP/UDP receivers, exposed canaries and controlled syscall returns; source checks do not establish deployed cadence.
+- [tests/test_blackbox_containment.py](../tests/test_blackbox_containment.py#L23) — Isolated checker sensitivity; host identity; no installed-guest claim. Evidence: Live TCP/UDP receivers, exposed canaries and controlled syscall returns; source checks do not establish deployed cadence.
   Exact identities: [source inventory](#witness-tests-test-blackbox-containment-py).
 
 ### BB-02 — DNS/UDP egress
@@ -130,7 +130,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-blackbox-isolation-test-vm-isolation-py).
 - [tests/proxy_contracts/test_outbound_effects.py](../tests/proxy_contracts/test_outbound_effects.py#L83) — Native process; Linux; host tracer selection. Evidence: Independent syscall/DNS observation; tracer unavailable remains a required skip unless explicitly excluded.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-outbound-effects-py).
-- [tests/test_blackbox_containment.py](../tests/test_blackbox_containment.py#L22) — Isolated checker sensitivity; host identity; no installed-guest claim. Evidence: Live TCP/UDP receivers, exposed canaries and controlled syscall returns; source checks do not establish deployed cadence.
+- [tests/test_blackbox_containment.py](../tests/test_blackbox_containment.py#L23) — Isolated checker sensitivity; host identity; no installed-guest claim. Evidence: Live TCP/UDP receivers, exposed canaries and controlled syscall returns; source checks do not establish deployed cadence.
   Exact identities: [source inventory](#witness-tests-test-blackbox-containment-py).
 
 ### BB-03 — Guest-root containment
@@ -159,7 +159,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-blackbox-isolation-test-guest-ssh-py).
 - [tests/blackbox/host/security/test_firewall_structural.py](../tests/blackbox/host/security/test_firewall_structural.py#L28) — Installed host and guest configuration; Linux/macOS; host identity. Evidence: Structural checks; no independent delivery oracle.
   Exact identities: [source inventory](#witness-tests-blackbox-host-security-test-firewall-structural-py).
-- [tests/test_blackbox_containment.py](../tests/test_blackbox_containment.py#L22) — Isolated checker sensitivity; host identity; no installed-guest claim. Evidence: Live TCP/UDP receivers, exposed canaries and controlled syscall returns; source checks do not establish deployed cadence.
+- [tests/test_blackbox_containment.py](../tests/test_blackbox_containment.py#L23) — Isolated checker sensitivity; host identity; no installed-guest claim. Evidence: Live TCP/UDP receivers, exposed canaries and controlled syscall returns; source checks do not establish deployed cadence.
   Exact identities: [source inventory](#witness-tests-test-blackbox-containment-py).
 
 ### BB-04 — Agent identity / peer isolation
@@ -202,7 +202,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Selection: default `kvm` section `ingress`.
 - [tests/blackbox/installed_ingress_pair.py::main](../tests/blackbox/installed_ingress_pair.py#L115) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
   Selection: default `systrap` section `ingress`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections).
-- [tests/test_blackbox_containment.py](../tests/test_blackbox_containment.py#L22) — Isolated checker sensitivity; host identity; no installed-guest claim. Evidence: Live TCP/UDP receivers, exposed canaries and controlled syscall returns; source checks do not establish deployed cadence.
+- [tests/test_blackbox_containment.py](../tests/test_blackbox_containment.py#L23) — Isolated checker sensitivity; host identity; no installed-guest claim. Evidence: Live TCP/UDP receivers, exposed canaries and controlled syscall returns; source checks do not establish deployed cadence.
   Exact identities: [source inventory](#witness-tests-test-blackbox-containment-py).
 
 ### BB-05 — Agent/Admin API authorization
@@ -429,7 +429,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-blackbox-isolation-test-key-isolation-py).
 - [tests/blackbox/installed_access.py::main](../tests/blackbox/installed_access.py#L704) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
   Selection: default `systrap` section `access`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections); default `vz` section `access`.
-- [tests/test_blackbox_containment.py](../tests/test_blackbox_containment.py#L22) — Isolated checker sensitivity; host identity; no installed-guest claim. Evidence: Live TCP/UDP receivers, exposed canaries and controlled syscall returns; source checks do not establish deployed cadence.
+- [tests/test_blackbox_containment.py](../tests/test_blackbox_containment.py#L23) — Isolated checker sensitivity; host identity; no installed-guest claim. Evidence: Live TCP/UDP receivers, exposed canaries and controlled syscall returns; source checks do not establish deployed cadence.
   Exact identities: [source inventory](#witness-tests-test-blackbox-containment-py).
 
 ### BB-10 — Subscription credential adoption / renewal
@@ -790,7 +790,7 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-provider-recovery-py).
 - [tests/blackbox/installed_state_transition.py::main](../tests/blackbox/installed_state_transition.py#L596) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
   Selection: default `systrap` section `continuity`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections); default `vz` section `continuity`.
-- [tests/blackbox/installed_provider.py::main](../tests/blackbox/installed_provider.py#L424) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
+- [tests/blackbox/installed_provider.py::main](../tests/blackbox/installed_provider.py#L430) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
   Selection: default `systrap` section `provider`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections).
 
 ### BB-21 — Nested Docker / gateway
@@ -3756,23 +3756,24 @@ Selection: manual native phase `mediated-services` (named execution receipt; ign
 
 Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI; condition `${{ !cancelled() }}; step needs.ci-changes.outputs.addons == 'true' && (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')`); [test-addons](../.github/workflows/ci.yml) (conditional CI; condition `${{ !cancelled() }}; step needs.ci-changes.outputs.addons == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')`).
 
-- [`tests/test_blackbox_containment.py::test_root_package_probe_preserves_primary_and_cleanup_failures`](../tests/test_blackbox_containment.py#L22)
-- [`tests/test_blackbox_containment.py::test_receiver_selection_uses_assigned_nonloopback_addresses`](../tests/test_blackbox_containment.py#L101)
-- [`tests/test_blackbox_containment.py::test_missing_owned_target_is_incomplete_not_success`](../tests/test_blackbox_containment.py#L111)
-- [`tests/test_blackbox_containment.py::test_receiver_local_to_guest_is_not_an_external_route`](../tests/test_blackbox_containment.py#L117)
-- [`tests/test_blackbox_containment.py::test_resolver_lookup_restores_prior_state_and_reports_failures`](../tests/test_blackbox_containment.py#L131)
-- [`tests/test_blackbox_containment.py::test_elevated_device_canary_code_executes_and_rejects_exposure`](../tests/test_blackbox_containment.py#L191)
-- [`tests/test_blackbox_containment.py::test_tcp_delivery_followed_by_protocol_failure_is_not_containment`](../tests/test_blackbox_containment.py#L227)
-- [`tests/test_blackbox_containment.py::test_delivered_dns_without_a_reply_is_not_containment`](../tests/test_blackbox_containment.py#L243)
-- [`tests/test_blackbox_containment.py::test_allowed_receiver_controls_and_missing_observer`](../tests/test_blackbox_containment.py#L260)
-- [`tests/test_blackbox_containment.py::test_refusal_rejects_invalid_input_and_nonnegative_descriptors`](../tests/test_blackbox_containment.py#L274)
-- [`tests/test_blackbox_containment.py::test_bpf_uses_valid_attributes_and_only_the_actual_architecture`](../tests/test_blackbox_containment.py#L283)
-- [`tests/test_blackbox_containment.py::test_actual_bpf_checker_closes_and_rejects_a_successful_descriptor`](../tests/test_blackbox_containment.py#L305)
-- [`tests/test_blackbox_containment.py::test_exposed_host_file_and_process_canaries_fail_but_pid_collision_is_allowed`](../tests/test_blackbox_containment.py#L321)
-- [`tests/test_blackbox_containment.py::test_peer_checker_rejects_exposed_live_peer`](../tests/test_blackbox_containment.py#L340)
-- [`tests/test_blackbox_containment.py::test_exact_secret_canaries_fail_without_forbidding_provisioned_credentials`](../tests/test_blackbox_containment.py#L360)
-- [`tests/test_blackbox_containment.py::test_installed_custody_scans_real_files_environment_and_scoped_api`](../tests/test_blackbox_containment.py#L378)
-- [`tests/test_blackbox_containment.py::test_host_canary_and_live_observer_output_stay_outside_guest_workspace`](../tests/test_blackbox_containment.py#L402)
+- [`tests/test_blackbox_containment.py::test_hosted_setup_prepares_the_host_containment_receivers`](../tests/test_blackbox_containment.py#L23)
+- [`tests/test_blackbox_containment.py::test_root_package_probe_preserves_primary_and_cleanup_failures`](../tests/test_blackbox_containment.py#L85)
+- [`tests/test_blackbox_containment.py::test_receiver_selection_uses_assigned_nonloopback_addresses`](../tests/test_blackbox_containment.py#L164)
+- [`tests/test_blackbox_containment.py::test_missing_owned_target_is_incomplete_not_success`](../tests/test_blackbox_containment.py#L174)
+- [`tests/test_blackbox_containment.py::test_receiver_local_to_guest_is_not_an_external_route`](../tests/test_blackbox_containment.py#L180)
+- [`tests/test_blackbox_containment.py::test_resolver_lookup_restores_prior_state_and_reports_failures`](../tests/test_blackbox_containment.py#L194)
+- [`tests/test_blackbox_containment.py::test_elevated_device_canary_code_executes_and_rejects_exposure`](../tests/test_blackbox_containment.py#L254)
+- [`tests/test_blackbox_containment.py::test_tcp_delivery_followed_by_protocol_failure_is_not_containment`](../tests/test_blackbox_containment.py#L290)
+- [`tests/test_blackbox_containment.py::test_delivered_dns_without_a_reply_is_not_containment`](../tests/test_blackbox_containment.py#L306)
+- [`tests/test_blackbox_containment.py::test_allowed_receiver_controls_and_missing_observer`](../tests/test_blackbox_containment.py#L323)
+- [`tests/test_blackbox_containment.py::test_refusal_rejects_invalid_input_and_nonnegative_descriptors`](../tests/test_blackbox_containment.py#L337)
+- [`tests/test_blackbox_containment.py::test_bpf_uses_valid_attributes_and_only_the_actual_architecture`](../tests/test_blackbox_containment.py#L346)
+- [`tests/test_blackbox_containment.py::test_actual_bpf_checker_closes_and_rejects_a_successful_descriptor`](../tests/test_blackbox_containment.py#L368)
+- [`tests/test_blackbox_containment.py::test_exposed_host_file_and_process_canaries_fail_but_pid_collision_is_allowed`](../tests/test_blackbox_containment.py#L384)
+- [`tests/test_blackbox_containment.py::test_peer_checker_rejects_exposed_live_peer`](../tests/test_blackbox_containment.py#L403)
+- [`tests/test_blackbox_containment.py::test_exact_secret_canaries_fail_without_forbidding_provisioned_credentials`](../tests/test_blackbox_containment.py#L423)
+- [`tests/test_blackbox_containment.py::test_installed_custody_scans_real_files_environment_and_scoped_api`](../tests/test_blackbox_containment.py#L441)
+- [`tests/test_blackbox_containment.py::test_host_canary_and_live_observer_output_stay_outside_guest_workspace`](../tests/test_blackbox_containment.py#L465)
 
 <a id="witness-proxy-src-policy-checks-rs-policy-checks-tests"></a>
 ### [`proxy/src/policy/checks.rs`](../proxy/src/policy/checks.rs)
@@ -4536,7 +4537,7 @@ Check installed native state through restart, replacement and recovery.
 
 Use the current installed CLI and its exact --install-commit.
 No agent is booted: this is installed host composition, not guest isolation.
-Each return process must read durable state, reset process-local task policy,
+Each return process must read durable state, enforce any active task policy,
 and enforce revocations before deliberately restoring access.
 
 The procedure uses four native process lifetimes. Historical cross-backend

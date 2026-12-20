@@ -389,13 +389,13 @@ def check_origin(sinkhole: SinkholeClient, credential: str, marker: str) -> dict
 
 def operator_terminal(cli: str, root: Path, agent: str, marker: str) -> dict:
     """Attach to an owned shell command while opening an independent shell."""
-    prefix = [cli, "--instance-dir", str(root), "--json", "agent"]
+    prefix = [cli, "--instance-dir", str(root), "agent"]
     checked([*prefix, "configure", agent, "--launcher", "tmux-window", "--command",
              f"printf '{marker}\\n'; exec sleep 600"])
     checked([*prefix, "start", agent], timeout=130)
     deadline = time.monotonic() + 15
     while True:
-        before = json.loads(checked([*prefix, "status", agent]).stdout)
+        before = json.loads(checked([cli, "--instance-dir", str(root), "--json", "agent", "status", agent]).stdout)
         if before["agent_state"] == "running":
             break
         assert time.monotonic() < deadline, "owned terminal command did not start"
@@ -436,7 +436,7 @@ def operator_terminal(cli: str, root: Path, agent: str, marker: str) -> dict:
                 os.killpg(viewer.pid, signal.SIGKILL)
                 viewer.wait(timeout=5)
         os.close(master)
-    after = json.loads(checked([*prefix, "status", agent]).stdout)
+    after = json.loads(checked([cli, "--instance-dir", str(root), "--json", "agent", "status", agent]).stdout)
     assert after["agent_state"] == "running", after
     for field in ("agent_id", "run_id", "launch_id"):
         assert after[field] == before[field], f"terminal/shell operation changed {field}"
@@ -632,7 +632,7 @@ def desktop_sharing(api, cli, root, worker, output):
                 elif phase == "stale-run":
                     checked([*prefix, "agent", "stop", worker], timeout=130)
                     checked([*prefix, "agent", "start", worker, "--sandbox-only"], timeout=130)
-                    current = json.loads(checked([*prefix, "agent", "status", worker]).stdout)
+                    current = json.loads(checked([*prefix, "--json", "agent", "status", worker]).stdout)
                     assert current["agent_id"] == ids[worker] and current["run_id"] != action["run"]["run_id"]
                     observation["new_run_id"] = current["run_id"]
                     phase_report.update(observation)
@@ -675,7 +675,7 @@ def operator_restart(cli: str, root: Path, agent: str, marker: str, terminal: di
     policy = _sha256(root / "policy.toml")
     before = guest(cli, agent, platform, marker + "-before", "operator-traffic")
     checked([*prefix, "agent", "stop", agent], timeout=130)
-    stopped = json.loads(checked([*prefix, "agent", "status", agent]).stdout)
+    stopped = json.loads(checked([*prefix, "--json", "agent", "status", agent]).stdout)
     assert stopped["runtime_state"] == "stopped", stopped
     absent = subprocess.run([*prefix, "agent", "attach", agent], capture_output=True, text=True, timeout=10)
     assert absent.returncode != 0 and "terminal" in absent.stderr.lower(), "attach hid the stopped target"
@@ -685,7 +685,7 @@ def operator_restart(cli: str, root: Path, agent: str, marker: str, terminal: di
     checked([*prefix, "start"], timeout=60)
     checked([*prefix, "agent", "start", agent], timeout=130)
     prepare_guest_tests(cli, agent)
-    returned = json.loads(checked([*prefix, "agent", "status", agent]).stdout)
+    returned = json.loads(checked([*prefix, "--json", "agent", "status", agent]).stdout)
     assert returned["runtime_state"] == "running" and returned["agent_id"] == terminal["agent_id"], returned
     assert returned["run_id"] != terminal["run_id"], "restart reused the stopped guest run"
     assert (root / "data/instance_id").read_text() == instance and _sha256(root / "policy.toml") == policy
