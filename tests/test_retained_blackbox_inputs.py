@@ -765,3 +765,23 @@ def test_guest_selection_preserves_separate_kernel_analysis_without_fetching_it(
     value["layers"][1]["size"] = -1
     with pytest.raises(ValueError, match="nonnegative"):
         selector.verify_guest_child(value, "darwin-arm64", index["annotations"])
+
+
+@pytest.mark.parametrize("scheduled,explicit", [(False, ""), (True, ""), (True, "sha256:" + "a" * 64)])
+def test_scheduled_selection_passes_bounded_recovery_option(tmp_path, scheduled, explicit):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/blackbox.yml").read_text())
+    step = next(s for s in workflow["jobs"]["systrap"]["steps"] if s.get("name") == "Freeze and download retained inputs")
+    assert step["env"]["RETRY_ELIGIBLE"] == "${{ github.event_name == 'schedule' }}"
+    python = tmp_path / ".venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f"#!{sys.executable}\nimport json,sys\nfrom pathlib import Path\nPath('arguments.json').write_text(json.dumps(sys.argv[1:]))\n")
+    python.chmod(0o755)
+    result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]], cwd=tmp_path,
+                            env={**os.environ, "HOST_RUN": "123", "GUEST_INDEX": explicit,
+                                 "RETRY_ELIGIBLE": str(scheduled).lower(), "RUNNER_TEMP": str(tmp_path)},
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+    args = json.loads((tmp_path / "arguments.json").read_text())
+    assert ("--retry-eligible" in args) == scheduled
+    assert ("--guest-index" in args) == bool(explicit)
+    assert args[args.index("--host-run") + 1] == "123"

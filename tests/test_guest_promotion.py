@@ -36,13 +36,13 @@ def producer(monkeypatch):
 @pytest.mark.parametrize("seconds,eligible", [(172799, False), (172800, True), (172801, True), (4 * 86400, True)])
 def test_exact_elapsed_quarantine(seconds, eligible, producer):
     value = candidate(seconds)
-    assert (release.newest_eligible([(value, {})], "master", NOW) == value) == eligible
+    assert (release.selection.newest_eligible([(value, {})], "master", NOW) == value) == eligible
 
 
 def test_a_b_c_nights_and_failed_c_build_do_not_reset_a(producer):
     a, b, c = candidate(172800, "a"), candidate(86400, "b"), candidate(0, "c")
-    assert release.newest_eligible([(c, {}), (a, {}), (b, {})], "master", NOW) == a
-    assert release.newest_eligible([(a, {}), (b, {})], "master", NOW) == a
+    assert release.selection.newest_eligible([(c, {}), (a, {}), (b, {})], "master", NOW) == a
+    assert release.selection.newest_eligible([(a, {}), (b, {})], "master", NOW) == a
     assert len(producer) == 2
 
 
@@ -50,9 +50,9 @@ def test_long_build_midnight_and_missed_cron_use_complete_staging(producer):
     value = candidate(172800)
     # Neither upstream/commit/run start nor version date enters the calculation.
     value.update(version="guest-1999-01-01.1", run_started_at="2025-01-01T00:00:00Z")
-    assert release.newest_eligible([(value, {})], "master", NOW) == value
-    assert release.newest_eligible([(value, {})], "master", NOW - timedelta(seconds=1)) is None
-    assert release.newest_eligible([(value, {})], "master", NOW + timedelta(days=3)) == value
+    assert release.selection.newest_eligible([(value, {})], "master", NOW) == value
+    assert release.selection.newest_eligible([(value, {})], "master", NOW - timedelta(seconds=1)) is None
+    assert release.selection.newest_eligible([(value, {})], "master", NOW + timedelta(days=3)) == value
 
 
 @pytest.mark.parametrize("time", [None, "", "not-a-date", "2026-10-17T02:47:01Z", "2026-10-15T02:47:00"])
@@ -60,19 +60,19 @@ def test_missing_malformed_future_and_non_utc_staging_cannot_age(time, producer)
     value = candidate()
     value["staged_at"] = time
     with pytest.raises((ValueError, TypeError)):
-        release.newest_eligible([(value, {})], "master", NOW)
+        release.selection.newest_eligible([(value, {})], "master", NOW)
 
 
 def test_failed_or_mismatched_staging_job_is_not_trusted(monkeypatch):
     value = candidate()
     monkeypatch.setattr(release.selection, "verify_producer", lambda *args: {"started_at": "2026-10-15T03:00:00Z", "completed_at": "2026-10-15T04:00:00Z"})
     with pytest.raises(ValueError, match="outside"):
-        release.validate_stage(value, "master", NOW)
+        release.selection.validate_stage(value, "master", NOW)
     def failed(*args):
         raise ValueError("selected producer job did not complete successfully")
     monkeypatch.setattr(release.selection, "verify_producer", failed)
     with pytest.raises(ValueError, match="successfully"):
-        release.newest_eligible([(value, {})], "master", NOW)
+        release.selection.newest_eligible([(value, {})], "master", NOW)
 
 
 def evidence(value):
@@ -121,7 +121,7 @@ def test_same_digest_retry_preserves_original_trusted_receipt(tmp_path, monkeypa
     assert result["producer"]["run_attempt"] == 2
     # A new digest does not have this receipt and cannot borrow its age.
     rebuilt = candidate(0, "f")
-    assert release.newest_eligible([(rebuilt, {})], "master", NOW) is None
+    assert release.selection.newest_eligible([(rebuilt, {})], "master", NOW) is None
 
 
 def promotion_fixture(tmp_path, monkeypatch):
@@ -133,7 +133,7 @@ def promotion_fixture(tmp_path, monkeypatch):
     monkeypatch.setattr(release, "datetime", SimpleNamespace(now=lambda *args: NOW))
     monkeypatch.setattr(release.selection, "verify_producer", lambda *args: {
         "started_at": (NOW - timedelta(days=5)).isoformat(), "completed_at": NOW.isoformat()})
-    monkeypatch.setattr(release, "records", lambda *args: evidence(value))
+    monkeypatch.setattr(release.selection, "records", lambda *args: evidence(value))
     monkeypatch.setattr(release, "verify_operator", lambda *args: None)
     monkeypatch.setattr(release, "differences", lambda *args: {"packages": "fixture"})
     state = {"index": "sha256:" + "e" * 64, "writes": [], "verified": False, "receipts": []}
@@ -178,11 +178,11 @@ def test_promotion_check_needs_a_verifier_only_for_a_live_eligible_candidate(tmp
     elif case == "already-selected":
         state["index"] = value["index"]["digest"]
     elif case == "missing-smoke":
-        monkeypatch.setattr(release, "records", lambda *args: [])
+        monkeypatch.setattr(release.selection, "records", lambda *args: [])
     elif case == "failed-smoke":
         proof = evidence(value)
         proof.append({**proof[0], "result": "failed", "finished_at": NOW.isoformat()})
-        monkeypatch.setattr(release, "records", lambda *args: proof)
+        monkeypatch.setattr(release.selection, "records", lambda *args: proof)
     elif case == "newer-channel":
         current = candidate(0, "e")
         monkeypatch.setattr(release.selection, "staged_guest_candidates", lambda *args: ([(value, {}), (current, {})], []))
@@ -197,7 +197,7 @@ def test_promotion_check_needs_a_verifier_only_for_a_live_eligible_candidate(tmp
 def test_promotion_rechecks_smoke_after_an_eligible_preparation(tmp_path, monkeypatch):
     _, state, args = promotion_fixture(tmp_path, monkeypatch)
     assert release.promote(args, check_only=True)["decision"] == "eligible"
-    monkeypatch.setattr(release, "records", lambda *args: [])
+    monkeypatch.setattr(release.selection, "records", lambda *args: [])
     with pytest.raises(release.PromotionFailure, match="missing successful installed guest smoke"):
         release.promote(args)
     assert not state["verified"] and not state["writes"]
@@ -211,9 +211,9 @@ def test_promotion_before_verifier_preparation_holds_without_transferring_archiv
     def refuse_transfer(*args, **kwargs):
         pytest.fail("a transfer was attempted before preparing a verifier")
     monkeypatch.setattr(release.subprocess, "run", refuse_transfer)
-    monkeypatch.setattr(release, "records", lambda *args: [])
+    monkeypatch.setattr(release.selection, "records", lambda *args: [])
     assert release.promote(args, check_only=True)["decision"] == "held"
-    monkeypatch.setattr(release, "records", lambda *args: evidence(value))
+    monkeypatch.setattr(release.selection, "records", lambda *args: evidence(value))
     with pytest.raises(release.PromotionFailure, match="guest OCI verifier is unavailable before archive transfer"):
         release.promote(args)
     assert not state["writes"]
@@ -224,7 +224,7 @@ def test_promotion_before_verifier_preparation_holds_without_transferring_archiv
 def test_holds_preserve_existing_channel(tmp_path, monkeypatch, failure):
     value, state, args = promotion_fixture(tmp_path, monkeypatch)
     if failure == "missing-smoke":
-        monkeypatch.setattr(release, "records", lambda *args: [])
+        monkeypatch.setattr(release.selection, "records", lambda *args: [])
     if failure == "bad-content":
         def bad(*args):
             raise ValueError("corrupt staged archive")
@@ -237,7 +237,7 @@ def test_holds_preserve_existing_channel(tmp_path, monkeypatch, failure):
     if failure == "late-older":
         current = candidate(0, "e")
         monkeypatch.setattr(release.selection, "staged_guest_candidates", lambda *args: ([(value, {}), (current, {})], []))
-        monkeypatch.setattr(release, "validate_stage", lambda *args: NOW)
+        monkeypatch.setattr(release.selection, "validate_stage", lambda *args: NOW)
     if failure == "paused":
         assert release.promote(args)["decision"] == "held"
     else:
@@ -262,7 +262,7 @@ def test_promotion_failure_keeps_decision_in_stdout_and_actions_summary(tmp_path
     if failure in {"newest-smoke", "held-retention"}:
         # Receipt discovery order does not determine which result is newest.
         proof = [refused, *evidence(value), {**refused, "finished_at": (NOW - timedelta(minutes=1)).isoformat()}]
-        monkeypatch.setattr(release, "records", lambda *args: proof)
+        monkeypatch.setattr(release.selection, "records", lambda *args: proof)
     if failure.endswith("retention"):
         def retain(index, kind, result):
             refused_decision = "publication-uncertain" if failure == "uncertain-retention" else failure.removesuffix("-retention")
@@ -434,7 +434,7 @@ def test_override_requires_operator_and_preserves_promotion_guards(override_fixt
         monkeypatch.setenv("GITHUB_TRIGGERING_ACTOR", "reader")
         permissions["reader"] = "read"
     if failure == "missing-smoke":
-        monkeypatch.setattr(release, "records", lambda *args: [])
+        monkeypatch.setattr(release.selection, "records", lambda *args: [])
     if failure == "bad-content":
         def verify(*args):
             raise ValueError("corrupt staged archive")
@@ -458,7 +458,7 @@ def rollback_fixture(override_fixture, monkeypatch):
     attachment = {"digest": "sha256:" + "d" * 64}
     acceptance = {"schema": "safeyolo.guest-promotion/v1", "decision": "promoted", "index_digest": target,
                   "new_index": target, "compatibility": "v1", "producer": context["producer"], "source_revision": "a" * 40}
-    monkeypatch.setattr(release, "records", lambda *args, **kwargs: [{"attachment": attachment, "receipt": acceptance}])
+    monkeypatch.setattr(release.selection, "records", lambda *args, **kwargs: [{"attachment": attachment, "receipt": acceptance}])
 
     state["workflow"] = "active"
     github = release.selection.gh
@@ -689,7 +689,7 @@ def test_inspection_locates_historical_subject_by_exact_job_attempt(tmp_path, mo
         if kind == release.DECISION and index == historical["index"]:
             return [{"receipt": decision}]
         return []
-    monkeypatch.setattr(release, "records", records)
+    monkeypatch.setattr(release.selection, "records", records)
     monkeypatch.setattr(release, "channel", lambda *args: pytest.fail("historical inspection read the current channel"))
     monkeypatch.setattr(release, "attach", lambda *args: pytest.fail("inspection wrote an attachment"))
     monkeypatch.setattr(release, "verify_content", lambda *args: pytest.fail("inspection invoked the native verifier"))
@@ -712,3 +712,87 @@ def test_inspection_locates_historical_subject_by_exact_job_attempt(tmp_path, mo
         assert len(result["matches"]) == 1
         assert result["matches"][0]["index"] == historical["index"]
         assert result["matches"][0]["promotion"] == [decision]
+
+
+@pytest.mark.parametrize("state,controller,host,expected", [
+    ("missing", "c" * 40, "d" * 64, True),
+    ("failed", "c" * 40, "d" * 64, True),
+    ("failed", "b" * 40, "c" * 64, False),
+    ("failed", "b" * 40, "d" * 64, True),
+    ("passed", "c" * 40, "d" * 64, False),
+])
+def test_daily_slot_retries_eligible_smoke_once_per_repaired_inputs(monkeypatch, producer, state, controller, host, expected):
+    value, newer = candidate(), candidate(86400, "d")
+    proof = evidence(value)
+    proof[0].update(result=state, controller_revision="b" * 40)
+    monkeypatch.setattr(release.selection, "datetime", SimpleNamespace(now=lambda zone: NOW, fromisoformat=datetime.fromisoformat))
+    monkeypatch.setattr(release.selection, "records", lambda *args: [] if state == "missing" else proof)
+    selected = release.selection.smoke_retry([(newer, {}), (value, {})], "linux-amd64", "master", controller, host)
+    assert (selected == value) == expected
+    # Scheduling cannot promote a missing, failed, or mismatched exact record.
+    monkeypatch.setattr(release, "verify_operator", lambda actor: None)
+    if state == "passed":
+        assert release.gates(value, proof, "master") == proof
+    else:
+        with pytest.raises(ValueError):
+            release.gates(value, [] if state == "missing" else proof, "master")
+        proof[0].update(result="passed", finished_at=NOW.isoformat())
+        assert release.gates(value, proof, "master") == proof
+
+
+def test_retry_keeps_quarantine_and_does_not_fall_back_to_older_green(monkeypatch, producer):
+    old, eligible, young = candidate(3 * 86400, "a"), candidate(172800, "b"), candidate(172799, "c")
+    monkeypatch.setattr(release.selection, "datetime", SimpleNamespace(now=lambda zone: NOW, fromisoformat=datetime.fromisoformat))
+    reads = []
+    def records(index, kind):
+        reads.append(index)
+        return []
+    monkeypatch.setattr(release.selection, "records", records)
+    assert release.selection.smoke_retry([(young, {})], "linux-amd64", "master", "c" * 40, "d" * 64) is None
+    assert not reads
+    assert release.selection.smoke_retry([(old, {}), (young, {}), (eligible, {})], "linux-amd64", "master", "c" * 40, "d" * 64) == eligible
+    assert reads == [eligible["index"]]
+
+
+def test_retry_rejects_receipt_identity_failure(monkeypatch, producer):
+    value = candidate()
+    proof = evidence(candidate(digit="f"))
+    monkeypatch.setattr(release.selection, "datetime", SimpleNamespace(now=lambda zone: NOW, fromisoformat=datetime.fromisoformat))
+    monkeypatch.setattr(release.selection, "records", lambda *args: proof)
+    with pytest.raises(ValueError, match="identity differs"):
+        release.selection.smoke_retry([(value, {})], "linux-amd64", "master", "c" * 40, "d" * 64)
+
+
+def test_failed_exact_candidate_retries_then_reaches_normal_promotion(tmp_path, monkeypatch):
+    value, state, args = promotion_fixture(tmp_path, monkeypatch)
+    newer = candidate(86400, "d")
+    platforms = [{"platform": {"os": p.split("-")[0], "architecture": p.split("-")[1]}}
+                 for p in release.selection.PLATFORMS]
+    content = {"manifests": platforms, "annotations": {}}
+    monkeypatch.setattr(release.selection, "staged_guest_candidates", lambda *args: ([(newer, content), (value, content)], []))
+    monkeypatch.setattr(release.selection, "datetime", SimpleNamespace(now=lambda zone: NOW, fromisoformat=datetime.fromisoformat))
+    monkeypatch.setattr(release.selection, "verify_producer", lambda *args, **kwargs: {
+        "started_at": (NOW - timedelta(days=5)).isoformat(), "completed_at": NOW.isoformat()})
+    monkeypatch.setattr(release.selection, "guest_child", lambda *args: {})
+    proof = evidence(value)
+    proof[0].update(result="failed", controller_revision="b" * 40)
+    monkeypatch.setattr(release.selection, "records", lambda *args: proof)
+    with pytest.raises(release.PromotionFailure, match="failed"):
+        release.promote(args)
+    assert state["writes"] == []
+    selected = release.selection.select_guest("v1", "linux-amd64", "master", None,
+                                             retry_inputs=("c" * 40, "d" * 64))
+    assert selected["index"] == value["index"] and selected["selection_reason"] == "eligible-retry"
+    # The next attempt with these exact inputs is bounded, even if it fails.
+    proof.append({**proof[0], "controller_revision": "c" * 40,
+                  "host": {**proof[0]["host"], "archive": {"sha256": "d" * 64}}, "finished_at": NOW.isoformat()})
+    selected = release.selection.select_guest("v1", "linux-amd64", "master", None,
+                                             retry_inputs=("c" * 40, "d" * 64))
+    assert selected["index"] == newer["index"] and selected["selection_reason"] == "newest-staged"
+    # An explicit dispatch still selects its exact requested digest.
+    monkeypatch.setattr(release.selection, "staged_guest_candidates", lambda *args: ([(value, content)], []))
+    assert release.selection.select_guest("v1", "linux-amd64", "master", value["index"]["digest"],
+                                         retry_inputs=("c" * 40, "d" * 64))["selection_reason"] == "explicit"
+    proof[-1].update(result="passed")
+    assert release.promote(args)["decision"] == "promoted"
+    assert len(state["writes"]) == 1

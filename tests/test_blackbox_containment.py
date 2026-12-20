@@ -6,6 +6,7 @@ import http.client
 import importlib.util
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -19,17 +20,20 @@ from tests.blackbox.harness import containment
 from tests.blackbox.isolation import installed_ingress
 
 
-@pytest.mark.parametrize("port_start,fail_address", [(1024, False), (53, False), (0, False), (1024, True)])
-def test_hosted_setup_prepares_the_host_containment_receivers(tmp_path, port_start, fail_address):
+@pytest.mark.parametrize("workflow_name,job_name", [("blackbox.yml", "systrap"), ("installed-arm64.yml", "retained")])
+@pytest.mark.parametrize("port_start,failure", [(1024, ""), (53, ""), (0, ""), (1024, "address"), (1024, "sysctl-read"), (1024, "sysctl-write"), (1024, "prepare")])
+def test_hosted_setup_prepares_the_host_containment_receivers(tmp_path, workflow_name, job_name, port_start, failure):
     """Execute the hosted Bash step with controlled host administration commands."""
     root = Path(__file__).resolve().parents[1]
-    workflow = yaml.safe_load((root / ".github/workflows/blackbox.yml").read_text())
-    job = workflow["jobs"]["systrap"]
-    step = next(item for item in job["steps"] if item.get("name") == "Prepare the supported systrap host")
+    workflow = yaml.safe_load((root / ".github/workflows" / workflow_name).read_text())
+    job = workflow["jobs"][job_name]
+    step = next(item for item in job["steps"] if "prepare-retained-systrap-host.sh" in item.get("run", ""))
     setup = tmp_path / "tests/blackbox/prepare-systrap-host.sh"
     setup.parent.mkdir(parents=True)
-    setup.write_text("#!/bin/bash\nexit 0\n")
+    setup.write_text('#!/bin/bash\n[[ ${FAILURE} != prepare ]] || exit 7\n')
     setup.chmod(0o755)
+    wrapper = root / "tests/blackbox/prepare-retained-systrap-host.sh"
+    shutil.copy2(wrapper, setup.parent / wrapper.name)
     tools = tmp_path / "tools"
     tools.mkdir()
     command = tools / "host-command"
@@ -40,13 +44,14 @@ with open(os.environ['HOST_CALLS'], 'a') as log:
     log.write(json.dumps([name, *args]) + '\\n')
 if name == 'sysctl':
     assert args == ['-n', 'net.ipv4.ip_unprivileged_port_start']
+    if os.environ['FAILURE'] == 'sysctl-read': sys.exit(6)
     print(os.environ['PORT_START'])
 elif name == 'ip':
     assert args == ['-j', '-4', 'route', 'show', 'default']
     print('[{"dev":"owned0"}]')
 else:
     assert name == 'sudo' and args[0] == '-n'
-    if args[1] == 'ip' and os.environ['FAIL_ADDRESS'] == '1':
+    if (args[1] == 'ip' and os.environ['FAILURE'] == 'address') or (args[1] == 'sysctl' and os.environ['FAILURE'] == 'sysctl-write'):
         sys.exit(6)
 ''')
     command.chmod(0o755)
@@ -63,13 +68,17 @@ else:
     result = subprocess.run([*bash, str(script)], cwd=tmp_path, text=True, capture_output=True,
                             env=os.environ | {"PATH": str(tools) + os.pathsep + os.environ["PATH"],
                                 "GITHUB_ENV": str(env_file), "HOST_CALLS": str(calls),
-                                "PORT_START": str(port_start), "FAIL_ADDRESS": str(int(fail_address))}, timeout=15)
-    rows = [json.loads(line) for line in calls.read_text().splitlines()]
+                                "PORT_START": str(port_start), "FAILURE": failure}, timeout=15)
+    rows = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
+    if failure in {"prepare", "sysctl-read", "sysctl-write"}:
+        assert result.returncode == (7 if failure == "prepare" else 6), result.stderr
+        assert not env_file.exists()
+        return
     assert (["sudo", "-n", "sysctl", "-w", "net.ipv4.ip_unprivileged_port_start=53"] in rows) == (port_start > 53)
     ipv6 = ["sudo", "-n", "ip", "-6", "address", "add", "2001:db8:53::1/128", "dev", "owned0", "nodad", "noprefixroute"]
     metadata = ["sudo", "-n", "ip", "-4", "address", "add", "169.254.254.53/32", "dev", "owned0", "noprefixroute"]
     assert ipv6 in rows
-    if fail_address:
+    if failure == "address":
         assert result.returncode == 6 and metadata not in rows and not env_file.exists()
     else:
         assert result.returncode == 0, result.stderr

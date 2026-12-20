@@ -22,10 +22,9 @@ else:
     import select_blackbox_artifacts as selection
 
 STAGING = selection.STAGING_TYPE
-SMOKE = "application/vnd.safeyolo.guest.smoke.v1+json"
+SMOKE = selection.SMOKE_TYPE
 DECISION = "application/vnd.safeyolo.guest.promotion.v1+json"
 JSON = "application/json"
-QUARANTINE_SECONDS = 172800
 WORKFLOW_ENDPOINT = "actions/workflows/guest-oci.yml"
 SMOKE_REPORTS = ("selection.json", "retained-run.json", "installed-inputs.json", "guest/installed-sections.json")
 CONTINUATION_REPORTS = ("selection.json", "installed-continuation.json")
@@ -105,35 +104,10 @@ def attach(index: dict, kind: str, document: dict, files: list[Path] | None = No
             raise ValueError("uploaded receipt differs from its original bytes")
 
 
-def document(index: dict, kind: str, attachment: dict, *, include_attachment: bool = False) -> dict:
-    descriptor, value = selection.manifest(f"{selection.GUEST_REPOSITORY}@{selection.digest(attachment['digest'])}")
-    if value["artifactType"] != kind or any(value["subject"].get(key) != index[key] for key in ("digest", "size", "mediaType")):
-        raise ValueError("receipt is not bound to the selected index")
-    layers = [row for row in value["layers"] if row["mediaType"] == kind]
-    if len(layers) != 1:
-        raise ValueError("attachment must contain one receipt")
-    raw = selection.capture("oras", "blob", "fetch", "--output", "-",
-                            f"{selection.GUEST_REPOSITORY}@{selection.digest(layers[0]['digest'])}")
-    selection.verify_bytes(raw, layers[0])
-    if include_attachment:
-        return {"attachment": descriptor, "manifest": value, "receipt": json.loads(raw), "receipt_text": raw.decode("utf-8")}
-    return json.loads(raw)
-
-
-def referrers(index: dict, kind: str) -> list[dict]:
-    result = json.loads(command("oras", "discover", "--format", "json", "--depth", "1", "--artifact-type", kind,
-                                f"{selection.GUEST_REPOSITORY}@{index['digest']}"))
-    return result["referrers"]
-
-
-def records(index: dict, kind: str, *, include_attachment: bool = False) -> list[dict]:
-    return [document(index, kind, row, include_attachment=include_attachment) for row in referrers(index, kind)]
-
-
 def inspect_index(index: dict, value: dict, *, promotion: list[dict] | None = None) -> dict:
-    attachments = {"staging": records(index, STAGING, include_attachment=True),
-                   "smoke": records(index, SMOKE, include_attachment=True),
-                   "promotion": promotion if promotion is not None else records(index, DECISION, include_attachment=True)}
+    attachments = {"staging": selection.records(index, STAGING, include_attachment=True),
+                   "smoke": selection.records(index, SMOKE, include_attachment=True),
+                   "promotion": promotion if promotion is not None else selection.records(index, DECISION, include_attachment=True)}
     return {"index": index, "annotations": value["annotations"], "attachments": attachments,
             **{name: [row["receipt"] for row in rows] for name, rows in attachments.items()}}
 
@@ -154,7 +128,7 @@ def inspect_promotion(job_id: int) -> dict:
         if index["digest"] in seen:
             continue
         seen.add(index["digest"])
-        decisions = records(index, DECISION, include_attachment=True)
+        decisions = selection.records(index, DECISION, include_attachment=True)
         matching = [row for row in decisions if all(row["receipt"].get("producer", {}).get(key) == expected
                                                    for key, expected in origin.items())]
         if matching:
@@ -174,12 +148,12 @@ def stage(args: argparse.Namespace) -> dict:
     # time or producer on a retry. An untrusted receipt requires investigation.
     prior = selection.staging_receipt(index, source)
     if prior:
-        validate_stage({"index": index, "source_revision": source, **prior}, branch(), datetime.now(UTC))
+        selection.validate_stage({"index": index, "source_revision": source, **prior}, branch(), datetime.now(UTC))
         return {"decision": "original staging receipt retained", "index_digest": index["digest"], **prior}
     identity = producer("stage", args.stage_attempt)
     receipt = {"schema": "safeyolo.guest-staging/v1", "index_digest": index["digest"], "source_revision": source,
                "staged_at": args.staged_at, "producer": identity, "recorded_at": stamp()}
-    validate_stage({"index": index, "source_revision": source, **receipt}, branch(), datetime.now(UTC))
+    selection.validate_stage({"index": index, "source_revision": source, **receipt}, branch(), datetime.now(UTC))
     if not (args.provenance / "publisher-builder.txt").is_file():
         raise ValueError("publisher compiler identity is missing")
     files = sorted(path for path in args.provenance.rglob("*") if path.is_file())
@@ -209,7 +183,7 @@ def stage(args: argparse.Namespace) -> dict:
     # Differences are a rendering of retained receipts, not another catalogue.
     previous, _ = selection.staged_guest_candidates(value["annotations"]["dev.safeyolo.guest.compatibility"], None)
     previous = sorted(previous, key=lambda row: selection.utc(row[0]["staged_at"]), reverse=True)
-    previous_receipt = records(previous[0][0]["index"], STAGING)[0] if previous else None
+    previous_receipt = selection.records(previous[0][0]["index"], STAGING)[0] if previous else None
     receipt["differences"] = compare_receipts(previous_receipt, receipt)
     attach(index, STAGING, receipt, files)
     return receipt
@@ -238,29 +212,6 @@ def build_inventory(directory: Path, arch: str, receipt: dict) -> dict:
         raise ValueError("build base differs from resolved Trixie architecture")
     build["job_url"] = f"https://github.com/{selection.REPOSITORY}/actions/runs/{build_producer['run_id']}/job/{build_producer['job_id']}"
     return build
-
-
-def validate_stage(candidate: dict, default_branch: str, now: datetime) -> datetime:
-    staged = selection.utc(candidate["staged_at"])
-    if staged > now:
-        raise ValueError("verified staging time is in the future")
-    job = selection.verify_producer(candidate["producer"], candidate["source_revision"], selection.GUEST_WORKFLOW, default_branch)
-    if not selection.utc(job["started_at"]) <= staged <= selection.utc(job["completed_at"]):
-        raise ValueError("staging time is outside its successful producer job")
-    return staged
-
-
-def newest_eligible(candidates: list[tuple[dict, dict]], default_branch: str, now: datetime) -> dict | None:
-    # Newer quarantined candidates never reset an earlier candidate's clock.
-    for candidate, _ in sorted(candidates, key=lambda row: (selection.utc(row[0]["staged_at"]), row[0]["index"]["digest"]), reverse=True):
-        staged = selection.utc(candidate["staged_at"])
-        if staged > now:
-            raise ValueError("verified staging time is in the future")
-        if (now - staged).total_seconds() < QUARANTINE_SECONDS:
-            continue
-        validate_stage(candidate, default_branch, now)
-        return candidate
-    return None
 
 
 def validate_smoke_inputs(frozen: dict, installed: dict, sections: dict, lane: str) -> None:
@@ -424,8 +375,8 @@ def smoke_upload_context(default_branch: str) -> dict:
 
 def matching_smoke(index: dict, result: dict, files: list[Path], default_branch: str) -> dict | None:
     """Reuse a trusted passed receipt only when all attached report bytes match."""
-    for row in referrers(index, SMOKE):
-        prior = document(index, SMOKE, row)
+    for row in selection.referrers(index, SMOKE):
+        prior = selection.document(index, SMOKE, row)
         if any(prior.get(key) != value for key, value in result.items()):
             continue
         verify_smoke_origin(prior, default_branch)
@@ -564,8 +515,8 @@ def verify_content(candidate: dict, verifier: Path, directory: Path) -> None:
 
 
 def differences(current: dict | None, candidate: dict) -> dict:
-    following = records(candidate["index"], STAGING)[0]
-    previous = records(current["index"], STAGING)[0] if current else None
+    following = selection.records(candidate["index"], STAGING)[0]
+    previous = selection.records(current["index"], STAGING)[0] if current else None
     return compare_receipts(previous, following)
 
 
@@ -647,9 +598,9 @@ def promote(args: argparse.Namespace, *, check_only: bool = False) -> dict:
         candidate = next((row for row, _ in candidates if row["index"]["digest"] == override["index_digest"]), None)
         if candidate is None:
             raise ValueError(f"{override['index_digest']} has no completed staging receipt for compat-{args.compatibility}")
-        validate_stage(candidate, default_branch, now)
+        selection.validate_stage(candidate, default_branch, now)
     else:
-        candidate = newest_eligible(candidates, default_branch, now)
+        candidate = selection.newest_eligible(candidates, default_branch, now)
         if candidate is None:
             return {"decision": "held", "reason": "no trusted complete candidate has reached 172800 seconds", "legacy_indexes": legacy}
         context = promotion_context()
@@ -668,10 +619,10 @@ def promote(args: argparse.Namespace, *, check_only: bool = False) -> dict:
     tag_attempted = False
     try:
         current = next((row for row, _ in candidates if row["index"]["digest"] == old), None)
-        if current and (validate_stage(current, default_branch, now), current["index"]["digest"]) >= (
+        if current and (selection.validate_stage(current, default_branch, now), current["index"]["digest"]) >= (
                 selection.utc(candidate["staged_at"]), candidate["index"]["digest"]):
             raise ValueError("current channel is a newer accepted selection")
-        result["gates"] = gates(candidate, records(candidate["index"], SMOKE), default_branch)
+        result["gates"] = gates(candidate, selection.records(candidate["index"], SMOKE), default_branch)
         if check_only:  # DOC: docs/guest-oci.md
             return {**result, "decision": "eligible", "reason": "content verification is required; promotion will recheck eligibility"}
         with tempfile.TemporaryDirectory(prefix="safeyolo-promote-", dir=args.work_directory) as temporary:
@@ -705,7 +656,7 @@ def promote(args: argparse.Namespace, *, check_only: bool = False) -> dict:
 
 def previous_acceptance(index: dict, compatibility: str, default_branch: str) -> dict:
     target = index["digest"]
-    for row in records(index, DECISION, include_attachment=True):
+    for row in selection.records(index, DECISION, include_attachment=True):
         receipt = row["receipt"]
         if (receipt.get("schema") != "safeyolo.guest-promotion/v1" or receipt.get("decision") != "promoted"
                 or receipt.get("compatibility") != compatibility or receipt.get("index_digest") != target
