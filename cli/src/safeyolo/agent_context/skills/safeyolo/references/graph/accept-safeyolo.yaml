@@ -278,13 +278,13 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: 25eec8a46f095c6b24ace456653680cfc470f26f2570af6d8587356a26bdf776
+          sha256: d9a56f3160b15cd92bc64bf10df17ff6ad6261d12a048dbba7885a33ab502151
         - path: proxy/Cargo.lock
-          sha256: 75ab385dbbea588a7dc95a5e1c75a394c6ac25037a7fc436a2d73ce295e51007
+          sha256: 54d027eef101317d39ecf42c08f1106a417dd3b22988c75fbae758cfa49ec0f6
         - path: proxy/src/lib.rs
-          sha256: acd54beabdd0182a92ee20520123198e1a5f2fc4d90b3b4b02fd380177a58d15
+          sha256: 7ee3905c3d14a8e21f95dfde6833d4d3b913dad3cb0a65e0af752fa61ff499a8
         - path: proxy/src/bin/safeyolo.rs
-          sha256: e9f8e3ed9051a2abb0b7a7acde52e9cc2141c6174da1b972b3e765242e904c9c
+          sha256: 0446762b51f90cbfb1826b079cbc9eb42f36b1f9e08712ee7b0c6549e313bf94
         - path: scripts/run_claude_blackbox.py
           sha256: b876d251146193e999b4a8d163ccfedab2e5cb295220e92f169c64674fc530d6
         - path: tests/blackbox/claude_smoke.py
@@ -387,13 +387,13 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: 25eec8a46f095c6b24ace456653680cfc470f26f2570af6d8587356a26bdf776
+          sha256: d9a56f3160b15cd92bc64bf10df17ff6ad6261d12a048dbba7885a33ab502151
         - path: proxy/Cargo.lock
-          sha256: 75ab385dbbea588a7dc95a5e1c75a394c6ac25037a7fc436a2d73ce295e51007
+          sha256: 54d027eef101317d39ecf42c08f1106a417dd3b22988c75fbae758cfa49ec0f6
         - path: proxy/src/lib.rs
-          sha256: acd54beabdd0182a92ee20520123198e1a5f2fc4d90b3b4b02fd380177a58d15
+          sha256: 7ee3905c3d14a8e21f95dfde6833d4d3b913dad3cb0a65e0af752fa61ff499a8
         - path: proxy/src/bin/safeyolo.rs
-          sha256: e9f8e3ed9051a2abb0b7a7acde52e9cc2141c6174da1b972b3e765242e904c9c
+          sha256: 0446762b51f90cbfb1826b079cbc9eb42f36b1f9e08712ee7b0c6549e313bf94
         - path: proxy/src/jobs/vz-guest-init.sh
           sha256: 7fc4a7442ccf50eea20dad24b7bb5659f69875f7853f11da2bb96665fc25dc4b
         - path: proxy/src/jobs/vz-exec.sh
@@ -706,7 +706,7 @@ nodes:
         - path: proxy/src/peer_support.rs
           sha256: 65bfb044e9272989935f49b3a8b73ef5f71838009b7b7ae61fc58b809a7363d6
         - path: proxy/src/peer_support/operations.rs
-          sha256: 9f82ce461f7f95d0ba4ed39a50253c1699bc55d19a2e6abe767185c41a1a3b19
+          sha256: bcc2af16870dae265f275f3a5982c6b00f2fef7cfb7a4358ab63c87f04755b2e
         - path: proxy/src/peer_support/grants.rs
           sha256: a075d3c8830c3b166cfa3db256ae934e48bea2ab585ef3eeb014b9d9d073f98d
         - path: proxy/src/peer_support/events.rs
