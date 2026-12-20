@@ -578,7 +578,7 @@ def test_hosted_ubuntu_setup_uses_only_ubuntu_sources_and_preserves_apt_failures
 
 
 @pytest.mark.parametrize("workflow_name,job,consumer", [
-    ("proxy-rust.yml", "focused-pr", "Test installed native policy commands"),
+    ("proxy-rust.yml", "focused-pr-build", "Qualify the packaged patched gVisor runtime"),
     ("guest-test-inputs.yml", "build", "Retain complete Linux production bundle"),
 ])
 @pytest.mark.parametrize("missing_companion", [False, True])

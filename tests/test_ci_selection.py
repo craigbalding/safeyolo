@@ -452,13 +452,15 @@ def test_general_quick_reuse_skips_preparation_and_preserves_other_checks(event,
 def native_producers(native, event, selector_failed=False, *, recheck_result="skipped", recheck_reuse="",
                      cancelled=False, action="synchronize", rechecks=None,
                      macos_result="skipped", macos_coord_proof="", recheck_macos_coord="", head="candidate-head",
-                     policy_proxy=False):
+                     policy_proxy=False, include_linux_lanes=False, build_result="success"):
     admitted = []
     jobs = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]
     native = native_schedule_outputs(native)
     rechecks = dict.fromkeys(("recheck-ubuntu", "recheck-macos"), (recheck_result, recheck_reuse)) | (rechecks or {})
     for name, job in jobs.items():
         if name == "native-changes":
+            continue
+        if not include_linux_lanes and name in select_ci_checks.LINUX_VALIDATION_LANE_JOBS:
             continue
         condition = job["if"]
         dependencies = job.get("needs", [])
@@ -474,6 +476,7 @@ def native_producers(native, event, selector_failed=False, *, recheck_result="sk
         for key in sorted(jobs["native-changes"]["outputs"], key=len, reverse=True):
             condition = condition.replace(f"needs.native-changes.outputs.{key}", repr(native.get(key, "")))
         condition = condition.replace("needs.native-changes.result", repr("failure" if selector_failed else "success"))
+        condition = condition.replace("needs.focused-pr-build.result", repr(build_result))
         condition = condition.replace("needs.macos-pr.result", repr(macos_result))
         condition = condition.replace("needs.macos-pr.outputs.coord_proof", repr(macos_coord_proof))
         condition = condition.replace("needs.recheck-macos.outputs.reuse_macos_coord", repr(recheck_macos_coord))
@@ -563,15 +566,16 @@ def test_linux_coord_shares_only_a_fresh_full_build(event, native, shared):
     outputs = native_schedule_outputs(native)
     value = outputs["shared_linux_coord"]
     assert (value == "true") is shared
-    runner = jobs["focused-pr"]["runs-on"]
-    condition = runner.removeprefix("${{").removesuffix("}}").strip()
-    condition = condition.replace("needs.native-changes.outputs.shared_linux_coord", repr(value))
-    resolved = eval(condition.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {})
+    for key in ("focused-pr-build", "focused-pr-rust-tests", "focused-pr-feature-contracts"):
+        runner = jobs[key]["runs-on"]
+        condition = runner.removeprefix("${{").removesuffix("}}").strip()
+        condition = condition.replace("needs.native-changes.outputs.shared_linux_coord", repr(value))
+        resolved = eval(condition.replace("&&", "and").replace("||", "or"), {"__builtins__": {}}, {})
+        assert resolved == ("ubuntu-24.04" if shared else "ubuntu-latest")
     expected_coord = ["macos-latest"] if shared else ["ubuntu-24.04"]
     if not shared and native.get("coord_timeline_only") != "true":
         expected_coord.append("macos-latest")
     assert coord_runners(native, event) == expected_coord
-    assert resolved == ("ubuntu-24.04" if shared else "ubuntu-latest")
     if shared:
         assert "focused-pr" in native_producers(native, event)
 
@@ -766,18 +770,19 @@ def test_shared_linux_coord_workflow_preserves_transferred_proof(history, event,
     jobs = workflow["jobs"]
     jobs["native-changes"]["outputs"].pop("shared_linux_coord")
     jobs["coord-client"]["strategy"]["matrix"]["os"] = ["ubuntu-24.04", "macos-latest"]
-    linux = jobs["focused-pr"]
-    linux["runs-on"] = "ubuntu-latest"
     moved = {"Test the affected circuit implementation alongside Coord",
              "Test real MCP, work authority and host supervision without Rust test compilation",
              "Record the required host and guest Coord inputs", "Retain the required host and guest Coord inputs"}
-    linux["steps"] = [step for step in linux["steps"] if step.get("name") not in moved]
-    direct = next(step for step in linux["steps"]
+    for key in ("focused-pr-build", "focused-pr-rust-tests", "focused-pr-feature-contracts"):
+        linux = jobs[key]
+        linux["runs-on"] = "ubuntu-latest"
+        linux["steps"] = [step for step in linux["steps"] if step.get("name") not in moved]
+    direct = next(step for step in jobs["focused-pr-rust-tests"]["steps"]
                   if step.get("name") == "Test affected Coord implementation and direct MCP contracts")
     direct["if"] = "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_tests == 'true'"
     if add_library_and_pair:
-        linux["steps"] = [step for step in linux["steps"]
-                          if step.get("name") != "Test the affected proxy library after a shared build"]
+        jobs["focused-pr-rust-tests"]["steps"] = [step for step in jobs["focused-pr-rust-tests"]["steps"]
+                                                  if step.get("name") != "Test the affected proxy library after a shared build"]
         jobs["coord-client"]["steps"] = [step for step in jobs["coord-client"]["steps"]
                                         if step.get("name") not in {
                                             "Record the required host and guest Coord inputs",
@@ -789,12 +794,13 @@ def test_shared_linux_coord_workflow_preserves_transferred_proof(history, event,
     candidate = select_ci_checks.parse_workflow_yaml(current)
     if altered:
         if altered == "pair command":
-            for job in ("coord-client", "focused-pr"):
+            for job in ("coord-client", "focused-pr-build"):
                 step = next(step for step in candidate["jobs"][job]["steps"]
                             if step.get("name") == "Record the required host and guest Coord inputs")
                 step["run"] += "\nunclassified-pair-command\n"
         else:
-            job = "coord-client" if altered.startswith("scoped ") else "focused-pr"
+            job = ("coord-client" if altered.startswith("scoped ") else
+                   "focused-pr-feature-contracts" if "host supervision" in altered else "focused-pr-build")
             name = ("Test real MCP, work authority and host supervision without Rust test compilation"
                     if "host supervision" in altered else "Record the required host and guest Coord inputs")
             step = next(step for step in candidate["jobs"][job]["steps"]
@@ -899,7 +905,7 @@ def test_remaining_focused_commands_run_only_selected_crates_and_propagate_failu
     calls = tmp_path / "calls"
     command_names = {step["name"] for step in select_ci_checks.focused_runtime_steps() if "run" in step}
     workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
-    for step in workflow["jobs"]["focused-pr"]["steps"]:
+    for step in workflow["jobs"]["focused-pr-rust-tests"]["steps"]:
         if step.get("name") not in command_names:
             continue
         if "-p safeyolo-" not in step.get("run", ""):
@@ -1605,7 +1611,7 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
         job = workflow["jobs"]["host-executor"]
         job["if"] = job["if"].replace(" && !inputs.policy_proxy_only", "")
     if change == "removed-duplicate":
-        workflow["jobs"]["focused-pr"]["steps"].append({
+        workflow["jobs"]["focused-pr-feature-contracts"]["steps"].append({
             "name": "Validate native workflow contracts before build preparation",
             "run": "uv run --frozen pytest -q tests/test_proxy_rust_ci_events.py",
         })
@@ -1670,23 +1676,23 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
     elif change == "selector":
         workflow["jobs"]["native-changes"]["outputs"]["fixture_output"] = "fixture"
     elif change == "removed-duplicate":
-        workflow["jobs"]["focused-pr"]["steps"].pop()
+        workflow["jobs"]["focused-pr-feature-contracts"]["steps"].pop()
     elif change == "linux-build":
-        step = next(step for step in workflow["jobs"]["focused-pr"]["steps"]
+        step = next(step for step in workflow["jobs"]["focused-pr-build"]["steps"]
                     if step.get("name") == "Build Linux production inputs")
         step["run"] += "\nprintf 'changed producer recipe'\n"
     elif change in {"unknown-linux-step", "unknown-macos-step", "duplicate-linux-step",
                     "unknown-coord-step", "unknown-project-step", "unknown-policy-step", "unknown-selector-step", "unknown-storage-step"}:
         job = {"unknown-macos-step": "macos-pr", "unknown-coord-step": "coord-client",
                "unknown-project-step": "project-contracts", "unknown-policy-step": "policy-control",
-               "unknown-selector-step": "native-changes", "unknown-storage-step": "storage-components"}.get(change, "focused-pr")
+               "unknown-selector-step": "native-changes", "unknown-storage-step": "storage-components"}.get(change, "focused-pr-build")
         steps = workflow["jobs"][job]["steps"]
         if change == "duplicate-linux-step":
             steps.append(next(step for step in steps if step.get("name") == "Build Linux production inputs").copy())
         else:
             steps.append({"name": "Unmapped preparation", "run": "true"})
     elif change in {"linux-action-pin", "unknown-linux-action"}:
-        step = workflow["jobs"]["focused-pr"]["steps"][0]
+        step = workflow["jobs"]["focused-pr-build"]["steps"][0]
         action = step["uses"].partition("@")[0] if change == "linux-action-pin" else "unclassified/action"
         step["uses"] = action + "@" + "0" * 40
     elif change == "shared-environment":
@@ -1750,7 +1756,7 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
             assert sum("tests/proxy_contracts/test_circuit_reload.py" in step["run"] for step in tests) == 1
     if change in {"policy-consumer", "mixed-project-fixtures", "mixed-runtime", "mixed-fixture-runtime", "shared-policy-consumer"}:
         assert selected["policy_matching_tests"] == "true"
-        job = "focused-pr" if change in {"mixed-runtime", "mixed-fixture-runtime", "shared-policy-consumer"} else producers[0]
+        job = "focused-pr-feature-contracts" if change in {"mixed-runtime", "mixed-fixture-runtime", "shared-policy-consumer"} else producers[0]
         step = next(step for step in workflow["jobs"][job]["steps"]
                     if step.get("name", "").startswith("Test native policy matching and gateway boundaries"))
         assert "tests/proxy_contracts/test_gateway_scope.py" in step["run"].split()
@@ -1783,7 +1789,7 @@ def test_desktop_workflow_move_selects_shared_process_consumers(history, event, 
             assert desktop_arguments in assertions["run"]
             assertions["run"] = assertions["run"].replace(desktop_arguments, "tests/proxy_contracts/test_native_desktop_approvals.py")
     if change != "linux-prerequisites":
-        steps = previous["jobs"]["focused-pr"]["steps"]
+        steps = previous["jobs"]["focused-pr-feature-contracts"]["steps"]
         index = next(index for index, step in enumerate(steps)
                      if step.get("name") == "Test native desktop and approval process contracts")
         steps[index:index + 1] = [
@@ -1799,7 +1805,7 @@ def test_desktop_workflow_move_selects_shared_process_consumers(history, event, 
     base = git(root, "rev-parse", "HEAD")
 
     process = current["jobs"]["native-process-contracts"]
-    focused = next(step for step in current["jobs"]["focused-pr"]["steps"]
+    focused = next(step for step in current["jobs"]["focused-pr-feature-contracts"]["steps"]
                    if step.get("name") == "Test native desktop and approval process contracts")
     if change == "unknown-desktop-command":
         focused["run"] += "\nunclassified-command\n"
@@ -1849,10 +1855,10 @@ def test_agent_lifecycle_workflow_move_selects_process_consumers(history, event,
     current = load_workflow(ROOT / path.relative_to(root))
     previous = copy.deepcopy(current)
     for workflow in (previous, current):
-        workflow["jobs"]["focused-pr"]["steps"].append({
+        workflow["jobs"]["focused-pr-feature-contracts"]["steps"].append({
             "name": "Test focused native boundaries", "if": "needs.native-changes.outputs.rust == 'true'", "run": ""})
     lifecycle = " tests/proxy_contracts/test_native_agent_lifecycle.py"
-    for key in ("focused-pr", "native-process-contracts", "policy-control"):
+    for key in ("focused-pr-feature-contracts", "native-process-contracts", "policy-control"):
         for step in previous["jobs"][key]["steps"]:
             if lifecycle in step.get("run", ""):
                 step["run"] = step["run"].replace(lifecycle, "")
@@ -1863,7 +1869,7 @@ def test_agent_lifecycle_workflow_move_selects_process_consumers(history, event,
     git(root, "commit", "-qm", "compiled Admin lifecycle journey")
     base = git(root, "rev-parse", "HEAD")
     if unknown:
-        step = next(step for step in current["jobs"]["focused-pr"]["steps"]
+        step = next(step for step in current["jobs"]["focused-pr-feature-contracts"]["steps"]
                     if step.get("name") == "Test focused native boundaries")
         step["run"] += "echo unknown-command\n"
     path.write_text(yaml.dump(current, sort_keys=False, Dumper=WORKFLOW_DUMPER))
@@ -2118,13 +2124,16 @@ def test_shared_native_build_keeps_direct_affected_checks(history, path, check):
     selected = run_native(root, base)
     assert selected["rust"] == selected[check] == "true"
     jobs = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]
-    steps = jobs["focused-pr"]["steps"]
-    producer = next(step for step in steps if step.get("id") == "linux_host_inputs")
+    build_steps = jobs["focused-pr-build"]["steps"]
+    assert any(step.get("id") == "linux_host_inputs" for step in build_steps)
+    owner_job = "focused-pr-rust-tests" if check == "coord_tests" else "focused-pr-feature-contracts"
+    steps = jobs[owner_job]["steps"]
+    if owner_job == "focused-pr-feature-contracts":
+        assert "focused-pr-build" in jobs[owner_job]["needs"]
     name = {"policy_tests": "Test affected budget API and CONNECT contracts with the built proxy",
             "policy_matching_tests": "Test native policy matching and gateway boundaries after a shared build",
             "coord_tests": "Test affected Coord implementation and direct MCP contracts"}[check]
     affected = next(step for step in steps if step.get("name") == name)
-    assert steps.index(producer) < steps.index(affected)
     condition = f"needs.native-changes.outputs.{check} == 'true'"
     if check == "coord_tests":
         condition = f"({condition} || needs.native-changes.outputs.shared_linux_coord == 'true')"
@@ -2368,7 +2377,7 @@ def test_mixed_operator_commands_retain_credential_and_host_contracts(history, e
             expected.add("policy-control")
         assert set(native_producers(native, event)) == expected
     workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
-    step = next(step for step in workflow["jobs"]["focused-pr"]["steps"]
+    step = next(step for step in workflow["jobs"]["focused-pr-cli-contracts"]["steps"]
                 if step.get("name") == "Test native human CLI contracts")
     assert step["if"] == "needs.native-changes.outputs.rust == 'true'"
     assert "test_native_human_cli.py" in step["run"] and "test_native_host_cli.py" in step["run"]
@@ -3470,10 +3479,11 @@ def test_project_launch_witness_remains_after_shared_or_mixed_builds(history, ev
     if other.endswith("Cargo.lock"):
         assert "macos-pr" in admitted
     assert "host-executor" not in admitted
-    steps = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr"]["steps"]
-    build = next(step for step in steps if step.get("id") == "linux_host_inputs")
-    launch = next(step for step in steps if step.get("name") == "Test affected project launch contracts after a shared build")
-    assert steps.index(build) < steps.index(launch)
+    jobs = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]
+    assert any(step.get("id") == "linux_host_inputs" for step in jobs["focused-pr-build"]["steps"])
+    assert "focused-pr-build" in jobs["focused-pr-feature-contracts"]["needs"]
+    launch = next(step for step in jobs["focused-pr-feature-contracts"]["steps"]
+                  if step.get("name") == "Test affected project launch contracts after a shared build")
     assert "tests/proxy_contracts/test_project_launch.py" in launch["run"]
     assert " build " not in launch["run"]
 
@@ -3655,11 +3665,12 @@ def test_embedded_shell_inputs_admit_their_compiled_contracts(history, event, pa
     selected = run_native(root, base, event)
     assert selected["rust"] == "true"
     assert "focused-pr" in native_producers(selected, event)
-    steps = workflow["jobs"]["focused-pr"]["steps"]
-    host = next(step for step in steps if step.get("name") == "Test installed native host commands")
+    host = next(step for step in workflow["jobs"]["focused-pr-installed-contracts"]["steps"]
+                if step.get("name") == "Test installed native host commands")
     assert "tests/test_component_upgrade.py" in host["run"].split()
     assert "steps.linux_host_inputs.outcome == 'success'" in host["if"]
-    journey = next(step for step in steps if step.get("name") == "Test native human CLI contracts")
+    journey = next(step for step in workflow["jobs"]["focused-pr-cli-contracts"]["steps"]
+                   if step.get("name") == "Test native human CLI contracts")
     assert "tests/proxy_contracts/test_native_host_journeys.py" in journey["run"].split()
     if path != "scripts/native_package.sh":
         assert_complete_general_selection(run_general(root, base, event)[0])
@@ -3711,7 +3722,7 @@ def test_native_admission_additions_preserve_other_triggers(history, event, chan
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("job_key", ["focused-pr", "macos-pr"])
+@pytest.mark.parametrize("job_key", ["focused-pr-rust-tests", "macos-pr"])
 @pytest.mark.parametrize("change", ["checks", "native-source", "unknown-command", "unknown-guard", "unknown-topology"])
 def test_proxy_dependency_workflow_checks_select_their_actual_consumers(history, event, job_key, change):
     root, _ = history
@@ -3719,7 +3730,7 @@ def test_proxy_dependency_workflow_checks_select_their_actual_consumers(history,
     path.parent.mkdir(parents=True)
     candidate = load_workflow(ROOT / path.relative_to(root))
     before = copy.deepcopy(candidate)
-    name = ("Test the affected proxy library after a shared build" if job_key == "focused-pr"
+    name = ("Test the affected proxy library after a shared build" if job_key == "focused-pr-rust-tests"
             else "Test the changed macOS proxy dependency closure")
     job = before["jobs"][job_key]
     job["steps"] = [step for step in job["steps"] if step.get("name") != name]
@@ -3757,7 +3768,7 @@ def test_proxy_dependency_workflow_checks_select_their_actual_consumers(history,
     assert selected["proxy_dependency_tests"] == "true"
     if change == "checks":
         assert not {"rust", "guest", "linux"} & selected.keys()
-        assert native_producers(selected, event) == ["policy-control" if job_key == "focused-pr" else "macos-pr"]
+        assert native_producers(selected, event) == ["policy-control" if job_key == "focused-pr-rust-tests" else "macos-pr"]
     else:
         assert selected["rust"] == "true"
         assert "focused-pr" in native_producers(selected, event)
@@ -4094,7 +4105,8 @@ def test_private_component_tests_keep_ownership_and_mixed_production_proof(histo
     if other is None:
         assert selected == {flag: "true", "component_tests": "true"}
         assert native_producers(selected, event) == ["focused-pr"]
-        steps = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr"]["steps"]
+        assert "focused-pr-build" not in native_producers(selected, event, include_linux_lanes=True)
+        steps = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr-build"]["steps"]
         for name in ("Install Linux guest build tools", "Build the native guest command artifact", "Build Linux production inputs"):
             step = next(step for step in steps if step.get("name") == name)
             condition = re.sub(r"needs[.]native-changes[.]outputs[.](\w+)",
@@ -4112,7 +4124,7 @@ def test_private_component_proof_is_required_for_native_reuse():
         assert len(witnesses) == 2
         assert "Check Rust formatting and lint" in witnesses
     workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
-    step = next(step for step in workflow["jobs"]["focused-pr"]["steps"]
+    step = next(step for step in workflow["jobs"]["focused-pr-rust-tests"]["steps"]
                 if step.get("name") == "Test the affected Dispatch component")
     assert step in select_ci_checks.focused_runtime_steps()
     assert "-p safeyolo-dispatch" in step["run"]
@@ -4126,7 +4138,7 @@ def test_codex_provider_step_addition_preserves_scope_and_refusals(history, even
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
     workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
-    steps = workflow["jobs"]["focused-pr"]["steps"]
+    steps = workflow["jobs"]["focused-pr-rust-tests"]["steps"]
     step = next(step for step in steps
                 if step.get("name") == "Test imported Codex credentials and scoped provider operations")
     steps.remove(step)
@@ -4164,8 +4176,10 @@ def test_shared_authorization_accounting_recipe_keeps_focused_scope(history, eve
         "Count approval authorization reads and compilations",
         "Retain approval authorization accounting",
     }
-    job = previous["jobs"]["focused-pr"]
-    job["steps"] = [step for step in job["steps"] if step.get("name") not in additions]
+    for key in ("focused-pr-rust-tests", "focused-pr-accounting"):
+        previous["jobs"][key]["steps"] = [step for step in previous["jobs"][key]["steps"]
+                                          if step.get("name") not in additions]
+    job = previous["jobs"]["focused-pr-accounting"]
     gateway = next(step for step in job["steps"] if step.get("name") == "Count gateway authorization reads and compilations")
     # Actual gateway command before sharing its instrumented executable.
     gateway["run"] = r'''accounting_source="$RUNNER_TEMP/gateway-accounting-source"
@@ -4190,7 +4204,7 @@ uv run --frozen pytest -q -s \
     git(root, "commit", "-qm", "workflow before shared authorization accounting")
     base = git(root, "rev-parse", "HEAD")
     if other_change == "job_environment":
-        workflow["jobs"]["focused-pr"]["env"]["OTHER_SETTING"] = "changed"
+        workflow["jobs"]["focused-pr-accounting"]["env"]["OTHER_SETTING"] = "changed"
     path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "share the gateway and approval accounting executable")
@@ -4200,7 +4214,7 @@ uv run --frozen pytest -q -s \
         return
     assert selected == {"rust": "true", "policy_tests": "true", "macos": "true"}
     assert set(native_producers(selected, event)) == {"focused-pr", "macos-pr"}
-    for step in workflow["jobs"]["focused-pr"]["steps"]:
+    for step in workflow["jobs"]["focused-pr-accounting"]["steps"]:
         if step.get("name") not in {
             "Build proxy for gateway and approval accounting",
             "Count gateway authorization reads and compilations",
@@ -4222,9 +4236,10 @@ def test_coord_accounting_reuses_the_existing_producer(history, event, work_witn
     candidate = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
     previous = copy.deepcopy(candidate)
     additions = {"Count Coord authorization reads and compilations", "Retain Coord authorization accounting"}
-    job = previous["jobs"]["focused-pr"]
+    job = previous["jobs"]["focused-pr-accounting"]
     if work_witnesses:
-        runtime = next(step for step in job["steps"] if step.get("name") == "Test focused runtime logic")
+        runtime = next(step for step in previous["jobs"]["focused-pr-rust-tests"]["steps"]
+                       if step.get("name") == "Test focused runtime logic")
         run = runtime["run"]
         for witness in WORK_POLICY_WITNESSES:
             run = run.replace(' \\\n    ' + witness, '')
@@ -4238,13 +4253,13 @@ def test_coord_accounting_reuses_the_existing_producer(history, event, work_witn
     )
     for step in job["steps"]:
         if step.get("name") in {"Count gateway authorization reads and compilations", "Count approval authorization reads and compilations"}:
-            step["env"]["SAFEYOLO_NATIVE_ARTIFACTS"] = "${{ github.workspace }}/proxy/target/release"
-            step["env"]["SAFEYOLO_NATIVE_CLI"] = "${{ github.workspace }}/proxy/target/release/safeyolo"
+            step["env"]["SAFEYOLO_NATIVE_ARTIFACTS"] = "${{ runner.temp }}/production-host"
+            step["env"]["SAFEYOLO_NATIVE_CLI"] = "${{ runner.temp }}/production-host/safeyolo"
     path.write_text(yaml.dump(previous, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "existing shared accounting producer")
     base = git(root, "rev-parse", "HEAD")
-    current = candidate["jobs"]["focused-pr"]
+    current = candidate["jobs"]["focused-pr-accounting"]
     coord = next(step for step in current["steps"] if step.get("name") == "Count Coord authorization reads and compilations")
     if defect == "command":
         coord["run"] += "other-command\n"
@@ -4254,7 +4269,8 @@ def test_coord_accounting_reuses_the_existing_producer(history, event, work_witn
         upload = next(step for step in current["steps"] if step.get("name") == "Retain Coord authorization accounting")
         upload["with"]["path"] += "${{ runner.temp }}/unrelated.json\n"
     elif defect == "missing_work_witness":
-        runtime = next(step for step in current["steps"] if step.get("name") == "Test focused runtime logic")
+        runtime = next(step for step in candidate["jobs"]["focused-pr-rust-tests"]["steps"]
+                       if step.get("name") == "Test focused runtime logic")
         runtime["run"] = runtime["run"].replace('grep -Fxq "test ${witness} ... ok"', 'echo "test ${witness} ... ok"')
     elif defect == "job_environment":
         current["env"]["OTHER_SETTING"] = "changed"
@@ -4275,8 +4291,8 @@ def test_coord_accounting_reuses_the_existing_producer(history, event, work_witn
     assert native_producers(selected, event) == ["focused-pr"]
     for step in current["steps"]:
         if step.get("name") in {"Count gateway authorization reads and compilations", "Count approval authorization reads and compilations"}:
-            assert step["env"]["SAFEYOLO_NATIVE_ARTIFACTS"] == "${{ github.workspace }}/proxy/target/release"
-            assert step["env"]["SAFEYOLO_NATIVE_CLI"] == "${{ github.workspace }}/proxy/target/release/safeyolo"
+            assert step["env"]["SAFEYOLO_NATIVE_ARTIFACTS"] == "${{ runner.temp }}/production-host"
+            assert step["env"]["SAFEYOLO_NATIVE_CLI"] == "${{ runner.temp }}/production-host/safeyolo"
     assert coord["env"]["SAFEYOLO_NATIVE_ARTIFACTS"] == "${{ runner.temp }}/authorization-accounting-build"
     assert coord["env"]["SAFEYOLO_NATIVE_CLI"] == "${{ runner.temp }}/authorization-accounting-build/safeyolo"
     assert "cargo" not in coord["run"]
@@ -4325,7 +4341,7 @@ def test_coord_accounting_selects_authorization_inputs_without_unrelated_rust(hi
     if paths == ["tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py"]:
         assert selected == {"rust": "true"}
         assert native_producers(selected, event) == ["focused-pr"]
-    steps = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr"]["steps"]
+    steps = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr-accounting"]["steps"]
     for name in ("Count Coord authorization reads and compilations", "Retain Coord authorization accounting"):
         step = next(step for step in steps if step.get("name") == name)
         condition = re.sub(r"needs\.native-changes\.outputs\.(\w+)",
@@ -4346,7 +4362,7 @@ def test_added_component_test_step_selects_its_own_crate(history, event, flag, n
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
     workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
-    steps = workflow["jobs"]["focused-pr"]["steps"]
+    steps = workflow["jobs"]["focused-pr-rust-tests"]["steps"]
     step = next(step for step in steps if step.get("name") == f"Test the affected {name} component")
     steps.remove(step)
     path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
@@ -4360,8 +4376,9 @@ def test_added_component_test_step_selects_its_own_crate(history, event, flag, n
     selected = run_native(root, base, event)
     assert selected == {"component_tests": "true", flag: "true"}
     assert native_producers(selected, event) == ["focused-pr"]
+    assert "focused-pr-build" not in native_producers(selected, event, include_linux_lanes=True)
     for name in ("Install Linux guest build tools", "Build the native guest command artifact", "Build Linux production inputs"):
-        build = next(step for step in steps if step.get("name") == name)
+        build = next(step for step in workflow["jobs"]["focused-pr-build"]["steps"] if step.get("name") == name)
         condition = re.sub(r"needs[.]native-changes[.]outputs[.](\w+)",
                            lambda match: repr(selected.get(match[1], "")), build["if"])
         assert not eval(condition.replace("||", "or").replace("&&", "and"), {"__builtins__": {}}, {})
@@ -4374,7 +4391,7 @@ def test_component_step_addition_preserves_mixed_scope_and_refusals(history, eve
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
     workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
-    job = workflow["jobs"]["focused-pr"]
+    job = workflow["jobs"]["focused-pr-rust-tests"]
     added = [step for step in job["steps"] if step.get("name") in {
         "Test the affected Dispatch component", "Test the affected audit component",
     }]
@@ -4542,7 +4559,7 @@ def test_delegated_expiry_workflow_change_keeps_shared_qualification(history, ev
     current = (ROOT / ".github/workflows/proxy-rust.yml").read_text()
     before = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
     path.parent.mkdir(parents=True)
-    job = before["jobs"]["focused-pr"]
+    job = before["jobs"]["focused-pr-rust-tests"]
     names = {step["name"] for step in select_ci_checks.delegated_expiry_steps()}
     job["steps"] = [step for step in job["steps"] if step.get("name") not in names]
     for step in job["steps"]:
@@ -4589,7 +4606,8 @@ def test_delegated_expiry_keeps_its_target_and_affected_production_checks(histor
         assert selected["rust"] == "true"
     if other is None:
         workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
-        for step in workflow["jobs"]["focused-pr"]["steps"]:
+        assert "focused-pr-build" not in native_producers(selected, event, include_linux_lanes=True)
+        for step in workflow["jobs"]["focused-pr-rust-tests"]["steps"]:
             condition = step.get("if", "")
             if not condition or "${{" in condition or "steps." in condition or "github." in condition or "always()" in condition:
                 continue
@@ -4643,13 +4661,15 @@ def test_delegated_expiry_step_checks_real_build_records_and_rejects_empty_match
         rows.append(artifact | {"target": {"name": "safeyolo", "kind": ["bin"]}})
     cargo = root / "scripts/cargo_with_space.sh"
     cargo.write_text("#!/usr/bin/env python3\nimport sys\n"
-                     "assert sys.argv[1:] == ['test', '--release', '--locked', '--manifest-path', 'proxy/Cargo.toml', "
+                     "assert sys.argv[1:] == ['test', '--release', '--locked', "
+                     "'--config', 'profile.release.package.safeyolo-proxy-runtime.opt-level=0', "
+                     "'--manifest-path', 'proxy/Cargo.toml', "
                      "'-p', 'safeyolo-proxy-runtime', '--test', 'delegated_credential_expiry', '--no-run', '--message-format=json']\n"
                      + f"print({chr(10).join(json.dumps(row) for row in rows)!r})\n")
     cargo.chmod(0o755)
     git(root, "add", ".")
     git(root, "commit", "-qm", "controlled compiler and review recorder")
-    step = next(step for step in load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr"]["steps"]
+    step = next(step for step in load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr-rust-tests"]["steps"]
                 if step.get("name") == "Test delegated credential expiry without application binaries")
     assert step in select_ci_checks.delegated_expiry_steps()
     result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=root,
@@ -4783,7 +4803,7 @@ def test_runtime_integration_step_builds_only_selected_targets_and_checks_discov
     compiler = commands / 'rustc'
     compiler.write_text('#!/bin/sh\nprintf "rustc fixture\\nhost: x86_64-unknown-linux-gnu\\n"\n')
     compiler.chmod(0o755)
-    step = next(step for step in load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr"]["steps"]
+    step = next(step for step in load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr-rust-tests"]["steps"]
                 if step.get("name") == "Test focused runtime logic")
     calls = tmp_path / "calls.jsonl"
     result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], cwd=tmp_path,
@@ -4814,7 +4834,7 @@ def test_runtime_integration_step_builds_only_selected_targets_and_checks_discov
             assert 'Profile: release' in details and 'host: x86_64-unknown-linux-gnu' in details
             assert '--test runtime_http --no-run --message-format=json' in details
         assert (tmp_path / 'github-env').read_text() == 'SAFEYOLO_RUNTIME_INTEGRATION_INPUTS_READY=true\n'
-    upload = next(step for step in load_workflow(ROOT / '.github/workflows/proxy-rust.yml')['jobs']['focused-pr']['steps']
+    upload = next(step for step in load_workflow(ROOT / '.github/workflows/proxy-rust.yml')['jobs']['focused-pr-rust-tests']['steps']
                   if step.get('name') == 'Retain the selected runtime test executables')
     assert upload['if'] == "always() && env.SAFEYOLO_RUNTIME_INTEGRATION_INPUTS_READY == 'true'"
     assert '${{ runner.temp }}/runtime-integration-inputs.tar.gz' in upload['with']['path']
@@ -4823,7 +4843,7 @@ def test_runtime_integration_step_builds_only_selected_targets_and_checks_discov
 
 @pytest.mark.parametrize("missing", [None, "policy::watch", "service_catalog_tests::policy_watch", "policy_adoption_tests"])
 def test_private_runtime_step_selects_and_requires_policy_module_results(tmp_path, missing):
-    step = next(step for step in load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr"]["steps"]
+    step = next(step for step in load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr-rust-tests"]["steps"]
                 if step.get("name") == "Test focused runtime logic")
     modules = [
         "agent_api::audit_tests", "agent_api::read_tests", "agent_api::agents_tests", "agent_api::declarations_tests",
@@ -4866,7 +4886,7 @@ def test_policy_runtime_module_workflow_change_keeps_its_selected_consumer(histo
     path = root / ".github/workflows/proxy-rust.yml"
     current = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
     before = copy.deepcopy(current)
-    runtime = next(step for step in before["jobs"]["focused-pr"]["steps"]
+    runtime = next(step for step in before["jobs"]["focused-pr-rust-tests"]["steps"]
                    if step.get("name") == "Test focused runtime logic")
     runtime["run"] = runtime["run"].replace(
         " policy::watch:: service_catalog_tests::policy_watch:: policy_adoption_tests::", "").replace(
@@ -4876,7 +4896,7 @@ def test_policy_runtime_module_workflow_change_keeps_its_selected_consumer(histo
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow before policy module selection")
     base = git(root, "rev-parse", "HEAD")
-    job = current["jobs"]["focused-pr"]
+    job = current["jobs"]["focused-pr-rust-tests"]
     runtime = next(step for step in job["steps"] if step.get("name") == runtime["name"])
     if defect == "missing_witness":
         runtime["run"] = runtime["run"].replace(" service_catalog_tests::policy_watch policy_adoption_tests; do", " policy_adoption_tests; do")
@@ -4913,7 +4933,7 @@ def test_runtime_artifact_workflow_change_is_classified_before_outputs(history, 
     path = root / ".github/workflows/proxy-rust.yml"
     current = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
     before = copy.deepcopy(current)
-    job = before["jobs"]["focused-pr"]
+    job = before["jobs"]["focused-pr-rust-tests"]
     upload_name = "Retain the selected runtime test executables"
     job["steps"] = [step for step in job["steps"] if step.get("name") != upload_name]
     runtime = next(step for step in job["steps"] if step.get("name") == "Test focused runtime logic")
@@ -4923,7 +4943,7 @@ def test_runtime_artifact_workflow_change_is_classified_before_outputs(history, 
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow before runtime artifact retention")
     base = git(root, "rev-parse", "HEAD")
-    steps = current["jobs"]["focused-pr"]["steps"]
+    steps = current["jobs"]["focused-pr-rust-tests"]["steps"]
     if defect == "step_id":
         next(step for step in steps if step.get("name") == runtime["name"])["id"] = "runtime_logic"
     elif defect == "upload_scope":
@@ -4993,10 +5013,12 @@ def test_support_policy_proof_additions_keep_scope_and_refusals(history, event, 
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
     workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
-    job = workflow["jobs"]["focused-pr"]
+    rust_job = workflow["jobs"]["focused-pr-rust-tests"]
+    acct_job = workflow["jobs"]["focused-pr-accounting"]
     proofs = select_ci_checks.support_policy_proof_steps()
-    assert all(step in job["steps"] for step in proofs)
-    job["steps"] = [step for step in job["steps"] if step not in proofs]
+    assert all(step in rust_job["steps"] or step in acct_job["steps"] for step in proofs)
+    rust_job["steps"] = [step for step in rust_job["steps"] if step not in proofs]
+    acct_job["steps"] = [step for step in acct_job["steps"] if step not in proofs]
     path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow before support policy proof")
@@ -5005,7 +5027,8 @@ def test_support_policy_proof_additions_keep_scope_and_refusals(history, event, 
         proofs[0]["run"] += "\ncargo build --workspace\n"
     elif defect == "guard":
         proofs[0]["if"] = "true"
-    job["steps"].extend(proofs)
+    rust_job["steps"].extend(proofs[:2])
+    acct_job["steps"].extend(proofs[2:])
     path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "select support policy proof")
@@ -5045,13 +5068,13 @@ def test_scheduled_runtime_recipe_keeps_its_consumer_and_unknown_fallback(histor
     path = root / ".github/workflows/proxy-rust.yml"
     current = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
     before = copy.deepcopy(current)
-    runtime = remove_scheduled_runtime_recipe(before["jobs"]["focused-pr"])
+    runtime = remove_scheduled_runtime_recipe(before["jobs"]["focused-pr-rust-tests"])
     path.parent.mkdir(parents=True)
     path.write_text(yaml.dump(before, Dumper=WORKFLOW_DUMPER, sort_keys=False))
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow before scheduler selection")
     base = git(root, "rev-parse", "HEAD")
-    job = current["jobs"]["focused-pr"]
+    job = current["jobs"]["focused-pr-rust-tests"]
     runtime = next(step for step in job["steps"] if step.get("name") == runtime["name"])
     if defect == "missing_witness":
         runtime["run"] = runtime["run"].replace('    grep -Fq \'scheduled broker assertions reached: pending, rejected, active jobs and lifecycle\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n', "")
@@ -5090,9 +5113,9 @@ def test_scheduler_accounting_recipe_keeps_scoped_build_and_refusals(history, ev
     current = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
     before = copy.deepcopy(current)
     names = {"Count scheduler policy reads and compilations", "Retain scheduler policy accounting and executable"}
-    job = before["jobs"]["focused-pr"]
+    job = before["jobs"]["focused-pr-accounting"]
     if combined:
-        remove_scheduled_runtime_recipe(job)
+        remove_scheduled_runtime_recipe(before["jobs"]["focused-pr-rust-tests"])
     job["steps"] = [step for step in job["steps"] if step.get("name") not in names]
     builder = next(step for step in job["steps"] if step.get("name") == "Build proxy for gateway and approval accounting")
     hooks = ('accounting_hooks=()\n'
@@ -5107,7 +5130,7 @@ def test_scheduler_accounting_recipe_keeps_scoped_build_and_refusals(history, ev
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow before scheduler accounting")
     base = git(root, "rev-parse", "HEAD")
-    job = current["jobs"]["focused-pr"]
+    job = current["jobs"]["focused-pr-accounting"]
     counter = next(step for step in job["steps"] if step.get("name") == "Count scheduler policy reads and compilations")
     if defect == "command":
         counter["run"] += "cargo build --workspace\n"
@@ -5190,7 +5213,7 @@ elif name == "rustc":
                        FIXTURE_CALLS=str(calls), GITHUB_WORKSPACE=str(root), RUNNER_TEMP=str(temporary),
                        SAFEYOLO_BUILD_REVISION="0" * 40,
                        SCHEDULER_ACCOUNTING=selected.get("scheduler_accounting", ""))
-    steps = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr"]["steps"]
+    steps = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr-accounting"]["steps"]
     for name in ("Build proxy for gateway and approval accounting", "Count scheduler policy reads and compilations"):
         step = next(step for step in steps if step.get("name") == name)
         condition = re.sub(r"needs\.native-changes\.outputs\.(\w+)",
@@ -5211,3 +5234,60 @@ elif name == "rustc":
         assert "--lib" in builds[1] and "--no-run" in builds[1]
         assert "profile.release.package.safeyolo-proxy-runtime.opt-level=0" in builds[1]
     print(json.dumps({"changed_path": path, "scheduler_accounting": accounting, "hooks": hooks, "builds": builds}))
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("selection,build_result,expected_lanes", [
+    ({"rust": "true"}, "success", set(select_ci_checks.LINUX_VALIDATION_LANE_JOBS) | {"focused-pr"}),
+    ({"rust": "true"}, "failure", {"focused-pr-build", "focused-pr-rust-tests", "focused-pr"}),
+    ({"guest": "true"}, "success", {"focused-pr-build", "focused-pr-cli-contracts", "focused-pr"}),
+    ({"linux": "true"}, "skipped", {"focused-pr-cli-contracts", "focused-pr"}),
+    ({"delegated_expiry_tests": "true"}, "skipped", {"focused-pr-rust-tests", "focused-pr"}),
+    ({"runtime_private_tests": "true"}, "skipped", {"focused-pr-rust-tests", "focused-pr"}),
+    ({"runtime_integration_tests": "true"}, "skipped", {"focused-pr-rust-tests", "focused-pr"}),
+    ({"component_tests": "true"}, "skipped", {"focused-pr-rust-tests", "focused-pr"}),
+    ({"rust": "true", "reuse_linux": "true"}, "skipped", set()),
+])
+def test_ubuntu_parallel_lanes_admit_only_required_work_and_gate_on_build(
+    event, selection, build_result, expected_lanes,
+):
+    admitted = {
+        job for job in native_producers(
+            selection, event, include_linux_lanes=True, build_result=build_result,
+        )
+        if job in select_ci_checks.LINUX_VALIDATION_JOBS
+    }
+    assert admitted == expected_lanes
+    assert not (set(select_ci_checks.LINUX_VALIDATION_JOBS) & set(
+        native_producers(selection, event, cancelled=True, include_linux_lanes=True)
+    ))
+    if event == "pull_request":
+        assert not (set(select_ci_checks.LINUX_VALIDATION_JOBS) & set(
+            native_producers(selection, event, action="ready_for_review", include_linux_lanes=True)
+        ))
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+def test_ubuntu_lane_split_workflow_transition_selects_full_native_checks(history, event):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    current = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
+    before = copy.deepcopy(current)
+    for lane in select_ci_checks.LINUX_VALIDATION_LANE_JOBS:
+        before["jobs"].pop(lane)
+    before["jobs"]["focused-pr"] = {
+        "name": "Native platform validation (Ubuntu)",
+        "needs": ["native-changes", "recheck-ubuntu"],
+        "runs-on": "ubuntu-latest",
+        "steps": [{"name": "Build Linux production inputs", "run": "true"}],
+    }
+    path.write_text(yaml.dump(before, Dumper=WORKFLOW_DUMPER, sort_keys=False))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "monolithic ubuntu validation job")
+    base = git(root, "rev-parse", "HEAD")
+    path.write_text(yaml.dump(current, Dumper=WORKFLOW_DUMPER, sort_keys=False))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "split ubuntu validation into parallel lanes and gate")
+    selected = run_native(root, base, event)
+    assert all(selected[flag] == "true" for flag in select_ci_checks.FULL_NATIVE_CHECKS)
