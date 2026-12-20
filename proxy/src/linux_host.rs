@@ -23,6 +23,8 @@ mod runsc;
 #[cfg(target_os = "linux")]
 #[path = "linux_host/shares.rs"]
 pub(crate) mod shares;
+#[cfg(target_os = "linux")]
+pub(crate) mod worker_memory;
 
 pub const HELP: &str = crate::cli_spec::usage::HOST;
 
@@ -39,6 +41,9 @@ pub struct Settings {
     pub runsc: PathBuf,
     pub runsc_origin: String,
     pub apparmor_profile: Option<String>,
+    /// An empty cgroup v2 domain delegated to the launcher account.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker_cgroup: Option<PathBuf>,
 }
 
 pub use safeyolo_guest_archive::Mapping;
@@ -56,6 +61,13 @@ impl Settings {
 
     pub(crate) fn validate(&self) -> Result<(), Error> {
         self.mapping()?;
+        if self
+            .worker_cgroup
+            .as_ref()
+            .is_some_and(|path| !path.is_absolute())
+        {
+            return Err("linux.worker_cgroup must be an absolute delegated cgroup v2 path".into());
+        }
         if !self.runsc.is_absolute() || !matches!(self.runsc_origin.as_str(), "bundled" | "system")
         {
             return Err("linux.runsc must be an absolute executable path; linux.runsc_origin must be bundled or system".into());

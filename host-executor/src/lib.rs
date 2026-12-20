@@ -16,6 +16,7 @@ pub mod macos;
 mod native;
 mod package;
 mod protocol;
+pub mod rust_build;
 mod semantics;
 pub mod server;
 #[cfg(unix)]

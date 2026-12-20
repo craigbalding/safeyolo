@@ -800,19 +800,9 @@ impl IssuedAccess {
     pub(crate) fn active_with_expiry(&self, policy: &Policy, expiry: Option<&str>) -> bool {
         let mut effective = self.clone();
         effective.expires_at = expiry.map(str::to_owned);
-        if !effective.active_snapshot(policy) || !self.stored(policy) {
-            return false;
-        }
-        let Some(path) = policy.baseline_path.as_ref() else {
-            return false;
-        };
-        let Ok(source) = std::fs::read_to_string(path) else {
-            return false;
-        };
-        let Ok(saved) = policy.reload_native_source(&source, path) else {
-            return false;
-        };
-        effective.active_snapshot(&saved) && self.stored(&saved)
+        // The supplied generation is the authority. Saved edits take effect
+        // only after activation; run identity and dependencies remain live.
+        effective.active_snapshot(policy) && self.stored(policy)
     }
 
     pub(crate) fn same_scope_as(&self, original: &Self) -> bool {
@@ -946,7 +936,6 @@ impl Policy {
             .iter()
             .any(|grant| {
                 grant.beneficiary == *run
-                    && grant.active(self)
                     && grant.action["host"] == request.host
                     && grant.action["port"].as_u64() == request.port.map(u64::from)
                     && grant.action["network_action"]
@@ -955,6 +944,7 @@ impl Policy {
                         } else {
                             "request"
                         }
+                    && grant.active(self)
             })
     }
     pub(crate) fn delegated_credential(
@@ -966,7 +956,6 @@ impl Policy {
             .iter()
             .any(|grant| {
                 grant.beneficiary == *run
-                    && grant.active(self)
                     && grant.action["host"] == request.destination
                     && grant.action["credentials"]
                         .as_array()
@@ -975,6 +964,7 @@ impl Policy {
                                 value == &format!("hmac:{}", request.credential_hmac.unwrap_or(""))
                             })
                         })
+                    && grant.active(self)
             })
     }
 }

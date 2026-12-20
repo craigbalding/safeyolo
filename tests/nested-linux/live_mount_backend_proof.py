@@ -121,7 +121,8 @@ def run_proof(root: Path, base: Path, candidate: str | None = None,
     base.mkdir(mode=0o755)
     receipt = receipt or ProcedureReceipt("mounts", base / "observed.json")
     report = {"root": str(root), "base": str(base), "commands": [], "operations": []}
-    cli = [str(root / "bin/safeyolo"), "--instance-dir", str(root), "--json"]
+    instance_cli = [str(root / "bin/safeyolo"), "--instance-dir", str(root)]
+    cli = [*instance_cli, "--json"]
     agent, second, failed = "proof1042", "proof1042second", "proof1042failed"
     created, initial, handles = [], {}, {}
     marker = None
@@ -149,7 +150,7 @@ def run_proof(root: Path, base: Path, candidate: str | None = None,
         return result
 
     def guest(script, *, selected=agent, check=True):
-        return command([*cli, "agent", "shell", selected, "-c", script], check=check)
+        return command([*instance_cli, "agent", "shell", selected, "-c", script], check=check)
 
     def runtime(selected):
         return json.loads((root / "agents" / selected / "runtime.json").read_text())
@@ -291,7 +292,7 @@ def run_proof(root: Path, base: Path, candidate: str | None = None,
                                       "static_init_done": (directory / "status/static-init-done").exists()}
             save()
             assert failed_start.returncode != 0
-            assert "/etc/hostname/impossible" in failed_start.stderr
+            assert "guest extra-mount check failed: safeyolo-guest: Not a directory (os error 20)" in failed_start.stderr
             assert len(failed_run["linux"]["extra_shares"]) == 1, "first attachment must have reached its Gofer"
             assert failed_run["linux"]["extra_shares"][0]["state"] == "removed"
             assert "error" not in failed_run["linux"]["extra_shares"][0], "the first share must have attached before the injected failure"

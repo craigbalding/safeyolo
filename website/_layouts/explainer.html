@@ -19,7 +19,7 @@ layout: default
       <ul class="linkrow">{% for stop in page.journey %}<li><a href="{{ stop.url }}">{{ stop.title }}</a></li>{% endfor %}</ul>
 {% endif %}
     </div>
-    <aside>
+    <aside data-pagefind-ignore>
       <div class="map-frame">{% include map.html %}</div>
       <p>This part is highlighted. Select any other part to read about it.</p>
     </aside>

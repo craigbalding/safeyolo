@@ -1,0 +1,49 @@
+Smoke host profile release
+2548d595aa7432b1282f07bd66347f8ccece2c4820dcb0a88b912c00d15a7216
+0f05a8a77776302297e09006088d7b0404fabd43444a80647e6a1450fe698171
+458b052fe9f133878bf05e696a71ce992d67b8beacb43ef9821144e5134c8c31
+3368 blocks
+Inner initrd bytes 1724416
+28390 blocks
+crw-------    1 0        0          10, 232 Dec 16 07:51 /dev/kvm
+template boot_us=683819 ready_and_dropped_us=1014089
+isolation verified after failed call and read-only input verified
+round,mode,case,ready_us,total_us
+0,fresh,snippet,682222,836335
+0,restore,snippet,55199,261808
+0,fresh,edit,1089687,1282874
+0,restore,edit,53747,255474
+1,restore,snippet,58241,375721
+1,fresh,snippet,1184877,1490968
+1,restore,edit,60246,254437
+1,fresh,edit,1070361,1249770
+2,fresh,snippet,924350,1221040
+2,restore,snippet,59527,265323
+2,fresh,edit,1183211,1359899
+2,restore,edit,59551,247483
+3,restore,snippet,58000,366881
+3,fresh,snippet,1062202,1332782
+3,restore,edit,52115,213667
+3,fresh,edit,1021480,1193981
+4,fresh,snippet,859931,1125655
+4,restore,snippet,51415,252952
+4,fresh,edit,1059467,1231693
+4,restore,edit,48857,240021
+5,restore,snippet,58199,408534
+5,fresh,snippet,1034157,1301459
+5,restore,edit,56940,234358
+5,fresh,edit,1059368,1228628
+6,fresh,snippet,909579,1185967
+6,restore,snippet,52295,257283
+6,fresh,edit,1064275,1232416
+6,restore,edit,58329,236209
+7,restore,snippet,51850,338983
+7,fresh,snippet,997637,1265422
+7,restore,edit,51294,214629
+7,fresh,edit,1015377,1190937
+8,fresh,snippet,876674,1147741
+8,restore,snippet,51773,261682
+8,fresh,edit,1046380,1225747
+8,restore,edit,50744,215750
+smoke_failed=0
+[   34.205458] reboot: Power down

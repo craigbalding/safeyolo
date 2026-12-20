@@ -260,7 +260,10 @@ fn configured_extra_ports_reject_source_alias_reach_with_exact_local_ip_scope() 
 fn live_python_source_hook_and_scalar_oracle() {
     let python = std::env::var_os("SAFEYOLO_POLICY_PYTHON").expect("set SAFEYOLO_POLICY_PYTHON");
     let output = Command::new(python)
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/admin_shield_oracle.py"))
+        .arg(
+            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
+                .join("tests/admin_shield_oracle.py"),
+        )
         .arg("--rows")
         .output()
         .unwrap();

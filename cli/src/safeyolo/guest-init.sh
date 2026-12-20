@@ -76,6 +76,38 @@ unset _limit_word1 _limit_word2 _limit_word3 _limit_soft _limit_hard _limit_unit
 
 echo "[orch start] pid=$$ date=$(date 2>/dev/null || echo nodate)" > /dev/console 2>/dev/null || true
 
+# A real VZ guest can host nested Linux workers. Delegate only a child domain
+# and its membership/controller files. The launcher and trusted services stay
+# in a separate leaf so the delegated domain remains empty. gVisor guests
+# cannot establish a host boundary through their virtual cgroup filesystem.
+prepare_worker_cgroups() {
+    local mount=/sys/fs/cgroup delegated uid gid
+    uid=$(id -u agent) || return 1
+    gid=$(id -g agent) || return 1
+    mkdir -p "$mount" || return 1
+    if ! awk '$2 == "/sys/fs/cgroup" && $3 == "cgroup2" { found=1 } END { exit !found }' /proc/mounts; then
+        mount -t cgroup2 -o nosuid,nodev,noexec cgroup2 "$mount" || return 1
+    fi
+    grep -qw memory "$mount/cgroup.controllers" || return 1
+    printf '+memory' > "$mount/cgroup.subtree_control" || return 1
+    delegated="$mount/safeyolo-$uid"
+    mkdir -p "$delegated/services" || return 1
+    # This is trusted PID 1, before static setup starts control services.
+    printf '%s' "$$" > "$delegated/services/cgroup.procs" || return 1
+    test -z "$(cat "$delegated/cgroup.procs")" || return 1
+    printf '+memory' > "$delegated/cgroup.subtree_control" || return 1
+    chown "$uid:$gid" "$delegated" "$delegated/cgroup.procs" \
+        "$delegated/cgroup.threads" "$delegated/cgroup.subtree_control" || return 1
+}
+case "$(uname -r)" in
+    *-gvisor) ;;
+    *)
+        if ! prepare_worker_cgroups; then
+            echo 'Warning: nested worker memory delegation is unavailable; limited nested launches will refuse to start' >&2
+        fi
+        ;;
+esac
+
 /safeyolo/guest-init-static
 
 # Tell the host static setup is complete. Best-effort write — if the

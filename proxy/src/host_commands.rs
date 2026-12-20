@@ -39,9 +39,12 @@ pub async fn prepare_proxy(config: &mut crate::Config) -> Result<(), Error> {
     if let Some(path) = config.native_config_path.clone() {
         host_platform::in_config(path.clone(), async {
             let mut timing = crate::startup_timings::StartupTimings::new("listener_preparation");
-            *config = host_lifecycle::sync_agent_listener_config(None)
-                .await?
-                .ok_or("proxy configuration disappeared during listener reconciliation")?;
+            *config = host_lifecycle::sync_agent_listener_config(
+                None,
+                host_lifecycle::PolicySource::Saved,
+            )
+            .await?
+            .ok_or("proxy configuration disappeared during listener reconciliation")?;
             timing.record("projection");
             Ok::<_, Error>(())
         })
@@ -978,7 +981,7 @@ pub(crate) fn diagnostic_commands(agent: Option<&str>) -> Value {
 pub(crate) mod guest_relay;
 
 pub(crate) async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Error> {
-    let mut observed = Box::pin(host_lifecycle::operate("status", Some(&agent.id))).await?;
+    let mut observed = Box::pin(host_lifecycle::runtime(agent)).await?;
     observed["diagnostic_commands"] = diagnostic_commands(Some(&agent.name));
     observed["client_observations"] = crate::client_observations::diagnose(
         &host_platform::config_dir().join("agents").join(&agent.name),
@@ -1039,6 +1042,12 @@ pub(crate) async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Err
             "unknown"
         });
         observed["guest_proxy_relay"] = relay;
+        observed["worker_memory"] = crate::linux_host::worker_memory::diagnostics(&agent.name);
+        observed["previous_worker_memory"] = saved_run
+            .as_ref()
+            .map(|run| &run["previous_worker_memory"])
+            .cloned()
+            .unwrap_or(Value::Null);
         observed["shell"] = json!({"state":if observed["exec"]==true {"ready"} else {"unavailable"},"transport":"runsc exec in the recorded namespaces","evidence":"Derived from this status operation's exec observation; no separate shell probe was run."});
     }
     Ok(observed)
@@ -1135,7 +1144,11 @@ async fn run_named_lifecycle(
         proposed.dangerously_allow_unowned |= allow_unowned;
         let observed = host_lifecycle::runtime(agent).await?;
         if !host_lifecycle::reuses_current_launch(&observed) {
-            host_lifecycle::validate_start_launcher(&proposed, operation)?;
+            host_lifecycle::validate_start_launcher(
+                &proposed,
+                operation,
+                host_lifecycle::PolicySource::Saved,
+            )?;
             #[cfg(target_os = "macos")]
             crate::host_boot::warn_broad_shares(&proposed);
         }

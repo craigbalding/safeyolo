@@ -22,6 +22,7 @@ use tokio::{
     task::JoinHandle,
 };
 
+#[path = "test_owned_endpoint/mod.rs"]
 mod test_owned_endpoint;
 
 fn config(directory: &TempDir) -> Config {
@@ -2229,11 +2230,18 @@ async fn read_proxy_headers(stream: &mut UnixStream) -> Vec<u8> {
     .unwrap()
 }
 
+fn read_audit_snapshot(path: &Path) -> std::io::Result<String> {
+    let mut lock_path = path.as_os_str().to_os_string();
+    lock_path.push(".lock");
+    let _lock = safeyolo_audit_log::host_state_lock(Path::new(&lock_path), false)?;
+    std::fs::read_to_string(path)
+}
+
 fn passthrough_events(config: &Config) -> Vec<Value> {
     let Some(path) = config.audit_log_path.as_ref() else {
         return Vec::new();
     };
-    std::fs::read_to_string(path)
+    read_audit_snapshot(path)
         .unwrap_or_default()
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
@@ -2260,7 +2268,7 @@ async fn wait_passthrough_events(config: &Config, count: usize) -> Vec<Value> {
 }
 
 fn events(config: &Config) -> Vec<Value> {
-    std::fs::read_to_string(config.audit_log_path.as_ref().unwrap())
+    read_audit_snapshot(config.audit_log_path.as_ref().unwrap())
         .unwrap()
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
@@ -2745,6 +2753,8 @@ async fn https_parent_case(certificate_host: &str, trust_certificate: bool, expe
         "{reply}"
     );
     parent_task.await.unwrap();
+    // The audit writer queues egress events. Drain it before checking the final count.
+    proxy.shutdown().await;
     let recorded = events(&config);
     let egress: Vec<_> = recorded
         .iter()
@@ -2752,7 +2762,6 @@ async fn https_parent_case(certificate_host: &str, trust_certificate: bool, expe
         .collect();
     assert_eq!(egress.len(), 1, "TLS failure must not retry directly");
     assert_eq!(egress[0]["details"]["route"], "parent");
-    proxy.shutdown().await;
 }
 
 #[tokio::test]

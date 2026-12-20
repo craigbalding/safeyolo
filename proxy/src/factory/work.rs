@@ -83,7 +83,7 @@ pub(crate) struct Resolved {
 
 pub(crate) fn resolve(
     root: &Path,
-    policy_file: &Path,
+    policy: &crate::policy::Policy,
     reference: &Reference,
 ) -> Result<Resolved, Error> {
     let (snapshot, _) = approved(root, &reference.name)?;
@@ -94,7 +94,6 @@ pub(crate) fn resolve(
         .work
         .as_ref()
         .ok_or("Factory has no native work policy")?;
-    let policy = crate::policy::Policy::from_native_path(policy_file)?;
     let principal = |role: &str| -> Result<Principal, Error> {
         let agent = &snapshot
             .roles

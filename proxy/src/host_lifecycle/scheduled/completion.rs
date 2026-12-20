@@ -416,7 +416,7 @@ async fn checked_stop(
         );
     }
     let guard = || {
-        if !caller.current(&crate::peer_support::current_policy(state)?) {
+        if !caller.current(crate::peer_support::current_policy(state)?.as_ref()) {
             return Err("self-stop requester authority changed".into());
         }
         let run = crate::host_runs::read(&agent.name)?.ok_or("current sandbox run missing")?;
@@ -425,7 +425,7 @@ async fn checked_stop(
         }
         Ok(())
     };
-    super::super::stop_authorized(agent, Some(lock), &guard).await
+    super::super::stop_authorized(agent, Some(lock), &guard, PolicySource::Active(state)).await
 }
 
 fn close_scope(

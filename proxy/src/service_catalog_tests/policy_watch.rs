@@ -695,8 +695,8 @@ async fn standalone_policy_checks_retry_newer_failures_and_rearm_without_a_catal
     );
     assert!(!fixture.proxy.reload_policy_if_changed().await.unwrap());
     write_policy(&path, &allow, 1000);
-    assert!(!fixture.proxy.reload_policy_if_changed().await.unwrap());
-    assert!(Arc::ptr_eq(&denied, &fixture.runtime()));
+    assert!(fixture.proxy.reload_policy_if_changed().await.unwrap());
+    assert!(!Arc::ptr_eq(&denied, &fixture.runtime()));
     stamp(&path, 1002);
     assert!(fixture.proxy.reload_policy_if_changed().await.unwrap());
     let allowed = fixture.runtime();
@@ -861,7 +861,7 @@ async fn catalog_workflow() {
     assert_eq!(failed_events.len(), 2);
     assert_eq!(failed_events[1]["event"], "ops.policy_error");
     write_policy(&path, &listed_policy(false), 1000);
-    assert!(!fixture.proxy.reload_policy_if_changed().await.unwrap());
+    assert!(fixture.proxy.reload_policy_if_changed().await.unwrap());
     // A baseline check must not reload any of these accepted owners from disk.
     let bad_catalog = user.join("broken.yaml");
     std::fs::write(&bad_catalog, "schema_version: [").unwrap();
@@ -968,7 +968,7 @@ async fn catalog_workflow() {
     ));
     assert_projection(&fixture.read("alice", "GET", TOKEN).await, &listed, "alice");
     let events = policy_events(&listed);
-    assert_eq!(events.len(), 5);
+    assert_eq!(events.len(), 6);
     assert_eq!(events[1], failed_events[1]);
     assert!(
         events
@@ -987,7 +987,7 @@ async fn catalog_workflow() {
     assert_eq!(fixture.proxy.policy_check_at, deadline);
     assert!(!fixture.proxy.reload_policy_if_changed().await.unwrap());
     let explicit = fixture.runtime();
-    assert_eq!(policy_events(&explicit).len(), 6);
+    assert_eq!(policy_events(&explicit).len(), 7);
 
     install_catalog(&user, true);
     write_policy(&path, &listed_policy(true), 1005);
@@ -996,7 +996,7 @@ async fn catalog_workflow() {
     let catalog = fixture.runtime();
     assert_eq!(fixture.proxy.policy_check_at, deadline);
     assert!(!fixture.proxy.reload_policy_if_changed().await.unwrap());
-    assert_eq!(policy_events(&catalog).len(), 7);
+    assert_eq!(policy_events(&catalog).len(), 8);
     let registry = catalog
         .policy
         .as_ref()
@@ -1035,5 +1035,75 @@ async fn catalog_workflow() {
         &accepted,
         "alice",
     );
+    fixture.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn native_watch_rejects_missing_and_malformed_inputs_then_recovers_at_the_same_timestamp() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut settings = config(directory.path());
+    settings.listeners.clear();
+    settings.native_product = true;
+    let path = directory.path().join("policy.toml");
+    settings.policy_file = Some(path.clone());
+    let list = directory.path().join("hosts.list");
+    std::fs::write(&list, "first.invalid\n").unwrap();
+    let source = "[lists]\nselected='hosts.list'\n[hosts.'$selected']\negress='allow'\n";
+    std::fs::write(&path, source).unwrap();
+    stamp(&path, 1000);
+    let mut fixture = Fixture::start(directory, settings).await;
+    assert!(!fixture.proxy.reload_policy_if_changed().await.unwrap());
+    let retained = fixture.runtime();
+    std::fs::remove_file(&list).unwrap();
+    for _ in 0..2 {
+        assert!(fixture.proxy.reload_policy_if_changed().await.is_err());
+        assert!(Arc::ptr_eq(&retained, &fixture.runtime()));
+        assert!(poll_policy(&fixture.proxy).is_pending());
+        advance(Duration::from_secs(2)).await;
+    }
+    std::fs::write(&list, [0xff]).unwrap();
+    assert!(fixture.proxy.reload_policy_if_changed().await.is_err());
+    assert!(Arc::ptr_eq(&retained, &fixture.runtime()));
+    std::fs::write(&list, "second.invalid\n").unwrap();
+    assert!(fixture.proxy.reload_policy_if_changed().await.unwrap());
+    assert_eq!(
+        fixture
+            .runtime()
+            .policy
+            .as_ref()
+            .unwrap()
+            .evaluate(
+                list_request("second.invalid"),
+                policy::current_time_ms(),
+                false
+            )
+            .unwrap()
+            .effect,
+        Effect::Allow
+    );
+    let retained = fixture.runtime();
+    std::fs::write(&path, "[malformed").unwrap();
+    stamp(&path, 1000);
+    assert!(fixture.proxy.reload_policy_if_changed().await.is_err());
+    assert!(Arc::ptr_eq(&retained, &fixture.runtime()));
+    std::fs::write(&path, source).unwrap();
+    stamp(&path, 1000);
+    assert!(fixture.proxy.reload_policy_if_changed().await.unwrap());
+    let retained = fixture.runtime();
+    std::fs::remove_file(&path).unwrap();
+    assert!(fixture.proxy.reload_policy_if_changed().await.is_err());
+    assert!(Arc::ptr_eq(&retained, &fixture.runtime()));
+    std::fs::write(&path, source).unwrap();
+    stamp(&path, 1000);
+    assert!(fixture.proxy.reload_policy_if_changed().await.unwrap());
+    assert!(!fixture.proxy.reload_policy_if_changed().await.unwrap());
+    assert!(
+        policy_events(&retained)
+            .iter()
+            .filter(|event| event["event"] == "ops.policy_error")
+            .count()
+            >= 5
+    );
+    tokio::time::resume();
     fixture.stop().await;
 }
