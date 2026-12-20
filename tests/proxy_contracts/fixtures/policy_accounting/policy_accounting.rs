@@ -8,9 +8,63 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
+tokio::task_local! { static SCHEDULER: &'static str; }
+
+pub(crate) async fn scheduler_scope<T>(
+    site: &'static str,
+    action: impl std::future::Future<Output = T>,
+) -> T {
+    SCHEDULER
+        .scope(site, async {
+            event("scheduler_check", "enter");
+            action.await
+        })
+        .await
+}
+
 thread_local! { static WATCHER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static ISSUED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 thread_local! { static COORD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+thread_local! { static APPROVAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+thread_local! { static DESKTOP: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) }; }
+
+pub(crate) struct DesktopScope(Option<&'static str>);
+pub(crate) fn desktop_scope(site: &'static str) -> DesktopScope {
+    let scope = DesktopScope(DESKTOP.with(|scope| scope.replace(Some(site))));
+    event("desktop_check", "enter");
+    scope
+}
+impl Drop for DesktopScope {
+    fn drop(&mut self) {
+        DESKTOP.with(|scope| scope.set(self.0));
+    }
+}
+
+pub(crate) struct ApprovalScope(bool);
+pub(crate) fn approval_scope() -> ApprovalScope {
+    let scope = ApprovalScope(APPROVAL.with(|scope| scope.replace(true)));
+    event("approval_check", "enter");
+    scope
+}
+impl Drop for ApprovalScope {
+    fn drop(&mut self) {
+        APPROVAL.with(|scope| scope.set(self.0));
+    }
+}
+
+thread_local! { static GATEWAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
+pub(crate) struct GatewayScope(bool);
+pub(crate) fn gateway_scope() -> GatewayScope {
+    let scope = GatewayScope(GATEWAY.with(|scope| scope.replace(true)));
+    event("gateway_check", "enter");
+    scope
+}
+impl Drop for GatewayScope {
+    fn drop(&mut self) {
+        GATEWAY.with(|scope| scope.set(self.0));
+    }
+}
 
 pub(crate) struct CoordScope(bool);
 pub(crate) fn coord_scope() -> CoordScope {
@@ -21,6 +75,44 @@ pub(crate) fn coord_scope() -> CoordScope {
 impl Drop for CoordScope {
     fn drop(&mut self) {
         COORD.with(|scope| scope.set(self.0));
+    }
+}
+
+// Set the scope on each executing poll. A suspended task must not leave
+// thread-local authority accounting on an unrelated task's executor thread.
+pub(crate) async fn coord_future<F: std::future::Future>(site: &'static str, future: F) -> F::Output {
+    let mut future = std::pin::pin!(future);
+    std::future::poll_fn(|context| {
+        let _scope = coord_scope();
+        event("coord_handler", site);
+        let result = future.as_mut().poll(context);
+        if result.is_ready() {
+            event("coord_cycle_complete", site);
+        }
+        result
+    })
+    .await
+}
+
+// Sensitivity controls run only in the disposable instrumented fixture. The
+// indirect case reconstructs a real Policy during the live caller recheck.
+pub(crate) fn coord_regression(site: &str) {
+    if !COORD.with(|scope| scope.get()) {
+        return;
+    }
+    let Ok(regression) = std::env::var("SAFEYOLO_POLICY_ACCOUNTING_REGRESSION") else {
+        return;
+    };
+    let path = std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_SOURCE").unwrap();
+    match (site, regression.as_str()) {
+        ("work", "direct_read") => {
+            let _ = read_to_string(path).expect("intentional authorization read");
+        }
+        ("run_check", "indirect_compile") => {
+            let _ = crate::policy::Policy::from_native_path(Path::new(&path))
+                .expect("intentional authorization reconstruction");
+        }
+        _ => {}
     }
 }
 
@@ -65,8 +157,16 @@ pub(crate) fn event(kind: &str, site: &str) {
         );
         let ns = u128::try_from(clock.tv_sec).unwrap() * 1_000_000_000
             + u128::try_from(clock.tv_nsec).unwrap();
-        let scope = if COORD.with(|scope| scope.get()) {
+        let scope = if let Ok(scope) = SCHEDULER.try_with(|scope| *scope) {
+            scope
+        } else if let Some(scope) = DESKTOP.with(|scope| scope.get()) {
+            scope
+        } else if APPROVAL.with(|scope| scope.get()) {
+            "approval"
+        } else if COORD.with(|scope| scope.get()) {
             "coord"
+        } else if GATEWAY.with(|scope| scope.get()) {
+            "gateway"
         } else if ISSUED.with(|scope| scope.get()) {
             "issued"
         } else if WATCHER.with(|scope| scope.get()) {
@@ -100,7 +200,10 @@ pub(crate) fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
 }
 
 pub(crate) fn read_event(path: &Path, site: &str) {
-    if std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_SOURCE").as_deref() == Some(path.as_os_str()) {
+    if std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_SOURCE").as_deref() == Some(path.as_os_str())
+        || (std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_SCHEDULER").is_some()
+            && path.file_name().is_some_and(|name| name == "policy.toml"))
+    {
         event("read", site);
     }
 }

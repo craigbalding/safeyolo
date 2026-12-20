@@ -183,13 +183,16 @@ impl HttpBody for ObservedBody {
 impl Drop for ObservedBody {
     fn drop(&mut self) {
         if !self.upstream {
-            let mut s = self.progress.state();
-            if s.downstream == Some("in_progress") {
-                s.downstream = Some(if self.body.is_end_stream() {
+            let in_progress = self.progress.state().downstream == Some("in_progress");
+            if in_progress {
+                // The nested body can synchronize completion and update progress.
+                // Do not hold the progress lock while querying it.
+                let downstream = if self.body.is_end_stream() {
                     "complete"
                 } else {
                     "released_before_eof"
-                });
+                };
+                self.progress.state().downstream = Some(downstream);
             }
         }
     }

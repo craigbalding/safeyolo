@@ -9,10 +9,15 @@ pub(crate) struct Principal {
 }
 
 impl Principal {
-    pub(super) fn validate(&self, conn: &Connection, room: &str) -> Result<(), WorkError> {
+    pub(super) fn validate(
+        &self,
+        conn: &Connection,
+        room: &str,
+        policy: Option<&crate::policy::Policy>,
+    ) -> Result<(), WorkError> {
         match self.kind.as_str() {
             "operator" if self.id == "operator" => Ok(()),
-            "agent" => member(conn, room, &self.id, true),
+            "agent" => member_with_policy(conn, room, &self.id, true, policy),
             _ => Err(invalid(
                 "participant must name an agent with room send/receive or operator:operator",
             )),

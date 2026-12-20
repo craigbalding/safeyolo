@@ -176,6 +176,8 @@ jobs:
       rust: ${{ steps.changes.outputs.rust }}
       delegated_expiry_tests: ${{ steps.changes.outputs.delegated_expiry_tests }}
       runtime_private_tests: ${{ steps.changes.outputs.runtime_private_tests }}
+      coord_policy_tests: ${{ steps.changes.outputs.coord_policy_tests }}
+      scheduler_accounting: ${{ steps.changes.outputs.scheduler_accounting }}
       runtime_integration_tests: ${{ steps.changes.outputs.runtime_integration_tests }}
       runtime_test_targets: ${{ steps.changes.outputs.runtime_test_targets }}
       component_tests: ${{ steps.changes.outputs.component_tests }}
@@ -1731,6 +1733,51 @@ jobs:
               cp proxy/target/release/safeyolo "$RUNNER_TEMP/review-evidence/safeyolo"
             '
 
+      - name: Test support authority across four owners
+        if: needs.native-changes.outputs.rust == 'true' && contains(fromJSON(needs.native-changes.outputs.runtime_test_targets || '[]'), 'peer_support')
+        env:
+          SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
+          SAFEYOLO_POLICY_PYTHON: ${{ github.workspace }}/.venv/bin/python
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/support-authority"
+          mkdir -p "$output"
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml \
+            -p safeyolo-proxy --test native_coord --no-run --message-format=json > "$output/cargo.jsonl"
+          python3 - <<'PYTHON'
+          import json, os, shutil
+          from pathlib import Path
+          output = Path(os.environ['RUNNER_TEMP']) / 'support-authority'
+          rows = [json.loads(line) for line in (output / 'cargo.jsonl').read_text().splitlines()]
+          hits = [row['executable'] for row in rows if row.get('reason') == 'compiler-artifact' and row['target']['name'] == 'native_coord' and row.get('executable')]
+          assert len(hits) == 1, hits
+          shutil.copy2(hits[0], output / 'native_coord')
+          PYTHON
+          printf 'Source: %s\nProfile: release\n' "$SAFEYOLO_BUILD_REVISION" > "$output/build.txt"
+          rustc -vV >> "$output/build.txt"
+          "$SAFEYOLO_COORD_NATS_BINARY" --version >> "$output/build.txt"
+          sha256sum "$output/native_coord" proxy/target/release/{safeyolo,safeyolo-coord,safeyolo-proxy} \
+            "$SAFEYOLO_COORD_NATS_BINARY" > "$output/SHA256SUMS"
+          (cd proxy && "$output/native_coord" \
+            federation::support::authority::four_owner_report_discovers_typed_upstream_downstream_and_destination_owned_authority \
+            --exact --ignored --nocapture) 2>&1 | tee "$output/tests.txt"
+          grep -Eq '^test result: ok[.] 1 passed; 0 failed;' "$output/tests.txt"
+
+      - name: Retain the four-owner support result and executable
+        if: always() && contains(fromJSON(needs.native-changes.outputs.runtime_test_targets || '[]'), 'peer_support')
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: support-authority-${{ env.SAFEYOLO_BUILD_REVISION }}
+          path: ${{ runner.temp }}/support-authority/
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Test imported Codex credentials and scoped provider operations
+        if: needs.native-changes.outputs.rust == 'true'
+        run: >-
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml
+          -p safeyolo-proxy --test credential_http codex::
+
       - name: Test the affected proxy library after a shared build
         if: needs.native-changes.outputs.proxy_dependency_tests == 'true'
         env:
@@ -2145,6 +2192,16 @@ jobs:
         if: needs.native-changes.outputs.rust == 'true'
         run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy --test delegated_approvals
 
+      - name: Test federated approval activation
+        if: needs.native-changes.outputs.rust == 'true'
+        run: |
+          set -euo pipefail
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml \
+            -p safeyolo-proxy --test native_coord \
+            federation::operator::remote_decisions_use_activated_authority_and_preserve_pending_on_failed_reload \
+            -- --exact --ignored --nocapture | tee "$RUNNER_TEMP/approval-federation.txt"
+          grep -Eq '^test result: ok[.] 1 passed; 0 failed;' "$RUNNER_TEMP/approval-federation.txt"
+
       # These assertions do not measure production optimization. Keep dependency
       # outputs warm and lower code generation only for the private test harness.
       - name: Test focused runtime logic
@@ -2161,12 +2218,33 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$RUNTIME_PRIVATE_TESTS" = true ]; then
+            if [ "$RUST_SOURCE" = true ] || [ "$RUNTIME_INTEGRATION_TESTS" = true ]; then
+              test -x "$SAFEYOLO_COORD_NATS_BINARY"
+            fi
             scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --manifest-path proxy/Cargo.toml \
               -p safeyolo-proxy-runtime --lib -- agent_api:: tls::tests \
-              native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests | tee "$RUNNER_TEMP/runtime-unit-tests.txt"
+              native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests \
+              active_policy_tests:: policy_runtime::tests:: policy::watch:: service_catalog_tests::policy_watch:: policy_adoption_tests:: \
+              coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation \
+              coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit \
+              coord_rooms::work::tests::automatic_tests::prerequisite_completed_effect_does_not_restore_revoked_requester_membership \
+              coord_rooms::work::tests::automatic_tests::prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress \
+              coord_rooms::work::tests::automatic_tests::prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry \
+              coord_rooms::work::tests::automatic_tests::automatic_adopted_job_change_while_pending_prevents_work_commit \
+              coord_rooms::work::tests::automatic_tests::automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_status \
+              coord_rooms::work::tests::automatic_tests::automatic_current_authority_read_invalidates_a_previously_accepted_finding \
+              jobs::scheduled::tests host_lifecycle::scheduled:: signals::responses::tests::startup_ \
+              --nocapture | tee "$RUNNER_TEMP/runtime-unit-tests.txt"
             grep -Eq '^test result: ok[.] [1-9][0-9]* passed; 0 failed;' "$RUNNER_TEMP/runtime-unit-tests.txt"
-            for module in agent_api::audit_tests agent_api::read_tests agent_api::agents_tests agent_api::declarations_tests agent_api::explain_tests agent_api::flow_details_tests agent_api::flows_tests agent_api::memory_tests agent_api::trace_tests tls::tests native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests; do
+            # Private-only changes do not select the existing NATS producer.
+            if [ "$RUST_SOURCE" = true ] || [ "$RUNTIME_INTEGRATION_TESTS" = true ]; then
+              grep -Fq 'scheduled broker assertions reached: pending, rejected, active jobs and lifecycle' "$RUNNER_TEMP/runtime-unit-tests.txt"
+            fi
+            for module in agent_api::audit_tests agent_api::read_tests agent_api::agents_tests agent_api::declarations_tests agent_api::explain_tests agent_api::flow_details_tests agent_api::flows_tests agent_api::memory_tests agent_api::trace_tests tls::tests native_configuration_tests host_commands::boot_tests host_lifecycle::service_process::tests network_guard::trace_tests policy::watch service_catalog_tests::policy_watch policy_adoption_tests; do
               grep -Eq "^test ${module}::.* [.]{3} ok$" "$RUNNER_TEMP/runtime-unit-tests.txt"
+            done
+            for witness in coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit coord_rooms::work::tests::automatic_tests::prerequisite_completed_effect_does_not_restore_revoked_requester_membership coord_rooms::work::tests::automatic_tests::prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress coord_rooms::work::tests::automatic_tests::prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry coord_rooms::work::tests::automatic_tests::automatic_adopted_job_change_while_pending_prevents_work_commit coord_rooms::work::tests::automatic_tests::automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_status coord_rooms::work::tests::automatic_tests::automatic_current_authority_read_invalidates_a_previously_accepted_finding; do
+              grep -Fxq "test ${witness} ... ok" "$RUNNER_TEMP/runtime-unit-tests.txt"
             done
           fi
           # A full native selection covers changed build inputs. A Rust-only
@@ -2317,6 +2395,222 @@ jobs:
       - name: Test the affected circuit component after a shared build
         if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.circuit_unit_tests == 'true' && needs.native-changes.outputs.coord != 'true'
         run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-circuits
+
+      - name: Test gateway grant activation and lifecycle
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'
+        run: >-
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml
+          -p safeyolo-proxy --test gateway_workflow
+
+      # Keep accounting hooks out of the published candidate and product inputs.
+      # This uses the shared dependencies after all ordinary executable tests.
+      - name: Build proxy for gateway and approval accounting
+        if: needs.native-changes.outputs.rust == 'true'
+        env:
+          SCHEDULER_ACCOUNTING: ${{ needs.native-changes.outputs.scheduler_accounting }}
+        run: |
+          accounting_source="$RUNNER_TEMP/authorization-accounting-source"
+          accounting_build="$RUNNER_TEMP/authorization-accounting-build"
+          git worktree add --detach "$accounting_source" HEAD
+          uv run --frozen pytest -q tests/proxy_contracts/fixtures/policy_accounting/test_accounting_guards.py
+          accounting_hooks=()
+          if [ "$SCHEDULER_ACCOUNTING" = true ]; then accounting_hooks+=(--scheduler); fi
+          python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source" "${accounting_hooks[@]}"
+          mkdir -p "$accounting_build"
+          git -C "$accounting_source" diff > "$accounting_build/accounting-hooks.patch"
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \
+            scripts/cargo_with_space.sh build --release --locked --manifest-path "$accounting_source/proxy/Cargo.toml" \
+            -p safeyolo-proxy --bin safeyolo-proxy
+          cp proxy/target/release/safeyolo-proxy "$accounting_build/safeyolo-proxy"
+
+      - name: Count gateway authorization reads and compilations
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+          SAFEYOLO_POLICY_ACCOUNTING_EXPECT: '1'
+        run: |
+          accounting_build="$RUNNER_TEMP/authorization-accounting-build"
+          accounting_results="$RUNNER_TEMP/gateway-accounting-results"
+          mkdir -p "$accounting_results"
+          cp "$accounting_build/accounting-hooks.patch" "$accounting_results/accounting-hooks.patch"
+          export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"
+          uv run --frozen pytest -q -s \
+            tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py::test_gateway_grant_hits_and_misses_use_active_state \
+            --basetemp "$accounting_results/tests"
+
+      - name: Retain gateway authorization accounting
+        if: ${{ always() && needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: gateway-grant-accounting
+          path: |
+            ${{ runner.temp }}/gateway-accounting-results/accounting-hooks.patch
+            ${{ runner.temp }}/gateway-accounting-results/tests/**/gateway-grants-accounting.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Count approval authorization reads and compilations
+        if: needs.native-changes.outputs.rust == 'true'
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
+          SAFEYOLO_NATIVE_CLI: ${{ github.workspace }}/proxy/target/release/safeyolo
+          SAFEYOLO_POLICY_ACCOUNTING_EXPECT: '1'
+        run: |
+          set -euo pipefail
+          accounting_build="$RUNNER_TEMP/authorization-accounting-build"
+          accounting_results="$RUNNER_TEMP/approval-accounting-results"
+          mkdir -p "$accounting_results"
+          cp "$accounting_build/accounting-hooks.patch" "$accounting_results/accounting-hooks.patch"
+          export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"
+          uv run --frozen pytest -q -s \
+            tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py \
+            --basetemp "$accounting_results/tests"
+
+      - name: Retain approval authorization accounting
+        if: ${{ always() && needs.native-changes.outputs.rust == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: approval-policy-accounting
+          path: |
+            ${{ runner.temp }}/approval-accounting-results/accounting-hooks.patch
+            ${{ runner.temp }}/approval-accounting-results/tests/**/approval-policy-accounting.json
+            ${{ runner.temp }}/approval-accounting-results/tests/**/process.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Count Coord authorization reads and compilations
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_policy_tests == 'true'
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ runner.temp }}/authorization-accounting-build
+          SAFEYOLO_NATIVE_CLI: ${{ runner.temp }}/authorization-accounting-build/safeyolo
+          SAFEYOLO_POLICY_ACCOUNTING_EXPECT: '1'
+        run: |
+          set -euo pipefail
+          accounting_build="$RUNNER_TEMP/authorization-accounting-build"
+          accounting_results="$RUNNER_TEMP/coord-accounting-results"
+          mkdir -p "$accounting_results"
+          cp "$accounting_build/accounting-hooks.patch" "$accounting_results/"
+          cp proxy/target/release/{safeyolo,safeyolo-coord} "$accounting_build/"
+          printf 'Source: %s\nProfile: production\n' "$SAFEYOLO_BUILD_REVISION" > "$accounting_results/build.txt"
+          rustc -vV >> "$accounting_results/build.txt"
+          sha256sum "$accounting_build"/{safeyolo,safeyolo-coord,safeyolo-proxy} > "$accounting_results/SHA256SUMS"
+          export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"
+          uv run --frozen pytest -q -s \
+            tests/proxy_contracts/fixtures/policy_accounting/test_coord_policy.py \
+            tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py \
+            --basetemp "$accounting_results/tests"
+
+      - name: Retain Coord authorization accounting
+        if: ${{ always() && needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_policy_tests == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: coord-policy-accounting
+          path: |
+            ${{ runner.temp }}/coord-accounting-results/accounting-hooks.patch
+            ${{ runner.temp }}/coord-accounting-results/build.txt
+            ${{ runner.temp }}/coord-accounting-results/SHA256SUMS
+            ${{ runner.temp }}/coord-accounting-results/tests/**/coord-policy-accounting.json
+            ${{ runner.temp }}/coord-accounting-results/tests/**/coord-metadata-accounting.json
+            ${{ runner.temp }}/coord-accounting-results/tests/**/work-page-accounting.json
+            ${{ runner.temp }}/coord-accounting-results/tests/**/work-regression-accounting.json
+            ${{ runner.temp }}/coord-accounting-results/tests/**/process.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Count scheduler policy reads and compilations
+        if: needs.native-changes.outputs.scheduler_accounting == 'true'
+        run: |
+          set -euo pipefail
+          accounting_source="$RUNNER_TEMP/authorization-accounting-source"
+          output="$RUNNER_TEMP/scheduler-accounting-results"
+          mkdir -p "$output"
+          cp "$RUNNER_TEMP/authorization-accounting-build/accounting-hooks.patch" "$output/"
+          cp "$accounting_source/proxy/src/policy_accounting.rs" "$output/"
+          started=$SECONDS
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \
+            scripts/cargo_with_space.sh test --release --locked \
+            --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \
+            --manifest-path "$accounting_source/proxy/Cargo.toml" \
+            -p safeyolo-proxy-runtime --lib --no-run --message-format=json > "$output/cargo.jsonl"
+          printf 'Source: %s\nProfile: release; safeyolo-proxy-runtime opt-level=0\nBuild seconds: %s\nInstrumented source: %s\n' \
+            "$SAFEYOLO_BUILD_REVISION" "$((SECONDS-started))" "$accounting_source" > "$output/build.txt"
+          rustc -vV >> "$output/build.txt"
+          python3 - <<'PYTHON'
+          import json, os, shutil
+          from pathlib import Path
+          output = Path(os.environ['RUNNER_TEMP']) / 'scheduler-accounting-results'
+          rows = [json.loads(line) for line in (output / 'cargo.jsonl').read_text().splitlines()]
+          artifacts = [row for row in rows if row.get('reason') == 'compiler-artifact']
+          assert not any('bin' in row['target']['kind'] for row in artifacts), 'application binary selected'
+          hits = [row['executable'] for row in artifacts if row['target']['name'] == 'safeyolo_proxy'
+                  and row['profile']['test'] and row.get('executable')]
+          assert len(hits) == 1, hits
+          shutil.copy2(hits[0], output / 'scheduler-tests')
+          PYTHON
+          sha256sum "$output/scheduler-tests" > "$output/SHA256SUMS"
+          export SAFEYOLO_SCHEDULER_TEST_BINARY="$output/scheduler-tests"
+          uv run --frozen pytest -q -s \
+            tests/proxy_contracts/fixtures/policy_accounting/test_scheduler_policy.py \
+            --basetemp "$output/tests"
+
+      - name: Retain scheduler policy accounting and executable
+        if: ${{ always() && needs.native-changes.outputs.scheduler_accounting == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: scheduler-policy-accounting-${{ env.SAFEYOLO_BUILD_REVISION }}
+          path: ${{ runner.temp }}/scheduler-accounting-results/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Count support authorization reads and compilations
+        if: ${{ !cancelled() && needs.native-changes.outputs.rust == 'true' && contains(fromJSON(needs.native-changes.outputs.runtime_test_targets || '[]'), 'peer_support') }}
+        env:
+          SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
+          SAFEYOLO_POLICY_PYTHON: ${{ github.workspace }}/.venv/bin/python
+        run: |
+          set -euo pipefail
+          accounting_source="$RUNNER_TEMP/support-accounting-source"
+          output="$RUNNER_TEMP/support-accounting-results"
+          mkdir -p "$output"
+          git worktree add --detach "$accounting_source" HEAD
+          python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source" \
+            | tee "$output/hooks.txt"
+          git -C "$accounting_source" diff > "$output/accounting-hooks.patch"
+          cp "$accounting_source/proxy/src/policy_accounting.rs" "$output/"
+          CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \
+            scripts/cargo_with_space.sh test --release --locked --manifest-path "$accounting_source/proxy/Cargo.toml" \
+            -p safeyolo-proxy-runtime --test peer_support --no-run --message-format=json > "$output/cargo.jsonl"
+          python3 - <<'PYTHON'
+          import json, os, shutil
+          from pathlib import Path
+          output = Path(os.environ['RUNNER_TEMP']) / 'support-accounting-results'
+          rows = [json.loads(line) for line in (output / 'cargo.jsonl').read_text().splitlines()]
+          artifacts = [row for row in rows if row.get('reason') == 'compiler-artifact']
+          assert not any('bin' in row['target']['kind'] for row in artifacts), 'application binary selected'
+          hits = [row['executable'] for row in artifacts if row['target']['name'] == 'peer_support' and row.get('executable')]
+          assert len(hits) == 1, hits
+          shutil.copy2(hits[0], output / 'peer_support')
+          PYTHON
+          printf 'Source: %s\nProfile: release\nInstrumented source: %s\n' \
+            "$SAFEYOLO_BUILD_REVISION" "$accounting_source" > "$output/build.txt"
+          rustc -vV >> "$output/build.txt"
+          sha256sum "$output/peer_support" > "$output/SHA256SUMS"
+          export SAFEYOLO_POLICY_ACCOUNTING_LOG="$output/policy-events.tsv"
+          touch "$SAFEYOLO_POLICY_ACCOUNTING_LOG"
+          (cd "$accounting_source/proxy/runtime" && "$output/peer_support" \
+            support_reads_keep_active_authority_without_saved_source --exact --nocapture) 2>&1 | tee "$output/tests.txt"
+          grep -Eq '^test result: ok[.] 1 passed; 0 failed;' "$output/tests.txt"
+          test "$(grep -c '^support authorization:' "$output/tests.txt")" -eq 6
+
+      - name: Retain support authorization accounting and executable
+        if: always() && contains(fromJSON(needs.native-changes.outputs.runtime_test_targets || '[]'), 'peer_support')
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: support-accounting-${{ env.SAFEYOLO_BUILD_REVISION }}
+          path: ${{ runner.temp }}/support-accounting-results/
+          retention-days: 7
+          if-no-files-found: warn
 
       - name: Prune superseded Linux incremental sessions
         if: ${{ !cancelled() && steps.linux_rust_cache.outcome == 'success' && steps.linux_rust_cache.outputs.cache-hit != 'true' }}

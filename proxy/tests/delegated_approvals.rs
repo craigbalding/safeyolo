@@ -913,9 +913,28 @@ async fn delegated_gateway_once_reserves_consumes_and_keeps_service_authorizatio
             String::from_utf8_lossy(&blocked.body)
         );
         let id = blocked.id();
+        let decision = decide(&f, "helper", &id, "approve", "run").await;
+        if decision.status != 200 {
+            // Read only: a failed reply does not authorize another decision.
+            // Retain reached state before the fixture is removed on failure.
+            for path in [
+                format!("/admin/approvals/{id}"),
+                "/admin/approval-delegations".into(),
+                "/admin/gateway/grants".into(),
+            ] {
+                let current = f.admin("GET", &path, None).await;
+                eprintln!(
+                    "{disposition}: {path}: status={} body={}",
+                    current.status,
+                    String::from_utf8_lossy(&current.body)
+                );
+            }
+        }
         assert_eq!(
-            decide(&f, "helper", &id, "approve", "run").await.status,
-            200
+            decision.status,
+            200,
+            "{disposition}: {}",
+            String::from_utf8_lossy(&decision.body)
         );
         let approved = assert_grant_readback(&f, &id, "run", true).await;
         let grant_id = approved["result"]["grant_id"].as_str().unwrap();
@@ -1706,16 +1725,25 @@ async fn operator_reviewer_race_and_lost_canonical_write_do_not_duplicate_grants
     let id = f.network("worker", f.address).await.id();
     let db = rusqlite::Connection::open(f.root.path().join("data/approvals.sqlite3")).unwrap();
     db.execute_batch("CREATE TRIGGER fail_canonical_result BEFORE UPDATE ON approvals WHEN json_extract(NEW.record,'$.status')='approved' BEGIN SELECT RAISE(FAIL,'controlled canonical write failure'); END;").unwrap();
-    assert_eq!(
-        decide(&f, "helper", &id, "approve", "run").await.status,
-        409
-    );
+    let interrupted = decide(&f, "helper", &id, "approve", "run").await;
     // The policy receipt owns the committed permission when the final database
     // status write is lost. Readback is truthful and retry cannot issue again.
     let view = f
         .admin("GET", &format!("/admin/approvals/{id}"), None)
         .await
         .json();
+    assert_eq!(
+        interrupted.status,
+        503,
+        "reply: {}; canonical: {view}",
+        interrupted.json()
+    );
+    assert!(
+        interrupted.json()["error"]
+            .as_str()
+            .unwrap()
+            .contains("persistence")
+    );
     assert_eq!(view["status"], "approved");
     let snapshot = f.source();
     db.execute_batch("DROP TRIGGER fail_canonical_result")

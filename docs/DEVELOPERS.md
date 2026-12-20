@@ -15,7 +15,11 @@ and no direct external network interface. The Rust proxy owns policy,
 credential inspection, the Agent and Admin APIs, traffic evidence, and the
 read-only terminal inspector. The CLI reads and updates instance configuration,
 uses the authenticated Admin API, and displays JSON Lines (JSONL) audit events.
-The instance policy file is the source of truth for durable permissions.
+The instance policy file stores durable configuration. Runtime authority comes
+from the last successfully activated generation, together with required live
+checks. Follow the [policy lifecycle contract](policy-lifecycle.md) when changing
+policy detection, publication, expiry or authorization. Its transition guidance
+identifies consumers that still need migration.
 
 The [host execution contract](host-execution-contract.md) defines the shared
 issuer/target protocol, versioned operation package and executable contract
@@ -472,12 +476,39 @@ for a lifecycle lock, reacquire policy and metadata and reauthorize the selected
 name and ID before execution. Offline host administration continues to use
 `host_agents::list`; runtime consumers must not fall back to that saved-file path.
 
-Consumer migrations belong to the separate #2096 children. In particular,
-#2104 must publish gateway grants at the same successful activation boundary as
-the policy. Reuse `prepare_policy_runtime`, `native_policy_activation` and
-`publish_policy`, including rollback. Do not publish a second grant generation
-or retain a runtime lock across provider I/O. This interface alone does not
-establish that the remaining consumers use active authority.
+Scheduled jobs use `scheduled_jobs` from the published policy. Lifecycle polls
+use `configured_agents`; per-agent checks use `agent_metadata`. Shared lifecycle
+helpers take an explicit `PolicySource`: proxy decisions use `Active`, and
+offline host configuration and setup use `Saved`. Reacquire active metadata and
+completion authority after existing waits. Retained activation and cutoff
+receipts, live run ownership, adopted job artifacts, occurrence identities and
+duplicate checks remain separate. A mandatory cutoff uses the admitted run and
+its captured limits, including after removal of its active definition.
+
+Desktop previews keep the agent name, durable ID and run captured when they open.
+Their target and renewal checks acquire current published metadata and check the
+live run. Sandbox inspection resolves the published target before and after its
+platform observation. Desktop settings and instance configuration still come
+from `config.toml`; process and run records remain live operational evidence.
+These reads do not refresh saved policy authority.
+
+Gateway requests use the `gateway_grant_view` from the same `Runtime` as the
+policy. The grant store prepares this immutable view during activation and
+passes it through the existing publication callback. Rollback restores the
+prior policy and grant view together. Store clones retain live session grants,
+once reservations and success-only consumption. Request matching checks expiry
+without reading, hashing, locking or compiling the saved policy file. Expired
+metadata can remain saved; it grants no access at or after its deadline.
+
+Store mutation callbacks retain the `PolicyActivation` distinction between a
+candidate and rollback. A transaction that does not change the document cannot
+publish unrelated saved grants. Process-local session changes remain live.
+The existing runtime lock is released before provider I/O.
+
+The #2096 consumer changes are integrated. Their focused checks cover their
+named authorization boundaries. #2111 owns integrated platform qualification
+and review of remaining direct and indirect source readers. These accessors
+alone do not establish whole-process zero policy I/O or installed behavior.
 
 ### Focused inspection, terminal and maintained-feed checks
 

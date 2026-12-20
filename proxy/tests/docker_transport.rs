@@ -1727,10 +1727,10 @@ async fn project_reconciles_an_interrupted_creation_before_returning_the_resourc
     let response = String::from_utf8(response).unwrap();
     assert!(response.contains("ordinary-new") && !response.contains("io.safeyolo.creation"));
     assert_eq!(timeout(LIMIT, backend).await.unwrap().unwrap(), 1);
+    proxy.shutdown().await;
     assert!(
         events(root.path())
             .iter()
             .any(|event| event["event"] == "gateway.docker_reconciled")
     );
-    proxy.shutdown().await;
 }

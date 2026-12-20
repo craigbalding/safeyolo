@@ -52,13 +52,13 @@ risky_routes:
 class _Origin(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self):
+    def __init__(self, port=0):
         self.deliveries = []
         self.accepts = 0
         self.first_post = threading.Event()
         self.release_post = threading.Event()
         self.lock = threading.Lock()
-        super().__init__(("127.0.0.1", 0), _OriginHandler)
+        super().__init__(("127.0.0.1", port), _OriginHandler)
 
     def get_request(self):
         result = super().get_request()
@@ -109,8 +109,8 @@ class _OriginHandler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def _origin():
-    server = _Origin()
+def _origin(port=0):
+    server = _Origin(port)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

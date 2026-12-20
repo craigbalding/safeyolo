@@ -24,6 +24,154 @@ async fn fixture() -> (tempfile::TempDir, Proxy, PathBuf) {
     (root, proxy, path)
 }
 
+#[tokio::test]
+async fn preview_target_and_renewal_use_active_identity_and_current_run() {
+    use crate::desktop_preview::{Preview, PreviewAuthority};
+    use std::time::Instant;
+
+    let (root, mut proxy, path) = crate::active_policy_tests::fixture().await;
+    let source = std::fs::read_to_string(&path).unwrap();
+    let context = root
+        .path()
+        .join("agents/alice/config-share/host-launch-context.json");
+    std::fs::create_dir_all(context.parent().unwrap()).unwrap();
+    let generation = "1".repeat(32);
+    std::fs::write(&context, json!({"generation":generation}).to_string()).unwrap();
+    crate::host_platform::in_config(root.path().join("config.toml"), async {
+        crate::host_runs::save("alice", &json!({"run_id":generation,"state":"running"})).unwrap();
+        let agent = crate::active_policy(&proxy.runtime)
+            .unwrap()
+            .agent_metadata("alice")
+            .unwrap()
+            .unwrap();
+        let mut preview = Preview::start(
+            &proxy.runtime,
+            &agent,
+            0,
+            None,
+            None,
+            PreviewAuthority::OperatorUntil(Instant::now() + Duration::from_secs(3600)),
+        )
+        .await
+        .unwrap();
+        std::fs::write(&path, "[controls.network]\naction='invalid'\n").unwrap();
+        assert!(proxy.reload_policy_if_changed().await.is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert!(preview.is_running());
+        let current = preview.expiring_access().unwrap();
+        let request = crate::expiring_access::Extend {
+            id: current.id,
+            revision: current.revision,
+            add_seconds: 1,
+            mattermost_operator: None,
+        };
+        let extension = preview.extend_expiring_access(&request).unwrap();
+        assert_eq!(
+            extension.current.expires_at.unwrap(),
+            extension.previous.expires_at.unwrap() + 1
+        );
+
+        std::fs::write(&context, json!({"generation":"2".repeat(32)}).to_string()).unwrap();
+        assert!(!preview.is_running());
+        assert!(preview.expiring_access().is_none());
+        assert!(preview.extend_expiring_access(&request).is_err());
+        preview.close().await;
+        std::fs::write(&context, json!({"generation":generation}).to_string()).unwrap();
+        std::fs::write(&path, &source).unwrap();
+        for candidate in [
+            source.replace(&agent.id, "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+            String::new(),
+        ] {
+            crate::apply_native_policy(&proxy.runtime, &source).unwrap();
+            let mut preview = Preview::start(
+                &proxy.runtime,
+                &agent,
+                0,
+                None,
+                None,
+                PreviewAuthority::OperatorUntil(Instant::now() + Duration::from_secs(3600)),
+            )
+            .await
+            .unwrap();
+            let current = preview.expiring_access().unwrap();
+            crate::apply_native_policy(&proxy.runtime, &candidate).unwrap();
+            assert!(!preview.is_running());
+            assert!(preview.expiring_access().is_none());
+            assert!(
+                preview
+                    .extend_expiring_access(&crate::expiring_access::Extend {
+                        id: current.id,
+                        revision: current.revision,
+                        add_seconds: 1,
+                        mattermost_operator: None,
+                    })
+                    .is_err()
+            );
+            preview.close().await;
+        }
+    })
+    .await;
+    proxy.shutdown().await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn sandbox_inspection_uses_active_targets_and_live_observations() {
+    use crate::operator_actions::host_inspect::{Parameters, observe};
+
+    let (root, mut proxy, path) = fixture().await;
+    let target = || {
+        Parameters::parse(json!({"target":{
+            "kind":"sandbox_workload", "agent_id":"ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }}))
+        .unwrap()
+    };
+    let view = "sandbox_workload_state";
+    assert!(
+        target()
+            .subject(&active_policy(&proxy.runtime).unwrap())
+            .contains("sandbox alice")
+    );
+
+    std::fs::write(&path, "[controls.network]\naction='invalid'\n").unwrap();
+    assert!(proxy.reload_policy_if_changed().await.is_err());
+    std::fs::remove_file(&path).unwrap();
+    let observed = observe(target(), Value::Null, view, &proxy.runtime)
+        .await
+        .unwrap();
+    assert_eq!(observed["agent"], "alice");
+    assert_eq!(observed["backend"], "gvisor");
+    assert_eq!(observed["state"], "stopped");
+
+    // Platform observations remain live even when the policy source is absent.
+    host_platform::with_config(root.path().join("config.toml"), || {
+        std::fs::create_dir_all(host_runs::path("alice").parent().unwrap()).unwrap();
+        host_runs::save("alice", &json!({"state":"running", "run_id":"unverified"})).unwrap();
+    });
+    let changed = observe(target(), Value::Null, view, &proxy.runtime)
+        .await
+        .unwrap();
+    assert_eq!(changed["state"], "unknown");
+
+    std::fs::write(&path, SOURCE).unwrap();
+    for source in [
+        SOURCE.replace(
+            "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        ),
+        String::new(),
+    ] {
+        apply_native_policy(&proxy.runtime, &source).unwrap();
+        assert_eq!(
+            observe(target(), Value::Null, view, &proxy.runtime)
+                .await
+                .unwrap_err(),
+            "Approved sandbox identity unavailable"
+        );
+    }
+    proxy.shutdown().await;
+}
+
 fn effect(policy: &policy::Policy, now: f64, charge: bool) -> policy::Effect {
     policy
         .evaluate(
@@ -343,4 +491,214 @@ fn active_agent_metadata_excludes_authority_and_rejects_ambiguous_identity() {
             .is_none()
     );
     assert!(policy.agent_name("").is_none());
+}
+
+fn assert_gateway_generation(runtime: &Runtime) {
+    let folder = runtime
+        .policy
+        .as_ref()
+        .unwrap()
+        .agent_metadata("alice")
+        .unwrap()
+        .unwrap()
+        .folder
+        .unwrap();
+    let store = runtime.gateway_grants.as_ref().unwrap();
+    let view = runtime.gateway_grant_view.as_ref().unwrap();
+    for path in ["/old", "/new", "/saved", "/candidate"] {
+        let granted = store
+            .check_active_grant(
+                view,
+                grants::RequestScope {
+                    agent: "alice",
+                    service: "mail",
+                    method: "DELETE",
+                    path,
+                },
+                time::OffsetDateTime::now_utc(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            granted.is_some(),
+            path == folder,
+            "mixed policy and grants at {folder}: {path}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gateway_readers_keep_policy_and_grants_together_through_activation_reload_and_rollback() {
+    use std::sync::{
+        Barrier,
+        atomic::{AtomicBool, Ordering},
+    };
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("policy")).unwrap();
+    std::fs::create_dir(root.path().join("services")).unwrap();
+    std::fs::create_dir(root.path().join("builtin")).unwrap();
+    let source = format!(
+        "{SOURCE}\n[[agents.alice.grants]]\ngrant_id='grt_published'\nservice='mail'\nmethod='DELETE'\npath='/old'\nscope='remembered'\ncreated='2026-01-01T00:00:00Z'\nexpires='2099-01-01T00:00:00Z'\n"
+    );
+    let path = root.path().join("policy/policy.toml");
+    std::fs::write(&path, &source).unwrap();
+    let mut config = settings(root.path());
+    config.gateway_services_dir = Some(root.path().join("services"));
+    config.gateway_builtin_services_dir = Some(root.path().join("builtin"));
+    let mut proxy = Proxy::start(config.clone()).await.unwrap();
+    let held = proxy.runtime.read().unwrap().clone();
+    assert_gateway_generation(&held);
+    let start = Arc::new(Barrier::new(5));
+    let stop = Arc::new(AtomicBool::new(false));
+    let readers = (0..4)
+        .map(|_| {
+            let (state, start, stop) = (proxy.runtime.clone(), start.clone(), stop.clone());
+            std::thread::spawn(move || {
+                start.wait();
+                let mut reads = 0;
+                while !stop.load(Ordering::Acquire) {
+                    let runtime = state.read().unwrap().clone();
+                    assert_gateway_generation(&runtime);
+                    reads += 1;
+                    std::thread::yield_now();
+                }
+                reads
+            })
+        })
+        .collect::<Vec<_>>();
+    start.wait();
+    for target in ["/new", "/old"].into_iter().cycle().take(6) {
+        apply_native_policy(&proxy.runtime, &source.replace("/old", target)).unwrap();
+    }
+    let changed = source.replace("/old", "/new");
+    std::fs::write(&path, &changed).unwrap();
+    assert!(reload_native_policy(&proxy.runtime, None).unwrap());
+    let accepted = proxy.runtime.read().unwrap().clone();
+    assert_gateway_generation(&accepted);
+    let invalid = "[controls.network]\naction='invalid'\n";
+    std::fs::write(&path, invalid).unwrap();
+    assert!(reload_native_policy(&proxy.runtime, None).is_err());
+    assert!(Arc::ptr_eq(&accepted, &proxy.runtime.read().unwrap()));
+    assert!(apply_native_policy(&proxy.runtime, invalid).is_err());
+    assert_gateway_generation(&proxy.runtime.read().unwrap());
+    let saved = source.replace("/old", "/saved");
+    std::fs::write(&path, &saved).unwrap();
+    let state = proxy.runtime.clone();
+    let candidate_path = path.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        adopt_native_policy(
+            &state,
+            |source, runtime, _| {
+                let candidate = source.replace("/saved", "/candidate");
+                let policy = runtime
+                    .policy
+                    .as_ref()
+                    .unwrap()
+                    .reload_native_source(&candidate, &candidate_path)
+                    .unwrap();
+                Ok((candidate, policy))
+            },
+            || Err(approvals::invalid("controlled receipt failure")),
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.unwrap_err().kind, approvals::ErrorKind::Activation);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+    assert_gateway_generation(&proxy.runtime.read().unwrap());
+    // A no-op edit cannot activate the saved grant or policy generation.
+    let store = proxy
+        .runtime
+        .read()
+        .unwrap()
+        .gateway_grants
+        .clone()
+        .unwrap();
+    let mut activate = native_policy_activation(&proxy.runtime, path.clone());
+    assert!(
+        !store
+            .revoke_grant(
+                "alice",
+                "grt_missing",
+                time::OffsetDateTime::now_utc(),
+                &mut activate
+            )
+            .unwrap()
+    );
+    drop(activate);
+    assert_gateway_generation(&proxy.runtime.read().unwrap());
+    std::fs::write(&path, &source).unwrap();
+    proxy.reload(config).await.unwrap();
+    assert_gateway_generation(&proxy.runtime.read().unwrap());
+    stop.store(true, Ordering::Release);
+    for reader in readers {
+        assert!(reader.join().unwrap() > 0);
+    }
+    assert_gateway_generation(&held);
+    // Sparse authored once grants gain durable identity before admission.
+    let sparse = source
+        .replace("grant_id='grt_published'\n", "")
+        .replace("scope='remembered'", "scope='once'")
+        .replace(
+            "created='2026-01-01T00:00:00Z'\nexpires='2099-01-01T00:00:00Z'\n",
+            "",
+        );
+    std::fs::write(&path, sparse).unwrap();
+    assert!(reload_native_policy(&proxy.runtime, None).unwrap());
+    let current = proxy.runtime.read().unwrap().clone();
+    let lease = store
+        .check_active_grant(
+            current.gateway_grant_view.as_ref().unwrap(),
+            grants::RequestScope {
+                agent: "alice",
+                service: "mail",
+                method: "DELETE",
+                path: "/old",
+            },
+            time::OffsetDateTime::now_utc(),
+            None,
+        )
+        .unwrap()
+        .unwrap();
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains(&lease.grant().grant_id)
+    );
+    let mut activate = native_policy_activation(&proxy.runtime, path.clone());
+    assert_eq!(
+        store
+            .finish_response(
+                lease,
+                Some(200),
+                time::OffsetDateTime::now_utc(),
+                &mut activate
+            )
+            .unwrap(),
+        grants::ResponseOutcome::Consumed
+    );
+    drop(activate);
+    assert!(
+        grants::Store::open(&path, time::OffsetDateTime::now_utc())
+            .unwrap()
+            .list_grants(time::OffsetDateTime::now_utc())
+            .unwrap()
+            .is_empty()
+    );
+    let selected = proxy.runtime.read().unwrap().clone();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let unselected = path.with_file_name("unselected.toml");
+    std::fs::write(&unselected, &saved).unwrap();
+    let mut activate = native_policy_activation(&proxy.runtime, unselected);
+    assert!(
+        activate(
+            &saved,
+            approvals::PolicyActivation::Candidate,
+            Some(store.view().unwrap())
+        )
+        .is_err()
+    );
+    drop(activate);
+    assert!(Arc::ptr_eq(&selected, &proxy.runtime.read().unwrap()));
+    proxy.shutdown().await;
 }

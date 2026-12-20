@@ -32,10 +32,16 @@ WITNESSES = {
             "Test native OAuth refresh process contracts",
             "Test delegated credential expiry without application binaries",
             "Test retained delegated approval cases",
+            "Test federated approval activation",
+            "Count approval authorization reads and compilations",
+            "Test support authority across four owners",
+            "Count support authorization reads and compilations",
+            "Test imported Codex credentials and scoped provider operations",
         ),
         "delegated_expiry_tests": ("Check Rust formatting and lint", "Test delegated credential expiry without application binaries"),
         "runtime_private_tests": ("Check Rust formatting and lint", "Test focused runtime logic"),
         "runtime_integration_tests": ("Check Rust formatting and lint", "Test focused runtime logic"),
+        "scheduler_accounting": ("Count scheduler policy reads and compilations",),
         "component_tests": ("Check Rust formatting and lint",),
         "inspection_tests": ("Test the affected inspection component",),
         "audit_tests": ("Test the affected audit component",),
@@ -56,9 +62,14 @@ WITNESSES = {
         ),
         "rust project_launch_tests": ("Test affected project launch contracts after a shared build",),
         "rust policy_unit_tests": ("Test the affected policy implementation after a shared build",),
-        "rust policy_tests": ("Test affected budget API and CONNECT contracts with the built proxy",),
+        "rust policy_tests": (
+            "Test affected budget API and CONNECT contracts with the built proxy",
+            "Test gateway grant activation and lifecycle",
+            "Count gateway authorization reads and compilations",
+        ),
         "rust policy_matching_tests": ("Test native policy matching and gateway boundaries after a shared build",),
         "rust circuit_tests": ("Test circuit enforcement, reload and recovery after a shared build",),
+        "rust coord_policy_tests": ("Count Coord authorization reads and compilations",),
         "rust coord_tests": ("Test affected Coord implementation and direct MCP contracts",),
         "rust coord": (
             "Test affected Coord implementation and direct MCP contracts",
@@ -123,6 +134,10 @@ def required_witnesses(selection: dict, platform: str) -> set[str]:
     witnesses = {name for flags, names in WITNESSES[platform].items()
                  if all(selection.get(flag) == "true" for flag in flags.split()) for name in names}
     if platform == "linux":
+        targets = json.loads(selection.get("runtime_test_targets") or "[]")
+        if "peer_support" not in targets:
+            witnesses.discard("Test support authority across four owners")
+            witnesses.discard("Count support authorization reads and compilations")
         if not any(selection.get(flag) == "true" for flag in ("rust", "guest", "linux")):
             witnesses.discard("Test workflow, fixture, deletion, and blackbox runner boundaries")
         if selection.get("coord_tests") == "true":
@@ -243,7 +258,7 @@ def same_proof_inputs(context: dict, run: dict, platform: str) -> bool:
         # General CI runs these selector and proof tests. Keep all native test
         # inputs and every currently selected native witness in the comparison.
         excluded = {"tools/reuse_native_validation.py", "tests/test_native_validation_reuse.py",
-                    "tests/test_ci_selection.py"}
+                    "tests/test_ci_selection.py", "tests/test_proxy_rust_ci_events.py"}
     changed = capture("git", "diff", "--name-only", "--no-renames", "-z", run["head_sha"], context["head"])
     return all(path.decode() in excluded for path in changed.split(b"\0") if path)
 

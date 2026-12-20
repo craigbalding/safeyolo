@@ -290,6 +290,8 @@ impl Controls {
 pub(super) struct Snapshot {
     source: Zeroizing<String>,
     pub(super) authored: Value,
+    pub(super) catalogues:
+        std::collections::BTreeMap<String, crate::host_execution::CatalogueAdoption>,
     timestamps: super::TimestampPaths,
     pub(crate) controls: Controls,
     pub(crate) delegations: std::collections::BTreeMap<String, super::delegation::Delegation>,
@@ -507,8 +509,10 @@ impl Policy {
     ) -> Result<(Self, super::ExpiredHosts)> {
         let (mut authored, mut timestamps) = super::parse_toml_with_timestamps(source)?;
         validate_authoring(&authored)?;
+        let catalogues = crate::host_execution::catalogue_adoptions(&authored)
+            .map_err(|error| invalid(format!("host catalogues: {error}")))?;
         let registry = crate::host_execution::catalogue_registry(
-            &authored,
+            &catalogues,
             registry,
             (now_ms / 1000.0) as u64,
         )
@@ -615,6 +619,7 @@ impl Policy {
             delegations: super::delegation::parse(&authored)?,
             source: Zeroizing::new(source.to_owned()),
             authored,
+            catalogues,
             timestamps: authored_timestamps,
             controls,
         });
@@ -771,6 +776,35 @@ impl Policy {
         Ok(Some(agent))
     }
 
+    /// Host definitions from this activated generation. Policy-only entries
+    /// have no host metadata. An ambiguous host identity remains an error.
+    pub(crate) fn configured_agents(
+        &self,
+    ) -> std::result::Result<Vec<crate::host_agents::Agent>, crate::Error> {
+        let native = self.native.as_ref().ok_or("native policy is unavailable")?;
+        native.authored["agents"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, _)| self.agent_metadata(name).transpose())
+            .collect()
+    }
+
+    pub(crate) fn scheduled_jobs(
+        &self,
+    ) -> std::result::Result<
+        std::collections::BTreeMap<String, crate::jobs::scheduled::Configuration>,
+        crate::Error,
+    > {
+        let native = self.native.as_ref().ok_or("native policy is unavailable")?;
+        native.authored["jobs"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(name, value)| Ok((name.clone(), crate::jobs::scheduled::configuration(value)?)))
+            .collect()
+    }
+
     pub(crate) fn identity_root(&self) -> Option<&Path> {
         self.native
             .as_ref()
@@ -797,6 +831,12 @@ impl Policy {
 
     pub(crate) fn project_bindings(&self) -> Option<&Value> {
         self.native.as_ref()?.authored.get("project_bindings")
+    }
+
+    pub(crate) fn host_catalogues(
+        &self,
+    ) -> Option<&std::collections::BTreeMap<String, crate::host_execution::CatalogueAdoption>> {
+        self.native.as_ref().map(|native| &native.catalogues)
     }
 
     pub(crate) fn native_source_text(&self) -> Option<&str> {

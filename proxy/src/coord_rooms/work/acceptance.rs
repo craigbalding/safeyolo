@@ -158,6 +158,7 @@ pub(super) fn set_requirements(
     challenges: Vec<ReviewReference>,
     reason: String,
     at: i64,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<(), WorkError> {
     let principal = requirements_authority(work, actor, expected_requirements_version)?;
     subjects::evidence(&reason, &[])?;
@@ -168,7 +169,7 @@ pub(super) fn set_requirements(
     }
     for principals in [&authorities, &deciders] {
         for (index, principal) in principals.iter().enumerate() {
-            principal.validate(conn, &work.room_id)?;
+            principal.validate(conn, &work.room_id, policy)?;
             if principals[..index].contains(principal) {
                 return Err(invalid(
                     "requirement authorities and deciders must be distinct within each list",
@@ -435,7 +436,7 @@ pub(super) fn decide(
     }
     let observations = obligations(conn, work, requirements, policy)?;
     if matches!(verdict, attestations::Verdict::Approve) {
-        assessment::require_eligible(conn, work, actor, at)?;
+        assessment::require_eligible(conn, work, actor, at, policy)?;
     }
     // Preflight must allow acquisition of automatic evidence. Participant
     // reviews still apply, and commit requires every observation to be satisfied.

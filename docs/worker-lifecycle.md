@@ -31,6 +31,14 @@ assessment and exact adoption path. The human review explains lifecycle
 effects with the other worker settings. Neither proposal authorship nor Coord
 membership grants permission to adopt the change.
 
+The proxy uses agent identities, lifecycle settings and completion scope from
+the last successfully activated policy. Pending or rejected edits leave that
+generation in force. After a setup or completion wait, the proxy checks current
+active authority and live run ownership again. The worker's `read_lifecycle`
+result reports `active_configuration`; host lifecycle status reports saved
+configuration. Explicit offline host setup and configuration commands continue
+to read saved settings.
+
 For scheduled operation, a configuration can contain:
 
 ~~~json

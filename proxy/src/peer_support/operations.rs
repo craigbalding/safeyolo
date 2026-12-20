@@ -190,10 +190,9 @@ pub(crate) fn authorize(
             "missing support authority for this action; ask the operator to preview or change the grant",
         ));
     }
-    let agents = crate::host_agents::list()?;
-    let agent = crate::host_agents::by_id(&agents, &target.agent_id)?
-        .cloned()
-        .filter(|agent| agent.name == target.name)
+    let agent = policy
+        .agent_metadata(&target.name)?
+        .filter(|agent| agent.id == target.agent_id)
         .ok_or("durable target configuration changed")?;
     if let Action::FactoryState {
         factory,
@@ -232,7 +231,7 @@ fn authorize_target(
     input: &Request,
     target: &Agent,
 ) -> Result<(Grant, Agent), Error> {
-    let (grant, current) = authorize(&super::current_policy(state)?, run, input)?;
+    let (grant, current) = authorize(super::current_policy(state)?.as_ref(), run, input)?;
     if current.name != target.name || current.id != target.id {
         return Err(super::refuse(
             409,
@@ -369,12 +368,15 @@ pub(crate) async fn capability_observation(
     let Ok(current) = super::current_policy(state) else {
         return capability_unknown();
     };
-    if !caller.current(&current)
-        || current.evidence_agent_id(&target.name) != Some(target.agent_id.as_str())
+    if current.evidence_agent_id(&target.name) != Some(target.agent_id.as_str())
         || current
             .support_grants()
             .get(&input.grant)
-            .is_none_or(|now| now.revision() != grant.revision())
+            .is_none_or(|now| {
+                now.revision() != grant.revision()
+                    || now.active() != active
+                    || !caller.matches(&current, now)
+            })
     {
         return capability_unknown();
     }
@@ -429,7 +431,7 @@ pub(crate) fn read(state: &RuntimeState, run: &Caller, operation_id: &str) -> Re
     let receipt = crate::guest_commands::read_state_bounded(&path, 1024 * 1024)?
         .ok_or_else(|| super::refuse(404, "support operation unavailable"))?;
     let input: Request = serde_json::from_value(receipt["permission"].clone())?;
-    let (grant, _) = authorize(&super::current_policy(state)?, run, &input)?;
+    let (grant, _) = authorize(super::current_policy(state)?.as_ref(), run, &input)?;
     Ok(agent_view(receipt, lock.is_none(), Some(&grant)))
 }
 
@@ -746,7 +748,7 @@ async fn execute_locked(
                 .read()
                 .map_err(|_| "runtime unavailable")?
                 .coord
-                .clone();
+                .with_runtime(Some(state));
             let result = client
                 .send_factory_direction(run, input, &authorizing_grant.revision())
                 .await?;
@@ -922,6 +924,7 @@ async fn lifecycle(
     lock: crate::host_lifecycle::SetupLock,
 ) -> Result<Value, Error> {
     use crate::host_lifecycle;
+    let source = host_lifecycle::PolicySource::Active(state);
     let check = || authorize_target(state, run, input, target).map(|_| ());
     match operation {
         Lifecycle::StartSandbox => {
@@ -935,20 +938,32 @@ async fn lifecycle(
                 None,
                 false,
                 &check,
+                source,
             )
             .await
         }
         Lifecycle::StartHarness => {
             require_live_owned(target, observed)?;
-            host_lifecycle::start_authorized(target, "start", Some(lock), None, false, &check).await
+            host_lifecycle::start_authorized(
+                target,
+                "start",
+                Some(lock),
+                None,
+                false,
+                &check,
+                source,
+            )
+            .await
         }
         Lifecycle::RestartHarness => {
             require_live_owned(target, observed)?;
-            host_lifecycle::restart_harness(target, lock, &check).await
+            host_lifecycle::restart_harness(target, lock, &check, source).await
         }
-        Lifecycle::StopSandbox => host_lifecycle::stop_authorized(target, Some(lock), &check).await,
+        Lifecycle::StopSandbox => {
+            host_lifecycle::stop_authorized(target, Some(lock), &check, source).await
+        }
         Lifecycle::RestartSandbox => {
-            host_lifecycle::stop_authorized(target, Some(lock), &check).await?;
+            host_lifecycle::stop_authorized(target, Some(lock), &check, source).await?;
             let directory = crate::host_platform::config_dir()
                 .join("agents")
                 .join(&target.name);
@@ -960,7 +975,16 @@ async fn lifecycle(
                     "target changed during sandbox restart; inspect before a new operation".into(),
                 );
             }
-            host_lifecycle::start_authorized(target, "start", Some(lock), None, false, &check).await
+            host_lifecycle::start_authorized(
+                target,
+                "start",
+                Some(lock),
+                None,
+                false,
+                &check,
+                source,
+            )
+            .await
         }
     }
 }

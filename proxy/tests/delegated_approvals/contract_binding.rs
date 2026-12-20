@@ -502,14 +502,23 @@ async fn binding_canonical_failure_restart_and_audit_failure_keep_one_record_wit
     let id = submitted.id();
     let db = rusqlite::Connection::open(f.root.path().join("data/approvals.sqlite3")).unwrap();
     db.execute_batch("CREATE TRIGGER fail_binding_result BEFORE UPDATE ON approvals WHEN json_extract(NEW.record,'$.status')='approved' BEGIN SELECT RAISE(FAIL,'controlled canonical write failure'); END;").unwrap();
-    assert_eq!(
-        decide(&f, "helper", &id, "approve", "run").await.status,
-        409
-    );
+    let interrupted = decide(&f, "helper", &id, "approve", "run").await;
     let accepted = f
         .admin("GET", &format!("/admin/approvals/{id}"), None)
         .await
         .json();
+    assert_eq!(
+        interrupted.status,
+        503,
+        "reply: {}; canonical: {accepted}",
+        interrupted.json()
+    );
+    assert!(
+        interrupted.json()["error"]
+            .as_str()
+            .unwrap()
+            .contains("persistence")
+    );
     assert_eq!(accepted["status"], "approved");
     assert_eq!(accepted["grant_active"], true);
     let saved = f.source();

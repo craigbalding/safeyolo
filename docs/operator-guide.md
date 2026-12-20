@@ -1558,6 +1558,16 @@ survive restart while its bound inputs remain valid. Known credential expiry
 also expires a request bound to that credential. Ordinary network and inline
 credential approvals have no added pending timeout.
 
+Policy activation is the boundary specified by the
+[policy lifecycle contract](policy-lifecycle.md). Approval views, decisions,
+challenges and operator actions use activated authority. An unactivated saved
+edit does not change approval eligibility. Deliberate writes still check the
+saved document for conflicts and retain receipt recovery. Gateway grant
+lookups use the published policy generation and its grant view, with live
+reservation and consumption checks. A rejected edit leaves the last working
+generation in force. Declared expiry applies at decision time without another
+reload. Saving an edit alone does not change approval or gateway authority.
+
 Terminal decisions remain inspectable. Repeating a decision returns its saved
 result; it cannot create another grant or change the chosen lifetime. A
 successful response still consumes a `once` grant under the existing gateway
