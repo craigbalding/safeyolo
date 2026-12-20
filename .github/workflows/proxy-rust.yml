@@ -2906,7 +2906,6 @@ jobs:
     env:
       SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
       SAFEYOLO_CARGO_SPACE_POLL_SECONDS: '1'
-      SAFEYOLO_COORD_TEST_BINARY: ${{ runner.temp }}/production-host/safeyolo-coord
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2959,7 +2958,9 @@ jobs:
           path: ${{ runner.temp }}/production-host
 
       - name: Restore Linux executable permissions
-        run: chmod +x "$RUNNER_TEMP/production-host/safeyolo" "$RUNNER_TEMP/production-host/safeyolo-coord" "$RUNNER_TEMP/production-host/safeyolo-proxy"
+        run: |
+          chmod +x "$RUNNER_TEMP/production-host/safeyolo" "$RUNNER_TEMP/production-host/safeyolo-coord" "$RUNNER_TEMP/production-host/safeyolo-proxy"
+          printf 'SAFEYOLO_COORD_TEST_BINARY=%s/production-host/safeyolo-coord\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Install the pinned Rust toolchain
         working-directory: proxy
