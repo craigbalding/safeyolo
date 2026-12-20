@@ -68,6 +68,77 @@ shell in a ready sandbox. It does not start or attach to the coding agent.
 The shell runs inside host tmux, so a dropped SSH connection or closed viewer
 does not end the shell. Reopening the action attaches to the same shell.
 
+## Select a Pi inference service
+
+Use the bundled `@pi` setup for the selected agent. In that agent's guest shell,
+run its generated launcher. A first interactive launch offers an existing
+SafeYOLO inference service or Pi's own login. To select or change a gateway
+route explicitly, run:
+
+```sh
+~/.safeyolo-command --gateway
+```
+
+Choose a service and an exact model. `q` cancels selection. An offered service
+can require an inference grant. The launcher submits that request through the
+existing service approval controls and stops. Review the request in
+`safeyolo inspect` on the selected instance's host. Read the approval and current
+access before running selection again. A request or notification grants no access.
+
+For services with one declared endpoint, selection initially uses its `/v1`
+path. If the service uses another path, supply `--gateway-base-url` with that
+service's OpenAI Responses base URL. If the model catalogue is unavailable,
+enter the exact model ID. That entry does not verify model availability.
+
+The saved choice takes effect in the next Pi process. Start the generated
+launcher normally and send a prompt. Re-entry reuses the saved choice. Explicit
+Pi provider/model options and session resumes retain their native behavior.
+Selection does not verify inference; provider errors remain separate from
+missing authorization and unavailable models.
+
+For unattended selection, replace `SERVICE` and `MODEL` below with the offered
+service name and exact catalogue model ID. Run inside the selected guest:
+
+```sh
+~/.safeyolo-command --gateway --gateway-service SERVICE --gateway-model MODEL
+```
+
+Use `--gateway-request-access` to submit a missing inference grant without a
+prompt. Use `--gateway --help` for base URL, context window, output limit and
+thinking options. Selection never chooses the first model or a cloud fallback.
+Existing limits and unrelated Pi settings are preserved. When the catalogue
+does not supply limits, Pi uses its native model defaults unless you set limits.
+
+Pi retains the route and defaults in its guest-owned `models.json` and
+`settings.json`. A bundled credential command obtains this agent's current
+scoped token for each request. Tokens are not saved in those files. Upstream
+credentials stay on the host. A revoked grant stops subsequent requests through
+the existing gateway. No operator-written token script is needed.
+
+### Opt-in real-service smoke
+
+This smoke makes real model requests. First, the maintainer prepares a dedicated
+Pi guest with the candidate setup and verifies its normal generated launcher.
+The service owner supplies an existing inference service, its authorized
+catalogue and the intended grant. Record the actual route, two exact model IDs,
+and the service's context/output limits. Keep raw Pi output private. Supply a
+clean operator session after the maintainer's preflight exits. These instructions
+do not establish that a current live fixture is ready.
+
+In that guest, use `--gateway` to select the first model, then run the normal
+launcher. Ask Pi to read one harmless fixture file. Observe streamed text,
+thinking when supported, the successful read tool result and the final reply.
+Exit and reopen the same launcher. Confirm the selected route and model remain.
+Use `--gateway` to select the second model and repeat the harmless read.
+
+The service owner then revokes only this test guest's inference grant through
+the existing service controls. The next Pi request must report missing access
+or a service refusal. It must not reach another model or route. Stop the test
+there. The service owner restores the original grant only if restoration was
+part of the approved test. Remove the owned fixture file after the guest stops.
+Record redacted route/model observations and each unrun or unsupported step;
+catalogue access and HTTP success alone are not inference proof.
+
 ## Run, attach, or open a shell
 
 | Command | Result |

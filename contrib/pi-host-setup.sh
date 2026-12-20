@@ -29,6 +29,16 @@ PI_INTEGRITY="sha512-9300XHCA+1ZeRH8QeDhA2JVKhDhRAtyUZ5/goIzDMy0dfmNH+K4/wtLZczr
 # is SafeYolo's own baseline and the native read-only skill link.
 stage_safeyolo_context "$AGENT_HOME" pi
 
+# Publish the bundled credential helper without following a guest-created link.
+pi_gateway_path="$AGENT_HOME/.safeyolo/pi-gateway.mjs"
+if [ -L "$pi_gateway_path" ] || { [ -e "$pi_gateway_path" ] && [ ! -f "$pi_gateway_path" ]; }; then
+    echo "pi-host-setup: unsafe Pi gateway helper path" >&2
+    exit 1
+fi
+pi_gateway_tmp="$(mktemp "$AGENT_HOME/.safeyolo/.pi-gateway.XXXXXX")"
+install -m 0600 "$SCRIPT_DIR/pi-gateway.mjs" "$pi_gateway_tmp"
+mv -f -- "$pi_gateway_tmp" "$pi_gateway_path"
+
 pi_fail() {
     echo "pi-host-setup: $1" >&2
     exit 1
@@ -331,12 +341,35 @@ for pi_state_file in auth.json settings.json models.json; do
     pi_validate_optional_file "$HOME/.pi/agent/$pi_state_file" ||
         pi_fail "unsafe Pi agent state file"
 done
+
+# Gateway selection is an explicit action. Other Pi arguments retain their
+# native meaning, including --provider, --model and structured modes.
+case "${1:-}" in
+    --gateway|--gateway-*)
+        if [ "$1" = --gateway ]; then shift; fi
+        exec node "$HOME/.safeyolo/pi-gateway.mjs" configure "$@"
+        ;;
+esac
+if [ "$#" -eq 0 ] && [ -t 0 ] && [ -t 2 ]; then
+    node "$HOME/.safeyolo/pi-gateway.mjs" offer
+fi
 pi_skill="$pi_skills/safeyolo"
 if [ ! -L "$pi_skill" ] || [ "$(readlink "$pi_skill")" != "/safeyolo/skills/safeyolo" ]; then
     pi_fail "SafeYolo Pi skill link is missing or unsafe"
 fi
 
 args=(--approve)
+pi_state="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
+if [ -f "$pi_state/settings.json" ] && grep -q '"defaultProvider"[[:space:]]*:[[:space:]]*"safeyolo-' "$pi_state/settings.json"; then
+    pi_selection=()
+    while IFS= read -r -d '' pi_field; do
+        pi_selection+=("$pi_field")
+    done < <(node "$HOME/.safeyolo/pi-gateway.mjs" selection "$@")
+    [ "${#pi_selection[@]}" -eq 2 ] || pi_fail "saved Pi gateway selection could not be read; run --gateway to repair it"
+    if [ -n "${pi_selection[0]}" ]; then
+        args+=(--provider "${pi_selection[0]}" --model "${pi_selection[1]}")
+    fi
+fi
 if [ -f "$pi_baseline" ]; then
     args+=(--append-system-prompt "$(cat "$pi_baseline")")
 fi
