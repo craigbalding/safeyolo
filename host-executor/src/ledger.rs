@@ -209,7 +209,7 @@ impl Ledger {
     pub fn open(root: &Path, target_id: &str, limits: LedgerLimits) -> Result<Self, Refusal> {
         limits.validate(target_id)?;
         #[cfg(unix)]
-        let metadata = std::fs::symlink_metadata(root).map_err(unavailable)?;
+        let metadata = crate::server::protected_path_metadata(root)?;
         // SAFETY: geteuid has no pointer arguments and reads this process's UID.
         #[cfg(unix)]
         let uid = unsafe { libc::geteuid() };
