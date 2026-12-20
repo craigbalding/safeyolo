@@ -1565,10 +1565,16 @@ case "$mode" in
         echo 'result=owned_stopped'
         ;;
     ignore)
+        rm -f "$expected.ready"
         python3 "$expected" --ignore-term &
         target_pid=$!
         owned_pids+=("$target_pid")
         start="$(record_process "$target_pid" "$argv_file")"
+        for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40; do
+            [ ! -e "$expected.ready" ] || break
+            sleep 0.05
+        done
+        test -e "$expected.ready"
         printf '%s\n%s\n' "$target_pid" "$start" > "$pid_file"
         stop_owned_pid_file "$pid_file" "$expected" "$argv_file"
         if kill -0 "$target_pid" 2>/dev/null; then
