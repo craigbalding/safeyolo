@@ -2940,17 +2940,15 @@ def test_ubuntu_parallel_dag_eliminates_duplicate_release_compile_and_gates_requ
     assert rust_tests_job["needs"] == ["native-changes", "recheck-ubuntu"]
     # Production build lane never runs cargo test so safeyolo-proxy-runtime compiles once in --release.
     assert not any("cargo_with_space.sh test" in step.get("run", "") for step in build_job["steps"])
-    # Accounting and Rust test lanes lower runtime codegen while keeping warm release dependencies.
+    # Accounting builds the instrumented proxy in --release (avoiding opt-level=0 Tokio stack bloat),
+    # while isolated runtime unit/expiry tests keep runtime opt-level=0 with warm release dependencies.
     accounting_build = next(step for step in accounting_job["steps"]
                             if step.get("name") == "Build proxy for gateway and approval accounting")
-    assert "profile.release.package.safeyolo-proxy-runtime.opt-level=0" in accounting_build["run"]
-    assert "profile.release.package.safeyolo-proxy.opt-level=0" in accounting_build["run"]
+    assert "scripts/cargo_with_space.sh build --release --locked" in accounting_build["run"]
+    assert "opt-level=0" not in accounting_build["run"]
     for step_name in (
         "Test delegated credential expiry without application binaries",
-        "Test imported Codex credentials and scoped provider operations",
-        "Test retained delegated approval cases",
-        "Test federated approval activation",
-        "Test gateway grant activation and lifecycle",
+        "Test focused runtime logic",
     ):
         step = next(step for step in rust_tests_job["steps"] if step.get("name") == step_name)
         assert "profile.release.package.safeyolo-proxy-runtime.opt-level=0" in step["run"]
