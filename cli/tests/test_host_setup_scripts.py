@@ -4438,6 +4438,55 @@ def test_native_repo_map_reapply_replaces_managed_hardlink_without_truncating_ta
 
 
 @pytest.mark.parametrize("harness", ["codex", "claude"])
+def test_harness_versions_inspect_packages_linked_with_real_mise(tmp_path, harness):
+    home, command, env = _stage_native_client(tmp_path, harness)
+    mise = env["TEST_REAL_MISE"]
+    launcher = tmp_path / "bin/mise"
+    launcher.unlink()
+    launcher.symlink_to(mise)
+    env.update(MISE_DATA_DIR=str(home / ".mise"), MISE_CONFIG_DIR=str(home / ".mise"),
+               MISE_CACHE_DIR=str(home / ".mise/cache"), MISE_OFFLINE="1")
+
+    def version(*args):
+        result = subprocess.run([str(command), "--safeyolo-version", *args, "--json"],
+                                env=env, capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout)
+
+    initial = version("show")
+    default = initial["reviewed_default"]
+    for selected in (default, "9.9.9"):
+        root = tmp_path / selected
+        binary = root / ("bin/codex" if harness == "codex" else "claude")
+        binary.parent.mkdir(parents=True)
+        identity = f"codex-cli {selected}" if harness == "codex" else f"{selected} (Claude Code)"
+        binary.write_text(f"#!/bin/sh\necho '{identity}'\n")
+        binary.chmod(0o755)
+        if harness == "codex":
+            for name in ("bin/codex-code-mode-host", "codex-path/rg", "codex-resources/bwrap"):
+                companion = root / name
+                companion.parent.mkdir(exist_ok=True)
+                companion.write_text("#!/bin/sh\nexit 0\n")
+                companion.chmod(0o755)
+        spec = initial["spec"].rsplit("@", 1)[0] + "@" + selected
+        linked = subprocess.run([mise, "link", "--force", spec, str(root)],
+                                env=env, capture_output=True, text=True, timeout=30)
+        assert linked.returncode == 0, linked.stderr
+
+    marker = home / "session-and-settings"
+    marker.write_bytes(b"retained session/settings\n")
+    for args, selected in ((["show"], default), (["verify"], default),
+                           (["select", "9.9.9"], "9.9.9"), (["show"], "9.9.9"),
+                           (["rollback", default], default), (["select", "9.9.9"], "9.9.9"),
+                           (["default"], default)):
+        status = version(*args)
+        assert status["selected"] == status["installed"] == selected
+        assert status["health"] == "ready"
+    assert status["selection_source"] == "reviewed_default"
+    assert marker.read_bytes() == b"retained session/settings\n"
+
+
+@pytest.mark.parametrize("harness", ["codex", "claude"])
 def test_harness_versions_persist_upgrade_rollback_and_default(tmp_path, harness):
     home, command, env = _stage_native_client(tmp_path, harness)
     marker = home / "session-and-settings"

@@ -43,9 +43,9 @@ sy_harness_status() {
         fi
         if [ -n "$installed" ] && "$root/bin/pi" --version >/dev/null 2>&1; then health=observed; fi
     else
-        local known_install=""
-        known_install="$(mise latest --installed "$SY_HARNESS_SPEC" 2>/dev/null)" || known_install=""
-        if [ -n "$known_install" ]; then root="$(mise where "$SY_HARNESS_SPEC" 2>/dev/null)" || root=""; fi
+        # Prefetched packages use mise link and can be absent from latest
+        # --installed. Inspect the selected root and its actual payload.
+        root="$(mise where "$SY_HARNESS_SPEC" 2>/dev/null)" || root=""
         if [ -n "$root" ]; then
             local binary="$root/$SY_HARNESS"
             if [ "$SY_HARNESS" = codex ] || [ "$SY_HARNESS_ROUTE" = npm ]; then binary="$root/bin/$SY_HARNESS"; fi
