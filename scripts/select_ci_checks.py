@@ -1496,8 +1496,6 @@ def delegated_expiry_steps() -> list[dict]:
             'if': "needs.native-changes.outputs.rust == 'true'",
             "run": (
                 'scripts/cargo_with_space.sh test --release --locked '
-                '--config profile.release.package.safeyolo-proxy-runtime.opt-level=0 '
-                '--config profile.release.package.safeyolo-proxy.opt-level=0 '
                 '--manifest-path proxy/Cargo.toml -p safeyolo-proxy --test delegated_approvals'
             ),
         },
@@ -1514,8 +1512,6 @@ def support_policy_proof_steps() -> list[dict]:
          'output="$RUNNER_TEMP/support-authority"\n'
          'mkdir -p "$output"\n'
          'scripts/cargo_with_space.sh test --release --locked \\\n'
-         '  --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \\\n'
-         '  --config profile.release.package.safeyolo-proxy.opt-level=0 \\\n'
          '  --manifest-path proxy/Cargo.toml \\\n'
          '  -p safeyolo-proxy --test native_coord --no-run --message-format=json > '
          '"$output/cargo.jsonl"\n'
@@ -1610,8 +1606,6 @@ def focused_runtime_steps() -> list[dict]:
         "name": "Test imported Codex credentials and scoped provider operations",
         "if": "needs.native-changes.outputs.rust == 'true'",
         "run": "scripts/cargo_with_space.sh test --release --locked "
-               "--config profile.release.package.safeyolo-proxy-runtime.opt-level=0 "
-               "--config profile.release.package.safeyolo-proxy.opt-level=0 "
                "--manifest-path proxy/Cargo.toml "
                "-p safeyolo-proxy --test credential_http codex::",
     }, {
@@ -1653,8 +1647,6 @@ def focused_runtime_steps() -> list[dict]:
     steps.extend([{'name': 'Test gateway grant activation and lifecycle',
       'if': "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'",
       'run': 'scripts/cargo_with_space.sh test --release --locked '
-             '--config profile.release.package.safeyolo-proxy-runtime.opt-level=0 '
-             '--config profile.release.package.safeyolo-proxy.opt-level=0 '
              '--manifest-path proxy/Cargo.toml -p safeyolo-proxy --test gateway_workflow'},
      {'name': 'Build proxy for gateway and approval accounting',
       'if': "needs.native-changes.outputs.rust == 'true'",
@@ -1671,11 +1663,8 @@ def focused_runtime_steps() -> list[dict]:
              'git -C "$accounting_source" diff > "$accounting_build/accounting-hooks.patch"\n'
              'CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \\\n'
              '  scripts/cargo_with_space.sh build --release --locked \\\n'
-             '  --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \\\n'
-             '  --config profile.release.package.safeyolo-proxy.opt-level=0 \\\n'
              '  --manifest-path "$accounting_source/proxy/Cargo.toml" \\\n'
              '  -p safeyolo-proxy --bin safeyolo-proxy\n'
-             'cp "$RUNNER_TEMP/production-host"/{safeyolo,safeyolo-coord} "$accounting_build/"\n'
              'cp proxy/target/release/safeyolo-proxy "$accounting_build/safeyolo-proxy"\n'},
      {'name': 'Count gateway authorization reads and compilations',
  'if': "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'",
@@ -1686,6 +1675,7 @@ def focused_runtime_steps() -> list[dict]:
         'accounting_results="$RUNNER_TEMP/gateway-accounting-results"\n'
         'mkdir -p "$accounting_results"\n'
         'cp "$accounting_build/accounting-hooks.patch" "$accounting_results/accounting-hooks.patch"\n'
+        'cp "$RUNNER_TEMP/production-host"/{safeyolo,safeyolo-coord} "$accounting_build/"\n'
         'export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"\n'
         'uv run --frozen pytest -q -s \\\n'
         '  '
@@ -1705,8 +1695,6 @@ def focused_runtime_steps() -> list[dict]:
       'if': "needs.native-changes.outputs.rust == 'true'",
       'run': 'set -euo pipefail\n'
              'scripts/cargo_with_space.sh test --release --locked \\\n'
-             '  --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \\\n'
-             '  --config profile.release.package.safeyolo-proxy.opt-level=0 \\\n'
              '  --manifest-path proxy/Cargo.toml \\\n'
              '  -p safeyolo-proxy --test native_coord \\\n'
              '  '
@@ -1724,6 +1712,7 @@ def focused_runtime_steps() -> list[dict]:
         'accounting_results="$RUNNER_TEMP/approval-accounting-results"\n'
         'mkdir -p "$accounting_results"\n'
         'cp "$accounting_build/accounting-hooks.patch" "$accounting_results/accounting-hooks.patch"\n'
+        'cp "$RUNNER_TEMP/production-host"/{safeyolo,safeyolo-coord} "$accounting_build/"\n'
         'export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"\n'
         'uv run --frozen pytest -q -s \\\n'
         '  tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py \\\n'
