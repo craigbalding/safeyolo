@@ -320,7 +320,7 @@ def test_verified_prefetch_reaches_guest_without_second_selection_or_transfer(re
     # forwards the unchanged client-exec boundary; it is no Coord/model proof.
     shutil.copyfile(REPO / "contrib/lib/harness-version.sh", managed / "harness-version.sh")
     observer = managed / "safeyolo-coord"
-    observer.write_text('#!/bin/sh\n[ "$1" = client-exec ] && [ "$2" = codex ] || exit 89\nshift 2\nexec "$@"\n')
+    observer.write_text('#!/bin/sh\n[ "$1" = client-exec ] && [ "$2" = codex ] && [ "$3" = -- ] || exit 89\nshift 3\nexec "$@"\n')
     observer.chmod(0o755)
     environment.update(HOME=str(home), PATH=f"{Path(mise).parent}:/usr/bin:/bin")
     first = run(str(REPO / "contrib/codex-command.sh"), "--probe", env=environment)
