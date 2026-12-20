@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-import select_blackbox_artifacts as packages
+from scripts import select_blackbox_artifacts as packages
 
 HOST_TAG = re.compile(r"host-([0-9a-f]{40})")
 DRAFT_MARKER = "<!-- safeyolo-nightly-host -->"

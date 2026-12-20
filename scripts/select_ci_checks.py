@@ -2006,6 +2006,16 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
         old, new = before["jobs"].get(key), after["jobs"].get(key)
         if old == new:
             continue
+        if key == "publish-nightly-host":
+            # The release job consumes scheduled packages and has no PR build targets.
+            if new is not None and (
+                new.get("if") != "github.event_name == 'schedule' && github.repository == 'craigbalding/safeyolo' && "
+                "github.ref_name == github.event.repository.default_branch"
+                or new.get("needs") != "guest-inputs"
+                or new.get("permissions") != {"actions": "read", "contents": "write"}
+            ):
+                raise ValueError(f"unclassified native workflow job change: {key}")
+            continue
         if key == "coord-client-macos":
             before_primary = macos_coord_fallback_matches(before["jobs"], reuse=False)
             after_primary = macos_coord_fallback_matches(after["jobs"], reuse=False)
@@ -2177,6 +2187,8 @@ def is_general_test_input(path: str) -> bool:
 def general_addon_tests_for_path(path: str) -> set[str]:
     """Match the retained quick suites to changed tests and their shared inputs."""
     groups = {name for name, tests in GENERAL_ADDON_TESTS.items() if path in tests}
+    if path == "tools/publish_nightly_host.py":
+        groups.add("workflow_tests")
     if path in PACKAGE_TEST_INPUTS:
         groups.update(("package_tests", "workflow_tests"))
     if path.startswith("tests/blackbox/"):
