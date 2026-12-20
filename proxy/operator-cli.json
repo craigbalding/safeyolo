@@ -11220,7 +11220,7 @@
       "id": "transcript-15",
       "section": "3",
       "line": 706,
-      "transcript": "$ safeyolo agent launch\nChoose a coding agent\n  1  Claude Code\n  2  Codex\n  3  Pi\n  q  Cancel\nHarness [1/2/3/q]:\nChoose 1, 2, 3 or q.\nHarness [1/2/3/q]: 1\nPreferred host credential source\n  1  SafeYOLO local vault - not configured\n  2  1Password - unavailable (op CLI not installed)\n  q  Cancel\nSource [1]:\nClaude authentication\n  1  Host credentials - keep provider credentials outside the sandbox\n  2  Sandbox login - the agent can read the credentials\n  q  Cancel\nAuthentication [1]:\nClaude credentials - host\nNo compatible vault entry or supported host login found.\n  f  Select an existing subscription login file\n  b  Back\n  q  Cancel\nSafeYOLO cannot acquire a fresh host subscription login here.\nChoice [f/b/q]: b\nClaude authentication\n  1  Host credentials - keep provider credentials outside the sandbox\n  2  Sandbox login - the agent can read the credentials\n  q  Cancel\nAuthentication [1]: 2\nAgent: demo (Claude Code)\n  Host: SafeYOLO prepares agent files and settings as your account.\n  Sandbox: Claude Code runs in YOLO mode.\n  Shared read/write: ~/projects/demo -> /workspace\nCreate agent and share workspace? [y/N]: y\n[handoff to the native Claude Code terminal]\n"
+      "transcript": "$ safeyolo agent launch\nChoose a coding agent\n  1  Claude Code\n  2  Codex\n  q  Cancel\nHarness [1/2/q]:\nChoose 1, 2 or q.\nHarness [1/2/q]: 1\nPreferred host credential source\n  1  SafeYOLO local vault - not configured\n  2  1Password - unavailable (op CLI not installed)\n  q  Cancel\nSource [1]:\nClaude authentication\n  1  Host credentials - keep provider credentials outside the sandbox\n  2  Sandbox login - the agent can read the credentials\n  q  Cancel\nAuthentication [1]:\nClaude credentials - host\nNo compatible vault entry or supported host login found.\n  f  Select an existing subscription login file\n  b  Back\n  q  Cancel\nSafeYOLO cannot acquire a fresh host subscription login here.\nChoice [f/b/q]: b\nClaude authentication\n  1  Host credentials - keep provider credentials outside the sandbox\n  2  Sandbox login - the agent can read the credentials\n  q  Cancel\nAuthentication [1]: 2\nAgent: demo (Claude Code)\n  Host: SafeYOLO prepares agent files and settings as your account.\n  Sandbox: Claude Code runs in YOLO mode.\n  Shared read/write: ~/projects/demo -> /workspace\nCreate agent and share workspace? [y/N]: y\n[handoff to the native Claude Code terminal]\n"
     },
     {
       "id": "transcript-16",
@@ -11256,7 +11256,7 @@
       "id": "transcript-21",
       "section": "3",
       "line": 892,
-      "transcript": "$ safeyolo agent launch </dev/null\nChoose a harness in a terminal, or select --harness claude, --harness codex or --harness pi.\nNo agent was created.\n$\n"
+      "transcript": "$ safeyolo agent launch </dev/null\nChoose a harness in a terminal, or select --harness claude or --harness codex.\nNo agent was created.\n$\n"
     },
     {
       "id": "transcript-22",
