@@ -1,5 +1,6 @@
 """Executable regression tests for first-party agent host setup scripts."""
 
+import base64
 import hashlib
 import io
 import json
@@ -178,8 +179,12 @@ def _host_command(command: Path) -> Path:
     """Run a fixture launcher on this host without replacing its staged guest helper."""
     source = command.read_text()
     guest_coord = '"$HOME/.safeyolo/safeyolo-coord"'
-    if guest_coord not in source:
+    guest_interactive = '"$HOME/.safeyolo-interactive-command"'
+    if guest_coord not in source and guest_interactive not in source:
         return command
+    if guest_interactive in source:
+        interactive = command.resolve().parent.parent / ".safeyolo-interactive-command"
+        source = source.replace(guest_interactive, shlex.quote(str(_host_command(interactive))))
     host_command = command.with_name(command.name + ".host")
     host_command.write_text(source.replace(guest_coord, shlex.quote(str(COORD_NATIVE_BINARY))))
     host_command.chmod(command.stat().st_mode & 0o777)
@@ -329,7 +334,7 @@ def test_mise_installed_agent_is_immediately_executable_with_context(
 
     fake_mise = fake_bin / "mise"
     fake_mise.write_text(
-        "#!/usr/bin/env python3\n"
+        f"#!{sys.executable}\n"
         "import os, sys\n"
         "from pathlib import Path\n"
         "assert os.environ['MISE_OVERRIDE_CONFIG_FILENAMES'] == "
@@ -342,6 +347,8 @@ def test_mise_installed_agent_is_immediately_executable_with_context(
         "    tool.parent.mkdir(parents=True, exist_ok=True)\n"
         '    tool.write_text("#!/bin/sh\\nif [ \\"$1\\" = --version ]; then echo codex-cli 9.9.9; exit 0; fi\\n'
         'printf \'%s\\\\0\' \\"$@\\" > \\"$TEST_EXEC_LOG\\"\\n")\n'
+        "    if os.environ['TEST_TOOL_NAME'] == 'claude':\n"
+        "        tool.write_text(tool.read_text().replace('codex-cli 9.9.9', '\"9.9.9 (Claude Code)\"'))\n"
         "    tool.chmod(0o755)\n"
     )
     fake_mise.chmod(0o755)
@@ -422,14 +429,14 @@ def test_claude_bootstrap_repairs_mise_install_with_skipped_postinstall(
     shim.write_text("#!/bin/sh\nexit 1\n")
     shim.chmod(0o755)
 
-    install_dir = agent_home / ".mise/installs/npm-anthropic-ai-claude-code/2.1.235"
+    install_dir = agent_home / ".mise/installs/npm-anthropic-ai-claude-code/2.1.306"
     postinstall = install_dir / package_root / "install.cjs"
     postinstall.parent.mkdir(parents=True)
     postinstall.write_text("// test fixture\n")
 
     fake_mise = fake_bin / "mise"
     fake_mise.write_text(
-        "#!/usr/bin/env python3\n"
+        f"#!{sys.executable}\n"
         "import os, sys\n"
         "from pathlib import Path\n"
         "with Path(os.environ['TEST_MISE_LOG']).open('a') as f:\n"
@@ -439,7 +446,7 @@ def test_claude_bootstrap_repairs_mise_install_with_skipped_postinstall(
         "elif sys.argv[1] == 'exec':\n"
         "    shim = Path(os.environ['TEST_CLAUDE_SHIM'])\n"
         '    shim.write_text("#!/bin/sh\\n"\n'
-        '                    "if [ \\"$1\\" = --version ]; then exit 0; fi\\n"\n'
+        '                    "if [ \\"$1\\" = --version ]; then echo \\\"2.1.306 (Claude Code)\\\"; exit 0; fi\\n"\n'
         '                    "printf \'%s\\\\0\' \\"$@\\" > \\"$TEST_EXEC_LOG\\"\\n")\n'
         "    shim.chmod(0o755)\n"
     )
@@ -472,7 +479,7 @@ def test_claude_bootstrap_repairs_mise_install_with_skipped_postinstall(
 
     assert result.returncode == 0, result.stderr
     mise_calls = mise_log.read_text().splitlines()
-    assert "where npm:@anthropic-ai/claude-code@latest" in mise_calls
+    assert "where npm:@anthropic-ai/claude-code@2.1.306" in mise_calls
     assert any(call.startswith("exec node@22 -- node ") for call in mise_calls)
     assert "--probe" in exec_log.read_bytes().decode().split("\0")
 
@@ -1323,7 +1330,7 @@ def test_pi_setup_retry_keeps_verified_package_and_user_state(pi_repair_inputs, 
     failed = subprocess.run([command, "--probe"], env=env, capture_output=True, text=True, timeout=15)
     assert failed.returncode != 0 and "pi install failed" in failed.stderr
     assert "setup verified" not in failed.stderr
-    assert (agent_home / ".safeyolo/pi-package/pi-0.85.0.tgz").is_file()
+    assert (agent_home / ".safeyolo/pi-package/pi-1.10.0.tgz").is_file()
     failure.unlink()
     repaired = subprocess.run([command, "--probe"], env=env, capture_output=True, text=True, timeout=15)
     assert repaired.returncode == 0, repaired.stderr
@@ -2838,7 +2845,7 @@ _BROKEN_CODEX = "#!/bin/sh\necho 'Error: could not find codex-aarch64-apple-darw
 
 # Repairs the wrapper when asked to install, so the command can go on to exec.
 _FAKE_MISE = (
-    "#!/usr/bin/env python3\n"
+    f"#!{sys.executable}\n"
     "import json, os, sys\n"
     "from pathlib import Path\n"
     "argv = sys.argv[1:]\n"
@@ -2865,7 +2872,7 @@ _FAKE_MISE = (
     "    print(remote); sys.exit(0)\n"
     "if argv[:1] == ['where']:\n"
     "    print(root); sys.exit(0)\n"
-    "if argv[:2] == ['use', '-g'] and 'codex' in argv[-1]:\n"
+    "if argv[:2] == ['install', '--force'] and 'codex' in argv[-1]:\n"
     "    version = argv[-1].split('@')[-1]\n"
     "    if version == 'latest': version = installed() or '9.9.9'\n"
     "    state.write_text(version)\n"
@@ -2920,7 +2927,7 @@ def test_codex_bootstrap_repairs_a_wrapper_whose_native_binary_is_gone(
 
     assert result.returncode == 0, result.stderr
     mise_calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
-    assert any(c.startswith("use ") and "npm:@openai/codex@" in c for c in mise_calls), (
+    assert any(c.startswith("install ") and "npm:@openai/codex@" in c for c in mise_calls), (
         f"install was skipped for a broken wrapper; mise calls were {mise_calls}"
     )
     args = Path(env["TEST_EXEC_LOG"]).read_bytes().decode().split("\0")
@@ -2968,19 +2975,13 @@ def test_codex_bootstrap_does_not_reinstall_a_healthy_wrapper(
     calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
     assert not any(c.startswith("use ") for c in calls), f"healthy wrapper triggered an install: {calls}"
     assert "--probe" in Path(env["TEST_EXEC_LOG"]).read_bytes().decode().split("\0")
-    assert "run: mise use -g npm:@openai/codex@9.9.9" in result.stderr
+    assert "9.9.9" not in result.stderr
 
 
-def test_codex_repair_installs_an_explicitly_resolved_remote_version(
+def test_codex_repair_keeps_the_exact_installed_selection(
     tmp_path: Path,
 ) -> None:
-    """Repair must not lean on `@latest`.
-
-    mise resolves `latest` against what is already installed, so on the repair
-    path it can decide the broken install already satisfies the spec and do
-    nothing. The remote version has to be resolved explicitly and installed by
-    exact value.
-    """
+    """Repair the retained selection without looking for a new release."""
     operator_home = tmp_path / "operator"
     agent_home = tmp_path / "agent"
     fake_bin = tmp_path / "bin"
@@ -3005,12 +3006,9 @@ def test_codex_repair_installs_an_explicitly_resolved_remote_version(
     assert result.returncode == 0, result.stderr
 
     calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
-    assert any(c.startswith("latest npm:@openai/codex") and "--installed" not in c for c in calls), (
-        f"never resolved a remote version: {calls}"
-    )
-    assert any("use -g --force npm:@openai/codex@9.9.9" in c for c in calls), (
-        f"did not install the resolved version by exact value: {calls}"
-    )
+    assert not any(c.startswith("latest ") and "--installed" not in c for c in calls)
+    assert "install --force npm:@openai/codex@0.130.0" in calls
+
     assert not any(c.endswith("npm:@openai/codex@latest") and "use" in c for c in calls), (
         f"fell back to @latest: {calls}"
     )
@@ -3040,10 +3038,16 @@ def test_codex_repair_preserves_operator_selection(tmp_path, selection, override
     env.update({override: ("npm:" if override.endswith("SPEC") else "") + selection,
                 "TEST_REMOTE_VERSION": "0.130.0"})
     result = subprocess.run([str(_host_command(home / ".safeyolo-command")), "--probe"], env=env, capture_output=True, text=True)
+    if selection.endswith("@0.130"):
+        assert result.returncode != 0
+        assert "select an exact version" in result.stderr
+        assert not Path(env["TEST_INSTALLED_STATE"]).exists()
+        return
     assert result.returncode == 0, result.stderr
     calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
-    assert f"latest npm:{selection}" in calls
-    assert "use -g --force npm:@openai/codex@0.130.0" in calls
+    expected = "0.130.0" if selection.endswith("@0.130.0") else "0.163.0"
+    assert not any(call.startswith("latest ") and "--installed" not in call for call in calls)
+    assert f"install --force npm:@openai/codex@{expected}" in calls
     assert any(c == "use -g node@22" for c in calls) is not alpine
     assert "--probe" in Path(env["TEST_EXEC_LOG"]).read_text().split("\0")
 
@@ -3071,8 +3075,8 @@ def test_codex_repair_preserves_separate_platform_overrides(tmp_path, alpine):
     result = subprocess.run([str(_host_command(command)), "--probe"], env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
-    assert f"latest npm:{name}@{version}" in calls
-    assert f"use -g --force npm:{name}@{version}" in calls
+    assert not any(call.startswith("latest ") and "--installed" not in call for call in calls)
+    assert f"install --force npm:{name}@{version}" in calls
     assert "--probe" in Path(env["TEST_EXEC_LOG"]).read_text().split("\0")
 
 
@@ -3107,12 +3111,12 @@ def test_codex_refuses_missing_or_wrong_selected_payload(tmp_path, payload, entr
     "alpine-rootfs", marks=pytest.mark.skipif(
         not os.environ.get("SAFEYOLO_CODEX_ALPINE_ROOTFS"), reason="Supply an owned Alpine rootfs for real musl probes"))])
 @pytest.mark.parametrize(("failure", "selection", "lookup_failure"), [
-    (failure, "latest" if failure in {"young-latest", "age-override"} else "9.9.9", False)
+    (failure, "10.0.0" if failure == "age-override" else "9.9.9", False)
     for failure in [None, "wrapper-integrity", "native-integrity", "missing-native", "wrong-native", "young-latest", "age-override"]
 ] + [
     (failure, selection, True)
     for failure in [None, "wrong-native"]
-    for selection in ["9.9.9", "9.9", "latest"]
+    for selection in ["9.9.9"]
 ] + [("wrong-wrapper-version", "9.9.9", True)])
 def test_codex_repair_with_real_registry_installers(tmp_path, platform, failure, selection, lookup_failure):
     """Real installers consume selected tarballs; registry digests are challenged.
@@ -3183,7 +3187,6 @@ def test_codex_repair_with_real_registry_installers(tmp_path, platform, failure,
     class Registry(BaseHTTPRequestHandler):
         def do_GET(self):
             nonlocal wrapper_requests
-            import base64
             from urllib.parse import unquote
 
             path = unquote(self.path).lstrip("/")
@@ -3279,18 +3282,21 @@ def test_codex_repair_with_real_registry_installers(tmp_path, platform, failure,
         result = subprocess.run(invocation, env=env, capture_output=True, text=True, timeout=45)
         marker = Path(env["TEST_EXEC_LOG"])
         if lookup_failure:
-            assert "could not resolve a remote version" in result.stderr
-            assert wrapper_requests >= 2, "fallback installation must retry the real registry"
+            assert result.returncode != 0
+            assert not marker.exists()
+            # The failed exact-package read is visible. An explicit retry can
+            # recover it without changing selection or discovering latest.
+            result = subprocess.run(invocation, env=env, capture_output=True, text=True, timeout=45)
+            assert wrapper_requests >= 2
         if failure and failure not in {"young-latest", "age-override"}:
             assert result.returncode != 0, (result.stdout, result.stderr)
             assert not marker.exists(), "the wrong or unavailable payload must not launch"
             assert f"codex-cli {version}" not in result.stdout
             if failure.endswith("integrity"):
-                assert "integrity" in result.stderr.lower() or "checksum" in result.stderr.lower() or (
-                    "package/native payload" in result.stderr)
+                # Installer diagnostics stay private; report the failed stage or payload check.
+                assert "codex download-install failed" in result.stderr or "package/native payload" in result.stderr
             elif failure == "wrong-wrapper-version":
-                assert "mismatch" in result.stderr.lower(), result.stderr
-                assert "9.9.9" in result.stderr and "8.8.8" in result.stderr
+                assert "codex download-install failed" in result.stderr
             else:
                 assert "package/native payload" in result.stderr
                 if failure in {"wrong-native", "wrong-wrapper-version"}:
@@ -3300,9 +3306,20 @@ def test_codex_repair_with_real_registry_installers(tmp_path, platform, failure,
         else:
             assert result.returncode == 0, result.stderr
             assert marker.read_text() == "launched"
-            expected = "10.0.0" if selection == "latest" and (lookup_failure or failure == "age-override") else version
+            expected = "10.0.0" if failure == "age-override" else version
             assert result.stdout.strip() == f"codex-cli {expected}"
             assert "no delayed-deployment protection" not in result.stderr
+            if failure is None and not lookup_failure and platform == "mise-node":
+                selected = subprocess.run([str(_host_command(home / ".local/bin/harness-version")), "select", version, "--json"],
+                                          env=env, capture_output=True, text=True)
+                assert selected.returncode == 0, selected.stderr
+                status = json.loads(selected.stdout)
+                assert status["selected"] == status["installed"] == version
+                assert status["selection_source"] == "agent_configuration"
+                env.pop("SAFEYOLO_CODEX_NPM_PACKAGE")
+                warm = subprocess.run(invocation, env=env, capture_output=True, text=True)
+                assert warm.returncode == 0, warm.stderr
+                assert warm.stdout.strip() == f"codex-cli {version}"
         if platform in {"alpine", "alpine-rootfs"}:
             assert not (home / ".mise/installs/node").exists()
     finally:
@@ -3311,8 +3328,8 @@ def test_codex_repair_with_real_registry_installers(tmp_path, platform, failure,
         server.server_close()
 
 
-def test_codex_reports_but_does_not_take_a_newer_version(tmp_path: Path) -> None:
-    """A healthy install is pinned; the operator is told, not upgraded."""
+def test_codex_launch_keeps_the_installed_version_without_upstream_discovery(tmp_path: Path) -> None:
+    """A warm launch keeps its local selection without checking upstream."""
     operator_home = tmp_path / "operator"
     agent_home = tmp_path / "agent"
     fake_bin = tmp_path / "bin"
@@ -3336,7 +3353,7 @@ def test_codex_reports_but_does_not_take_a_newer_version(tmp_path: Path) -> None
     )
     assert result.returncode == 0, result.stderr
     assert "codex 0.130.0" in result.stderr, result.stderr
-    assert "9.9.9 is available" in result.stderr, result.stderr
+    assert "is available" not in result.stderr, result.stderr
     calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
     assert not any(c.startswith("use ") for c in calls), f"a healthy install was upgraded: {calls}"
 
@@ -3368,34 +3385,13 @@ def test_codex_still_launches_when_remote_resolution_fails(tmp_path: Path, node_
         text=True,
     )
     assert result.returncode == 0, result.stderr
-    assert "could not resolve a remote version" in result.stderr
+    assert "could not resolve a remote version" not in result.stderr
     calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
-    assert any("npm:@openai/codex@latest" in c and c.startswith("use") for c in calls)
-    assert "where npm:@openai/codex@latest" in calls
+    assert "install --force npm:@openai/codex@0.130.0" in calls
+    assert "where npm:@openai/codex@0.130.0" in calls
     assert "--probe" in Path(env["TEST_EXEC_LOG"]).read_text().split("\0")
 
 
-@pytest.mark.parametrize("node_modules", ["node_modules", "lib/node_modules"])
-@pytest.mark.parametrize("manifest", [
-    "", "{", {"name": "@other/codex", "version": "0.130.0"},
-    {"name": "@openai/codex"}, {"name": "@openai/codex", "version": ""},
-    {"name": "@openai/codex", "version": 130},
-])
-def test_codex_fallback_refuses_invalid_selected_manifest(tmp_path, node_modules, manifest):
-    operator, home, tools = tmp_path / "operator", tmp_path / "agent", tmp_path / "bin"
-    operator.mkdir()
-    tools.mkdir()
-    _run_setup("codex-host-setup.sh", operator, home, tmp_path)
-    for name, source in [("codex", _BROKEN_CODEX), ("mise", _FAKE_MISE)]:
-        (tools / name).write_text(source)
-        (tools / name).chmod(0o755)
-    env = _codex_command_env(home, tools, tmp_path)
-    env.update({"TEST_REMOTE_VERSION": "", "TEST_NODE_MODULES": node_modules,
-                "TEST_CODEX_MANIFEST": manifest if isinstance(manifest, str) else json.dumps(manifest)})
-    result = subprocess.run([str(_host_command(home / ".safeyolo-command")), "--probe"], env=env, capture_output=True, text=True)
-    assert result.returncode != 0
-    assert "could not read the selected installed package version" in result.stderr
-    assert not Path(env["TEST_EXEC_LOG"]).exists()
 
 
 def test_codex_warns_when_mise_lacks_min_release_age(tmp_path: Path) -> None:
@@ -3441,7 +3437,7 @@ def test_codex_warns_when_mise_lacks_min_release_age(tmp_path: Path) -> None:
 
 _HEALTHY_CLAUDE = (
     "#!/bin/sh\n"
-    "if [ \"$1\" = --version ]; then echo '9.9.9 (Claude Code)'; exit 0; fi\n"
+    "if [ \"$1\" = --version ]; then version=${TEST_PROBE_VERSION:-$(cat \"$TEST_INSTALLED_STATE\" 2>/dev/null || echo 9.9.9)}; echo \"$version (Claude Code)\"; exit 0; fi\n"
     'printf \'%s\\0\' "$@" > "$TEST_EXEC_LOG"\n'
 )
 
@@ -3450,7 +3446,7 @@ _HEALTHY_CLAUDE = (
 _BROKEN_CLAUDE = "#!/bin/sh\necho 'Error: could not find @anthropic-ai/claude-code-linux-arm64' >&2\nexit 1\n"
 
 _FAKE_MISE_CLAUDE = (
-    "#!/usr/bin/env python3\n"
+    f"#!{sys.executable}\n"
     "import os, sys, time\n"
     "from pathlib import Path\n"
     "argv = sys.argv[1:]\n"
@@ -3484,7 +3480,7 @@ _FAKE_MISE_CLAUDE = (
     "    (root / (kind + '.pid')).write_text(str(os.getpid()))\n"
     "    peer = root / (('claude' if kind == 'node' else 'node') + '.pid')\n"
     "    deadline = time.monotonic() + 5\n"
-    "    if os.environ.get('TEST_REMOTE_VERSION'):\n"
+    "    if kind == 'node' or (root / 'node.pid').exists():\n"
     "        while not peer.exists():\n"
     "            if time.monotonic() > deadline: sys.exit(88)\n"
     "            time.sleep(0.01)\n"
@@ -3492,7 +3488,11 @@ _FAKE_MISE_CLAUDE = (
     "    (root / (kind + '.done')).touch()\n"
     "    if os.environ.get('TEST_FAIL_ACQUISITION') in (kind, 'both'):\n"
     "        sys.exit(37 if kind == 'node' else 31)\n"
-    "if argv[:2] == ['use', '-g'] and 'claude-code' in argv[-1]:\n"
+    "if argv[:2] == ['use', '-g'] and argv[-1].startswith('node@'):\n"
+    "    config = Path(os.environ['HOME']) / '.mise/config.toml'\n"
+    "    config.parent.mkdir(parents=True, exist_ok=True)\n"
+    "    if not config.exists(): config.write_text('[tools]\\nnode = \"22\"\\n')\n"
+    "if argv[:2] == ['install', '--force'] and 'claude-code' in argv[-1]:\n"
     "    if len(argv) == 4 and argv[2].startswith('node@'):\n"
     "        root = Path(os.environ['TEST_MISE_LOG']).parent\n"
     "        assert all((root / (kind + '.done')).exists() for kind in ('node', 'claude'))\n"
@@ -3565,7 +3565,11 @@ def _stage_native_client(tmp_path, harness, entry="ordinary", *, host_tools=()):
         _run_setup("codex-coord-host-setup.sh", operator, home, tmp_path,
                    extra_env={"SAFEYOLO_CODEX_COORD_ROOMS": "backlog", "SAFEYOLO_CODEX_COORDINATORS": "relay"})
         # Observe the transformed launch boundary without starting a factory turn.
-        (home / ".safeyolo/safeyolo-coord").write_text('#!/bin/sh\nexec codex "$@"\n')
+        (home / ".safeyolo/safeyolo-coord").write_text(
+            '#!/bin/sh\n'
+            f'if [ "$1" = client-setup ]; then exec {shlex.quote(str(COORD_NATIVE_BINARY))} "$@"; fi\n'
+            'exec codex "$@"\n'
+        )
     else:
         _run_setup(f"{harness}-host-setup.sh", operator, home, tmp_path)
     env = os.environ.copy()
@@ -3575,12 +3579,16 @@ def _stage_native_client(tmp_path, harness, entry="ordinary", *, host_tools=()):
     env.update(HOME=str(home), PATH=f"{tools}:/usr/bin:/bin", TEST_HARNESS=harness,
                TEST_MISE_LOG=str(tmp_path / "mise.log"), TEST_NATIVE_ROOT=str(tmp_path / "native"),
                TEST_EXEC_LOG=str(tmp_path / "exec.bin"), TEST_REMOTE_VERSION="9.9.9",
-               TEST_CODEX_HOME_LOG=str(tmp_path / "codex-home"))
-    (tools / "mise").write_text(f"#!{sys.executable}\n" + '''import os, sys
+               TEST_CODEX_HOME_LOG=str(tmp_path / "codex-home"),
+               TEST_REAL_MISE=str(Path(shutil.which("mise")).resolve()),
+               MISE_TRUSTED_CONFIG_PATHS=str(home / ".mise"))
+    (tools / "mise").write_text(f"#!{sys.executable}\n" + '''import os, sys, subprocess
 from pathlib import Path
 args = sys.argv[1:]
 with Path(os.environ['TEST_MISE_LOG']).open('a') as log:
     log.write(' '.join(args) + '\\n')
+if args[0] in ('config', 'set'):
+    sys.exit(subprocess.run([os.environ['TEST_REAL_MISE'], *args]).returncode)
 root = Path(os.environ['TEST_NATIVE_ROOT'])
 harness = os.environ['TEST_HARNESS']
 failure = os.environ.get('TEST_NATIVE_FAILURE', '')
@@ -3598,11 +3606,14 @@ elif args[0] == 'latest':
     version = '9.9.9' if '--installed' in args else os.environ['TEST_REMOTE_VERSION']
     if not version: sys.exit(1)
     print(version)
-elif args[:3] == ['use', '-g', '--force']:
+elif args[:2] == ['install', '--force']:
     assert args[-1].startswith(('aqua:', 'github:'))
     if failure == 'acquire': sys.exit(31)
+    if failure == 'interrupted':
+        import signal
+        os.kill(os.getpid(), signal.SIGTERM)
     root.mkdir(exist_ok=True)
-    version = '8.8.8' if failure == 'wrong-version' else '9.9.9'
+    version = '8.8.8' if failure == 'wrong-version' else args[-1].rsplit('@', 1)[-1]
     binary = root / ('bin/codex' if harness == 'codex' else 'claude')
     binary.parent.mkdir(exist_ok=True)
     identity = 'codex-cli ' + version if harness == 'codex' else version + ' (Claude Code)'
@@ -3677,9 +3688,10 @@ def test_native_clients_install_and_reenter_without_node(tmp_path, harness, entr
     assert first.returncode == 0, first.stderr
     assert Path(env["TEST_EXEC_LOG"]).read_bytes().split(b"\0")[-4:] == [b"--probe", b"two words", b"", b""]
     calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
-    tool = next(call.removeprefix("use -g --force ").rsplit("@", 1)[0] for call in calls if call.startswith("use -g --force "))
+    tool = next(call.removeprefix("install --force ").rsplit("@", 1)[0] for call in calls if call.startswith("install --force "))
     assert tool.startswith("github:openai/codex[") if harness == "codex" else tool == "aqua:anthropics/claude-code"
-    assert f"use -g --force {tool}@{'latest' if lookup_failure else '9.9.9'}" in calls
+    expected = "0.163.0" if harness == "codex" else "2.1.306"
+    assert f"install --force {tool}@{expected}" in calls
     if harness == "codex":
         # Empty installed selections do not need a possibly remote `where`.
         assert sum(call.startswith("where ") for call in calls) == 1, calls
@@ -3690,8 +3702,9 @@ def test_native_clients_install_and_reenter_without_node(tmp_path, harness, entr
     env["TEST_REMOTE_VERSION"] = "10.0.0"
     repeat = subprocess.run([str(command), "--probe"], env=env, capture_output=True, text=True)
     assert repeat.returncode == 0, repeat.stderr
-    assert "10.0.0 is available; not upgrading automatically" in repeat.stderr
-    assert f"run: mise use -g {tool}@10.0.0" in repeat.stderr
+    assert "10.0.0" not in repeat.stderr
+    assert not any(call.startswith("latest ") and "--installed" not in call
+                   for call in Path(env["TEST_MISE_LOG"]).read_text().splitlines())
     assert not any(call.startswith(("use ", "install ")) for call in Path(env["TEST_MISE_LOG"]).read_text().splitlines())
     assert preserved.read_bytes() == b"credentials and workspace marker"
     if harness == "codex":
@@ -3706,7 +3719,7 @@ def test_staged_native_client_preserves_terminal_arguments_and_exit(tmp_path, ha
     _, command, env = _stage_native_client(tmp_path, harness)
     subprocess.run([str(command), "--probe"], env=env, capture_output=True, check=True)
     binary = Path(env["TEST_NATIVE_ROOT"]) / ("bin/codex" if harness == "codex" else "claude")
-    version = "codex-cli 9.9.9" if harness == "codex" else "9.9.9 (Claude Code)"
+    version = "codex-cli 0.163.0" if harness == "codex" else "2.1.306 (Claude Code)"
     binary.write_text(f'''#!/bin/bash
 if [[ ${{1:-}} == --version ]]; then printf '%s\\n' '{version}'; exit 0; fi
 printf '%s\\0' "$@" > "$TEST_EXEC_LOG"
@@ -3762,10 +3775,11 @@ def test_fresh_codex_selects_complete_zstd_package_for_its_platform(tmp_path, sy
     result = subprocess.run([str(command), "--probe"], env=env, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
-    assert f"use -g --force github:openai/codex[asset_pattern=codex-package-{target}.tar.zst,version_prefix=rust-v,bin_path=bin]@9.9.9" in calls
+    assert f"install --force github:openai/codex[asset_pattern=codex-package-{target}.tar.zst,version_prefix=rust-v,bin_path=bin]@0.163.0" in calls
 
 
-def test_default_codex_reuses_healthy_aqua_selection_without_acquiring_another_package(tmp_path):
+@pytest.mark.parametrize("selection", ['"aqua:openai/codex" = "9.9.9"', 'codex = "9.9.9"', '"aqua:openai/codex" = {version="9.9.9"}'])
+def test_default_codex_reuses_healthy_aqua_selection_without_acquiring_another_package(tmp_path, selection):
     home, command, env = _stage_native_client(tmp_path, "codex")
     env["SAFEYOLO_CODEX_NATIVE_SPEC"] = "aqua:openai/codex@9.9.9"
     first = subprocess.run([str(command), "--probe"], env=env, capture_output=True, text=True)
@@ -3780,13 +3794,14 @@ def test_default_codex_reuses_healthy_aqua_selection_without_acquiring_another_p
     (imported / "payload/bin/codex").write_text(
         '#!/bin/sh\nif [ "$1" = --version ]; then echo "codex-cli 8.8.8"; else exit 88; fi\n')
     env.pop("SAFEYOLO_CODEX_NATIVE_SPEC")
+    (home / ".mise/config.toml").write_text("[tools]\n" + selection + "\n")
     env["TEST_REMOTE_VERSION"] = "10.0.0"
     Path(env["TEST_MISE_LOG"]).write_text("")
     repeat = subprocess.run([str(command), "--probe"], env=env, capture_output=True, text=True)
     assert repeat.returncode == 0, repeat.stderr
     calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
     assert not any(call.startswith("use ") or "github:" in call for call in calls)
-    assert "10.0.0 is available; not upgrading automatically" in repeat.stderr
+    assert "10.0.0" not in repeat.stderr
 
 
 @pytest.mark.parametrize(("bad_digest", "prefetched"), [
@@ -3806,7 +3821,7 @@ def test_codex_full_zstd_package_with_real_mise_github_installer(tmp_path, bad_d
     (tmp_path / "bin/mise").write_text(
         '#!/bin/sh\nprintf "%s\\n" "$*" >> "$TEST_MISE_LOG"\n'
         f'exec {shlex.quote(str(Path(mise).resolve()))} "$@"\n')
-    members = {"bin/codex": b'#!/bin/sh\nif [ "$1" = --version ]; then echo "codex-cli 9.9.9"; else echo ready; fi\n',
+    members = {"bin/codex": b'#!/bin/sh\nif [ "$1" = --version ]; then echo "codex-cli 0.163.0"; else echo ready; fi\n',
                "bin/codex-code-mode-host": b"#!/bin/sh\nexit 0\n", "codex-path/rg": b"#!/bin/sh\nexit 0\n",
                "codex-resources/bwrap": b"retained adjacent resource\n"}
     tar = io.BytesIO()
@@ -3837,14 +3852,14 @@ def test_codex_full_zstd_package_with_real_mise_github_installer(tmp_path, bad_d
                             "created_at": published, "published_at": published, "draft": False, "prerelease": False,
                             "assets": [{"id": 2, "name": asset, "size": len(package), "digest": "sha256:" + checksum,
                                         "browser_download_url": url, "url": url}]}
-                old = release("9.9.9", "2020-01-01T00:00:00Z")
+                old = release("0.163.0", "2020-01-01T00:00:00Z")
                 if prefetched == "custom-age-young":
                     old["published_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 48 * 3600))
                 young = release("9.9.10", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
                 path = self.path.split("?", 1)[0]
                 if path.endswith("/releases/latest") or path.endswith("/tags/rust-v9.9.10"):
                     result = young
-                elif path.endswith("/tags/rust-v9.9.9"):
+                elif path.endswith("/tags/rust-v0.163.0"):
                     result = old
                 elif path.endswith("/releases"):
                     result = [young, old]
@@ -3870,12 +3885,13 @@ def test_codex_full_zstd_package_with_real_mise_github_installer(tmp_path, bad_d
         else:
             # Keep the real default branch. Redirect only its upstream API to
             # this local release, as the explicit-spec control does above.
-            command.write_text(command.read_text().replace(
+            helper = home / ".safeyolo/harness-version.sh"
+            helper.write_text(helper.read_text().replace(
                 'version_prefix=rust-v,bin_path=bin]"',
                 f'version_prefix=rust-v,bin_path=bin,api_url=http://127.0.0.1:{server.server_port}]"'))
             imported = home / ".safeyolo/codex-package"
             imported.mkdir()
-            (imported / "version").write_text("9.9.8" if prefetched in ("mismatch", "mismatch-lookup-failure") else "9.9.9")
+            (imported / "version").write_text("9.9.8" if prefetched in ("mismatch", "mismatch-lookup-failure") else "0.163.0")
             (imported / "target").write_text("wrong-platform" if prefetched == "wrong-target" else f"{architecture}-{platform}")
             for name, payload in members.items():
                 path = imported / "payload" / name
@@ -3891,10 +3907,10 @@ def test_codex_full_zstd_package_with_real_mise_github_installer(tmp_path, bad_d
             elif prefetched in ("custom-age", "custom-age-young"):
                 env["SAFEYOLO_MIN_RELEASE_AGE"] = "72h"
             elif prefetched == "pin":
-                env["SAFEYOLO_CODEX_NATIVE_SPEC"] = tool + "@9.9.9"
+                env["SAFEYOLO_CODEX_NATIVE_SPEC"] = tool + "@0.163.0"
         (home / ".mise").mkdir()
         if prefetched == "installed-broken":
-            (home / ".mise/installs/github-openai-codex/9.9.9").mkdir(parents=True)
+            (home / ".mise/installs/github-openai-codex/0.163.0").mkdir(parents=True)
         installs = home / ".mise/installs"
         expected_members = members
         expected_output = "ready"
@@ -3902,13 +3918,13 @@ def test_codex_full_zstd_package_with_real_mise_github_installer(tmp_path, bad_d
             selected = tmp_path / "selected"
             shutil.copytree(imported / "payload", selected)
             backend = prefetched.split("-")[1]
-            selected_version = "9.9.9"
+            selected_version = "0.163.0"
             if backend == "github":
                 selected_version = "8.8.8"
                 expected_output = "selected-ready"
                 expected_members = dict(members)
                 expected_members["bin/codex"] = members["bin/codex"].replace(
-                    b"9.9.9", b"8.8.8").replace(b"echo ready;", b"echo selected-ready;")
+                    b"0.163.0", b"8.8.8").replace(b"echo ready;", b"echo selected-ready;")
                 (selected / "bin/codex").write_bytes(expected_members["bin/codex"])
             if prefetched.endswith("-custom-installs"):
                 installs = tmp_path / "custom-installs"
@@ -3919,33 +3935,34 @@ def test_codex_full_zstd_package_with_real_mise_github_installer(tmp_path, bad_d
                                     capture_output=True, text=True)
             assert linked.returncode == 0, linked.stderr
         config = home / ".mise/config.toml"
-        config.write_text('[tools]\nnode = "22.0.0"\n')
+        selection = f'"{backend}:openai/codex" = "{selected_version}"\n' if healthy else ""
+        config.write_text('[tools]\nnode = "22.0.0"\n' + selection)
         result = subprocess.run([str(command), "--probe"], env=env, capture_output=True, text=True, timeout=30)
-        reused = healthy or prefetched in ("match", "installed-broken", "custom-age")
+        reused = healthy or prefetched in ("match", "installed-broken")
         if prefetched == "custom-age-young":
             assert result.returncode != 0, result.stdout
             assert "ready" not in result.stdout
             assert requests.count("/" + asset) == 0
         elif prefetched == "mismatch-lookup-failure":
             assert result.returncode != 0, result.stdout
-            assert "could not resolve a remote version" in result.stderr
+            assert "could not resolve a remote version" not in result.stderr
             assert "ready" not in result.stdout
             assert requests.count("/" + asset) == 0
         elif bad_digest:
             assert result.returncode != 0, result.stdout
-            assert "checksum" in result.stderr.lower(), result.stderr
+            assert "codex download-install failed" in result.stderr
             assert "ready" not in result.stdout
         else:
             assert result.returncode == 0, result.stderr
             assert result.stdout.strip() == expected_output, result.stderr
             installed = (selected if healthy else imported / "payload" if reused else
-                         next((home / ".mise/installs/github-openai-codex").glob("9.9.9*")))
+                         next((home / ".mise/installs/github-openai-codex").glob("0.163.0*")))
             if healthy:
                 namespace = installs / f"{backend}-openai-codex/{selected_version}"
                 assert namespace.samefile(selected), "the healthy installed selection must retain precedence"
                 assert not namespace.samefile(imported / "payload")
                 if backend == "github":
-                    assert "9.9.9 is available; not upgrading automatically" in result.stderr
+                    assert "is available" not in result.stderr
                     calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
                     assert not any(call.startswith(("use ", "link ")) for call in calls), calls
             for name, payload in expected_members.items():
@@ -3957,11 +3974,11 @@ def test_codex_full_zstd_package_with_real_mise_github_installer(tmp_path, bad_d
             if prefetched == "match":
                 assert requests == []
                 calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
-                assert calls == [f"link --force {tool}@9.9.9 {imported / 'payload'}"], calls
+                assert [call for call in calls if call.startswith(("link ", "install ", "use "))] == [f"link --force {tool}@0.163.0 {imported / 'payload'}"], calls
             elif prefetched == "installed-broken":
                 # Mise reads exact release metadata when an installed path is
                 # damaged; it does not repeat selection or package transfer.
-                assert requests == ["/repos/openai/codex/releases/tags/rust-v9.9.9"]
+                assert requests == ["/repos/openai/codex/releases/tags/rust-v0.163.0"]
             repeat = subprocess.run([str(command), "--probe"], env=env, capture_output=True, text=True, timeout=30)
             assert repeat.returncode == 0, repeat.stderr
             assert repeat.stdout.strip() == expected_output
@@ -3970,8 +3987,11 @@ def test_codex_full_zstd_package_with_real_mise_github_installer(tmp_path, bad_d
         assert not (home / ".mise/installs/node").exists()
         assert not (home / ".mise/installs/npm-openai-codex").exists()
         if healthy or prefetched in ("match", "installed-broken"):
-            assert tomllib.loads(config.read_text()) == {"tools": {"node": "22.0.0"}}
-        assert any(path.split("?", 1)[0].endswith("/releases") for path in requests), requests
+            expected_config = {"tools": {"node": "22.0.0"}}
+            if healthy:
+                expected_config["tools"][f"{backend}:openai/codex"] = selected_version
+            assert tomllib.loads(config.read_text()) == expected_config
+        assert not any(path.split("?", 1)[0].endswith("/releases/latest") for path in requests), requests
         if prefetched == "match":
             # Reentry must repair resources removed from a linked payload too.
             shutil.rmtree(imported / "payload/codex-resources")
@@ -3979,7 +3999,7 @@ def test_codex_full_zstd_package_with_real_mise_github_installer(tmp_path, bad_d
             assert repaired.returncode == 0, repaired.stderr
             assert repaired.stdout.strip() == "ready"
             assert requests.count("/" + asset) == downloads + 1
-            installed = next((home / ".mise/installs/github-openai-codex").glob("9.9.9*"))
+            installed = next((home / ".mise/installs/github-openai-codex").glob("0.163.0*"))
             for name, payload in members.items():
                 assert (installed / name).read_bytes() == payload
     finally:
@@ -4001,8 +4021,8 @@ def test_native_client_preserves_pin_and_release_age_controls(tmp_path, harness,
     assert result.returncode == 0, result.stderr
     assert ("no delayed-deployment protection" in result.stderr) is unsupported_age
     calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
-    assert f"latest {tool}@9.9.9" in calls
-    assert f"use -g --force {tool}@9.9.9" in calls
+    assert not any(call.startswith("latest ") and "--installed" not in call for call in calls)
+    assert f"install --force {tool}@9.9.9" in calls
 
 
 @pytest.mark.parametrize("harness", ["claude", "codex"])
@@ -4016,8 +4036,10 @@ def test_native_client_refuses_failed_install_and_can_retry(tmp_path, harness, f
     failed = subprocess.run([str(command), "--probe"], env=env, capture_output=True, text=True)
     assert failed.returncode != 0
     assert not Path(env["TEST_EXEC_LOG"]).exists()
+    assert "setup verified" not in failed.stderr
     if failure == "acquire":
-        assert failed.returncode == 31
+        assert f"{harness} download-install failed" in failed.stderr
+        assert "31" in failed.stderr
     # Reentry repairs the retained incomplete or wrong-version installation.
     env.pop("TEST_NATIVE_FAILURE")
     retried = subprocess.run([str(command), "--probe"], env=env, capture_output=True, text=True)
@@ -4043,10 +4065,10 @@ def test_native_codex_repairs_a_missing_companion_before_launch(tmp_path, compan
 
 @pytest.mark.parametrize("broken_install", [False, True])
 @pytest.mark.parametrize("remote_version", ["9.9.9", ""])
-def test_claude_install_or_repair_reuses_its_remote_version_lookup(
+def test_claude_install_or_repair_does_not_resolve_upstream(
     tmp_path: Path, broken_install: bool, remote_version: str,
 ) -> None:
-    """Resolve once for install and notice; retain fallback after a failed lookup."""
+    """Repair the exact local selection independently of upstream availability."""
     agent_home, fake_bin = _stage_claude(tmp_path, _BROKEN_CLAUDE)
     env = _claude_command_env(agent_home, fake_bin, tmp_path)
     env["TEST_REMOTE_VERSION"] = remote_version
@@ -4064,19 +4086,13 @@ def test_claude_install_or_repair_reuses_its_remote_version_lookup(
     assert result.returncode == 0, result.stderr
 
     calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
-    remote_calls = [c for c in calls if c.startswith("latest npm:@anthropic-ai/claude-code")]
-    if remote_version:
-        assert len(remote_calls) == 1, calls
-        assert "use -g --force npm:@anthropic-ai/claude-code@9.9.9" in calls
-        assert not any(c.startswith("use") and c.endswith("claude-code@latest") for c in calls)
-    else:
-        assert len(remote_calls) == 2, calls
-        assert "use -g npm:@anthropic-ai/claude-code@latest" in calls
-        assert "could not resolve a remote version" in result.stderr
+    assert not any(call.startswith("latest ") and "--installed" not in call for call in calls)
+    expected = "2.1.100" if broken_install else "2.1.306"
+    assert f"install --force npm:@anthropic-ai/claude-code@{expected}" in calls
     assert "--probe" in Path(env["TEST_EXEC_LOG"]).read_bytes().decode().split("\0")
 
 
-def test_claude_reports_but_does_not_take_a_newer_version(tmp_path: Path) -> None:
+def test_claude_launch_keeps_the_installed_version_without_upstream_discovery(tmp_path: Path) -> None:
     agent_home, fake_bin = _stage_claude(tmp_path, _HEALTHY_CLAUDE)
     env = _claude_command_env(agent_home, fake_bin, tmp_path)
     Path(env["TEST_INSTALLED_STATE"]).write_text("2.1.100")
@@ -4089,10 +4105,10 @@ def test_claude_reports_but_does_not_take_a_newer_version(tmp_path: Path) -> Non
     )
     assert result.returncode == 0, result.stderr
     assert "claude 2.1.100" in result.stderr, result.stderr
-    assert "9.9.9 is available" in result.stderr, result.stderr
+    assert "is available" not in result.stderr, result.stderr
     calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
     assert not any(c.startswith("use ") for c in calls), f"a healthy install was upgraded: {calls}"
-    assert calls.count("latest npm:@anthropic-ai/claude-code") == 1
+    assert calls.count("latest npm:@anthropic-ai/claude-code") == 0
 
 
 @pytest.mark.parametrize("failure", ["", "node", "claude", "both", "repair"])
@@ -4109,7 +4125,11 @@ def test_claude_overlaps_fresh_acquisition_and_waits_before_repair_or_launch(tmp
     command = agent_home / ".safeyolo-command"
     result = subprocess.run([str(_host_command(command)), "--probe", "two words", ""], env=env,
                             capture_output=True, text=True, timeout=15)
-    assert result.returncode == {"": 0, "node": 37, "claude": 31, "both": 37, "repair": 41}[failure], result.stderr
+    assert result.returncode == (1 if failure else 0), result.stderr
+    for code in {"": [], "node": [37], "claude": [31], "both": [37, 31], "repair": [41]}[failure]:
+        assert f"exit status: {code}" in result.stderr
+    if failure:
+        assert "setup verified" not in result.stderr
     for kind in ("node", "claude"):
         assert (tmp_path / f"{kind}.done").exists()
         with pytest.raises(ProcessLookupError):
@@ -4117,13 +4137,13 @@ def test_claude_overlaps_fresh_acquisition_and_waits_before_repair_or_launch(tmp
     assert preserved.read_bytes() == b"existing agent state"
     calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
     assert "install node@22" in calls
-    assert "install --force npm:@anthropic-ai/claude-code@9.9.9" in calls
+    assert "install --force npm:@anthropic-ai/claude-code@2.1.306" in calls
     config = agent_home / ".mise/config.toml"
     if failure in ("node", "claude", "both"):
-        assert not any(c.startswith(("use ", "exec ", "where ", "reshim")) for c in calls)
+        assert not any(c.startswith(("use ", "exec ", "reshim")) for c in calls)
         assert not config.exists()
     else:
-        assert "use -g node@22 npm:@anthropic-ai/claude-code@9.9.9" in calls
+        assert "use -g node@22" in calls
         assert any(c.startswith("exec node@22 -- node ") for c in calls)
     if failure:
         assert not Path(env["TEST_EXEC_LOG"]).exists()
@@ -4135,14 +4155,14 @@ def test_claude_overlaps_fresh_acquisition_and_waits_before_repair_or_launch(tmp
         env["TEST_REMOTE_VERSION"] = "10.0.0"
         repeat = subprocess.run([str(_host_command(command)), "--probe"], env=env, capture_output=True, text=True, timeout=15)
         assert repeat.returncode == 0, repeat.stderr
-        assert "10.0.0 is available; not upgrading automatically" in repeat.stderr
+        assert "10.0.0" not in repeat.stderr
         assert config.read_bytes() == config_before
         assert not any(c.startswith(("install ", "use ", "exec "))
                        for c in Path(env["TEST_MISE_LOG"]).read_text().splitlines())
 
 
 @pytest.mark.parametrize("existing", ["config-with-script", "node", "node-inspection-failure", "npm-cli", "installer-override", "raw", "node-pin", "package-pin", "lookup-failure"])
-def test_claude_retains_node_first_paths_and_remote_lookup_fallback(tmp_path, existing):
+def test_claude_retains_node_first_paths_and_exact_selection(tmp_path, existing):
     agent_home, fake_bin = _stage_claude(tmp_path, _BROKEN_CLAUDE)
     env = _claude_command_env(agent_home, fake_bin, tmp_path)
     env["TEST_PARALLEL"] = "1"
@@ -4166,16 +4186,14 @@ def test_claude_retains_node_first_paths_and_remote_lookup_fallback(tmp_path, ex
     assert result.returncode == 0, result.stderr
     calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
     node_use = "use -g " + env.get("SAFEYOLO_CLAUDE_NODE_SPEC", "node@22")
-    claude_use = next(c for c in calls if c.startswith("use ") and "claude-code" in c)
-    assert calls.index(node_use) < calls.index(claude_use)
+    claude_use = next(c for c in calls if c.startswith("install --force ") and "claude-code" in c)
     if existing == "lookup-failure":
         assert (tmp_path / "node.done").exists()
-        with pytest.raises(ProcessLookupError):
-            os.kill(int((tmp_path / "node.pid").read_text()), 0)
-        assert claude_use == "use -g npm:@anthropic-ai/claude-code@latest"
-        assert "could not resolve a remote version" in result.stderr
+        assert calls.index("install node@22") < calls.index(node_use)
     else:
-        assert not any(c.startswith("install ") for c in calls)
+        assert calls.index(node_use) < calls.index(claude_use)
+        assert not (tmp_path / "node.pid").exists()
+    assert not any(call.startswith("latest ") and "--installed" not in call for call in calls)
 
 
 @pytest.mark.parametrize("script_name", ["codex-host-setup.sh", "pi-host-setup.sh", "claude-host-setup.sh"])
@@ -4465,3 +4483,283 @@ def test_native_repo_map_reapply_replaces_managed_hardlink_without_truncating_ta
     _run_setup(script_name, operator_home, agent_home, tmp_path)
     assert canary.read_text() == "retained command"
     assert managed.read_text() == REPO_MAP_COMMAND
+
+
+@pytest.mark.parametrize("harness", ["codex", "claude"])
+def test_harness_versions_inspect_packages_linked_with_real_mise(tmp_path, harness):
+    home, command, env = _stage_native_client(tmp_path, harness)
+    mise = env["TEST_REAL_MISE"]
+    launcher = tmp_path / "bin/mise"
+    launcher.unlink()
+    launcher.symlink_to(mise)
+    env.update(MISE_DATA_DIR=str(home / ".mise"), MISE_CONFIG_DIR=str(home / ".mise"),
+               MISE_CACHE_DIR=str(home / ".mise/cache"), MISE_OFFLINE="1")
+
+    def version(*args):
+        result = subprocess.run([str(command), "--safeyolo-version", *args, "--json"],
+                                env=env, capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, result.stderr
+        return json.loads(result.stdout)
+
+    initial = version("show")
+    default = initial["reviewed_default"]
+    for selected in (default, "9.9.9"):
+        root = tmp_path / selected
+        binary = root / ("bin/codex" if harness == "codex" else "claude")
+        binary.parent.mkdir(parents=True)
+        identity = f"codex-cli {selected}" if harness == "codex" else f"{selected} (Claude Code)"
+        binary.write_text(f"#!/bin/sh\necho '{identity}'\n")
+        binary.chmod(0o755)
+        if harness == "codex":
+            for name in ("bin/codex-code-mode-host", "codex-path/rg", "codex-resources/bwrap"):
+                companion = root / name
+                companion.parent.mkdir(exist_ok=True)
+                companion.write_text("#!/bin/sh\nexit 0\n")
+                companion.chmod(0o755)
+        spec = initial["spec"].rsplit("@", 1)[0] + "@" + selected
+        linked = subprocess.run([mise, "link", "--force", spec, str(root)],
+                                env=env, capture_output=True, text=True, timeout=30)
+        assert linked.returncode == 0, linked.stderr
+
+    marker = home / "session-and-settings"
+    marker.write_bytes(b"retained session/settings\n")
+    for args, selected in ((["show"], default), (["verify"], default),
+                           (["select", "9.9.9"], "9.9.9"), (["show"], "9.9.9"),
+                           (["rollback", default], default), (["select", "9.9.9"], "9.9.9"),
+                           (["default"], default)):
+        status = version(*args)
+        assert status["selected"] == status["installed"] == selected
+        assert status["health"] == "ready"
+    assert status["selection_source"] == "reviewed_default"
+    assert marker.read_bytes() == b"retained session/settings\n"
+
+
+@pytest.mark.parametrize("harness", ["codex", "claude"])
+def test_harness_versions_persist_upgrade_rollback_and_default(tmp_path, harness):
+    home, command, env = _stage_native_client(tmp_path, harness)
+    marker = home / "session-and-settings"
+    marker.write_bytes(b"retained session/settings\n")
+
+    def version(*args, check=True):
+        result = subprocess.run([str(command), "--safeyolo-version", *args, "--json"],
+                                env=env, capture_output=True, text=True)
+        if check:
+            assert result.returncode == 0, result.stderr
+            return json.loads(result.stdout)
+        return result
+
+    initial = version("show")
+    assert initial["selection_source"] == "reviewed_default"
+    assert initial["installed"] == ""
+    assert initial["availability"] == "not_checked"
+    assert not Path(env["TEST_EXEC_LOG"]).exists()
+    selected = version("select", "9.9.9")
+    assert selected["selected"] == selected["installed"] == "9.9.9"
+    assert selected["health"] == "ready"
+    assert selected["selection_source"] == "agent_configuration"
+    config = tomllib.loads((home / ".mise/config.toml").read_text())
+    assert config["env"][f"SAFEYOLO_HARNESS_{harness.upper()}"] == selected["spec"]
+    warm = subprocess.run([str(command), "--retained-session"], env=env, capture_output=True, text=True)
+    assert warm.returncode == 0, warm.stderr
+    assert "9.9.9" in warm.stderr
+    assert f"SafeYolo {harness}: checking or installing the runtime" in warm.stderr
+    assert "setup verified; opening the client" in warm.stderr
+    assert version("show")["selected"] == "9.9.9"
+    Path(env["TEST_MISE_LOG"]).write_text("")
+    available = version("check")
+    assert available["available"] == "9.9.9"
+    assert available["availability"] == "observed"
+    calls = Path(env["TEST_MISE_LOG"]).read_text().splitlines()
+    assert sum(call.startswith("latest ") and "--installed" not in call for call in calls) == 1
+    assert version("upgrade", "10.0.0")["installed"] == "10.0.0"
+    assert version("rollback", "9.9.9")["installed"] == "9.9.9"
+    restored = version("default")
+    assert restored["selected"] == restored["installed"] == initial["reviewed_default"]
+    assert restored["selection_source"] == "reviewed_default"
+    assert marker.read_bytes() == b"retained session/settings\n"
+
+
+@pytest.mark.parametrize("harness", ["codex", "claude"])
+@pytest.mark.parametrize("failure", ["acquire", "wrong-version", "executable", "interrupted"])
+def test_harness_failed_change_keeps_selection_and_recovers(tmp_path, harness, failure):
+    home, command, env = _stage_native_client(tmp_path, harness)
+    select = [str(command), "--safeyolo-version", "select", "9.9.9", "--json"]
+    first = subprocess.run(select, env=env, capture_output=True, text=True)
+    assert first.returncode == 0, first.stderr
+    config = home / ".mise/config.toml"
+    before = config.read_bytes()
+    env["TEST_NATIVE_FAILURE"] = failure
+    failed = subprocess.run([str(command), "--safeyolo-version", "upgrade", "10.0.0", "--json"],
+                            env=env, capture_output=True, text=True)
+    assert failed.returncode != 0
+    assert config.read_bytes() == before
+    assert not failed.stdout
+    assert "setup verified" not in failed.stderr
+    env.pop("TEST_NATIVE_FAILURE")
+    show = subprocess.run([str(command), "--safeyolo-version", "show", "--json"],
+                          env=env, capture_output=True, text=True, check=True)
+    assert json.loads(show.stdout)["selected"] == "9.9.9"
+    repaired = subprocess.run([str(command), "--safeyolo-version", "verify", "--json"],
+                              env=env, capture_output=True, text=True)
+    assert repaired.returncode == 0, repaired.stderr
+    assert json.loads(repaired.stdout)["health"] == "ready"
+    assert config.read_bytes() == before
+
+
+@pytest.mark.parametrize("harness", ["codex", "claude"])
+def test_harness_version_reports_drift_and_invalid_configuration(tmp_path, harness):
+    home, command, env = _stage_native_client(tmp_path, harness)
+    result = subprocess.run([str(command), "--safeyolo-version", "verify"],
+                            env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    binary = Path(env["TEST_NATIVE_ROOT"]) / ("bin/codex" if harness == "codex" else "claude")
+    binary.write_text("#!/bin/sh\necho '7.7.7'\n")
+    show = subprocess.run([str(command), "--safeyolo-version", "show", "--json"],
+                          env=env, capture_output=True, text=True, check=True)
+    status = json.loads(show.stdout)
+    assert status["health"] == "drift"
+    assert status["installed"] == "7.7.7"
+    assert status["selected"] != "7.7.7"
+    config = home / ".mise/config.toml"
+    config.parent.mkdir(exist_ok=True)
+    config.write_text('[tools\nmalformed')
+    before = config.read_bytes()
+    refused = subprocess.run([str(command), "--safeyolo-version", "default", "--json"],
+                             env=env, capture_output=True, text=True)
+    assert refused.returncode != 0
+    assert "cannot read" in refused.stderr
+    assert not refused.stdout
+    assert config.read_bytes() == before
+
+
+@pytest.mark.parametrize("failure", ["integrity", "engine", "interrupted"])
+def test_pi_saved_version_survives_warm_launch_and_failed_upgrade(tmp_path, failure):
+    """Run the staged installer with real digest checks and fixture packages."""
+    operator, home, tools = (tmp_path / name for name in ("operator", "agent", "bin"))
+    operator.mkdir()
+    tools.mkdir()
+    _run_setup("pi-host-setup.sh", operator, home, tmp_path)
+    node = subprocess.check_output([shutil.which("mise"), "which", "node"], text=True).strip()
+    (tools / "node").symlink_to(node)
+    (tools / "mise").symlink_to(Path(shutil.which("mise")).resolve())
+    packages = tmp_path / "packages"
+    packages.mkdir()
+    integrity = {}
+    for version in ("1.10.0", "1.11.0", "1.12.0"):
+        data = (version + " fixture package\n").encode()
+        (packages / (version + ".tgz")).write_bytes(data)
+        integrity[version] = "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()
+    command = home / ".safeyolo-command"
+    # Bind this deterministic fixture to its own bytes. It does not claim that
+    # the tiny fixture archive is the published Pi package.
+    source = command.read_text()
+    pin = 'sha512-9300XHCA+1ZeRH8QeDhA2JVKhDhRAtyUZ5/goIzDMy0dfmNH+K4/wtLZczrSy10KyULW3c2a6E8XLmHqr6rArg=='
+    command.write_text(source.replace(pin, integrity["1.10.0"]))
+    command = _host_command(command)
+    _seed_pi_install(home)
+    marker = home / ".pi/agent/settings.json"
+    marker.write_text('{"fixture":"retained"}\n')
+    npm = tools / "npm"
+    npm.write_text(f"#!{sys.executable}\n" + '''import json, os, shutil, signal, sys
+from pathlib import Path
+args = sys.argv[1:]
+with Path(os.environ['TEST_NPM_LOG']).open('a') as log:
+    log.write(' '.join(args) + '\\n')
+packages = Path(os.environ['TEST_PI_PACKAGES'])
+if args[0] == 'view':
+    version = args[1].rsplit('@', 1)[-1]
+    if args[-1] == 'version': print('1.12.0'); sys.exit(0)
+    integrity = json.loads(os.environ['TEST_PI_INTEGRITIES'])[version]
+    print('sha512-AAAA' if os.environ.get('TEST_PI_FAILURE') == 'integrity' else integrity)
+elif args[0] == 'pack':
+    version = args[-1].rsplit('@', 1)[-1]
+    destination = Path(args[args.index('--pack-destination') + 1])
+    shutil.copyfile(packages / (version + '.tgz'), destination / (version + '.tgz'))
+    print(version + '.tgz')
+elif args[0] == 'install':
+    assert '--engine-strict' in args and '--ignore-scripts' in args
+    if os.environ.get('TEST_PI_FAILURE') == 'engine':
+        print('EBADENGINE: fixture release needs a newer Node runtime', file=sys.stderr)
+        sys.exit(18)
+    prefix = Path(args[args.index('--prefix') + 1])
+    version = Path(args[-1]).stem.removeprefix('pi-')
+    package = prefix / 'lib/node_modules/@earendil-works/pi-coding-agent'
+    package.mkdir(parents=True, exist_ok=True)
+    manifest = package / 'package.json'
+    manifest.write_text(json.dumps({'name':'@earendil-works/pi-coding-agent', 'version':version}))
+    binary = prefix / 'bin/pi'
+    binary.parent.mkdir(exist_ok=True)
+    if os.environ.get('TEST_PI_FAILURE') == 'interrupted':
+        binary.unlink(missing_ok=True)
+        os.kill(os.getpid(), signal.SIGTERM)
+    binary.write_text('#!/bin/sh\\nif [ "$1" = --version ]; then echo ' + version + '; exit 0; fi\\nprintf "%s\\\\0" "$@" > "$TEST_PI_EXEC_LOG"\\n')
+    binary.chmod(0o755)
+else:
+    sys.exit(89)
+''')
+    npm.chmod(0o755)
+    env = _pi_command_env(home, tools, tmp_path)
+    env.update(TEST_NPM_LOG=str(tmp_path / "npm.log"), TEST_PI_PACKAGES=str(packages),
+               TEST_PI_INTEGRITIES=json.dumps(integrity), MISE_TRUSTED_CONFIG_PATHS=str(home / ".mise"))
+
+    def version(*args, check=True):
+        result = subprocess.run([str(command), "--safeyolo-version", *args, "--json"],
+                                env=env, capture_output=True, text=True)
+        if check:
+            assert result.returncode == 0, result.stderr
+            return json.loads(result.stdout)
+        return result
+
+    assert version("select", "1.11.0")["installed"] == "1.11.0"
+    config = home / ".mise/config.toml"
+    before = config.read_bytes()
+    log = Path(env["TEST_NPM_LOG"])
+    log.write_text("")
+    warm = subprocess.run([str(command), "--retained"], env=env, capture_output=True, text=True)
+    assert warm.returncode == 0, warm.stderr
+    assert not log.read_text()
+    assert version("check")["available"] == "1.12.0"
+    log.write_text("")
+    env["TEST_PI_FAILURE"] = failure
+    failed = version("upgrade", "1.12.0", check=False)
+    assert failed.returncode != 0
+    assert not failed.stdout
+    assert config.read_bytes() == before
+    if failure == "integrity":
+        assert "integrity differs" in failed.stderr
+        assert not any(line.startswith("install ") for line in log.read_text().splitlines())
+    elif failure == "engine":
+        assert "Node engine requirement" in failed.stderr
+    env.pop("TEST_PI_FAILURE")
+    assert version("show")["selected"] == "1.11.0"
+    assert version("verify")["health"] == "ready"
+    assert version("rollback", "1.10.0")["installed"] == "1.10.0"
+    assert version("default")["selection_source"] == "reviewed_default"
+    assert marker.read_text() == '{"fixture":"retained"}\n'
+
+
+@pytest.mark.parametrize("harness", ["codex", "claude"])
+def test_harness_version_command_runs_in_terminal_and_as_json(tmp_path, harness):
+    home, _command, env = _stage_native_client(tmp_path, harness)
+    command = home / ".local/bin/harness-version"
+    assert command.is_symlink() and command.resolve() == home / ".safeyolo/harness-version.sh"
+    master, slave = pty.openpty()
+    process = subprocess.Popen([str(command), "show"], env=env, stdin=slave,
+                               stdout=slave, stderr=slave)
+    os.close(slave)
+    screen = bytearray()
+    terminal = import_module("tests.nested-linux.launcher_acceptance")
+    try:
+        assert terminal.wait_terminal_exit(process, master, screen, timeout=5) == 0
+        assert f"{harness}: selected".encode() in screen
+        assert b"reviewed_default" in screen
+        assert b"not_checked" in screen
+    finally:
+        os.close(master)
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=5)
+    scripted = subprocess.run([str(command), "show", "--json"], env=env,
+                              capture_output=True, text=True, check=True)
+    assert json.loads(scripted.stdout)["harness"] == harness
+    assert not Path(env["TEST_EXEC_LOG"]).exists()
