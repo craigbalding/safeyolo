@@ -161,6 +161,35 @@ fn connect_lookup_links_only_the_actual_outer_and_inner_requests_for_the_agent()
 }
 
 #[test]
+fn linked_rows_before_the_edge_survive_rotation_and_replay_budget_overflow() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("audit.jsonl");
+    let backup = directory.path().join("audit.jsonl.1");
+    let writer = writer(&path, 1);
+    let mut child: Value = serde_json::from_str(&row(1)).unwrap();
+    child["request_id"] = json!("child");
+    let mut link = child.clone();
+    link["event"] = json!("traffic.connect_request");
+    link["details"] = json!({"connect_request_id":ID});
+    let mut private = child.clone();
+    private["agent"] = json!("bob");
+    let parent: Value = serde_json::from_str(&row(2)).unwrap();
+    fs::write(&backup, format!("{link}\n{parent}")).unwrap();
+    let mut other = child.clone();
+    other["request_id"] = json!("other");
+
+    for size in [0, LINK_REPLAY_BYTES + 1] {
+        other["details"]["padding"] = json!("a".repeat(size));
+        fs::write(&path, format!("{other}\n{child}\n{private}")).unwrap();
+        let report = json_report(&writer);
+        assert_eq!(report["status"], "complete");
+        assert_eq!(report["events"], json!([child, link, parent]));
+    }
+    fs::write(&backup, parent.to_string()).unwrap();
+    assert_eq!(json_report(&writer)["events"], json!([parent]));
+}
+
+#[test]
 fn strict_owner_filter_file_order_suffix_and_gaps() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("audit.log");
@@ -440,4 +469,114 @@ fn close_failure_preserves_only_retention_flag_reached_before_close() {
         close_tail(Err(ReadError::Unicode), failed_close()),
         Err(ReadError::Io { incomplete: false })
     ));
+}
+
+#[test]
+fn attempt_scope_survives_runtime_change_but_excludes_other_sandbox_runs_and_instances() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.jsonl");
+    let writer = writer(&path, 1);
+    let attempt = "b".repeat(32);
+    let run = safeyolo_agent_run::AgentRun {
+        agent: "alice".into(),
+        agent_id: "agent-a".into(),
+        run_id: "a".repeat(32),
+    };
+    let mut scope = crate::RequestScope {
+        instance_id: "selected".into(),
+        runtime_id: "after-restart".into(),
+        client_connection_id: "diagnostic".into(),
+        sandbox_run: Some(run.clone()),
+    };
+    let mut received = Event::new(
+        "coord.send_received",
+        Kind::Coord,
+        Severity::Low,
+        "Local room send received",
+    );
+    received.request_id = Some(ID.into());
+    received.agent = Some("alice".into());
+    received.details = json!({"attempt_id":attempt,"connection_id":"client"}).into();
+    received.bind_request_scope("selected", "original", "client", Some(&run));
+    let line = received
+        .encode_at(time::OffsetDateTime::UNIX_EPOCH)
+        .unwrap();
+    fs::write(&path, format!("{line}\n")).unwrap();
+    let lookup = |scope: &crate::RequestScope| {
+        let doc = writer.explain_attempt(&attempt, "alice", scope).unwrap();
+        serde_json::from_str::<Value>(&doc.render_json(false).unwrap()).unwrap()
+    };
+    assert_eq!(lookup(&scope)["request_id"], ID);
+    scope.instance_id = "unrelated".into();
+    assert_eq!(lookup(&scope)["correlation"], "unavailable");
+    scope.instance_id = "selected".into();
+    scope.sandbox_run.as_mut().unwrap().run_id = "d".repeat(32);
+    assert_eq!(lookup(&scope)["correlation"], "unavailable");
+    scope.sandbox_run = None;
+    assert_eq!(lookup(&scope)["correlation"], "unavailable");
+    scope.sandbox_run = Some(run);
+    fs::write(&path, format!("{line}\n{line}\n")).unwrap();
+    assert_eq!(lookup(&scope)["correlation"], "ambiguous");
+}
+
+#[test]
+fn attempt_replays_only_same_connection_facts_across_rotation_and_budget_fallback() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("audit.jsonl");
+    let writer = writer(&path, 1);
+    let attempt = "a".repeat(32);
+    let scope = crate::RequestScope {
+        instance_id: "selected".into(),
+        runtime_id: "after-restart".into(),
+        client_connection_id: "diagnostic".into(),
+        sandbox_run: None,
+    };
+    let record = |name, kind, conn: &str, mut details: Value| {
+        let mut event = Event::new(name, kind, Severity::Low, "fixture");
+        event.request_id = Some(ID.into());
+        event.agent = Some("alice".into());
+        details["connection_id"] = json!(conn);
+        event.details = details.into();
+        event.bind_request_scope("selected", "original", conn, None);
+        event.encode_at(time::OffsetDateTime::UNIX_EPOCH).unwrap()
+    };
+    let arrival = record(
+        "coord.send_received",
+        Kind::Coord,
+        "client",
+        json!({"attempt_id":attempt}),
+    );
+    let progress = record(
+        "coord.publish_progress",
+        Kind::Coord,
+        "client",
+        json!({"attempt_id":attempt,"stage":"read_body","elapsed_ms":20,"cancelled":true}),
+    );
+    fs::write(
+        writer::backup(&path, &1.into()),
+        format!("{arrival}\n{progress}\n"),
+    )
+    .unwrap();
+    let outcome = record(
+        "traffic.request_outcome",
+        Kind::Traffic,
+        "client",
+        json!({"status":502,"decision":"error","coverage":"local_endpoint"}),
+    );
+    let unrelated = record(
+        "agent.api_response",
+        Kind::Agent,
+        "other",
+        json!({"status":503}),
+    );
+    for n in [0, LINK_REPLAY_BYTES + 1] {
+        let mut padding: Value = serde_json::from_str(&row(0)).unwrap();
+        padding["details"]["padding"] = json!("a".repeat(n));
+        fs::write(&path, format!("{unrelated}\n{outcome}\n{padding}\n")).unwrap();
+        let data = writer.explain_attempt(&attempt, "alice", &scope).unwrap();
+        let result: Value = serde_json::from_str(&data.render_json(false).unwrap()).unwrap();
+        assert_eq!(result["diagnoses"][0]["id"], "coord.publish_interrupted");
+        assert_eq!(result["events"].as_array().unwrap().len(), 2);
+        assert_eq!(result["facts"].as_array().unwrap().len(), 3);
+    }
 }

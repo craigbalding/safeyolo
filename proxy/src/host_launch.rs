@@ -98,6 +98,44 @@ fn default_name(workspace: &Path) -> String {
     }
 }
 
+/// Scripted project launch uses the same saved-agent option checks as the
+/// ordinary terminal path. Explicit runtime selections cannot be ignored.
+pub(crate) fn project_agent(
+    args: &[String],
+    name: &str,
+) -> Result<(host_agents::Agent, bool), Error> {
+    let options = Options::parse(args)?;
+    let inventory = host_agents::list()?;
+    let agent = inventory
+        .iter()
+        .find(|agent| agent.name == name)
+        .ok_or("selected project agent is unavailable")?;
+    let workspace = host_boot::workspace(
+        Path::new(
+            agent
+                .folder
+                .as_deref()
+                .ok_or("selected project agent has no workspace")?,
+        ),
+        options.allow_unowned || agent.dangerously_allow_unowned,
+    )?;
+    let script = options
+        .harness
+        .as_deref()
+        .map(|harness| {
+            harness_setup(&host_platform::config_dir(), harness).map(|(script, _)| script)
+        })
+        .transpose()?;
+    let (_, selected) = select(&options, &workspace, script.as_deref())?;
+    let agent = selected.ok_or("project launch requires the selected existing agent")?;
+    if let Some(requested) = &options.authentication
+        && agent.authentication.as_ref() != Some(requested)
+    {
+        return Err("requested authentication differs from the saved project agent; select it through agent auth in this same instance before starting".into());
+    }
+    Ok((agent, options.allow_unowned))
+}
+
 fn matches(agent: &host_agents::Agent, workspace: &Path, script: Option<&Path>) -> bool {
     agent
         .folder
@@ -547,22 +585,7 @@ pub(crate) async fn select_codex_login(agent: &host_agents::Agent) -> Result<(),
 }
 
 pub(crate) fn harness_setup(root: &Path, harness: &str) -> Result<(PathBuf, &'static str), Error> {
-    let (script, client) = match harness {
-        "claude" => ("claude-host-setup.sh", "Claude"),
-        "codex" => ("codex-host-setup.sh", "Codex"),
-        _ => {
-            return Err(format!(
-                "no shipped first-launch setup for harness {harness}; available: claude, codex"
-            )
-            .into());
-        }
-    };
-    let path = root
-        .join("assets/contrib")
-        .join(script)
-        .canonicalize()
-        .map_err(|error| phase("shipped harness setup", error))?;
-    Ok((path, client))
+    crate::host_harness::setup(root, harness)
 }
 
 pub(crate) async fn run(args: &[String]) -> Result<i32, Error> {
@@ -679,9 +702,12 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
         && std::io::stdout().is_terminal()
         && !crate::operator_output::json_requested();
     let harness = if let Some(harness) = options.harness.as_deref() {
-        harness
+        crate::host_harness::named(harness)
     } else if let Some(agent) = &existing {
-        host_client_auth::client(agent)?
+        agent
+            .host_script
+            .as_deref()
+            .and_then(|path| crate::host_harness::installed(&root, Path::new(path)))
     } else {
         if !terminal {
             return Err(cli_spec::UsageError(cli_spec::template(
@@ -693,22 +719,36 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
         }
         println!("{}", cli_spec::template("launch", "harness", &[]));
         match cli_spec::choose("launch", "harness", &[], None)?.as_deref() {
-            Some("1") => "claude",
-            Some("2") => "codex",
+            Some("1") => crate::host_harness::named("claude"),
+            Some("2") => crate::host_harness::named("codex"),
+            Some("3") => crate::host_harness::named("pi"),
             _ => {
                 println!("{}", cli_spec::template("launch", "cancelled_new", &[]));
                 return Ok(0);
             }
         }
     };
-    let (script, _) = harness_setup(&root, harness)?;
-    let client = if harness == "claude" {
-        "Claude Code"
+    let script = if let Some(harness) = harness {
+        harness_setup(&root, harness.name)?.0
     } else {
-        "Codex"
+        PathBuf::from(
+            existing
+                .as_ref()
+                .and_then(|agent| agent.host_script.as_deref())
+                .ok_or(
+                    "saved agent has no harness setup; configure its --host-script before launch",
+                )?,
+        )
     };
+    let client = harness.map_or("configured command", |h| h.label);
+    let gateway_supported = harness.is_some_and(|h| h.authentication.contains(&"host-vault"));
+    let harness = harness.map_or("custom", |h| h.name);
+    if options.authentication.as_deref() == Some("host-vault") && !gateway_supported {
+        return Err(format!("{client} launch uses its saved client configuration. Automatic host-vault setup is unavailable for this harness; select --authentication client and configure its provider in the client").into());
+    }
     let saved_gateway = existing
         .as_ref()
+        .filter(|_| gateway_supported)
         .map(|agent| {
             crate::coding_client::selected(
                 &root.join("agents").join(&agent.name).join("home"),
@@ -742,12 +782,22 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
                 })
             })
     });
+    if authentication.is_none() && !gateway_supported {
+        authentication = Some("client".into());
+    }
     if !terminal && (create || repair || authentication.is_none()) {
         return Err(cli_spec::UsageError("Agent setup needs a terminal for workspace consent. Use complete agent create/start commands for automation.".into()).into());
     }
     let command = host_lifecycle::current_instance_command()?;
+    // Installation remains noninteractive. A fresh public launch makes the
+    // instance-wide policy choice before agent setup or ordinary traffic.
+    let first_policy = create && crate::policy_setup::fresh(&host_platform::config_path())?;
+    if first_policy && !crate::policy_setup::command(&host_platform::config_path(), &[]).await? {
+        return Ok(0);
+    }
     let saved_host_binding = existing
         .as_ref()
+        .filter(|_| gateway_supported)
         .map(|agent| host_client_auth::saved_host_binding(agent, harness))
         .transpose()?
         .unwrap_or(false);
@@ -901,6 +951,34 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
         host_client_auth::ready(&agent).await?;
     }
     let previous = host_lifecycle::runtime(&agent).await?;
+    // Reconcile activation on the first attempt and after interrupted setup,
+    // using the existing launch record rather than a second setup-state file.
+    if first_policy || previous["launch_id"].is_null() {
+        // Setup saves this agent in the policy. A running proxy can still be
+        // waiting for its watcher to load that write; observe activation rather
+        // than refusing a valid setup or replaying a policy mutation.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(
+                    crate::cli_spec::template("policy_setup", "apply_uncertain", &[]).into(),
+                );
+            }
+            let policy = crate::native_client::admin(
+                &host_platform::config_path(),
+                "/admin/policy/baseline",
+                hyper::Method::GET,
+                serde_json::Value::Null,
+                remaining,
+            )
+            .await?;
+            if policy["status"] == "active" && policy["saved_matches_active"] == true {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50).min(remaining)).await;
+        }
+    }
     let started = start(&agent);
     tokio::pin!(started);
     tokio::select! {

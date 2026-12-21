@@ -22,3 +22,14 @@ stage_coord_native() {
     fi
     "$coord_host" stage-runtime "$agent_home" "$coord_guest"
 }
+
+# Register MCP after this caller has staged the checked runtime. Keep direct
+# bootstrap responsible for its own staging instead of trusting a saved flag.
+stage_coord_mcp() {
+    local agent_home=$1 harness=$2
+    shift 2
+    install -m 0755 "$SCRIPT_DIR/safeyolo-coord-mcp-launcher.sh" \
+        "$agent_home/.safeyolo/safeyolo-coord-mcp-launcher"
+    "$coord_host" stage-mcp "$agent_home" "$harness" "$@"
+    echo "coord-mcp-bootstrap: $harness runtime staged at $agent_home/.safeyolo/"
+}

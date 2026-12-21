@@ -370,7 +370,9 @@ fn keeps_unknown_string_annotations_and_unconsumed_object_fields() {
         "$serde_json::private::RawValue",
     ] {
         for (is_index, pointer) in [
+            (true, "/annotations"),
             (true, "/manifests/0/annotations"),
+            (false, "/annotations"),
             (false, "/config/annotations"),
             (false, "/layers/0/annotations"),
         ] {
@@ -379,7 +381,24 @@ fn keeps_unknown_string_annotations_and_unconsumed_object_fields() {
             } else {
                 &release.children[0]
             };
-            let raw = serde_json::to_string(&json!({key: "123"})).unwrap();
+            let mut annotations = original
+                .pointer(pointer)
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            annotations.as_object_mut().unwrap().remove(key);
+            // Put the library-private name first, with the remaining required
+            // annotations after it. Authored string keys have no token meaning.
+            let rest = serde_json::to_string(&annotations).unwrap();
+            let comma = if annotations.as_object().unwrap().is_empty() {
+                ""
+            } else {
+                ","
+            };
+            let raw = format!(
+                r#"{{{}:"123"{comma}{}"#,
+                serde_json::to_string(key).unwrap(),
+                &rest[1..]
+            );
             let bytes = wire_field(original, pointer, &raw);
             if is_index {
                 raw_index(&bytes).unwrap();
@@ -387,6 +406,92 @@ fn keeps_unknown_string_annotations_and_unconsumed_object_fields() {
                 release.raw_child(&bytes).unwrap();
             }
         }
+    }
+}
+
+#[test]
+fn ignores_extension_objects_without_reinterpreting_their_private_keys() {
+    let release = Release::new();
+    for (is_index, pointer) in [
+        (true, "/example.org~1extension"),
+        (true, "/manifests/0/example.org~1extension"),
+        (true, "/manifests/0/platform/example.org~1extension"),
+        (true, "/manifests/0/platform/annotations"),
+        (true, "/layers"),
+        (false, "/example.org~1extension"),
+        (false, "/manifests"),
+        (false, "/config/example.org~1extension"),
+        (false, "/config/platform"),
+        (false, "/layers/0/example.org~1extension"),
+    ] {
+        let original = if is_index {
+            &release.index
+        } else {
+            &release.children[0]
+        };
+        for raw in [
+            r#"{"$serde_json::private::RawValue":"not JSON"}"#,
+            r#"{"$serde_json::private::Number":"not a number"}"#,
+            r#"{"nested":[{"$serde_json::private::RawValue":{"arbitrary":true}}]}"#,
+        ] {
+            let bytes = wire_field(original, pointer, raw);
+            if is_index {
+                raw_index(&bytes).unwrap();
+            } else {
+                release.raw_child(&bytes).unwrap();
+            }
+        }
+        for raw in [r#"{"unterminated":"#, r#"[1,]"#, r#"{"bad":"\x00"}"#] {
+            let bytes = wire_field(original, pointer, raw);
+            let result = if is_index {
+                raw_index(&bytes).map(|_| ())
+            } else {
+                release.raw_child(&bytes).map(|_| ())
+            };
+            assert!(
+                result.is_err(),
+                "accepted malformed extension {pointer}: {raw}"
+            );
+        }
+    }
+    let mut invalid_utf8 = wire_field(
+        &release.index,
+        "/example.org~1extension",
+        r#""invalid UTF8""#,
+    );
+    let offset = invalid_utf8
+        .windows(12)
+        .position(|s| s == b"invalid UTF8")
+        .unwrap();
+    invalid_utf8[offset] = 0xff;
+    assert!(raw_index(&invalid_utf8).is_err());
+    let mut trailing = encode(&release.index);
+    trailing.extend_from_slice(b" null");
+    assert!(raw_index(&trailing).is_err());
+}
+
+#[test]
+fn descriptor_sizes_keep_their_actual_int64_tokens() {
+    let value = descriptor(ARCHIVE_MEDIA_TYPE, b"archive");
+    for (token, size) in [
+        ("-0", 0),
+        ("0", 0),
+        ("9223372036854775807", i64::MAX as u64),
+    ] {
+        let bytes = wire_field(&value, "/size", token);
+        let fields = parse_oci_object(&bytes, OciFields::Descriptor).unwrap();
+        assert_eq!(
+            Descriptor::parse(&fields, ARCHIVE_MEDIA_TYPE).unwrap().size,
+            size
+        );
+    }
+    for token in ["-1", "0.0", "-0.0", "0e0", "9223372036854775808"] {
+        let bytes = wire_field(&value, "/size", token);
+        let fields = parse_oci_object(&bytes, OciFields::Descriptor).unwrap();
+        assert!(
+            Descriptor::parse(&fields, ARCHIVE_MEDIA_TYPE).is_err(),
+            "{token}"
+        );
     }
 }
 
@@ -494,7 +599,7 @@ fn validates_actual_oras_1_3_4_layout_with_inferred_consumer_platforms() {
         })
         .unwrap();
     let descriptor = Descriptor::parse(
-        &serde_json::from_slice(&encode(release)).unwrap(),
+        &parse_oci_object(&encode(release), OciFields::Descriptor).unwrap(),
         INDEX_MEDIA_TYPE,
     )
     .unwrap();

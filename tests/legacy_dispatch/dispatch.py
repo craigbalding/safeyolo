@@ -689,7 +689,7 @@ def _used_definitions(texts: Sequence[str], definitions: Mapping[str, str]) -> t
 def _render_definitions(definitions: Sequence[tuple[str, str]]) -> list[str]:
     if not definitions:
         return []
-    lines = ["**SafeYolo terms used here:**"]
+    lines = ["**SafeYOLO terms**"]
     lines.extend(f"- `{term}` — {_markdown_text(explanation)}" for term, explanation in definitions)
     return [*lines, ""]
 
@@ -716,9 +716,9 @@ def render_dispatch(manifest: DispatchManifest) -> str | None:
         f"permalink: /{manifest.period.relative_path.with_suffix('').as_posix()}/",
         "---",
         "",
-        f"# SafeYolo Dispatch — {manifest.period.heading}",
+        f"# SafeYOLO Dispatch — {manifest.period.heading}",
         "",
-        "_Relay, SafeYolo's coordinator and editor, selected and synthesized this material from linked public evidence. Worker notes were treated as nominations, not publication copy._",
+        "_Relay, SafeYOLO's coordinator and editor, shares notable changes and why they matter._",
         "",
         *_render_definitions(_used_definitions(texts, definitions)),
     ]
@@ -750,18 +750,21 @@ def render_dispatch(manifest: DispatchManifest) -> str | None:
 
 
 def _render_item(item: ContentItem, *, heading_level: int) -> list[str]:
+    primary_evidence, *additional_evidence = item.evidence
     lines = [
-        f"{'#' * heading_level} {_markdown_text(item.title)}",
-        "",
-        f"**Attribution:** {_attribution_label(item.attribution)}",
+        f"{'#' * heading_level} [{_markdown_text(item.title)}]({primary_evidence.url})",
         "",
     ]
+    if item.attribution is not PublicAttribution.RELAY_SYNTHESIS:
+        lines.extend([f"**Attribution:** {_attribution_label(item.attribution)}", ""])
     if item.snippet is not None:
         lines.extend([_code_fence(item.snippet), ""])
-    lines.extend([_markdown_text(item.body), ""])
+    body = _markdown_text(item.body)
+    if additional_evidence:
+        body += f" ({_evidence_markdown(additional_evidence)})"
+    lines.extend([body, ""])
     if item.lesson is not None:
         lines.extend([f"**Lesson:** {_markdown_text(item.lesson)}", ""])
-    lines.extend([f"**Evidence:** {_evidence_markdown(item.evidence)}", ""])
     return lines
 
 

@@ -91,7 +91,7 @@ fn field(hash: &mut Context, value: &[u8]) {
 
 fn copy_directory(
     source: &File,
-    destination: &Path,
+    destination: Option<&Path>,
     hash: &mut Context,
     remaining: &mut u64,
     entries: &mut u64,
@@ -100,7 +100,7 @@ fn copy_directory(
         *entries = entries
             .checked_sub(1)
             .ok_or("job input exceeds max_input_entries")?;
-        let path = destination.join(OsStr::from_bytes(name.to_bytes()));
+        let path = destination.map(|p| p.join(OsStr::from_bytes(name.to_bytes())));
         let mut metadata = std::mem::MaybeUninit::<libc::stat>::uninit();
         if unsafe {
             libc::fstatat(
@@ -119,9 +119,11 @@ fn copy_directory(
             libc::S_IFDIR => {
                 hash.update(b"directory");
                 let child = open(source, &name, libc::O_RDONLY | libc::O_DIRECTORY)?;
-                fs::create_dir(&path)?;
-                fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
-                copy_directory(&child, &path, hash, remaining, entries)?;
+                if let Some(path) = &path {
+                    fs::create_dir(path)?;
+                    fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+                }
+                copy_directory(&child, path.as_deref(), hash, remaining, entries)?;
                 hash.update(b"end-directory");
             }
             libc::S_IFREG => {
@@ -137,12 +139,17 @@ fn copy_directory(
                     0o644
                 };
                 hash.update(&mode.to_be_bytes());
-                let mut output = OpenOptions::new()
-                    .create_new(true)
-                    .write(true)
-                    .mode(mode)
-                    .open(path)?;
-                output.set_permissions(fs::Permissions::from_mode(mode))?;
+                let mut output = path
+                    .map(|path| {
+                        let output = OpenOptions::new()
+                            .create_new(true)
+                            .write(true)
+                            .mode(mode)
+                            .open(path)?;
+                        output.set_permissions(fs::Permissions::from_mode(mode))?;
+                        Ok::<_, std::io::Error>(output)
+                    })
+                    .transpose()?;
                 let mut buffer = vec![0; 64 * 1024];
                 let mut file_hash = Context::new(&SHA256);
                 let mut file_bytes = 0u64;
@@ -154,7 +161,9 @@ fn copy_directory(
                     *remaining = remaining
                         .checked_sub(count as u64)
                         .ok_or("job input exceeds max_input_bytes")?;
-                    output.write_all(&buffer[..count])?;
+                    if let Some(output) = &mut output {
+                        output.write_all(&buffer[..count])?;
+                    }
                     file_bytes += count as u64;
                     file_hash.update(&buffer[..count]);
                 }
@@ -184,7 +193,9 @@ fn copy_directory(
                     .checked_sub(target.len() as u64)
                     .ok_or("job input exceeds max_input_bytes")?;
                 field(hash, &target);
-                std::os::unix::fs::symlink(OsStr::from_bytes(&target), path)?;
+                if let Some(path) = path {
+                    std::os::unix::fs::symlink(OsStr::from_bytes(&target), path)?;
+                }
             }
             _ => {
                 return Err(
@@ -196,7 +207,7 @@ fn copy_directory(
     Ok(())
 }
 
-pub(super) fn copy(
+pub(crate) fn copy(
     source: Option<&Path>,
     destination: &Path,
     mut max_bytes: u64,
@@ -213,12 +224,45 @@ pub(super) fn copy(
             .open(source)?;
         copy_directory(
             &source,
-            destination,
+            Some(destination),
             &mut hash,
             &mut max_bytes,
             &mut max_entries,
         )?;
     }
+    Ok(super::hex(hash.finish().as_ref()))
+}
+
+/// Named checks can stage several adopted roots under one shared byte/entry budget.
+pub(crate) fn copy_selected(
+    source: &Path,
+    destination: &Path,
+    remaining: &mut u64,
+    entries: &mut u64,
+) -> Result<String, Error> {
+    fs::create_dir(destination)?;
+    let source = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(source)?;
+    let mut hash = Context::new(&SHA256);
+    hash.update(b"safeyolo-job-input-v1");
+    copy_directory(&source, Some(destination), &mut hash, remaining, entries)?;
+    Ok(super::hex(hash.finish().as_ref()))
+}
+
+pub(crate) fn digest_selected(
+    source: &Path,
+    remaining: &mut u64,
+    entries: &mut u64,
+) -> Result<String, Error> {
+    let source = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(source)?;
+    let mut hash = Context::new(&SHA256);
+    hash.update(b"safeyolo-job-input-v1");
+    copy_directory(&source, None, &mut hash, remaining, entries)?;
     Ok(super::hex(hash.finish().as_ref()))
 }
 

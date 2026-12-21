@@ -399,7 +399,7 @@ async fn grant(fixture: &Fixture, mut input: Value) -> Value {
 }
 
 fn inspect(id: &str) -> Value {
-    json!({"operation_id":id,"grant":"incident","target_id":WORKER_ID,"expected_run":null,"operation":{"action":"inspect"}})
+    json!({"purpose":"Inspect target support state","operation_id":id,"grant":"incident","target_id":WORKER_ID,"expected_run":null,"operation":{"action":"inspect"}})
 }
 
 #[tokio::test]
@@ -555,7 +555,17 @@ async fn local_metadata_requires_explicit_current_reader_and_never_executes() {
         403
     );
     let saved = f.source();
-    fs::write(f.root.path().join("policy.toml"), format!("{saved}\n[[authority_readers]]\ninstance_id='{INSTANCE}'\nagent_id='{HELPER_ID}'\nall_agents=false\nagent_ids=['{WORKER_ID}']\n")).unwrap();
+    let candidate = format!(
+        "{saved}\n[[authority_readers]]\ninstance_id='{INSTANCE}'\nagent_id='{HELPER_ID}'\nall_agents=false\nagent_ids=['{WORKER_ID}']\n"
+    );
+    fs::write(f.root.path().join("policy.toml"), &candidate).unwrap();
+    assert_eq!(
+        f.agent("helper", "POST", path, Some(json!({})))
+            .await
+            .status,
+        403
+    );
+    f.apply(&candidate).await;
     let source = fs::read(f.root.path().join("policy.toml")).unwrap();
     let read = f.agent("helper", "POST", path, Some(json!({}))).await;
     assert_eq!(read.status, 200, "{}", read.json());
@@ -571,7 +581,14 @@ async fn local_metadata_requires_explicit_current_reader_and_never_executes() {
         WORKER_ID
     );
     assert_eq!(fs::read(f.root.path().join("policy.toml")).unwrap(), source);
-    fs::write(f.root.path().join("policy.toml"), saved).unwrap();
+    fs::write(f.root.path().join("policy.toml"), &saved).unwrap();
+    assert_eq!(
+        f.agent("helper", "POST", path, Some(json!({})))
+            .await
+            .status,
+        200
+    );
+    f.apply(&saved).await;
     assert_eq!(
         f.agent("helper", "POST", path, Some(json!({})))
             .await
@@ -597,6 +614,174 @@ fn lock_target_setup(fixture: &Fixture) -> fs::File {
     lock
 }
 
+#[test]
+fn support_reads_keep_active_authority_without_saved_source() {
+    if std::env::var_os("SAFEYOLO_SUPPORT_POLICY_TEST_CHILD").is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "support_reads_keep_active_authority_without_saved_source",
+                "--nocapture",
+            ])
+            .env("SAFEYOLO_SUPPORT_POLICY_TEST_CHILD", "1")
+            .output()
+            .unwrap();
+        print!("{}", String::from_utf8_lossy(&output.stdout));
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(check_support_reads_without_saved_source());
+}
+
+async fn check_support_reads_without_saved_source() {
+    // The existing #2098 instrumented build can also run this exact target.
+    // Setup must produce known read and compile events before zero-read phases.
+    let accounting = std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_LOG");
+    for diagnostic in [false, true] {
+        let f = fixture().await;
+        let _support = support_run(&f, RUN);
+        if accounting.is_some() {
+            // This test runs alone in its child process.
+            unsafe {
+                std::env::set_var(
+                    "SAFEYOLO_POLICY_ACCOUNTING_SOURCE",
+                    f.root.path().join("policy.toml"),
+                );
+            }
+        }
+        let mut selected = proposal();
+        if diagnostic {
+            selected["grant"]["diagnostics"] = json!({"audit":false,"runtime":true,
+                "rooms":[],"system_categories":[],"snapshot":false,
+                "history":{"since":null,"until":null,"future":true}});
+        }
+        grant(&f, selected).await;
+        let source = format!(
+            "{}\n[[authority_readers]]\ninstance_id='{INSTANCE}'\nagent_id='{HELPER_ID}'\nall_agents=true\nagent_ids=[]\n",
+            f.source()
+        );
+        f.apply(&source).await;
+        if !diagnostic {
+            let result = f
+                .agent(
+                    "helper",
+                    "POST",
+                    "/support/operations",
+                    Some(inspect("active-read")),
+                )
+                .await;
+            assert_eq!(result.status, 200, "{}", result.json());
+            assert_eq!(result.json()["state"], "completed", "{}", result.json());
+        }
+        for phase in ["active", "rejected", "missing"] {
+            if phase == "rejected" {
+                // This invalid removal cannot replace the last working generation.
+                fs::write(f.root.path().join("policy.toml"), "support_grants = [").unwrap();
+                assert_eq!(
+                    f.admin(
+                        "PUT",
+                        "/admin/policy/baseline",
+                        Some(json!({"source":"support_grants = ["}))
+                    )
+                    .await
+                    .status,
+                    400
+                );
+            } else if phase == "missing" {
+                fs::remove_file(f.root.path().join("policy.toml")).unwrap();
+            }
+            let before = accounting
+                .as_ref()
+                .map(|path| fs::read_to_string(path).unwrap());
+            if let Some(before) = &before {
+                for kind in ["read", "parse", "compile"] {
+                    assert!(
+                        before
+                            .lines()
+                            .any(|line| line.split('\t').nth(2) == Some(kind)),
+                        "missing known {kind} control"
+                    );
+                }
+            }
+            for _ in 0..3 {
+                for path in ["/support/grants", "/support/diagnostics"] {
+                    let result = f.agent("helper", "GET", path, None).await;
+                    assert_eq!(result.status, 200, "{phase}: {}", result.json());
+                }
+                assert_eq!(
+                    f.admin("GET", "/admin/support-grants", None).await.status,
+                    200
+                );
+                let metadata = f
+                    .agent(
+                        "helper",
+                        "POST",
+                        "/support/authority/metadata",
+                        Some(json!({})),
+                    )
+                    .await;
+                assert_eq!(metadata.status, 200, "{phase}: {}", metadata.json());
+                if diagnostic {
+                    let result = f
+                        .agent(
+                            "helper",
+                            "POST",
+                            "/support/diagnostics/query",
+                            Some(json!({"operation_id":"active-read","grant":"incident"})),
+                        )
+                        .await;
+                    assert_eq!(result.status, 200, "{phase}: {}", result.json());
+                } else {
+                    let result = f
+                        .agent("helper", "GET", "/support/operations/active-read", None)
+                        .await;
+                    assert_eq!(result.status, 200, "{phase}: {}", result.json());
+                    let detail = f
+                        .admin(
+                            "POST",
+                            "/admin/support-operations/read",
+                            Some(json!({"operation_id":"active-read","current":true})),
+                        )
+                        .await;
+                    assert_eq!(detail.status, 200, "{phase}: {}", detail.json());
+                    assert_ne!(
+                        detail.json()["current_target"]["availability"],
+                        "unavailable"
+                    );
+                }
+            }
+            if let (Some(path), Some(before)) = (&accounting, before) {
+                let after = fs::read_to_string(path).unwrap();
+                assert!(after.starts_with(&before));
+                let events: Vec<_> = after[before.len()..]
+                    .lines()
+                    .filter(|line| {
+                        matches!(line.split('\t').nth(2), Some("read" | "parse" | "compile"))
+                    })
+                    .collect();
+                assert!(
+                    events.is_empty(),
+                    "{phase}: authorization policy I/O or compilation: {events:?}"
+                );
+                println!(
+                    "support authorization: diagnostics={diagnostic}, phase={phase}, \
+                     read=0, parse=0, compile=0; positive read/parse/compile controls passed"
+                );
+            }
+        }
+        f.stop().await;
+    }
+}
+
 #[tokio::test]
 async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
     let f = fixture().await;
@@ -609,11 +794,58 @@ async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
     assert_eq!(discovered.json()["grants"].as_array().unwrap().len(), 1);
     // This fixture has no Coord room, NATS client or participating target.
     let input = inspect("diagnose-1");
+    let purpose = input["purpose"].clone();
+    let mut missing_purpose = input.clone();
+    missing_purpose.as_object_mut().unwrap().remove("purpose");
+    let invalid = f
+        .agent(
+            "helper",
+            "POST",
+            "/support/operations",
+            Some(missing_purpose),
+        )
+        .await;
+    assert_eq!(invalid.status, 400);
+    assert!(
+        invalid.json()["error"]
+            .as_str()
+            .unwrap()
+            .contains("purpose")
+    );
+    for purpose in [
+        json!(""),
+        json!("   "),
+        json!("x".repeat(501)),
+        json!("Inspect\ntarget"),
+        json!("Inspect\ttarget"),
+        Value::Null,
+        json!(1),
+    ] {
+        let mut invalid = input.clone();
+        invalid["purpose"] = purpose;
+        let refused = f
+            .agent("helper", "POST", "/support/operations", Some(invalid))
+            .await;
+        assert_eq!(refused.status, 400, "{}", refused.json());
+        assert!(
+            refused.json()["error"]
+                .as_str()
+                .unwrap()
+                .contains("purpose")
+        );
+    }
+    assert_eq!(
+        f.agent("helper", "GET", "/support/operations/diagnose-1", None)
+            .await
+            .status,
+        404
+    );
     let first = f
         .agent("helper", "POST", "/support/operations", Some(input.clone()))
         .await;
     assert_eq!(first.status, 200, "{}", first.json());
     let receipt = first.json();
+    assert_eq!(receipt["agent_stated_purpose"], purpose);
     assert_eq!(receipt["state"], "completed");
     assert_eq!(receipt["result"]["runtime_state"], "stopped");
     assert_eq!(receipt["result"]["guest_exec_state"], "unavailable");
@@ -630,6 +862,34 @@ async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
             .await
             .json(),
         receipt
+    );
+    let mut conflicting_purpose = input.clone();
+    conflicting_purpose["purpose"] = json!("A different support action");
+    assert_eq!(
+        f.agent(
+            "helper",
+            "POST",
+            "/support/operations",
+            Some(conflicting_purpose)
+        )
+        .await
+        .status,
+        409
+    );
+    let mut maximum_purpose = inspect("maximum-purpose");
+    maximum_purpose["purpose"] = json!("界".repeat(500));
+    let maximum = f
+        .agent(
+            "helper",
+            "POST",
+            "/support/operations",
+            Some(maximum_purpose.clone()),
+        )
+        .await;
+    assert_eq!(maximum.status, 200, "{}", maximum.json());
+    assert_eq!(
+        maximum.json()["agent_stated_purpose"],
+        maximum_purpose["purpose"]
     );
     let mcp = safeyolo_proxy::coord_tools::Client {
         socket: Some(f.root.path().join("helper.sock")),
@@ -666,6 +926,7 @@ async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
         })
         .unwrap();
     let mut abandoned: Value = serde_json::from_slice(&fs::read(&private).unwrap()).unwrap();
+    assert_eq!(abandoned["agent_stated_purpose"], purpose);
     abandoned["state"] = json!("running");
     abandoned["result"] = Value::Null;
     fs::write(private, abandoned.to_string()).unwrap();
@@ -796,6 +1057,10 @@ async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
         );
         assert_eq!(selected[0]["details"]["initiator"]["agent_id"], HELPER_ID);
         assert_eq!(selected[0]["details"]["target_id"], WORKER_ID);
+        assert_eq!(selected[0]["details"]["agent_stated_purpose"], purpose);
+        if phase == "started" {
+            assert_eq!(selected[0]["severity"], "low");
+        }
         assert_eq!(
             selected[0]["details"]["grant_revision"],
             applied["revision"]
@@ -806,6 +1071,13 @@ async fn standing_inspection_is_target_scoped_and_receipts_never_replay() {
             .iter()
             .any(|event| event["event"] == "agent.support_operation_denied")
     );
+    for denied in events
+        .iter()
+        .filter(|event| event["event"] == "agent.support_operation_denied")
+    {
+        assert_eq!(denied["details"]["agent_stated_purpose"], purpose);
+        assert_eq!(denied["severity"], "high");
+    }
     drop(backend);
     let _replacement = support_run(&f, "fedcba9876543210fedcba9876543210");
     let recovered = f
@@ -887,7 +1159,14 @@ fn support_inspection_keeps_the_blocking_pool_available() {
 
 #[tokio::test]
 async fn current_authority_and_target_are_checked_after_the_lifecycle_lock() {
-    for change in ["narrow", "revoke", "expire", "rebind"] {
+    for change in [
+        "narrow",
+        "revoke",
+        "expire",
+        "rebind",
+        "saved-revoke",
+        "missing-source",
+    ] {
         let f = fixture().await;
         let _backend = support_run(&f, RUN);
         let mut input = proposal();
@@ -903,7 +1182,10 @@ async fn current_authority_and_target_are_checked_after_the_lifecycle_lock() {
         let target = f.root.path().join("agents/worker");
         let lock = lock_target_setup(&f);
         let mut operation = inspect("queued-operation");
-        operation["operation"] = json!({"action":"lifecycle","operation":"stop_sandbox"});
+        let saved_only = matches!(change, "saved-revoke" | "missing-source");
+        if !saved_only {
+            operation["operation"] = json!({"action":"lifecycle","operation":"stop_sandbox"});
+        }
         let response = {
             let pending = f.agent("helper", "POST", "/support/operations", Some(operation));
             tokio::pin!(pending);
@@ -928,6 +1210,14 @@ async fn current_authority_and_target_are_checked_after_the_lifecycle_lock() {
                 );
             }
             match change {
+                "saved-revoke" => {
+                    let mut source = f.source().parse::<toml_edit::DocumentMut>().unwrap();
+                    source.remove("support_grants");
+                    fs::write(f.root.path().join("policy.toml"), source.to_string()).unwrap();
+                }
+                "missing-source" => {
+                    fs::remove_file(f.root.path().join("policy.toml")).unwrap();
+                }
                 "narrow" => {
                     let mut next =
                         json!({"expected_revision":applied["revision"],"grant":applied["after"]});
@@ -967,11 +1257,11 @@ async fn current_authority_and_target_are_checked_after_the_lifecycle_lock() {
         assert_eq!(response.status, 200, "{}", response.json());
         assert_eq!(
             response.json()["state"],
-            "refused",
+            if saved_only { "completed" } else { "refused" },
             "{change}: {}",
             response.json()
         );
-        assert_eq!(response.json()["completion_verified"], false);
+        assert_eq!(response.json()["completion_verified"], saved_only);
         assert!(
             !target.join("runtime.json").exists(),
             "{change} caused a runtime mutation"
@@ -981,8 +1271,25 @@ async fn current_authority_and_target_are_checked_after_the_lifecycle_lock() {
     }
 }
 
-#[tokio::test]
-async fn a_lost_http_reply_preserves_the_admitted_operation_without_replay() {
+#[test]
+fn a_lost_http_reply_preserves_the_admitted_operation_without_replay() {
+    // The unoptimized Admin receipt reader exceeds the default libtest stack.
+    // Keep the observed eight-MiB stack requirement local to this fixture.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(check_lost_http_reply())
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+async fn check_lost_http_reply() {
     let f = fixture().await;
     let _backend = support_run(&f, RUN);
     let mut selected = proposal();
@@ -991,6 +1298,7 @@ async fn a_lost_http_reply_preserves_the_admitted_operation_without_replay() {
     let lock = lock_target_setup(&f);
     let mut input = inspect("lost-reply");
     input["operation"] = json!({"action":"lifecycle","operation":"stop_sandbox"});
+    let purpose = input["purpose"].clone();
     {
         let pending = f.agent("helper", "POST", "/support/operations", Some(input.clone()));
         tokio::pin!(pending);
@@ -1035,6 +1343,26 @@ async fn a_lost_http_reply_preserves_the_admitted_operation_without_replay() {
     };
     assert_eq!(receipt["state"], "completed", "{receipt}");
     assert_eq!(receipt["result"]["runtime_state"], "stopped");
+    assert_eq!(receipt["agent_stated_purpose"], purpose);
+    let operator_list = f
+        .admin("POST", "/admin/support-operations/list", Some(json!({})))
+        .await;
+    assert_eq!(operator_list.status, 200, "{}", operator_list.json());
+    assert_eq!(
+        operator_list.json()["receipts"][0]["agent_stated_purpose"],
+        purpose
+    );
+    for current in [false, true] {
+        let detail = f
+            .admin(
+                "POST",
+                "/admin/support-operations/read",
+                Some(json!({"operation_id":"lost-reply","current":current})),
+            )
+            .await;
+        assert_eq!(detail.status, 200, "{}", detail.json());
+        assert_eq!(detail.json()["receipt"]["agent_stated_purpose"], purpose);
+    }
     assert_eq!(
         f.agent("helper", "POST", "/support/operations", Some(input))
             .await

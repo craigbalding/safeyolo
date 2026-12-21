@@ -35,7 +35,7 @@ impl StartupTimings {
             serde_json::json!({
                 "component": self.component,
                 "stage": stage,
-                "source": env!("SAFEYOLO_BUILD_REVISION"),
+                "source": crate::build_revision(),
                 "profile": env!("SAFEYOLO_BUILD_PROFILE"),
                 "pid": std::process::id(),
                 "elapsed_seconds": now.duration_since(self.began).as_secs_f64(),

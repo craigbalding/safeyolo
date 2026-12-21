@@ -30,6 +30,94 @@ unresolved. Invalid syntax, an unsupported schema, conflicting contributions,
 cycles and content mismatches are invalid. Diagnostics identify the source
 reference and relevant native field when available.
 
+## Launch from a project checkout
+
+On the owning host, select an existing instance with its proxy running. From
+the project directory, use the normal launch entry point:
+
+```sh
+safeyolo agent launch
+```
+
+Launch checks only `.safeyolo/project.toml` directly inside the selected workspace.
+It does not search parent directories, read a repository's instance selector or
+select another worktree. Without a manifest, ordinary harness setup continues.
+Use `--no-project` to select ordinary launch explicitly. The existing
+`--instance-dir PATH` or `--config FILE` selection remains authoritative.
+
+For a project, the terminal resolves missing local values and offers numbered
+selections for existing agents. The summary distinguishes fixed requirements,
+source defaults and private local selections. Fixed requirements cannot change
+through a local override. Optional typed overrides use `--set SETTING=VALUE`;
+for the memory requirement shown below, `--set memory=1024` selects 1024 MiB.
+External source directories and local service definitions must already be
+available. Launch does not acquire them with ambient credentials.
+
+Review shows the policy owner's resulting authority, including inherited
+permissions, shared scope, credential custody and coverage limits. Complete
+control-source changes remain available separately from effective policy changes;
+source explanations are proposed data. Choose approve, decline, defer or cancel
+in the terminal. Deferral and cancellation leave a prepared review pending and
+apply no authority. A source change while approval is pending requires a fresh
+review. The policy owner also revalidates the current authority base.
+
+Private choices and the selected source path are retained with the canonical
+project review. An unchanged adopted setup and application-only edits reuse
+valid choices without another setup decision. If another directory has the same
+project name, launch requires an explicit `--project-name NAME` before updating
+that deployment. If controls, target and bindings are unchanged, that explicit
+selection reuses the adoption without another permission prompt. Names and
+copied source do not confer ownership.
+
+After adoption, launch prepares and starts multiple agents and optional factories
+through the same owner as `project prepare` and `project run`. A single ordinary
+agent retains its ordinary launch owner. Bind each declared role with `--agent
+ROLE=EXISTING`. Use `--room LOGICAL=LOCAL` to select a local Factory room or bind
+a committed brief to its room. Launch retains these choices with the review.
+Repeated launch reuses healthy roles and durable identities. Brief seeding
+preserves later live operator edits. Explicit brief replacement still uses
+`project brief` with the expected revision.
+
+Fresh Factory role checkpoints require the existing `--confirm-fresh-identity`
+selection. Adoption does not supply that selection. New agent identities use the
+existing setup owner. Configuration and service-definition changes retain their
+existing owners. A failed preparation or start retains the completed adoption
+and reports the reached lifecycle stage and next action for the same deployment.
+JSON contains one result with the lifecycle observation in `runtime`. Adoption,
+prepared content, running state and readiness remain distinct. After an
+interruption, inspect that deployment and its named diagnostics before resuming
+launch with the retained operation ID; healthy roles and live work are preserved.
+
+For automation, select the manifest, private bindings and existing agents
+explicitly. With a manifest at `/operator/project/.safeyolo/project.toml`, private
+bindings at `/operator/private/bindings.toml`, an instance at `/operator/instance`
+and logical role `worker` bound to existing agent `alice`, review without
+adopting or starting:
+
+```sh
+safeyolo --instance-dir /operator/instance agent launch --project /operator/project/.safeyolo/project.toml --bindings /operator/private/bindings.toml --agent worker=alice --review-only --json
+```
+
+JSON reports source findings separately from authority and runtime observations.
+Noninteractive execution never waits for a prompt. `--decision approve`,
+`--decision reject` or `--decision defer` selects an explicit decision through the
+same owner. Missing inputs are returned before review or startup. Existing
+`project check`, `review`, `adopt`, `show` and approval APIs remain available.
+
+Launch prints the original `req-` operation ID before submitting review. If the
+reply or terminal is lost, keep the same instance and resume with that ID. For
+an original ID `req-11111111111111111111111111111111`, inspect the retained review
+without deciding or starting:
+
+```sh
+safeyolo --instance-dir /operator/instance agent launch --operation-id req-11111111111111111111111111111111 --review-only --json
+```
+
+The command reads the canonical review and carries its source, choices and exact
+target forward. Changed selections cannot retarget it. It does not repeat an
+unknown effect. If a completed adoption differs from current policy, launch
+reports that difference and requires a fresh current review before starting.
+
 ## Manifest and source roots
 
 The manifest composes files rather than restating native schemas:
@@ -279,8 +367,8 @@ safeyolo --instance-dir /operator/instance project adopt APPROVAL_ID
 This explicit operator action uses the existing policy approval and
 save/activation transaction. Ordinary `approvals show`, `explain`, `approve` and
 `reject` remain available. Omit adoption to defer. JSON output uses `--json`.
-Project commands do not start an agent, apply running mounts or launch a Factory.
-Those effects retain their setup/start owners.
+Review and adoption do not start an agent, apply running mounts or launch a
+Factory. The preparation and run commands below use the existing lifecycle owners.
 
 The default scope is `agents`. Top-level host requests become requests for each
 explicitly bound agent. A logical agent's native settings affect only its chosen
@@ -357,3 +445,144 @@ budget consumption, live briefs, expiry, revocation or later owner decisions.
 Resource and live-brief references are retained local selections for their
 lifecycle consumers; project adoption does not acquire a lease or replace a
 live brief.
+
+## Compare, update and retire a deployment
+
+The private local binding retains a deployment ID across deliberate definition
+updates. Coord records whether project preparation created or referenced each
+brief room, atomically with room registration. Status reports that origin and
+the current room identity. Repeated preparation preserves the original fact;
+retiring and readopting the same name creates a new deployment binding. Missing
+origin observations are reported as unavailable.
+
+On the owning host, select the same instance and local deployment name used
+for adoption. For the `project` deployment in `/operator/instance`, run:
+
+```sh
+safeyolo --instance-dir /operator/instance project status project
+safeyolo --instance-dir /operator/instance project status project --json
+```
+
+Status compares the recorded source manifest with the retained portable
+definition and resolved candidate. It also reports current saved/active policy,
+changed contributed fields, durable agent bindings, running configuration and
+pending restarts. Service versions, Factory observations and live brief
+revisions come from their existing owners. Failed or unresolved source reads
+are unavailable observations, not evidence that the definition is unchanged.
+Use `--manifest FILE` or `--bindings FILE` to inspect another checkout or local
+selection without applying it.
+
+An application-code edit does not change the control identity. Current list
+data and live briefs can change through their owners without project
+readoption. Status reports those observations separately. Changes to a fixed
+definition or an authorised local binding still need a deliberate review.
+
+To update controls, edit the source and use the existing review/adopt or
+interactive launch workflow. Select the local deployment explicitly when
+reviewing controls from another checkout. For an existing `project` deployment
+and its `worker` role bound to `alice`, select the manifest to review:
+
+```sh
+safeyolo --instance-dir /operator/instance project review /path/to/checkout/.safeyolo/project.toml --name project --agent worker=alice
+```
+
+Review reads the selected deployment's current revision and retains that base
+with the proposed controls. A copied directory name cannot select another
+deployment implicitly. Removed declarations are proposed policy changes;
+checkout and pull never apply them. Review preserves unrelated policy and
+later owner edits. A conflicting replacement names the changed field and
+requires reconciliation through the policy owner. Shared contributions remain
+when a deployment withdraws them. A deliberate shared change identifies its
+affected adopted consumers before the decision.
+
+To retire the selected deployment, use:
+
+```sh
+safeyolo --instance-dir /operator/instance project retire project
+```
+
+In a terminal, retirement shows the policy change, shared consumers and retained
+state, then offers approval, refusal or deferral. In noninteractive mode it
+prepares a review; `project adopt APPROVAL_ID` applies that exact proposal.
+Retirement withdraws still-owned policy contributions and removes the selected
+local project binding. Changed or shared fields remain with their current
+owners. Existing agents and services are references; their running processes,
+credentials and workspace data remain. Coord retains rooms, briefs and work
+history. Retirement does not undo external effects or delete another owner's
+state.
+
+Retirement prints its operation ID before submitting. If the reply is lost,
+inspect that original review with `approvals show`, or use
+`project retire project --operation-id req-ID` in the same instance. A completed
+retirement can be read through the original operation after its project binding
+has been removed. An uncertain result requires inspection before another
+effect.
+
+`project rollback NAME PRIOR_APPROVAL_ID` prepares a new review of a prior
+project definition. Current dependencies, policy and concurrency checks still
+apply. It does not replay the old decision, overwrite an intervening edit or
+renew an expired grant. Use its original operation ID after an interrupted
+reply, just as for retirement.
+
+## Prepare and run an adopted deployment
+
+On the owning host, keep the same instance and adopted project name. The
+following commands use the retained adopted controls, not the current checkout's
+control files. They use the existing agent setup, start and readiness paths.
+For the preceding `project` deployment, run:
+
+```sh
+safeyolo --instance-dir /operator/instance project prepare project
+safeyolo --instance-dir /operator/instance project run project --json
+```
+
+Preparation reuses the selected durable identities, homes, authentication
+choices and completed setup. A missing command uses the agent's saved host setup
+script. If setup is missing or fails, the result names the completed stage and
+the agent to inspect. Ordinary application-code edits need no new adoption.
+Unadopted control edits do not change preparation or running authority.
+
+An optional Factory definition binds each logical `roles.ROLE.agent` through
+the deployment's agent selections. Its exact Markdown and harness arguments use
+the existing immutable Factory snapshot, room grants and supervisor. Preparation
+starts no model. Run retains the Factory checkpoint guard. Use
+`--confirm-fresh-identity` only under the existing
+[fresh-identity conditions](factories.md). Repeated runs reuse healthy launches;
+they do not submit Work or another task. Existing Factory and agent diagnostics,
+stop and start commands remain available.
+
+The result separates adopted configuration, staged setup, current runtime and
+readiness. Fixed arguments, including a declared model, cannot be replaced by a
+local run option. Permitted resource defaults retain their selected value and
+origin. Saved settings that differ from a live launch require an explicit stop
+and start; preparation does not restart healthy agents. Missing or unverified
+authentication and named resource availability cannot establish readiness. A
+running client does not establish provider validity or a completed model request.
+When startup fails or is interrupted, inspect the named agent or Factory before
+repeating the command. Completed setup and current processes remain with their
+existing owners.
+
+### Committed and live briefs
+
+A brief is optional. During review, `--room LOGICAL=LOCAL` selects a local room
+for a Factory's logical room name or a committed brief definition name. To bind
+a brief definition called `context` to `project-work`, add
+`--room context=project-work` to the project review before adoption. Preparation
+creates that room when needed and seeds a missing brief at expected revision 0.
+Existing room access remains with Coord's membership owner. A `brief` requirement
+instead selects an existing live room brief through private local bindings.
+
+Preparation and reapplication preserve later live operator edits. To replace
+the room's brief deliberately with the currently adopted `context` bytes, first
+read the live revision. On the same host and instance, if that revision is 4:
+
+```sh
+safeyolo --instance-dir /operator/instance coord brief show project-work
+safeyolo --instance-dir /operator/instance project brief project context --expected-revision 4
+```
+
+The existing Coord owner records operator attribution and refuses a stale
+revision without changing the brief. The command prints a stable operation ID
+before writing. Repeating the exact replacement returns its original result;
+it does not overwrite a later live revision. A source change to the committed
+brief needs project review/adoption before those new bytes can be selected.

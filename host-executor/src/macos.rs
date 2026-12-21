@@ -27,6 +27,7 @@ mod filesystem;
 mod launch;
 mod network;
 mod processes;
+pub use processes::group_quiescent as process_group_has_no_live_members;
 // <spawn.h>; the pinned libc omits this macOS flag.
 const POSIX_SPAWN_SETSID: i16 = 0x0400;
 const DESCENDANT_BOUNDARY: &str = "EXPLICIT BROADER PROCESSES: fork/exec and posix_spawn descendants inherit Seatbelt and their per-job launchd resource coalition, including across group/session changes and intermediate-parent exit. Process count and resident memory are polled, not hard caps. Cancellation/deadline and restart cleanup use kernel generation-bound signals and coalition task accounting before releasing the reservation. Launchd and macOS 14.4 or later are required. The trusted launch helper is excluded from workload process and memory observations.";

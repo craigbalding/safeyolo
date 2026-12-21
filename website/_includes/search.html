@@ -1,0 +1,14 @@
+<dialog id="search" aria-label="Search SafeYOLO">
+  <form method="dialog">
+    <input type="search" aria-label="Search SafeYOLO" placeholder="Search pages, commands and flags" autocomplete="off" autofocus>
+    <button type="button" id="close-search">Close</button>
+  </form>
+  <div id="search-suggestions">
+    <span>Try</span>
+    {% assign site_search_terms = "credentials,approvals,Docker,coord" | split: "," %}
+    {% for term in site_search_terms %}<button type="button">{{ term }}</button>{% endfor %}
+  </div>
+  <p role="status"></p>
+  <div id="search-results"></div>
+  <div class="search-hints">↑ ↓ Navigate &nbsp; Enter Open &nbsp; Esc Close</div>
+</dialog>

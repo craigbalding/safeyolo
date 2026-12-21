@@ -31,6 +31,40 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Require a complete classified change
+        id: classify-change
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -o pipefail
+          git show "$BASE:scripts/select_ci_checks.py" |
+            python3 -I - --event pull_request --base "$BASE" --head "$HEAD" --output /dev/null
+          selection=$(python3 scripts/select_ci_checks.py --event pull_request \
+            --base "$BASE" --head "$HEAD" --output /dev/null)
+          native_workflow_changed=$(python3 -c 'import json,sys; print(str(json.load(sys.stdin)["native_workflow_changed"]).lower())' <<< "$selection")
+          printf 'native_workflow_changed=%s\n' "$native_workflow_changed" >> "$GITHUB_OUTPUT"
+          if [ "$native_workflow_changed" != true ]; then
+            python3 scripts/select_ci_checks.py --event pull_request \
+              --base "$BASE" --head "$HEAD" --output /dev/null --native-paths /dev/null
+          fi
+      - name: Install uv for native workflow classification
+        if: steps.classify-change.outputs.native_workflow_changed == 'true'
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.9.24"
+          enable-cache: false
+          prune-cache: true
+      - name: Classify changed native workflow inputs
+        if: steps.classify-change.outputs.native_workflow_changed == 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: >-
+          uv run --frozen --python 3.12 --only-group ci-selection python
+          scripts/select_ci_checks.py --event pull_request --base "$BASE" --head "$HEAD"
+          --output /dev/null --native-paths /dev/null
       - name: Print advisory and age findings
         env:
           GH_TOKEN: ${{ github.token }}

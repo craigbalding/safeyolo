@@ -233,8 +233,12 @@ pub struct RefreshRequest {
     endpoint: Secret,
     body: Secret,
     content_type: &'static str,
+    authorization: Option<Secret>,
 }
 impl RefreshRequest {
+    pub(crate) fn authorization(&self) -> Option<&Secret> {
+        self.authorization.as_ref()
+    }
     pub fn authority(&self) -> Authority {
         Authority::HostCredentialManagement
     }
@@ -287,6 +291,7 @@ impl RefreshRequest {
                 endpoint: Secret::new(credential.token_url.as_deref().unwrap()),
                 body,
                 content_type: "application/json",
+                authorization: None,
             };
         }
         let fields = [
@@ -317,6 +322,7 @@ impl RefreshRequest {
             endpoint: Secret::new(credential.token_url.as_deref().unwrap()),
             body: Secret::new(form),
             content_type: "application/x-www-form-urlencoded",
+            authorization: None,
         }
     }
 }
@@ -371,7 +377,13 @@ impl OAuthRefresh {
             return Ok(RefreshStart::NotNeeded(NotNeeded::MissingCredential));
         };
         let credential = snapshot.credential();
-        let reason = if credential.credential_type != "oauth2" {
+        let reason = if credential.github_app.is_some() {
+            if credential.is_expired(now)? {
+                None
+            } else {
+                Some(NotNeeded::NotExpired)
+            }
+        } else if credential.credential_type != "oauth2" {
             Some(NotNeeded::NotOAuth2)
         } else if credential
             .refresh_token
@@ -389,7 +401,23 @@ impl OAuthRefresh {
         if let Some(reason) = reason {
             return Ok(RefreshStart::NotNeeded(reason));
         }
-        let request = RefreshRequest::from_credential(credential);
+        let request = if let Some(app) = &credential.github_app {
+            let key = credential
+                .client_secret
+                .as_ref()
+                .ok_or(RefreshError::State)?;
+            let request = app
+                .token_request(key.expose_secret(), now.unix_timestamp())
+                .map_err(|_| RefreshError::State)?;
+            RefreshRequest {
+                endpoint: Secret::new(request.endpoint),
+                body: Secret::new(request.body),
+                content_type: "application/json",
+                authorization: Some(Secret::new(&*request.authorization)),
+            }
+        } else {
+            RefreshRequest::from_credential(credential)
+        };
         let (result, _) = watch::channel(None);
         let flight = Arc::new(Flight { result });
         flights.insert(name.to_owned(), flight.clone());
@@ -467,6 +495,7 @@ impl RefreshAttempt {
                 &response.body,
                 now,
                 self.snapshot.credential().subscription_client,
+                self.snapshot.credential().github_app.as_ref(),
             ) {
                 Err(error @ (RefreshError::Json | RefreshError::JsonEncoding)) => {
                     RefreshOutcome::Retained(RefreshFailure::from(error).with_response(&response))
@@ -597,10 +626,42 @@ fn decode_response(
     body: &[u8],
     now: OffsetDateTime,
     client: Option<SubscriptionClient>,
+    app: Option<&safeyolo_github_checks::App>,
 ) -> Result<TokenUpdate> {
     let text = decode_json_text(body)?;
     let mut value = crate::policy::parse_json(&text, false).map_err(|_| RefreshError::Json)?;
-    let result = decode_tokens(&mut value, now, client);
+    let result = if let Some(app) = app {
+        (|| {
+            app.validate_token_response(&value)
+                .map_err(|_| RefreshError::ResponseShape)?;
+            let expiry = OffsetDateTime::parse(
+                value["expires_at"]
+                    .as_str()
+                    .ok_or(RefreshError::ExpiryType)?,
+                &time::format_description::well_known::Rfc3339,
+            )
+            .map_err(|_| RefreshError::ExpiryType)?
+                - time::Duration::seconds(60);
+            if expiry <= now {
+                return Err(RefreshError::ExpiryRange);
+            }
+            let access = match value["token"].take() {
+                Value::String(s) => Secret::new(s),
+                _ => return Err(RefreshError::AccessTokenType),
+            };
+            Ok(TokenUpdate {
+                access,
+                refresh: None,
+                expiry: Some(
+                    expiry
+                        .format(&time::format_description::well_known::Rfc3339)
+                        .map_err(|_| RefreshError::ExpiryRange)?,
+                ),
+            })
+        })()
+    } else {
+        decode_tokens(&mut value, now, client)
+    };
     wipe_json(&mut value);
     result
 }

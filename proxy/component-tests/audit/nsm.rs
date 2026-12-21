@@ -79,6 +79,65 @@ fn record(event: Event) -> Value {
 }
 
 #[test]
+fn response_and_socket_progress_preserve_metadata_without_accepting_content() {
+    let mut event = flow("F1");
+    event.event = "traffic.response_progress".into();
+    event.details = json!({
+        "instance_id":"instance-a", "runtime_id":"runtime-1", "client_connection_id":"C1",
+        "phase":"terminal", "upstream_status":200, "prepared_status":403,
+        "headers_unix_ms":1700000000000_i64, "first_data_ms":1, "last_data_ms":3,
+        "elapsed_ms":5, "last_progress_age_ms":2,
+        "upstream_body_bytes":13, "downstream_body_bytes":7,
+        "upstream_protocol":"complete", "downstream_body":"complete", "client_receipt":"unknown"
+    })
+    .into();
+    let progress = record(event);
+    assert_eq!(progress["details"]["prepared_status"], 403);
+    assert_eq!(progress["details"]["upstream_body_bytes"], 13);
+    assert_eq!(progress["details"]["downstream_body_bytes"], 7);
+    assert!(is_scoped(&progress));
+    for (field, value) in [
+        ("client_receipt", json!("complete")),
+        ("last_data_ms", json!(6)),
+        ("last_progress_age_ms", json!(0)),
+        ("first_data_ms", Value::Null),
+        ("response_body", json!("synthetic-private-content")),
+        (
+            "headers",
+            json!({"authorization":"synthetic-private-header"}),
+        ),
+    ] {
+        let mut changed = progress.clone();
+        changed["details"][field] = value;
+        assert!(
+            parse_record(&changed.to_string()).is_err(),
+            "accepted {field}"
+        );
+    }
+    let mut socket = connection("C1", false);
+    let mut details = socket.details.json().unwrap();
+    details["socket_progress"] = json!({
+        "read_bytes":13,"written_bytes":7,"last_read_ms":1,"last_write_ms":3,
+        "read_eof_ms":2,"write_shutdown_ms":4,"elapsed_ms":5
+    });
+    socket.details = details.into();
+    let socket = record(socket);
+    assert_eq!(socket["details"]["socket_progress"]["last_write_ms"], 3);
+    for (field, value) in [
+        ("last_write_ms", Value::Null),
+        ("read_eof_ms", json!(6)),
+        ("response_body", json!("synthetic-private-content")),
+    ] {
+        let mut changed = socket.clone();
+        changed["details"]["socket_progress"][field] = value;
+        assert!(
+            parse_record(&changed.to_string()).is_err(),
+            "accepted {field}"
+        );
+    }
+}
+
+#[test]
 fn writer_and_reader_preserve_namespace_and_many_to_one_correlation() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("audit.jsonl");
@@ -838,7 +897,7 @@ fn current_request_decisions_require_their_explicit_scope_for_nsm() {
         let unscoped = record(make());
         assert_eq!(unscoped["schema_version"], 2);
         assert!(!super::is_scoped(&unscoped));
-        let run = safeyolo_host_executor::AgentRun {
+        let run = safeyolo_agent_run::AgentRun {
             agent: "alice".into(),
             agent_id: "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
             run_id: "0123456789abcdef0123456789abcdef".into(),

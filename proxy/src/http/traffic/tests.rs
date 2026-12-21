@@ -1474,7 +1474,11 @@ async fn network_security_events_precede_traffic_and_use_trusted_uds_identity() 
                 .iter()
                 .filter(|row| row["request_id"] == ids[index])
                 .collect();
-            assert_eq!(related.len(), 3, "{mode}: {rows:?}");
+            assert_eq!(
+                related.len(),
+                if mode == "warn" { 4 } else { 3 },
+                "{mode}: {rows:?}"
+            );
             let security = related[0];
             assert_eq!(security["event"], "security.network_guard");
             assert_eq!(security["kind"], "security");
@@ -1519,6 +1523,9 @@ async fn network_security_events_precede_traffic_and_use_trusted_uds_identity() 
             assert_eq!(related[2]["event"], "traffic.response");
             if mode == "warn" {
                 assert!(related[2]["details"].get("blocked_by").is_none());
+                assert_eq!(related[3]["event"], "traffic.response_progress");
+                assert_eq!(related[3]["agent"], *agent);
+                assert_eq!(related[3]["details"]["phase"], "terminal");
             } else {
                 assert_eq!(related[2]["details"]["blocked_by"], "network-guard");
             }

@@ -252,8 +252,8 @@ impl Controls {
             .is_some_and(|number| {
                 number
                     .to_string()
-                    .parse::<super::BigInt>()
-                    .is_ok_and(|value| value > super::BigInt::from(0))
+                    .parse::<num_bigint::BigInt>()
+                    .is_ok_and(|value| value > num_bigint::BigInt::from(0))
             })
         {
             return Err(invalid(
@@ -290,6 +290,8 @@ impl Controls {
 pub(super) struct Snapshot {
     source: Zeroizing<String>,
     pub(super) authored: Value,
+    pub(super) catalogues:
+        std::collections::BTreeMap<String, crate::host_execution::CatalogueAdoption>,
     timestamps: super::TimestampPaths,
     pub(crate) controls: Controls,
     pub(crate) delegations: std::collections::BTreeMap<String, super::delegation::Delegation>,
@@ -451,6 +453,7 @@ impl Policy {
             super::current_time_ms(),
             None,
             false,
+            None,
         )
         .map(|(policy, _)| policy)
     }
@@ -492,7 +495,7 @@ impl Policy {
         now_ms: f64,
         previous: Option<&Self>,
     ) -> Result<(Self, super::ExpiredHosts)> {
-        Self::native_source_inputs(source, path, registry, now_ms, previous, true)
+        Self::native_source_inputs(source, path, registry, now_ms, previous, true, None)
     }
 
     pub(super) fn native_source_inputs(
@@ -502,11 +505,14 @@ impl Policy {
         now_ms: f64,
         previous: Option<&Self>,
         load_inputs: bool,
+        captured_lists: Option<&indexmap::IndexMap<String, super::HostList>>,
     ) -> Result<(Self, super::ExpiredHosts)> {
         let (mut authored, mut timestamps) = super::parse_toml_with_timestamps(source)?;
         validate_authoring(&authored)?;
+        let catalogues = crate::host_execution::catalogue_adoptions(&authored)
+            .map_err(|error| invalid(format!("host catalogues: {error}")))?;
         let registry = crate::host_execution::catalogue_registry(
-            &authored,
+            &catalogues,
             registry,
             (now_ms / 1000.0) as u64,
         )
@@ -606,12 +612,14 @@ impl Policy {
             false,
             gateway_policy,
             load_inputs,
+            captured_lists,
         )?;
         policy.native = Some(Snapshot {
             identity_root: path.parent().unwrap_or(Path::new(".")).to_owned(),
             delegations: super::delegation::parse(&authored)?,
             source: Zeroizing::new(source.to_owned()),
             authored,
+            catalogues,
             timestamps: authored_timestamps,
             controls,
         });
@@ -636,8 +644,7 @@ impl Policy {
             now_ms,
             Some(self),
         )?;
-        replacement.budgets = self.budgets.clone();
-        replacement.evaluations = self.evaluations.clone();
+        replacement.evaluation.retain_state(&self.evaluation);
         replacement.task = self.task.clone();
         if let Some(native) = &self.native {
             replacement.set_identity_root(native.identity_root.clone());
@@ -694,6 +701,9 @@ impl Policy {
                 }
             }
         }
+        if !same(&["service_endpoints"]) {
+            return None;
+        }
         for document in [&previous.authored, authored] {
             for (host, config) in document["hosts"].as_object().unwrap_or(&empty) {
                 if config.get("service").is_some() && !same(&["hosts", host, "service"]) {
@@ -709,8 +719,7 @@ impl Policy {
     }
 
     pub(crate) fn retain_runtime_state(&mut self, previous: &Self) {
-        self.budgets = previous.budgets.clone();
-        self.evaluations = previous.evaluations.clone();
+        self.evaluation.retain_state(&previous.evaluation);
         self.task = previous.task.clone();
         if let Some(native) = &previous.native {
             self.set_identity_root(native.identity_root.clone());
@@ -721,6 +730,79 @@ impl Policy {
         if let Some(native) = self.native.as_mut() {
             native.identity_root = root;
         }
+    }
+
+    /// Host metadata from this published generation, without saved-file or
+    /// live-run discovery. Offline administration retains host_agents::list.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "Consumers migrate in the separate #2096 children."
+        )
+    )]
+    pub(crate) fn agent_metadata(
+        &self,
+        name: &str,
+    ) -> std::result::Result<Option<crate::host_agents::Agent>, crate::Error> {
+        let native = self.native.as_ref().ok_or("native policy is unavailable")?;
+        let Some(fields) = native
+            .authored
+            .get("agents")
+            .and_then(|agents| agents.get(name))
+        else {
+            return Ok(None);
+        };
+        if !crate::host_agents::CONFIGURATION_FIELDS
+            .iter()
+            .any(|key| fields.get(key).is_some())
+        {
+            return Ok(None);
+        }
+        // The JSON model records TOML datetimes as strings. Preserve the host
+        // parser's field types; lifecycle intentionally accepts that conversion.
+        for field in crate::host_agents::CONFIGURATION_FIELDS.iter().copied() {
+            if fields.get(field).is_some()
+                && !matches!(field, "lifecycle" | "network_slot" | "tailnet_port")
+                && native.timestamps.has_under(&["agents", name, field])
+            {
+                return Err(format!("agent {field} metadata must not be a TOML datetime").into());
+            }
+        }
+        let agent = crate::host_agents::Agent::from_active(name, fields)?;
+        if self.evidence_agent_id(name) != Some(agent.id.as_str()) {
+            return Err("active agent identity is missing or ambiguous".into());
+        }
+        Ok(Some(agent))
+    }
+
+    /// Host definitions from this activated generation. Policy-only entries
+    /// have no host metadata. An ambiguous host identity remains an error.
+    pub(crate) fn configured_agents(
+        &self,
+    ) -> std::result::Result<Vec<crate::host_agents::Agent>, crate::Error> {
+        let native = self.native.as_ref().ok_or("native policy is unavailable")?;
+        native.authored["agents"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, _)| self.agent_metadata(name).transpose())
+            .collect()
+    }
+
+    pub(crate) fn scheduled_jobs(
+        &self,
+    ) -> std::result::Result<
+        std::collections::BTreeMap<String, crate::jobs::scheduled::Configuration>,
+        crate::Error,
+    > {
+        let native = self.native.as_ref().ok_or("native policy is unavailable")?;
+        native.authored["jobs"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(name, value)| Ok((name.clone(), crate::jobs::scheduled::configuration(value)?)))
+            .collect()
     }
 
     pub(crate) fn identity_root(&self) -> Option<&Path> {
@@ -749,6 +831,12 @@ impl Policy {
 
     pub(crate) fn project_bindings(&self) -> Option<&Value> {
         self.native.as_ref()?.authored.get("project_bindings")
+    }
+
+    pub(crate) fn host_catalogues(
+        &self,
+    ) -> Option<&std::collections::BTreeMap<String, crate::host_execution::CatalogueAdoption>> {
+        self.native.as_ref().map(|native| &native.catalogues)
     }
 
     pub(crate) fn native_source_text(&self) -> Option<&str> {
@@ -864,7 +952,9 @@ impl Policy {
             path,
             &mut sources,
         );
-        Some(json!({"effective":effective, "sources":sources, "permission_count":self.rules.len()}))
+        Some(
+            json!({"effective":effective, "sources":sources, "permission_count":self.evaluation.permission_count()}),
+        )
     }
 
     pub(crate) fn host_bindings(
@@ -988,7 +1078,7 @@ fn validate_authoring(document: &Value) -> Result<()> {
             let agent = super::object(agent, &format!("agents.{name}"))?;
             reject_replaced_fields(agent, &format!("agents.{name}"))?;
             if let Some(egress) = agent.get("egress") {
-                super::egress_effect(egress)?;
+                safeyolo_policy::validate_egress_effect(egress)?;
             }
             validate_hosts(agent.get("hosts"), &format!("agents.{name}.hosts"))?;
             super::evidence::validate_reads(agent.get("evidence_reads"))?;
@@ -1007,7 +1097,7 @@ fn validate_hosts(hosts: Option<&Value>, path: &str) -> Result<()> {
             let fields = super::object(host, &format!("{path}.{name}"))?;
             reject_replaced_fields(fields, &format!("{path}.{name}"))?;
             if let Some(egress) = fields.get("egress") {
-                super::egress_effect(egress)?;
+                safeyolo_policy::validate_egress_effect(egress)?;
             }
         }
     }

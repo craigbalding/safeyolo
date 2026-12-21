@@ -9,17 +9,7 @@ use super::{Policy, Result, delegation::Agent, invalid};
 
 pub(crate) mod diagnostics;
 
-#[derive(
-    schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Lifecycle {
-    StartSandbox,
-    StartHarness,
-    RestartHarness,
-    StopSandbox,
-    RestartSandbox,
-}
+pub(crate) use safeyolo_coord_client::capability_inputs::Lifecycle;
 
 #[derive(
     schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
@@ -37,6 +27,7 @@ pub(crate) enum Notification {
     SupervisorRestart,
     NeedsOperator,
     ObservationHealth,
+    GuestIncident,
 }
 
 #[derive(schemars::JsonSchema, Clone, Serialize, Deserialize)]
@@ -92,6 +83,13 @@ impl Grant {
 
     pub(crate) fn warnings(&self) -> Vec<String> {
         let mut warnings = vec!["Revocation, narrowing and expiry prevent newly unauthorized operations. Admitted commands may continue; disclosed data and file or external changes cannot be undone.".into()];
+        if self
+            .diagnostics
+            .as_ref()
+            .is_some_and(|scope| scope.incidents)
+        {
+            warnings.push("Retained VZ incidents disclose raw console, kernel, process/mount context and helper evidence for the selected outer VM. Evidence can contain credentials and data from every nested worker in that VM. Runtime inspection alone does not grant this evidence. Disclosure grants no recovery action.".into());
+        }
         if self.guest_admin {
             warnings.push("Guest administration of both producer and reviewer is common administrative control. Configured actor checks still apply, but the reviewer is not independent of this manager. Keep a required independent decider outside the manager's administration.".into());
             warnings.push("Guest administration permits arbitrary guest commands, including existing passwordless guest sudo, all target-accessible files, writable mounts, credentials, network and services, Agent API permissions and existing delegations. Authority can reach other peers and approval decisions through the target. Standing grants follow capabilities later given to the target. Direct target checks do not confine this indirect reach.".into());
@@ -111,6 +109,9 @@ impl Grant {
         }
         if let Some(scope) = &self.diagnostics {
             scope.validate()?;
+            if scope.traffic.is_some() && self.targets.is_empty() {
+                return Err(invalid("Traffic access needs explicit producer agents"));
+            }
             if self.support_instance_id.is_some()
                 || self.guest_admin
                 || !self.guest_logs.is_empty()

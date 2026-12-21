@@ -34,8 +34,8 @@ implementing its boundary; do not reconstruct a host script from this table.
 | Pi | `pi-host-setup.sh`; current package/runtime requirements and native `auth check` for the selected provider/model; never print `auth print-*` output | `--mode json --print`, resume the exact `--session` ID/path. `session.id` binds identity. `agent_start` starts a turn. `agent_end` with `willRetry` is not terminal; assistant `message_end` with error/aborted fails it. Tool starts/ends carry their call IDs. | `pi-coord-extension.ts` uses native attention methods. `pi-coord-host-setup.sh` and Factory `harness="pi"` reuse the supervisor. |
 | Claude Code | `claude-host-setup.sh`; complete native client, explicit host-state copy consent or agent-local login, or selected gateway | External streaming JSON uses `--print`, streamed user/assistant/control events and native `result`. A replayed user UUID confirms receipt, not a successful model turn. Resume the exact session with the confirmed cursor. | Streaming attention supports queue/wake; channel preview has different capabilities and native consent. At this contract's source base Claude Factory support is a separate pending candidate, not qualified support. Refresh its accepted implementation before adding a Factory example. |
 
-The source of Factory event semantics is `proxy/src/coord_supervisor/process.rs`;
-preflight is `proxy/src/coord_supervisor/preflight.rs`. Keep changes with the
+The source of Factory event semantics is `proxy/coord-client/src/coord_supervisor/process.rs`;
+preflight is `proxy/coord-client/src/coord_supervisor/preflight.rs`. Keep changes with the
 affected deterministic controls. External attention has its own native event
 and receipt semantics; do not send App Server events to an exec parser.
 The tested version in a report is an observation, not an invented minimum.

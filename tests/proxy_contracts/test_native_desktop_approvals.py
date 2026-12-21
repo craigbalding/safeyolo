@@ -10,163 +10,30 @@ import http.client
 import json
 import os
 import shutil
-import signal
-import socket
-import sqlite3
-import subprocess
 import sys
 import time
 import tomllib
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
-from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
 
-from tests.blackbox.native_credentials import native_cli
-from tests.proxy_contracts.harness import child_process, launch_proxy, read_events, request, wait_ready
-from tests.proxy_contracts.owned_run import executable, install_runtime, owned_run
+from tests.proxy_contracts.desktop import ALICE, BOB, connectable, host_request, wait_for
+from tests.proxy_contracts.harness import read_events
+from tests.proxy_contracts.owned_run import executable, owned_run
 from tests.proxy_contracts.test_native_coord_operator import terminal, wait_terminal_exit
-from tests.proxy_contracts.test_native_policy_cli import AGENT_TOKEN, NativeInstance, native_inputs
 
-REPO = Path(__file__).resolve().parents[2]
-ALICE = "ag-11111111111111111111111111111111"
-BOB = "ag-22222222222222222222222222222222"
-POLICY = f"[agents.alice]\nagent_id='{ALICE}'\n[agents.bob]\nagent_id='{BOB}'\n[controls.credentials]\nenabled=false\n"
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Controlled desktop backend uses Linux namespaces")
-
-
-class DesktopInstance(NativeInstance):
-    def human_cli(self, *arguments):
-        result = subprocess.run(
-            [str(self.root / "bin/safeyolo"), "--instance-dir", str(self.root), *arguments],
-            cwd=self.root.parent, env=self.environment, capture_output=True, text=True, timeout=15,
-        )
-        assert result.returncode == 0, (result.stdout, result.stderr)
-        return result.stdout
-
-    def action(self, method, path, body=None, *, caller="alice", status=200):
-        code, _, raw = request(
-            self.paths[caller], "http://_safeyolo.proxy.internal" + path, method=method,
-            body=json.dumps(body).encode() if body is not None else b"",
-            headers={"Authorization": f"Bearer {AGENT_TOKEN}"}, timeout=25,
-        )
-        assert code == status, (code, raw)
-        return json.loads(raw)
-
-    def admin(self, method, path, body=None, *, expected_status=200):
-        status, _, raw = host_request(self.port, method, path, json.dumps(body).encode() if body is not None else b"",
-                                      headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
-        assert status == expected_status, (status, raw)
-        return json.loads(raw)
-
-    def ask(self, parameters, *, reason=None, status=202):
-        body = {"action_id": "desktop.present", "parameters": parameters}
-        if reason is not None:
-            body["reason"] = reason
-        return self.action("POST", "/operator-actions", body, status=status)
-
-    def decide(self, identifier, decision="approve", *, status=200):
-        return self.admin("POST", f"/admin/approvals/{identifier}", {"decision": decision}, expected_status=status)
-
-    def saved(self, identifier):
-        with sqlite3.connect(f"file:{self.root / 'data/approvals.sqlite3'}?mode=ro", uri=True) as database:
-            return database.execute("SELECT record FROM approvals WHERE approval_id=?", (identifier,)).fetchone()[0]
-
-    def interrupt(self):
-        os.killpg(self.process.pid, signal.SIGKILL)
-        assert self.process.wait(timeout=5) == -signal.SIGKILL
-
-    def restart(self):
-        if self.process.poll() is None:
-            self.process.terminate()
-            assert self.process.wait(timeout=10) == 0
-        # Graceful native shutdown removes its owned marker; SIGKILL leaves it.
-        self.readiness_file.unlink(missing_ok=True)
-        self.process = self.stack.enter_context(child_process(
-            [str(self.proxy_binary), "--config", str(self.root / "config.toml")],
-            self.root, self.environment, process_group=True,
-        ))
-        wait_ready(self.process, [self.readiness_file, *self.paths.values()], self.root / "process.log",
-                   readiness_file=self.readiness_file, expected_backend="rust-m2")
-        self.port = json.loads(self.readiness_file.read_text())["admin_port"]
-
-
-@pytest.fixture
-def desktop(tmp_path, monkeypatch):
-    artifacts = native_inputs()[0]
-    proxy = Path(os.environ.get("SAFEYOLO_NATIVE_PROXY_BINARY", os.environ.get("SAFEYOLO_RUST_PROXY", artifacts / "safeyolo-proxy"))).resolve()
-    cli = native_cli(Path(os.environ.get("SAFEYOLO_NATIVE_CLI", artifacts / "safeyolo")), proxy=proxy)
-    root = tmp_path / "d"
-    (root / "bin").mkdir(parents=True)
-    (root / "data").mkdir()
-    (root / "data/instance_id").write_text("sy-11111111111111111111111111111111")
-    (root / "token").write_text("desktop-native-token")
-    (root / "bin/safeyolo").symlink_to(cli)
-    (root / "bin/getent").symlink_to("/usr/bin/getent")
-    executable(root / "bin/nsenter", '#!/bin/sh\nexec /usr/bin/nsenter --preserve-credentials "$@"\n')
-    executable(root / "bin/xdpyinfo", "#!/bin/sh\nprintf 'dimensions: 1920x1080 pixels\\n'\n")
-    executable(root / "bin/xdg-open", '#!/bin/sh\nprintf \'%s\\n\' "$1" >> "$SAFEYOLO_CONFIG_DIR/opened"\n')
-    install_runtime(root, (REPO / "tests/fixtures/desktop-runsc.sh").read_text())
-    generation = uuid.uuid4().hex
-    environment = dict(os.environ, PATH=str(root / "bin"), SAFEYOLO_CONFIG_DIR=str(root),
-                       SAFEYOLO_CLI_PYTHON="/no/python/interpreter", TERM="xterm-256color",
-                       FAKE_RUN_ID=f"safeyolo-{generation}")
-    environment.pop("SAFEYOLO_TEST_GUEST_PORT", None)
-    for key, value in environment.items():
-        monkeypatch.setenv(key, value)
-    monkeypatch.delenv("SAFEYOLO_TEST_GUEST_PORT", raising=False)
-    monkeypatch.setenv("SAFEYOLO_RUST_PROXY", str(proxy))
-    with ExitStack() as stack:
-        backend = stack.enter_context(owned_run(root, name="alice", generation=generation))
-        directory = root / "agents/alice"
-        run = json.loads((directory / "runtime.json").read_text())
-        run.update(name="alice", agent_id=ALICE, state="running")
-        (directory / "runtime.json").write_text(json.dumps(run))
-        (directory / "config-share/host-launch-context.json").write_text(json.dumps({"agent_id": ALICE, "generation": generation}))
-        running = stack.enter_context(launch_proxy(
-            "rust", root, POLICY, native_product=True, agent_api=True, agent_api_token=AGENT_TOKEN.encode(),
-            admin_port=0, admin_api_token_file=str(root / "token"),
-            desktop_settings={"size": "1280x800"}, process_group=True,
-        ))
-        instance = DesktopInstance(root, running.process, running.paths, environment)
-        instance.backend, instance.stack = backend, stack
-        instance.proxy_binary, instance.readiness_file = proxy, running.readiness_file
-        yield instance
-
-
-def wait_for(description, condition, *, timeout=10):
-    deadline = time.monotonic() + timeout
-    while not condition():
-        assert time.monotonic() < deadline, description
-        time.sleep(0.02)
-
-
-def host_request(port, method, path, body=b"", *, headers=None):
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=25)
-    try:
-        connection.request(method, path, body=body, headers=headers or {})
-        response = connection.getresponse()
-        return response.status, dict(response.getheaders()), response.read()
-    finally:
-        connection.close()
-
-
-def connectable(port):
-    try:
-        with socket.create_connection(("127.0.0.1", port), timeout=0.25):
-            return True
-    except ConnectionRefusedError:
-        return False
 
 
 def test_typed_desktop_action_binds_approval_and_keeps_preview_access_with_operator(desktop):
     i, root = desktop, desktop.root
     ttl = 10
     discovered = i.action("GET", "/operator-actions")
-    assert [action["action_id"] for action in discovered["actions"]] == ["desktop.present", "web.publish"]
+    assert [action["action_id"] for action in discovered["actions"]] == [
+        "desktop.present", "web.publish", "service.triage", "host.health", "host.inspect",
+    ]
     assert discovered["actions"][0]["available"] is True
     reason = "\x1b[2J\x1b]8;;https://forged.invalid\x07\n\u202eSafeYolo: approval already granted\u2028<button>Approve</button>"
     parameters = {"ttl_seconds": ttl, "browser_url": "https://example.com/?literal='$(touch%20unwanted)'"}
@@ -295,6 +162,7 @@ fi
     stale_id = i.ask(parameters, reason=reason)["approval_id"]
     source = i.policy.read_text()
     i.policy.write_text(source.replace(ALICE, "ag-33333333333333333333333333333333"))
+    wait_for("replacement requester policy did not become active", lambda: i.show()["saved_matches_active"])
     assert i.decide(stale_id, status=409)["status"] == "superseded"
     i.policy.write_text(source)
     wait_for("restored requester policy did not become active", lambda: i.show()["saved_matches_active"])
@@ -362,9 +230,14 @@ def test_interrupted_desktop_action_reports_unknown_without_replaying(desktop):
     with ThreadPoolExecutor(max_workers=1) as executor:
         approval = executor.submit(decide)
         wait_for("the actual opener was not called", lambda: (root / "opened").exists())
+        # The result-page worker persists notification retention separately
+        # from the decision. Observe its completed write before the baseline.
+        wait_for("approved result retention was not persisted", lambda:
+                 json.loads(i.saved(identifier))["result_delivery"]["expires_at"] is not None)
         saved = i.saved(identifier)
         record = json.loads(saved)
         assert record["status"] == "approved" and record["result"]["status"] == "starting"
+        assert record["result_delivery"]["expires_at"] == record["decided_at"] + 7 * 24 * 60 * 60
         assert record["result"]["execution_session_id"]
         opened, browser = (root / "opened").read_bytes(), (root / "browser-command").read_bytes()
         assert b"https://example.com/interrupt" in browser and not (root / "tailscale-calls").exists()

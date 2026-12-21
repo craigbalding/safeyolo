@@ -13,6 +13,8 @@ mod coord;
 #[path = "support/shared_approvals.rs"]
 #[allow(dead_code)]
 mod fixture;
+#[path = "diagnostic_disclosure/incidents.rs"]
+mod incidents;
 #[path = "support/operator_pty.rs"]
 mod operator_pty;
 mod test_owned_endpoint;
@@ -291,6 +293,8 @@ async fn resource_diagnosis_uses_the_operator_and_scoped_disclosure_boundaries()
                 .arg("resources");
             if structured {
                 cmd.arg("--json");
+            } else {
+                cmd.arg("--deep");
             }
             cmd.output().unwrap()
         })
@@ -330,23 +334,31 @@ async fn resource_diagnosis_uses_the_operator_and_scoped_disclosure_boundaries()
     let broad_id = broad["approval_id"].as_str().unwrap().to_owned();
     let root = f.root.path().to_owned();
     let shown_id = broad_id.clone();
-    let shown = tokio::task::spawn_blocking(move || {
-        std::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
-            .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
-            .arg("--instance-dir")
-            .arg(root)
-            .args(["approvals", "show", &shown_id])
-            .output()
-            .unwrap()
+    let (shown, explained) = tokio::task::spawn_blocking(move || {
+        let run = |command: &str| {
+            let output = std::process::Command::new(env!("CARGO_BIN_EXE_safeyolo"))
+                .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
+                .arg("--instance-dir")
+                .arg(&root)
+                .args(["approvals", command, &shown_id])
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap()
+        };
+        (run("show"), run("explain"))
     })
     .await
     .unwrap();
     assert!(
-        shown.status.success(),
-        "{}",
-        String::from_utf8_lossy(&shown.stderr)
+        shown.contains("all instance agents' resource details"),
+        "{shown}"
     );
-    let explanation = String::from_utf8(shown.stdout).unwrap();
+    let explanation = explained;
     assert!(
         explanation.contains("All agents in this instance"),
         "{explanation}"
@@ -869,7 +881,7 @@ async fn live_disclosure_rechecks_restarts_expiry_replacement_and_read_only_scop
         .status,
         403
     );
-    assert_eq!(f.agent("helper","POST","/support/operations",Some(json!({"operation_id":"no-admin","grant":id,"target_id":WORKER_ID,"expected_run":null,"operation":{"action":"inspect"}}))).await.status,403);
+    assert_eq!(f.agent("helper","POST","/support/operations",Some(json!({"operation_id":"no-admin","grant":id,"purpose":"Inspect diagnostic target","target_id":WORKER_ID,"expected_run":null,"operation":{"action":"inspect"}}))).await.status,403);
     let invalid=query(&f,json!({"operation_id":"invalid","grant":id,"filter":{"request_id":"req-00000000000000000000000000000000"}})).await;
     assert_eq!(invalid.status, 400);
     let unsupported = query(
@@ -1217,5 +1229,246 @@ async fn operator_narrows_the_canonical_request_and_sources_fail_honestly_withou
     let loss = query(&f, json!({"operation_id":"lost-source","grant":missing})).await;
     assert_eq!(loss.status, 200, "{}", loss.json());
     assert_eq!(loss.json()["sources"][0]["status"], "unavailable");
+    f.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "manual retained diagnostic scaling measurement"]
+async fn measure_diagnostic_query_and_continuation() {
+    use std::time::Instant;
+    let f = Fixture::with_installed_settings().await;
+    let _runs = runs(&f);
+    assert_eq!(f.network("worker", f.address).await.status, 428);
+    let mut definition = request("profile", false, vec!["worker", "helper"]);
+    definition["scope"]["runtime"] = json!(true);
+    let pending = submit(&f, definition).await;
+    let id = pending["approval_id"].as_str().unwrap();
+    approve(&f, id).await;
+    let retained = f.root.path().join("data/support-diagnostics");
+    fs::create_dir_all(&retained).unwrap();
+    let at = time::OffsetDateTime::now_utc().unix_timestamp();
+    let fixture = json!({"retain_until":at+50000,"rows":["x".repeat(32768)]}).to_string();
+    let audit = f.root.path().join("audit.jsonl");
+    let row = fs::read_to_string(&audit)
+        .unwrap()
+        .lines()
+        .find(|line| line.contains("worker"))
+        .unwrap()
+        .to_string()
+        + "\n";
+    let fixed = json!({"operation_id":"fixed-page","grant":id,"limit":1});
+    let first = query(&f, fixed.clone()).await;
+    assert_eq!(first.status, 200);
+    let first = first.json();
+    let mut fixed = fixed;
+    fixed["page_token"] = first["next_page_token"].clone();
+    assert!(fixed["page_token"].is_string());
+    for (count, rotations, records) in [(30, 1, 100), (300, 4, 1000)] {
+        for i in 0..count {
+            let path = retained.join(format!("diagnostic-fixture-{i}.json"));
+            if !path.exists() {
+                fs::write(path, &fixture).unwrap();
+            }
+        }
+        let mut elapsed = Vec::new();
+        for _ in 0..4 {
+            let start = Instant::now();
+            let page = query(&f, fixed.clone()).await;
+            elapsed.push(start.elapsed().as_micros());
+            assert_eq!(page.status, 200);
+            assert_eq!(page.json()["collection_id"], first["collection_id"]);
+            assert_eq!(page.json()["total_matches"], first["total_matches"]);
+        }
+        eprintln!(
+            "fixed page unrelated={count} cold_us={} warm_us={:?}",
+            elapsed[0],
+            &elapsed[1..]
+        );
+        for r in 1..=rotations {
+            fs::write(
+                audit.with_extension(format!("jsonl.{r}")),
+                row.repeat(records),
+            )
+            .unwrap();
+        }
+        let query_input = json!({"operation_id":format!("profile-{count}"),"grant":id,"limit":1});
+        let start = Instant::now();
+        let initial = query(&f, query_input.clone()).await;
+        assert_eq!(initial.status, 200, "{}", initial.json());
+        let cold = start.elapsed();
+        let initial = initial.json();
+        let expected = initial["total_matches"].clone();
+        let mut next = query_input;
+        next["page_token"] = initial["next_page_token"].clone();
+        let start = Instant::now();
+        for _ in 0..3 {
+            let page = query(&f, next.clone()).await;
+            assert_eq!(page.status, 200, "{}", page.json());
+            assert_eq!(page.json()["total_matches"], expected);
+        }
+        eprintln!(
+            "diagnostics unrelated={count} retained_bytes={} rotations={rotations} audit_rows={} fresh_ms={} continuation_mean_ms={}",
+            fixture.len() * count,
+            rotations * records,
+            cold.as_millis(),
+            start.elapsed().as_millis() / 3
+        );
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn diagnostic_permission_review_requires_a_decision_and_respects_revocation() {
+    // Exercise grant state only. No traffic source or reader is involved.
+    fn assert_metadata_only_effect(shown: &str) {
+        assert!(
+            shown.contains("enumerate retained HTTP metadata"),
+            "{shown}"
+        );
+        for unselected in [
+            "read selected request and response headers",
+            "WebSocket metadata and raw payloads",
+            "read selected request bodies",
+            "read selected response bodies",
+        ] {
+            assert!(!shown.contains(unselected), "{unselected}: {shown}");
+        }
+    }
+    async fn visible(f: &Fixture, id: &str) -> Option<Value> {
+        let reply = f.agent("helper", "GET", "/support/diagnostics", None).await;
+        assert_eq!(reply.status, 200);
+        reply.json()["readable"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["grant"] == id && row["readable"] == true)
+            .map(|row| row["disclosure"].clone())
+    }
+    let f = Fixture::with_installed_settings().await;
+    let _runs = runs(&f);
+    let mut input = request("scope-rejected", false, vec!["worker"]);
+    input["scope"]["audit"] = json!(false);
+    input["scope"]["traffic"] = json!({"metadata":true,"headers":true});
+    let rejected = submit(&f, input.clone()).await;
+    let id = rejected["approval_id"].as_str().unwrap();
+    assert!(visible(&f, id).await.is_none());
+    let result = f
+        .admin(
+            "POST",
+            &format!("/admin/approvals/{id}"),
+            Some(json!({"decision":"reject"})),
+        )
+        .await;
+    assert_eq!(result.status, 200);
+    assert!(visible(&f, id).await.is_none());
+
+    input["operation_id"] = json!("scope-restricted");
+    let pending = submit(&f, input.clone()).await;
+    let id = pending["approval_id"].as_str().unwrap();
+    let original = f
+        .admin("GET", &format!("/admin/approvals/{id}"), None)
+        .await
+        .json();
+    input["scope"]["traffic"] = json!({"metadata":true});
+    let narrowed=f.admin("POST",&format!("/admin/approvals/{id}/diagnostic-selection"),
+        Some(json!({"expected_authority_digest":pending["authority_digest"],"expected_selection_revision":null,
+            "subject_ids":[WORKER_ID],"scope":input["scope"],"expires_at":null}))).await;
+    assert_eq!(narrowed.status, 200, "{}", narrowed.json());
+    assert!(visible(&f, id).await.is_none());
+    fs::write(
+        f.root.path().join("config.toml"),
+        format!(
+            "admin_port={}\nadmin_api_token_file='admin_token'\npolicy_file='policy.toml'\n",
+            f.admin
+        ),
+    )
+    .unwrap();
+    let root = f.root.path().to_owned();
+    let approval_id = id.to_owned();
+    let views = tokio::task::spawn_blocking(move || {
+        [
+            vec!["approvals", "show", &approval_id, "--json"],
+            vec!["approvals", "show", &approval_id],
+            vec![
+                "approvals",
+                "explain",
+                &approval_id,
+                "--option",
+                "diagnostics",
+            ],
+        ]
+        .map(|args| {
+            let executable = std::env::var_os("SAFEYOLO_NATIVE_CLI")
+                .unwrap_or_else(|| env!("CARGO_BIN_EXE_safeyolo").into());
+            let output = std::process::Command::new(executable)
+                .env(safeyolo_proxy::host_root::ENVIRONMENT, "1")
+                .arg("--instance-dir")
+                .arg(&root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap()
+        })
+    })
+    .await
+    .unwrap();
+    let shown: Value = serde_json::from_str(&views[0]).unwrap();
+    assert_eq!(shown["authority"], original["authority"]);
+    assert_eq!(shown["authority_digest"], original["authority_digest"]);
+    assert_eq!(
+        shown["result"]["diagnostic_selection"]["diagnostics"]["traffic"],
+        json!({"metadata":true})
+    );
+    let effect = shown["effect"].as_str().unwrap();
+    assert_metadata_only_effect(effect);
+    assert_eq!(shown["options"][0]["effect"], effect);
+    assert_eq!(shown["summary"], effect);
+    for view in &views[1..] {
+        assert_metadata_only_effect(view);
+    }
+    let mut terminal = operator_pty::Terminal::start(f.root.path(), &["watch", "--no-follow"]);
+    let primary = terminal.until(0, "Choice [l]:").await;
+    assert!(primary.contains("Subjects: worker"), "{primary}");
+    assert_metadata_only_effect(&primary);
+    let after = terminal.mark();
+    terminal.send("e\r");
+    let details = terminal.until(after, "Details [b]:").await;
+    assert_metadata_only_effect(&details[after..]);
+    let after = terminal.mark();
+    terminal.send("b\r");
+    terminal.until(after, "Choice [l]:").await;
+    terminal.send("a\r");
+    terminal.wait_success().await;
+    let grant = visible(&f, id).await.unwrap();
+    assert_eq!(grant["diagnostics"]["traffic"], json!({"metadata":true}));
+    let approved = f
+        .admin("GET", &format!("/admin/approvals/{id}"), None)
+        .await
+        .json();
+    assert_eq!(approved["authority"], original["authority"]);
+    assert_eq!(approved["authority_digest"], original["authority_digest"]);
+    assert_eq!(
+        approved["result"]["disclosure"]["diagnostics"]["traffic"],
+        json!({"metadata":true})
+    );
+    assert_eq!(approved["effect"], shown["effect"]);
+    assert_eq!(
+        approved["options"][0]["effect"],
+        shown["options"][0]["effect"]
+    );
+    let revoked = f
+        .admin(
+            "POST",
+            &format!("/admin/support-grants/{id}/revoke"),
+            Some(json!({"expected_revision":grant["acknowledgment"]})),
+        )
+        .await;
+    assert_eq!(revoked.status, 200, "{}", revoked.json());
+    assert!(visible(&f, id).await.is_none());
     f.stop().await;
 }

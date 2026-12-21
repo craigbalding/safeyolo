@@ -97,7 +97,7 @@ capabilities:
 
 fn config(root: &Path) -> Config {
     Config {
-        native_product: false,
+        native_product: true,
         ingress_bindings: vec![],
         native_settings: None,
         native_config_dir: None,
@@ -160,19 +160,24 @@ fn policy(port: u16) -> String {
         r#"
 [hosts."127.0.0.1"]
 service = "contract"
-credentials = ["unknown:*"]
+[[hosts."127.0.0.1".rules]]
+action = "credential:use"
+resource = "127.0.0.1/*"
+effect = "allow"
+condition = {{ credential = "unknown:*" }}
 [hosts."127.0.0.1:{port}"]
 egress = "allow"
 [hosts."*"]
 egress = "deny"
 [agents.alice]
+agent_id = "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 [agents.alice.services.contract]
 capability = "writer"
 token = "contract-secret"
 [agents.bob]
-[addons.credential_guard]
+agent_id = "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+[controls.credentials]
 enabled = true
-[addons.credential_guard.settings]
 use_default_credential_rules = false
 "#
     )
@@ -743,7 +748,7 @@ async fn expired_grant_reload_restart_and_legacy_consumer_removal_are_live() {
     )
     .await;
     status(&binding, 200);
-    assert!(proxy.reload_policy_if_changed().await.unwrap());
+    assert!(!proxy.reload_policy_if_changed().await.unwrap());
     let token = current_gateway_token(&root_path.join("alice.sock")).await;
     let session = admin(
         admin_port,
@@ -1091,7 +1096,7 @@ async fn unsupported_selected_grants_are_refused_and_retained_names_stay_inert()
     )
     .await;
     status(&approved, 200);
-    assert!(proxy.reload_policy_if_changed().await.unwrap());
+    assert!(!proxy.reload_policy_if_changed().await.unwrap());
     let token = current_gateway_token(&socket).await;
     let allowed = gateway_call(&socket, port, &token, "GET", "/v1/write", b"").await;
     status(&allowed, 200);
@@ -1179,7 +1184,7 @@ async fn contract_binding_body_query_and_risk_grant_are_live() {
     .unwrap();
     let mut source = policy(port);
     source.push_str(&format!(
-        "\n[hosts.\"{other_host}\"]\nservice = \"other\"\ncredentials = [\"unknown:*\"]\n[hosts.\"{other_address}\"]\negress = \"allow\"\n[agents.alice.services.other]\ncapability = \"reader\"\ntoken = \"other-secret\"\n"
+        "\n[hosts.\"{other_host}\"]\nservice = \"other\"\n[[hosts.\"{other_host}\".rules]]\naction = \"credential:use\"\nresource = \"{other_host}/*\"\neffect = \"allow\"\ncondition = {{ credential = \"unknown:*\" }}\n[hosts.\"{other_address}\"]\negress = \"allow\"\n[agents.alice.services.other]\ncapability = \"reader\"\ntoken = \"other-secret\"\n"
     ));
     std::fs::write(root_path.join("policy.toml"), source).unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -1788,7 +1793,7 @@ async fn selected_python_native_python_service_authorization_rollback() {
     status(&binding_response, 200);
     let binding_body: Value = serde_json::from_slice(body(&binding_response)).unwrap();
     let binding_id = binding_body["binding_id"].as_str().unwrap().to_owned();
-    assert!(proxy.reload_policy_if_changed().await.unwrap());
+    assert!(!proxy.reload_policy_if_changed().await.unwrap());
     let initial_token = current_gateway_token(&socket).await;
 
     let grant_response = admin(
@@ -1884,7 +1889,7 @@ async fn selected_python_native_python_service_authorization_rollback() {
         "comparator": python_rollback["runtime"],
         "native": {
             "source": git_output(
-                Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(),
+                Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap(),
                 &["rev-parse", "HEAD"],
             ),
             "package": env!("CARGO_PKG_NAME"),
@@ -1893,7 +1898,7 @@ async fn selected_python_native_python_service_authorization_rollback() {
         },
         "commands": {
             "python": "selected Python ServiceGateway comparator script embedded in the Rust fixture",
-            "native": "cargo test --test gateway_contract_workflow selected_python_native_python_service_authorization_rollback -- --ignored --exact --nocapture",
+            "native": "cargo test -p safeyolo-proxy-runtime --test gateway_contract_workflow selected_python_native_python_service_authorization_rollback -- --ignored --exact --nocapture",
         },
         "state": {
             "native_written_sha256": native_written_hash,

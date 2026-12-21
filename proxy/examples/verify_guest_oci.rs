@@ -1,6 +1,6 @@
 //! Verify a complete local OCI guest layout without registry access or installation.
 
-use safeyolo_proxy::{
+use safeyolo_guest_archive::{
     Error,
     guest_oci::{self, GuestIndex},
 };

@@ -22,12 +22,26 @@ ROOT = Path(__file__).resolve().parents[3]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
     from tests.blackbox.execution_receipt import MAX_REPORT_BYTES as MAX_REPORT_BYTES
-    from tests.blackbox.execution_receipt import authority_controls, read_json, section_execution
-    from tests.blackbox.selections import SECTIONS
+    from tests.blackbox.execution_receipt import (
+        authority_controls,
+        containment_report,
+        phase_report,
+        platform_report_required,
+        read_json,
+        section_execution,
+    )
+    from tests.blackbox.selections import SECTION_DRIVERS, SECTIONS
 else:
     from ..execution_receipt import MAX_REPORT_BYTES as MAX_REPORT_BYTES
-    from ..execution_receipt import authority_controls, read_json, section_execution
-    from ..selections import SECTIONS
+    from ..execution_receipt import (
+        authority_controls,
+        containment_report,
+        phase_report,
+        platform_report_required,
+        read_json,
+        section_execution,
+    )
+    from ..selections import SECTION_DRIVERS, SECTIONS
 
 REPOSITORY = "craigbalding/safeyolo"
 ISSUE = 889
@@ -134,6 +148,20 @@ def finish(directory: Path, code: int, cleanup: str, stage: str, reports: Path |
     return attempt["exit"]
 
 
+def report_paths(lane: str) -> list[str]:
+    """Fetch only the trusted controller's inputs to installed_result."""
+    paths = ["retained-run.json", "selection.json", "installed-inputs.json", "guest/installed-sections.json"]
+    for section in SECTIONS[lane]:
+        prefix = f"guest/{section}/"
+        if platform_report_required(section):
+            paths.append(prefix + "platform.json")
+        for phase in SECTION_DRIVERS[section]:
+            paths.append(prefix + phase_report(phase))
+            if observer := containment_report(phase):
+                paths.append(prefix + observer)
+    return paths
+
+
 def installed_result(reports: Path, lane: str, selection: dict) -> dict:
     run = read_json(reports / "retained-run.json")
     if read_json(reports / "selection.json") != selection:
@@ -211,7 +239,7 @@ def section_rows(sections: list[dict], lane: str) -> list[dict]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("begin", "finish", "publish", "ports"))
+    parser.add_argument("operation", choices=("begin", "finish", "publish", "ports", "report-paths"))
     parser.add_argument("--instance-dir", dest="root", type=Path)
     parser.add_argument("--lane", choices=("kvm", "vz"))
     parser.add_argument("--trigger", choices=("overnight", "on-demand"))
@@ -221,6 +249,11 @@ def main() -> int:
     parser.add_argument("--stage", choices=("selection", "preflight", "allocation", "transfer", "execution", "cleanup", "report", "complete"), default="execution")
     parser.add_argument("--reports", type=Path)
     args = parser.parse_args()
+    if args.operation == "report-paths":
+        if args.lane is None:
+            parser.error("report-paths requires --lane")
+        print(*report_paths(args.lane), sep="\n")
+        return 0
     if args.operation == "ports":
         check_ports()
         return 0

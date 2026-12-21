@@ -90,7 +90,7 @@ def test_boot_preserves_literal_proxy_and_ca_values(tmp_path, boot):
     environment, profile = tmp_path / "environment", tmp_path / "profile"
     source = (ROOT / f"cli/src/safeyolo/guest-init-{boot}.sh").read_text()
     block = source[source.index("if [ -f /safeyolo/proxy.env ]; then"):]
-    end = "# Start the proxy forwarder." if boot == "static" else "# 1b. Guest-side proxy forwarder"
+    end = "# VZ snapshots need the early vsock relay." if boot == "static" else "# 1b. Guest-side proxy forwarder"
     block = block[:block.index(end)]
     for old, new in (
         ("/safeyolo/proxy.env", share / "proxy.env"),

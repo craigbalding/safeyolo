@@ -121,7 +121,16 @@ pub(crate) async fn snapshot(name: &str, agent_id: &str) -> Value {
     } else {
         json!({"tcp":"unknown","greeting":"not_checked","transport":"unavailable","duration_ms":0})
     };
-    json!({"instance_id":crate::desktop_present::instance_id().ok(),"agent":name,"agent_id":agent_id,
+    let instance_id = crate::desktop_present::instance_id().ok();
+    let config_dir = host_platform::config_dir();
+    let instance_name = config_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| {
+            !name.trim().is_empty() && *name != ".safeyolo" && Some(*name) != instance_id.as_deref()
+        })
+        .unwrap_or("SafeYolo");
+    json!({"instance_id":instance_id,"instance_name":instance_name,"agent":name,"agent_id":agent_id,
         "observed_at":crate::circuit_runtime::now(),"recorded_agent_state":recorded,"saved_run":saved_run,
         "runtime":{"state":observed,"inspection":if observed=="unknown" {"failed"} else {"observed"},
         "control":runtime["control_state"],"disagreement":disagreement,"duration_ms":runtime_ms},

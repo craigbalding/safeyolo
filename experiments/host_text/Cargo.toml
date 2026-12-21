@@ -1,0 +1,17 @@
+[package]
+name = "host-text-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "probe"
+path = "probe.rs"
+
+[dependencies]
+sha2 = "=0.11.1"
+hex = "0.4"
+oci-spec = { version = "=0.10.0", default-features = false, features = ["image"] }
+
+[profile.dev]
+debug = 0

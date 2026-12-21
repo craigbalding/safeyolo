@@ -470,6 +470,7 @@ fn completion_retains_one_result_without_manufacturing_a_signal() {
     )
     .unwrap();
     let complete = || work::Mutation::Complete {
+        expected_context_generation: None,
         work_id: id.clone(),
         expected_version: 2,
         expected_generation: 1,
@@ -580,6 +581,132 @@ fn every_write_failure_rolls_back_correction_history_projection_retry_and_audit(
 }
 
 #[test]
+fn host_result_checks_claim_and_permissions_after_concurrent_authority_change() {
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    for (change, status) in [
+        ("completed", 410),
+        ("generation", 410),
+        ("holder", 410),
+        ("expired", 410),
+        ("send", 403),
+        ("revoked", 404),
+    ] {
+        let root = fixture();
+        let mut conn = db(&root);
+        let created = work::mutate(
+            None,
+            &mut conn,
+            "owned",
+            Actor::Operator,
+            work::Mutation::Create {
+                title: "Host result".into(),
+                external_ref: None,
+                assignee: None,
+                factory: None,
+            },
+            Some("host-work"),
+        )
+        .unwrap();
+        let work_id = created["work"]["work_id"].as_str().unwrap().to_owned();
+        let claimed = work::mutate(
+            None,
+            &mut conn,
+            "owned",
+            Actor::Agent("alice"),
+            work::Mutation::Claim {
+                work_id: work_id.clone(),
+                expected_version: 1,
+                expected_generation: 0,
+            },
+            Some("host-claim"),
+        )
+        .unwrap();
+        let generation = claimed["work"]["claim_generation"].as_i64().unwrap();
+        let mut waiter_conn = db(&root);
+        let (enter, entering) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        // Pause at the actual signal transaction, before it takes its snapshot.
+        // The authority writer commits while delivery is in flight.
+        waiter_conn
+            .trace_v2(
+                TraceEventCodes::SQLITE_TRACE_STMT,
+                Some(move |event: TraceEvent<'_>| {
+                    if let TraceEvent::Stmt(_, sql) = event
+                        && sql == "BEGIN IMMEDIATE"
+                    {
+                        enter.send(()).unwrap();
+                        released
+                            .recv_timeout(std::time::Duration::from_secs(5))
+                            .unwrap();
+                    }
+                }),
+            )
+            .unwrap();
+        let target = work_id.clone();
+        let waiter = std::thread::spawn(move || {
+            host_result(
+                &mut waiter_conn,
+                "owned",
+                "alice",
+                &target,
+                generation,
+                "host-job",
+                "Host completed".into(),
+            )
+        });
+        entering
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        match change {
+            "completed" => {
+                work::mutate(
+                    None,
+                    &mut conn,
+                    "owned",
+                    Actor::Agent("alice"),
+                    work::Mutation::Complete {
+                        work_id,
+                        expected_version: 2,
+                        expected_generation: generation,
+                        expected_context_generation: None,
+                        short_result: None,
+                    },
+                    Some("host-complete"),
+                )
+                .unwrap();
+            }
+            "generation" => {
+                conn.execute("UPDATE coord_work SET document_json=json_set(document_json,'$.claim_generation',2) WHERE work_id=?1", [&work_id]).unwrap();
+            }
+            "holder" => {
+                conn.execute("UPDATE coord_work SET document_json=json_set(document_json,'$.claim_agent_id','bob') WHERE work_id=?1", [&work_id]).unwrap();
+            }
+            "expired" => {
+                conn.execute("UPDATE coord_work SET document_json=json_set(document_json,'$.claim_expires_at',1) WHERE work_id=?1", [&work_id]).unwrap();
+            }
+            "send" => {
+                conn.execute(
+                    "UPDATE memberships SET permissions='receive' WHERE principal_id='alice'",
+                    [],
+                )
+                .unwrap();
+            }
+            "revoked" => {
+                conn.execute(
+                    "UPDATE memberships SET revoked_at=42 WHERE principal_id='alice'",
+                    [],
+                )
+                .unwrap();
+            }
+            _ => unreachable!(),
+        }
+        release.send(()).unwrap();
+        assert_eq!(waiter.join().unwrap().unwrap_err().0, status, "{change}");
+        assert_eq!(rows(&conn, "coord_signals"), 0, "{change}");
+    }
+}
+
+#[test]
 fn concurrent_corrections_choose_one_revision_and_revoke_wins_before_waiting_write() {
     let root = fixture();
     let mut conn = db(&root);
@@ -637,4 +764,74 @@ fn concurrent_corrections_choose_one_revision_and_revoke_wins_before_waiting_wri
     .unwrap();
     tx.commit().unwrap();
     assert_eq!(waiter.join().unwrap().unwrap_err().0, 404);
+}
+
+#[test]
+fn watch_metadata_skips_counts_across_pages_while_public_totals_stay_exact() {
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let root = fixture();
+    let mut conn = db(&root);
+    for n in 0..5 {
+        let operation = format!("watch-{n}");
+        mutate(
+            &mut conn,
+            "owned",
+            Actor::Agent("alice"),
+            create(&operation, "blocker"),
+            Some(&operation),
+        )
+        .unwrap();
+    }
+    let count = Arc::new(AtomicUsize::new(0));
+    let observed = count.clone();
+    conn.trace_v2(
+        TraceEventCodes::SQLITE_TRACE_STMT,
+        Some(move |event: TraceEvent<'_>| {
+            if let TraceEvent::Stmt(_, sql) = event
+                && sql.contains("SELECT count(*) FROM coord_signals")
+            {
+                observed.fetch_add(1, Ordering::Relaxed);
+            }
+        }),
+    )
+    .unwrap();
+    let mut cursor = String::new();
+    let mut seen = Vec::new();
+    loop {
+        let before = count.load(Ordering::Relaxed);
+        let read = |include_total| {
+            page(
+                &conn,
+                None,
+                &cursor,
+                2,
+                Some("current"),
+                true,
+                PageView::Metadata { include_total },
+            )
+            .unwrap()
+        };
+        let watch = read(false);
+        assert!(watch.get("total").is_none());
+        assert_eq!(count.load(Ordering::Relaxed), before);
+        let mut public = read(true);
+        assert_eq!(
+            public.as_object_mut().unwrap().remove("total"),
+            Some(json!(5))
+        );
+        assert_eq!(count.load(Ordering::Relaxed), before + 1);
+        assert_eq!(watch, public);
+        for item in watch["items"].as_array().unwrap() {
+            seen.push(item["signal_id"].as_str().unwrap().to_owned());
+        }
+        let Some(next) = watch["next_after"].as_str() else {
+            break;
+        };
+        assert!(next > cursor.as_str());
+        cursor = next.to_owned();
+    }
+    assert_eq!(count.load(Ordering::Relaxed), 3);
+    assert_eq!(seen.len(), 5);
+    assert!(seen.windows(2).all(|pair| pair[0] < pair[1]));
 }

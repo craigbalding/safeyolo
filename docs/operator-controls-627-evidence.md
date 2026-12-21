@@ -88,7 +88,7 @@ repository root, run these controls with sufficient disk reserve:
 
 ```sh
 CARGO_BUILD_JOBS=1 scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml --lib operator_events::
-CARGO_BUILD_JOBS=1 scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml --test operator_controls
+CARGO_BUILD_JOBS=1 scripts/cargo_with_space.sh test -p safeyolo-proxy-runtime --locked --manifest-path proxy/Cargo.toml --test operator_controls
 CARGO_BUILD_JOBS=1 scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml --test command_centre_installed
 ```
 

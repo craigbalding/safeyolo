@@ -20,6 +20,8 @@ pub struct Deployment {
     pub agents: BTreeMap<String, String>,
     #[serde(default)]
     pub services: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rooms: BTreeMap<String, String>,
     #[serde(default)]
     pub scope: Scope,
 }

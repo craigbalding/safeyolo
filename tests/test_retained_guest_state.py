@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from contextlib import chdir
 from pathlib import Path
@@ -562,17 +563,108 @@ def test_direct_dpkg_selections_and_adopted_constraints(guest, tmp_path):
     assert (root / "usr/share/retention-fixture/version").read_text() == "1.0"
 
 
+def test_status_logger_drains_unrecorded_lines_while_state_is_locked(guest):
+    _, state, command = guest
+    read_fd, write_fd = os.pipe()
+    record = saved(state)
+    owner = "0/stopped-package"
+    record["transactions"][owner] = {
+        "owner": owner, "post_hook_seen": True, "outcome": "post_seen_exit_status_unknown",
+        "status_pipes": [os.readlink(f"/proc/self/fd/{read_fd}")],
+    }
+    (state / "state.json").write_text(json.dumps(record))
+    with (state / "lock").open("w") as lock, os.fdopen(write_fd, "wb", buffering=0) as stream:
+        process = subprocess.Popen([*command, "dpkg-status"], stdin=read_fd,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        os.close(read_fd)
+        stream.write(b"processing: configure: fixture\n")
+        eventually(lambda: saved(state)["transactions"][owner].get("last_processing") == "processing: configure: fixture")
+        record = saved(state)
+        inode = (state / "state.json").stat().st_ino
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        # More than a pipe buffer: an irrelevant line must not wait for the
+        # shared lock and back up the package process's status pipe.
+        def write_status():
+            remaining = b"status: fixture: installed\n" * 20000
+            try:
+                while remaining:
+                    remaining = remaining[os.write(stream.fileno(), remaining):]
+            except BrokenPipeError:
+                # Cleanup kills a blocked logger after the drain assertion fails.
+                return
+
+        writer = threading.Thread(target=write_status, daemon=True)
+        writer.start()
+        try:
+            writer.join(timeout=5)
+            assert not writer.is_alive(), "irrelevant status lines blocked on retained-state lock"
+            assert saved(state) == record
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            time.sleep(0.2)
+            assert (state / "state.json").stat().st_ino == inode
+            assert saved(state) == record
+            stream.write(b"status: fixture : error : configuration failed\n")
+            eventually(lambda: saved(state)["transactions"][owner].get("error_seen"))
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            writer.join(timeout=5)
+            if writer.is_alive():
+                process.kill()
+                writer.join(timeout=5)
+            stream.close()
+            stdout, stderr = process.communicate(timeout=10)
+        assert process.returncode == 0, (stdout, stderr)
+    transaction = saved(state)["transactions"][owner]
+    assert transaction["last_processing"] == "processing: configure: fixture"
+    assert transaction["error_seen"] is True
+    assert transaction["outcome"] == "error_observed"
+    assert "status_pipes" not in transaction
+
+
+@pytest.mark.parametrize("package_status", ["unpacked", "half-configured", "triggers-awaited", "triggers-pending"])
+@pytest.mark.parametrize("in_base", [False, True])
+def test_transient_package_status_does_not_infer_removal(guest, tmp_path, package_status, in_base):
+    root, state, command = guest
+    archive = make_deb(tmp_path, "1.0")
+    run("dpkg", "--root=" + str(root), "--force-not-root", "--force-script-chrootless", "--install", str(archive))
+    if in_base:
+        (root / "usr/share/safeyolo/guest-base/packages.tsv").write_text("sy-retention-fixture\t1.0\tall\tii \n")
+        # Start a new record against this fixture's base, leaving its old
+        # capture intact in the separately owned fixture directory.
+        state = tmp_path / "base-state"
+        command = [*command[:-1], str(state)]
+        run(*command, "start")
+    else:
+        run(*command, "capture")
+    status_file = root / "var/lib/dpkg/status"
+    installed_status = status_file.read_text()
+    transient_status = installed_status.replace("install ok installed", f"install ok {package_status}")
+    if package_status.startswith("triggers-"):
+        field = "Triggers-Awaited: sy-awaited" if package_status == "triggers-awaited" else "Triggers-Pending: sy-trigger"
+        transient_status = transient_status.replace("\n\n", f"\n{field}\n\n")
+    status_file.write_text(transient_status)
+    run(*command, "capture")
+    choice = saved(state).get("desired_packages", {}).get("sy-retention-fixture", {})
+    assert choice.get("action") != "remove"
+    # A real purge still records removal after a transient state was observed.
+    status_file.write_text(installed_status)
+    run("dpkg", "--root=" + str(root), "--force-not-root", "--force-script-chrootless", "--purge", "sy-retention-fixture")
+    run(*command, "capture")
+    assert saved(state)["desired_packages"]["sy-retention-fixture"]["action"] == "remove"
+
+
 def test_status_logger_retains_package_identity_after_dpkg_exits(guest, tmp_path):
     root, state, command = guest
     archive = make_deb(tmp_path, "1.0")
-    gate, ready, done = (tmp_path / name for name in ("release-dpkg", "dpkg-ready", "logger-exit"))
+    gate, ready, done, logger_gate = (tmp_path / name for name in ("release-dpkg", "dpkg-ready", "logger-exit", "release-logger"))
     os.mkfifo(gate)
+    os.mkfifo(logger_gate)
     postinst = tmp_path / "package-1.0/DEBIAN/postinst"
     postinst.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(ready))}\nread -r permit < {shlex.quote(str(gate))}\n")
     postinst.chmod(0o755)
     run("dpkg-deb", "--root-owner-group", "--build", str(postinst.parents[1]), str(archive))
     wrapper = tmp_path / "status-logger"
-    wrapper.write_text(f"#!/bin/sh\n{shlex.join(command)} dpkg-status\nprintf '%s' \"$?\" > {shlex.quote(str(done))}\n")
+    wrapper.write_text(f"#!/bin/sh\n{{ printf 'status: sy-retention-fixture: half-installed\\n'; read -r permit < {shlex.quote(str(logger_gate))}; cat; }} | {shlex.join(command)} dpkg-status\nprintf '%s' \"$?\" > {shlex.quote(str(done))}\n")
     wrapper.chmod(0o755)
     with (tmp_path / "dpkg-output").open("w") as log, (state / "lock").open("w") as lock:
         process = subprocess.Popen(["dpkg", "--root=" + str(root), "--force-not-root",
@@ -580,6 +672,13 @@ def test_status_logger_retains_package_identity_after_dpkg_exits(guest, tmp_path
                                     "--status-logger=" + str(wrapper), "--install", str(archive)],
                                    stdout=log, stderr=log, start_new_session=True)
         try:
+            # No pre-hook in this real dpkg invocation: its first ordinary
+            # status line must establish the correct process transaction.
+            transaction = eventually(lambda: next(iter(saved(state)["transactions"].values()), None))
+            assert transaction["owner"].startswith(f"{process.pid}/")
+            assert "last_processing" not in transaction
+            with logger_gate.open("w") as stream:
+                stream.write("release\n")
             eventually(lambda: ready.exists() and any(tx.get("last_processing")
                        for tx in saved(state)["transactions"].values()))
             # First input has reached the native logger. Hold later writes
@@ -595,16 +694,17 @@ def test_status_logger_retains_package_identity_after_dpkg_exits(guest, tmp_path
                        for tx in saved(state)["transactions"].values())
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
-            fd = os.open(gate, os.O_RDWR | os.O_NONBLOCK)
-            os.write(fd, b"release\n")
-            os.close(fd)
+            for path in (gate, logger_gate):
+                fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+                os.write(fd, b"release\n")
+                os.close(fd)
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.wait(timeout=5)
 
 
 @pytest.mark.parametrize("recorder,package_exit", [
-    ("healthy", 0), ("changed-base", 0), ("reconcile", 0),
+    ("healthy", 0), ("healthy", 17), ("changed-base", 0), ("reconcile", 0),
     ("unavailable-state", 0), ("missing-helper", 0), ("restore-active", 0),
     ("changed-base", 17),
 ])
@@ -638,9 +738,54 @@ def test_dpkg_logger_failure_preserves_package_outcome(guest, tmp_path, recorder
     hooks = ["--" + setting + "=" + shlex.join([str(wrapper), event]) for setting, event in (
         ("pre-invoke", "dpkg-pre"), ("post-invoke", "dpkg-post"), ("status-logger", "dpkg-status"))]
     env = {**os.environ, "SAFEYOLO_RESTORE_ACTIVE": "1" if recorder == "restore-active" else "0"}
-    result = run("dpkg", "--root=" + str(root), "--force-not-root", "--force-script-chrootless",
-                 "--log=" + str(root / "var/log/dpkg.log"),
-                 *hooks, "--install", str(archive), env=env, check=False)
+    if recorder == "healthy" and package_exit:
+        post_gate, eof_gate, post_ready, logger_done = (tmp_path / name for name in (
+            "release-post", "release-eof", "post-ready", "logger-done"))
+        for gate in (post_gate, eof_gate):
+            os.mkfifo(gate)
+        gated = tmp_path / "gated-hook"
+        gated.write_text(
+            f'#!/bin/sh\nif [ "$1" = dpkg-post ]; then touch {shlex.quote(str(post_ready))}; read -r permit < {shlex.quote(str(post_gate))}; fi\n'
+            f'if [ "$1" = dpkg-status ]; then {{ cat; read -r permit < {shlex.quote(str(eof_gate))}; }} | {shlex.quote(str(wrapper))} "$@"; '
+            f'printf done > {shlex.quote(str(logger_done))}; else exec {shlex.quote(str(wrapper))} "$@"; fi\n')
+        gated.chmod(0o755)
+        hooks = [setting.replace(str(wrapper), str(gated)) for setting in hooks]
+        argv = ["dpkg", "--root=" + str(root), "--force-not-root", "--force-script-chrootless",
+                "--log=" + str(root / "var/log/dpkg.log"), *hooks, "--install", str(archive)]
+        with (tmp_path / "dpkg-output").open("w") as log:
+            process = subprocess.Popen(argv, env=env, stdout=log, stderr=log, start_new_session=True)
+            try:
+                eventually(lambda: post_ready.exists())
+                owner, transaction = eventually(lambda: next(((key, tx) for key, tx in saved(state)["transactions"].items()
+                                                              if tx.get("error_seen")), None))
+                assert owner.startswith(f"{process.pid}/")
+                assert transaction["outcome"] == "error_observed"
+                assert not transaction["post_hook_seen"]
+                assert transaction["requested_archives"] == [{"package": "sy-retention-fixture", "version": "1.0", "architecture": "all"}]
+                assert not logger_done.exists()  # The native logger's pipe is still open.
+                with post_gate.open("w") as stream:
+                    stream.write("release\n")
+                exit_code = process.wait(timeout=10)
+                transaction = saved(state)["transactions"][owner]
+                assert transaction["post_hook_seen"]
+                assert transaction["error_seen"] and transaction["outcome"] == "error_observed"
+                assert not logger_done.exists()
+                with eof_gate.open("w") as stream:
+                    stream.write("release\n")
+                eventually(lambda: logger_done.exists())
+                result = subprocess.CompletedProcess(argv, exit_code, "", (tmp_path / "dpkg-output").read_text())
+            finally:
+                for gate in (post_gate, eof_gate):
+                    fd = os.open(gate, os.O_RDWR | os.O_NONBLOCK)
+                    os.write(fd, b"release\n")
+                    os.close(fd)
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGKILL)
+                    process.wait(timeout=5)
+    else:
+        result = run("dpkg", "--root=" + str(root), "--force-not-root", "--force-script-chrootless",
+                     "--log=" + str(root / "var/log/dpkg.log"),
+                     *hooks, "--install", str(archive), env=env, check=False)
     observed = run("dpkg-query", "--admindir=" + str(root / "var/lib/dpkg"), "--show",
                    "--showformat=${Status}\t${Version}", "sy-retention-fixture", check=False)
     assert result.returncode == (1 if package_exit else 0), (result, observed)
@@ -876,6 +1021,7 @@ def test_interrupted_dpkg_and_capture_failure_remain_visible(guest, tmp_path):
 
 @pytest.mark.parametrize("package_request,recorder", [
     ("archive", "healthy"), ("version", "healthy"), ("release", "healthy"),
+    ("archive", "delayed-plan"),
     ("archive", "restore-active"), ("archive", "unavailable-state"),
 ])
 def test_apt_choices_survive_real_nested_dpkg_hooks(guest, tmp_path, package_request, recorder):
@@ -892,6 +1038,17 @@ def test_apt_choices_survive_real_nested_dpkg_hooks(guest, tmp_path, package_req
     wrapper = root / "usr/local/lib/safeyolo/guest-state-hook"
     wrapper.write_text(wrapper.read_text().replace("/run/safeyolo/safeyolo-guest", str(HELPER))
                        .replace('retained-state "$@"', shlex.join(command[1:]) + ' "$@"'))
+    plan_ready, plan_gate = tmp_path / "plan-ready", tmp_path / "plan-gate"
+    if recorder == "delayed-plan":
+        # APT still supplies the real plan. Hold its final EOF to exercise a
+        # slow pipe without changing package identity or the shipped hooks.
+        os.mkfifo(plan_gate)
+        native = shlex.join(command) + ' "$@"'
+        wrapper.write_text(wrapper.read_text().replace(
+            'if ! "$helper"',
+            'if [ "$1" = apt-pre ]; then\n'
+            f'    {{ cat; touch {shlex.quote(str(plan_ready))}; read -r permit < {shlex.quote(str(plan_gate))}; }} | {native}\n'
+            '    exit $?\nfi\nif ! "$helper"'))
     before = saved(state)
     if recorder == "unavailable-state":
         unavailable = tmp_path / "not-a-directory"
@@ -930,10 +1087,32 @@ def test_apt_choices_survive_real_nested_dpkg_hooks(guest, tmp_path, package_req
         options += ["-o", "Dir::Etc::sourcelist=" + str(sources)]
         run("apt-get", *options, "update", env={**os.environ, "APT_CONFIG": str(config)})
         operand = "sy-retention-fixture" + ("=1.0" if package_request == "version" else "/fixture-release")
-    result = run("apt-get", *options, "-y", "--no-install-recommends", "install", operand,
-                 env={**os.environ, "APT_CONFIG": str(config),
-                      "SAFEYOLO_RESTORE_ACTIVE": "1" if recorder == "restore-active" else "0"})
-    if recorder != "healthy":
+    apt_command = ["apt-get", *options, "-y", "--no-install-recommends", "install", operand]
+    apt_env = {**os.environ, "APT_CONFIG": str(config),
+               "SAFEYOLO_RESTORE_ACTIVE": "1" if recorder == "restore-active" else "0"}
+    if recorder == "delayed-plan":
+        process = subprocess.Popen(apt_command, env=apt_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            eventually(plan_ready.exists)
+            # Let the native reader reach its blocked pipe read; EOF stays
+            # withheld until the concurrent recorder command has completed.
+            time.sleep(0.2)
+            assert process.poll() is None
+            status = subprocess.run([*command, "status"], capture_output=True, text=True, timeout=2)
+            assert status.returncode == 0, status.stderr
+            run(*command, "require", "sy-retention-fixture", "ge", "0.9", "debian:trixie", "advisory:concurrent-plan")
+        finally:
+            if plan_ready.exists():
+                with plan_gate.open("w") as gate:
+                    gate.write("continue\n")
+            elif process.poll() is None:
+                process.kill()
+            stdout, stderr = process.communicate(timeout=30)
+        result = subprocess.CompletedProcess(apt_command, process.returncode, stdout, stderr)
+        assert result.returncode == 0, result.stderr
+    else:
+        result = run(*apt_command, env=apt_env)
+    if recorder in ("restore-active", "unavailable-state"):
         assert (root / "usr/share/retention-fixture/version").read_text() == "1.0"
         assert run("dpkg-query", "--admindir=" + str(root / "var/lib/dpkg"), "--show",
                    "--showformat=${Status}", "sy-retention-fixture").stdout == "install ok installed"
@@ -943,6 +1122,8 @@ def test_apt_choices_survive_real_nested_dpkg_hooks(guest, tmp_path, package_req
         return
     run(*command, "capture")
     record = saved(state)
+    if recorder == "delayed-plan":
+        assert record["requirements"]["sy-retention-fixture"]["advisory"] == "advisory:concurrent-plan"
     plans = [tx["plan"] for tx in record["transactions"].values() if "plan" in tx]
     assert plans and plans[0][0]["package"] == "sy-retention-fixture"
     assert plans[0][0]["version"] == "1.0"
@@ -963,6 +1144,16 @@ def test_apt_choices_survive_real_nested_dpkg_hooks(guest, tmp_path, package_req
     run("dpkg", "--root=" + str(root), "--force-not-root", "--force-script-chrootless", *hooks, "--install", str(archive))
     choice = saved(state)["desired_packages"]["sy-retention-fixture"]
     assert "version" not in choice and "release" not in choice
+
+
+def test_apt_plan_read_error_keeps_the_retained_diagnostic(guest):
+    _, state, command = guest
+    result = subprocess.run([*command, "apt-pre"], input=b"\xff", capture_output=True, timeout=30)
+    assert result.returncode != 0
+    record = saved(state)
+    assert record["status"] == "needs_attention"
+    assert "utf-8" in record["capture_error"].lower()
+    assert record["transactions"] == {}
 
 
 def test_changed_account_mapping_requires_review(guest):

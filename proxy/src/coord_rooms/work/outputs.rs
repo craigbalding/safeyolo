@@ -11,6 +11,12 @@ pub(crate) enum ExecutionOutcome {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Publication {
+    #[serde(default)]
+    pub context: context::Binding,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assessment: Option<context::Input>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evaluation: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub artifact_base64: Option<String>,
     pub producer: Value,
@@ -30,8 +36,20 @@ pub(crate) fn list(
     after_version: i64,
     limit: usize,
 ) -> Result<Value, WorkError> {
+    list_with_policy(conn, room, actor, work_id, after_version, limit, None)
+}
+
+pub(crate) fn list_with_policy(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    work_id: &str,
+    after_version: i64,
+    limit: usize,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, WorkError> {
     let tx = conn.transaction()?;
-    let room_id = authorize(&tx, room, actor, false)?;
+    let room_id = authorize_with_policy(&tx, room, actor, false, policy)?;
     current(&tx, &room_id, work_id)?;
     if after_version < 0 || !(1..=MAX_PAGE).contains(&limit) {
         return Err(invalid(
@@ -134,6 +152,9 @@ pub(super) fn publish(
         .ok_or_else(|| conflict("target generation cannot advance"))?;
     work.target_ref = Some(target_ref);
     let publication = Publication {
+        context: context::binding(work),
+        assessment: None,
+        evaluation: None,
         artifact_base64,
         producer: json!({"kind":actor.kind(),"id":actor.id()}),
         claim_generation: work.claim_generation,

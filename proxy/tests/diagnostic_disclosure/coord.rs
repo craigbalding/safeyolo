@@ -254,6 +254,34 @@ async fn selected_coord_runtime_and_private_results_survive_notification_outage(
         rows.iter().any(|r| r["source"] == "coord_health"),
         "{output}"
     );
+
+    // A rejected saved edit cannot replace the active target definition used
+    // to locate this recipient's cursor. The query still observes the real
+    // room and the selected current-run supervisor state.
+    let saved = f.source();
+    fs::write(f.config.policy_file.as_ref().unwrap(), "[invalid").unwrap();
+    let retained = query(&f, json!({"operation_id":"rejected-source","grant":id})).await;
+    assert_eq!(retained.status, 200, "{}", retained.json());
+    let retained = retained.json();
+    assert!(
+        retained["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["source"] == "coord_attention"
+                && r["subject_id"] == PEER_ID
+                && r["record"]["recipient_cursor"]["safe_cursor"] == 7),
+        "{retained}"
+    );
+    assert!(
+        retained["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["source"] == "coord_membership")
+    );
+    fs::write(f.config.policy_file.as_ref().unwrap(), saved).unwrap();
+
     assert_eq!(
         f.agent(
             "helper",

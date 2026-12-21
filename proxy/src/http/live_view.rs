@@ -103,6 +103,48 @@ pub(super) fn header_map(headers: &hyper::HeaderMap) -> Vec<(String, String)> {
     )
 }
 
+/// Observe only DATA that the existing consumer polls. Keep trailers, size
+/// hints, backpressure and the original body error unchanged.
+pub(super) struct FollowBody<B> {
+    body: B,
+    live: Option<Arc<Exchange>>,
+    side: crate::traffic_view::Side,
+}
+
+pub(super) fn follow_body<B>(
+    body: B,
+    live: Option<Arc<Exchange>>,
+    side: crate::traffic_view::Side,
+) -> FollowBody<B> {
+    FollowBody { body, live, side }
+}
+
+impl<B: hyper::body::Body<Data = bytes::Bytes> + Unpin> hyper::body::Body for FollowBody<B> {
+    type Data = bytes::Bytes;
+    type Error = B::Error;
+
+    fn poll_frame(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, B::Error>>> {
+        let this = self.get_mut();
+        let frame = std::pin::Pin::new(&mut this.body).poll_frame(cx);
+        if let std::task::Poll::Ready(Some(Ok(frame))) = &frame
+            && let Some(data) = frame.data_ref()
+            && let Some(live) = &this.live
+        {
+            live.follow_body(this.side, data);
+        }
+        frame
+    }
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.body.size_hint()
+    }
+}
+
 pub(super) fn local_response(exchange: &Exchange, response: &Response<Body>) {
     let reason = response
         .extensions()

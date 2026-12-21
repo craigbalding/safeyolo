@@ -30,13 +30,17 @@ THRESHOLD = 10 * 1024 * 1024
 class BodyParent(ThreadingHTTPServer):
     """Read ordinary fixed/chunked fixture bodies, or send an early response."""
 
-    def __init__(self, *, response_body=b"reply", response_encoding=None, early=False):
+    def __init__(self, *, response_body=b"reply", response_encoding=None, early=False,
+                 response_status=200, response_headers=(), response_content_type="application/octet-stream"):
         self.accepts = 0
         self.requests = []
         self.errors = []
         self.response_body = response_body
         self.response_encoding = response_encoding
         self.early = early
+        self.response_status = response_status
+        self.response_headers = response_headers
+        self.response_content_type = response_content_type
         super().__init__(("127.0.0.1", 0), BodyHandler)
 
     def get_request(self):
@@ -79,9 +83,11 @@ class BodyHandler(BaseHTTPRequestHandler):
                 "headers": {name.lower(): value for name, value in self.headers.items()},
                 "body": body,
             })
-            self.send_response(200)
+            self.send_response(self.server.response_status)
+            for name, value in self.server.response_headers:
+                self.send_header(name, value)
             self.send_header("Content-Length", str(len(self.server.response_body)))
-            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Type", self.server.response_content_type)
             if self.server.response_encoding is not None:
                 self.send_header("Content-Encoding", self.server.response_encoding)
             self.send_header("Connection", "close")

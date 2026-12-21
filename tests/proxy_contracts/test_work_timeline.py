@@ -107,6 +107,19 @@ def api(instance, agent, work, *, room=ROOM, **query):
     return instance.agent_api(agent, f"/api/coord/rooms/{room}/work?" + urlencode({"work_id": work, **query}))
 
 
+def read_with_participant_observation(instance, agent, work):
+    # The Work read can succeed while the optional write reports unavailable.
+    # Retry only that explicit result, never a silently missing observation.
+    for _ in range(10):
+        access = api(instance, agent, work["work_id"])
+        assert access["version"] == work["version"]
+        if "participant_observation" not in access:
+            return
+        assert access["participant_observation"]["status"] == "unavailable", access["participant_observation"]
+        time.sleep(0.02)
+    pytest.fail(f"Participant observation stayed unavailable: {access['participant_observation']}")
+
+
 def mutation(instance, agent, action, work, **extra):
     body = {"action": action, "work_id": work["work_id"],
             "expected_version": work["version"], "expected_generation": work["claim_generation"],
@@ -344,7 +357,14 @@ def test_actual_wrapper_batch_replay_keeps_reports_separate_from_participant_acc
     result = structured.run(instance.root / "bin/safeyolo-coord", coord_fixture, *args)
     assert result.returncode != 0, "harness completion cannot complete native Work"
     checkpoint = json.loads(coord_fixture[3].read_text())["invocation"]
+    assert checkpoint["observation"]["finish"] == "exit", result.stderr
+    assert checkpoint["observation"]["finished_at"] is not None, result.stderr
     assert {d["action"]["work_id"] for d in checkpoint["actions"]} == {first["work_id"], second["work_id"]}
+    # Work reports use a bounded, best-effort queue. Replay the completed
+    # checkpoint before requiring its terminal event in the canonical timeline.
+    replay = {"kind": "invocation", "invocation": checkpoint["observation"],
+              "actions": [d["action"] for d in checkpoint["actions"]]}
+    report(instance, "alice", ROOM, replay)
     observations = []
     for work in (first, second):
         timeline = api(instance, "bob", work["work_id"], timeline="true")
@@ -352,7 +372,7 @@ def test_actual_wrapper_batch_replay_keeps_reports_separate_from_participant_acc
         assert len(timeline["invocations"]) == 1
         assert timeline["invocations"][0]["invocation_id"] == checkpoint["observation"]["id"]
         events = [e for e in timeline["events"] if e["source"] == "supervisor"]
-        assert {e["observation"]["kind"] for e in events} == {"prepared", "spawn", "harness_start", "exit"}
+        assert {e["observation"]["kind"] for e in events} == {"prepared", "spawn", "harness_start", "exit"}, result.stderr
         assert next(e for e in events if e["observation"]["kind"] == "harness_start")["observation"]["boundary"] == boundary
         assert all(e["observation"]["trusted_scheduler"] is False for e in events)
         assert all(e["received_at"] >= e["at"] for e in events)
@@ -362,8 +382,6 @@ def test_actual_wrapper_batch_replay_keeps_reports_separate_from_participant_acc
         assert "prompt-" not in encoded and "argv-" not in encoded
         observations.append(events)
     assert observations[0][0]["observation"]["invocation_id"] == observations[1][0]["observation"]["invocation_id"]
-    replay = {"kind": "invocation", "invocation": checkpoint["observation"],
-              "actions": [d["action"] for d in checkpoint["actions"]]}
     before = api(instance, "bob", first["work_id"], timeline="true")
     report(instance, "alice", ROOM, replay)
     assert api(instance, "bob", first["work_id"], timeline="true")["events"] == before["events"]
@@ -371,8 +389,11 @@ def test_actual_wrapper_batch_replay_keeps_reports_separate_from_participant_acc
     report(instance, "alice", ROOM, {**replay, "origin": "trusted_supervisor"}, expected=400)
     replay["invocation"]["spawned_at"] += 1
     report(instance, "alice", ROOM, replay, expected=409)
-    api(instance, "alice", first["work_id"])
-    assert api(instance, "bob", first["work_id"], timeline="true")["pending"][0]["first_participant_access"] is not None
+    read_with_participant_observation(instance, "alice", first)
+    observed = api(instance, "bob", first["work_id"], timeline="true")["pending"][0]["first_participant_access"]
+    assert observed is not None, "Successful observation did not retain the participant read"
+    assert observed["operation"] == "read_work"
+    assert observed["work_version"] == first["version"]
     assert api(instance, "bob", second["work_id"], timeline="true")["pending"][0]["first_participant_access"] is None
 
 
@@ -392,8 +413,15 @@ def test_actual_wrapper_restart_busy_overlap_and_private_batch(instance, coord_f
     process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         structured.until(lambda: state.is_file() and json.loads(state.read_text()).get("invocation", {}).get("observation", {}).get("startup_at") is not None)
-        original = json.loads(state.read_text())["invocation"]["observation"]
+        checkpoint = json.loads(state.read_text())["invocation"]
+        original = checkpoint["observation"]
         ready = create(instance)
+        # Replay the actual startup checkpoint before requiring its canonical
+        # overlap; the supervisor's bounded report queue is asynchronous.
+        report(instance, "alice", source_room, {
+            "kind": "invocation", "invocation": original,
+            "actions": [delivery["action"] for delivery in checkpoint["actions"]],
+        })
         # A visible ready action reveals no identity from a private running batch.
         timeline = api(instance, "bob", ready["work_id"], timeline="true")
         assert timeline["pending"][0]["cause"] == "unknown"
@@ -498,17 +526,7 @@ def test_real_handoff_review_restart_and_interface_agreement(instance):
     instance.agent_api("alice", f"/api/coord/rooms/{ROOM}/work", method="POST",
                        body={"action": "receive_action", "work_id": identifier, "action_key": action["key"]})
     assert api(instance, "alice", identifier, timeline="true")["pending"][0]["first_participant_access"] is None
-    # Optional telemetry can report an unavailable writer while Work reads
-    # succeed. Retry that explicit result, never a silently missing observation.
-    for _ in range(10):
-        access = api(instance, "alice", identifier)
-        assert access["version"] == work["version"]
-        if "participant_observation" not in access:
-            break
-        assert access["participant_observation"]["status"] == "unavailable", access["participant_observation"]
-        time.sleep(0.02)
-    else:
-        pytest.fail(f"Participant observation stayed unavailable: {access['participant_observation']}")
+    read_with_participant_observation(instance, "alice", work)
     api(instance, "alice", identifier)
     observed = api(instance, "alice", identifier, timeline="true")
     assert observed["pending"][0]["first_participant_access"]["operation"] == "read_work"
@@ -577,7 +595,7 @@ def test_real_handoff_review_restart_and_interface_agreement(instance):
                                     capture_output=True, timeout=15, env=live.environment)
         assert redirected.returncode == 0 and "Work timeline" in redirected.stdout
         help_result = live.cli("coord", "work", "timeline", "--help")
-        assert help_result.returncode == 0 and "--after" in help_result.stdout and "unknown" in help_result.stdout
+        assert help_result.returncode == 0 and "--after" in help_result.stdout and "unchanged" in help_result.stdout
         assert stored_counts(live) == counts
 
 
@@ -591,6 +609,8 @@ def test_paging_rechecks_access_and_failed_telemetry_preserves_work(instance):
     result = api(instance, "alice", identifier)
     assert result["participant_observation"]["status"] == "unavailable"
     assert result["version"] == work["version"]
+    with pytest.raises(pytest.fail.Exception, match="Participant observation stayed unavailable"):
+        read_with_participant_observation(instance, "alice", work)
     assert stored_counts(instance) == before
     with sqlite3.connect(instance.root / "data/coord/v0.db") as conn:
         conn.execute("DROP TRIGGER test_access_failure")

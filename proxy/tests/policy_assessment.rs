@@ -22,7 +22,14 @@ use shared_approval_fixture::*;
 const RUN: &str = "1234567890abcdef1234567890abcdef";
 const INSTANCE: &str = "sy-11111111111111111111111111111111";
 
+fn ensure_definition_version() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        safeyolo_proxy::set_definition_version(env!("SAFEYOLO_DEFINITION_VERSION"));
+    });
+}
 fn candidate(id: &str, source: &str) -> Value {
+    ensure_definition_version();
     json!({"snapshot_request_id":id,"source":source,"definition_version":capabilities::discover()["definition_version"]})
 }
 fn client(f: &Fixture) -> Client {
@@ -559,6 +566,7 @@ fn whole_allowed_gateway_scope_combines_candidate_and_existing_temporary_authori
 
 #[tokio::test]
 async fn native_operator_view_escapes_source_and_leads_with_trusted_effects() {
+    ensure_definition_version();
     let f = Fixture::new().await;
     let _worker = controlled_runs::agent_run(f.root.path(), "worker", WORKER_ID, RUN);
     fs::write(

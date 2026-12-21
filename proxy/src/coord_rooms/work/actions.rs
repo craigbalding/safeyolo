@@ -2,17 +2,7 @@
 //! Receiving an action never claims work, changes a verdict or accepts an output.
 use super::*;
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Action {
-    pub key: String,
-    pub kind: String,
-    pub work_id: String,
-    pub work_version: i64,
-    pub claim_generation: i64,
-    pub target_generation: i64,
-    pub requires_action: bool,
-}
+pub(crate) use safeyolo_coord_client::work_action::Action;
 
 fn push(
     actions: &mut Vec<Action>,
@@ -159,6 +149,7 @@ pub(crate) fn for_work_with_status(
                     .as_ref()
                     .is_some_and(|o| o.producer == json!(participant)));
         if work.output.is_some()
+            && work.output.as_ref().unwrap().context == context::binding(work)
             && eligible
             && satisfied
             && !decided
@@ -169,7 +160,7 @@ pub(crate) fn for_work_with_status(
                 work,
                 actor,
                 "decide_acceptance",
-                json!({"output":work.target_generation,"requirements":requirements.version,"obligations":status["obligations"]}),
+                json!({"output":work.target_generation,"context":context::binding(work),"requirements":requirements.version,"obligations":status["obligations"]}),
                 true,
             );
         }
@@ -191,11 +182,22 @@ pub(crate) fn for_work_with_status(
     Ok(actions)
 }
 
+#[cfg(test)]
 pub(super) fn for_source(
     conn: &Connection,
     room: &str,
     actor: Actor<'_>,
     id: &str,
+) -> Result<Vec<Action>, WorkError> {
+    for_source_with_policy(conn, room, actor, id, None)
+}
+
+pub(super) fn for_source_with_policy(
+    conn: &Connection,
+    room: &str,
+    actor: Actor<'_>,
+    id: &str,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<Vec<Action>, WorkError> {
     let work = current(conn, room, id)?;
     let root = work
@@ -203,15 +205,25 @@ pub(super) fn for_source(
         .as_ref()
         .map(|c| &c.subject.root_work_id)
         .or_else(|| work.challenge.as_ref().map(|c| &c.subject.root_work_id));
-    let mut actions = for_work(conn, &work, actor)?;
+    let mut actions = for_work_with_status(
+        &work,
+        actor,
+        &acceptance::status_with_policy(conn, &work, policy)?,
+    )?;
     if let Some(root) = root
         && root != id
     {
-        actions.extend(for_work(conn, &current(conn, room, root)?, actor)?);
+        let root = current(conn, room, root)?;
+        actions.extend(for_work_with_status(
+            &root,
+            actor,
+            &acceptance::status_with_policy(conn, &root, policy)?,
+        )?);
     }
     Ok(actions)
 }
 
+#[cfg(test)]
 pub(crate) fn read(
     conn: &mut Connection,
     room: &str,
@@ -219,10 +231,21 @@ pub(crate) fn read(
     id: &str,
     include_received: bool,
 ) -> Result<Value, WorkError> {
+    read_with_policy(conn, room, actor, id, include_received, None)
+}
+
+pub(crate) fn read_with_policy(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    id: &str,
+    include_received: bool,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, WorkError> {
     let tx = conn.transaction()?;
-    let room_id = authorize(&tx, room, actor, false)?;
+    let room_id = authorize_with_policy(&tx, room, actor, false, policy)?;
     let mut items = Vec::new();
-    for action in for_source(&tx, &room_id, actor, id)? {
+    for action in for_source_with_policy(&tx, &room_id, actor, id, policy)? {
         let received: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM coord_operations WHERE principal_kind=?1 AND principal_id=?2 AND operation_type='coord.work.receive_action' AND operation_id=?3)", params![actor.kind(),actor.id(),action.key], |r|r.get(0))?;
         if include_received || !received {
             items.push(action);

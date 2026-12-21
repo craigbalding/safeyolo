@@ -1,16 +1,22 @@
 """Human CLI contracts consume matching executables without invoking Cargo.
 
-Private vault and runtime assertions retain their Rust owners. Discovery and
+Private vault and runtime logic retains its Rust owners. Discovery and
 rendering use the same commands on Linux and macOS.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -48,6 +54,248 @@ def discovery_cli(instance, *args):
     result = discovery_command(instance, *args)
     assert result.returncode == 0, (args, result.stderr)
     return result.stdout
+
+
+def test_policy_capabilities_explain_definitions_without_exposing_internal_records(tmp_path):
+    root = tmp_path / "selected policy instance"
+    human = discovery_cli(root, "policy", "capabilities")
+    for text in (
+        "Policy controls\n  Scope: Local native policy controls",
+        "Effects: Configure network, credential",
+        "Coverage limits: Typed controls do not describe the entire",
+        "Host execution bindings (service access to a native target)\n  Scope: Not described",
+        "Effects: Not described", "Instance permission and readiness: unknown",
+        "grants no access and performs no protected operation",
+    ):
+        assert text in human
+    for internal in ('null', '::', '["', '[null]', '"controls"', 'host_execution_binding'):
+        assert internal not in human
+    assert not root.exists()
+    machine = json.loads(discovery_cli(root, "policy", "capabilities", "--json"))
+    assert machine["observation"] == "installed_definitions"
+    binding = next(row for row in machine["definitions"] if row["definition"] == "host_execution_binding")
+    assert binding["owner"] == "host_execution::gateway::Binding::validate"
+    assert binding["scope"] is None and binding["gaps"] == [None]
+    assert binding["permission"]["granted"] is None
+    assert binding["readiness"]["observation"] == "unknown"
+    assert not root.exists()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS helper diagnostics")
+def test_doctor_observes_helper_capability_identity_and_executable_terminal_without_starting(tmp_path):
+    root = tmp_path / "selected Mac instance"
+    discovery_cli(root, "init")
+    (root / "bin").mkdir()
+
+    def report():
+        result = discovery_command(root, "doctor", "--json")
+        value = json.loads(result.stdout)
+        assert result.returncode == value["exit_code"]
+        assert not (root / "data/proxy-process.json").exists()
+        return {row["name"]: row for row in value["checks"]}
+
+    absent = report()
+    assert absent["Virtualization helper"]["status"] == "fail"
+    assert absent["Virtualization helper identity"]["status"] == "skip"
+    helper, terminal = root / "bin/safeyolo-vm", root / "bin/vsock-term"
+    terminal.write_text("#!/bin/sh\nexit 0\n")
+    terminal.chmod(0o700)
+    identity = {"schema_version": 1, "helper_version": "fixture-helper", "version": "0.1.0",
+                "git_sha": "0123456789012345678901234567890123456789", "build_profile": "production",
+                "architecture": "arm64", "get_task_allow": False, "hardened_runtime": True}
+
+    def write_helper(capability):
+        helper.write_text('#!/bin/sh\ncase "$1" in\ncheck) ' + capability + ";;\n--version) printf '%s\\n' "
+                          + shlex.quote(json.dumps(identity)) + ";;\n*) exit 99;;\nesac\n")
+        helper.chmod(0o700)
+
+    for capability, status, message in (
+        ("printf 'safeyolo-vm check: ok\\n'", "pass", "capability check passed"),
+        ("printf 'stale helper\\n'", "unknown", "unexpected capability"),
+        ("printf 'Virtualization is not supported\\n' >&2; exit 7", "fail", "not supported"),
+        ("exec sleep 20", "unknown", "timed out"),
+    ):
+        write_helper(capability)
+        current = report()
+        assert current["Virtualization helper"]["status"] == status
+        assert message in current["Virtualization helper"]["message"]
+        assert current["Virtualization helper identity"]["status"] == "pass"
+        assert current["Interactive terminal"]["status"] == "pass"
+    identity["get_task_allow"] = True
+    write_helper("printf 'safeyolo-vm check: ok\\n'")
+    terminal.chmod(0o600)
+    warning = report()
+    assert warning["Virtualization helper identity"]["status"] == "warn"
+    assert "authorized debuggers" in warning["Virtualization helper identity"]["message"]
+    assert warning["Interactive terminal"]["status"] == "fail"
+    assert str(root) in warning["Interactive terminal"]["next_action"]
+    human = discovery_command(root, "doctor").stdout
+    assert "Virtualization helper identity" in human and "Overall:" in human
+
+
+def test_first_use_secure_home_creation_preserves_unsafe_existing_paths(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    script = tmp_path / "setup.sh"
+    script.write_text('#!/bin/sh\nset -eu\nprintf setup > "$SAFEYOLO_AGENT_HOME/kept"\n')
+    script.chmod(0o755)
+    for mask in ("0002", "0022", "0077"):
+        root = tmp_path / mask
+        discovery_cli(root, "init")
+        result = subprocess.run(
+            ["sh", "-c", 'umask "$1"; shift; exec "$@"', "home-test", mask,
+             str(selected_cli()), "--instance-dir", str(root), "agent", "create", "demo",
+             "--workspace", str(project), "--host-script", str(script)],
+            env=dict(os.environ, SAFEYOLO_DANGEROUSLY_ALLOW_ROOT="1"),
+            capture_output=True, text=True, timeout=30,
+        )
+        assert result.returncode == 0, result.stderr
+        home = root / "agents/demo/home"
+        assert home.stat().st_mode & 0o777 == 0o700
+        assert (home / "kept").read_bytes() == b"setup"
+        home.chmod(0o777)
+        refused = discovery_command(root, "agent", "configure", "demo", "--host-script", str(script))
+        assert refused.returncode
+        assert "unsafe agent-local path" in refused.stderr and "0777" in refused.stderr
+        assert home.stat().st_mode & 0o777 == 0o777
+
+
+def test_first_use_rename_retains_home_identity_configuration_and_collision_refusal(tmp_path):
+    import tomlkit
+
+    root, project = tmp_path / "instance", tmp_path / "demo"
+    project.mkdir()
+    discovery_cli(root, "init")
+    discovery_cli(root, "agent", "create", "demo-0123456789ab", "--workspace", str(project), "--memory", "512")
+    home = root / "agents/demo-0123456789ab/home"
+    home.mkdir()
+    (home / "session").write_bytes(b"retained session")
+    inode = home.stat().st_ino
+    policy = root / "policy.toml"
+    before = tomlkit.parse(policy.read_text())
+    assert "Renamed demo-0123456789ab to demo" in discovery_cli(root, "agent", "rename", "demo-0123456789ab", "demo")
+    after = tomlkit.parse(policy.read_text())
+    assert after["agents"]["demo"] == before["agents"]["demo-0123456789ab"]
+    renamed = root / "agents/demo/home"
+    assert renamed.stat().st_ino == inode and (renamed / "session").read_bytes() == b"retained session"
+    assert not home.exists()
+    saved = policy.read_bytes()
+    assert json.loads(discovery_cli(root, "agent", "rename", "demo-0123456789ab", "demo", "--json"))["already_completed"] is True
+    assert policy.read_bytes() == saved
+    receipt = json.loads((root / "data/agent-rename-demo.json").read_bytes())
+    operation = receipt["operation_id"]
+    receipt["completed"] = False
+    for name in ("demo", "demo-0123456789ab"):
+        (root / f"data/agent-rename-{name}.json").write_text(json.dumps(receipt))
+    interrupted = tomlkit.parse(saved.decode())
+    interrupted["agents"]["demo-0123456789ab"] = interrupted["agents"].pop("demo")
+    policy.write_text(tomlkit.dumps(interrupted))
+    for args in (("configure", "demo-0123456789ab", "--memory", "1024"), ("create", "demo", "--workspace", str(project))):
+        refused = discovery_command(root, "agent", *args)
+        assert refused.returncode and "rename is unfinished" in refused.stderr
+        assert not (root / "agents/demo-0123456789ab").exists()
+    resumed = json.loads(discovery_cli(root, "agent", "rename", "demo-0123456789ab", "demo", "--json"))
+    assert resumed["operation_id"] == operation
+    assert renamed.stat().st_ino == inode and (renamed / "session").read_bytes() == b"retained session"
+    discovery_cli(root, "agent", "create", "other", "--workspace", str(project))
+    saved = policy.read_bytes()
+    for name in ("other", "INVALID"):
+        assert discovery_command(root, "agent", "rename", "demo", name).returncode
+        assert policy.read_bytes() == saved and renamed.stat().st_ino == inode
+    listed = discovery_cli(root, "agent", "list")
+    assert "demo" in listed and "0123456789ab" not in listed
+    lab = root / "labs/demo/lab-state.json"
+    lab.parent.mkdir(parents=True)
+    lab.write_bytes(b"retained Lab intent")
+    refused = discovery_command(root, "agent", "rename", "demo", "another")
+    assert refused.returncode and "saved Lab binding" in refused.stderr
+    assert policy.read_bytes() == saved and lab.read_bytes() == b"retained Lab intent"
+    assert renamed.stat().st_ino == inode
+
+
+def test_first_use_terminal_launch_uses_readable_names_preserves_explicit_names_and_refuses_collisions(tmp_path):
+    from tests.proxy_contracts.test_native_coord_operator import terminal
+
+    root, project = tmp_path / "selected instance", tmp_path / "demo"
+    project.mkdir()
+    discovery_cli(root, "init")
+    script = root / "assets/contrib/claude-host-setup.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text("#!/bin/sh\nexit 99\n")
+    script.chmod(0o755)
+    # This control selects an existing operator policy. The fresh policy
+    # choices are exercised separately, without changing approved text.
+    policy = root / "policy.toml"
+    policy.write_text(f"{policy.read_text()}\n# Explicit operator policy for workspace selection.\n")
+    saved = policy.read_bytes()
+    instance = SimpleNamespace(root=root, environment=dict(os.environ, SAFEYOLO_DANGEROUSLY_ALLOW_ROOT="1"))
+    for name, options in (("demo", ()), ("chosen", ("--name", "chosen"))):
+        args = ["agent", "launch", str(project), *options, "--harness", "claude", "--auth", "client"]
+        command = [str(selected_cli()), "--instance-dir", str(root), *args]
+        with terminal(instance, command=command) as (process, descriptor, until):
+            shown = until(b"Create agent and share workspace? [y/N]:")
+            assert f"Agent: {name}".encode() in shown and b"Shared read/write:" in shown
+            os.write(descriptor, b"n\r")
+            until(b"Launch cancelled. No agent was created.")
+            assert process.wait(timeout=5) == 0
+        assert (root / "policy.toml").read_bytes() == saved
+    other = tmp_path / "other demo"
+    other.mkdir()
+    discovery_cli(root, "agent", "create", "demo", "--workspace", str(other))
+    saved = (root / "policy.toml").read_bytes()
+    refused = discovery_command(root, "agent", "launch", str(project), "--harness", "claude", "--auth", "client")
+    assert refused.returncode and "--name demo-review" in refused.stderr
+    assert (root / "policy.toml").read_bytes() == saved
+
+
+def test_fresh_policy_choices_precede_agent_creation_and_resume_without_repeating_choices(tmp_path):
+    from tests.proxy_contracts.test_native_coord_operator import terminal
+
+    root, project = tmp_path / "instance", tmp_path / "project"
+    project.mkdir()
+    discovery_cli(root, "init")
+    script = root / "assets/contrib/claude-host-setup.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text("#!/bin/sh\nexit 99\n")
+    script.chmod(0o755)
+    args = ["agent", "launch", str(project), "--name", "preview", "--harness", "claude", "--auth", "client"]
+    command = [str(selected_cli()), "--instance-dir", str(root), *args]
+    instance = SimpleNamespace(root=root, environment=dict(os.environ, SAFEYOLO_DANGEROUSLY_ALLOW_ROOT="1"))
+    saved = (root / "policy.toml").read_bytes()
+    with terminal(instance, command=command) as (process, descriptor, until):
+        until(b"Network choice")
+        os.write(descriptor, b"q\r")
+        assert process.wait(timeout=5) == 0
+    assert (root / "policy.toml").read_bytes() == saved
+    assert not (root / "agents/preview").exists()
+    with terminal(instance, command=command) as (process, descriptor, until):
+        until(b"Network choice")
+        os.write(descriptor, b"3\r")
+        until(b"Content choice")
+        os.write(descriptor, b"1\r")
+        until(b"Apply these choices")
+        os.write(descriptor, b"a\r")
+        until(b"Create agent and share workspace? [y/N]:")
+        os.write(descriptor, b"n\r")
+        assert process.wait(timeout=5) == 0
+    selected = (root / "policy.toml").read_bytes()
+    assert selected != saved
+    assert not (root / "agents/preview").exists()
+    with terminal(instance, command=command) as (process, descriptor, until):
+        shown = until(b"Create agent and share workspace? [y/N]:")
+        assert b"Network choice" not in shown
+        os.write(descriptor, b"n\r")
+        assert process.wait(timeout=5) == 0
+    assert (root / "policy.toml").read_bytes() == selected
+
+
+def test_json_mode_precedes_or_follows_its_owner(tmp_path):
+    spec = (REPO / "proxy/operator-cli.json").read_text()
+    for name, args in (("before", ("--json", "init")), ("after", ("init", "--json"))):
+        root = tmp_path / name
+        assert json.loads(discovery_cli(root, *args))["initialized"] is True
+        assert discovery_cli(root, "cli", "spec", "--json") == spec
+        assert discovery_cli(root, "--json", "cli", "spec") == spec
 
 
 def test_factory_preview_has_human_results_and_explicit_full_contracts(tmp_path):
@@ -321,6 +569,55 @@ def test_federation_receipts_show_saved_trust_and_routing_without_exposing_crede
     assert not (root / "agents").exists()
 
 
+def test_support_receipts_keep_agent_stated_purpose_in_human_and_json_views(tmp_path):
+    purpose = "Inspect the worker after a reporting outage"
+    saved = {"operation_id": "receipt-1", "agent_stated_purpose": purpose,
+             "target_name": "worker", "state": "completed"}
+    calls = []
+
+    class Receipts(BaseHTTPRequestHandler):
+        def do_POST(self):
+            assert self.headers["Authorization"] == "Bearer controlled-operator-token"
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            calls.append((self.path, body))
+            assert self.path in ("/admin/support-operations/list", "/admin/support-operations/read")
+            value = {"receipts": [saved], "total": 1} if self.path.endswith("/list") else {"receipt": saved}
+            output = json.dumps(value).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(output)))
+            self.end_headers()
+            self.wfile.write(output)
+
+        def log_message(self, *_):
+            # The captured requests below provide the useful fixture diagnostics.
+            pass
+
+    root = tmp_path / "selected instance"
+    root.mkdir(mode=0o700)
+    (root / "data").mkdir(mode=0o700)
+    token = root / "data/admin_token"
+    token.write_text("controlled-operator-token")
+    token.chmod(0o600)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Receipts) as server:
+        (root / "config.toml").write_text(f"admin_port={server.server_port}\n")
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            for arguments in (("receipts",), ("receipt", "receipt-1"), ("recover", "receipt-1")):
+                human = discovery_cli(root, "support", *arguments)
+                assert f"Agent-stated purpose: {purpose}" in human
+                observed = json.loads(discovery_cli(root, "support", *arguments, "--json"))
+                receipt = observed["receipts"][0] if arguments == ("receipts",) else observed["receipt"]
+                assert receipt["agent_stated_purpose"] == purpose
+        finally:
+            server.shutdown()
+            thread.join()
+    assert len(calls) == 6
+    assert all(body["operation_id"] == "receipt-1" for path, body in calls if path.endswith("/read"))
+    assert [body["current"] for path, body in calls if path.endswith("/read")] == [False, False, True, True]
+
+
 def configured_discovery_instance(tmp_path, project):
     project.mkdir()
     root = tmp_path / "selected instance"
@@ -372,6 +669,43 @@ class TestCliDiscovery:
         assert runtime.read_bytes() == b"corrupt"
         assert not (root / "data/proxy-process.json").exists()
 
+    @pytest.mark.skipif(sys.platform != "linux", reason="Linux guest relay status share")
+    def test_offline_guest_relay_diagnostics_preserve_scope_times_and_recording_loss(self, tmp_path):
+        root = configured_discovery_instance(tmp_path, tmp_path / "project")
+        agent = root / "agents/demo"
+        run = "0123456789abcdef0123456789abcdef"
+        status = agent / "status"
+        status.mkdir(exist_ok=True)
+        (agent / "config-share").mkdir(exist_ok=True)
+        (agent / "config-share/host-launch-context.json").write_text(json.dumps({"generation": run}))
+        (agent / "runtime.json").write_text(json.dumps({"run_id": run, "state": "stopped"}))
+        failure = {"generation": run, "stage": "connect", "outcome": "exhausted", "pid": 42,
+                   "euid": 1000, "port": 8080, "observed_at": 1.25, "first_errno": 13,
+                   "errno": 13, "retries": 20, "elapsed_ms": 5001, "extra": "private-canary"}
+        (status / "guest-proxy-failure.json").write_text(json.dumps(failure))
+        (status / "boot.log").write_text(f"guest-proxy-recording {run} impaired\n")
+        connection = {"id": 4, "client_port": 21000, "phase": "closed", "opened_at": 1.0,
+                      "closed_at": 2.0, "to_guest_bytes": 14, "to_proxy_bytes": 4,
+                      "to_guest_final": True, "to_proxy_final": True, "extra": "private-canary"}
+        (status / "guest-proxy-transfers.json").write_text(json.dumps({
+            "generation": run, "pid": 42, "connections": [connection], "evicted": 1,
+            "unobserved": 2, "statistics_supported": True}))
+        observed = json.loads(discovery_cli(root, "agent", "diagnostics", "demo", "--json"))
+        relay = observed["guest_proxy_relay"]
+        assert observed["proxy_attachment"]["probe_origin"] == "host to configured agent Unix socket"
+        assert relay["last_failure"]["errno"] == 13 and relay["recording"] == "impaired"
+        assert relay["last_failure"]["observed_at"] == 1.25
+        assert relay["transfers"]["scope"] == "relay_connection"
+        assert relay["transfers"]["request_join"] == "unavailable"
+        assert relay["transfers"]["client_receipt"] == "unknown"
+        human = discovery_cli(root, "agent", "diagnostics", "demo")
+        for fact in ("Host to configured agent Unix socket", "Recording     impaired",
+                     "1970-01-01T00:00:01.25Z", "20 retries, 5001 ms", "evicted=1 unobserved=2",
+                     "including all HTTP/2 streams", "client receipt are unknown"):
+            assert fact in human
+        assert "private-canary" not in human + json.dumps(observed)
+        assert not (root / "data/proxy-process.json").exists()
+
     def test_discovery_precedes_instance_access_and_does_not_create_state(self, tmp_path):
         absent = tmp_path / "absent parent" / "instance"
         for arguments in (
@@ -394,34 +728,30 @@ class TestCliDiscovery:
     def test_scoped_help_keeps_required_syntax_and_reaches_its_owners_without_configuration(self, tmp_path):
         absent = tmp_path / "missing instance"
         for arguments, required in (
-            (("agent", "lifecycle", "--help"), "configure NAME FILE.json"),
+            (("agent", "lifecycle", "--help"), "configure"),
+            (("agent", "lifecycle", "configure", "--help"), "configure NAME FILE.json"),
             (("instance", "run", "--help"), "instance run --ephemeral"),
             (("coord", "start", "--help"), "--client-port PORT"),
             (("coord", "stop", "--help"), "coord stop"),
-            (("coord", "room", "--help"), "coord room create NAME"),
+            (("coord", "room", "--help"), "create"),
+            (("coord", "room", "create", "--help"), "coord room create NAME"),
             (("coord", "status", "--help"), "ROOM"),
-            (("signals", "--help"), "signals status"),
-            (("codex", "--help"), "codex prefetch DIRECTORY"),
+            (("signals", "--help"), "status"),
+            (("codex", "prefetch", "--help"), "codex prefetch DIRECTORY"),
+            (("traffic", "--help"), "export"),
+            (("traffic", "export", "--help"), "traffic export ID FORMAT FILE"),
+            (("support", "--help"), "verify"),
+            (("support", "verify", "--help"), "support verify GRANT TARGET"),
+            (("approvals", "--help"), "delegation"),
         ):
             output = discovery_cli(absent, *arguments)
             assert required in output, (arguments, output)
             assert not absent.exists(), arguments
-        for group, required in (
-            ("traffic", "traffic export ID FORMAT FILE"),
-            ("support", "support verify GRANT TARGET"),
-        ):
-            output = discovery_cli(absent, group, "--help")
-            assert required in output, (group, output)
-            assert "safeyolo inspect" not in output, (group, output)
-            assert any(line.startswith("safeyolo ") and f" {group} " in line for line in output.splitlines())
-        assert discovery_cli(absent, "approvals", "--help") == (
-            REPO / "proxy/tests/fixtures/approvals-overview.txt"
-        ).read_text()
         run = discovery_cli(absent, "instance", "run", "--help")
         assert "-- COMMAND [ARGUMENTS...]" in run
         assert "Example\n  safeyolo instance run --ephemeral -- safeyolo status" in run
         approvals = " ".join(discovery_cli(absent, "approvals", "approve", "--help").split())
-        assert "--option ID" in approvals and "Persistent credential approval" in approvals
+        assert "--option ID" in approvals and "persistent credential approval changes shared policy" in approvals
         assert "Logs connection/request" not in approvals
 
     def test_forwarded_program_help_reaches_agent_lookup_instead_of_cli_help(self, tmp_path):
@@ -497,3 +827,78 @@ class TestCliDiscovery:
         assert (old / "policy.toml").read_bytes() == old_policy
         assert not (old / "data/proxy-process.json").exists()
         assert not (selected / "data/proxy-process.json").exists()
+
+
+def test_approved_transcripts_are_retained_and_help_creates_no_instance(tmp_path):
+    instance = tmp_path / "absent instance"
+    spec = json.loads((REPO / "proxy/operator-cli.json").read_text())
+    examples = spec["examples"]
+    assert len(examples) == 103
+    assert [example["id"] for example in examples[100:]] == [
+        "timeline-fixed-clock",
+        "factory-report-snapshot",
+        "timeline-event-identity",
+    ]
+    approved = hashlib.sha256()
+    for example in examples[:100]:
+        approved.update(example["transcript"].encode())
+    assert approved.hexdigest() == "4bc5277797ea6fa2d7794350b10f1d7d4f0510e8b627f7f2a9ef470ce1618265"
+    for command in spec["commands"]:
+        path = command["path"]
+        result = discovery_command(instance, *path.split(), "--help")
+        assert result.returncode == 0, (path, result.stderr)
+        assert not result.stderr, (path, result.stderr)
+        assert "\nUsage\n" in result.stdout, (path, result.stdout)
+        assert not instance.exists(), path
+    assert json.loads(discovery_cli(instance, "cli", "spec")) == spec
+
+
+def test_approved_empty_inventory_and_vault_do_not_infer_stored_credentials(tmp_path):
+    discovery_cli(tmp_path, "init")
+    command = f"{shlex.quote(str(selected_cli().resolve()))} --instance-dir {shlex.quote(str(tmp_path))}"
+    assert discovery_cli(tmp_path, "agent", "list") == (
+        f"No agents configured.\nFrom your project directory: {command} agent launch\n"
+    )
+    assert discovery_cli(tmp_path, "credentials", "list").startswith("No vault configured.")
+    assert not (tmp_path / "data/credentials.enc").exists()
+    assert discovery_cli(tmp_path, "credentials", "init", "--storage", "local") == (
+        "Vault ready. No credentials stored.\n"
+    )
+    assert discovery_cli(tmp_path, "credentials", "list").startswith("Vault is empty.")
+    result = discovery_command(tmp_path, "credentials", "add")
+    assert result.returncode == 2 and not result.stdout
+
+
+def test_first_use_installed_command_recovers_its_custom_instance():
+    binary = selected_cli().resolve()
+    with tempfile.TemporaryDirectory(dir=binary.parent) as scratch:
+        scratch = Path(scratch)
+        instance = scratch / "custom instance"
+        discovery_cli(instance, "init")
+        installed = instance / "bin/safeyolo"
+        installed.parent.mkdir()
+        os.link(binary, installed)
+        home = scratch / "empty operator home"
+        environment = dict(os.environ, HOME=str(home))
+        for key in ("SAFEYOLO_CONFIG_DIR", "SAFEYOLO_HOME", "SAFEYOLO_NATIVE_CONFIG_PATH"):
+            environment.pop(key, None)
+
+        def run(*args):
+            return subprocess.run(
+                [str(installed), *args], env=environment, text=True, capture_output=True, timeout=10,
+            )
+
+        result = run("credentials", "init", "--storage", "local")
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == "Vault ready. No credentials stored.\n"
+        assert (instance / "data/credentials.enc").is_file()
+        assert not (home / ".safeyolo").exists()
+        identity = instance / "data/instance_id"
+        identity.unlink()
+        result = run("credentials", "list")
+        assert result.returncode == 0, result.stderr
+        identity.write_text("retained-instance\n")
+        (instance / "config.toml").unlink()
+        result = run("credentials", "list")
+        assert result.returncode != 0
+        assert str(instance) in result.stderr

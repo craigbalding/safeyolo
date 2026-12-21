@@ -117,13 +117,16 @@ These paths reuse boot selection and introduce no automatic conversion.
 
 ## Optional desktop
 
-The Alpine browser and Kali builders include Xvfb, x11vnc, a window manager
-and pinned noVNC web assets. The installed `safeyolo-guest` executable supplies
+The Alpine browser and Kali builders include TigerVNC, a window manager
+and pinned noVNC web assets. TigerVNC lets noVNC resize the guest display to
+match the viewing pane. The installed `safeyolo-guest` executable supplies
 the bridge, so these builders do not install websockify or the distro noVNC
 metapackage. An operator's Python applications and OS packages remain usable.
 
-For another desktop-capable rootfs, install Xvfb, x11vnc, fluxbox or openbox,
-`setsid` and `pkill` with that distribution's package manager. Before completing
+For another desktop-capable rootfs, install TigerVNC (`Xvnc` or `Xtigervnc`),
+Fluxbox or Openbox, `setsid` and `pkill` with that distribution's package
+manager. Existing rootfs builds with Xvfb and x11vnc continue to serve a
+fixed-size display. Before completing
 the image, run this command from the matching source checkout on the Linux
 builder. `TREE` is the stopped image's unpacked rootfs and `CACHE` is a
 disk-backed download directory owned by the build; the command needs write

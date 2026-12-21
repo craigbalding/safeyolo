@@ -375,7 +375,9 @@ safeyolo upgrade
 ```
 
 Choose a published production host package from the displayed release list.
-SafeYOLO acquires and verifies the target through the existing package checks.
+Nightly host releases appear in this list after all three production host
+packages pass the publication checks. SafeYOLO acquires and verifies the target
+through the existing package checks.
 It keeps your selected guest when compatible. If the target requires another
 guest compatibility identifier, SafeYOLO discovers that host's compatible
 published guest and pins its immutable Open Container Initiative (OCI) index.
@@ -659,6 +661,58 @@ access to the selected runtime. This uses sudo only for paths your account
 does not own. Activation uses the same access helper for the installed path.
 The selected KVM backend also needs device access for its sandbox IDs, as
 described below.
+
+### Linux worker memory limits
+
+Each Linux worker uses its configured memory limit in mebibytes (MiB).
+When a systemd user scope is available, the launcher keeps the existing
+`MemoryMax` scope. Otherwise, the launcher needs a delegated control group
+version 2 (cgroup v2) subtree with the memory controller. A missing controller,
+delegation or verified placement causes the limited launch to fail. The
+launcher does not start an unbounded worker as a fallback.
+
+On a standalone Linux host, the administrator or container runtime supplies
+the delegation before starting SafeYOLO. The delegation must have these
+properties:
+
+- Mount cgroup v2 at `/sys/fs/cgroup`. Enable the memory controller through
+  the ancestors of the selected subtree.
+- Keep the delegated domain empty. Run the launcher and control services in
+  a separate child leaf inside that delegation. The launcher must have write
+  access to the common ancestor's `cgroup.procs` file to move its own children.
+- Give the launcher account ownership of the delegated directory and write
+  access to its `cgroup.procs`, `cgroup.threads` and `cgroup.subtree_control`
+  files. Keep the parent resource controls under administrator ownership.
+- Let the launcher create and remove worker leaves and set their memory
+  controls. Do not mount writable host cgroups into workers.
+
+By default, the launcher uses `/sys/fs/cgroup/safeyolo-UID`, where `UID` is
+the launcher's numeric user ID. For another delegated path, set
+`worker_cgroup = "/sys/fs/cgroup/your-delegated-subtree"` in the existing
+`[linux]` table of the selected instance's `config.toml`. This setting selects
+an existing delegation; it does not create one or grant access. A service
+manager or container runtime must place the initial launcher in its control
+leaf. Changing the saved path affects the next worker start.
+
+For the native fallback, before runsc starts, the launcher sets the worker leaf's `memory.max` to
+the configured MiB value multiplied by 1,048,576 and sets `memory.oom.group=1`.
+Only the launch child enters the leaf. The proxy stays outside it. The launcher
+checks the live Sentry and Gofer processes before opening the workload gate.
+Later worker helpers and extra-share Gofers join the same boundary.
+
+Use `safeyolo agent diagnostics NAME --json` for the selected worker.
+`worker_memory` reports the backend, path, run identity, requested and enforced
+bytes, visible ancestor constraints and memory out-of-memory (OOM) counters.
+`current` is a fresh read; an unavailable read is explicit. Stop retains final
+counters before removing a native leaf and writes them to the normal audit
+log. After restart, `previous_worker_memory` also retains the prior run's
+boundary. A worker OOM does not establish that the proxy crashed.
+If the audit write fails during native cleanup, the cgroup and run record
+remain. Repair the audit destination, then repeat `agent stop` for that worker.
+
+These are per-worker limits. They do not reserve memory or ensure that the
+sum of active workers fits the host's available memory. CPU and swap policy
+are unchanged.
 
 Guest acquisition extracts Linux rootfs files in a delegated user namespace
 whose IDs match the canonical archive. The kernel assigns the final mapped

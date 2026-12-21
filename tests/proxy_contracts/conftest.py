@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.proxy_contracts.desktop import desktop as desktop
+
 _READINESS_FAILURE = False
 
 

@@ -27,32 +27,39 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def hardware_reports(tmp_path):
+    return make_hardware_reports(tmp_path, "kvm")
+
+
+def make_hardware_reports(tmp_path, lane):
+    platform = "darwin-arm64" if lane == "vz" else "linux-amd64"
     reports = tmp_path / "reports"
     (reports / "guest").mkdir(parents=True)
     files = dict.fromkeys(("bin/safeyolo", "bin/safeyolo-proxy", "bin/safeyolo-coord", "bin/safeyolo-troubleshoot", "assets/guest/safeyolo-guest", "assets/guest/safeyolo-coord"), "a" * 64)
     descriptor = {"digest": "sha256:" + "b" * 64, "size": 10}
-    selection = {"platform": "linux-amd64", "controller_revision": "d" * 40, "selected_at": "2026-10-17T08:00:00+00:00",
+    selection = {"platform": platform, "controller_revision": "d" * 40, "selected_at": "2026-10-17T08:00:00+00:00",
                  "host": {"source_revision": "c" * 40, "executables_sha256": files},
                  "guest": {**dict.fromkeys(("index", "child", "archive"), descriptor), "source_revision": "e" * 40}}
-    run = {"lane": "kvm", "started_at": "2026-10-17T09:00:00+00:00", "finished_at": "2026-10-17T10:00:00+00:00", "exit": 0,
+    run = {"lane": lane, "started_at": "2026-10-17T09:00:00+00:00", "finished_at": "2026-10-17T10:00:00+00:00", "exit": 0,
            "controller_revision": "d" * 40, "controller_dirty": False,
-           "host_system": "Linux", "host_architecture": "x86_64"}
-    installed = {"host_source_revision": "c" * 40, "profile": "production", "platform": "linux-amd64",
+           "host_system": "Darwin" if lane == "vz" else "Linux",
+           "host_architecture": "arm64" if lane == "vz" else "x86_64"}
+    installed = {"host_source_revision": "c" * 40, "profile": "production", "platform": platform,
                  "guest": dict.fromkeys(("index", "manifest", "archive"), descriptor), "installed_files_sha256": copy.deepcopy(files)}
-    sections = {"lane": "kvm", "source_revision": "c" * 40, "run_id": "selected-run", "preparation": {"exit": 0},
+    sections = {"lane": lane, "source_revision": "c" * 40, "run_id": "selected-run", "preparation": {"exit": 0},
                 "sections": [{"section": name, "exit": 0, "result": "passed", "cleanup": "stopped"}
-                             for name in hardware.SECTIONS["kvm"]]}
+                             for name in hardware.SECTIONS[lane]]}
     data = {"selection.json": selection, "retained-run.json": run, "installed-inputs.json": installed,
             "guest/installed-sections.json": sections}
-    for section in hardware.SECTIONS["kvm"]:
+    for section in hardware.SECTIONS[lane]:
         (reports / "guest" / section).mkdir()
-        context = {"platform": "kvm", "agent": "bbtest", "pid": 123, "start_token": "birth"}
-        data[f"guest/{section}/platform.json"] = context
+        context = {"platform": lane, "agent": "bbtest", "pid": 123, "start_token": "birth"}
+        if section in {"isolation", "ingress", "workloads", "access", "lifecycle"}:
+            data[f"guest/{section}/platform.json"] = context
         for phase in SECTION_DRIVERS[section]:
             if phase in PYTEST_PHASES:
                 nodes = phase_functions(phase)
                 identity = PYTEST_PHASES[phase][0]
-                report = {"phase": phase, "lane": "kvm", "identity": identity,
+                report = {"phase": phase, "lane": lane, "identity": identity,
                           "run_id": "selected-run", "guest": context, "uid": 0 if identity == "guest-root" else 1000,
                           "finished": True, "exit": 0, "collected": nodes.copy(), "selected": nodes.copy(),
                           "tests": {node: dict.fromkeys(("setup", "call", "teardown"), "passed") for node in nodes}}
@@ -61,11 +68,13 @@ def hardware_reports(tmp_path):
                         "phase": phase, "run_id": "selected-run", "guest": context, "status": "passed"}
                 name = f"pytest-{phase}.json"
             else:
-                report = {"section": phase, "lane": "kvm", "run_id": "selected-run", "guest": context, "finished": True,
+                report = {"section": phase, "lane": lane, "run_id": "selected-run", "guest": context, "finished": True,
                           "checkpoints": list(PROCEDURES[phase][1]),
                           "identities": {"product": installed,
                                          "controller": {"controller_revision": "d" * 40, "controller_dirty": False},
                                          "guest_selection": selection["guest"]}}
+                if section == "access":
+                    report["observations"] = {"desktop-sharing": {"fixture": True}}
                 name = "procedure.json"
             data[f"guest/{section}/{name}"] = report
 
@@ -75,6 +84,26 @@ def hardware_reports(tmp_path):
 
     save()
     return reports, copy.deepcopy(selection), data, save
+
+
+@pytest.mark.parametrize("lane", ["kvm", "vz"])
+def test_hardware_collection_transfers_exact_publisher_inputs(tmp_path, lane):
+    source, selection, data, _ = make_hardware_reports(tmp_path, lane)
+    publisher = ROOT / "tests/blackbox/hardware/publish_results.py"
+    paths = subprocess.check_output(
+        [sys.executable, str(publisher), "report-paths", "--lane", lane], text=True,
+    ).splitlines()
+    assert sorted(paths) == sorted(data)
+    collected = tmp_path / "collected"
+    for name in paths:
+        target = collected / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes((source / name).read_bytes())
+    assert hardware.installed_result(collected, lane, selection)["complete"]
+    (collected / "guest/mounts/procedure.json").unlink()
+    result = hardware.installed_result(collected, lane, selection)
+    assert not result["complete"]
+    assert not result["execution"]["mounts"]["complete"]
 
 
 @pytest.mark.parametrize("defect", [None, "partial", "cleanup", "failed", "source", "selection", "helper", "private"])

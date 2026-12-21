@@ -189,6 +189,7 @@ pub struct CredentialGuard {
     stats: Arc<Mutex<Stats>>,
     ghcr_tokens: Arc<Mutex<ghcr::Tokens>>,
     codex_vault: Option<crate::credentials::Vault>,
+    codex_mcp_bootstrap: bool,
 }
 impl CredentialGuard {
     /// The root owns loading/generating the existing HMAC key file. Its bytes
@@ -200,6 +201,7 @@ impl CredentialGuard {
             stats: Arc::new(Mutex::new(Stats::default())),
             ghcr_tokens: Arc::new(Mutex::new(ghcr::Tokens::default())),
             codex_vault: None,
+            codex_mcp_bootstrap: false,
         }
     }
     pub fn stats(&self) -> Result<Stats> {
@@ -249,6 +251,7 @@ impl CredentialGuard {
                     self.ghcr_tokens.clone()
                 },
                 codex_vault: self.codex_vault.clone(),
+                codex_mcp_bootstrap: self.codex_mcp_bootstrap,
             },
             report,
         ))
@@ -417,6 +420,10 @@ impl CredentialGuard {
         if let Some(codex) = &credential.codex {
             binding.update(b"codex-authorization\0");
             binding.update(&serde_json::to_vec(codex).expect("Codex scope"));
+        }
+        if let Some(app) = &credential.github_app {
+            binding.update(b"github-app\0");
+            binding.update(&serde_json::to_vec(app).expect("GitHub App authority"));
         }
         format!(
             "hmac256:{}",
@@ -651,6 +658,9 @@ impl CredentialGuard {
                     _ => (decision.reason.as_str(), AuditDecision::Deny),
                 };
                 details["reason"] = json!(reason);
+                if let Some(budget) = decision.exhausted_budget {
+                    details["budget"] = json!(budget);
+                }
                 if decision.effect == PdpEffect::Deny {
                     details["expected_hosts"] = json!(expected_hosts);
                 }
@@ -771,6 +781,7 @@ struct Decision {
     codes: Vec<&'static str>,
     checks: Vec<&'static str>,
     remaining: Option<u64>,
+    exhausted_budget: Option<safeyolo_policy::ExhaustedBudget>,
     legacy: bool,
     internal_error: bool,
 }
@@ -788,6 +799,7 @@ fn evaluate(
         codes,
         checks: vec![],
         remaining: None,
+        exhausted_budget: None,
         legacy,
         internal_error: !legacy,
     };
@@ -823,6 +835,7 @@ fn evaluate(
             codes: vec!["INTERNAL_PIPELINE_PROBE"],
             checks: vec![],
             remaining: None,
+            exhausted_budget: None,
             legacy: false,
             internal_error: false,
         };
@@ -935,6 +948,7 @@ fn evaluate(
             "credential_validation",
         ],
         remaining: decision.budget_remaining,
+        exhausted_budget: decision.exhausted_budget,
         legacy: false,
         internal_error: false,
     }

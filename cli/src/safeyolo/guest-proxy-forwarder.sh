@@ -9,10 +9,8 @@
 #   vsock (macOS / VZ):   port 1080 on the host CID — safeyolo-vm's
 #     VSockProxyRelay accepts and forwards to the agent's Rust proxy socket.
 #
-# Transport auto-selection: UDS is preferred when the mounted proxy socket
-# exists; otherwise fall back to vsock. Same contract as the previous
-# guest-proxy-forwarder.py that this replaces (socat 1.8+ gained
-# VSOCK-CONNECT, making the python stdlib pump unnecessary).
+# Linux owns its listener in per-run init. VZ also starts the vsock relay
+# during static init for the snapshot path.
 #
 # Runs as a daemon started by guest-init-per-run; exits on SIGTERM / VM
 # shutdown.
@@ -22,37 +20,29 @@ LISTEN_PORT="${1:-8080}"
 UDS_PATH="${2:-/safeyolo/proxy/proxy.sock}"
 VSOCK_HOST_CID=2
 VSOCK_HOST_PORT=1080
-listen_options="bind=127.0.0.1,reuseaddr,fork,su=agent"
-
-# retry=20,interval=0.25 absorbs brief Rust proxy restart windows
-# (~5s total): socat retries the upstream connect while the proxy
-# rebinds its per-agent Unix socket, so the agent's HTTP request
-# sees a delayed connect rather than ECONNREFUSED.
-if [ -S "$UDS_PATH" ]; then
-    upstream="UNIX-CONNECT:$UDS_PATH,retry=20,interval=0.25"
-else
-    upstream="VSOCK-CONNECT:$VSOCK_HOST_CID:$VSOCK_HOST_PORT,retry=20,interval=0.25"
-    # Admit before creating vsock connections: host acceptance is too late
-    # to protect VZ's descriptor allocation. socat waits for a child to exit
-    # before accepting another client; excess clients wait in the TCP backlog.
-    # Reserve six shell and two terminal connections in the host helper.
-    # DOC: docs/DEVELOPERS.md
-    listen_options="$listen_options,max-children=232,backlog=128"
+# Linux mounts the private directory before the proxy socket is available.
+# Keep the Unix route during a rebind. Init prepares the process-name symlink
+# while privileged, then runs the listener and every upstream connect as agent.
+ln -sf "$(command -v socat)" /run/sy-proxy-relay
+if [ -n "${SAFEYOLO_RELAY_RUN_ID:-}" ] || [ -S "$UDS_PATH" ]; then
+    helper="$(dirname "$0")/safeyolo-guest"
+    if [ "$(id -u)" = 0 ]; then
+        exec setpriv --reuid=agent --regid=agent --init-groups \
+            "$helper" proxy-forwarder "$LISTEN_PORT" "$UDS_PATH" /run/sy-proxy-relay
+    fi
+    exec "$helper" proxy-forwarder "$LISTEN_PORT" "$UDS_PATH" /run/sy-proxy-relay
 fi
 
+# VZ reserves six shell and two terminal connections in the host helper.
+# DOC: docs/DEVELOPERS.md
+upstream="VSOCK-CONNECT:$VSOCK_HOST_CID:$VSOCK_HOST_PORT,retry=20,interval=0.25"
 echo "[guest-proxy-forwarder] 127.0.0.1:${LISTEN_PORT} -> ${upstream} (running as agent)" >&2
-# su=agent: socat opens the TCP listener as root (launched via sudo from
-# guest-init-per-run), then setuid()'s to the agent user before any
-# client connection is accepted. Per-connection AF_VSOCK creation and
-# UNIX-CONNECT work fine as agent (UDS perms are granted via gVisor
-# userns mapping on Linux; AF_VSOCK socket() itself is unprivileged).
-# Narrowing the attack surface: a socat bug can't give root in the VM.
-# Linux uses the executed filename for /proc/PID/comm, inherited by forks.
-# Keep workload socat available while plain pkill/killall socat spare this relay.
-ln -sf "$(command -v socat)" /run/sy-proxy-relay
-# Preserve reverse output after stdin EOF, including a quiet Docker exec
-# attachment. Match the proxy tunnel's existing 600-second idle limit instead
-# of socat's default 0.5-second wait. Active reverse output resets this wait.
-exec /run/sy-proxy-relay -t 600 \
-    "TCP-LISTEN:${LISTEN_PORT},${listen_options}" \
-    "${upstream}"
+# Keep one directional summary per exiting pump in the existing guest console.
+# Older images can still forward without statistics. No payload logging.
+set --
+if /run/sy-proxy-relay -h 2>/dev/null | grep -q -- '--statistics'; then
+    set -- --statistics -lp sy-proxy-relay
+fi
+exec /run/sy-proxy-relay "$@" -t 600 \
+    "TCP-LISTEN:${LISTEN_PORT},bind=127.0.0.1,reuseaddr,fork,su=agent,max-children=232,backlog=128" \
+    "$upstream"

@@ -10,6 +10,8 @@ use tokio::{
 mod attention;
 #[path = "shared_approvals/policy_allocations.rs"]
 mod policy_allocations;
+#[path = "shared_approvals/response_reader.rs"]
+mod response_reader;
 #[path = "support/shared_approvals.rs"]
 mod shared_approval_fixture;
 mod test_owned_endpoint;
@@ -239,13 +241,47 @@ async fn equivalent_retry_resolves_one_approval_and_direct_policy_edits_supersed
                 "agent":"worker", "host":fixture.address.ip().to_string(), "port":fixture.address.port()
             }))).await
         };
-        assert_eq!(decision.status, 200, "{}", decision.json());
-        let pending = fixture.admin("GET", "/admin/approvals", None).await.json();
-        assert!(pending["approvals"].as_array().unwrap().is_empty());
+        assert_eq!(
+            decision.status,
+            200,
+            "canonical={canonical}: {}",
+            decision.json()
+        );
+        if !canonical {
+            let pending = fixture.admin("GET", "/admin/approvals", None).await;
+            let view = fixture
+                .admin("GET", &format!("/admin/approvals/{id}"), None)
+                .await;
+            eprintln!(
+                "canonical={canonical}, saved edit: pending HTTP {} {}, view HTTP {} {}",
+                pending.status,
+                pending.json(),
+                view.status,
+                view.json()
+            );
+            assert_eq!(pending.status, 200);
+            assert_eq!(view.status, 200);
+            assert_eq!(pending.json()["approvals"].as_array().unwrap().len(), 1);
+            assert_eq!(pending.json()["approvals"][0]["request_id"], id);
+            assert_eq!(view.json()["status"], "pending");
+            // Saving the host rule does not activate it in this fixture.
+            fixture.apply(&fixture.source()).await;
+        }
+        let pending = fixture.admin("GET", "/admin/approvals", None).await;
         let view = fixture
             .admin("GET", &format!("/admin/approvals/{id}"), None)
-            .await
-            .json();
+            .await;
+        eprintln!(
+            "canonical={canonical}, activated: pending HTTP {} {}, view HTTP {} {}",
+            pending.status,
+            pending.json(),
+            view.status,
+            view.json()
+        );
+        assert_eq!(pending.status, 200);
+        assert_eq!(view.status, 200);
+        assert!(pending.json()["approvals"].as_array().unwrap().is_empty());
+        let view = view.json();
         assert_eq!(
             view["status"],
             if canonical { "approved" } else { "superseded" }
@@ -554,7 +590,7 @@ async fn sequential_and_concurrent_decisions_change_permission_once_without_rese
         fixture
             .apply(&fixture.source().replace(
                 "[hosts]",
-                &format!("[hosts]\n'{unrelated_address}'={{egress='allow',rate=5}}"),
+                &format!("[hosts]\n'{unrelated_address}'={{egress='allow',rate=1}}"),
             ))
             .await;
         let served = tokio::spawn(async move {
@@ -605,9 +641,25 @@ async fn sequential_and_concurrent_decisions_change_permission_once_without_rese
             fixture.admin("GET", "/admin/approvals", None).await.json()["approvals"],
             json!([])
         );
+        let after_budgets = fixture.admin("GET", "/admin/budgets", None).await.json();
+        assert_eq!(after_budgets["tracked_keys"], budgets["tracked_keys"]);
+        assert_eq!(after_budgets["global_budgets"], budgets["global_budgets"]);
+        let before_buckets = budgets["budgets"].as_object().unwrap();
+        let after_buckets = after_budgets["budgets"].as_object().unwrap();
+        assert_eq!(after_buckets.len(), before_buckets.len());
+        let host_key = format!("network:request:{unrelated_address}");
+        assert_eq!(after_buckets.get(&host_key), before_buckets.get(&host_key));
+        assert_eq!(after_buckets[&host_key]["remaining"], json!(0));
+        // The 40/min global bucket refills 1 token every 1.5s, so allow
+        // monotonic wall-clock refill while confirming it was not dropped or reset.
+        let global_key = "network:request:__global__";
         assert_eq!(
-            fixture.admin("GET", "/admin/budgets", None).await.json(),
-            budgets
+            after_buckets[global_key]["budget_per_minute"],
+            before_buckets[global_key]["budget_per_minute"]
+        );
+        assert!(
+            after_buckets[global_key]["remaining"].as_u64().unwrap()
+                >= before_buckets[global_key]["remaining"].as_u64().unwrap()
         );
         assert_eq!(
             fixture.agent("helper", "GET", "/status", None).await.json()["engine_stats"]["evaluations"],

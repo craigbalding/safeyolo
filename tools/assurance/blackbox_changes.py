@@ -358,31 +358,37 @@ def workflow_definition(source: str, *, guard: bool) -> object:
     triggers = data.get("on", {})
     for schedule in triggers.get("schedule", []) if isinstance(triggers, dict) else []:
         schedule["cron"] = cadence(schedule["cron"])
-    data["jobs"] = assurance_jobs(data.get("jobs", {}), guard=guard)
-    if not data["jobs"]:
+    jobs = assurance_jobs(data.get("jobs", {}), guard=guard)
+    if not jobs:
         return None
-    for job in data["jobs"].values():
-        normalize_job(job)
+    data["jobs"] = {name: normalize_job(job) for name, job in jobs.items()}
     return data
 
 
-def normalize_job(job: dict) -> None:
+def normalize_job(job: dict) -> dict:
+    # YAML aliases can share steps, jobs, environments and action inputs.
+    # Normalize each occurrence without rewriting another job's source.
+    job = job.copy()
+    steps = [step.copy() for step in job.get("steps", [])]
+    if "steps" in job:
+        job["steps"] = steps
     job.pop("name", None)
     if isinstance(job.get("runs-on"), str):
         job["runs-on"] = re.sub(r"^(ubuntu|macos|windows)-(?:latest|[0-9.]+)(.*)$", r"\1-<image>\2", job["runs-on"])
-    for owner in [job, *job.get("steps", [])]:
+    for owner in [job, *steps]:
         owner.pop("name", None)
-        if isinstance(owner.get("env"), dict):
-            for key in {"HOST_RUN", "GUEST_INDEX"} & owner["env"].keys():
-                owner["env"][key] = "<artifact input>"
-    for step in job.get("steps", []):
+        env = owner.get("env")
+        if isinstance(env, dict):
+            owner["env"] = env | dict.fromkeys({"HOST_RUN", "GUEST_INDEX"} & env.keys(), "<artifact input>")
+    for step in steps:
         if "run" in step:
             step["run"] = shell_definition(step["run"])
         # Action revisions alone are dependency context; action identity remains.
         if "uses" in step:
             step["uses"] = step["uses"].split("@", 1)[0]
             if "version" in step.get("with", {}):
-                step["with"]["version"] = "<dependency version>"
+                step["with"] = step["with"] | {"version": "<dependency version>"}
+    return job
 
 
 def assurance_jobs(jobs: dict, *, guard: bool) -> dict:

@@ -82,19 +82,30 @@ fn grants(
     })
 }
 
-pub(crate) fn policy_grants(runtime: &Runtime, policy: &Policy) -> Vec<ExpiringAccess> {
+pub(crate) fn policy_grants(
+    runtime: &Runtime,
+    policy: &Policy,
+    agent: Option<&str>,
+) -> Vec<ExpiringAccess> {
+    let mut rooms = std::collections::BTreeMap::new();
     grants(policy)
+        .filter(|(grant, _, _)| agent.is_none_or(|name| grant.beneficiary.agent == name))
         .filter_map(|(grant, _, kind)| {
-            let item = view(&grant, kind, policy)?;
             if !grant.active(policy)
                 || !crate::approvals::pending::issued_credentials_current(runtime, &grant)
-                || (kind == "coord_room_grant"
-                    && !crate::coord_rooms::membership::issued_effective(policy, &grant)
-                        .unwrap_or(false))
             {
                 return None;
             }
-            Some(item)
+            if kind == "coord_room_grant" {
+                let room = grant.action["room_id"].as_str()?;
+                let sources = rooms.entry(room.to_owned()).or_insert_with(|| {
+                    crate::coord_rooms::membership::issued_sources(policy, room).ok()
+                });
+                if !sources.as_ref()?.contains(&grant.approval_id) {
+                    return None;
+                }
+            }
+            view(&grant, kind, policy)
         })
         .collect()
 }

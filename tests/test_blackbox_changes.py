@@ -346,6 +346,26 @@ def test_action_revision_alone_and_unrelated_workflow_are_quiet(sources):
     assert compare(files, {WORKFLOW: source.replace("actions/setup-python", "other/action")})["delta_id"]
 
 
+def test_shared_workflow_steps_match_expansion_and_preserve_changes(sources):
+    steps = (
+        f"      - run: pytest {TEST}\n"
+        "        env:\n"
+        "          HOST_RUN: '123'\n"
+        "      - uses: actions/setup-python@old\n"
+        "        with:\n"
+        "          version: '3.12'\n"
+    )
+    yaml_header = "on: [push]\njobs:\n  linux:\n"
+    alias = yaml_header + "    steps: &shared\n" + steps + "  macos:\n    steps: *shared\n"
+    expanded = yaml_header + "    steps:\n" + steps + "  macos:\n    steps:\n" + steps
+    files = sources | {WORKFLOW: alias}
+    assert compare(files, {WORKFLOW: expanded})["delta_id"] is None
+    changed = expanded.replace(f"pytest {TEST}", f"pytest -k disabled {TEST}", 1)
+    report = compare(files, {WORKFLOW: changed})
+    assert report["delta_id"]
+    assert [(row["path"], row["status"]) for row in report["changes"]] == [(WORKFLOW, "material")]
+
+
 def test_shared_fixture_and_independent_observer_are_followed_without_execution(sources):
     helper = 'def received():\n    return 0\n'
     files = sources | {TEST: 'from tests.receiver import received\ndef test_denied():\n    assert received() == 0\n',

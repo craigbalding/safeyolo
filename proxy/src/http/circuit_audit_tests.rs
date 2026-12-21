@@ -245,6 +245,7 @@ async fn response_open_and_next_denial_emit_once_with_stage_identity() {
             "traffic.request",
             "ops.circuit_breaker.open",
             "traffic.response",
+            "traffic.response_progress",
             "security.circuit_breaker",
             "traffic.request",
             "traffic.response"
@@ -255,13 +256,15 @@ async fn response_open_and_next_denial_emit_once_with_stage_identity() {
     assert_eq!(rows[2]["request_id"], rows[1]["request_id"]);
     assert_eq!(rows[2]["request_id"], rows[3]["request_id"]);
     assert!(rows[2]["request_id"].as_str().unwrap().starts_with("req-"));
-    let security = &rows[4];
+    assert_eq!(rows[4]["request_id"], rows[3]["request_id"]);
+    assert_eq!(rows[4]["details"]["phase"], "terminal");
+    let security = &rows[5];
     assert_eq!(security["kind"], "security");
     assert_eq!(security["severity"], "high");
     assert_eq!(security["decision"], "deny");
     assert_eq!(security["agent"], "bob");
     assert_eq!(security["host"], host);
-    assert_eq!(security["request_id"], rows[5]["request_id"]);
+    assert_eq!(security["request_id"], rows[6]["request_id"]);
     assert_ne!(security["request_id"], rows[2]["request_id"]);
     assert_eq!(security["details"]["circuit_state"], "open");
     assert_eq!(security["details"]["failure_count"], 1);
@@ -359,13 +362,15 @@ async fn early_response_open_omits_unreached_source_correlation() {
     );
     assert_eq!(logger_stats(&runtime)["responses_total"], 1);
     let rows = records(directory.path());
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 4);
     assert_eq!(rows[0]["event"], "ops.policy_reload");
     check_open(&rows[1], &address.ip().to_string());
     assert!(rows[1].get("agent").is_none());
     assert!(rows[1].get("request_id").is_none());
     assert_eq!(rows[2]["event"], "traffic.response");
     assert!(rows[2].get("request_id").is_none());
+    assert_eq!(rows[3]["event"], "traffic.response_progress");
+    assert_eq!(rows[3]["details"]["phase"], "terminal");
 }
 
 #[tokio::test]

@@ -42,11 +42,36 @@ where
         }
         if request.method == "GET" {
             if path == "/lifecycle" {
-                let agent = crate::host_agents::list()?
-                    .into_iter()
-                    .find(|a| a.id == run.agent_id && a.name == run.agent)
-                    .ok_or("worker identity unavailable")?;
-                return scheduled::status(&agent).await;
+                let agent = policy
+                    .agent_metadata(&run.agent)?
+                    .filter(|a| a.id == run.agent_id)
+                    .ok_or("active worker identity unavailable")?;
+                let mut status = scheduled::status(&agent).await?;
+                let current = crate::active_policy(state)?;
+                if !run.current(&current) {
+                    return Err(crate::peer_support::refuse(
+                        403,
+                        "worker run is no longer current",
+                    ));
+                }
+                let current = current
+                    .agent_metadata(&run.agent)?
+                    .filter(|agent| agent.id == run.agent_id)
+                    .ok_or("active worker identity unavailable")?;
+                if serde_json::to_value(&current.lifecycle)?
+                    != serde_json::to_value(&agent.lifecycle)?
+                {
+                    return Err(crate::peer_support::refuse(
+                        409,
+                        "active lifecycle changed while reading status",
+                    ));
+                }
+                if let Some(fields) = status.as_object_mut()
+                    && let Some(config) = fields.remove("saved_configuration")
+                {
+                    fields.insert("active_configuration".into(), config);
+                }
+                return Ok(status);
             }
             if let Some(id) = path.strip_prefix("/lifecycle/requests/") {
                 let id = percent_encoding::percent_decode_str(id)

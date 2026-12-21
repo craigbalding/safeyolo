@@ -138,6 +138,27 @@ fn links<'a>(line: RecordLine, row: &'a Value, query: &Query<'a>) -> Vec<Link<'a
                 None,
                 None,
             );
+            if let (Some(request_id), Some(connection_id)) = (
+                details["connect_request_id"].as_str(),
+                details["client_connection_id"].as_str(),
+            ) {
+                result.push(Link {
+                    from_line: line,
+                    field: "details.connect_request_id",
+                    event: "traffic.flow",
+                    instance_id: query.instance,
+                    runtime_id: query.runtime,
+                    agent: row["agent"].as_str(),
+                    sandbox_run: &details["sandbox_run"],
+                    connection_id,
+                    request_id: Some(request_id),
+                    event_id: None,
+                    evidence_hash: None,
+                    status: "unavailable",
+                    record_lines: Vec::new(),
+                    conflicting_record_lines: Vec::new(),
+                });
+            }
         }
         Some("security.indicator") => {
             add(
@@ -170,13 +191,15 @@ fn links<'a>(line: RecordLine, row: &'a Value, query: &Query<'a>) -> Vec<Link<'a
                 );
             }
         }
-        Some(name) if super::is_request_decision(name) => add(
-            "details.client_connection_id",
-            details["client_connection_id"].as_str(),
-            None,
-            None,
-            None,
-        ),
+        Some(name) if name == "traffic.response_progress" || super::is_request_decision(name) => {
+            add(
+                "details.client_connection_id",
+                details["client_connection_id"].as_str(),
+                None,
+                None,
+                None,
+            )
+        }
         _ => {}
     }
     if super::is_request_decision(row["event"].as_str().unwrap_or_default()) {
@@ -291,8 +314,10 @@ fn conflicting_lines(rows: &[&(RecordLine, Value)]) -> HashSet<RecordLine> {
                 .or_default()
                 .push((*line, owner.to_string()));
         }
-        if row["event"] == "traffic.flow"
-            || super::is_request_decision(row["event"].as_str().unwrap_or_default())
+        if matches!(
+            row["event"].as_str(),
+            Some("traffic.flow" | "traffic.response_progress")
+        ) || super::is_request_decision(row["event"].as_str().unwrap_or_default())
         {
             groups
                 .entry(
@@ -352,6 +377,10 @@ fn search_window(
             "Only the retained window of the opened local audit file was searched. Rotated files are not searched. Queued, dropped, rotated-away, outside-window or agent-filtered evidence may be unavailable. No event is reconstructed; absence is not proof that nothing occurred. Supporting links are followed once; retained bodies require the existing traffic commands."
         );
     }
+    search["limits"] = json!(format!(
+        "{} Opaque or unparsed traffic cannot provide an inner HTTP result. CONNECT success records a prepared tunnel response, not an inner exchange. Connection-wide errors may concern several reused streams; a flow's first failure and scoped decisions identify request-specific evidence.",
+        search["limits"].as_str().unwrap_or_default()
+    ));
     (inputs, search)
 }
 
@@ -522,36 +551,64 @@ pub(crate) fn read(
         .collect();
     let mut included = related.clone();
     let mut evidence = Vec::new();
+    let mut requested = Vec::new();
+    let mut candidates = HashMap::new();
     for (line, row) in rows.iter().filter(|(line, _)| related.contains(line)) {
-        for mut link in links(*line, row, query) {
-            let decision = super::is_request_decision(row["event"].as_str().unwrap_or_default());
-            link.record_lines = rows
-                .iter()
-                .filter(|(_, candidate)| {
-                    link.matches(candidate)
-                        && (!decision
-                            || (trusted_agent(row).is_some()
-                                && trusted_agent(candidate) == trusted_agent(row)
-                                && (link.event != "network.connection"
-                                    || candidate["details"]["leg"] == "client_to_proxy")))
-                })
-                .map(|(line, _)| *line)
-                .collect();
-            link.conflicting_record_lines = link
-                .record_lines
-                .iter()
-                .filter(|line| conflicts.contains(line))
-                .copied()
-                .collect();
-            if !conflicts.contains(line)
-                && !link.record_lines.is_empty()
-                && link.conflicting_record_lines.is_empty()
-            {
-                link.status = "available";
-            }
-            included.extend(link.record_lines.iter().copied());
-            evidence.push(link);
+        let decision = super::is_request_decision(row["event"].as_str().unwrap_or_default());
+        for link in links(*line, row, query) {
+            candidates
+                .entry((link.event, link.connection_id))
+                .or_insert_with(Vec::new);
+            let require_trusted_owner = decision
+                || row["event"] == "traffic.response_progress"
+                || link.field == "details.connect_request_id";
+            requested.push((link, require_trusted_owner, trusted_agent(row)));
         }
+    }
+    if !requested.is_empty() {
+        for &(line, row) in &rows {
+            let Some(event) = row["event"].as_str() else {
+                continue;
+            };
+            let field = if event == "traffic.flow" {
+                "client_connection_id"
+            } else {
+                "connection_id"
+            };
+            if let Some(id) = row["details"][field].as_str()
+                && let Some(entries) = candidates.get_mut(&(event, id))
+            {
+                entries.push((*line, row));
+            }
+        }
+    }
+    for (mut link, decision, agent) in requested {
+        link.record_lines = candidates[&(link.event, link.connection_id)]
+            .iter()
+            .filter(|(_, candidate)| {
+                link.matches(candidate)
+                    && (!decision
+                        || (agent.is_some()
+                            && trusted_agent(candidate) == agent
+                            && (link.event != "network.connection"
+                                || candidate["details"]["leg"] == "client_to_proxy")))
+            })
+            .map(|(line, _)| *line)
+            .collect();
+        link.conflicting_record_lines = link
+            .record_lines
+            .iter()
+            .filter(|line| conflicts.contains(line))
+            .copied()
+            .collect();
+        if !conflicts.contains(&link.from_line)
+            && !link.record_lines.is_empty()
+            && link.conflicting_record_lines.is_empty()
+        {
+            link.status = "available";
+        }
+        included.extend(link.record_lines.iter().copied());
+        evidence.push(link);
     }
     let correlations = correlation::exposures(&rows, &related, query, &conflicts, &mut included);
     let records: Vec<_> = rows.iter().filter(|(line, _)| included.contains(line)).map(|(line, row)| {
@@ -560,15 +617,52 @@ pub(crate) fn read(
             else if trusted_agent(row).is_some() { "recorded" } else { "unknown" };
         let mut entry = json!({"line":line,"selection":if related.contains(line) {"related"} else {"supporting"},"record":row,"conflicting":conflicts.contains(line),
             "sandbox_run":row["details"]["sandbox_run"],"run_context":run_context});
+        if !conflicts.contains(line) && let Some(fact) = safeyolo_audit_log::diagnostic::project(row) {
+            entry["fact"] = fact;
+        }
         if explicit {
             entry["locations"] = json!(copies[line]);
         }
         entry
     }).collect();
+    let conflicting = records.iter().any(|entry| entry["conflicting"] == true);
+    let omitted = search["omitted_rows"].as_u64().unwrap_or_default();
+    if conflicting {
+        search["notice"] = json!(
+            "Conflicting records prevent a reliable match. Compare the instance, runtime, agent and sandbox run before acting."
+        );
+    } else if omitted > 0
+        && (records.is_empty() || evidence.iter().any(|link| link.status != "available"))
+    {
+        search["notice"] = json!(format!(
+            "The search excluded {omitted} earlier rows. Repeat this lookup with a larger --lines value before concluding evidence is missing."
+        ));
+    } else if records.is_empty() {
+        search["notice"] = json!(
+            "No matching records in the selected files. Check the request scope and retained files."
+        );
+    } else if evidence.iter().any(|link| link.status != "available") {
+        search["notice"] = json!(
+            "Some linked records are unavailable. Check retained files for the same runtime and agent."
+        );
+    }
     let mut result = json!({
         "query":{"instance_id":query.instance,"runtime_id":query.runtime,"kind":query.kind,"id":query.id,"agent":query.agent,"sandbox_run_id":query.sandbox_run},
         "search":search,"records":records,"links":evidence,"correlations":correlations
     });
+    if query.kind == "request" && !conflicting {
+        let mut observations = safeyolo_audit_log::diagnostic::Observations::default();
+        for entry in &records {
+            let row = &entry["record"];
+            if row["request_id"] == query.id {
+                observations.push(row);
+            }
+        }
+        let diagnoses = observations.diagnoses();
+        if !diagnoses.is_empty() {
+            result["diagnoses"] = Value::Array(diagnoses);
+        }
+    }
     if explicit {
         result["inputs"] = json!(inputs);
     } else {

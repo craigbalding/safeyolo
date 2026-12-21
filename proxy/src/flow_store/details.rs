@@ -13,7 +13,7 @@ use super::{
     Error, ErrorKind, FlowStore, Result, Side, SqlParams, is_text_like_content_type, row_map,
     sql_value,
 };
-use crate::circuits::CircuitValue;
+use safeyolo_python_json::circuit_value::CircuitValue;
 
 impl FlowStore {
     /// Return the original successful inputs, before SQLite TEXT affinity.

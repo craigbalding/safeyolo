@@ -25,7 +25,7 @@ pub(super) fn assess(package: &Package, permissions: &[Permission]) -> Result<Va
             ("execute", true),
             ("read_files", filesystem_broader || !e.filesystem.read.is_empty() || !e.filesystem.write.is_empty()),
             ("write_files", filesystem_broader || !e.filesystem.write.is_empty()),
-            ("connect", !e.network.destinations.is_empty()),
+            ("connect", !e.network.destinations.is_empty() || e.broader.contains(&BroaderBound::LinuxOrdinaryOutbound)),
             ("listen", !e.network.listeners.is_empty() || e.network.listener_handoff.is_some()),
             ("ipc", !e.network.ipc.is_empty() || !e.delegated_services.is_empty()),
             ("broader_network_ipc", e.broader.contains(&BroaderBound::NetworkIpc)),

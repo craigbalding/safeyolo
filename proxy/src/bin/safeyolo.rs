@@ -23,8 +23,10 @@ use zeroize::Zeroizing;
 mod credential_commands;
 #[path = "safeyolo/handlers.rs"]
 mod handlers;
-#[path = "safeyolo/help.rs"]
-mod help;
+use safeyolo_operator_output::help;
+#[cfg(target_os = "linux")]
+#[path = "safeyolo/share_launcher.rs"]
+mod share_launcher;
 use handlers::Owner;
 use safeyolo_proxy::cli_spec::Handler;
 
@@ -306,7 +308,7 @@ async fn run() -> Result<(), Error> {
         .collect();
     let (command, path_len) = safeyolo_proxy::cli_spec::resolve(&words).ok_or_else(|| {
         safeyolo_proxy::cli_spec::UsageError(help::usage_error(
-            &words.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            &words.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
         ))
     })?;
     let owner = handlers::owner(command.handler);
@@ -345,9 +347,14 @@ async fn run() -> Result<(), Error> {
             [operation, archive] if operation == "gunzip" => {
                 safeyolo_proxy::host_package::gunzip(Path::new(archive))
             }
-            [operation, input, save, archive, checksum, expected]
-                if operation == "gunzip" && save == "--save" && checksum == "--sha256" =>
-            {
+            [operation, input, first_flag, first, second_flag, second] if operation == "gunzip" => {
+                let (archive, expected) = if first_flag == "--save" && second_flag == "--sha256" {
+                    (first, second)
+                } else if first_flag == "--sha256" && second_flag == "--save" {
+                    (second, first)
+                } else {
+                    return Err(safeyolo_proxy::host_package::HELP.into());
+                };
                 safeyolo_proxy::host_package::save_gunzip(
                     Path::new(input),
                     Path::new(archive),
@@ -467,6 +474,9 @@ async fn builtin(
         (Handler::PolicyCapabilities, []) => safeyolo_proxy::policy::capabilities::print(
             safeyolo_proxy::operator_output::json_requested(),
         ),
+        (Handler::PolicySetup, rest) => safeyolo_proxy::policy_setup::command(config, rest)
+            .await
+            .map(|_| ()),
         (Handler::PolicyCheck, [path]) => check(Path::new(path), &policy_directory(config)?),
         (Handler::PolicyAssess, [snapshot, path]) => {
             let source = zeroize::Zeroizing::new(std::fs::read_to_string(path)?);
@@ -576,8 +586,28 @@ async fn builtin(
     }
 }
 
+fn main() {
+    safeyolo_proxy::set_build_revision(env!("SAFEYOLO_BUILD_REVISION"));
+    safeyolo_proxy::set_definition_version(env!("SAFEYOLO_DEFINITION_VERSION"));
+    // The per-share waiter inherits only the mount launch descriptors. Run it
+    // before creating any async worker threads or opening an instance.
+    #[cfg(target_os = "linux")]
+    {
+        let mut args = std::env::args_os().skip(1);
+        if args.next().as_deref() == Some(std::ffi::OsStr::new("--wait-share-gofer")) {
+            if let Err(error) = share_launcher::watch(args) {
+                eprintln!("share launcher observation failed: {error}");
+                std::process::exit(1);
+            }
+            return;
+        }
+    }
+    operator_main();
+}
+
 #[tokio::main]
-async fn main() {
+async fn operator_main() {
+    safeyolo_operator_output::install();
     if let Err(error) = run().await {
         if error
             .downcast_ref::<std::io::Error>()

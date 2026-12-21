@@ -127,23 +127,20 @@ pub(crate) async fn prerequisites(
 }
 
 pub(crate) async fn present(
+    state: &crate::RuntimeState,
     agent_id: &str,
     parameters: &Parameters,
     authority: Option<PreviewAuthority>,
 ) -> Result<Value, Diagnostic> {
-    let agents = host_agents::list().map_err(|_| {
+    let policy = crate::active_policy(state).map_err(|_| {
         diagnostic(
             "agent_registry_unavailable",
             "Cannot inspect the selected instance's agents.",
         )
     })?;
-    let agent = host_agents::by_id(&agents, agent_id)
-        .map_err(|_| {
-            diagnostic(
-                "agent_identity_ambiguous",
-                "The selected agent's identity is ambiguous.",
-            )
-        })?
+    let agent = policy
+        .agent_name(agent_id)
+        .and_then(|name| policy.agent_metadata(name).ok().flatten())
         .ok_or_else(|| {
             diagnostic(
                 "agent_not_found",
@@ -179,7 +176,7 @@ pub(crate) async fn present(
         } else {
             None
         };
-        let preview = Preview::start_web(&agent.name, agent_id, parameters.guest_port, tailnet_port, authority).await
+        let preview = Preview::start_web(state, &agent, parameters.guest_port, tailnet_port, authority).await
             .map_err(|error| Diagnostic { code:"web_publication_failed", message:"The selected web publication could not start. Inspect the reported transport or Serve error; existing mappings were preserved.",operator_details:Some(json!({"error":error.to_string(),"agent":agent.name,"parameters":parameters})) })?;
         presentations.insert(key.clone(), Presentation { preview });
     }
@@ -225,6 +222,44 @@ pub(crate) async fn list(agent_id: &str) -> Value {
         selected.push(value);
     }
     json!({"agent_id":agent_id,"publications":selected})
+}
+
+pub(super) async fn expiring_access() -> Vec<crate::expiring_access::ExpiringAccess> {
+    PRESENTATIONS
+        .lock()
+        .await
+        .values_mut()
+        .filter_map(|p| {
+            p.preview
+                .is_running()
+                .then(|| p.preview.expiring_access())
+                .flatten()
+        })
+        .collect()
+}
+
+pub(super) async fn open_existing(id: &str) -> Option<Value> {
+    let mut presentations = PRESENTATIONS.lock().await;
+    presentations
+        .values_mut()
+        .find(|p| p.preview.expiring_access_id() == id)?
+        .preview
+        .open_existing()
+        .await
+}
+
+pub(super) async fn extend_expiring_access(
+    request: &crate::expiring_access::Extend,
+) -> Result<crate::expiring_access::Extension, &'static str> {
+    let mut presentations = PRESENTATIONS.lock().await;
+    let presentation = presentations
+        .values_mut()
+        .find(|p| p.preview.expiring_access_id() == request.id)
+        .ok_or("The preview ended or was replaced. Refresh active shares.")?;
+    if !presentation.preview.is_running() {
+        return Err("The preview ended or was replaced. Refresh active shares.");
+    }
+    presentation.preview.extend_expiring_access(request)
 }
 
 #[cfg(test)]

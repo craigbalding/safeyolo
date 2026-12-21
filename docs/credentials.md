@@ -11,11 +11,10 @@ authentication on the host.
 For Slack, obtain a token for the account you intend Alice to use. The example
 selects the installed `slack` service's `reader` capability: POST requests to
 `/api/conversations.list`, `/api/conversations.history`, and `/api/users.list`.
-Authorization below maps `slack.com` and explicitly permits host-wide network
-access to that host. Service authorization is scoped to Alice. The existing credential
-guard also checks the host-wide network permission after credential approval;
-`--allow-host-network` supplies that permission when needed. Credential policy
-still applies to the injected value.
+Authorization maps the Slack HTTPS endpoint and selects Alice’s capability.
+If Alice’s existing egress policy already permits that endpoint, omit
+`--allow-agent-egress`. The flag adds network permission for Alice at the
+selected endpoint. Credential policy and risky-route controls still apply.
 
 In a host terminal, inspect the running service definition, then add the token:
 
@@ -23,7 +22,7 @@ In a host terminal, inspect the running service definition, then add the token:
 "$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services show slack
 "$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials add slack-account
 "$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials list
-"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorize alice slack --capability reader --credential slack-account --account operator --allow-host-network
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorize alice slack --capability reader --credential slack-account --account operator --allow-agent-egress
 "$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorized alice
 ```
 
@@ -75,12 +74,16 @@ start it and run `credentials unlock` before using stored credentials.
 1Password secret values remain in 1Password; reference metadata uses the selected
 local store and the existing host provider resolves values after authorization.
 
-`services authorized` returns Alice's current `sgw_` credential, account,
-credential reference name, capability and compiled routes. An agent obtains its own token from the authenticated Agent API
-`GET /gateway/services`; identity comes from its trusted listener. It uses that
-token in the service's declared auth header. The proxy replaces the token with
-the host credential after applicable checks. Catalogue activation and proxy
-restart can mint new tokens; fetch the current token again after either change.
+`services authorized` shows Alice’s capability, endpoints, account and
+credential reference. An agent obtains its own `sgw_` token, when required,
+from the authenticated Agent API `GET /gateway/services`. The trusted listener
+identifies the agent. Send the token in the declared auth header of
+`credential: inject` endpoints. For a `credential: none` endpoint, persistent
+authorization permits requests without a gateway token. Run authorization
+requires its scoped token. SafeYOLO removes the token before delivery and checks
+the agent, capability and network policy in both cases.
+Catalogue activation and proxy restart can mint new tokens.
+Fetch the current token after either change.
 
 An allowed request receives the service's response. Bob, another destination,
 and a method or path outside the capability cannot use Alice's token. An upstream
@@ -224,6 +227,21 @@ regional endpoints selected by client configuration, unrelated paths, arbitrary
 methods, or other OpenAI services. Only exact imported or observed credentials
 receive this recognition. The issuer still decides whether a token is valid.
 
+Recognition also covers POST `/backend-api/codex/analytics-events/events` on
+`https://chatgpt.com:443`. Codex uses this route for its configured analytics.
+Analytics is optional: the supported Codex setting `analytics.enabled = false`
+disables the analytics event queue. SafeYOLO does not change that setting. See
+the [Codex analytics client](https://github.com/openai/codex/blob/8e68a98ef03cdde76d2e6800791ebdf1b3b95b24/codex-rs/analytics/src/client.rs#L240-L250).
+
+On POST `/backend-api/ps/mcp` at the same HTTPS origin, recognition covers only
+Model Context Protocol (MCP) startup and tool discovery: `initialize`,
+`notifications/initialized` and `tools/list`. The proxy checks one complete
+JSON-RPC 2.0 message with an `application/json` content type and a body of at
+most 64 KiB. Batches, encoded bodies, trailers, malformed messages and other
+MCP methods retain ordinary credential handling. In particular, this recognition
+does not authorize `tools/call` or access to an app's data. Explicit credential
+and network policy still apply to every recognized operation.
+
 The encrypted imported pair, replacement digests and authorization scope survive
 proxy restart. Recognition stops after revocation, expiry, an agent identity
 change, or the end of a run-scoped authorization. A replacement made without a
@@ -307,7 +325,7 @@ After restart, register the reference and authorize Alice:
 ```sh
 "$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials reference slack-external --provider onepassword --reference op://VAULT/ITEM/FIELD
 "$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials list
-"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorize alice slack --capability reader --credential slack-external --account operator --allow-host-network
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorize alice slack --capability reader --credential slack-external --account operator --allow-agent-egress
 "$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorized alice
 ```
 
@@ -335,7 +353,7 @@ already be a configured agent.
 
 ```sh
 "$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" credentials reference github-pat --provider onepassword --reference op://VAULT/ITEM/FIELD
-"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorize alice github-git --capability push --credential github-pat --allow-host-network
+"$HOME/.safeyolo/bin/safeyolo" --instance-dir "$HOME/.safeyolo" services authorize alice github-git --capability push --credential github-pat --allow-agent-egress
 ```
 
 The first credential write selects storage as described earlier. An existing
@@ -416,9 +434,9 @@ values as a JSON object in a host file, then use `services bind AGENT SERVICE
 CAPABILITY --bindings FILE`; `services show` supplies the contract's required
 names and types. Bind derives the template and grantable operation names from the accepted
 catalogue, matching the existing agent binding path. Binding does not add service
-authorization. The existing watcher activates its
-contract-derived routes; wait for `policy show` to report `saved_matches_active`
-and fetch the current service token after that activation.
+authorization. The running proxy activates the binding with its policy and
+grant view. After an offline edit, wait for `policy show` to report
+`saved_matches_active` and fetch the current service token.
 
 Credential policy can also prompt after identifying the injected credential.
 Read `services approvals` and inspect the credential fingerprint and destination.
@@ -430,7 +448,11 @@ current service token and retry. This grants no service capability or risk appro
 A risky route can require a separate approval. Use `services approvals` to read
 pending requests. After checking the reported agent, service, method and path,
 use `services approve AGENT SERVICE METHOD PATH --lifetime once`. Lifetimes are
-`once`, `session` and `remembered`. The agent retries after approval. A grant
+`once`, `session` and `remembered`. The running proxy publishes durable grants
+with the successfully activated policy. Saving a grant alone does not change
+ordinary authorization. A rejected update retains the last working policy and
+grants. After an offline edit, wait for `policy show` to report
+`saved_matches_active`. The agent retries after approval. A grant
 does not widen the capability or replace binding. Inspect and revoke grants
 with `services grants` and `services revoke-grant ID`.
 
@@ -457,6 +479,21 @@ Operator definitions replace builtins with the same service name.
 `services list` and `services show` read the running process's accepted catalogue.
 The existing watcher activates valid definition changes with policy. If a
 definition is malformed, the previous catalogue and policy remain active.
+Both commands show the latest catalogue reload result. `services show NAME`
+labels the displayed definition as accepted and shows its source and routes.
+If a reload was rejected, readback gives the reason and affected source files.
+Saved edits are not active until a later reload is accepted. An unchanged
+policy apply can succeed while the catalogue still retains an older definition.
+The JSON output and `GET /admin/services` include `catalogue_reload`, with the
+latest attempt time and last acceptance time in Unix milliseconds. These times
+describe reached attempts; they do not prove that the files remain unchanged.
+
+The loader includes hidden files whose names end in `.yaml`. A hidden YAML
+backup that declares the same service name as another file in that directory
+rejects the whole candidate catalogue. Keep backups outside the service
+directory or use a non-YAML suffix, such as `.bak`. After correcting the files,
+use `services show NAME` on the same instance to confirm an accepted reload and
+the intended routes. The watcher checks again automatically.
 Remove the override to select the built-in definition again.
 
 To remove Alice's Slack access while retaining the local credential for another

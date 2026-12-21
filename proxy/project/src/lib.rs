@@ -2,7 +2,12 @@
 //! supply inspection/validation; this crate has no deployment or network client.
 
 pub mod adoption;
+pub mod choices;
 mod files;
+pub mod lifecycle;
+// Keep this component's production logic in the trusted source scanner's scope.
+#[path = "../../src/project/contributions.rs"]
+pub mod reconciliation;
 
 use percent_encoding::{AsciiSet, CONTROLS, percent_encode, utf8_percent_encode};
 use schemars::JsonSchema;

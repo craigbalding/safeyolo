@@ -27,7 +27,7 @@ fn options(arguments: &[String]) -> Result<BTreeMap<&str, &str>, Error> {
         if !key.starts_with("--") {
             return Err("expected a named option".into());
         }
-        let value = if matches!(key.as_str(), "--stdin" | "--allow-host-network") {
+        let value = if matches!(key.as_str(), "--stdin" | "--allow-agent-egress") {
             "true"
         } else {
             arguments
@@ -748,14 +748,18 @@ async fn credentials_inner(config_path: &Path, arguments: &[String]) -> Result<(
                     "--client-id",
                     "--client-secret-file",
                     "--expires-at",
+                    "--app-id",
+                    "--installation-id",
+                    "--repository",
+                    "--permissions-file",
                     "--storage",
                     "--passphrase-file",
                 ]
             };
             validate_options(&fields, allowed)?;
             let kind = *fields.get("--type").unwrap_or(&"bearer");
-            if !matches!(kind, "bearer" | "api_key" | "oauth2") {
-                return Err("type must be bearer, api_key, or oauth2".into());
+            if !matches!(kind, "bearer" | "api_key" | "oauth2" | "github_app") {
+                return Err("type must be bearer, api_key, oauth2, or github_app".into());
             }
             if kind == "oauth2"
                 && (!fields.contains_key("--refresh-token-file")
@@ -766,7 +770,55 @@ async fn credentials_inner(config_path: &Path, arguments: &[String]) -> Result<(
             if name.is_empty() {
                 return Err("credential name is required".into());
             }
-            let mut record = if command == "reference" {
+            let mut record = if kind == "github_app" {
+                if command != "add"
+                    || [
+                        "--value-file",
+                        "--value-env",
+                        "--stdin",
+                        "--refresh-token-file",
+                        "--token-url",
+                        "--expires-at",
+                    ]
+                    .iter()
+                    .any(|k| fields.contains_key(k))
+                {
+                    return Err("GitHub App setup requires host key and binding options; token values and external references are not accepted".into());
+                }
+                let app = safeyolo_github_checks::App {
+                    app_id: fields
+                        .get("--app-id")
+                        .ok_or("--app-id is required")?
+                        .parse()?,
+                    installation_id: fields
+                        .get("--installation-id")
+                        .ok_or("--installation-id is required")?
+                        .parse()?,
+                    repository: fields
+                        .get("--repository")
+                        .ok_or("--repository is required")?
+                        .to_string(),
+                    permissions: serde_json::from_slice(&std::fs::read(
+                        fields
+                            .get("--permissions-file")
+                            .ok_or("--permissions-file is required")?,
+                    )?)?,
+                };
+                app.validate()?;
+                let key = file_secret(
+                    fields
+                        .get("--client-secret-file")
+                        .ok_or("--client-secret-file is required")?,
+                )?;
+                app.token_request(
+                    key.expose_secret(),
+                    time::OffsetDateTime::now_utc().unix_timestamp(),
+                )?;
+                let mut record = Credential::new(name, kind, Secret::new(""));
+                record.github_app = Some(app);
+                record.client_secret = Some(key);
+                record
+            } else if command == "reference" {
                 if fields.get("--provider") != Some(&"onepassword") {
                     return Err("provider must be onepassword".into());
                 }
@@ -791,10 +843,12 @@ async fn credentials_inner(config_path: &Path, arguments: &[String]) -> Result<(
                 .get("--refresh-token-file")
                 .map(|path| file_secret(path))
                 .transpose()?;
-            record.client_secret = fields
-                .get("--client-secret-file")
-                .map(|path| file_secret(path))
-                .transpose()?;
+            if record.client_secret.is_none() {
+                record.client_secret = fields
+                    .get("--client-secret-file")
+                    .map(|path| file_secret(path))
+                    .transpose()?;
+            }
             record.token_url = fields.get("--token-url").map(|value| value.to_string());
             record.client_id = fields.get("--client-id").map(|value| value.to_string());
             record.expires_at = fields.get("--expires-at").map(|value| value.to_string());
@@ -902,15 +956,17 @@ pub async fn services(config: &Path, arguments: &[String]) -> Result<(), Error> 
                 Duration::from_secs(5),
             )
             .await?;
-            let service = catalogue["services"]
+            let mut service = catalogue["services"]
                 .as_array()
                 .and_then(|services| {
                     services
                         .iter()
                         .find(|service| service["definition"]["name"] == *name)
                 })
-                .ok_or("service is not loaded in the running catalogue")?;
-            show_services(service, arguments)?;
+                .cloned()
+                .ok_or("service is not loaded in the running catalogue; use services list to inspect the latest catalogue reload")?;
+            service["catalogue_reload"] = catalogue["catalogue_reload"].clone();
+            show_services(&service, arguments)?;
             return Ok(());
         }
         [command, agent] if command == "authorized" => (
@@ -936,7 +992,7 @@ pub async fn services(config: &Path, arguments: &[String]) -> Result<(), Error> 
                     "--credential",
                     "--account",
                     "--host",
-                    "--allow-host-network",
+                    "--allow-agent-egress",
                 ],
             )?;
             let mut body = json!({"service": service, "capability":fields.get("--capability").ok_or("--capability is required")?});
@@ -949,7 +1005,7 @@ pub async fn services(config: &Path, arguments: &[String]) -> Result<(), Error> 
                     body[field] = json!(value);
                 }
             }
-            body["allow_host_network"] = json!(fields.contains_key("--allow-host-network"));
+            body["allow_agent_egress"] = json!(fields.contains_key("--allow-agent-egress"));
             (
                 format!("/admin/agents/{}/services", segment(agent)),
                 Method::POST,
@@ -1047,6 +1103,30 @@ fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
     if json_requested() {
         return json(value);
     }
+    if let Some(reload) = value.get("catalogue_reload") {
+        field("Catalogue reload", &reload["status"]);
+        if let Some(at) = reload["attempted_at"].as_f64()
+            && let Ok(at) =
+                time::OffsetDateTime::from_unix_timestamp_nanos((at * 1_000_000.) as i128)
+        {
+            field("Last attempt (UTC)", &json!(at.to_string()));
+        }
+        println!("{}", text(&reload["reason"]));
+        for problem in reload["problems"].as_array().into_iter().flatten() {
+            if let Some(source) = problem["source"].as_str() {
+                println!(
+                    "  {}: {}",
+                    safeyolo_proxy::operator_output::path(Path::new(source)),
+                    text(&problem["reason"])
+                );
+            } else {
+                println!("  {}", text(&problem["reason"]));
+            }
+        }
+        if reload["status"] == "rejected" {
+            println!("{}", cli_spec::template("services", "reload_recovery", &[]));
+        }
+    }
     let action = arguments.first().map(String::as_str).unwrap_or("");
     if action == "authorize" {
         let fields = options(&arguments[3..])?;
@@ -1075,7 +1155,27 @@ fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
                 ]
             )
         );
-        if fields.contains_key("--allow-host-network") {
+        if let Some(endpoints) = value["endpoints"].as_object() {
+            for (name, endpoint) in endpoints {
+                if let (Some(origin), Some(credential)) =
+                    (endpoint["origin"].as_str(), endpoint["credential"].as_str())
+                {
+                    println!(
+                        "{}",
+                        cli_spec::template(
+                            "services",
+                            "endpoint",
+                            &[
+                                ("name", name),
+                                ("origin", origin),
+                                ("credential", credential)
+                            ]
+                        )
+                    );
+                }
+            }
+        }
+        if fields.contains_key("--allow-agent-egress") {
             println!("{}", cli_spec::template("services", "host_network", &[]));
         }
     } else if action == "revoke" {
@@ -1117,7 +1217,7 @@ fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
             );
         } else {
             let entries = services.iter().map(|(name, grant)| json!({"service":name,"capability":grant["capability"],
-                "credential":grant["credential"].as_str().unwrap_or("none"), "account":grant["account"].as_str().unwrap_or("default"),
+                "credential":grant["credential"].as_str().filter(|value| !value.is_empty()).unwrap_or("none"), "account":grant["account"].as_str().unwrap_or("default"),
                 "destination":grant["host"]})).collect::<Vec<_>>();
             let credential_free = entries.iter().all(|entry| entry["credential"] == "none");
             rows(
@@ -1137,8 +1237,30 @@ fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
                     ][..]
                 },
             );
+            for (name, grant) in services {
+                if let Some(endpoints) = grant["endpoints"].as_object() {
+                    for (endpoint, details) in endpoints {
+                        println!(
+                            "{}",
+                            cli_spec::template(
+                                "services",
+                                "endpoint",
+                                &[
+                                    ("name", &format!("{name} / {endpoint}")),
+                                    ("origin", &text(&details["origin"])),
+                                    ("credential", &text(&details["credential"])),
+                                ]
+                            )
+                        );
+                    }
+                }
+            }
         }
     } else if let Some(definition) = value.get("definition") {
+        println!(
+            "{}",
+            cli_spec::template("services", "accepted_definition", &[])
+        );
         let name = text(&definition["name"]);
         if let Some(description) = definition["description"]
             .as_str()
@@ -1158,20 +1280,20 @@ fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
         } else {
             println!("{name}");
         }
-        if let Some(provider) = value["provider"].as_str() {
-            if let Some(source) = value["source"].as_str() {
-                println!(
-                    "{}",
-                    cli_spec::template(
-                        "services",
+        if let Some(source) = value["source"].as_str() {
+            println!(
+                "{}",
+                cli_spec::template(
+                    "services",
+                    "source",
+                    &[(
                         "source",
-                        &[(
-                            "source",
-                            &safeyolo_proxy::operator_output::path(Path::new(source))
-                        )]
-                    )
-                );
-            }
+                        &safeyolo_proxy::operator_output::path(Path::new(source))
+                    )]
+                )
+            );
+        }
+        if let Some(provider) = value["provider"].as_str() {
             println!(
                 "{}",
                 cli_spec::template(
@@ -1183,7 +1305,23 @@ fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
                     ]
                 )
             );
-        } else {
+        }
+        if let Some(endpoints) = definition["endpoints"].as_object() {
+            for (name, endpoint) in endpoints {
+                println!(
+                    "{}",
+                    cli_spec::template(
+                        "services",
+                        "endpoint",
+                        &[
+                            ("name", name),
+                            ("origin", &text(&endpoint["origin"])),
+                            ("credential", &text(&endpoint["credential"])),
+                        ]
+                    )
+                );
+            }
+        } else if value["provider"].is_null() {
             field("Host", &definition["default_host"]);
         }
         if let Some(capabilities) = definition["capabilities"].as_object() {
@@ -1224,6 +1362,32 @@ fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
                     );
                 } else {
                     println!("  {}", text(&json!(name)));
+                }
+                for route in capability["routes"].as_array().into_iter().flatten() {
+                    if let Some(endpoint) = route["endpoint"].as_str() {
+                        let methods = route["methods"].as_array().map_or_else(
+                            || text(&route["methods"]),
+                            |methods| methods.iter().map(text).collect::<Vec<_>>().join(", "),
+                        );
+                        println!(
+                            "{}",
+                            cli_spec::template(
+                                "services",
+                                "endpoint_route",
+                                &[
+                                    ("service_endpoint", endpoint),
+                                    ("methods", &methods),
+                                    ("path", &text(&route["path"])),
+                                ]
+                            )
+                        );
+                    } else if value["provider"].is_null() {
+                        let methods = route["methods"].as_array().map_or_else(
+                            || text(&route["methods"]),
+                            |methods| methods.iter().map(text).collect::<Vec<_>>().join(", "),
+                        );
+                        println!("    {} {}", methods, text(&route["path"]));
+                    }
                 }
             }
         }

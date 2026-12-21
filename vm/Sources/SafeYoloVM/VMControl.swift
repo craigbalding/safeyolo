@@ -55,15 +55,18 @@ final class VMControl {
     private let stopLock = NSLock()
     private var stopping = false
     private let changeShare: ((ExtraDirectoryRequest, @escaping ([String: Any]?, String?) -> Void) -> Void)?
+    private let captureStatus: () -> [String: Any]
     private let shareReplyLock = NSLock()
     private var shareReplies: [(Client, [String: Any]?, String?)] = []
 
     init(path: String, ledger: RelayLedger, runtime: VMRuntimeStatus,
          refreshVM: @escaping () -> Void, wakeRelays: @escaping () -> Void,
-         changeShare: ((ExtraDirectoryRequest, @escaping ([String: Any]?, String?) -> Void) -> Void)? = nil) throws {
+         changeShare: ((ExtraDirectoryRequest, @escaping ([String: Any]?, String?) -> Void) -> Void)? = nil,
+         captureStatus: @escaping () -> [String: Any] = { [:] }) throws {
         self.path = path; self.ledger = ledger; self.runtime = runtime
         self.refreshVM = refreshVM; self.wakeRelays = wakeRelays
         self.changeShare = changeShare
+        self.captureStatus = captureStatus
         let lockFD = open(path + ".lock", O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard lockFD >= 0 else { throw RelaySocket.posix("open control lock") }
         pathLock = RelayEndpoint(fd: lockFD)
@@ -284,7 +287,7 @@ final class VMControl {
         let agent = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
         return ["agent": agent, "helper": BuildIdentity.current, "pid": getpid(), "started_at": startedAt,
                 "uptime_seconds": now - startedUptime, "monotonic_now": now,
-                "vm": runtime.snapshot(), "loops": try object(loops),
+                "vm": runtime.snapshot(), "loops": try object(loops), "incident_capture": captureStatus(),
                 "counts_by_kind": counts, "counts_by_phase": phases,
                 "accepted": snapshot.accepted, "completed": snapshot.completed,
                 "failed": snapshot.failed, "high_water": snapshot.highWater,

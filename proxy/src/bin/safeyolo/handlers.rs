@@ -76,6 +76,8 @@ pub(super) fn owner(handler: Handler) -> Owner {
         | AgentMountsUpdate
         | AgentMountsRemove
         | AgentDiagnostics
+        | AgentDiagnosticsIncidents
+        | AgentDiagnosticsIncident
         | AgentDiagnosticsRelays
         | AgentDiagnosticsDump
         | AgentDiagnosticsCancel
@@ -86,6 +88,7 @@ pub(super) fn owner(handler: Handler) -> Owner {
         Logs
         | Resources
         | Inspect
+        | TrafficFollow
         | TrafficList
         | TrafficShow
         | TrafficBody
@@ -134,6 +137,10 @@ pub(super) fn owner(handler: Handler) -> Owner {
         | HelperRespond
         | ConfigureIdentity
         | ConfigureCommandCentre
+        | ConfigureCommanderQr
+        | ConfigureCommanderPair
+        | ConfigureCommanderDevices
+        | ConfigureCommanderRevoke
         | ConfigureConnection
         | ConfigureSupport
         | ConfigureApprovals
@@ -166,9 +173,8 @@ pub(super) fn owner(handler: Handler) -> Owner {
         SignalsConfigure | SignalsStatus | SignalsAssess | SignalsPublish | SignalsKeygenUpdate
         | SignalsSignUpdate => Owner::Signals,
         SshProxy | ConfigCheck | PolicyShow | PolicyCheck | PolicyEvaluate | PolicyApply
-        | PolicyCapabilities | PolicyAssess | PolicyRestore | Init | GuestCommandStage => {
-            Owner::Builtin
-        }
+        | PolicySetup | PolicyCapabilities | PolicyAssess | PolicyRestore | Init
+        | GuestCommandStage => Owner::Builtin,
         TestContext | TestContextDeclare | TestContextCurrent | TestContextClear => Owner::Context,
         CodexPrefetch | CodexImport => Owner::Codex,
         CoordCatchUp
@@ -230,7 +236,17 @@ pub(super) fn owner(handler: Handler) -> Owner {
         | CoordWorkReviews
         | CoordWorkSetRequirements
         | CoordWorkSelectReview
+        | CoordWorkSelectContext
         | CoordWorkDecideAcceptance
+        | CoordRecordsRetain
+        | CoordRecordsImport
+        | CoordRecordsShow
+        | CoordRecordsRecord
+        | CoordRecordsReceipt
+        | CoordRecordsOperation
+        | CoordRecordsList
+        | CoordRecordsExport
+        | CoordRecordsRebuild
         | CoordSignalList
         | CoordSignalShow
         | CoordSignalCreate
@@ -262,7 +278,9 @@ pub(super) fn owner(handler: Handler) -> Owner {
         | HostValidateGuestImport
         | HostArchiveProfileTree
         | HostRemapRootfs => Owner::LinuxHost,
-        ProjectCheck | ProjectSchema | ProjectReview | ProjectAdopt | ProjectShow => Owner::Project,
+        ProjectCheck | ProjectSchema | ProjectReview | ProjectAdopt | ProjectShow
+        | ProjectStatus | ProjectRetire | ProjectRollback | ProjectPrepare | ProjectRun
+        | ProjectBrief => Owner::Project,
         CliSpec | CliReference | CliRust | CliInstallHandoff => Owner::Cli,
         JobRun | JobValidate | JobScheduleConfigure | JobScheduleStatus | JobSchedulePause
         | JobScheduleResume => Owner::Jobs,

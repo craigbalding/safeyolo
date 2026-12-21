@@ -275,9 +275,10 @@ pub(super) async fn complete(
         // Validate inputs before a hidden read or creation of a first store.
         if operation == "add" {
             let fields = options(args.get(2..).unwrap_or_default())?;
-            if !["--value-file", "--value-env", "--stdin"]
-                .iter()
-                .any(|key| fields.contains_key(key))
+            if fields.get("--type") != Some(&"github_app")
+                && !["--value-file", "--value-env", "--stdin"]
+                    .iter()
+                    .any(|key| fields.contains_key(key))
             {
                 return Err(cli_spec::UsageError("Select --value-file FILE, --value-env NAME or --stdin for noninteractive input.".into()).into());
             }
@@ -302,6 +303,22 @@ pub(super) async fn complete(
         );
     }
     if !matches!(operation, "add" | "reference") {
+        return Ok(Some(args));
+    }
+    if argument(&args, "--type").as_deref() == Some("github_app") {
+        if operation != "add" {
+            return Err(cli_spec::UsageError(
+                "GitHub App keys use credentials add with explicit App and installation bindings."
+                    .into(),
+            )
+            .into());
+        }
+        if missing_name {
+            let selected = name(&text("name_prompt", &[]))?.ok_or(terminal_input::Cancelled)?;
+            args.insert(1, selected);
+        }
+        // App key/binding input is explicit. Keep the existing storage owner;
+        // do not send a signing key through the generic bearer-source guide.
         return Ok(Some(args));
     }
     if let Some(kind) = argument(&args, "--type")

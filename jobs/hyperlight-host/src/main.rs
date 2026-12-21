@@ -2,6 +2,7 @@
 //! Templates freeze initialization before any invocation access is attached.
 
 mod template;
+mod text;
 
 use hyperlight_unikraft::{Mount, SandboxBuilder};
 use serde::{Deserialize, Serialize};
@@ -395,6 +396,15 @@ fn max_rss_bytes() -> Option<u64> {
 
 fn main() -> Result<(), Error> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--text-request") {
+        return text::request(&args[1..]);
+    }
+    if args.first().is_some_and(|arg| arg == "--text-worker") {
+        return text::worker(&args[1..]);
+    }
+    if args.first().is_some_and(|arg| arg == "--text-preview") {
+        return text::preview(&args[1..]);
+    }
     if args == ["--identity"] {
         println!("{}", identity());
         return Ok(());

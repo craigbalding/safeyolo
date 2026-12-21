@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from check import AnalysisError, analyze
+from check import AnalysisError, analyze, input_paths, source_paths
 
 ROOT = Path(__file__).resolve().parents[2]
 SEMGREP = ROOT / "tools/acceptance/.venv/bin/semgrep"
@@ -34,6 +34,59 @@ failure = "Deny locally"
 tests = ["tools/assurance/test_check.py"]
 symbols = ["proxy/src/lib.rs::authorize", "cli/src/safeyolo/launcher.py::launch"]
 """
+
+
+class SourceScope(unittest.TestCase):
+    def test_operator_output_keeps_production_and_private_test_boundaries(self) -> None:
+        production = {"proxy/src/lib.rs", "cli/src/safeyolo/launcher.py",
+                      "proxy/operator-output/src/lib.rs", "proxy/operator-output/src/help.rs"}
+        excluded = {"proxy/operator-output/src/tests.rs", "proxy/operator-output/src/help_tests.rs",
+                    "proxy/operator-output/src/tests/help.rs", "proxy/operator-output/src/help_tests/cases.rs",
+                    "proxy/operator-output/src/README.md"}
+        with tempfile.TemporaryDirectory(dir=Path.home() / ".cache") as directory:
+            root = Path(directory)
+            for name in production | excluded:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("")
+            self.assertEqual(source_paths(root), production)
+
+    def test_split_package_inputs_preserve_existing_root_inputs(self) -> None:
+        inputs = {"proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/build.rs",
+                  "proxy/runtime/Cargo.toml", "proxy/runtime/build.rs", "proxy/operator-output/Cargo.toml"}
+        with tempfile.TemporaryDirectory(dir=Path.home() / ".cache") as directory:
+            root = Path(directory)
+            for name in inputs:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("")
+            self.assertEqual(input_paths(root), inputs)
+
+    def test_guest_oci_library_keeps_private_tests_out_and_rejects_links(self) -> None:
+        with tempfile.TemporaryDirectory(dir=Path.home() / ".cache") as directory:
+            root = Path(directory)
+            for name in ("proxy/src/lib.rs", "cli/src/safeyolo/launcher.py", "proxy/guest-oci/lib.rs",
+                         "proxy/guest-oci/tests.rs", "proxy/guest-oci/tests/oracle.rs"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("")
+            self.assertEqual(source_paths(root), {"proxy/src/lib.rs", "cli/src/safeyolo/launcher.py",
+                                                  "proxy/guest-oci/lib.rs"})
+            (root / "proxy/guest-oci/linked.rs").symlink_to(root / "proxy/src/lib.rs")
+            with self.assertRaisesRegex(AnalysisError, "symlink in analysis scope"):
+                source_paths(root)
+
+    def test_record_component_keeps_production_and_private_test_boundaries(self) -> None:
+        with tempfile.TemporaryDirectory(dir=Path.home() / ".cache") as directory:
+            root = Path(directory)
+            for name in ("proxy/src/lib.rs", "cli/src/safeyolo/launcher.py",
+                         "proxy/records/src/lib.rs", "proxy/records/src/tests.rs"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("")
+            paths = source_paths(root)
+            self.assertIn("proxy/records/src/lib.rs", paths)
+            self.assertNotIn("proxy/records/src/tests.rs", paths)
 
 
 class DriftControls(unittest.TestCase):
@@ -256,6 +309,32 @@ impl View {
         self.assertTrue(any(item["path"] == source and item["symbol"] == "encode"
                             for item in report["operations_added"]))
         self.assertFalse(any(item["path"] == oracle for item in report["operations_added"]))
+
+    def test_moved_guest_oci_library_keeps_both_output_operations_observable(self) -> None:
+        original = "proxy/src/guest_acquisition/guest_oci.rs"
+        moved = "proxy/guest-oci/lib.rs"
+        source = ("fn visit_map() {\n"
+                  "    annotations.insert(key, map.next_value::<String>()?);\n"
+                  "    fields.insert(key, field);\n"
+                  "}\n")
+        self.write(self.trusted, original, source)
+        self.write(self.candidate, original, source)
+        accepted = analyze(self.trusted, self.trusted)
+        for root in (self.trusted, self.candidate):
+            self.write(root, "tools/assurance/accepted.json", json.dumps(accepted))
+        (self.candidate / original).unlink()
+        self.write(self.candidate, moved, source)
+        self.write(self.candidate, "proxy/guest-oci/Cargo.toml", '[lib]\npath = "lib.rs"\n')
+        report = self.report()
+        self.assertEqual(report["status"], "drift")
+        self.assertIn(moved, report["source_files_added"])
+        self.assertIn("proxy/guest-oci/Cargo.toml", report["input_changes"])
+        operations = report["operations_moved"]
+        self.assertEqual(len(operations), 2)
+        self.assertTrue(all(item["from"]["path"] == original and item["to"]["path"] == moved
+                            and item["from"]["symbol"] == item["to"]["symbol"] == "visit_map"
+                            for item in operations))
+        self.assertEqual(report["operations_removed"], [])
 
     def test_new_build_script_is_input_change(self) -> None:
         self.write(self.candidate, "proxy/build.rs", "fn main() { println!(\"cargo:rerun-if-changed=build.rs\"); }\n")

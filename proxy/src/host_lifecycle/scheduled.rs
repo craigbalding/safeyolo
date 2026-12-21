@@ -4,6 +4,7 @@ mod completion;
 #[cfg(test)]
 mod tests;
 
+use super::PolicySource;
 use super::SetupLock;
 use crate::{Error, RuntimeState, coord_rooms, host_agents::Agent, host_platform};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -143,7 +144,7 @@ fn revision(agent: &Agent) -> Result<String, Error> {
     )?))
 }
 
-fn load(conn: &Connection, agent_id: &str) -> Result<Option<Value>, Error> {
+pub(super) fn load(conn: &Connection, agent_id: &str) -> Result<Option<Value>, Error> {
     conn.query_row(
         "SELECT document_json FROM coord_lifecycle WHERE agent_id=?1",
         [agent_id],
@@ -223,7 +224,14 @@ pub(crate) fn work_deferred(
 }
 
 pub(crate) fn observation(root: &Path, agent: &Agent, sandbox_state: &Value) -> Value {
-    let state = retained(root, &agent.id);
+    observation_with_receipt(agent, sandbox_state, retained(root, &agent.id))
+}
+
+pub(super) fn observation_with_receipt(
+    agent: &Agent,
+    sandbox_state: &Value,
+    state: Result<Option<Value>, Error>,
+) -> Value {
     match state {
         Ok(receipt) => {
             if agent.lifecycle.is_none() && receipt.is_none() {
@@ -349,26 +357,37 @@ pub(super) async fn start(
     arguments: Option<&[String]>,
     allow_unowned: bool,
     check: &(dyn Fn() -> Result<(), Error> + Send + Sync),
+    source: PolicySource<'_>,
 ) -> Result<Value, Error> {
+    let root = host_platform::config_dir();
+    let lock = match setup_lock {
+        Some(lock) => lock,
+        None => SetupLock::acquire_in_async(&root.join("agents").join(&agent.name)).await?,
+    };
+    // DOC: docs/worker-lifecycle.md
+    let agent = source.agent(agent)?;
+    check()?;
     if agent.lifecycle.is_none() {
         return super::start_inner(
-            agent,
+            &agent,
             operation,
-            setup_lock,
+            Some(lock),
             arguments,
             allow_unowned,
             check,
+            source,
         )
         .await;
     }
     activate(
-        agent,
+        &agent,
         operation,
-        setup_lock,
+        Some(lock),
         arguments,
         allow_unowned,
         check,
         None,
+        source,
     )
     .await
 }
@@ -390,13 +409,14 @@ async fn activate(
     allow_unowned: bool,
     check: &(dyn Fn() -> Result<(), Error> + Send + Sync),
     occurrence: Option<Occurrence>,
+    source: PolicySource<'_>,
 ) -> Result<Value, Error> {
     let root = host_platform::config_dir();
     let lock = match setup_lock {
         Some(lock) => lock,
         None => SetupLock::acquire_in_async(&root.join("agents").join(&agent.name)).await?,
     };
-    let agent = crate::host_agents::refresh(agent)?;
+    let agent = source.agent(agent)?;
     check()?;
     let config = agent
         .lifecycle
@@ -412,15 +432,14 @@ async fn activate(
             arguments,
             allow_unowned,
             check,
+            source,
         )
         .await;
     }
     let at = now();
     let scope_policy = if observed["runtime_state"] == "stopped" && config.completion_room.is_some()
     {
-        Some(crate::policy::Policy::from_native_path(
-            &crate::host_agents::policy_path()?,
-        )?)
+        Some(source.policy()?)
     } else {
         None
     };
@@ -542,6 +561,9 @@ async fn activate(
     let activation = state["activation_id"].clone();
     let guard = || {
         check()?;
+        if self::revision(&source.agent(&agent)?)? != revision {
+            return Err("worker lifecycle changed during activation".into());
+        }
         let current = retained(&root, &agent.id)?.ok_or("lifecycle receipt disappeared")?;
         if current["activation_id"] != activation
             || current["run_id"] != expected_run
@@ -563,6 +585,7 @@ async fn activate(
         arguments,
         allow_unowned,
         &guard,
+        source,
     )
     .await;
     let mut current = retained(&root, &agent.id)?.ok_or("lifecycle receipt disappeared")?;
@@ -659,7 +682,11 @@ fn current_cutoff(state: &Value, event: &Value) -> bool {
         && state["cutoff_attempted_at"].is_null()
 }
 
-async fn mandatory_stop(agent: Agent, event: &Value) -> Result<Value, Error> {
+async fn mandatory_stop(
+    agent: Agent,
+    event: &Value,
+    source: PolicySource<'_>,
+) -> Result<Value, Error> {
     let root = host_platform::config_dir();
     let lock = SetupLock::acquire_in_async(&root.join("agents").join(&agent.name)).await?;
     let state = (|| -> Result<Value, Error> {
@@ -690,7 +717,10 @@ async fn mandatory_stop(agent: Agent, event: &Value) -> Result<Value, Error> {
         }
         Ok(())
     };
-    super::stop_authorized(&agent, Some(lock), &guard).await
+    // This cutoff was admitted with the run. A later policy change cannot
+    // cancel it. The retained run guard still excludes replacement sandboxes.
+    let _lock = lock;
+    super::stop_locked(&agent, &guard, source).await
 }
 
 pub(crate) async fn request(

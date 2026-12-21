@@ -15,6 +15,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
     request: Request<B>,
     state: Option<&RuntimeState>,
     audit: Option<&Arc<Writer>>,
+    previews_only: bool,
 ) -> Result<Outcome, Error> {
     let (Some(state), Some(audit)) = (state, audit) else {
         return Ok(response(
@@ -22,7 +23,28 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
             json!({"error":"Expiring access is unavailable."}),
         ));
     };
+    if previews_only && request.method() == Method::GET {
+        let items: Vec<_> = crate::desktop_present::expiring_access()
+            .await
+            .into_iter()
+            .map(|item| {
+                let revision = item.revision.to_string();
+                let mut view = json!(item);
+                view["revision"] = json!(revision);
+                view
+            })
+            .collect();
+        return Ok(response(StatusCode::OK, json!({"items":items})));
+    }
     if request.method() == Method::GET {
+        let agent = request
+            .uri()
+            .query()
+            .unwrap_or("")
+            .split('&')
+            .find_map(|field| field.strip_prefix("agent="))
+            .map(super::services::decode_name)
+            .transpose()?;
         let runtime = match state.read() {
             Ok(runtime) => runtime.clone(),
             Err(_) => {
@@ -42,7 +64,11 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
             ));
         };
         if let Some(policy) = &runtime.policy {
-            items.extend(crate::expiring_access::policy_grants(&runtime, policy));
+            items.extend(crate::expiring_access::policy_grants(
+                &runtime,
+                policy,
+                agent.as_deref(),
+            ));
             if let Some(store) = &runtime.gateway_grants {
                 match store.expiring_access(&runtime, policy) {
                     Ok(grants) => items.extend(grants),
@@ -56,6 +82,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
             }
         }
         items.extend(crate::desktop_present::expiring_access().await);
+        items.retain(|entry| agent.as_ref().is_none_or(|name| &entry.agent == name));
         items.sort_by_key(|item| item.expires_at);
         return Ok(response(StatusCode::OK, json!({"items":items})));
     }
@@ -65,11 +92,29 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
             json!({"error":"Use GET to inspect or POST to extend expiring access."}),
         ));
     }
-    let body = match read_json(request).await? {
+    let mut body = match read_json(request).await? {
         ParsedBody::Terminal(outcome) => return Ok(outcome),
         ParsedBody::Absent => serde_json::Value::Null,
         ParsedBody::Value(data) => data.0.clone(),
     };
+    if previews_only {
+        if let Some(revision) = body["revision"]
+            .as_str()
+            .and_then(|value| value.parse::<u64>().ok())
+        {
+            body["revision"] = json!(revision);
+        }
+        if !body["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("preview:"))
+            || !body["mattermost_operator"].is_null()
+        {
+            return Ok(response(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Choose a current share to extend."}),
+            ));
+        }
+    }
     let Ok(extension) = serde_json::from_value::<Extend>(body) else {
         return Ok(response(
             StatusCode::BAD_REQUEST,
@@ -122,9 +167,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         };
         let mut activate = crate::native_policy_activation(state, path.clone());
         store
-            .extend_expiring_access(&runtime, policy, &extension, |source| {
-                activate(source, crate::approvals::PolicyActivation::Candidate)
-            })
+            .extend_expiring_access(&runtime, policy, &extension, &mut activate)
             .map_err(|error| error.to_string())
     } else if let Some(id) = extension
         .id

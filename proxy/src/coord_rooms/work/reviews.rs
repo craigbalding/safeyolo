@@ -9,8 +9,20 @@ pub(crate) fn list(
     after: &str,
     limit: usize,
 ) -> Result<Value, WorkError> {
+    list_with_policy(conn, room, actor, work_id, after, limit, None)
+}
+
+pub(crate) fn list_with_policy(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    work_id: &str,
+    after: &str,
+    limit: usize,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, WorkError> {
     let tx = conn.transaction()?;
-    let room_id = authorize(&tx, room, actor, false)?;
+    let room_id = authorize_with_policy(&tx, room, actor, false, policy)?;
     current(&tx, &room_id, work_id)?;
     if !(1..=MAX_PAGE).contains(&limit) {
         return Err(invalid("limit must be 1..200"));
@@ -27,7 +39,8 @@ pub(crate) fn list(
     let mut more = false;
     for row in rows {
         let work: Work = serde_json::from_str(&row?)?;
-        let mut item = super::super::room_status::work_summary(describe(&tx, work)?);
+        let mut item =
+            super::super::room_status::work_summary(describe_with_policy(&tx, work, policy)?);
         if item.to_string().len() > attestations::MAX_RECORD_BYTES {
             item = json!({"work_id":item["work_id"],"version":item["version"],"state":item["state"],
                 "claim_generation":item["claim_generation"],"review_status":item["review_status"],"details_truncated":true});

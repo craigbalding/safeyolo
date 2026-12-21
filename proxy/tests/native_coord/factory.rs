@@ -168,7 +168,7 @@ async fn interactive_coding_client_and_factory_supervisor_share_native_work() {
             )
             .arg(&run.root)
             .arg(&run.retained)
-            .arg(env!("CARGO_BIN_EXE_safeyolo-coord"))
+            .arg(coord_binary())
             .arg(alice)
             .arg(bob)
             .arg(&snapshot)

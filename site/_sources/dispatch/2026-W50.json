@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "weekly",
+    "start": "2026-12-07",
+    "end": "2026-12-13"
+  },
+  "definitions": {
+    "Coord": "SafeYOLO's system for coordinating agent and operator work. It keeps results and records decisions."
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Fewer builds and fewer repeat checks",
+          "title": "Build the code that a change needs",
+          "body": "The website now builds with a dedicated tool. It uses the same checks for Dispatch content and the same code to generate the command reference. In a local test, a website edit rebuilt no Rust code. An edit to the Dispatch component’s Rust code rebuilt only the Dispatch component and the site tool.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Focused website validation and measured limits",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1962"
+            }
+          ]
+        },
+        {
+          "theme": "Fewer builds and fewer repeat checks",
+          "title": "Narrow coordination and policy checks",
+          "body": "Coordination and policy checks also use fewer production build inputs. The workflows still select required checks and tests for affected contracts. The local results show what can build separately. Time saved on GitHub Actions and the results of the wider build work still need verification.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Narrower production inputs",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1961"
+            }
+          ]
+        },
+        {
+          "theme": "Fewer builds and fewer repeat checks",
+          "title": "Reuse the result that is already running",
+          "body": "A pull request can merge while its checks are still running. After the merge, the Ubuntu and macOS workflows can look up their own original job without changing it. They reuse a passing result only when the compared revisions, workflow, run attempt and required test steps match. If the result is missing, incomplete, failed or from a different job, the workflow runs its usual checks. Waiting for a result can delay those checks. Local tests covered which results the workflows reuse and which they reject. The effect on delivery time still needs measurement.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Ubuntu result reuse",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1985"
+            },
+            {
+              "kind": "pr",
+              "label": "Independent macOS result reuse",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1986"
+            }
+          ]
+        },
+        {
+          "theme": "Clearer operator decisions",
+          "title": "Inspect change before updating shared deployments",
+          "body": "Deployment commands can compare the declared settings, the settings SafeYOLO has adopted and the live deployment. An operator can review an update, recover interrupted preparation or retire one deployment while keeping shared resources. Coord now shows execution outcomes, which evidence is current and whether review is complete. The linked tests cover the platforms and operations they name. The results apply to the merged source. Installed upgrades remain unverified.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Deployment status, update and retirement",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1956"
+            },
+            {
+              "kind": "pr",
+              "label": "Coord decisions in terminal output",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2001"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

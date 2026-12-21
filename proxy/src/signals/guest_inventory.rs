@@ -437,7 +437,8 @@ mod tests {
             responses::reconcile(root.into(), proxy.runtime.clone(), Value::Null)
                 .await
                 .unwrap();
-            let selection = &responses::status(root).unwrap()[0]["selection"];
+            let selection =
+                &responses::status(root, &configuration(root).unwrap()).unwrap()[0]["selection"];
             let expected = match status {
                 "installed" => "affected",
                 "not-installed" | "config-files" => "unaffected",
