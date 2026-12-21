@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import shlex
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tomllib
 import xml.etree.ElementTree as ET
+from functools import lru_cache
 from pathlib import Path
 
 import pytest
@@ -41,8 +43,31 @@ WORK_POLICY_WITNESSES = (
 MAC_TEST_CONFIG = "${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0' || '' }}"
 
 
+@lru_cache(maxsize=16)
+def _parsed_rust_workflow(source: bytes) -> dict:
+    return select_ci_checks.parse_workflow_yaml(source)
+
+
 def rust_workflow() -> dict:
-    return select_ci_checks.parse_workflow_yaml(WORKFLOW.read_text(encoding="utf-8"))
+    return copy.deepcopy(_parsed_rust_workflow(WORKFLOW.read_bytes()))
+
+
+def test_rust_workflow_returns_private_copies():
+    expected = select_ci_checks.parse_workflow_yaml(WORKFLOW.read_bytes())
+    first = rust_workflow()
+    assert first == expected
+    job = next(job for job in first["jobs"].values() if "steps" in job)
+    job["steps"][0]["run"] = "private case"
+    assert rust_workflow() == expected
+
+
+def test_rust_workflow_reads_current_source(tmp_path, monkeypatch):
+    path = tmp_path / "workflow.yml"
+    monkeypatch.setattr(sys.modules[__name__], "WORKFLOW", path)
+    path.write_text("jobs: {first: {}}\n")
+    assert rust_workflow() == {"jobs": {"first": {}}}
+    path.write_text("jobs: {fresh: {}}\n")
+    assert rust_workflow() == {"jobs": {"fresh": {}}}
 
 
 def test_native_workflow_contracts_use_required_general_ci_without_a_native_duplicate():

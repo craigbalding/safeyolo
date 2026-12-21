@@ -388,7 +388,7 @@ jobs:
           SAFEYOLO_GUEST_ARTIFACTS: ${{ github.workspace }}/guest/command/target/release
           SAFEYOLO_GUEST_HELPER: ${{ github.workspace }}/guest/command/target/release/safeyolo-guest
         run: >-
-          uv run --frozen pytest tests/ -v --tb=short
+          uv run --frozen pytest tests/ -n auto -v --tb=short
           --ignore=tests/blackbox/ --ignore=tests/proxy_contracts/
           --timeout=60 --timeout-method=signal -o faulthandler_timeout=30
 
