@@ -68,6 +68,21 @@ def _codex_state(home, *args, check=True):
     return subprocess.run([str(COORD_NATIVE_BINARY), "codex-state", "--home", str(home), *args], capture_output=True, text=True, check=check)
 
 
+@pytest.fixture
+def coord_staging_calls(native_coord_receipts, monkeypatch, tmp_path):
+    calls = tmp_path / "staging-calls"
+    calls.touch()
+    executable = tmp_path / "coord-host"
+    executable.write_text(
+        '#!/bin/bash\n'
+        f'if [ "$1" = stage-runtime ]; then printf "%s\\n" "$2" >> {shlex.quote(str(calls))}; fi\n'
+        f'exec {shlex.quote(str(COORD_NATIVE_BINARY))} "$@"\n'
+    )
+    executable.chmod(0o700)
+    monkeypatch.setenv("SAFEYOLO_COORD_EXECUTABLE", str(executable))
+    return calls
+
+
 @pytest.mark.parametrize("component", [b"ascii", "caf\u00e9".encode(), *[
     pytest.param(value, marks=pytest.mark.skipif(sys.platform == "darwin", reason="APFS filenames require UTF-8"))
     for value in (b"\x80", b"\xff", b"part-\x80\xff")
@@ -131,7 +146,7 @@ def _run_setup(
     return result
 
 
-@pytest.mark.parametrize("script", ["claude-host-setup.sh", "codex-host-setup.sh"])
+@pytest.mark.parametrize("script", ["claude-host-setup.sh", "codex-host-setup.sh", "mise-shell-host-setup.sh"])
 @pytest.mark.parametrize("mask", ["0002", "0022", "0077"])
 def test_first_use_shipped_setup_creates_private_managed_directories(tmp_path, script, mask):
     operator_home, agent_home = tmp_path / "operator", tmp_path / "agent"
@@ -145,8 +160,13 @@ def test_first_use_shipped_setup_creates_private_managed_directories(tmp_path, s
         env=env, capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
-    managed = [".safeyolo", ".local", ".local/bin"]
-    managed += [".claude"] if script.startswith("claude") else [".codex", ".agents", ".agents/skills"]
+    managed = [".safeyolo"]
+    if script != "mise-shell-host-setup.sh":
+        managed += [".local", ".local/bin"]
+    if script.startswith("claude"):
+        managed += [".claude"]
+    elif script.startswith("codex"):
+        managed += [".codex", ".agents", ".agents/skills"]
     for relative in managed:
         path = agent_home / relative
         assert path.stat().st_mode & 0o777 == 0o700, (relative, oct(path.stat().st_mode))
@@ -250,6 +270,7 @@ def _assert_managed_context(agent_home: Path, consumer_dir: str | None) -> None:
     if consumer_dir is not None:
         expected_links = {
             "safeyolo": SKILL_LINK_TARGET,
+            "human-acceptance": "/safeyolo/skills/human-acceptance",
             "safeyolo-commission": "/safeyolo/skills/safeyolo-commission",
             "harness-authoring": "/safeyolo/skills/harness-authoring",
         }
@@ -502,6 +523,7 @@ def test_context_staging_is_idempotent_and_preserves_user_files(
 def test_bundled_setup_registers_coord_mcp_idempotently_and_preserves_config(
     tmp_path: Path,
     script_name: str,
+    coord_staging_calls,
 ) -> None:
     operator_home = tmp_path / "operator"
     agent_home = tmp_path / "agent"
@@ -520,6 +542,7 @@ def test_bundled_setup_registers_coord_mcp_idempotently_and_preserves_config(
 
     _run_setup(script_name, operator_home, agent_home, tmp_path)
     _run_setup(script_name, operator_home, agent_home, tmp_path)
+    assert coord_staging_calls.read_text().splitlines() == [str(agent_home)] * 2
 
     staged_shim = agent_home / ".safeyolo/safeyolo-coord"
     staged_launcher = agent_home / ".safeyolo/safeyolo-coord-mcp-launcher"
@@ -551,6 +574,30 @@ def test_bundled_setup_registers_coord_mcp_idempotently_and_preserves_config(
         expected["tool_timeout_sec"] = 330
         assert expected["tool_timeout_sec"] > 300
     assert managed == expected
+
+    # Direct bootstrap stages independently, even after earlier host setup.
+    staged_shim.unlink()
+    subprocess.run([str(COORD_BOOTSTRAP_SOURCE), "--home", str(agent_home),
+                    "--harness", script_name.split("-")[0]],
+                   check=True, capture_output=True, text=True)
+    assert coord_staging_calls.read_text().splitlines() == [str(agent_home)] * 3
+    assert staged_shim.read_bytes() == COORD_GUEST_BINARY.read_bytes()
+
+    # Existing staging never excuses validating a newly selected input. A
+    # refused replacement must leave the published runtime intact.
+    rejected = tmp_path / "rejected-guest"
+    with COORD_GUEST_BINARY.open("rb") as source:
+        rejected.write_bytes(source.read(20))
+    rejected.with_suffix(".version").write_bytes(COORD_GUEST_BINARY.with_suffix(".version").read_bytes())
+    rejected.with_suffix(".sha256").write_text("0" * 64 + "\n")
+    result = subprocess.run([str(COORD_BOOTSTRAP_SOURCE), "--home", str(agent_home),
+                             "--harness", script_name.split("-")[0]],
+                            env={**os.environ, "SAFEYOLO_COORD_GUEST_BINARY": str(rejected)},
+                            capture_output=True, text=True)
+    assert result.returncode != 0 and "differ from their build receipt" in result.stderr
+    assert coord_staging_calls.read_text().splitlines() == [str(agent_home)] * 4
+    assert staged_shim.read_bytes() == COORD_GUEST_BINARY.read_bytes()
+    assert staged_shim.stat().st_mode & 0o777 == 0o755
 
 
 def test_codex_setup_round_trips_multiline_and_quoted_toml(
@@ -833,7 +880,7 @@ def _seed_pi_install(agent_home: Path, *, pi_script: str | None = None) -> Path:
     prefix = agent_home / ".local"
     package_dir = prefix / "lib/node_modules/@earendil-works/pi-coding-agent"
     package_dir.mkdir(parents=True)
-    (package_dir / "package.json").write_text('{"name":"@earendil-works/pi-coding-agent","version":"0.85.0"}\n')
+    (package_dir / "package.json").write_text('{"name":"@earendil-works/pi-coding-agent","version":"1.10.0"}\n')
     pi = prefix / "bin/pi"
     pi.parent.mkdir(parents=True, exist_ok=True)
     pi.write_text(
@@ -859,7 +906,8 @@ def _pi_command_env(agent_home: Path, fake_bin: Path, tmp_path: Path) -> dict[st
     return env
 
 
-def test_pi_setup_is_agent_local_and_launches_with_reviewed_flags(tmp_path: Path) -> None:
+@pytest.mark.parametrize("exit_code", [0, 23])
+def test_pi_setup_is_agent_local_and_launches_with_reviewed_flags(tmp_path: Path, exit_code: int) -> None:
     operator_home = tmp_path / "operator"
     agent_home = tmp_path / "agent"
     fake_bin = tmp_path / "bin"
@@ -878,6 +926,7 @@ def test_pi_setup_is_agent_local_and_launches_with_reviewed_flags(tmp_path: Path
             'if [ "$1" = --version ]; then exit 0; fi\n'
             'printf "%s" "$PATH" > "$TEST_PI_PATH"\n'
             'printf \'%s\\0\' "$@" > "$TEST_PI_EXEC_LOG"\n'
+            f'exit {exit_code}\n'
         ),
     )
 
@@ -886,7 +935,7 @@ def test_pi_setup_is_agent_local_and_launches_with_reviewed_flags(tmp_path: Path
         "#!/bin/sh\n"
         'if [ "$1" = --version ]; then echo v22.19.0; exit 0; fi\n'
         "if [ \"$1\" = -e ]; then printf '%s\\t%s' "
-        "'@earendil-works/pi-coding-agent' '0.85.0'; exit 0; fi\n"
+        "'@earendil-works/pi-coding-agent' '1.10.0'; exit 0; fi\n"
         "exit 1\n"
     )
     fake_node.chmod(0o755)
@@ -894,13 +943,13 @@ def test_pi_setup_is_agent_local_and_launches_with_reviewed_flags(tmp_path: Path
     env["TEST_PI_PATH"] = str(tmp_path / "pi-path")
 
     result = subprocess.run(
-        [str(agent_home / ".safeyolo-command"), "--", "-leading", "value with spaces"],
+        [str(_host_command(agent_home / ".safeyolo-command")), "--", "-leading", "value with spaces"],
         env=env,
         capture_output=True,
         text=True,
     )
 
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == exit_code, result.stderr
     assert pi.exists()
     assert not (agent_home / ".pi/agent/auth.json").exists()
     assert not (agent_home / ".pi/agent/host-sentinel").exists()
@@ -925,7 +974,7 @@ def test_pi_setup_is_agent_local_and_launches_with_reviewed_flags(tmp_path: Path
 
 
 @pytest.mark.parametrize("harness_name", ["pi", "claude"])
-def test_pi_coord_setup_stages_the_common_factory_supervisor(tmp_path: Path, harness_name) -> None:
+def test_pi_coord_setup_stages_the_common_factory_supervisor(tmp_path: Path, harness_name, coord_staging_calls) -> None:
     operator_home = tmp_path / "operator"
     agent_home = tmp_path / "agent"
     operator_home.mkdir()
@@ -983,6 +1032,7 @@ def test_pi_coord_setup_stages_the_common_factory_supervisor(tmp_path: Path, har
     )
 
     assert result.returncode == 0, result.stderr
+    assert coord_staging_calls.read_text().splitlines() == [str(agent_home)]
     config = json.loads((agent_home / ".safeyolo/coord-supervisor.json").read_text())
     assert config["harness"] == harness_name
     interactive_command = agent_home / ".safeyolo-interactive-command"
@@ -1164,7 +1214,7 @@ def test_pi_rejects_node_2218_before_package_install(tmp_path: Path) -> None:
     env["TEST_MISE_LOG"] = str(tmp_path / "mise.log")
 
     result = subprocess.run(
-        [str(agent_home / ".safeyolo-command")],
+        [str(_host_command(agent_home / ".safeyolo-command"))],
         env=env,
         capture_output=True,
         text=True,
@@ -1179,7 +1229,8 @@ def test_pi_rejects_node_2218_before_package_install(tmp_path: Path) -> None:
     ]
 
 
-def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> None:
+@pytest.fixture
+def pi_repair_inputs(tmp_path: Path):
     operator_home = tmp_path / "operator"
     agent_home = tmp_path / "agent"
     fake_bin = tmp_path / "bin"
@@ -1192,7 +1243,7 @@ def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> No
         "#!/bin/sh\n"
         'if [ "$1" = --version ]; then echo v22.19.0; exit 0; fi\n'
         "if [ \"$1\" = -e ]; then printf '%s\\t%s' "
-        "'@earendil-works/pi-coding-agent' '0.85.0'; exit 0; fi\n"
+        "'@earendil-works/pi-coding-agent' '1.10.0'; exit 0; fi\n"
     )
     node.chmod(0o755)
     npm = fake_bin / "npm"
@@ -1205,8 +1256,8 @@ def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> No
         '    if [ "$prev" = --pack-destination ]; then dest="$arg"; fi\n'
         '    prev="$arg"\n'
         "  done\n"
-        '  : > "$dest/pi-coding-agent-0.85.0.tgz"\n'
-        "  echo pi-coding-agent-0.85.0.tgz\n"
+        '  : > "$dest/pi-coding-agent-1.10.0.tgz"\n'
+        "  echo pi-coding-agent-1.10.0.tgz\n"
         "  exit 0\n"
         "fi\n"
         'prefix=""; prev=""\n'
@@ -1217,7 +1268,7 @@ def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> No
         'pkg="$prefix/lib/node_modules/@earendil-works/pi-coding-agent"\n'
         'mkdir -p "$pkg" "$prefix/bin"\n'
         "printf '%s\\n' "
-        '\'{"name":"@earendil-works/pi-coding-agent","version":"0.85.0"}\' '
+        '\'{"name":"@earendil-works/pi-coding-agent","version":"1.10.0"}\' '
         '> "$pkg/package.json"\n'
         "printf '%s\\n' '#!/bin/sh' "
         "'if [ \"$1\" = --version ]; then exit 0; fi' "
@@ -1231,14 +1282,19 @@ def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> No
         'if [ "$1" = dgst ]; then printf x; exit 0; fi\n'
         'if [ "$1" != base64 ] || [ "$2" != -A ] || [ "$3" != -in ]; then exit 1; fi\n'
         "printf '%s' "
-        "'INxVkLAVfAMju5MojJpmyu/0bMP+r+ffZuS7UqVv32E2JwHBRbcHfELDfmFNvapEbgYfKN2r9OYO1p3TqDBR+g=='\n"
+        "'9300XHCA+1ZeRH8QeDhA2JVKhDhRAtyUZ5/goIzDMy0dfmNH+K4/wtLZczrSy10KyULW3c2a6E8XLmHqr6rArg=='\n"
     )
     openssl.chmod(0o755)
     env = _pi_command_env(agent_home, fake_bin, tmp_path)
     env["TEST_NPM_LOG"] = str(tmp_path / "npm.log")
+    return agent_home, env
+
+
+def test_pi_repair_uses_exact_package_and_integrity_policy(pi_repair_inputs) -> None:
+    agent_home, env = pi_repair_inputs
 
     result = subprocess.run(
-        [str(agent_home / ".safeyolo-command"), "--probe"],
+        [str(_host_command(agent_home / ".safeyolo-command")), "--probe"],
         env=env,
         capture_output=True,
         text=True,
@@ -1247,10 +1303,37 @@ def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> No
     assert result.returncode == 0, result.stderr
     npm_args = [arg.decode() for arg in Path(env["TEST_NPM_LOG"]).read_bytes().split(b"\0") if arg]
     assert npm_args[:3] == ["pack", "--ignore-scripts", "--pack-destination"]
-    assert "@earendil-works/pi-coding-agent@0.85.0" in npm_args
+    assert "@earendil-works/pi-coding-agent@1.10.0" in npm_args
     assert "--ignore-scripts" in npm_args
     assert "--global" in npm_args
     assert "--prefix" in npm_args
+
+
+def test_pi_setup_retry_keeps_verified_package_and_user_state(pi_repair_inputs, tmp_path):
+    agent_home, env = pi_repair_inputs
+    npm = tmp_path / "bin/npm"
+    failure = tmp_path / "fail-install"
+    failure.touch()
+    source = npm.read_text()
+    npm.write_text(source.replace('#!/bin/sh\n', f'#!/bin/sh\nif [ "$1" = install ] && [ -f "{failure}" ]; then exit 17; fi\n', 1))
+    auth = agent_home / ".pi/agent/auth.json"
+    auth.write_text('{"fixture":"retained-authentication"}\n')
+    auth.chmod(0o600)
+    command = str(_host_command(agent_home / ".safeyolo-command"))
+    failed = subprocess.run([command, "--probe"], env=env, capture_output=True, text=True, timeout=15)
+    assert failed.returncode != 0 and "pi install failed" in failed.stderr
+    assert "setup verified" not in failed.stderr
+    assert (agent_home / ".safeyolo/pi-package/pi-0.85.0.tgz").is_file()
+    failure.unlink()
+    repaired = subprocess.run([command, "--probe"], env=env, capture_output=True, text=True, timeout=15)
+    assert repaired.returncode == 0, repaired.stderr
+    assert "setup verified; opening the client" in repaired.stderr
+    before_warm = Path(env["TEST_NPM_LOG"]).read_bytes()
+    assert before_warm.split(b"\0").count(b"pack") == 1
+    warm = subprocess.run([command, "--probe"], env=env, capture_output=True, text=True, timeout=15)
+    assert warm.returncode == 0, warm.stderr
+    assert Path(env["TEST_NPM_LOG"]).read_bytes() == before_warm
+    assert auth.read_text() == '{"fixture":"retained-authentication"}\n'
 
 
 def test_pi_repair_fails_closed_on_checksum_mismatch(tmp_path: Path) -> None:
@@ -1266,7 +1349,7 @@ def test_pi_repair_fails_closed_on_checksum_mismatch(tmp_path: Path) -> None:
         "#!/bin/sh\n"
         'if [ "$1" = --version ]; then echo v22.19.0; exit 0; fi\n'
         "if [ \"$1\" = -e ]; then printf '%s\\t%s' "
-        "'@earendil-works/pi-coding-agent' '0.85.0'; exit 0; fi\n"
+        "'@earendil-works/pi-coding-agent' '1.10.0'; exit 0; fi\n"
     )
     node.chmod(0o755)
     npm = fake_bin / "npm"
@@ -1278,8 +1361,8 @@ def test_pi_repair_fails_closed_on_checksum_mismatch(tmp_path: Path) -> None:
         '  if [ "$prev" = --pack-destination ]; then dest="$arg"; fi\n'
         '  prev="$arg"\n'
         "done\n"
-        ': > "$dest/pi-coding-agent-0.85.0.tgz"\n'
-        "echo pi-coding-agent-0.85.0.tgz\n"
+        ': > "$dest/pi-coding-agent-1.10.0.tgz"\n'
+        "echo pi-coding-agent-1.10.0.tgz\n"
     )
     npm.chmod(0o755)
     openssl = fake_bin / "openssl"
@@ -1294,7 +1377,7 @@ def test_pi_repair_fails_closed_on_checksum_mismatch(tmp_path: Path) -> None:
     env["TMPDIR"] = str(tmp_path)
 
     result = subprocess.run(
-        [str(agent_home / ".safeyolo-command")],
+        [str(_host_command(agent_home / ".safeyolo-command"))],
         env=env,
         capture_output=True,
         text=True,
@@ -1306,7 +1389,7 @@ def test_pi_repair_fails_closed_on_checksum_mismatch(tmp_path: Path) -> None:
     assert not list(tmp_path.glob("safeyolo-pi.*"))
 
 
-def test_codex_coord_setup_is_explicit_private_and_idempotent(tmp_path: Path) -> None:
+def test_codex_coord_setup_is_explicit_private_and_idempotent(tmp_path: Path, coord_staging_calls) -> None:
     operator_home = tmp_path / "operator"
     agent_home = tmp_path / "agent"
     operator_home.mkdir()
@@ -1345,6 +1428,7 @@ def test_codex_coord_setup_is_explicit_private_and_idempotent(tmp_path: Path) ->
     config_path = agent_home / ".safeyolo/coord-supervisor.json"
     config = json.loads(config_path.read_text())
     assert first_command == (agent_home / ".safeyolo-command").read_bytes()
+    assert coord_staging_calls.read_text().splitlines() == [str(agent_home)] * 2
     assert first_interactive_command == (agent_home / ".safeyolo-interactive-command").read_bytes()
     assert first_interactive_command != first_command
     assert b'exec "$HOME/.safeyolo/safeyolo-coord" client-exec codex -- codex' in first_interactive_command
@@ -1390,7 +1474,7 @@ def test_fresh_codex_coord_setup_requires_normal_login_first(tmp_path: Path) -> 
     assert "/home/agent/.safeyolo/safeyolo-coord codex-state adopt" in result.stderr
 
 
-def test_codex_coord_setup_stages_one_verified_factory_role(tmp_path: Path) -> None:
+def test_codex_coord_setup_stages_one_verified_factory_role(tmp_path: Path, coord_staging_calls) -> None:
     operator_home = tmp_path / "operator"
     agent_home = tmp_path / "agent"
     operator_home.mkdir()
@@ -1458,6 +1542,7 @@ def test_codex_coord_setup_stages_one_verified_factory_role(tmp_path: Path) -> N
     )
 
     config = json.loads((agent_home / ".safeyolo/coord-supervisor.json").read_text())
+    assert coord_staging_calls.read_text().splitlines() == [str(agent_home)]
     assert config["harness"] == "codex"
     assert config["agent_name"] == "test-agent"
     assert config["rooms"] == ["backlog"]
@@ -1776,7 +1861,7 @@ def test_context_staging_migrates_legacy_managed_skill_link(
         ("claude-host-setup.sh", ".claude"),
     ],
 )
-@pytest.mark.parametrize("skill_name", ["safeyolo", "safeyolo-commission", "harness-authoring", "operator-ux"])
+@pytest.mark.parametrize("skill_name", ["safeyolo", "safeyolo-commission", "harness-authoring", "operator-ux", "human-acceptance"])
 def test_context_staging_refuses_user_owned_safeyolo_skill(
     tmp_path: Path,
     script_name: str,
@@ -2217,7 +2302,7 @@ def test_claude_setup_stages_personal_skills_but_reserves_managed_names(
     personal = operator_home / ".claude/skills/personal/SKILL.md"
     personal.parent.mkdir(parents=True)
     personal.write_text("operator personal skill\n")
-    reserved = ["safeyolo", "safeyolo-lab-controller", "safeyolo-factory", "job-authoring", "safeyolo-commission", "harness-authoring", "operator-ux"]
+    reserved = ["safeyolo", "safeyolo-lab-controller", "safeyolo-factory", "job-authoring", "safeyolo-commission", "harness-authoring", "operator-ux", "human-acceptance"]
     for name in reserved:
         colliding = operator_home / ".claude/skills" / name / "SKILL.md"
         colliding.parent.mkdir(parents=True)
@@ -2240,7 +2325,7 @@ def test_claude_setup_stages_personal_skills_but_reserves_managed_names(
         assert os.readlink(agent_home / ".claude/skills" / name) == f"/safeyolo/skills/{name}"
 
 
-@pytest.mark.parametrize("skill_name", ["safeyolo", "safeyolo-lab-controller", "safeyolo-factory", "job-authoring", "safeyolo-commission", "harness-authoring", "operator-ux"])
+@pytest.mark.parametrize("skill_name", ["safeyolo", "safeyolo-lab-controller", "safeyolo-factory", "job-authoring", "safeyolo-commission", "harness-authoring", "operator-ux", "human-acceptance"])
 @pytest.mark.parametrize("kind", ["directory", "file", "symlink", "parent-symlink"])
 def test_claude_managed_skill_conflicts_preserve_user_paths(tmp_path, skill_name, kind):
     operator, home = tmp_path / "operator", tmp_path / "agent"
@@ -2565,7 +2650,7 @@ def test_factory_skill_is_shared_and_self_contained() -> None:
 
 
 @pytest.mark.parametrize("consumer", ["codex", "claude"])
-@pytest.mark.parametrize("skill_name", ["readme-usability", "operator-ux"])
+@pytest.mark.parametrize("skill_name", ["readme-usability", "operator-ux", "human-acceptance"])
 def test_repository_skill_discovery_and_user_collision(tmp_path, consumer, skill_name):
     source = REPO_ROOT / "cli/src/safeyolo/agent_context/skills" / skill_name
     harness_dir = ".agents" if consumer == "codex" else ".claude"
@@ -4115,10 +4200,10 @@ def test_ordinary_native_setup_and_reapply_do_not_invoke_python(tmp_path, script
         assert wrapper.read_text() == REPO_MAP_COMMAND
         assert wrapper.stat().st_mode & 0o111
         command = [str(_host_command(wrapper))]
-        result = subprocess.run([*command, str(REPO_ROOT / "proxy/src/repo_map.rs")],
+        result = subprocess.run([*command, str(REPO_ROOT / "proxy/coord-client/src/repo_map.rs")],
                                 env={**os.environ, **env, "HOME": str(agent_home)}, capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
-        assert "scope=proxy/src/repo_map.rs mode=detail" in result.stdout
+        assert "scope=proxy/coord-client/src/repo_map.rs mode=detail" in result.stdout
         assert "function run()" in result.stdout
     else:
         settings = json.loads((agent_home / ".claude/settings.json").read_text())

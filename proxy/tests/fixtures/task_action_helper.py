@@ -3,6 +3,7 @@
 
 import json
 import sys
+import time
 from pathlib import Path
 
 invocation = json.loads(Path(sys.argv[1]).read_text())
@@ -11,6 +12,13 @@ subject = json.loads(request["subject"]["value"])
 mode = Path(invocation["argv"][0]).read_text()
 with Path(invocation["argv"][1]).open("a") as capture:
     capture.write(json.dumps({"subject": subject, "request": request}) + "\n")
+
+if mode == "hold":
+    # The supervisor bounds the helper. The test releases it after a competing
+    # reservation has changed the canonical challenge.
+    mode_path = Path(invocation["argv"][0])
+    while mode_path.read_text() == "hold":
+        time.sleep(0.01)
 
 concern = mode == "concern" or (
     mode == "adaptive" and subject["trusted"]["action"]["invocation"]["arguments"]["wait"] == 6

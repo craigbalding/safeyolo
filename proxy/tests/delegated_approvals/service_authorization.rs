@@ -59,9 +59,14 @@ async fn request(f: &Fixture, paths: Value) -> Reply {
 }
 
 async fn token(f: &Fixture) -> String {
-    f.agent("worker", "GET", "/gateway/services", None)
+    let response = f
+        .agent("worker", "GET", "/gateway/services", None)
         .await
-        .json()["authorized"]["scoped"]["token"]
+        .json();
+    let service = &response["authorized"]["scoped"];
+    service
+        .get("token")
+        .unwrap_or(&service["authorizations"][0]["token"])
         .as_str()
         .expect("worker scoped token")
         .into()
@@ -516,14 +521,23 @@ async fn service_lost_canonical_write_and_proxy_restart_recover_the_same_grant_w
     let id = request(&f, json!(["/data/chosen"])).await.id();
     let db = rusqlite::Connection::open(f.root.path().join("data/approvals.sqlite3")).unwrap();
     db.execute_batch("CREATE TRIGGER fail_service_result BEFORE UPDATE ON approvals WHEN json_extract(NEW.record,'$.status')='approved' BEGIN SELECT RAISE(FAIL,'controlled canonical write failure'); END;").unwrap();
-    assert_eq!(
-        decide(&f, "helper", &id, "approve", "run").await.status,
-        409
-    );
+    let interrupted = decide(&f, "helper", &id, "approve", "run").await;
     let accepted = f
         .admin("GET", &format!("/admin/approvals/{id}"), None)
         .await
         .json();
+    assert_eq!(
+        interrupted.status,
+        503,
+        "reply: {}; canonical: {accepted}",
+        interrupted.json()
+    );
+    assert!(
+        interrupted.json()["error"]
+            .as_str()
+            .unwrap()
+            .contains("persistence")
+    );
     assert_eq!(accepted["status"], "approved");
     assert_eq!(accepted["grant_active"], true);
     let old = token(&f).await;
@@ -803,8 +817,11 @@ async fn service_credential_and_definition_changes_and_run_stop_invalidate_acces
 async fn credential_free_service_needs_no_vault_or_secret_storage() {
     let f = Fixture::new().await;
     let _backend = Backend(runs(&f));
-    fs::write(f.root.path().join("services/scoped.yaml"), format!(
-        "schema_version: 1\nname: scoped\ndefault_host: {}\ncapabilities:\n  reader:\n    routes:\n      - methods: [GET]\n        path: /data/*\n", f.address.ip())).unwrap();
+    fs::write(f.root.path().join("services/scoped.yaml"), json!({
+        "schema_version":1, "name":"scoped",
+        "endpoints":{"api":{"origin":format!("http://{}", f.address), "credential":"none"}},
+        "capabilities":{"reader":{"routes":[{"endpoint":"api", "methods":["GET"], "path":"/data/*"}]}}
+    }).to_string()).unwrap();
     fs::write(
         f.root.path().join("policy.toml"),
         f.source().replace("egress='prompt'", "egress='allow'"),
@@ -844,6 +861,58 @@ async fn credential_free_service_needs_no_vault_or_secret_storage() {
 }
 
 #[tokio::test]
+async fn run_service_authorization_retains_multiple_endpoint_origins() {
+    let (f, _backend, _vault) = setup().await;
+    let endpoints = json!({
+        "api":{"origin":format!("http://{}", f.address), "credential":"inject"},
+        "stream":{"origin":format!("ws://localhost:{}", f.address.port()), "credential":"none"}
+    });
+    fs::write(
+        f.root.path().join("services/scoped.yaml"),
+        json!({
+            "schema_version":1, "name":"scoped", "auth":{"type":"bearer", "allow_http":true},
+            "endpoints":endpoints,
+            "capabilities":{"reader":{"routes":[
+                {"endpoint":"api", "methods":["GET"], "path":"/data/*"},
+                {"endpoint":"stream", "methods":["GET"], "path":"/data/*"}
+            ]}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let f = f.restart().await;
+    delegate(&f, service_proposal(&f)).await;
+    let pending = request(&f, json!(["/data/chosen"])).await;
+    assert_eq!(pending.status, 202, "{}", pending.json());
+    let id = pending.id();
+    let reviewed = f
+        .admin("GET", &format!("/admin/approvals/{id}"), None)
+        .await
+        .json();
+    assert_eq!(reviewed["action"]["endpoints"], endpoints);
+    let approved = decide(&f, "helper", &id, "approve", "run").await;
+    assert_eq!(approved.status, 200, "{}", approved.json());
+    let selected = token(&f).await;
+    permitted(&f, &selected, "/data/chosen").await;
+    assert_eq!(
+        f.request(
+            "worker",
+            f.address,
+            "GET",
+            "/data/outside",
+            &format!("Authorization: Bearer {selected}\r\n")
+        )
+        .await
+        .status,
+        403
+    );
+    no_origin(&f).await;
+    let f = f.restart().await;
+    permitted(&f, &token(&f).await, "/data/chosen").await;
+    f.stop().await;
+}
+
+#[tokio::test]
 async fn service_receipt_recovery_reports_an_expired_credential_as_inactive() {
     let (f, _backend, vault) = setup().await;
     let expires_at = time::OffsetDateTime::now_utc() + time::Duration::seconds(5);
@@ -858,14 +927,23 @@ async fn service_receipt_recovery_reports_an_expired_credential_as_inactive() {
     let id = request(&f, json!(["/data/chosen"])).await.id();
     let db = rusqlite::Connection::open(f.root.path().join("data/approvals.sqlite3")).unwrap();
     db.execute_batch("CREATE TRIGGER fail_service_result BEFORE UPDATE ON approvals WHEN json_extract(NEW.record,'$.status')='approved' BEGIN SELECT RAISE(FAIL,'controlled canonical write failure'); END;").unwrap();
-    assert_eq!(
-        decide(&f, "helper", &id, "approve", "run").await.status,
-        409
-    );
+    let interrupted = decide(&f, "helper", &id, "approve", "run").await;
     let accepted = f
         .admin("GET", &format!("/admin/approvals/{id}"), None)
         .await
         .json();
+    assert_eq!(
+        interrupted.status,
+        503,
+        "reply: {}; canonical: {accepted}",
+        interrupted.json()
+    );
+    assert!(
+        interrupted.json()["error"]
+            .as_str()
+            .unwrap()
+            .contains("persistence")
+    );
     assert_eq!(accepted["status"], "approved");
     assert_eq!(accepted["grant_active"], true);
     let selected = token(&f).await;

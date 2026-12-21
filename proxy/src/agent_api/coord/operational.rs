@@ -154,6 +154,9 @@ fn message(kind: Notification) -> &'static str {
         Notification::NeedsOperator => {
             "A selected subject's material signal needs operator attention. Read its canonical current state and attributed claim."
         }
+        Notification::GuestIncident => {
+            "The host retained a guest incident. Inspect its classification and coverage through approved incident disclosure. Helper liveness and transport failures alone do not establish a kernel crash. This notice grants no raw evidence or recovery authority."
+        }
     }
 }
 
@@ -356,7 +359,9 @@ pub(super) async fn reconcile(
             return Ok(());
         }
         crate::coord_rooms::bootstrap(&root).map_err(|_| CoordError::Unavailable)?;
-        let agents = crate::host_agents::list().map_err(|_| CoordError::Unavailable)?;
+        let agents = policy
+            .configured_agents()
+            .map_err(|_| CoordError::Unavailable)?;
         let agents: Vec<_> = agents
             .iter()
             .filter(|agent| targets.contains(&agent.id))
@@ -418,8 +423,8 @@ pub(super) async fn reconcile(
                 }
             }
             for reference in refs {
-                // Reload the saved policy after observation. A revoke while a
-                // backend probe was in flight must prevent new delivery.
+                // Recheck activated authority after observation. A revoke while
+                // a backend probe was in flight must prevent new delivery.
                 let policy =
                     peer_support::current_policy(runtime).map_err(|_| CoordError::Unavailable)?;
                 let mut recipients = std::collections::BTreeSet::new();

@@ -212,7 +212,7 @@ def test_evidence_rejects_non_public_urls_and_known_kind_mismatches(kind: str, u
         parse(source)
 
 
-def test_relay_copy_is_plain_markdown_and_only_evidence_becomes_a_link() -> None:
+def test_relay_copy_is_plain_markdown_and_title_links_to_primary_evidence() -> None:
     source = manifest_data()
     source["sections"][0]["items"][0]["body"] = "Authored [link](relative-path) and <script> stay inert."
     rendered = dispatch.render_dispatch(parse(source))
@@ -220,7 +220,7 @@ def test_relay_copy_is_plain_markdown_and_only_evidence_becomes_a_link() -> None
     assert "[link](relative-path)" not in rendered
     assert r"\[link\](relative-path)" in rendered
     assert r"\<script\>" in rendered
-    assert f"[Issue #437]({ISSUE_URL})" in rendered
+    assert f"#### [Structured completion notes]({ISSUE_URL})" in rendered
 
     source["sections"][0]["items"][0]["body"] = "Raw https://example.com is not validated evidence."
     with pytest.raises(dispatch.DispatchError, match="cannot contain links"):

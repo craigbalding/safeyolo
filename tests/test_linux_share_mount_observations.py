@@ -211,6 +211,83 @@ def test_linux_driver_prepares_native_holder_and_keeps_failed_startup(tmp_path, 
     assert not json.loads((base / "procedure.json").read_text())["finished"]
 
 
+@pytest.mark.parametrize("failure", [
+    None, "start-succeeded", "path-only-error", "other-mount-error", "other-directory-error",
+    "share-mounted", "share-error", "run-marker", "running-status", "exec-enabled", "run-socket",
+    "holder-running", "backend-running", "launcher-running", "gofer-running",
+])
+def test_public_driver_checks_partial_startup_cleanup(tmp_path, monkeypatch, failure):
+    # These controls replace every CLI/process response. The holder is copied
+    # but never executed; kernel holder checks use the compiled fixture above.
+    mount_holder = tmp_path / "controlled-holder"
+    mount_holder.write_bytes(b"controlled, unexecuted holder input")
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "config.toml").write_text('[linux]\nrunsc="controlled-runsc"\n')
+    base = tmp_path / "result"
+    candidate = "a" * 40
+    share_state = "mounted" if failure == "share-mounted" else "removed"
+    start_error = "Agent operation failed: guest extra-mount check failed: safeyolo-guest: Not a directory (os error 20)\n"
+    if failure == "path-only-error":
+        start_error = "cannot attach /etc/hostname/impossible"
+    elif failure == "other-mount-error":
+        start_error = "guest extra-mount check failed: safeyolo-guest: Permission denied (os error 13)"
+    elif failure == "other-directory-error":
+        start_error = "unrelated operation: Not a directory (os error 20)"
+    process_ids = {"holder": 99999998, "backend": 99999999, "launcher": 99999996, "gofer": 99999997}
+
+    def command(argv, **kwargs):
+        argv = list(map(str, argv))
+        output, error, code = "", "", 0
+        if argv[0] == "uname":
+            output = "controlled Linux host"
+        elif argv[-1] == "--version":
+            output = "controlled candidate commit=" + candidate
+        elif "create" in argv:
+            if argv[argv.index("create") + 1] == "proof1042second":
+                code, error = 17, "reached the next agent after checking partial cleanup"
+        elif "start" in argv:
+            directory = root / "agents/proof1042failed"
+            directory.mkdir(parents=True)
+            share = {"state": share_state, "launcher_pid": process_ids["launcher"], "gofer_pid": process_ids["gofer"]}
+            if failure == "share-error":
+                share["error"] = "first attachment failed"
+            (directory / "runtime.json").write_text(json.dumps({
+                "run_id": "b" * 32, "holder_pid": process_ids["holder"], "backend_pid": process_ids["backend"],
+                "linux": {"extra_shares": [share]},
+            }))
+            if failure == "run-marker":
+                (directory / "status").mkdir()
+                (directory / "status/per-run-started").touch()
+            if failure == "run-socket":
+                (root / "run").mkdir()
+                (root / "run" / ("runsc-safeyolo-" + "b" * 32 + ".sock")).touch()
+            code, error = (0 if failure == "start-succeeded" else 1), start_error
+        elif "status" in argv:
+            output = json.dumps({"runtime_state": "running" if failure == "running-status" else "stopped",
+                                 "exec": failure == "exec-enabled"})
+        else:
+            assert "stop" in argv, argv
+        return subprocess.CompletedProcess(argv, code, output, error)
+
+    monkeypatch.setattr(subprocess, "run", command)
+    globals_ = driver["run_proof"].__globals__
+    monkeypatch.setitem(globals_, "owned_processes", lambda _: [])
+    monkeypatch.setitem(globals_, "process_state", lambda pid: "S" if any(
+        failure == kind + "-running" and pid == value for kind, value in process_ids.items()) else None)
+    expected_error = RuntimeError if failure is None else AssertionError
+    with pytest.raises(expected_error):
+        driver["run_proof"](root, base, candidate=candidate, holder_probe=mount_holder)
+    report = json.loads((base / "observed.json").read_text())
+    assert report["failed_start"]["exit"] == (0 if failure == "start-succeeded" else 1)
+    assert report["failed_start"]["runtime"]["linux"]["extra_shares"][0]["state"] == share_state
+    starts = [row for row in report["commands"] if "start" in row["argv"]]
+    assert len(starts) == 1 and starts[0]["argv"][-2:] == ["proof1042failed", "--sandbox-only"]
+    creates = [row for row in report["commands"] if "create" in row["argv"]]
+    assert len(creates) == (2 if failure is None else 1)
+    assert report["cleanup_failures"] == []
+
+
 def test_mac_missing_probe_is_refused_before_creating_mount_fixture(tmp_path, monkeypatch):
     root = tmp_path / "root"
     root.mkdir()

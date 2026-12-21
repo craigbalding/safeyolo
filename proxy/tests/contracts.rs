@@ -800,7 +800,7 @@ fn differential_cases() -> Vec<Value> {
         let document = ServiceDefinition::from_yaml(
             &std::fs::read_to_string(format!(
                 "{}/../cli/src/safeyolo/services/{service}.yaml",
-                env!("CARGO_MANIFEST_DIR")
+                concat!(env!("CARGO_MANIFEST_DIR"), "/..")
             ))
             .unwrap(),
         )

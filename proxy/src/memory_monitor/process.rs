@@ -39,9 +39,9 @@ impl Parsed {
             .filter(|part| !part.is_empty())
             .nth(1)
             .ok_or(SampleError::Index)?;
-        let Some(value) =
-            crate::flow_store::integer(&CircuitValue::Other(Value::String(token.into())))
-        else {
+        let Some(value) = safeyolo_python_json::circuit_value::integer(&CircuitValue::Other(
+            Value::String(token.into()),
+        )) else {
             // Source catches ValueError around the whole scan. Keep the
             // earlier fields, then stop without visiting later lines.
             return Ok(false);

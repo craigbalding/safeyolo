@@ -41,18 +41,54 @@ jobs:
           test -f trusted/tools/assurance/check.py
           test -f trusted/tools/assurance/accepted.json
 
+      - name: Check whether both trees differ only in publication files
+        id: scope
+        env:
+          EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          cd trusted
+          # Each checkout has the complete tree. Read both object stores without
+          # importing candidate code or fetching unrelated history.
+          export GIT_ALTERNATE_OBJECT_DIRECTORIES="$GITHUB_WORKSPACE/candidate/.git/objects"
+          python3 -I scripts/select_ci_checks.py --event push \
+            --base "$EXPECTED_BASE" --head "$EXPECTED_HEAD" --output /dev/null
+          python3 -I - <<'PYTHON'
+          import os
+          import runpy
+          import subprocess
+
+          # A PR that first introduces this step still has the older trusted script.
+          predicate = runpy.run_path("scripts/select_codeql_checks.py").get("is_static_site_diff")
+          diff = subprocess.run(
+              ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--raw", "-z",
+               os.environ["EXPECTED_BASE"], os.environ["EXPECTED_HEAD"], "--"],
+              capture_output=True, check=False,
+          )
+          if diff.returncode != 0:
+              raise SystemExit("Cannot read the complete candidate diff.")
+          static_only = not diff.stdout or (predicate is not None and predicate(diff.stdout))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"static_only={str(static_only).lower()}\n")
+          if static_only:
+              print("Only regular site publication inputs changed. No proxy source drift check is needed.")
+          PYTHON
+
       - name: Install pinned analysis tools from trusted base
+        if: steps.scope.outputs.static_only != 'true'
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.9.24"
           prune-cache: true
 
       - name: Set up Python and Semgrep
+        if: steps.scope.outputs.static_only != 'true'
         run: |
           uv python install 3.12
           uv sync --frozen --group static --project trusted/tools/acceptance --python 3.12
 
       - name: Analyze the candidate as source data
+        if: steps.scope.outputs.static_only != 'true'
         run: |
           set +e
           trusted/tools/acceptance/.venv/bin/python -I trusted/tools/assurance/check.py check \
@@ -66,7 +102,7 @@ jobs:
           exit "$result"
 
       - name: Publish the drift report
-        if: always()
+        if: always() && steps.scope.outputs.static_only == 'false'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: proxy-assurance-${{ github.event.pull_request.head.sha }}

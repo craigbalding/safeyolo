@@ -214,7 +214,7 @@ fn current(
     let process = super::process::sample(std::process::id());
     let instance = root(runtime).and_then(|root| crate::peer_support::events::instance(&root).ok());
     json!({"instance_id":instance,"runtime_id":runtime.instance_id,"sampled_at":crate::circuit_runtime::now(),"ts":timestamp(),
-        "build_revision":env!("SAFEYOLO_BUILD_REVISION"),"build_profile":env!("SAFEYOLO_BUILD_PROFILE"),
+        "build_revision":crate::build_revision(),"build_profile":env!("SAFEYOLO_BUILD_PROFILE"),
         "proxy_process":process,"host_context":super::process::context(),"retained_traffic":traffic,
         "storage":runtime.config.data_dir.as_deref().or(runtime.config.native_config_dir.as_deref()).map(super::process::storage),
         "capture_writer":runtime.flow_recorder.resources(),"audit_queue":runtime.audit.resources(),"connection_records":runtime.memory_monitor.resource_counts(),"coord_queues":runtime.coord.resource_queues(),

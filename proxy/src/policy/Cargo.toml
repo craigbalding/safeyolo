@@ -1,0 +1,18 @@
+[package]
+name = "safeyolo-policy"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../../../LICENSE"
+
+[lib]
+path = "evaluation.rs"
+
+[dependencies]
+indexmap = "=2.14.2"
+num-bigint = "0.4"
+safeyolo-python-json = { path = "../../python-json", features = ["toml"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
+unicode-normalization = "0.1"

@@ -14,6 +14,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
+use std::cell::RefCell;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -23,7 +24,7 @@ use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use crate::{
-    approvals::{ApprovalError, ErrorKind, update_policy},
+    approvals::{ApprovalError, ErrorKind, PolicyActivation, update_policy},
     contracts::{ContractBinding, ContractTemplate},
     policy::{
         LargeIntegerContext, large_integer_marker_value, parse_expiry,
@@ -182,6 +183,17 @@ struct Snapshot {
     load_problems: Vec<String>,
 }
 impl Snapshot {
+    fn view(&self) -> PublishedGrants {
+        PublishedGrants {
+            grants: self
+                .grants
+                .iter()
+                .filter(|grant| !self.ephemeral_grants.contains(&grant.grant_id))
+                .cloned()
+                .collect(),
+        }
+    }
+
     fn from_document(
         document: &DocumentMut,
         now: OffsetDateTime,
@@ -216,14 +228,7 @@ impl Snapshot {
                     .ok_or_else(|| invalid("agent must be a table"))?;
                 for raw in records(data.get("grants"))? {
                     match load_grant(agent, raw, now) {
-                        Ok(grant)
-                            if grant.scope != GrantScope::Session
-                                && (!grant.is_expired(now)
-                                    || previous.is_some_and(|old| {
-                                        old.reservations.contains_key(&grant.grant_id)
-                                            && old.grants.iter().any(|existing| existing == &grant)
-                                    })) =>
-                        {
+                        Ok(grant) if grant.scope != GrantScope::Session => {
                             replace_grant(&mut candidate.grants, grant)
                         }
                         Ok(_) => {}
@@ -418,6 +423,13 @@ fn replace_binding(bindings: &mut Vec<StoredBinding>, binding: StoredBinding) {
     }
 }
 
+/// Durable grant permissions from one published policy generation. Reservations
+/// and process-local sessions remain live in Store.
+#[derive(Clone)]
+pub struct PublishedGrants {
+    grants: Arc<[Grant]>,
+}
+
 /// Clones share state and once reservations. Open one authoritative Store per
 /// running gateway. Independent processes coordinate durable edits through flock;
 /// they must not both act as live gateway grant consumers for the same policy.
@@ -450,6 +462,58 @@ impl Store {
             .lock()
             .map_err(|_| invalid("grant state lock poisoned"))
     }
+    pub(crate) fn policy_path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    /// Publish a prepared configuration through the same grant lock as native
+    /// policy edits. Failed preparation cannot replace live grant state.
+    pub(crate) fn publish_policy<T>(
+        &self,
+        policy: &crate::policy::Policy,
+        publish: impl FnOnce(Option<PublishedGrants>) -> std::result::Result<T, crate::Error>,
+    ) -> std::result::Result<T, crate::Error> {
+        let mut current = self.lock()?;
+        let next = if let Some(source) = policy.native_source_text() {
+            let (document, context) = crate::policy::parse_toml_for_edit(source)?;
+            Some(Snapshot::from_document(
+                &document,
+                OffsetDateTime::now_utc(),
+                Some(&current),
+                &context,
+            )?)
+        } else {
+            None
+        };
+        let result = publish(next.as_ref().map(Snapshot::view))?;
+        if let Some(next) = next {
+            *current = next;
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn view(&self) -> Result<PublishedGrants> {
+        Ok(self.lock()?.view())
+    }
+
+    pub(crate) fn published_and_session_grants(
+        &self,
+        view: &PublishedGrants,
+    ) -> Result<Vec<Grant>> {
+        let current = self.lock()?;
+        Ok(view
+            .grants
+            .iter()
+            .chain(
+                current
+                    .grants
+                    .iter()
+                    .filter(|grant| current.ephemeral_grants.contains(&grant.grant_id)),
+            )
+            .cloned()
+            .collect())
+    }
+
     pub fn load_problems(&self) -> Result<Vec<String>> {
         Ok(self.lock()?.load_problems.clone())
     }
@@ -510,7 +574,11 @@ impl Store {
         runtime: &crate::Runtime,
         policy: &crate::policy::Policy,
         request: &crate::expiring_access::Extend,
-        activate: impl FnMut(&str) -> std::result::Result<(), String>,
+        activate: impl FnMut(
+            &str,
+            PolicyActivation,
+            Option<PublishedGrants>,
+        ) -> std::result::Result<(), String>,
     ) -> Result<crate::expiring_access::Extension> {
         use crate::expiring_access::{Extension, deadline_after};
         let id = request
@@ -599,19 +667,63 @@ impl Store {
         now: OffsetDateTime,
         skip_unchanged: bool,
         mutate: impl FnOnce(&mut DocumentMut, &mut Snapshot, &mut LargeIntegerContext) -> Result<T>,
-        activate: impl FnMut(&str) -> std::result::Result<(), String>,
+        mut activate: impl FnMut(
+            &str,
+            PolicyActivation,
+            Option<PublishedGrants>,
+        ) -> std::result::Result<(), String>,
     ) -> Result<T> {
         let mut current = self.lock()?;
-        let (result, next) = update_policy(
+        let candidate_view = RefCell::new(None);
+        let (result, next) = crate::approvals::policy_transaction(
             &self.path,
             skip_unchanged,
-            |document, context| {
-                normalize_legacy_records(document, now, context)?;
-                let mut next = Snapshot::from_document(document, now, Some(&current), context)?;
-                let result = mutate(document, &mut next, context)?;
-                Ok((result, next))
+            |original| {
+                let ((result, mut next), source) =
+                    crate::approvals::prepare_policy_edit(original, |document, context| {
+                        normalize_legacy_records(document, now, context)?;
+                        let mut next =
+                            Snapshot::from_document(document, now, Some(&current), context)?;
+                        let result = mutate(document, &mut next, context)?;
+                        Ok((result, next))
+                    })?;
+                if source == original {
+                    // A no-op durable edit does not activate the saved document.
+                    // Only process-local session changes may update live state.
+                    let mut live = current.clone();
+                    live.grants
+                        .retain(|grant| !live.ephemeral_grants.contains(&grant.grant_id));
+                    live.bindings.retain(|binding| {
+                        !live
+                            .ephemeral_bindings
+                            .contains(&binding.binding.binding_id)
+                    });
+                    live.ephemeral_grants = next.ephemeral_grants;
+                    live.ephemeral_bindings = next.ephemeral_bindings;
+                    live.grants.extend(
+                        next.grants
+                            .into_iter()
+                            .filter(|grant| live.ephemeral_grants.contains(&grant.grant_id)),
+                    );
+                    live.bindings
+                        .extend(next.bindings.into_iter().filter(|binding| {
+                            live.ephemeral_bindings
+                                .contains(&binding.binding.binding_id)
+                        }));
+                    live.reservations
+                        .retain(|id, _| live.grants.iter().any(|grant| &grant.grant_id == id));
+                    next = live;
+                }
+                *candidate_view.borrow_mut() = Some(next.view());
+                Ok(((result, next), source))
             },
-            activate,
+            |source, activation| {
+                let view = match activation {
+                    PolicyActivation::Candidate => candidate_view.borrow().clone(),
+                    PolicyActivation::Rollback { .. } => Some(current.view()),
+                };
+                activate(source, activation, view)
+            },
         )?;
         *current = next;
         Ok(result)
@@ -621,13 +733,16 @@ impl Store {
     pub fn reload(
         &self,
         now: OffsetDateTime,
-        activate: impl FnMut(&str) -> std::result::Result<(), String>,
+        activate: impl FnMut(
+            &str,
+            PolicyActivation,
+            Option<PublishedGrants>,
+        ) -> std::result::Result<(), String>,
     ) -> Result<()> {
-        // Normalization still writes legacy records when it changes the
-        // document, while an unchanged reload leaves its inode and mtime
-        // untouched. Runtime publication can therefore reconcile an external
-        // edit without racing a service-catalog token publication.
-        self.transaction(now, true, |_, _, _| Ok(()), activate)
+        let mut activate = activate;
+        self.reload_native_policy(now, |source, activation, view| {
+            activate(source, activation, view).map(|()| true)
+        })
     }
 
     /// Whole native policy replacement retains this store's established lock
@@ -637,13 +752,14 @@ impl Store {
         &self,
         skip_unchanged: bool,
         prepare: impl FnOnce(&str, &[Grant]) -> Result<(T, String)>,
-        activate: impl FnMut(
+        mut activate: impl FnMut(
             &str,
             crate::approvals::PolicyActivation,
+            Option<PublishedGrants>,
         ) -> std::result::Result<(), String>,
     ) -> Result<T> {
         let mut current = self.lock()?;
-        let mut next = None;
+        let next = RefCell::new(None);
         let result = crate::approvals::policy_transaction(
             &self.path,
             skip_unchanged,
@@ -652,7 +768,7 @@ impl Store {
                 if !skip_unchanged || source != original {
                     let (document, context) = crate::policy::parse_toml_for_edit(&source)
                         .map_err(|error| invalid(error.to_string()))?;
-                    next = Some(Snapshot::from_document(
+                    *next.borrow_mut() = Some(Snapshot::from_document(
                         &document,
                         OffsetDateTime::now_utc(),
                         Some(&current),
@@ -661,44 +777,92 @@ impl Store {
                 }
                 Ok((result, source))
             },
-            activate,
+            |source, activation| {
+                let view = match activation {
+                    PolicyActivation::Candidate => next.borrow().as_ref().map(Snapshot::view),
+                    PolicyActivation::Rollback { .. } => Some(current.view()),
+                };
+                activate(source, activation, view)
+            },
         )?;
-        if let Some(next) = next {
+        if let Some(next) = next.into_inner() {
             *current = next;
         }
         Ok(result)
     }
 
-    /// Reconcile an externally edited native policy without rewriting it. The
-    /// existing store protects its own snapshot while the caller activates the
-    /// matching policy under the same file lock.
+    /// Reconcile a detected native policy change under the writer's file lock.
+    /// Normalize accepted record metadata before admission. Unchanged bytes can
+    /// activate without a rewrite; failed activation retains the prior snapshot.
     pub(crate) fn reload_native_policy(
         &self,
-        activate: impl FnOnce(&str) -> std::result::Result<(), String>,
+        now: OffsetDateTime,
+        activate: impl FnMut(
+            &str,
+            PolicyActivation,
+            Option<PublishedGrants>,
+        ) -> std::result::Result<bool, String>,
     ) -> Result<()> {
         let mut current = self.lock()?;
-        let _lock = crate::approvals::lock_policy(&self.path)?;
-        let source = zeroize::Zeroizing::new(std::fs::read_to_string(&self.path)?);
-        let (document, context) = crate::policy::parse_toml_for_edit(&source)
-            .map_err(|error| invalid(error.to_string()))?;
-        let next = Snapshot::from_document(
-            &document,
-            OffsetDateTime::now_utc(),
-            Some(&current),
-            &context,
+        let next = RefCell::new(None);
+        let activate = RefCell::new(activate);
+        let activated = std::cell::Cell::new(false);
+        crate::approvals::policy_transaction(
+            &self.path,
+            true,
+            |original| {
+                let (candidate, source) =
+                    crate::approvals::prepare_policy_edit(original, |document, context| {
+                        normalize_legacy_records(document, now, context)?;
+                        Snapshot::from_document(document, now, Some(&current), context)
+                    })?;
+                // Explicit reload activates unchanged bytes without rewriting them.
+                // New default metadata still uses the durable rollback transaction.
+                if source == original {
+                    activated.set(
+                        activate.borrow_mut()(
+                            &source,
+                            PolicyActivation::Candidate,
+                            Some(candidate.view()),
+                        )
+                        .map_err(|message| ApprovalError {
+                            kind: ErrorKind::Activation,
+                            message,
+                        })?,
+                    );
+                }
+                *next.borrow_mut() = Some(candidate);
+                Ok(((), source))
+            },
+            |source, activation| {
+                let view = match activation {
+                    PolicyActivation::Candidate => next.borrow().as_ref().map(Snapshot::view),
+                    PolicyActivation::Rollback { .. } => Some(current.view()),
+                };
+                let candidate_activation = matches!(activation, PolicyActivation::Candidate);
+                let changed = activate.borrow_mut()(source, activation, view)?;
+                if candidate_activation {
+                    activated.set(changed);
+                }
+                Ok(())
+            },
         )?;
-        activate(&source).map_err(|message| crate::approvals::ApprovalError {
-            kind: crate::approvals::ErrorKind::Activation,
-            message,
-        })?;
-        *current = next;
+        if activated.get() {
+            *current = next
+                .into_inner()
+                .ok_or_else(|| invalid("grant candidate unavailable"))?;
+        }
         Ok(())
     }
     pub fn add_grant(
         &self,
         request: GrantRequest,
         now: OffsetDateTime,
-        activate: impl FnMut(&str) -> std::result::Result<(), String>,
+        activate: impl FnMut(
+            &str,
+            PolicyActivation,
+            Option<PublishedGrants>,
+        ) -> std::result::Result<(), String>,
     ) -> Result<GrantAddition> {
         self.add_grant_record(request, now, None, activate)
     }
@@ -709,7 +873,11 @@ impl Store {
         now: OffsetDateTime,
         state: &crate::RuntimeState,
         record: &mut crate::approvals::pending::Record,
-        activate: impl FnMut(&str) -> std::result::Result<(), String>,
+        activate: impl FnMut(
+            &str,
+            PolicyActivation,
+            Option<PublishedGrants>,
+        ) -> std::result::Result<(), String>,
     ) -> Result<GrantAddition> {
         self.add_grant_record(request, now, Some((state, record)), activate)
     }
@@ -719,7 +887,11 @@ impl Store {
         request: GrantRequest,
         now: OffsetDateTime,
         approval: Option<(&crate::RuntimeState, &mut crate::approvals::pending::Record)>,
-        activate: impl FnMut(&str) -> std::result::Result<(), String>,
+        activate: impl FnMut(
+            &str,
+            PolicyActivation,
+            Option<PublishedGrants>,
+        ) -> std::result::Result<(), String>,
     ) -> Result<GrantAddition> {
         nonempty(&[
             &request.agent,
@@ -727,6 +899,7 @@ impl Store {
             &request.method,
             &request.path,
         ])?;
+        let ttl_seconds = self.approval_ttl_seconds()?;
         self.transaction(
             now,
             true,
@@ -744,7 +917,7 @@ impl Store {
                     return Err(invalid("approval is superseded; make a new request"));
                 }
                 let expires = now
-                    .checked_add(Duration::seconds(state.ttl_seconds))
+                    .checked_add(Duration::seconds(ttl_seconds))
                     .ok_or_else(|| invalid("grant expiry overflow"))?;
                 let delegated = approval
                     .as_ref()
@@ -811,7 +984,11 @@ impl Store {
         binding: ContractBinding,
         contract: &ContractTemplate,
         now: OffsetDateTime,
-        activate: impl FnMut(&str) -> std::result::Result<(), String>,
+        activate: impl FnMut(
+            &str,
+            PolicyActivation,
+            Option<PublishedGrants>,
+        ) -> std::result::Result<(), String>,
     ) -> Result<BindingAddition> {
         self.approve_binding_record(binding, contract, now, None, activate)
     }
@@ -822,7 +999,11 @@ impl Store {
         contract: &ContractTemplate,
         state: &crate::RuntimeState,
         pending: &mut crate::approvals::pending::Record,
-        activate: impl FnMut(&str) -> std::result::Result<(), String>,
+        activate: impl FnMut(
+            &str,
+            PolicyActivation,
+            Option<PublishedGrants>,
+        ) -> std::result::Result<(), String>,
     ) -> Result<BindingAddition> {
         self.approve_binding_record(
             binding,
@@ -839,7 +1020,11 @@ impl Store {
         contract: &ContractTemplate,
         now: OffsetDateTime,
         approval: Option<(&crate::RuntimeState, &mut crate::approvals::pending::Record)>,
-        activate: impl FnMut(&str) -> std::result::Result<(), String>,
+        activate: impl FnMut(
+            &str,
+            PolicyActivation,
+            Option<PublishedGrants>,
+        ) -> std::result::Result<(), String>,
     ) -> Result<BindingAddition> {
         nonempty(&[&binding.agent, &binding.service, &binding.capability])?;
         if binding.bound_values.is_empty() {
@@ -905,7 +1090,11 @@ impl Store {
         agent: &str,
         grant_id: &str,
         now: OffsetDateTime,
-        activate: impl FnMut(&str) -> std::result::Result<(), String>,
+        activate: impl FnMut(
+            &str,
+            PolicyActivation,
+            Option<PublishedGrants>,
+        ) -> std::result::Result<(), String>,
     ) -> Result<bool> {
         self.transaction(
             now,
@@ -931,7 +1120,11 @@ impl Store {
         &self,
         grant_id: &str,
         now: OffsetDateTime,
-        activate: impl FnMut(&str) -> std::result::Result<(), String>,
+        activate: impl FnMut(
+            &str,
+            PolicyActivation,
+            Option<PublishedGrants>,
+        ) -> std::result::Result<(), String>,
     ) -> Result<bool> {
         let agent = self
             .lock()?
@@ -949,7 +1142,11 @@ impl Store {
         agent: &str,
         binding_id: &str,
         now: OffsetDateTime,
-        activate: impl FnMut(&str) -> std::result::Result<(), String>,
+        activate: impl FnMut(
+            &str,
+            PolicyActivation,
+            Option<PublishedGrants>,
+        ) -> std::result::Result<(), String>,
     ) -> Result<bool> {
         self.transaction(
             now,
@@ -980,13 +1177,13 @@ impl Store {
         &self,
         scope: RequestScope<'_>,
         now: OffsetDateTime,
-        activate: impl FnMut(&str) -> std::result::Result<(), String>,
     ) -> Result<Option<GrantLease>> {
-        self.check_grant_authority(scope, now, None, activate)
+        self.check_grant_matching(None, scope, now, None, |_| true)
     }
 
-    pub(crate) fn check_grant_authority(
+    pub(crate) fn check_active_grant(
         &self,
+        view: &PublishedGrants,
         scope: RequestScope<'_>,
         now: OffsetDateTime,
         authority: Option<(
@@ -995,13 +1192,13 @@ impl Store {
             &str,
             Option<&str>,
         )>,
-        activate: impl FnMut(&str) -> std::result::Result<(), String>,
     ) -> Result<Option<GrantLease>> {
-        self.check_grant_matching(scope, now, authority, |_| true, activate)
+        self.check_grant_matching(Some(view), scope, now, authority, |_| true)
     }
 
     pub(crate) fn check_grant_matching(
         &self,
+        view: Option<&PublishedGrants>,
         scope: RequestScope<'_>,
         now: OffsetDateTime,
         authority: Option<(
@@ -1011,100 +1208,68 @@ impl Store {
             Option<&str>,
         )>,
         matches_authority: impl Fn(&Grant) -> bool,
-        activate: impl FnMut(&str) -> std::result::Result<(), String>,
     ) -> Result<Option<GrantLease>> {
-        let expired: Vec<_> = {
-            let state = self.lock()?;
-            state
-                .grants
-                .iter()
-                .filter(|grant| {
-                    grant.is_expired(now) && !state.reservations.contains_key(&grant.grant_id)
-                })
-                .cloned()
-                .collect()
-        };
-        let selected = self.transaction(
-            now,
-            true,
-            |document, state, _| {
-                for expired in expired {
-                    // The locked policy may contain a renewal made after the
-                    // previous in-memory snapshot. Do not delete that approval.
-                    if state
-                        .grants
-                        .iter()
-                        .any(|grant| grant.grant_id == expired.grant_id && grant != &expired)
-                    {
-                        continue;
-                    }
-                    remove_record(
-                        document,
-                        &expired.agent,
-                        "grants",
-                        "grant_id",
-                        &expired.grant_id,
-                    )?;
-                    state
-                        .grants
-                        .retain(|grant| grant.grant_id != expired.grant_id);
-                    state.ephemeral_grants.remove(&expired.grant_id);
-                    state.reservations.remove(&expired.grant_id);
-                }
-                let Some(grant) = state
-                    .grants
-                    .iter()
-                    .find(|grant| {
-                        grant.matches(scope, now)
-                            && matches_authority(grant)
-                            && match grant.delegated.as_deref() {
-                                None => true,
-                                Some(encoded) => {
-                                    authority.is_some_and(|(policy, run, capability, binding)| {
-                                        let Ok(issued) =
-                                            serde_json::from_str::<
-                                                crate::policy::delegation::IssuedAccess,
-                                            >(encoded)
-                                        else {
-                                            return false;
-                                        };
-                                        issued.beneficiary == *run
-                                            && issued.active(policy)
-                                            && issued.action["capability"] == capability
-                                            && issued.action["binding_id"].as_str() == binding
-                                    })
-                                }
-                            }
-                            && !state.reservations.contains_key(&grant.grant_id)
-                    })
-                    .cloned()
-                else {
-                    return Ok(None);
-                };
-                let reservation = identifier("use");
-                if grant.scope == GrantScope::Once {
-                    state
-                        .reservations
-                        .insert(grant.grant_id.clone(), reservation.clone());
-                }
-                Ok(Some((grant, reservation)))
-            },
-            activate,
-        )?;
-        Ok(selected.map(|(grant, reservation)| GrantLease {
+        let lease = |(grant, reservation)| GrantLease {
             grant,
             reservation,
             state: Arc::downgrade(&self.state),
             release_on_drop: true,
             consume_on_success: true,
-        }))
+        };
+        let reserve = |state: &mut Snapshot| {
+            let grant = view
+                .map_or(state.grants.as_slice(), |view| view.grants.as_ref())
+                .iter()
+                .chain(state.grants.iter().filter(|grant| {
+                    view.is_some() && state.ephemeral_grants.contains(&grant.grant_id)
+                }))
+                .find(|grant| {
+                    grant.matches(scope, now)
+                        && matches_authority(grant)
+                        && match grant.delegated.as_deref() {
+                            None => true,
+                            Some(encoded) => {
+                                authority.is_some_and(|(policy, run, capability, binding)| {
+                                    let Ok(issued) = serde_json::from_str::<
+                                        crate::policy::delegation::IssuedAccess,
+                                    >(encoded) else {
+                                        return false;
+                                    };
+                                    issued.beneficiary == *run
+                                        && issued.active(policy)
+                                        && issued.action["capability"] == capability
+                                        && issued.action["binding_id"].as_str() == binding
+                                })
+                            }
+                        }
+                        && !state.reservations.contains_key(&grant.grant_id)
+                        // Once consumption and replacement remain live even for
+                        // a request that acquired an earlier policy generation.
+                        && (grant.scope != GrantScope::Once
+                            || state.grants.iter().any(|current| current == *grant))
+                })
+                .cloned()?;
+            let reservation = identifier("use");
+            if grant.scope == GrantScope::Once {
+                state
+                    .reservations
+                    .insert(grant.grant_id.clone(), reservation.clone());
+            }
+            Some((grant, reservation))
+        };
+        Ok(reserve(&mut *self.lock()?).map(lease))
     }
+
     pub fn finish_response(
         &self,
         mut lease: GrantLease,
         status: Option<u16>,
         now: OffsetDateTime,
-        activate: impl FnMut(&str) -> std::result::Result<(), String>,
+        activate: impl FnMut(
+            &str,
+            PolicyActivation,
+            Option<PublishedGrants>,
+        ) -> std::result::Result<(), String>,
     ) -> Result<ResponseOutcome> {
         let consume = lease.consume_on_success
             && lease.grant.scope == GrantScope::Once

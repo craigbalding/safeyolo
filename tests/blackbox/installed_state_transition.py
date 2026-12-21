@@ -3,7 +3,7 @@
 
 Use the current installed CLI and its exact --install-commit.
 No agent is booted: this is installed host composition, not guest isolation.
-Each return process must read durable state, reset process-local task policy,
+Each return process must read durable state, enforce any active task policy,
 and enforce revocations before deliberately restoring access.
 
 The procedure uses four native process lifetimes. Historical cross-backend
@@ -48,6 +48,7 @@ if __package__:
         _pid_alive,
         _process_start_token,
         _runtime_observation,
+        _socket_accepting,
     )
     from .installed_sections import copy_prepared_nats, owned_processes, prepare_native_instance, surviving_processes
     from .native_credentials import native_cli, store_credential
@@ -61,12 +62,13 @@ else:
         _pid_alive,
         _process_start_token,
         _runtime_observation,
+        _socket_accepting,
     )
     from installed_sections import copy_prepared_nats, owned_processes, prepare_native_instance, surviving_processes
     from native_credentials import native_cli, store_credential
 
 BODY = b"owned-r638-response-needle\n"
-TASK_ID = "r638-process-local"
+TASK_ID = "r638-continuity"
 
 
 class PreparationError(RuntimeError):
@@ -80,6 +82,97 @@ def check(value: bool, message: str) -> None:
 
 def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def runtime_marker_observation(root: Path, marker: str) -> dict:
+    """Inspect fixed owned paths without exporting configuration or credentials."""
+    path = root / "data" / marker
+    observation = {"path": str(path), "present": None}
+    try:
+        with path.open() as stream:
+            observation["present"] = True
+            content = stream.read(16385)
+        if len(content) > 16384:
+            raise ValueError("runtime marker exceeds observation limit")
+        saved = json.loads(content)
+        if not isinstance(saved, dict):
+            raise ValueError("runtime marker is not an object")
+    except FileNotFoundError:
+        return {"path": str(path), "present": False}
+    except (OSError, ValueError) as exc:
+        observation.update(identity="unavailable", observation_error=f"{type(exc).__name__}: {exc}")
+        return observation
+    try:
+        pid = saved.get("pid")
+        if type(pid) is not int or pid <= 1:
+            raise ValueError("runtime marker has no valid PID")
+        alive = _pid_alive(pid)
+        observation.update(pid=pid, pid_alive=alive)
+        observed_token = _process_start_token(pid) if alive else None
+        observation["observed_start_token"] = observed_token
+        receipt = saved
+        if marker == "ready.json":
+            receipt_path = root / "data/proxy-process.json"
+            observation["receipt_path"] = str(receipt_path)
+            with receipt_path.open() as stream:
+                receipt_content = stream.read(16385)
+            if len(receipt_content) > 16384:
+                raise ValueError("process receipt exceeds observation limit")
+            receipt = json.loads(receipt_content)
+            if not isinstance(receipt, dict):
+                raise ValueError("process receipt is not an object")
+        recorded_token = receipt.get("token")
+        observation["recorded_start_token"] = recorded_token[:256] if isinstance(recorded_token, str) else None
+        observation["receipt_pid"] = receipt.get("pid") if type(receipt.get("pid")) is int else None
+        if receipt.get("pid") != pid:
+            observation["identity"] = "mismatch"
+        elif not alive:
+            observation["identity"] = "stopped"
+        elif observed_token and recorded_token and observed_token != recorded_token:
+            observation["identity"] = "mismatch"
+        elif not observed_token or not recorded_token:
+            observation["identity"] = "unavailable"
+        else:
+            observation["identity"] = "live_matching"
+    except (OSError, ValueError) as exc:
+        observation.update(identity="unavailable", observation_error=f"{type(exc).__name__}: {exc}")
+    listeners = []
+    if marker == "ready.json":
+        listeners = [{"path": str(socket_for(root, agent)), "accepting": _socket_accepting(socket_for(root, agent))}
+                     for agent in ("alice", "bob")]
+    for key in (("admin_port",) if marker == "ready.json" else ("client_port", "monitor_port")):
+        port = saved.get(key)
+        if type(port) is not int or not 0 < port < 65536:
+            continue
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.25):
+                accepting = True
+        except OSError:
+            accepting = False
+        listeners.append({"listener": key, "host": "127.0.0.1", "port": port, "accepting": accepting})
+    observation["listeners"] = listeners
+    return observation
+
+
+def retain_cleanup_result(output: Path, report: dict, primary_error: BaseException | None) -> None:
+    """Retain both failures while the original exception keeps its exit meaning."""
+    errors = report["cleanup_failures"]
+    report["cleanup"] = "failed" if errors else "stopped"
+    if primary_error is None and not errors:
+        return
+    report["result"] = "installed_native_continuity_failed"
+    if primary_error is not None:
+        report.update(error_type=type(primary_error).__name__, error=str(primary_error)[:2000])
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(report, indent=2) + "\n")
+    except OSError as exc:
+        # The stderr fallback must not replace a failure already in flight.
+        print(f"Continuity report write failed: {exc}; {json.dumps(report)}", file=sys.stderr, flush=True)
+        if primary_error is None:
+            raise PreparationError(f"continuity report write failed: {exc}; cleanup: {errors}") from exc
+    if errors and primary_error is None:
+        raise PreparationError("owned cleanup failed: " + "; ".join(errors))
 
 
 def check_provider_lease(stage: str, socket_path: Path, token: str, snapshot: Path,
@@ -387,7 +480,7 @@ def fixture_python(env: dict, code: str, *args: str):
 
 def ensure_nats(cli: Path, env: dict, client_port: int | None = None,
                 monitor_port: int | None = None) -> dict:
-    command = [str(cli), "coord", "start"]
+    command = [str(cli), "--json", "coord", "start"]
     for option, port in (("--client-port", client_port), ("--monitor-port", monitor_port)):
         if port is not None:
             command += [option, str(port)]
@@ -1023,15 +1116,28 @@ print(json.dumps({'test_context':'removed_after_flow'}))
               "Python rollback changed CA/HMAC identity")
         private_file(root / "data/credentials.enc")
         private_file(hmac)
+        task_status, retained_task = admin(root, "GET", f"/admin/policy/task/{TASK_ID}")
+        check(task_status == 200 and retained_task.get("policy") == task_policy,
+              "replacement did not restore the registered task policy")
+        before = len(origin.seen)
+        replacement_task_status, _ = request(alice, "GET", task_target)
+        check(replacement_task_status == 403 and len(origin.seen) == before,
+              "replacement did not enforce the restored active task policy")
+        task_status, cleared = admin(root, "DELETE", f"/admin/policy/task/{TASK_ID}")
+        check(task_status == 200 and cleared.get("status") == "cleared",
+              "replacement did not clear the restored task policy")
         replacement_circuit_status, replacement_circuit = json_request(alice, "GET", "/circuits", agent_token)
         check(replacement_circuit_status == 200 and
               replacement_circuit.get("domains", {}).get(args.origin_host, {}).get("state") == "open",
               f"replacement native process did not load native open circuit: {replacement_circuit_status} {replacement_circuit}")
         before = len(origin.seen)
+        replacement_headers = {}
         replacement_blocked_status, _ = request(
-            alice, "GET", f"http://{args.origin_host}:{origin.server_port}/old-circuit-blocked")
+            alice, "GET", f"http://{args.origin_host}:{origin.server_port}/old-circuit-blocked",
+            response_headers=replacement_headers)
         check(replacement_blocked_status == 503 and len(origin.seen) == before,
-              "replacement native process open circuit reached origin")
+              f"replacement open circuit check got HTTP {replacement_blocked_status}, "
+              f"blocked_by={replacement_headers.get('x-blocked-by')}, origin_delta={len(origin.seen) - before}")
         reset_status, reset = admin(root, "POST", "/admin/circuit-breaker/reset",
                                     {"host": args.origin_host})
         check(reset_status == 200, f"replacement native process circuit reset failed: {reset_status} {reset}")
@@ -1040,11 +1146,10 @@ print(json.dumps({'test_context':'removed_after_flow'}))
         check(replacement_recovered_status == 200 and old_recovered == BODY,
               "replacement native process circuit reset did not restore origin use")
         task_status, _ = admin(root, "GET", f"/admin/policy/task/{TASK_ID}")
-        check(task_status == 404, "replacement native process inherited the native task registration")
+        check(task_status == 404, "replacement retained the cleared task registration")
         old_task_status, old_task_body = request(alice, "GET", task_target)
         check(old_task_status == 200 and old_task_body == BODY,
-              "replacement native process inherited the native active task overlay")
-        replacement_initial_task_status = old_task_status
+              "replacement did not restore access after clearing the task and resetting the circuit")
         policy_before_old_task = sha(root / "policy.toml")
         task_status, old_registered = admin(root, "PUT", f"/admin/policy/task/{TASK_ID}",
                                             {"policy": task_policy})
@@ -1167,14 +1272,14 @@ print(json.dumps({'native_grant_read':True,
         del revoked_policy["agents"]["alice"]["hosts"][f"{args.origin_host}:{origin.server_port}"]
         candidate = root / "revoked-host.toml"
         candidate.write_text(tomlkit.dumps(revoked_policy))
-        removed = json.loads(run([str(args.cli), "policy", "apply", str(candidate)], env))
+        removed = json.loads(run([str(args.cli), "--json", "policy", "apply", str(candidate)], env))
         check(removed.get("status") == "active", "native scoped host removal was not activated")
         candidate.unlink()
         host_policy = tomllib.loads((root / "policy.toml").read_text())
         check(f"{args.origin_host}:{origin.server_port}" not in host_policy["agents"]["alice"].get("hosts", {}),
               "replacement native process writer did not revoke scoped host approval")
         print(json.dumps({"native_replacement": stages[-1], "gateway_status": replacement_gateway_status,
-                          "task_reset_status": replacement_initial_task_status,
+                          "retained_task_status": replacement_task_status,
                           "gateway_response": summary_value(old_gateway_bytes),
                           "replacement_consumer": replacement_read, "oauth_provider_calls": len(oauth.seen),
                           "coord": replacement_coord_read,
@@ -1198,10 +1303,12 @@ print(json.dumps({'native_grant_read':True,
         receipt.checkpoint('replacement')
         stages.append(start(active, root, env, args.rust_revision))
         check(stages[-1]["pid"] != stages[1]["pid"], "return reused the first Rust process")
-        task_status, _ = admin(root, "GET", f"/admin/policy/task/{TASK_ID}")
-        check(task_status == 404, "fresh Rust inherited the prior process task registration")
-        task_status, _ = admin(root, "POST", f"/admin/policy/task/{TASK_ID}/activate")
-        check(task_status == 404, "fresh Rust activated a task from a prior process")
+        task_status, retained_task = admin(root, "GET", f"/admin/policy/task/{TASK_ID}")
+        check(task_status == 200 and retained_task.get("policy") == task_policy,
+              "return process did not restore the registered task policy")
+        task_status, cleared = admin(root, "DELETE", f"/admin/policy/task/{TASK_ID}")
+        check(task_status == 200 and cleared.get("status") == "cleared",
+              "return process did not clear the restored task policy")
         check(ca_files(root) == ca_snapshot and sha(hmac) == initial_state["hmac_sha256"]
               and key_fingerprint(hmac) == initial_state["hmac_fingerprint"],
               "return Rust changed CA/HMAC identity")
@@ -1290,7 +1397,7 @@ print(json.dumps({'native_grant_read':True,
                           "regranted_status": final_status, "response": summary_value(final_bytes),
                           "replacement_flow_tag_read": True, "coord_messages": len(returned_coord["messages"]),
                           "circuit_reset_status": return_circuit_status,
-                          "task_reset_status": return_task_status,
+                          "task_cleared_status": return_task_status,
                           "oauth_provider_calls": len(oauth.seen),
                           "ca_hmac_unchanged": True,
                           "provider_owned_lease": lease["state"],
@@ -1305,6 +1412,7 @@ print(json.dumps({'native_grant_read':True,
               "native replacement reused a prior process identity")
         receipt.checkpoint('return')
     finally:
+        primary_error = sys.exception()
         cleanup_errors = []
         if active is not None:
             try:
@@ -1312,27 +1420,42 @@ print(json.dumps({'native_grant_read':True,
             except Exception as exc:
                 print(f"cleanup failed: {type(exc).__name__}: {exc}", flush=True)
                 cleanup_errors.append(str(exc))
-        if nats_started:
+        if nats_started or (root / "data/coord/nats/process.json").is_file():
             try:
                 run([str(args.cli), "coord", "stop"], env)
             except Exception as exc:
                 print(f"NATS cleanup failed: {type(exc).__name__}: {exc}", flush=True)
                 cleanup_errors.append(str(exc))
         for server, thread in zip((origin, oauth, tls_origin), threads, strict=True):
-            server.shutdown()
-            server.server_close()
-            thread.join(timeout=5)
-            if thread.is_alive():
-                cleanup_errors.append("owned origin is still live")
+            try:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+                if thread.is_alive():
+                    cleanup_errors.append("owned origin is still live")
+            except Exception as exc:
+                cleanup_errors.append(f"owned origin cleanup: {type(exc).__name__}: {exc}")
         for stage in stages:
-            if (_pid_alive(stage["pid"]) and _process_start_token(stage["pid"]) ==
-                    stage["runtime"]["receipt"]["start_token"]):
-                cleanup_errors.append(f"owned native process {stage['pid']} is still live")
-        if any((root / "data" / marker).exists() for marker in (
-                "ready.json", "coord/nats/process.json")):
-            cleanup_errors.append("owned runtime marker remains")
-        if cleanup_errors:
-            raise PreparationError("owned cleanup failed: " + "; ".join(cleanup_errors))
+            try:
+                if _pid_alive(stage["pid"]):
+                    token = _process_start_token(stage["pid"])
+                    if token is None:
+                        cleanup_errors.append(f"cannot verify owned native process {stage['pid']} stopped")
+                    elif token == stage["runtime"]["receipt"]["start_token"]:
+                        cleanup_errors.append(f"owned native process {stage['pid']} is still live")
+            except (OSError, ValueError) as exc:
+                cleanup_errors.append(f"owned process observation: {type(exc).__name__}: {exc}")
+        markers = [runtime_marker_observation(root, marker)
+                   for marker in ("ready.json", "coord/nats/process.json")]
+        cleanup_errors.extend(f"owned runtime marker remains: {row['path']}"
+                              for row in markers if row["present"])
+        cleanup_errors.extend(f"cannot inspect owned runtime marker: {row['path']}"
+                              for row in markers if row["present"] is None)
+        retain_cleanup_result(args.output or args.state_parent / "installed-continuity.json", {
+            "source_revision": args.rust_revision, "state": str(root),
+            "provider_checks": provider_checks, "runtimes": stages,
+            "cleanup_failures": cleanup_errors, "runtime_markers": markers,
+        }, primary_error)
     receipt.checkpoint("cleanup")
     report = {
         "result": "installed_native_continuity_passed", "source_revision": args.rust_revision,

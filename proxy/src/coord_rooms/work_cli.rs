@@ -26,7 +26,7 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
                 ],
                 "import-github" => &["--operation-id"],
                 "list" => &["--state", "--after", "--limit"],
-                "show" => &["--version"],
+                "show" => &["--version", "--applicability"],
                 "reviews" | "timeline" => &["--after", "--limit"],
                 "request-check" => &[
                     "--subject",
@@ -101,6 +101,18 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
                     "--reason",
                     "--operation-id",
                 ],
+                "select-context" => &[
+                    "--expected-version",
+                    "--expected-generation",
+                    "--expected-context-generation",
+                    "--record-set",
+                    "--set-digest",
+                    "--record-id",
+                    "--owner",
+                    "--clear",
+                    "--reason",
+                    "--operation-id",
+                ],
                 "resolve-action" => &[
                     "--expected-version",
                     "--expected-generation",
@@ -128,6 +140,7 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
                     "--expected-generation",
                     "--expected-requirements-version",
                     "--expected-target-generation",
+                    "--expected-context-generation",
                     "--verdict",
                     "--summary",
                     "--evidence-refs",
@@ -157,6 +170,7 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
                 "complete" => &[
                     "--expected-version",
                     "--expected-generation",
+                    "--expected-context-generation",
                     "--short-result",
                     "--operation-id",
                 ],
@@ -187,6 +201,7 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
                 "expected_response_version",
                 "expected_requirements_version",
                 "expected_target_generation",
+                "expected_context_generation",
                 "version",
                 "target_generation",
                 "after_version",
@@ -216,11 +231,11 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
             .contains(&field.as_str())
             {
                 serde_json::from_str(value)?
-            } else if field == "independent" {
+            } else if field == "independent" || field == "clear" {
                 json!(
                     value
                         .parse::<bool>()
-                        .map_err(|_| "independent must be true or false")?
+                        .map_err(|_| format!("{field} must be true or false"))?
                 )
             } else {
                 json!(value)
@@ -259,6 +274,21 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
                 .ok_or("limit must be positive")? as usize,
             options.get("state").and_then(Value::as_str),
         )?)),
+        ("show", [id]) if options.get("applicability").is_some() => {
+            if options.get("applicability").and_then(Value::as_str) != Some("true")
+                || options.contains_key("version")
+            {
+                return Err(
+                    "--applicability true reads current Work and excludes --version".into(),
+                );
+            }
+            Ok(work::assessment::read(
+                &mut conn,
+                room,
+                Actor::Operator,
+                id,
+            )?)
+        }
         ("show", [id]) => match options.get("version").and_then(Value::as_i64) {
             Some(version) => Ok(work::read_at_version(
                 &mut conn,
@@ -407,11 +437,31 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
             | "recover-challenge-deciders"
             | "set-requirements"
             | "select-review"
+            | "select-context"
             | "decide-acceptance"
             | "resolve-action",
             [id],
         ) => {
             let operation = options.remove("operation_id");
+            if command == "select-context" {
+                let file = options.remove("record_set");
+                let digest = options.remove("set_digest");
+                let owner = options.remove("owner");
+                let record_id = options.remove("record_id");
+                let clear = options.remove("clear");
+                let context = match (file, digest, owner, record_id, clear) {
+                    (Some(file), None, Some(owner), Some(id), None) => {
+                        let bytes = std::fs::read(file.as_str().ok_or("record-set requires a file path")?)?;
+                        serde_json::to_value(work::context::Input::from_bytes(
+                            owner.as_str().unwrap().into(), id.as_str().unwrap().into(), &bytes,
+                        ))?
+                    }
+                    (None, Some(set), Some(owner), Some(id), None) => json!({"reference":{"owner":owner,"set":set,"id":id}}),
+                    (None, None, None, None, Some(Value::Bool(true))) => Value::Null,
+                    _ => return Err("select-context requires --record-set FILE or --set-digest DIGEST, with --owner and --record-id, or --clear true".into()),
+                };
+                options.insert("context".into(), context);
+            }
             options.insert("action".into(), json!(command.replace('-', "_")));
             options.insert("work_id".into(), json!(id));
             let mutation: Mutation = serde_json::from_value(Value::Object(options))?;

@@ -69,7 +69,7 @@ pub struct RequestScope {
     pub instance_id: String,
     pub runtime_id: String,
     pub client_connection_id: String,
-    pub sandbox_run: Option<safeyolo_host_executor::AgentRun>,
+    pub sandbox_run: Option<safeyolo_agent_run::AgentRun>,
 }
 
 impl Event {
@@ -110,7 +110,7 @@ impl Event {
         instance: &str,
         runtime: &str,
         client: &str,
-        sandbox_run: Option<&safeyolo_host_executor::AgentRun>,
+        sandbox_run: Option<&safeyolo_agent_run::AgentRun>,
     ) {
         self.request_scope = Some(RequestScope {
             instance_id: instance.into(),

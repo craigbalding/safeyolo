@@ -6,6 +6,7 @@ use super::*;
 pub enum Boundary {
     AdmitIssue,
     VerifyOutput,
+    PublishCheck,
     AfterComplete,
 }
 
@@ -14,6 +15,7 @@ pub enum Boundary {
 pub enum Input {
     GithubIssue,
     PublishedArtifact,
+    PublishedWork,
     CompletedWork,
 }
 
@@ -57,6 +59,13 @@ pub struct Binding {
 
 impl Binding {
     pub(crate) fn effectful(&self, checks: &Checks) -> bool {
+        if checks
+            .checks
+            .get(&self.job)
+            .is_some_and(|c| c.publication.is_some())
+        {
+            return true;
+        }
         checks
             .checks
             .get(&self.job)
@@ -117,10 +126,34 @@ pub(super) fn validate(checks: &Checks) -> Result<()> {
         let expected_input = match binding.boundary {
             Boundary::AdmitIssue => Input::GithubIssue,
             Boundary::VerifyOutput => Input::PublishedArtifact,
+            Boundary::PublishCheck => Input::PublishedWork,
             Boundary::AfterComplete => Input::CompletedWork,
         };
         if binding.input != expected_input {
             return Err(invalid("unsupported work binding input mapping"));
+        }
+        if binding.boundary == Boundary::PublishCheck {
+            if check.publication.is_none()
+                || binding.on_failure != Failure::Hold
+                || binding.retry != Some(Retry::Never)
+                || binding.recovery.is_some()
+                || !matches!(&binding.require, Some(Condition::Finding{check}) if *check==binding.job)
+                || binding.repository.as_deref()
+                    != check
+                        .publication
+                        .as_ref()
+                        .map(|p| p.binding.repository.as_str())
+            {
+                return Err(invalid(
+                    "publish_check requires an adopted publisher, its repository, positive finding, on_failure=hold and retry=never",
+                ));
+            }
+            continue;
+        }
+        if check.publication.is_some() {
+            return Err(invalid(
+                "publisher jobs require the publish_check Work boundary",
+            ));
         }
         if binding.boundary == Boundary::AfterComplete {
             if binding.require.is_some()

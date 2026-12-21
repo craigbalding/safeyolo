@@ -250,7 +250,8 @@ def test_guest_failure_keeps_capture_until_owned_stop(tmp_path, monkeypatch, com
     def checked(command, **_):
         if command[-1] == "--version":
             return "commit=revision"
-        arguments = command[3:]
+        assert command[3] == "--json"
+        arguments = command[4:]
         home = root / "agents/notes"
         if arguments[:2] == ["agent", "create"]:
             (home / "config-share").mkdir(parents=True)
@@ -1084,8 +1085,9 @@ def test_docker_product_selection_preserves_the_stopped_donor(tmp_path, monkeypa
     def checked(command, **_):
         if command[-1] == "--version":
             return subprocess.check_output(command, text=True)
-        calls.append(command[3:])
-        if command[3:] == ["start"]:
+        assert command[3] == "--json"
+        calls.append(command[4:])
+        if command[4:] == ["start"]:
             selected_inputs()
             if application_resume:
                 selected_policy = tomlkit.parse((root / "policy.toml").read_text())
@@ -1183,7 +1185,8 @@ def test_fresh_image_input_copies_image_directories_before_start(tmp_path, monke
             return ""
         if command[-1] == "--version":
             return "commit=revision"
-        arguments = command[3:]
+        assert command[3] == "--json"
+        arguments = command[4:]
         calls.append(arguments)
         if arguments == ["start"]:
             target = root / "agents/notes/home/docker-image-data"

@@ -1,7 +1,10 @@
 schema_version: 1
 name: github
 description: "GitHub metadata and separately selected repository-scoped factory operations"
-default_host: api.github.com
+endpoints:
+  api:
+    origin: https://api.github.com
+    credential: inject
 
 auth:
   type: bearer
@@ -9,12 +12,121 @@ auth:
   scheme: Bearer
 
 capabilities:
+  read_checks:
+    description: Read PR heads and Check Run receipts for one approved repository
+    routes:
+      - endpoint: api
+        methods: [GET]
+        path: /repos/*/*/pulls/*
+      - endpoint: api
+        methods: [GET]
+        path: /repos/*/*/check-runs/*
+      - endpoint: api
+        methods: [GET]
+        path: /repos/*/*/commits/*/check-runs
+    contract:
+      template: github.read_checks.v1
+      bindings:
+        owner: {source: operator, type: string}
+        repository: {source: operator, type: string}
+      operations:
+        - name: read_pull
+          request:
+            method: GET
+            path: /repos/{owner}/{repository}/pulls/{pull_number}
+            transport: {require_no_body: true, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query: {allow: {}, deny_unknown: true}
+        - name: read_check
+          request:
+            method: GET
+            path: /repos/{owner}/{repository}/check-runs/{check_run_id}
+            transport: {require_no_body: true, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query: {allow: {}, deny_unknown: true}
+        - name: list_checks
+          request:
+            method: GET
+            path: /repos/{owner}/{repository}/commits/{head_sha}/check-runs
+            transport: {require_no_body: true, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query:
+              allow:
+                check_name: {type: string}
+                app_id: {type: integer}
+                filter: {enum: [all, latest]}
+                per_page: {integer_range: [1, 100]}
+                page: {type: integer}
+              deny_unknown: true
+      enforcement: {request_shape: enforced, transport_hygiene: enforced}
+
+  publish_checks:
+    description: Publish one adopted check name in one approved repository
+    routes:
+      - endpoint: api
+        methods: [POST]
+        path: /repos/*/*/check-runs
+      - endpoint: api
+        methods: [PATCH]
+        path: /repos/*/*/check-runs/*
+    contract:
+      template: github.publish_checks.v1
+      bindings:
+        owner: {source: operator, type: string}
+        repository: {source: operator, type: string}
+        check_name: {source: operator, type: string}
+      operations:
+        - name: create_check
+          request:
+            method: POST
+            path: /repos/{owner}/{repository}/check-runs
+            transport: {require_no_body: false, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query: {allow: {}, deny_unknown: true}
+            body:
+              allow:
+                name: {equals_var: check_name, required: true}
+                head_sha: {type: string, required: true}
+                external_id: {type: string, required: true}
+                status: {enum: [completed], required: true}
+                conclusion: {enum: [success, failure], required: true}
+                output: {type: object, required: true}
+              deny_unknown: true
+        - name: update_check
+          request:
+            method: PATCH
+            path: /repos/{owner}/{repository}/check-runs/{check_run_id}
+            transport: {require_no_body: false, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query: {allow: {}, deny_unknown: true}
+            body:
+              allow:
+                name: {equals_var: check_name, required: true}
+                external_id: {type: string, required: true}
+                status: {enum: [completed], required: true}
+                conclusion: {enum: [success, failure], required: true}
+                output: {type: object, required: true}
+              deny_unknown: true
+      enforcement: {request_shape: enforced, transport_hygiene: enforced}
+
   read_work:
     description: "Read individual issues and pull requests; no GitHub writes"
     routes:
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/repos/*/*/issues/*"
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/repos/*/*/pulls/*"
 
   # These capabilities require separate explicit grants and repository bindings.
@@ -22,13 +134,16 @@ capabilities:
   read_actions:
     description: Read retained Actions evidence for one approved repository; no writes or reruns
     routes:
-    - methods:
+    - endpoint: api
+      methods:
       - GET
       path: /repos/*/*/actions/runs/*
-    - methods:
+    - endpoint: api
+      methods:
       - GET
       path: /repos/*/*/actions/jobs/*
-    - methods:
+    - endpoint: api
+      methods:
       - GET
       path: /repos/*/*/actions/artifacts/*
     contract:
@@ -231,7 +346,8 @@ capabilities:
   publish_candidate:
     description: Open a pull request for a pushed branch in one approved repository
     routes:
-    - methods:
+    - endpoint: api
+      methods:
       - POST
       path: /repos/*/*/pulls
     contract:
@@ -286,7 +402,8 @@ capabilities:
   record_evidence:
     description: Post an issue or pull-request evidence comment in one approved repository
     routes:
-    - methods:
+    - endpoint: api
+      methods:
       - POST
       path: /repos/*/*/issues/*/comments
     contract:
@@ -328,10 +445,119 @@ capabilities:
         request_shape: enforced
         transport_hygiene: enforced
 
+  manage_issues:
+    description: Read, comment on, create, update and close issues in one approved repository
+    routes:
+      - endpoint: api
+        methods: [GET, POST]
+        path: /repos/*/*/issues
+      - endpoint: api
+        methods: [GET, PATCH]
+        path: /repos/*/*/issues/*
+      - endpoint: api
+        methods: [GET, POST]
+        path: /repos/*/*/issues/*/comments
+    contract:
+      template: github.manage_issues.v1
+      bindings:
+        owner: {source: operator, type: string}
+        repository: {source: operator, type: string}
+      operations:
+        - name: list_issues
+          request:
+            method: GET
+            path: /repos/{owner}/{repository}/issues
+            transport: {require_no_body: true, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query:
+              allow:
+                state: {enum: [open, closed, all]}
+                labels: {type: string}
+                sort: {enum: [created, updated, comments]}
+                direction: {enum: [asc, desc]}
+                per_page: {integer_range: [1, 100]}
+                page: {type: integer}
+              deny_unknown: true
+        - name: read_issue
+          request:
+            method: GET
+            path: /repos/{owner}/{repository}/issues/{issue_number}
+            transport: {require_no_body: true, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query: {allow: {}, deny_unknown: true}
+        - name: list_issue_comments
+          request:
+            method: GET
+            path: /repos/{owner}/{repository}/issues/{issue_number}/comments
+            transport: {require_no_body: true, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query:
+              allow:
+                per_page: {integer_range: [1, 100]}
+                page: {type: integer}
+              deny_unknown: true
+        - name: create_issue
+          request:
+            method: POST
+            path: /repos/{owner}/{repository}/issues
+            transport: {require_no_body: false, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query: {allow: {}, deny_unknown: true}
+            body:
+              allow:
+                title: {type: string, required: true}
+                body: {type: string}
+                labels: {type: array, items: {type: string}}
+                assignees: {type: array, items: {type: string}}
+                milestone: {type: integer, nullable: true}
+              deny_unknown: true
+        - name: update_issue
+          request:
+            method: PATCH
+            path: /repos/{owner}/{repository}/issues/{issue_number}
+            transport: {require_no_body: false, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query: {allow: {}, deny_unknown: true}
+            body:
+              allow:
+                title: {type: string}
+                body: {type: string}
+                state: {enum: [open, closed]}
+                state_reason: {enum: [completed, not_planned, reopened], nullable: true}
+                labels: {type: array, items: {type: string}}
+                assignees: {type: array, items: {type: string}}
+                milestone: {type: integer, nullable: true}
+              deny_unknown: true
+        - name: comment_issue
+          request:
+            method: POST
+            path: /repos/{owner}/{repository}/issues/{issue_number}/comments
+            transport: {require_no_body: false, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query: {allow: {}, deny_unknown: true}
+            body:
+              allow:
+                body: {type: string, required: true}
+              deny_unknown: true
+      enforcement: {request_shape: enforced, transport_hygiene: enforced}
+
   integrate_candidate:
     description: Merge a pull request at the supplied accepted head in one approved repository
     routes:
-    - methods:
+    - endpoint: api
+      methods:
       - PUT
       path: /repos/*/*/pulls/*/merge
     contract:
@@ -377,6 +603,51 @@ capabilities:
                 type: string
               commit_message:
                 type: string
+            deny_unknown: true
+      enforcement:
+        request_shape: enforced
+        transport_hygiene: enforced
+
+  rerun_failed_actions:
+    description: Rerun only failed jobs of an existing Actions workflow run in one approved repository
+    routes:
+    - endpoint: api
+      methods:
+      - POST
+      path: /repos/*/*/actions/runs/*/rerun-failed-jobs
+    contract:
+      template: github.rerun_failed_actions.v1
+      bindings:
+        owner:
+          source: operator
+          type: string
+        repository:
+          source: operator
+          type: string
+      operations:
+      - name: rerun_failed_jobs
+        request:
+          method: POST
+          path: /repos/{owner}/{repository}/actions/runs/{run_id}/rerun-failed-jobs
+          transport:
+            require_no_body: false
+            allow_headers:
+            - Accept
+            - User-Agent
+            - X-GitHub-Api-Version
+            deny_ambiguous_encoding: true
+          path_params:
+            owner:
+              equals_var: owner
+            repository:
+              equals_var: repository
+          query:
+            allow: {}
+            deny_unknown: true
+          body:
+            allow:
+              enable_debug_logging:
+                type: boolean
             deny_unknown: true
       enforcement:
         request_shape: enforced

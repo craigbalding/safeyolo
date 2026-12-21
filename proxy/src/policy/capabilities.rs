@@ -1,26 +1,20 @@
 //! Read-only projections of installed parsers. Validation grants no authority.
-use crate::Error;
-use schemars::{JsonSchema, schema_for};
-use serde::{Deserialize, Serialize};
+use crate::{Error, peer_support::operations::SupportActionChecks};
+use schemars::schema_for;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
-#[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Definition {
-    Controls,
-    SupportGrant,
-    Delegation,
-    SupportOperation,
-    DesktopPresent,
-    WebPublish,
-    EvidenceReads,
-    ServiceEffects,
-    ServiceDefinition,
-    HostExecutionPackage,
-    HostExecutionBinding,
+pub use safeyolo_coord_client::capability_inputs::Definition;
+
+trait DefinitionRuntime: Sized {
+    const ALL: [Self; 11];
+    fn schema(self) -> Value;
+    fn owner(self) -> &'static str;
+    fn human_name(self) -> &'static str;
+    fn description(self) -> Value;
 }
 
-impl Definition {
+impl DefinitionRuntime for Definition {
     const ALL: [Self; 11] = [
         Self::Controls,
         Self::SupportGrant,
@@ -112,8 +106,8 @@ impl Definition {
 }
 
 pub fn discover() -> Value {
-    json!({"definition_version":env!("SAFEYOLO_DEFINITION_VERSION"),
-        "build_revision":env!("SAFEYOLO_BUILD_REVISION"),"build_profile":env!("SAFEYOLO_BUILD_PROFILE"),
+    json!({"definition_version":crate::definition_version(),
+        "build_revision":crate::build_revision(),"build_profile":env!("SAFEYOLO_BUILD_PROFILE"),
         "observation":"installed_definitions","definitions":Definition::ALL.map(Definition::description),
         "operation_definitions":crate::coord_tools::tools(),
         "operation_owner":{"definition":"coord_tools::tools","implementation":"coord_tools::Client::call","validator":"coord_tools::validate_arguments; current native Agent API operation owner"},
@@ -132,7 +126,7 @@ pub struct Candidate {
 }
 
 pub fn validate(input: Candidate) -> Result<Value, Error> {
-    if input.definition_version != env!("SAFEYOLO_DEFINITION_VERSION") {
+    if input.definition_version != crate::definition_version() {
         return Err("definition version changed; discover current installed definitions".into());
     }
     let mut effects = Value::Null;
@@ -176,7 +170,7 @@ pub fn validate(input: Candidate) -> Result<Value, Error> {
     }
     Ok(
         json!({"valid":true,"definition":input.definition,"owner":input.definition.owner(),
-        "definition_version":env!("SAFEYOLO_DEFINITION_VERSION"),"declared_effects":effects,
+        "definition_version":crate::definition_version(),"declared_effects":effects,
         "assessment":"not_performed","authorized":false,"activated":false,
         "limits":"Accepted component form only. Full policy compilation, identity/reference checks, candidate assessment, operator selection and current execution checks remain with the existing owners."}),
     )

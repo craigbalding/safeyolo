@@ -6,8 +6,8 @@
 # Codex) so the agent can hit the proxy-only coord API as MCP tools with zero
 # in-sandbox manual setup. Idempotent — safe to re-run.
 #
-# The bundled Claude Code and Codex host scripts invoke this helper
-# automatically. For an existing agent, stop it before reapplying setup.
+# Bundled host setup uses the same registration library after staging once.
+# For an existing agent, stop it before invoking this bootstrap.
 #
 # See contrib/HOST_SCRIPT_GUIDE.md for the host-script contract.
 
@@ -111,8 +111,6 @@ if [ -z "$HARNESS" ]; then
     fi
 fi
 
-install -m 0755 "$LAUNCHER_SRC" "$AGENT_HOME/.safeyolo/safeyolo-coord-mcp-launcher"
-state_args=(stage-mcp "$AGENT_HOME" "$HARNESS")
+state_args=("$AGENT_HOME" "$HARNESS")
 if [ "$REQUIRE_AGENT_LOCAL" -eq 1 ]; then state_args+=(--require-agent-local); fi
-"$coord_host" "${state_args[@]}"
-echo "coord-mcp-bootstrap: $HARNESS runtime staged at $AGENT_HOME/.safeyolo/"
+stage_coord_mcp "${state_args[@]}"

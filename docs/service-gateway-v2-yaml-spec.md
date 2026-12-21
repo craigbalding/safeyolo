@@ -22,14 +22,18 @@ with an upstream API. Its `reader` capability permits only the listed route.
 schema_version: 1
 name: example
 description: "Example API"
-default_host: api.example.com
+endpoints:
+  api:
+    origin: https://api.example.com
+    credential: inject
 auth:
   type: bearer
 capabilities:
   reader:
     description: "List items"
     routes:
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: /v1/items
 ```
 
@@ -43,14 +47,58 @@ leaves the previous accepted catalogue active.
 
 Then follow [credential and service setup](credentials.md) to store the
 credential and authorize an existing agent for `reader`. Authorization selects
-the account and host mapping. Network permission and credential policy remain
+the account and the capability’s endpoint mappings. Network permission and credential policy remain
 separate. Loading YAML alone proves neither authorization nor an upstream API
 call. Fetch the agent's current gateway token after catalogue activation.
 
-The loader requires only `schema_version` and `name`. Omitting `capabilities`
-or its routes creates no implicit route permission. Omitting `auth` describes
-a credential-free service. An omitted `default_host` needs an explicit host
-when authorizing access.
+An endpoint declares an origin and a credential mode. Origins include the
+scheme, hostname and port. The loader normalizes omitted port numbers to
+443 for HTTPS and WSS, and 80 for HTTP and WS. Paths belong on routes.
+A WebSocket upgrade is evaluated as WS or WSS. For example, an HTTPS API
+can share a hostname with a WSS stream:
+
+```yaml
+endpoints:
+  api:
+    origin: https://api.example.com
+    credential: inject
+  stream:
+    origin: wss://api.example.com:8082
+    credential: none
+capabilities:
+  reader:
+    routes:
+      - {endpoint: api, methods: [GET], path: /v1/items}
+      - {endpoint: stream, methods: [GET], path: /stream}
+```
+
+The example requires a service-level `auth` block for `api`. Send the
+gateway token only to `api`. The proxy checks the agent identity and
+capability at `stream`. A gateway token is optional for persistent authorization
+at a credential-free endpoint. Run authorization requires its scoped token.
+The proxy removes the token before forwarding the request. Each
+policy origin can select one service. Distinct ports on the same hostname
+can select different services.
+
+`services authorize` records the selected origins in `policy.toml`. When
+editing policy directly, use the same normalized endpoint origins:
+
+```toml
+[service_endpoints]
+"https://api.example.com:443" = "example"
+"wss://api.example.com:8082" = "example"
+```
+
+For explicit endpoints, put the entire origin in `endpoints` and name an
+endpoint on each capability route. Request contracts retain their existing
+operation and binding checks. In a definition with multiple endpoints, the
+route must also permit that operation at the selected endpoint. Both persistent
+and run authorization can cover multiple endpoints.
+
+A service whose destination is selected at authorization time can instead use
+`default_host` and hostname policy mappings. Do not combine `default_host` with
+`endpoints`. Omitting `capabilities` or routes grants no implicit route access.
+Omitting `auth` describes a service that uses no host-held credential.
 
 The optional `docker.endpoint` selects a fixed Docker Engine origin. Requests
 to that endpoint require gateway authorization, including requests without a
@@ -99,7 +147,10 @@ effects and matching rule identifiers can participate in existing risk-policy
 schema_version: 1          # required — integer 1
 name: string              # required — service identifier
 description: string       # optional — human-readable summary
-default_host: string      # optional — defaults to ""
+endpoints:
+  endpoint_name:
+    origin: https://api.example.com
+    credential: inject    # inject or none
 github_git: bool          # default: false; GitHub smart-HTTP repository operations
 docker:                   # optional — fixed Docker Engine transport
   endpoint: https://docker.example.invalid:2376 # HTTP(S) origin, no credentials or path
@@ -139,7 +190,8 @@ capabilities:             # optional — defaults to {}
     description: string   # optional — displayed during discovery
     scopes: [string]      # optional — informational provider scope guidance
     routes:               # optional — defaults to []
-      - methods: [string] # required for each route; scalar also accepted
+      - endpoint: endpoint_name
+        methods: [string] # required for each route; scalar also accepted
         path: string      # required for each route — glob pattern
     contract: {}          # optional — see Capability Contracts
 effect_model: {}          # optional — see the service-authoring workflow
@@ -159,12 +211,9 @@ requests. Ref discovery retains a once grant; a successful pack response consume
 it. See [GitHub Git HTTPS access](credentials.md#github-git-https-access) for
 repository scope, helper setup and operator decisions.
 
-With `allow_http: false`, a selected authenticated Hypertext Transfer Protocol
-(HTTP) request is redirected to secure HTTP (HTTPS) without injecting the
-secret. Setting `allow_http: true` permits
-injection over HTTP. `refresh_on_401` is the retained field name: an expired
-OAuth credential is refreshed before delivery when configured, rather than by
-replaying a request after an upstream 401.
+An explicit HTTP or WS endpoint with `credential: inject` requires
+`allow_http: true`. `refresh_on_401` is the retained field name. When
+configured, SafeYOLO refreshes an expired OAuth credential before delivery.
 
 Methods are matched without case sensitivity. Route paths are case-sensitive.
 `*` spans `/`; it is not limited to one path segment. `/**` also covers the
@@ -452,7 +501,10 @@ fields; inspect that definition before selecting a shipped capability.
 schema_version: 1
 name: gmail
 description: "Gmail API — email read/send via Google OAuth2"
-default_host: gmail.googleapis.com
+endpoints:
+  api:
+    origin: https://gmail.googleapis.com
+    credential: inject
 
 auth:
   type: bearer
@@ -512,32 +564,38 @@ capabilities:
     description: "Create, update, and delete labels (no message content access)"
     scopes: ["gmail.labels"]
     routes:
-      - methods: [GET, POST, PUT, PATCH, DELETE]
+      - endpoint: api
+        methods: [GET, POST, PUT, PATCH, DELETE]
         path: "/gmail/v1/users/me/labels/**"
 
   search_headers:
     description: "List messages; provider metadata scope limits content"
     scopes: ["gmail.metadata"]
     routes:
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/gmail/v1/users/me/messages"
 
   read_and_send:
     description: "Full read/write access to messages"
     scopes: ["gmail.modify"]
     routes:
-      - methods: [GET, POST]
+      - endpoint: api
+        methods: [GET, POST]
         path: "/gmail/v1/users/me/messages/**"
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/gmail/v1/users/me/threads/**"
-      - methods: [POST]
+      - endpoint: api
+        methods: [POST]
         path: "/gmail/v1/users/me/drafts/**"
 
   full_access:
     description: "Full access to all Gmail features"
     scopes: ["https://mail.google.com/"]
     routes:
-      - methods: [GET, POST, PUT, DELETE, PATCH]
+      - endpoint: api
+        methods: [GET, POST, PUT, DELETE, PATCH]
         path: "/gmail/v1/users/me/**"
 ```
 
@@ -564,7 +622,10 @@ capabilities need an explicit operator choice and suitable provider permissions.
 schema_version: 1
 name: github-example
 description: "GitHub API — repository and issue management"
-default_host: api.github.com
+endpoints:
+  api:
+    origin: https://api.github.com
+    credential: inject
 
 auth:
   type: bearer
@@ -618,36 +679,44 @@ capabilities:
   search_issues:
     description: "Search and read issues and comments"
     routes:
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/repos/*/issues/**"
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/search/issues"
 
   create_pr:
     description: "Create pull requests and access the Git data API"
     routes:
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/repos/*/pulls/**"
-      - methods: [POST]
+      - endpoint: api
+        methods: [POST]
         path: "/repos/*/pulls"
-      - methods: [GET, POST]
+      - endpoint: api
+        methods: [GET, POST]
         path: "/repos/*/git/**"
 
   manage_issues:
     description: "Create, update, close, and comment on issues"
     routes:
-      - methods: [GET, POST, PATCH]
+      - endpoint: api
+        methods: [GET, POST, PATCH]
         path: "/repos/*/issues/**"
 
   repo_read:
     description: "Read-only access to repository contents"
     routes:
-      - methods: [GET]
+      - endpoint: api
+        methods: [GET]
         path: "/repos/**"
 
   repo_full_access:
     description: "Full read/write access to repositories"
     routes:
-      - methods: [GET, POST, PUT, DELETE, PATCH]
+      - endpoint: api
+        methods: [GET, POST, PUT, DELETE, PATCH]
         path: "/repos/**"
 ```

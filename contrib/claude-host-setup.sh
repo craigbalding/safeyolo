@@ -74,6 +74,21 @@ export MISE_OVERRIDE_CONFIG_FILENAMES="/etc/safeyolo/mise-project-config-disable
 export MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES="none"
 export PATH="$HOME/.local/bin:$MISE_DATA_DIR/shims:${PATH}"
 
+sy_setup() {
+    "$HOME/.safeyolo/safeyolo-coord" client-setup claude "$@"
+}
+sy_setup runtime
+
+sy_remote_version() {
+    local result status
+    result="$(sy_setup lookup -- mise latest "$1")" || {
+        status=$?
+        case "$status" in 129|130|143) return "$status";; esac
+        return 0
+    }
+    printf '%s\n' "$result" | tail -1
+}
+
 if [ -z "${SAFEYOLO_CLAUDE_NPM_SPEC:-}${SAFEYOLO_CLAUDE_NPM_PACKAGE:-}" ]; then
     : "${SAFEYOLO_CLAUDE_NATIVE_SPEC:=aqua:anthropics/claude-code@latest}"
     : "${SAFEYOLO_MIN_RELEASE_AGE:=24h}"
@@ -94,7 +109,7 @@ if [ -z "${SAFEYOLO_CLAUDE_NPM_SPEC:-}${SAFEYOLO_CLAUDE_NPM_PACKAGE:-}" ]; then
     fi
     if [ -z "$sy_root" ] || [ -z "$sy_expected" ] || [ "${sy_running%% *}" != "$sy_expected" ]; then
         echo "SafeYolo: downloading or repairing native Claude Code." >&2
-        sy_target="$(mise latest "$sy_spec" 2>/dev/null | tail -1)"
+        sy_target="$(sy_remote_version "$sy_spec")"
         if [ -n "$sy_target" ]; then
             sy_spec="${sy_tool}@${sy_target}"
         else
@@ -102,7 +117,8 @@ if [ -z "${SAFEYOLO_CLAUDE_NPM_SPEC:-}${SAFEYOLO_CLAUDE_NPM_PACKAGE:-}" ]; then
         fi
         # Aqua verifies the upstream release digest before extraction. Force
         # repair of an installed directory whose executable has gone missing.
-        mise use -g --force "$sy_spec" >&2
+        sy_setup download-install -- mise use -g --force "$sy_spec" >/dev/null
+        sy_setup readiness
         sy_root="$(mise where "$sy_spec")"
         sy_expected="$sy_target"
         if [ -z "$sy_expected" ]; then
@@ -128,7 +144,7 @@ if [ -z "${SAFEYOLO_CLAUDE_NPM_SPEC:-}${SAFEYOLO_CLAUDE_NPM_PACKAGE:-}" ]; then
     echo "claude-host-setup: claude $sy_running" >&2
     sy_available="$sy_target"
     if [ -z "$sy_available" ]; then
-        sy_available="$(mise latest "$sy_tool" 2>/dev/null | tail -1)"
+        sy_available="$(sy_remote_version "$sy_tool")"
     fi
     if [ -n "$sy_available" ] && [ "$sy_available" != "$sy_running" ]; then
         echo "claude-host-setup: claude $sy_available is available; not upgrading automatically (run: mise use -g ${sy_tool}@${sy_available})" >&2
@@ -156,7 +172,6 @@ fi
 # `latest` against what is already installed, so on the repair path it can
 # decide a broken install already satisfies the spec and do nothing.
 # Resolve the remote version explicitly and install that exact value.
-sy_remote_version() { mise latest "$1" 2>/dev/null | tail -1; }
 sy_local_version()  { mise latest --installed "$1" 2>/dev/null | tail -1; }
 
 # Reuse a successful install lookup for this launch's update notice.
@@ -171,9 +186,9 @@ if ! command -v claude >/dev/null 2>&1 || ! claude --version >/dev/null 2>&1; th
     echo "SafeYolo: downloading or repairing Claude Code and its required tools (first use can take several minutes)." >&2
     if [ -f /etc/alpine-release ]; then
         if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
-            sudo -n apk add nodejs npm >&2
+            sy_setup runtime -- sudo -n apk add nodejs npm >/dev/null
         fi
-        npm install --global --prefix /home/agent/.local "$SAFEYOLO_CLAUDE_NPM_PACKAGE" >&2
+        sy_setup download-install -- npm install --global --prefix /home/agent/.local "$SAFEYOLO_CLAUDE_NPM_PACKAGE" >/dev/null
     else
         # A fresh legacy npm install uses mise's embedded npm installer, which
         # can acquire Claude while Node downloads. Keep configured installs,
@@ -190,13 +205,13 @@ if ! command -v claude >/dev/null 2>&1 || ! claude --version >/dev/null 2>&1; th
            [ "$(mise settings get npm.package_manager 2>/dev/null)" = auto ] &&
            [ "$(mise settings get npm.shell_out 2>/dev/null)" = false ] &&
            [ "$(mise settings get raw 2>/dev/null)" = false ]; then
-            mise install "$SAFEYOLO_CLAUDE_NODE_SPEC" >&2 &
+            sy_setup runtime -- mise install "$SAFEYOLO_CLAUDE_NODE_SPEC" >/dev/null &
             sy_node_pid=$!
             # Reap our acquisition on any early exit. Leave mise's verified
             # downloads and completed installs available to a later retry.
             trap 'wait "$sy_node_pid" || :' EXIT
         else
-            mise use -g "$SAFEYOLO_CLAUDE_NODE_SPEC" >&2
+            sy_setup runtime -- mise use -g "$SAFEYOLO_CLAUDE_NODE_SPEC" >/dev/null
         fi
         sy_tool="${SAFEYOLO_CLAUDE_NPM_SPEC%@*}"
         sy_target="$(sy_remote_version "$sy_tool")"
@@ -204,15 +219,15 @@ if ! command -v claude >/dev/null 2>&1 || ! claude --version >/dev/null 2>&1; th
             sy_spec="${sy_tool}@${sy_target}"
             if [ -n "$sy_node_pid" ]; then
                 sy_install_status=0
-                mise install --force "$sy_spec" >&2 || sy_install_status=$?
+                sy_setup download-install -- mise install --force "$sy_spec" >/dev/null || sy_install_status=$?
                 wait "$sy_node_pid" || sy_install_status=$?
                 trap - EXIT
                 [ "$sy_install_status" -eq 0 ] || exit "$sy_install_status"
                 # Configure both selected tools only after both acquisitions
                 # finish. Rebuild shared shims before the existing repair.
-                mise use -g "$SAFEYOLO_CLAUDE_NODE_SPEC" "$sy_spec" >&2
+                sy_setup download-install -- mise use -g "$SAFEYOLO_CLAUDE_NODE_SPEC" "$sy_spec" >/dev/null
             else
-                mise use -g --force "$sy_spec" >&2
+                sy_setup download-install -- mise use -g --force "$sy_spec" >/dev/null
             fi
         else
             echo "claude-host-setup: could not resolve a remote version for" \
@@ -221,9 +236,9 @@ if ! command -v claude >/dev/null 2>&1 || ! claude --version >/dev/null 2>&1; th
             if [ -n "$sy_node_pid" ]; then
                 wait "$sy_node_pid"
                 trap - EXIT
-                mise use -g "$SAFEYOLO_CLAUDE_NODE_SPEC" >&2
+                sy_setup runtime -- mise use -g "$SAFEYOLO_CLAUDE_NODE_SPEC" >/dev/null
             fi
-            mise use -g "$sy_spec" >&2
+            sy_setup download-install -- mise use -g "$sy_spec" >/dev/null
         fi
 
         # Claude Code 2.1.235+ ships a small npm wrapper and a platform-native
@@ -246,8 +261,8 @@ if ! command -v claude >/dev/null 2>&1 || ! claude --version >/dev/null 2>&1; th
                 fi
             done
             if [ -n "$claude_postinstall" ]; then
-                mise exec "$SAFEYOLO_CLAUDE_NODE_SPEC" -- node "$claude_postinstall" >&2
-                mise reshim >&2
+                sy_setup runtime -- mise exec "$SAFEYOLO_CLAUDE_NODE_SPEC" -- node "$claude_postinstall" >/dev/null
+                sy_setup download-install -- mise reshim >/dev/null
             else
                 echo "claude-host-setup: could not locate Claude Code postinstall under $claude_install_dir" >&2
             fi
@@ -290,6 +305,7 @@ elif [ -f "$HOME/.safeyolo/AGENTS.md" ]; then
     args+=(--append-system-prompt "$(cat "$HOME/.safeyolo/AGENTS.md")")
 fi
 
+sy_setup gateway
 exec "$HOME/.safeyolo/safeyolo-coord" client-exec claude -- claude "${args[@]}" "$@"
 EOF
 chmod +x "$AGENT_HOME/.safeyolo-command"
@@ -300,8 +316,7 @@ if [ "${SAFEYOLO_CLAUDE_COORD_SUPERVISOR:-0}" = "1" ]; then
 fi
 
 # --- 6. Stage and register the coord MCP server ------------------------------
-# This runs after the foreground command is written so the shared bootstrap can
-# inject its guarded dependency setup immediately before the harness exec.
-"$SCRIPT_DIR/coord-mcp-bootstrap.sh" --home "$AGENT_HOME" --harness claude
+# Reuse the checked runtime staged before Claude state and shared context.
+stage_coord_mcp "$AGENT_HOME" claude
 
 echo "claude-host-setup: $SAFEYOLO_AGENT_NAME ready at $AGENT_HOME"

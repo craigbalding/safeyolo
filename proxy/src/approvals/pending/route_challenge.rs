@@ -32,10 +32,12 @@ pub(crate) fn assessment(
         .gateway_grants
         .as_ref()
         .ok_or_else(|| invalid("gateway grants unavailable"))?
-        .list_grants(time::OffsetDateTime::now_utc())?
-        .into_iter()
-        .map(|entry| entry.grant)
-        .collect::<Vec<_>>();
+        .published_and_session_grants(
+            runtime
+                .gateway_grant_view
+                .as_ref()
+                .ok_or_else(|| invalid("gateway grants unavailable"))?,
+        )?;
     crate::services::effects::authority::prepared(policy, action, &grants).map_err(unavailable)
 }
 
@@ -76,6 +78,12 @@ pub(crate) fn grant(
         .as_ref()
         .ok_or_else(|| invalid("gateway grants unavailable"))?
         .check_grant_matching(
+            Some(
+                runtime
+                    .gateway_grant_view
+                    .as_ref()
+                    .ok_or_else(|| invalid("gateway grants unavailable"))?,
+            ),
             crate::grants::RequestScope {
                 agent: &run.agent,
                 service: &selection.service,
@@ -113,7 +121,6 @@ pub(crate) fn grant(
                                     == binding.map(String::as_str)
                         })
             },
-            |_| Ok(()),
         )
 }
 

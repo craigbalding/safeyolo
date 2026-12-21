@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::{Error, host_platform, native_client, native_config, network_guard};
 
 mod configure;
+mod follow;
 mod observations;
 mod resources;
 mod support;
@@ -21,10 +22,8 @@ mod watch;
 pub(crate) use watch::run as watch_approvals;
 
 /// Each command family owns its syntax and relevant evidence limits.
-pub fn help(group: &str) -> &'static str {
-    crate::cli_spec::output("help")[format!("{group} --help")]
-        .as_str()
-        .unwrap_or(crate::cli_spec::usage::ROOT)
+pub fn help(group: &str) -> String {
+    crate::cli_spec::help_for_path(group).unwrap_or_else(|| crate::cli_spec::usage::ROOT.into())
 }
 
 fn encoded(value: &str) -> String {
@@ -182,6 +181,8 @@ fn body_text(body: &mut Value) -> Result<(), Error> {
 
 #[derive(Default)]
 struct Options {
+    headers: bool,
+    body: bool,
     agent: Option<String>,
     factory: Option<String>,
     helper: Option<String>,
@@ -219,6 +220,8 @@ impl Options {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--json" => options.json = true,
+                "--headers" => options.headers = true,
+                "--body" => options.body = true,
                 "--raw" => options.raw_log = true,
                 "--deep" => options.deep = true,
                 "--output" => options.output = true,
@@ -455,7 +458,7 @@ fn show_context(view: &Value) -> Result<(), Error> {
 
 // Render canonical decision facts as readable fields, including nested effects,
 // alternatives and uncertainty. Requester prose is rendered separately below.
-fn show_evidence_fields(value: &Value, indent: usize) {
+pub(crate) fn show_evidence_fields(value: &Value, indent: usize) {
     let prefix = " ".repeat(indent);
     match value {
         Value::Object(fields) => {
@@ -1280,6 +1283,7 @@ pub fn show_policy_assessment(view: &Value) {
         "base",
         "current_state",
         "consequences",
+        "effective",
         "configured_agents",
         "deployment",
         "service_changes",
@@ -1519,6 +1523,7 @@ fn show_approval_details(view: &Value) -> Result<(), Error> {
         println!("Local read-only diagnostic disclosure:");
         let selected = view["result"]
             .get("diagnostic_selection")
+            .or_else(|| view["result"].get("disclosure"))
             .unwrap_or(&view["action"]["grant"]);
         show_evidence_fields(selected, 2);
         resources::show_disclosure_categories(selected);
@@ -1752,7 +1757,7 @@ fn same_approval_review(current: &Value, reviewed: &Value) -> bool {
             .all(|field| current["result"][*field] == reviewed["result"][*field])
 }
 
-async fn resolve_preview(
+pub(crate) async fn resolve_preview(
     root: &Path,
     inspected: &Value,
     decision: &str,
@@ -1858,7 +1863,7 @@ async fn share(root: &Path, id: &str, helper: &str, agent: Option<&str>) -> Resu
 }
 
 pub(crate) async fn pending(root: &Path, agent: Option<&str>) -> Result<Value, Error> {
-    let mut value = admin(root, "/admin/approvals", Method::GET, Value::Null).await?;
+    let mut value = native_client::pending_approvals(&host_platform::config_path()).await?;
     let approvals = value["approvals"]
         .as_array_mut()
         .ok_or("pending approvals unavailable")?;
@@ -2239,6 +2244,32 @@ fn log_record_locations(locations: &Value) -> String {
         .join(", ")
 }
 
+/// Values come only from the typed diagnostic projection.
+pub(crate) fn publication_summary(item: &Value) -> String {
+    let mut label = format!(
+        "Coord {} after {} ms",
+        text(&item["stage"]),
+        item["elapsed_ms"]
+    );
+    if item["cancelled"] == true {
+        label.push_str(" (interrupted)");
+    }
+    if let Some(id) = item["attempt_id"].as_str() {
+        label.push_str(&format!(" | Attempt {id}"));
+    }
+    if let Some(id) = item["message_id"].as_str() {
+        label.push_str(&format!(" | Message {id}"));
+    }
+    if let Some(sequence) = item["sequence"].as_u64() {
+        label.push_str(&format!(" | Broker acknowledged sequence {sequence}"));
+    }
+    if let Some(state) = item["attention"].as_str() {
+        label.push_str(&format!(" | Attention {state}"));
+    }
+    label.push_str(" | Sender receipt and peer visibility unknown");
+    label
+}
+
 fn show_log_record(record: &Value) -> Result<(), Error> {
     print!(
         "  {}  {} - {}",
@@ -2254,6 +2285,32 @@ fn show_log_record(record: &Value) -> Result<(), Error> {
     }
     let details = &record["details"];
     match record["event"].as_str() {
+        Some("traffic.flow") => {
+            print!(
+                " | Request: {} | Prepared HTTP: {} | Next hop HTTP: {}",
+                escaped_log_text(text(&record["request_id"]))?,
+                details["prepared_status"],
+                details["upstream_status"],
+            );
+            for (label, key) in [("Route", "route"), ("CONNECT", "connect_request_id")] {
+                if let Some(value) = details[key].as_str() {
+                    print!(" | {label}: {}", escaped_log_text(value)?);
+                }
+            }
+            if let Some(failure) = details
+                .get("first_failure")
+                .filter(|value| value.is_object())
+            {
+                print!(
+                    "\n    First setup/header failure: {} / {} / {} | Hop HTTP: {} | Elapsed: {} ms",
+                    escaped_log_text(text(&failure["component"]))?,
+                    escaped_log_text(text(&failure["stage"]))?,
+                    escaped_log_text(text(&failure["category"]))?,
+                    failure["hop_status"],
+                    failure["elapsed_ms"],
+                );
+            }
+        }
         Some("network.connection") => {
             for (label, key) in [
                 ("State", "state"),
@@ -2264,6 +2321,46 @@ fn show_log_record(record: &Value) -> Result<(), Error> {
                     print!(" | {label}: {}", escaped_log_text(value)?);
                 }
             }
+            if let Some(progress) = details.get("socket_progress") {
+                print!(
+                    "\n    Socket totals: read {} B, wrote {} B | Last read/write: {}/{} ms | Read EOF: {} ms | Write shutdown: {} ms | Observed for: {} ms",
+                    progress["read_bytes"],
+                    progress["written_bytes"],
+                    progress["last_read_ms"],
+                    progress["last_write_ms"],
+                    progress["read_eof_ms"],
+                    progress["write_shutdown_ms"],
+                    progress["elapsed_ms"],
+                );
+            }
+        }
+        Some("coord.send_received") => {
+            print!(
+                " | Attempt {}",
+                escaped_log_text(text(&details["attempt_id"]))?
+            );
+        }
+        Some("coord.publish_progress") => {
+            if let Some(item) = safeyolo_audit_log::diagnostic::project(record) {
+                print!("\n    {}", publication_summary(&item));
+            }
+        }
+        Some("traffic.response_progress") => {
+            print!(
+                " | {} | Upstream HTTP: {} | Prepared HTTP: {}\n    Upstream body: {} B, {} | Downstream body: {} B, {} | Client receipt: {}\n    Headers: {} Unix ms | First/last data: {}/{} ms after headers | Last progress age: {} ms at observation",
+                escaped_log_text(text(&details["phase"]))?,
+                details["upstream_status"],
+                details["prepared_status"],
+                details["upstream_body_bytes"],
+                escaped_log_text(text(&details["upstream_protocol"]))?,
+                details["downstream_body_bytes"],
+                escaped_log_text(text(&details["downstream_body"]))?,
+                escaped_log_text(text(&details["client_receipt"]))?,
+                details["headers_unix_ms"],
+                details["first_data_ms"],
+                details["last_data_ms"],
+                details["last_progress_age_ms"],
+            );
         }
         Some("security.network_guard.evaluated" | "security.credential_guard.evaluated") => {
             if let Some(outcome) = details["outcome"].as_str() {
@@ -2337,6 +2434,21 @@ fn show_log_pivot(value: &Value) -> Result<(), Error> {
             search["omitted_rows"],
             search["line_limit"],
             search["lines_read"]
+        );
+    }
+    if let Some(notice) = search["notice"].as_str() {
+        println!("{notice}");
+    }
+    for item in value["diagnoses"].as_array().into_iter().flatten() {
+        let run = item["sandbox_run_id"]
+            .as_str()
+            .map_or_else(String::new, |id| format!(" (sandbox run {id})"));
+        println!(
+            "Recorded at {} for {}{run}\n  {}\n  {}",
+            escaped_log_text(text(&item["ts"]))?,
+            escaped_log_text(text(&item["agent"]))?,
+            text(&item["conclusion"]),
+            text(&item["next"])
         );
     }
     println!("{}", text(&search["limits"]));
@@ -2855,6 +2967,9 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
                 .any(|key| options.scope.contains_key(*key)))
     {
         return Err("These event filters apply to logs.".into());
+    }
+    if args[0] == "traffic" && options.positional == ["follow"] {
+        return follow::run(&options).await;
     }
     if args[0] == "resources" {
         let stream = match options

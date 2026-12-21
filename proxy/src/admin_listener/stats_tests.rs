@@ -10,9 +10,9 @@ use tokio::{
 };
 
 const WAIT: Duration = Duration::from_secs(5);
-const TOKEN: &str = "owned-operator-stats-fixture";
+pub(super) const TOKEN: &str = "owned-operator-stats-fixture";
 
-fn config(directory: &Path) -> Config {
+pub(super) fn config(directory: &Path) -> Config {
     std::fs::write(directory.join("token"), TOKEN).unwrap();
     std::fs::write(directory.join("policy.json"),
         r#"{"permissions":[{"action":"network:request","resource":"*","effect":"deny"}],"addons":{"test_context":{"target_hosts":["new.invalid"]}}}"#).unwrap();
@@ -61,7 +61,7 @@ fn seed(runtime: &Runtime) {
         .unwrap();
 }
 
-async fn exchange(
+pub(super) async fn exchange(
     mut stream: impl AsyncRead + AsyncWrite + Unpin,
     request: &[u8],
 ) -> (u16, Vec<u8>) {
@@ -140,10 +140,7 @@ async fn authenticated_allocator_stats_use_the_real_process_allocator() {
     assert_eq!(allocator["pid"], std::process::id());
     assert!(allocator["sampled_at_unix_ms"].as_f64().unwrap() >= before);
     assert!(allocator["sampled_at_unix_ms"].as_f64().unwrap() <= crate::policy::current_time_ms());
-    assert_eq!(
-        allocator["build"]["revision"],
-        env!("SAFEYOLO_BUILD_REVISION")
-    );
+    assert_eq!(allocator["build"]["revision"], crate::build_revision());
     assert_eq!(
         allocator["build"]["profile"],
         env!("SAFEYOLO_BUILD_PROFILE")

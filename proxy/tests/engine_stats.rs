@@ -316,7 +316,10 @@ fn admitted_non_unicode_file_path_has_explicit_reporting_failure() {
 fn live_python_stats_and_lexical_path_oracle() {
     let python = std::env::var_os("SAFEYOLO_POLICY_PYTHON").expect("set SAFEYOLO_POLICY_PYTHON");
     let output = Command::new(python)
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/engine_stats_oracle.py"))
+        .arg(
+            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
+                .join("tests/engine_stats_oracle.py"),
+        )
         .arg("--emit")
         .output()
         .unwrap();

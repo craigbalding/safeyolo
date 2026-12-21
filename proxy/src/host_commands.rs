@@ -46,9 +46,12 @@ pub async fn prepare_proxy(config: &mut crate::Config) -> Result<(), Error> {
     if let Some(path) = config.native_config_path.clone() {
         host_platform::in_config(path.clone(), async {
             let mut timing = crate::startup_timings::StartupTimings::new("listener_preparation");
-            *config = host_lifecycle::sync_agent_listener_config(None)
-                .await?
-                .ok_or("proxy configuration disappeared during listener reconciliation")?;
+            *config = host_lifecycle::sync_agent_listener_config(
+                None,
+                host_lifecycle::PolicySource::Saved,
+            )
+            .await?
+            .ok_or("proxy configuration disappeared during listener reconciliation")?;
             timing.record("projection");
             Ok::<_, Error>(())
         })
@@ -75,6 +78,69 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
     use crate::operator_output::{field, json, json_requested, rows, text};
     if json_requested() {
         return json(value);
+    }
+    if let Some(incidents) = value.get("incidents").and_then(Value::as_array) {
+        field("Instance", &value["instance_id"]);
+        field("Agent", &value["agent"]);
+        field("Incident search", &value["status"]);
+        if incidents.is_empty() {
+            println!(
+                "No retained incidents were found. Missing or expired evidence does not prove that no failure occurred."
+            );
+        }
+        for (index, incident) in incidents.iter().enumerate() {
+            println!(
+                "{}. {} — {} ({})",
+                index + 1,
+                text(&incident["detected_at"]),
+                text(&incident["classification"]),
+                text(&incident["phase"])
+            );
+            field("  Finding", &incident["finding"]);
+            field("  Run", &incident["run_id"]);
+        }
+        field("Next action", &value["next_action"]);
+        return Ok(());
+    }
+    if value["classification"].is_string() && value["artifacts"].is_object() {
+        field("Instance", &value["instance_id"]);
+        field("Agent", &value["agent"]);
+        field("Run", &value["run_id"]);
+        field("Detected", &value["detected_at"]);
+        field("Finding", &value["finding"]);
+        field("Classification", &value["classification"]);
+        field("Capture", &value["phase"]);
+        field("Coverage", &value["capture_coverage"]);
+        field("Missing evidence", &value["missing_evidence"]);
+        if let Some(artifacts) = value["artifacts"].as_object() {
+            for (name, artifact) in artifacts {
+                println!(
+                    "Artifact {name}: {} bytes; SHA256 {}",
+                    text(&artifact["size"]),
+                    text(&artifact["sha256"])
+                );
+            }
+        }
+        println!(
+            "Read a bounded artifact range with incident ID ARTIFACT --offset BYTES --length BYTES --output FILE. Use --json for the complete retained observations."
+        );
+        return Ok(());
+    }
+    if value["artifact"].is_string() && value["sha256"].is_string() {
+        field("Instance", &value["instance_id"]);
+        field("Artifact", &value["artifact"]);
+        field("Run", &value["run_id"]);
+        field("Verified SHA256", &value["sha256"]);
+        field("Offset", &value["offset"]);
+        field("Output", &value["output"]);
+        field("Written bytes", &value["written_bytes"]);
+        field("Next offset", &value["next_offset"]);
+        if value["data_base64"].is_string() {
+            println!(
+                "Use --output FILE to save this bounded range, or --json for its base64 bytes."
+            );
+        }
+        return Ok(());
     }
     if value["renamed"] == true {
         println!(
@@ -133,6 +199,7 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
         field("Activation", &value["scope"]);
         field("Error", &value["error"]);
         if value["ok"] != true {
+            field("Recovery", &value["recovery"]);
             println!(
                 "Inspect: {} agent status {}",
                 host_lifecycle::current_instance_command()?,
@@ -247,15 +314,14 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
             let mut inventory = agents.clone();
             inventory.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
             for entry in &mut inventory {
-                entry["harness"] = match entry["host_script"]
+                entry["harness"] = entry["host_script"]
                     .as_str()
-                    .and_then(|script| Path::new(script).file_name())
-                    .and_then(|name| name.to_str())
-                {
-                    Some("claude-host-setup.sh") => "Claude".into(),
-                    Some("codex-host-setup.sh") => "Codex".into(),
-                    _ => operator_agent::launcher_label(&entry["launcher"]).into(),
-                };
+                    .and_then(|script| crate::host_harness::from_script(Path::new(script)))
+                    .map_or_else(
+                        || operator_agent::launcher_label(&entry["launcher"]),
+                        |h| h.label.to_owned(),
+                    )
+                    .into();
                 if let Some(workspace) = entry
                     .pointer("/next_start_configuration/workspace")
                     .and_then(Value::as_str)
@@ -293,6 +359,15 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
         }
     } else if value.get("runtime_state").is_some() {
         let name = text(&value["name"]);
+        if let Some(mounts) = value["live_mounts"].as_array() {
+            for mount in mounts
+                .iter()
+                .filter(|mount| mount["state"] == "unavailable")
+            {
+                field("Mount", &mount["diagnostic"]);
+                field("Recovery", &mount["recovery"]);
+            }
+        }
         let diagnostics = value.get("diagnostic_commands").is_some();
         let agent_state = if value["agent_state"] == "exited" && value["exit_code"].is_number() {
             format!("exited ({})", value["exit_code"])
@@ -309,6 +384,22 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
                 "{}",
                 crate::cli_spec::template("agent", "diagnostics", &[("name", &name)])
             );
+            crate::client_observations::print(&value["client_observations"]);
+            if let Some(retained) = value.get("retained_incidents") {
+                field("Retained incident search", &retained["status"]);
+                if let Some(latest) = retained["incidents"]
+                    .as_array()
+                    .and_then(|rows| rows.first())
+                {
+                    field("Latest incident", &latest["finding"]);
+                    println!(
+                        "Inspect: {} agent diagnostics incident {} latest",
+                        host_lifecycle::current_instance_command()?,
+                        host_lifecycle::shell_quote(value["name"].as_str().unwrap_or_default())
+                    );
+                }
+            }
+
             let observed = [
                 (
                     "Sandbox",
@@ -376,6 +467,10 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
                 };
                 let evidence = evidence.replace('\n', &format!("\n{}", " ".repeat(30)));
                 println!("  {label:<14}{state:<14}{evidence}");
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(relay) = value.get("guest_proxy_relay") {
+                guest_relay::print(relay, &value["proxy_attachment"]);
             }
             if value["runtime_state"] == "unknown" {
                 println!(
@@ -514,6 +609,7 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
         field("Agent", &value["agent"]);
         field("Guest port", &value["guest_port"]);
         field("Audience", &value["audience"]);
+        field("Desktop", &value["desktop_session"]);
         field("URL", &value["url"]);
         field("Unlock code", &value["unlock_code"]);
         field("Lifetime (seconds)", &value["ttl_seconds"]);
@@ -625,41 +721,49 @@ fn agent(name: &str) -> Result<host_agents::Agent, Error> {
 fn process_path() -> PathBuf {
     host_platform::config_dir().join("data/proxy-process.json")
 }
+pub(crate) fn owned_proxy() -> Result<Option<Value>, Error> {
+    let Some(record) = crate::guest_commands::read_state(&process_path())? else {
+        return Ok(None);
+    };
+    if !host_lifecycle::service_process::same_process(&record)? {
+        return Ok(None);
+    }
+    let binaries = crate::guest_acquisition::retained_host_binaries(
+        &host_platform::config_dir(),
+        "safeyolo-proxy",
+    )?;
+    let (pid, _) = host_lifecycle::service_process::identity(&record)?;
+    if !binaries.iter().any(|binary| {
+        host_platform::process_has_config_path(
+            i64::from(pid),
+            binary,
+            &host_platform::config_path(),
+        )
+    }) {
+        return Err("proxy ownership is unverified. No proxy was signalled".into());
+    }
+    Ok(Some(record))
+}
+
 pub(crate) fn proxy_live() -> bool {
-    crate::guest_commands::read_state(&process_path())
-        .ok()
-        .flatten()
-        .is_some_and(|record| {
-            record["pid"]
-                .as_i64()
-                .zip(record["token"].as_str())
-                .is_some_and(|(pid, token)| {
-                    host_lifecycle::process_token(pid).as_deref() == Some(token)
-                        && crate::guest_acquisition::retained_host_binaries(
-                            &host_platform::config_dir(),
-                            "safeyolo-proxy",
-                        )
-                        .is_ok_and(|binaries| {
-                            binaries.iter().any(|binary| {
-                                host_platform::process_has_config_path(
-                                    pid,
-                                    binary,
-                                    &host_platform::config_path(),
-                                )
-                            })
-                        })
-                })
-        })
+    owned_proxy().is_ok_and(|record| record.is_some())
 }
 
 pub(crate) async fn start_proxy() -> Result<Option<Value>, Error> {
     crate::host_root::refuse_root("start the proxy")?;
-    let mut timing = crate::startup_timings::StartupTimings::new("launcher");
+    let timing = crate::startup_timings::StartupTimings::new("launcher");
     let root = host_platform::config_dir();
     let lock_path = root.join("data/proxy-start.lock");
     let _lock =
         tokio::task::spawn_blocking(move || host_platform::lock_host_state(&lock_path)).await??;
-    if proxy_live() {
+    start_locked(&root, timing).await
+}
+
+async fn start_locked(
+    root: &Path,
+    timing: crate::startup_timings::StartupTimings,
+) -> Result<Option<Value>, Error> {
+    if owned_proxy()?.is_some() {
         if !crate::native_config::read(&host_platform::config_path())?
             .readiness_file
             .is_file()
@@ -667,7 +771,7 @@ pub(crate) async fn start_proxy() -> Result<Option<Value>, Error> {
             return Err("The owned proxy is running but readiness is unavailable. Inspect this instance with doctor before retrying start.".into());
         }
         // Status describes reuse; start performs the ownership/readiness checks.
-        match crate::coord_rooms::start(&root, None, None, None).await {
+        match crate::coord_rooms::start(root, None, None, None).await {
             Ok(_) => {}
             Err(error) => eprintln!(
                 "Coord unavailable: {error}. The running proxy is unchanged; run coord status and repair its prerequisite before retrying start."
@@ -675,6 +779,15 @@ pub(crate) async fn start_proxy() -> Result<Option<Value>, Error> {
         }
         return Ok(None);
     }
+    launch_locked(root, timing, true).await
+}
+
+// The caller holds proxy-start.lock and has checked the previous owner.
+pub(crate) async fn launch_locked(
+    root: &Path,
+    mut timing: crate::startup_timings::StartupTimings,
+    start_coord: bool,
+) -> Result<Option<Value>, Error> {
     let config_path = host_platform::config_path();
     timing.record("ownership_start_lock");
     let config = crate::native_config::read(&config_path)?;
@@ -682,8 +795,11 @@ pub(crate) async fn start_proxy() -> Result<Option<Value>, Error> {
     // Coord is optional for proxy readiness. Keep both starts owned by this
     // command, and await both results before returning or releasing the lock.
     let coord = async {
+        if !start_coord {
+            return;
+        }
         let mut timing = crate::startup_timings::StartupTimings::new("managed_nats");
-        if let Err(error) = crate::coord_rooms::start(&root, None, None, None).await {
+        if let Err(error) = crate::coord_rooms::start(root, None, None, None).await {
             eprintln!(
                 "Coord unavailable: {error}. Proxy startup continues; run coord status after repairing its prerequisite."
             );
@@ -692,7 +808,7 @@ pub(crate) async fn start_proxy() -> Result<Option<Value>, Error> {
     };
     let (_, proxy) = tokio::join!(
         coord,
-        start_proxy_process(&root, &config_path, &config.readiness_file),
+        start_proxy_process(root, &config_path, &config.readiness_file),
     );
     let (mut child, ready) = proxy?;
     // A proxy that became ready first can exit while NATS is still starting.
@@ -779,28 +895,37 @@ async fn start_proxy_process(
 }
 
 pub(crate) async fn stop_proxy() -> Result<(), Error> {
-    // NATS has its own verified process ownership. A stop error preserves its
-    // record and is reported independently of the proxy's lifecycle.
-    if let Err(error) = crate::coord_rooms::stop(&host_platform::config_dir()).await {
-        eprintln!("Coord stop failed: {error}");
-    }
-    if !proxy_live() {
-        return Ok(());
-    }
-    let record = crate::guest_commands::read_state(&process_path())?
-        .ok_or("proxy process record is missing")?;
-    let pid = i32::try_from(record["pid"].as_i64().ok_or("proxy PID is missing")?)?;
-    if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while proxy_live() {
-        if tokio::time::Instant::now() >= deadline {
-            return Err(
-                "proxy did not stop within five seconds; agent runtimes remain intact".into(),
-            );
+    stop_services(false).await
+}
+
+async fn stop_services(force: bool) -> Result<(), Error> {
+    let root = host_platform::config_dir();
+    let _lock = host_platform::try_lock_host_state(&root.join("data/proxy-start.lock")).map_err(
+        |error| {
+            format!(
+                "Cannot lock proxy lifecycle ({error}). Inspect {} and retry stop.",
+                root.display()
+            )
+        },
+    )?;
+    let proxy = async {
+        if let Some(record) = owned_proxy()? {
+            host_lifecycle::service_process::stop(&record, force, 5).await?;
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        Ok::<_, Error>(())
+    };
+    let (proxy, nats) = tokio::join!(proxy, crate::coord_rooms::stop_managed(&root, force));
+    if proxy.is_err() || nats.is_err() {
+        let outcome = |error: Option<Error>| {
+            error.map_or("stopped".into(), |e| format!("stop unconfirmed ({e})"))
+        };
+        let command = host_lifecycle::recovery_command()?;
+        return Err(format!(
+            "Proxy {}. Managed NATS {}. Inspect {command} doctor and {command} coord status.",
+            outcome(proxy.err()),
+            outcome(nats.err())
+        )
+        .into());
     }
     Ok(())
 }
@@ -936,9 +1061,18 @@ pub(crate) fn diagnostic_commands(agent: Option<&str>) -> Value {
     guidance
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) mod guest_relay;
+
 pub(crate) async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Error> {
-    let mut observed = Box::pin(host_lifecycle::operate("status", Some(&agent.id))).await?;
+    let mut observed = Box::pin(host_lifecycle::runtime(agent)).await?;
+    observed["retained_incidents"] = crate::vm_incidents::owner_list(agent)
+        .unwrap_or_else(|error| json!({"status":"unavailable","error":error.to_string()}));
     observed["diagnostic_commands"] = diagnostic_commands(Some(&agent.name));
+    observed["client_observations"] = crate::client_observations::diagnose(
+        &host_platform::config_dir().join("agents").join(&agent.name),
+        observed["run_id"].as_str(),
+    );
     observed["kfence"] = crate::kernel_kfence::observe_guest_kfence(agent).await;
     let capture = crate::kernel_vmcore::observe(agent, &observed).await;
     observed["vmcore"] = capture;
@@ -970,6 +1104,36 @@ pub(crate) async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Err
     }
     #[cfg(target_os = "linux")]
     {
+        let status = host_platform::config_dir()
+            .join("agents")
+            .join(&agent.name)
+            .join("status");
+        // An offline backend may have no live observation. Match its retained
+        // host runtime record to the host-issued launch context before using it.
+        let saved_id = host_runs::id(&agent.name).ok();
+        let saved_run = host_runs::read(&agent.name).ok().flatten();
+        let recorded_generation = saved_id
+            .as_deref()
+            .and_then(|id| id.strip_prefix("safeyolo-"))
+            .filter(|generation| {
+                saved_run.as_ref().and_then(|run| run["run_id"].as_str()) == Some(*generation)
+            });
+        let live_run = observed["run_id"].as_str();
+        let mut relay = guest_relay::observe(&status, live_run.or(recorded_generation));
+        relay["run_source"] = json!(if live_run.is_some() {
+            "sandbox status"
+        } else if recorded_generation.is_some() {
+            "matching host runtime record and launch context"
+        } else {
+            "unknown"
+        });
+        observed["guest_proxy_relay"] = relay;
+        observed["worker_memory"] = crate::linux_host::worker_memory::diagnostics(&agent.name);
+        observed["previous_worker_memory"] = saved_run
+            .as_ref()
+            .map(|run| &run["previous_worker_memory"])
+            .cloned()
+            .unwrap_or(Value::Null);
         observed["shell"] = json!({"state":if observed["exec"]==true {"ready"} else {"unavailable"},"transport":"runsc exec in the recorded namespaces","evidence":"Derived from this status operation's exec observation; no separate shell probe was run."});
     }
     Ok(observed)
@@ -1066,7 +1230,11 @@ async fn run_named_lifecycle(
         proposed.dangerously_allow_unowned |= allow_unowned;
         let observed = host_lifecycle::runtime(agent).await?;
         if !host_lifecycle::reuses_current_launch(&observed) {
-            host_lifecycle::validate_start_launcher(&proposed, operation)?;
+            host_lifecycle::validate_start_launcher(
+                &proposed,
+                operation,
+                host_lifecycle::PolicySource::Saved,
+            )?;
             #[cfg(target_os = "macos")]
             crate::host_boot::warn_broad_shares(&proposed);
         }
@@ -1180,39 +1348,38 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             start_proxy().await?;
             print(&json!({"proxy_state":"running","already_ready":already_ready,"root":root}))?;
         }
-        [command, flag] if command == "stop" && flag == "--all" => {
-            let mut reports = Vec::new();
-            for agent in host_agents::list()? {
-                let result = host_lifecycle::stop(&agent, None).await?;
-                if result["runtime_state"] != "stopped" {
-                    return Err(format!(
-                        "Sandbox {} was not verified stopped. Inspect: {} agent diag {}",
-                        agent.name,
-                        host_lifecycle::current_instance_command()?,
-                        agent.name
-                    )
-                    .into());
+        [command, flags @ ..]
+            if command == "stop"
+                && flags
+                    .iter()
+                    .all(|flag| matches!(flag.as_str(), "--all" | "--force")) =>
+        {
+            let all = flags.iter().any(|flag| flag == "--all");
+            let force = flags.iter().any(|flag| flag == "--force");
+            let mut output = json!({"proxy_state":"stopped","nats_state":"stopped","agents":"unchanged","root":root});
+            if all {
+                let mut reports = Vec::new();
+                for agent in host_agents::list()? {
+                    let result = host_lifecycle::stop(&agent, None).await?;
+                    if result["runtime_state"] != "stopped" {
+                        return Err(format!(
+                            "Sandbox {} was not verified stopped. Inspect: {} agent diag {}",
+                            agent.name,
+                            host_lifecycle::current_instance_command()?,
+                            agent.name
+                        )
+                        .into());
+                    }
+                    reports.push(result);
                 }
-                reports.push(result);
+                output["agents"] = json!("stopped");
+                output["agent_results"] = json!(reports);
             }
-            stop_proxy().await?;
-            print(
-                &json!({"proxy_state":"stopped","agents":"stopped","agent_results":reports,"root":root}),
-            )?;
+            stop_services(force).await?;
+            print(&output)?;
         }
-        [command] if command == "stop" => {
-            stop_proxy().await?;
-            print(&json!({"proxy_state":"stopped","agents":"unchanged","root":root}))?;
-        }
-        [command] if command == "doctor" => {
-            let report = crate::host_doctor::report(&host_platform::config_path()).await;
-            let failed = report["exit_code"].as_i64().unwrap_or(1) as i32;
-            if crate::operator_output::json_requested() {
-                crate::operator_output::json(&report)?;
-            } else {
-                crate::host_doctor::show(&report);
-            }
-            return Ok(failed);
+        [command, options @ ..] if command == "doctor" => {
+            return crate::host_doctor::run(&host_platform::config_path(), options).await;
         }
         [command] if command == "status" => {
             let agents = host_lifecycle::operate("list", None).await.map_err(|error|
@@ -1242,6 +1409,9 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             return operator_agent::remove(rest).await;
         }
         [kind, operation, rest @ ..] if kind == "agent" && operation == "launch" => {
+            if let Some(code) = crate::project::launch(rest).await? {
+                return Ok(code);
+            }
             return crate::host_launch::run(rest).await;
         }
         [kind, operation, rest @ ..] if kind == "agent" && operation == "auth" => {
@@ -1327,6 +1497,18 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             let failed = result["ok"] == false;
             print(&result)?;
             return Ok(i32::from(failed));
+        }
+        [kind, group, op, name, rest @ ..]
+            if kind == "agent"
+                && group == "diagnostics"
+                && matches!(op.as_str(), "incidents" | "incident") =>
+        {
+            let selected = agent(name)?;
+            if op == "incidents" {
+                print(&crate::vm_incidents::owner_list(&selected)?)?;
+            } else {
+                print(&crate::vm_incidents::owner_read(&selected, rest)?)?;
+            }
         }
         [kind, group, op, name]
             if kind == "agent"
@@ -1674,3 +1856,7 @@ mod tests {
         let _ = hold.await;
     }
 }
+
+#[cfg(test)]
+#[path = "../component-tests/runtime/native_boot.rs"]
+mod boot_tests;

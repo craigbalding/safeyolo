@@ -51,7 +51,7 @@ Native assignment, publication, Factory-generated review, acceptance and
 recovery are implemented in [Factory work policy](../../proxy/src/factory/work.rs),
 [publication and generated requirements](../../proxy/src/coord_rooms/work/factory_policy.rs),
 [participant actions](../../proxy/src/coord_rooms/work/actions.rs),
-[native supervisor recovery](../../proxy/src/coord_supervisor/native.rs),
+[native supervisor recovery](../../proxy/coord-client/src/coord_supervisor/native.rs),
 [acceptance authority](../../proxy/src/coord_rooms/work/acceptance.rs) and
 [output ownership](../../proxy/src/coord_rooms/work/outputs.rs).
 Explicit further attempts use

@@ -65,6 +65,7 @@ pub(super) struct Recording {
     enabled_exchange: bool,
     state: Mutex<State>,
     connections: Mutex<Option<crate::connection_events::Flow>>,
+    pub(super) progress: std::sync::OnceLock<Arc<super::response_progress::Progress>>,
 }
 
 /// The service future owns this guard until a connection driver takes over.
@@ -90,6 +91,7 @@ impl Recording {
             request_id,
             enabled_exchange,
             connections: Mutex::new(None),
+            progress: Default::default(),
             state: Mutex::new(State {
                 record: Some(Record::default()),
                 deferred: false,
@@ -227,6 +229,9 @@ impl Recording {
         destination: &super::Destination,
         connect_request_id: Option<&str>,
     ) {
+        if let Some(id) = connect_request_id {
+            self.with_flow(|flow| flow.connect_request_id = Some(id.to_owned()));
+        }
         if destination.selected_ip.is_none() {
             return;
         }
@@ -244,18 +249,34 @@ impl Recording {
         }
     }
 
+    pub(super) fn with_flow(&self, update: impl FnOnce(&mut crate::connection_events::Flow)) {
+        if let Some(flow) = self
+            .connections
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            update(flow);
+        }
+    }
+
+    pub(super) fn failure(&self, stage: &'static str, category: &'static str, status: Option<u16>) {
+        self.with_flow(|flow| flow.failed(stage, category, status));
+    }
+
     pub(super) fn connection(
         &self,
         observation: &crate::traffic_view::UpstreamConnectionObservation,
     ) {
-        if let Some(flow) = self
-            .connections
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .as_mut()
-        {
+        self.with_flow(|flow| {
             flow.server_connection_id = Some(observation.id.to_string());
-        }
+            use crate::traffic_view::UpstreamRoute;
+            flow.route = Some(match observation.route {
+                UpstreamRoute::Direct => "direct",
+                UpstreamRoute::Parent => "parent",
+                UpstreamRoute::Provider => "provider",
+            });
+        });
         if observation.target.is_null() {
             return;
         }
@@ -514,6 +535,12 @@ impl Recording {
             .unwrap_or_else(|| crate::circuits::CircuitValue::Object(Default::default()));
         let attribution_status = attribution.status.map(audit::AttributionStatus::as_str);
         let evidence_owner = attribution.evidence_owner;
+        // Producer provenance comes only from the trusted current run attached
+        // to this connection, and only when its agent matches the resolved owner.
+        let producer = self
+            .identity
+            .current_agent_run()
+            .filter(|run| Some(run.agent.as_str()) == evidence_owner.as_deref());
         let trusted_transport_identity = attribution.trusted_transport_identity;
         let provenance_json = provenance
             .render_json(false)
@@ -536,6 +563,10 @@ impl Recording {
             "response_content_type": response_content_type,
             "response_headers_json": match record.head.as_ref() { Some(head) => headers_json(&head.pairs, success.then_some(self.request_id.as_str()), None), None => "[]".into() },
         })));
+        if let Some(run) = producer {
+            fields.insert("producer_id".into(), json!(run.agent_id));
+            fields.insert("producer_run_id".into(), json!(run.run_id));
+        }
         Ok(Some(QueuedRecord {
             metadata_encoding_error: record.metadata_encoding_error,
             metadata: std::mem::take(fields),

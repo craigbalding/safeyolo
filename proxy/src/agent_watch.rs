@@ -7,9 +7,9 @@ use serde_json::{Value, json};
 
 /// Project only a selected recipient's recorded cursor for an approved room.
 /// The checkpoint is recipient-writable evidence, never proof of consumption.
+/// The caller supplies activated agent metadata; launch identity is checked here.
 pub(crate) fn recipient_cursor(agent: &host_agents::Agent, room: &str) -> Value {
     let observe = || -> Result<Value, Error> {
-        host_agents::refresh(agent)?;
         let (config_path, path, protected) =
             coord_supervisor::host::paths(&host_platform::config_dir(), &agent.name);
         let config = coord_supervisor::Config::load(&config_path)?;

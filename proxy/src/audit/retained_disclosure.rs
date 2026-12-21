@@ -10,7 +10,7 @@ pub(crate) fn read(
 ) -> Value {
     let (path, settings) = writer.log_source();
     let pending = writer.wait_for_drain(std::time::Duration::from_millis(500));
-    let mut rows = Vec::new();
+    let mut rows = std::collections::VecDeque::new();
     let mut limitations = Vec::new();
     if !matches!(pending, Ok(true)) {
         limitations.push("audit queue freshness could not be established");
@@ -75,10 +75,11 @@ pub(crate) fn read(
                 safeyolo_audit_log::system_record(&row, &scope.system_categories)
             };
             if let Some(selected) = selected {
-                retained_bytes += selected.to_string().len();
-                rows.push(selected);
+                let bytes = selected.to_string().len();
+                retained_bytes += bytes;
+                rows.push_back((bytes, selected));
                 while rows.len() > 2000 || retained_bytes > 3 * 1024 * 1024 {
-                    retained_bytes -= rows.remove(0).to_string().len();
+                    retained_bytes -= rows.pop_front().expect("retained row").0;
                     omitted += 1;
                 }
             }
@@ -92,6 +93,7 @@ pub(crate) fn read(
     if omitted > 0 {
         limitations.push("authorized results exceeded the collection row or byte limit");
     }
+    let rows: Vec<_> = rows.into_iter().map(|(_, row)| row).collect();
     limitations.sort();
     limitations.dedup();
     json!({"source":"audit","status":if readable_files == 0 {"unavailable"} else if limitations.is_empty(){"complete_retained_search"}else{"incomplete_search"},

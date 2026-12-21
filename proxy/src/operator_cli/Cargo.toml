@@ -6,8 +6,12 @@ rust-version = "1.94"
 publish = false
 license-file = "../../../LICENSE"
 
+[features]
+default = ["operator-output"]
+operator-output = ["dep:safeyolo-audit-log"]
+
 [dependencies]
-safeyolo-audit-log = { path = "../audit" }
+safeyolo-audit-log = { path = "../audit", default-features = false, optional = true }
 shlex = "2"
 time = { version = "0.3", features = ["formatting"] }
 libc = "0.2"
@@ -20,6 +24,10 @@ serde_json = { version = "1", features = ["preserve_order"] }
 [[test]]
 name = "terminal_input"
 path = "../../component-tests/operator_cli_terminal.rs"
+
+[[test]]
+name = "operator_contract"
+path = "../../component-tests/operator_cli_contract.rs"
 
 [dev-dependencies]
 proc-macro2 = { version = "1", features = ["span-locations"] }

@@ -129,6 +129,8 @@ pub enum BroaderBound {
     Filesystem,
     Registry,
     NetworkIpc,
+    /// Linux outbound TCP, UDP and ICMP echo in the host network namespace.
+    LinuxOrdinaryOutbound,
     DelegatedServices,
     /// Linux: shared host PID namespace, including background descendants
     /// tracked by the private cgroup after their launcher exits.

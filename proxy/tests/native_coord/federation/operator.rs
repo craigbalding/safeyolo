@@ -45,7 +45,7 @@ async fn denied(client: &Client, tool: &str, args: Value, status: &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires pinned NATS; two independently initialized native owners"]
-async fn remote_saved_deciding_authority_preserves_the_canonical_pending_record() {
+async fn remote_decisions_use_activated_authority_and_preserve_pending_on_failed_reload() {
     let nats = std::env::var("SAFEYOLO_COORD_NATS_BINARY").unwrap();
     let retained = tempfile::Builder::new()
         .prefix("saved-reviewer-")
@@ -106,7 +106,7 @@ async fn remote_saved_deciding_authority_preserves_the_canonical_pending_record(
             .unwrap()["status"],
         "pending"
     );
-    let canonical = || -> String {
+    let canonical = |id: &str| -> String {
         rusqlite::Connection::open(b.join("data/approvals.sqlite3"))
             .unwrap()
             .query_row(
@@ -116,7 +116,7 @@ async fn remote_saved_deciding_authority_preserves_the_canonical_pending_record(
             )
             .unwrap()
     };
-    let before = canonical();
+    let before = canonical(id);
     let source = fs::read_to_string(b.join("policy.toml")).unwrap();
     let mut narrow = proposal;
     narrow["expected_revision"] = deciding["revision"].clone();
@@ -158,13 +158,34 @@ async fn remote_saved_deciding_authority_preserves_the_canonical_pending_record(
             document["approval_delegations"]["deciding"] = toml_edit::value(narrowed.to_string());
         }
         fs::write(b.join("policy.toml"), document.to_string()).unwrap();
-        for decision in ["reject", "approve", "defer"] {
-            let error = remote.call("resolve_approval", &json!({"approval_id":id,"delegation":"deciding","option":"run","decision":decision})).await.unwrap_err().to_string();
-            assert!(error.contains("409"), "{change}/{decision}: {error}");
-            assert_eq!(canonical(), before, "{change}/{decision}");
-        }
+        assert_eq!(
+            remote
+                .call("read_approval", &json!({"approval_id":id}))
+                .await
+                .unwrap()["status"],
+            "pending"
+        );
+        let pending = remote.call("list_approvals", &json!({})).await.unwrap();
+        assert!(
+            pending["approvals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|view| view["approval_id"] == id)
+        );
+        assert_eq!(remote.call("resolve_approval", &json!({"approval_id":id,"delegation":"deciding","option":"run","decision":"defer"})).await.unwrap()["status"], "pending");
+        assert_eq!(canonical(id), before, "{change}");
     }
-    fs::write(b.join("policy.toml"), source).unwrap();
+    let invalid = format!("{source}\n[invalid");
+    fs::write(b.join("policy.toml"), &invalid).unwrap();
+    assert!(proxies[1].reload_policy_if_changed().await.is_err());
+    assert_eq!(
+        remote
+            .call("read_approval", &json!({"approval_id":id}))
+            .await
+            .unwrap()["status"],
+        "pending"
+    );
     assert_eq!(
         remote
             .call(
@@ -175,8 +196,65 @@ async fn remote_saved_deciding_authority_preserves_the_canonical_pending_record(
             .unwrap()["status"],
         "pending"
     );
-    assert_eq!(canonical(), before);
+    assert_eq!(canonical(id), before);
     assert_eq!(remote.call("resolve_approval", &json!({"approval_id":id,"delegation":"deciding","option":"run","decision":"reject"})).await.unwrap()["status"], "rejected");
+    assert_eq!(fs::read_to_string(b.join("policy.toml")).unwrap(), invalid);
+    fs::write(b.join("policy.toml"), &source).unwrap();
+
+    let pending = alice.call("request_room_access", &json!({"room_name":"target","permissions":["receive"],"operation_id":"active-approve"})).await.unwrap();
+    let id = pending["approval_id"].as_str().unwrap();
+    let mut document: toml_edit::DocumentMut = source.parse().unwrap();
+    document["approval_delegations"]
+        .as_table_like_mut()
+        .unwrap()
+        .remove("deciding");
+    fs::write(b.join("policy.toml"), document.to_string()).unwrap();
+    // The deliberate approval write activates the saved removal. Its response
+    // is withheld at the existing disclosure recheck; the decision is retained.
+    let error = remote
+        .call(
+            "resolve_approval",
+            &json!({"approval_id":id,"delegation":"deciding","option":"run","decision":"approve"}),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("403"), "{error}");
+    let mut approved: Value = serde_json::from_str(&canonical(id)).unwrap();
+    assert_eq!(approved["status"], "approved");
+    // The background delivery worker and broker acknowledgment can land after
+    // the decision. Compare all other fields, and require observed delivery
+    // metadata (`stream_sequence` and `expires_at`) to stay fixed once set.
+    let approved_delivery = approved["result_delivery"].as_object_mut().unwrap();
+    let mut published_sequence = approved_delivery.remove("stream_sequence").unwrap();
+    let mut delivery_expires_at = approved_delivery.remove("expires_at").unwrap();
+    denied(&remote, "read_approval", json!({"approval_id":id}), "404").await;
+    for decision in ["approve", "reject", "defer"] {
+        denied(
+            &remote,
+            "resolve_approval",
+            json!({"approval_id":id,"delegation":"deciding","option":"run","decision":decision}),
+            "409",
+        )
+        .await;
+        let mut current: Value = serde_json::from_str(&canonical(id)).unwrap();
+        let delivery = current["result_delivery"].as_object_mut().unwrap();
+        let sequence = delivery.remove("stream_sequence").unwrap();
+        let expires_at = delivery.remove("expires_at").unwrap();
+        assert_eq!(current, approved);
+        if published_sequence.is_null() {
+            assert!(sequence.is_null() || sequence.as_u64().is_some_and(|value| value > 0));
+            published_sequence = sequence;
+        } else {
+            assert_eq!(sequence, published_sequence);
+        }
+        if delivery_expires_at.is_null() {
+            assert!(expires_at.is_null() || expires_at.as_i64().is_some_and(|value| value > 0));
+            delivery_expires_at = expires_at;
+        } else {
+            assert_eq!(expires_at, delivery_expires_at);
+        }
+    }
     for proxy in proxies {
         proxy.shutdown().await;
     }
@@ -280,7 +358,7 @@ independent=true
     let alice = client(&b, "alice", false);
     let carol = client(&b, "carol", false);
     let factory_action = |id: &str, action: Value| {
-        json!({"operation_id":id,"grant":"incident","instance_id":b_id,
+        json!({"purpose":"Inspect target support state","operation_id":id,"grant":"incident","instance_id":b_id,
         "target_id":ALICE,"expected_run":generation,"operation":action})
     };
     let direction = json!({"action":"factory_direction","factory":"selected","snapshot_id":snapshot,"kind":"DIRECTION","text":"Progress the original assigned task and preserve independent review."});

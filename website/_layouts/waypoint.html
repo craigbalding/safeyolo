@@ -21,12 +21,12 @@ layout: default
   <div class="wrap withmap">
     <div class="body">
 {{ content }}
-      <div class="nextup">
+      <div class="nextup" data-pagefind-ignore>
         <div><span>Next on the journey</span><br><a href="{{ page.next.url }}">{{ page.next.title }}</a></div>
         <span>{{ page.next.blurb }}</span>
       </div>
     </div>
-    <aside>
+    <aside data-pagefind-ignore>
       <div class="map-frame">{% include map.html %}</div>
       <p>Parts this waypoint uses are highlighted. Select one to see how it works.</p>
     </aside>

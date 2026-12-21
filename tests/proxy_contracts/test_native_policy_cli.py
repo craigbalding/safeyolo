@@ -18,6 +18,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import tomllib
@@ -349,9 +350,9 @@ class NativeInstance:
         self.port = marker["admin_port"]
         self.token = (root / settings.get("admin_api_token_file", "data/admin_token")).read_text().strip()
 
-    def cli(self, *arguments, timeout=15):
+    def cli(self, *arguments, timeout=15, json_output=True):
         return subprocess.run(
-            [str(self.root / "bin/safeyolo"), "--instance-dir", str(self.root), "--json", *arguments],
+            [str(self.root / "bin/safeyolo"), "--instance-dir", str(self.root), *(["--json"] if json_output else []), *arguments],
             cwd=self.root.parent, env=self.environment, capture_output=True, text=True, timeout=timeout,
         )
 
@@ -390,7 +391,7 @@ class NativeInstance:
 
     def context(self, operation, agent="alice", *arguments):
         result = self.cli("test-context", operation, "--socket", self.paths[agent],
-                          "--token-file", str(self.root / "data/agent_token"), *arguments)
+                          "--token-file", str(self.root / "data/agent_token"), *arguments, json_output=False)
         assert result.returncode == 0, result.stderr
         return json.loads(result.stdout)
 
@@ -398,14 +399,15 @@ class NativeInstance:
 @contextmanager
 def native_instance(directory, source=DENY, *, services=False, parent_proxy=None, agent_api=False,
                     capture=False, extra_config="", platform_assets=None, agent_addresses=None, service_sources=None,
-                    source_fixture=False):
+                    source_fixture=False, link_binaries=False, guest_assets=True, guest_binaries=GUEST_BINARIES,
+                    admin_port=0):
     artifacts, guest_artifacts, profile = native_inputs()
     root = directory / "installed"
     installation_started = time.monotonic()
     installation_seconds = readiness_seconds = teardown_started = None
     try:
         bundle = os.environ.get("SAFEYOLO_NATIVE_BUNDLE")
-        inputs = ["--bundle", bundle] if bundle else [
+        inputs = [] if source_fixture else ["--bundle", bundle] if bundle else [
             "--artifacts", str(artifacts),
             "--guest-artifacts", str(guest_artifacts),
             "--runtime-artifacts", str(Path(shutil.which("tmux")).parent), "--profile", profile,
@@ -419,13 +421,26 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
         else:
             inputs += ["--no-guest-download"]
         if source_fixture:
+            def stage_binary(source, destination):
+                # Read-only fixture binaries can share disk blocks with their
+                # matching producer. Keep ordinary copies for fixtures that
+                # mutate executables, and for inputs on another filesystem.
+                if link_binaries and sys.platform != "darwin" and source.stat().st_dev == destination.parent.stat().st_dev:
+                    os.link(source, destination)
+                else:
+                    shutil.copy2(source, destination)
+                    if link_binaries and sys.platform == "darwin":
+                        # Darwin has no /proc/PID/exe running-image handle.
+                        # Keep a private, read-only copy for path/digest checks.
+                        destination.chmod(destination.stat().st_mode & ~0o222)
+
             # A controlled guest transport needs native commands and source
             # assets, but consumes neither an installed package nor runsc.
             subprocess.run([str(artifacts / "safeyolo"), "--dangerously-allow-root", "--instance-dir", str(root), "init"],
                            check=True, capture_output=True, timeout=15)
             (root / "bin").mkdir()
             for binary in HOST_BINARIES:
-                shutil.copy2(artifacts / binary, root / "bin" / binary)
+                stage_binary(artifacts / binary, root / "bin" / binary)
             assets = root / "assets"
             shutil.copytree(REPO / "contrib", assets / "contrib")
             shutil.copytree(REPO / "cli/src/safeyolo/agent_context/skills", assets / "skills")
@@ -433,14 +448,15 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
             (assets / "docs").mkdir()
             shutil.copy2(REPO / "docs/AGENTS.md", assets / "docs/AGENTS.md")
             shutil.copy2(REPO / "repo-map.toml", assets / "repo-map.toml")
-            (assets / "guest").mkdir()
-            for binary in GUEST_BINARIES:
-                for suffix in ("", ".version", ".sha256"):
-                    shutil.copy2(guest_artifacts / (binary + suffix), assets / "guest" / (binary + suffix))
-            for asset in ("guest-init", "guest-init-static", "guest-init-per-run",
-                          "guest-proxy-forwarder", "guest-shell-bridge", "guest-desktop"):
-                shutil.copy2(REPO / "cli/src/safeyolo" / (asset + ".sh"), assets / "guest" / asset)
-            shutil.copy2(REPO / "guest/rootfs/safeyolo-sudo", assets / "guest/guest-sudo")
+            if guest_assets:
+                (assets / "guest").mkdir()
+                for binary in guest_binaries:
+                    for suffix in ("", ".version", ".sha256"):
+                        stage_binary(guest_artifacts / (binary + suffix), assets / "guest" / (binary + suffix))
+                for asset in ("guest-init", "guest-init-static", "guest-init-per-run",
+                              "guest-proxy-forwarder", "guest-shell-bridge", "guest-desktop"):
+                    shutil.copy2(REPO / "cli/src/safeyolo" / (asset + ".sh"), assets / "guest" / asset)
+                shutil.copy2(REPO / "guest/rootfs/safeyolo-sudo", assets / "guest/guest-sudo")
         else:
             installation = subprocess.run(
                 [str(REPO / "scripts/install_native.sh"), "--instance-dir", str(root), "--command-dir", str(root / "commands"), "--yes", *inputs],
@@ -467,7 +483,7 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
             paths = {name: str(Path(sockets) / f"{name}.sock") for name in ("alice", "bob")}
             if agent_addresses is not None:
                 paths = {name: str(Path(sockets) / f"{name}.sock") for name in agent_addresses}
-            configuration = (f'admin_port = 0\nflow_store_enabled = {str(capture).lower()}\n'
+            configuration = (f'admin_port = {admin_port}\nflow_store_enabled = {str(capture).lower()}\n'
                              f'agent_api_enabled = {str(services or agent_api).lower()}\n')
             if parent_proxy:
                 configuration += f'parent_proxy = {json.dumps(parent_proxy)}\n'
@@ -491,6 +507,9 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
                                SAFEYOLO_NATIVE_CONFIG_PATH=str(root / "config.toml"),
                                SAFEYOLO_NATIVE_WORKING_DIRECTORY=str(root),
                                SAFEYOLO_DATA_DIR=str(root / "unused-legacy-data"))
+            if platform_assets is not None:
+                # Installed guest journeys also use host account/namespace tools.
+                environment["PATH"] += os.pathsep + os.defpath
             # Retain proxy and CA variables. This fixture needs no installed host
             # identity, extra events listener, Python launcher or external parent.
             for key in ("PYTHONPATH", "SAFEYOLO_CLI_PYTHON", "SAFEYOLO_OPERATOR_INSTANCE_ID_FILE",
@@ -527,9 +546,10 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
         # The process fixture stops the proxy before these owned copies are
         # removed. Cover installation/startup failures too; retain diagnostics
         # and artifact identity sidecars, not repeated executable copies.
-        for binary in (*HOST_BINARIES, "tmux", "watch-backlog-factory"):
-            (root / "bin" / binary).unlink(missing_ok=True)
-        (root / "libexec/tmux").unlink(missing_ok=True)
+        if platform_assets is None:
+            for binary in (*HOST_BINARIES, "tmux", "watch-backlog-factory"):
+                (root / "bin" / binary).unlink(missing_ok=True)
+            (root / "libexec/tmux").unlink(missing_ok=True)
         # Proxy-only fixtures have no guest that could still use these bytes.
         # Retain runtime payloads for guest-bearing fixtures and their cleanup.
         if not (root / "agents").exists():
@@ -537,8 +557,9 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
                 (root / "libexec" / binary).unlink(missing_ok=True)
             shutil.rmtree(root / "libexec/gvisor-bin", ignore_errors=True)
             shutil.rmtree(root / "lib", ignore_errors=True)
-        for binary in GUEST_BINARIES:
-            (root / "assets/guest" / binary).unlink(missing_ok=True)
+        if platform_assets is None:
+            for binary in GUEST_BINARIES:
+                (root / "assets/guest" / binary).unlink(missing_ok=True)
         # Pytest retains these phase observations in the existing JUnit output.
         # A failed startup has no measured normal teardown boundary.
         print("native-instance-timing " + json.dumps({
@@ -696,8 +717,10 @@ def test_installed_lab_stages_skills_without_the_optional_python_checker(tmp_pat
         assert (staged / "safeyolo/SKILL.md").is_file(), (result.stdout, result.stderr)
         assert (staged / "safeyolo/SKILL.md").read_bytes() == instructions
         host_client = Path("safeyolo/scripts/host-operation.py")
-        assert {path.relative_to(staged) for path in staged.rglob("*.py")} == {host_client}
+        cargo_client = Path("safeyolo/scripts/cargo-managed.py")
+        assert {path.relative_to(staged) for path in staged.rglob("*.py")} == {host_client, cargo_client}
         assert (staged / host_client).read_bytes() == (skill / "scripts/host-operation.py").read_bytes()
+        assert (staged / cargo_client).read_bytes() == (skill / "scripts/cargo-managed.py").read_bytes()
         assert not (staged / "safeyolo/references/github-checks.md").exists()
         assert (staged / "safeyolo-lab-controller/scripts/safeyolo-lab").is_file()
         assert (home / ".agents/skills/safeyolo").readlink() == Path("/safeyolo/skills/safeyolo")
@@ -1268,7 +1291,7 @@ token="synthetic-vault-reference"
         assert authorization.returncode == 0, authorization.stderr
         assert json.loads(authorization.stdout)["services"]["github"]["routes"] == []
 
-        routes = [{"methods": ["GET"], "path": "/repos/owner/repository/issues/*"}]
+        routes = [{"endpoint": "api", "methods": ["GET"], "path": "/repos/owner/repository/issues/*"}]
         service["capabilities"]["read_example_issues"] = {"routes": routes}
         (user / "github.yaml").write_text(json.dumps(service))
         deadline = time.monotonic() + 4
@@ -1288,7 +1311,8 @@ token="synthetic-vault-reference"
         github = json.loads(authorization.stdout)["services"]["github"]
         assert {key: github[key] for key in ("host", "capability", "credential", "routes")} == {
             "host": "api.github.com", "capability": "read_example_issues",
-            "credential": "synthetic-vault-reference", "routes": routes,
+            "credential": "synthetic-vault-reference",
+            "routes": [{"methods": ["GET"], "path": "/repos/owner/repository/issues/*"}],
         }
 
 
@@ -1374,16 +1398,15 @@ def test_native_check_rejects_replaced_policy_fields(tmp_path, old_field):
 
 def test_installed_config_help_and_named_diagnostics(tmp_path):
     with native_instance(tmp_path, agent_api=True) as instance:
-        contract = json.loads((REPO / "proxy/operator-cli.json").read_text())
         overview = instance.cli("--help")
         assert overview.returncode == 0, overview.stderr
-        assert overview.stdout == contract["outputs"]["help"]["--help"]
+        assert "Start here" in overview.stdout and "test-context" in overview.stdout
         for arguments, discovery in (
-            (("helpers", "--help"), "test-context --help"),
-            (("test-context", "--help"), "trusted listener"),
+            (("helpers", "--help"), "test-context"),
+            (("test-context", "--help"), "receiving listener establishes the request identity"),
         ):
             result = instance.cli(*arguments)
-            assert result.returncode == 0 and discovery in result.stdout
+            assert result.returncode == 0 and discovery in " ".join(result.stdout.split())
             assert "addon" not in result.stdout.lower()
         checked = instance.cli("config", "check", str(instance.root / "config.toml"))
         assert checked.returncode == 0, checked.stderr
@@ -1763,7 +1786,7 @@ def test_installed_context_formatter_atomic_watched_file(tmp_path):
         fields = ["--run", "native", "--agent", "alice", "--role", "tester", "--suite", "policy",
                   "--subject", "context", "--step", "one", "--test", "atomic", "--intent", "observe",
                   "--expect", "complete", "--field", "zeta=last", "--field", "alpha=first"]
-        initial = instance.cli("test-context", *fields, "--write", str(destination))
+        initial = instance.cli("test-context", *fields, "--write", str(destination), json_output=False)
         assert initial.returncode == 0, initial.stderr
         old = initial.stdout.strip()
         assert old == "run=native;agent=alice;role=tester;suite=policy;subject=context;step=one;test=atomic;intent=observe;expect=complete;alpha=first;zeta=last"
@@ -1771,7 +1794,7 @@ def test_installed_context_formatter_atomic_watched_file(tmp_path):
         new_fields = ["two" if value == "one" else value for value in fields]
         new = old.replace("step=one", "step=two")
         with ThreadPoolExecutor(max_workers=1) as executor:
-            updating = executor.submit(instance.cli, "test-context", *new_fields, "--write", str(destination))
+            updating = executor.submit(instance.cli, "test-context", *new_fields, "--write", str(destination), json_output=False)
             while not updating.done():
                 seen.add(destination.read_text())
             result = updating.result()
@@ -1779,23 +1802,23 @@ def test_installed_context_formatter_atomic_watched_file(tmp_path):
         seen.add(destination.read_text())
         assert seen <= {old, new} and destination.read_text() == new
         # The formatter round-trip and header form preserve every supported pair.
-        header = instance.cli("test-context", *new_fields, "--header")
+        header = instance.cli("test-context", *new_fields, "--header", json_output=False)
         assert header.returncode == 0 and header.stdout.strip() == "X-SafeYolo-Test-Context: " + new
         destination.parent.chmod(0o500)
         try:
-            rejected = instance.cli("test-context", *fields, "--write", str(destination))
+            rejected = instance.cli("test-context", *fields, "--write", str(destination), json_output=False)
             assert rejected.returncode != 0 and "Permission denied" in rejected.stderr
             assert destination.read_text() == new
         finally:
             destination.parent.chmod(0o700)
-        rejected = instance.cli("test-context", *fields, "--run", "duplicate", "--write", str(destination))
-        assert rejected.returncode != 0 and "duplicate" in rejected.stderr and destination.read_text() == new
+        rejected = instance.cli("test-context", *fields, "--run", "duplicate", "--write", str(destination), json_output=False)
+        assert rejected.returncode != 0 and "Duplicate option --run." in rejected.stderr and destination.read_text() == new
 
 
 @pytest.mark.parametrize("fields,message", [
-    (["--run", "native"], "missing required context field(s): agent"),
+    (["--run", "native"], "test-context requires --agent."),
     (["--run", "native", "--agent", "alice", "--intent", "two words"], "outside [A-Za-z0-9_.:-]"),
-    (["--run", "one", "--run", "two", "--agent", "alice"], "duplicate context key: run"),
+    (["--run", "one", "--run", "two", "--agent", "alice"], "Duplicate option --run."),
     (["--run", "native", "--agent", "alice", "--field", "extra=one", "--field", "extra=two"], "duplicate context key: extra"),
     (["--run", "native", "--agent", "alice", "--field", "role=reader"], "use --role"),
 ])
@@ -1807,7 +1830,7 @@ def test_installed_context_invalid_input_keeps_previous_file(tmp_path, fields, m
     destination = tmp_path / "watched-context"
     destination.write_text("run=previous;agent=alice")
     result = subprocess.run(
-        [str(executable), "--instance-dir", str(root), "--json", "test-context", *fields,
+        [str(executable), "--instance-dir", str(root), "test-context", *fields,
          "--write", str(destination)],
         cwd=tmp_path, capture_output=True, text=True, timeout=15,
     )

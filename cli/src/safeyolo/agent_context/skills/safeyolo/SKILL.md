@@ -1,6 +1,6 @@
 ---
 name: safeyolo
-description: Help the operator use SafeYOLO and complete product tasks, including creating or launching agents, granting peer support, configuring workers, sharing guest services with agents or operators, connecting services, discovering capabilities, changing policy through its approval owner, and coordinating work. Use on the first report of a failing SafeYOLO command or instance, even when the operator does not ask for troubleshooting. Also use for proxy/TLS failures; non-HTTP transports, UDP media, relays or gateways; policy or credential blocks; HTTP 403/428/429/503/508 or X-Blocked-By responses; surprising guest package, sudo, setpriv, apt, apk, pip, or mise behavior; debugger/profiler denials; recovery shells; guest-browser and desktop use; Agent API flows, budgets, circuit breakers and approvals; and sandbox introspection. Do not invoke merely because the repository is SafeYOLO, or for ordinary healthy sandbox commands, routine factory handoffs, or GitHub App Connector work already specified by injected instructions.
+description: Help the operator use SafeYOLO and complete product tasks, including creating or launching agents, granting peer support, configuring workers, sharing guest services with agents or operators, connecting services, discovering capabilities, changing policy through its approval owner, and coordinating work. Use on the first report of a failing SafeYOLO command or instance, even when the operator does not ask for troubleshooting. Also use for proxy/TLS failures; non-HTTP transports, UDP media, relays or gateways; policy or credential blocks; HTTP 401/403/407/428/429/502/503/504/508 or X-Blocked-By responses; surprising guest package, sudo, setpriv, apt, apk, pip, or mise behavior; debugger/profiler denials; recovery shells; guest-browser and desktop use; Agent API flows, budgets, circuit breakers and approvals; and sandbox introspection. Do not invoke merely because the repository is SafeYOLO, or for ordinary healthy sandbox commands, routine factory handoffs, or GitHub App Connector work already specified by injected instructions.
 ---
 
 # Help the operator use SafeYOLO
@@ -132,6 +132,10 @@ do not reload Coord or GitHub references already supplied by the role contract.
    `agent.api_response` refusal or `blocked_by: agent-api` does not identify a
    network-policy cause. A `complete` search does not establish a root cause;
    empty, pending, incomplete, refused and unavailable evidence have limits.
+   For an unfinished turn, check `pending_request` in the matching
+   `/explain` response. Compare the recorded progress with your client's
+   completion event. A CONNECT 200 can precede a TLS failure. Check the
+   recorded hop before changing trust settings.
 5. Separate diagnosis from recovery and replay. Diagnosis never retries the
    original operation, approves recovery or advances an attention cursor.
    Before repeating an uncertain send, inspect canonical retained history.
@@ -241,7 +245,10 @@ edge in the current one.
 2. At each `evidence` node, state which endpoint, probe, or operator command
    yields the value I'm reading. For executable acceptance evidence, obey its
    `tool` trust and invocation annotation.
-3. Follow `implies` / `rules_out` edges by the evidence value.
+3. Follow `implies` / `rules_out` edges by the evidence value. For
+   `when: triage`, follow only edges whose `to` matches a `/trace` entry's
+   `node` for the selected step. A trace-wide `cls.trace_truncated` takes
+   precedence. Describe uncovered evidence separately.
 4. At a `conclusion` or `operator_ask`, stop graph traversal. Carry any required
    operator step into the task handoff above; continue after it is resolved.
 5. **Graph gap:** if the evidence is not covered by an outgoing edge,

@@ -663,3 +663,188 @@ fn per_file_stat_failure_is_omitted_then_remains_an_ordered_file_problem() {
     assert!(matches!(problems[0].kind, ProblemKind::Io(_)));
     assert_eq!(calls, [path]);
 }
+
+#[test]
+fn explicit_origins_scope_credentials_and_agent_capabilities() {
+    let (_root, builtin, user) = directories();
+    std::fs::write(
+        builtin.join("mixed.yaml"),
+        r#"
+schema_version: 1
+name: mixed
+auth: {type: bearer}
+endpoints:
+  api: {origin: "https://Example.test", credential: inject}
+  stream: {origin: "wss://example.test:8082", credential: none}
+capabilities:
+  use:
+    routes:
+      - {endpoint: api, methods: [GET], path: /read}
+      - {endpoint: stream, methods: [GET], path: /stream}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        builtin.join("other.yaml"),
+        r#"
+schema_version: 1
+name: other
+auth: {type: bearer}
+endpoints:
+  api: {origin: "https://example.test:8443", credential: inject}
+capabilities:
+  use:
+    routes:
+      - {endpoint: api, methods: [GET], path: /read}
+"#,
+    )
+    .unwrap();
+    let registry = Arc::new(Registry::from_directories(&builtin, &user).unwrap());
+    let policy = crate::policy::Policy::parse_with_registry_at(
+        r#"
+[service_endpoints]
+"https://example.test" = "mixed"
+"wss://example.test:8082" = "mixed"
+"https://example.test:8443" = "other"
+
+[agents.alice.services.mixed]
+capability = "use"
+token = "first"
+
+[agents.bob.services.other]
+capability = "use"
+token = "second"
+"#,
+        crate::policy::Format::Toml,
+        Some(registry),
+        0.0,
+    )
+    .unwrap();
+    let gateway = policy.gateway().unwrap();
+    let token = |agent: &str| {
+        gateway
+            .tokens
+            .iter()
+            .find(|binding| binding.agent == agent)
+            .unwrap()
+            .token
+            .expose_secret()
+    };
+    let select = |agent: &str, origin: &str, path: &str, token: Option<&str>| {
+        let headers = token
+            .map(|token| vec![("Authorization".into(), format!("Bearer {token}"))])
+            .unwrap_or_default();
+        gateway.select(GatewayRequest {
+            identity: TrustedIdentity::Agent(agent),
+            host: "example.test",
+            origin: Some(origin),
+            route_mode: RouteMode::CompiledPolicy(&policy),
+            request: ContractRequest {
+                method: "GET",
+                target: path,
+                headers: &headers,
+                body: &[],
+            },
+        })
+    };
+    let default = canonical_origin("https://Example.test").unwrap();
+    assert_eq!(default, "https://example.test:443");
+    assert!(
+        matches!(select("alice", &default, "/read", Some(token("alice"))),
+        GatewayDecision::Selected { credential } if credential.vault_token == "first" && credential.auth_kind.is_some())
+    );
+    assert!(
+        matches!(select("bob", "https://example.test:8443", "/read", Some(token("bob"))),
+        GatewayDecision::Selected { credential } if credential.vault_token == "second")
+    );
+    assert!(
+        matches!(select("alice", "wss://example.test:8082", "/stream", None),
+        GatewayDecision::Selected { credential } if credential.auth_kind.is_none())
+    );
+    for (agent, origin, path, token) in [
+        ("bob", "wss://example.test:8082", "/stream", None),
+        ("alice", "wss://example.test:8082", "/read", None),
+        (
+            "alice",
+            "wss://example.test:8082",
+            "/stream",
+            Some(token("bob")),
+        ),
+        (
+            "alice",
+            "https://example.test:8443",
+            "/read",
+            Some(token("alice")),
+        ),
+        (
+            "alice",
+            "https://example.test:8082",
+            "/stream",
+            Some(token("alice")),
+        ),
+        (
+            "alice",
+            "wss://example.test:443",
+            "/stream",
+            Some(token("alice")),
+        ),
+        (
+            "alice",
+            "http://example.test:443",
+            "/read",
+            Some(token("alice")),
+        ),
+    ] {
+        assert!(matches!(
+            select(agent, origin, path, token),
+            GatewayDecision::Deny { .. }
+        ));
+    }
+}
+
+#[test]
+fn endpoint_origins_validate_before_catalogue_publication() {
+    for (input, expected) in [
+        ("https://Example.test/", "https://example.test:443"),
+        ("ws://example.test", "ws://example.test:80"),
+        ("wss://[::1]:8443", "wss://[::1]:8443"),
+    ] {
+        assert_eq!(canonical_origin(input).unwrap(), expected);
+    }
+    for input in [
+        "example.test",
+        "ftp://example.test",
+        "https://user@example.test",
+        "https://example.test/path",
+        "https://example.test?query=1",
+        "https://example.test:0",
+        "https://example.test:65536",
+    ] {
+        assert!(canonical_origin(input).is_err(), "{input}");
+    }
+    let definition = |endpoints: Value| {
+        json!({
+            "schema_version":1, "name":"scoped", "endpoints":endpoints,
+            "capabilities":{"reader":{"routes":[{"endpoint":"api","methods":["GET"],"path":"/read"}]}}
+        })
+    };
+    for endpoints in [
+        json!({}),
+        json!({"api":{"origin":"https://example.test","credential":"inject"}}),
+        json!({"api":{"origin":"https://example.test","credential":"none"},
+               "duplicate":{"origin":"https://EXAMPLE.test:443/","credential":"none"}}),
+    ] {
+        assert!(ServiceDefinition::from_value(definition(endpoints)).is_err());
+    }
+}
+
+#[test]
+fn bundled_service_definitions_load_with_endpoint_routes() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../cli/src/safeyolo/services");
+    let user = tempfile::tempdir().unwrap();
+    let registry = Registry::from_directories(&path, user.path()).unwrap();
+    assert_eq!(
+        registry.services["github"].endpoints["api"].origin,
+        "https://api.github.com:443"
+    );
+}

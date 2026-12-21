@@ -108,6 +108,7 @@ impl Fixture {
                     .unwrap(),
             ),
             action,
+            work_link_sha256: None,
             untrusted_rationale: "fixture".into(),
         };
         serde_json::to_vec(&SignedRequest::sign(request, "key".into(), &self.key)).unwrap()
@@ -544,6 +545,7 @@ fn installed_enrolment_runs_inspection_and_staging_and_recovers_preparation() {
                 expires_at: enrolled.request.expires_at,
                 expected: Some(target.request_revisions(issuer, "task", &action).unwrap()),
                 action,
+                work_link_sha256: None,
                 untrusted_rationale: "native enrolment regression".into(),
             },
             enrolled.request.key_id.clone(),
@@ -1002,6 +1004,7 @@ fn fixture(jobs: u64, output_bytes: u64) -> Fixture {
             bubblewrap,
             cgroup: cgroup.clone(),
             executable_bytes: 32 * 1024 * 1024,
+            rust_build: None,
         }),
         #[cfg(target_os = "macos")]
         native: NativeRuntime::Macos(MacRuntime {
@@ -1036,6 +1039,145 @@ fn fixture(jobs: u64, output_bytes: u64) -> Fixture {
     };
     fixture.assert_no_side_effects();
     fixture
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires the native Linux fixture with bubblewrap and delegated cgroup v2"]
+fn installed_diagnostic_grants_expire_and_standing_grants_follow_the_agent() {
+    let mut f = fixture(12, 64 * 1024);
+    let config = f.root.join("target.json");
+    let mut settings: Configuration = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    let scope = settings.target.issuers["issuer"].authority.grants["grant"].clone();
+    let public = f.root.join("test-public-key");
+    let scopes = f.root.join("test-scopes");
+    fs::write(&public, STANDARD.encode(f.key.public_key().as_ref())).unwrap();
+    fs::write(&scopes, serde_json::to_vec(&scope.operations).unwrap()).unwrap();
+    let mut principal = scope.principal.clone();
+    principal.task_id = Some("diagnostic".into());
+    let starts = now();
+    let deadline = starts + 20;
+    for (id, refresh, expiry) in [("timed", false, deadline), ("standing", true, starts + 180)] {
+        let plan = f.root.join(format!("{id}-plan"));
+        let output = f.root.join(format!("{id}-issuer"));
+        fs::write(
+            &plan,
+            serde_json::to_vec(&serde_json::json!({
+                "issuer_id":"issuer", "key_id":"key", "public_key_file":public,
+                "grant_id":id, "principal":principal, "operations":scopes,
+                "verbs":scope.verbs, "not_before":starts, "expires_at":expiry,
+                "authority_valid_until":starts+240, "assessment_revision":"diagnostic-test",
+                "allow_run_refresh":refresh
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        assert!(
+            Command::new(executor())
+                .arg("prepare-issuer")
+                .arg("--settings")
+                .arg(plan)
+                .arg("--output")
+                .arg(&output)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let prepared: BTreeMap<String, IssuerTrust> =
+            serde_json::from_slice(&fs::read(output).unwrap()).unwrap();
+        let actual = &prepared["issuer"].authority.grants[id];
+        assert_eq!(actual.allow_run_refresh, refresh);
+        assert_eq!(actual.expires_at, expiry);
+        settings
+            .target
+            .issuers
+            .get_mut("issuer")
+            .unwrap()
+            .authority
+            .grants
+            .insert(id.into(), actual.clone());
+    }
+    let authority = &mut settings.target.issuers.get_mut("issuer").unwrap().authority;
+    authority.revision = revision(&authority.grants);
+    authority.valid_until = starts + 240;
+    f.target = settings.target.clone();
+    fs::write(config, serde_json::to_vec(&settings).unwrap()).unwrap();
+
+    let invoke = |f: &mut Fixture, id: &str| {
+        let invocation = f.invocation("observe");
+        let Response::Proposal { prepared, .. } =
+            f.call_with_grant(id, Action::Propose { invocation })
+        else {
+            panic!("diagnostic proposal refused for {id}");
+        };
+        Action::Invoke {
+            invocation: prepared.invocation,
+        }
+    };
+    let timed = invoke(&mut f, "timed");
+    let Response::Job { receipt } = f.call_with_grant("timed", timed.clone()) else {
+        panic!("timed grant refused before expiry");
+    };
+    assert_eq!(
+        f.terminal_with_grant("timed", &receipt.job_id, Duration::from_secs(8))
+            .state,
+        JobState::Completed
+    );
+    for id in ["timed", "standing"] {
+        let original = f.signed_with_grant(id, Action::Discover);
+        let mut signed: SignedRequest = serde_json::from_slice(&original).unwrap();
+        signed.request.principal.run.run_id = "5".repeat(32);
+        let bytes =
+            serde_json::to_vec(&SignedRequest::sign(signed.request, "key".into(), &f.key)).unwrap();
+        let response = f.call_bytes(Verb::Discover, &bytes);
+        if id == "standing" {
+            assert!(
+                matches!(response, Response::Discovery { .. }),
+                "{response:?}"
+            );
+        } else {
+            assert!(
+                matches!(
+                    response,
+                    Response::Refused {
+                        refusal: Refusal {
+                            code: RefusalCode::Principal,
+                            ..
+                        }
+                    }
+                ),
+                "{response:?}"
+            );
+        }
+    }
+
+    while now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let before = retained_job_count(&f);
+    let response = f.call_with_grant("timed", timed);
+    assert!(
+        matches!(
+            response,
+            Response::Refused {
+                refusal: Refusal {
+                    code: RefusalCode::Expired,
+                    ..
+                }
+            }
+        ),
+        "{response:?}"
+    );
+    assert_eq!(retained_job_count(&f), before);
+    let standing = invoke(&mut f, "standing");
+    let Response::Job { receipt } = f.call_with_grant("standing", standing) else {
+        panic!("standing grant refused after the separate timed grant expired");
+    };
+    assert_eq!(
+        f.terminal_with_grant("standing", &receipt.job_id, Duration::from_secs(8))
+            .state,
+        JobState::Completed
+    );
 }
 
 #[test]
@@ -1661,7 +1803,6 @@ fn installed_linux_broader_tcp_directions_and_descendants() {
     for mode in [
         "tcp-connect4",
         "tcp-listen4",
-        "tcp-both4",
         "tcp-connect6",
         "tcp-listen6",
         "tcp-wait4",
@@ -1671,7 +1812,8 @@ fn installed_linux_broader_tcp_directions_and_descendants() {
         let e = &mut op.execution;
         e.broader.insert(BroaderBound::NetworkIpc);
         e.filesystem.write = vec![work.to_str().unwrap().into()];
-        if mode.contains("connect") || mode.contains("both") {
+        if mode.contains("connect") {
+            e.broader.insert(BroaderBound::LinuxOrdinaryOutbound);
             e.network.destinations.push(NetworkDestination {
                 host: [v4, v6][family].to_string(),
                 port: origins[family].local_addr().unwrap().port(),
@@ -1717,13 +1859,13 @@ fn installed_linux_broader_tcp_directions_and_descendants() {
         network
             .network_enforcement
             .iter()
-            .any(|s| s.contains("does not enforce those address or port restrictions"))
+            .any(|s| s.contains("Any reachable destination"))
     );
     assert!(
         network
             .network_enforcement
             .iter()
-            .any(|s| s.contains("listen/accept=false"))
+            .any(|s| s.contains("No TCP listen or accept"))
     );
     assert!(
         discovery
@@ -1734,17 +1876,11 @@ fn installed_linux_broader_tcp_directions_and_descendants() {
             .network_enforcement[0]
             .contains("disconnected")
     );
-    for mode in [
-        "tcp-connect4",
-        "tcp-listen4",
-        "tcp-both4",
-        "tcp-connect6",
-        "tcp-listen6",
-    ] {
+    for mode in ["tcp-connect4", "tcp-listen4", "tcp-connect6", "tcp-listen6"] {
         let family = usize::from(mode.ends_with('6'));
         let origin = origins[family].try_clone().unwrap();
         origin.set_nonblocking(true).unwrap();
-        let outbound = mode.contains("connect") || mode.contains("both");
+        let outbound = mode.contains("connect");
         let receiver = std::thread::spawn(move || {
             if outbound {
                 for _ in 0..2 {
@@ -1765,11 +1901,11 @@ fn installed_linux_broader_tcp_directions_and_descendants() {
         else {
             panic!("proposal");
         };
-        assert!(
-            network_enforcement
-                .iter()
-                .any(|s| s.contains("EXPLICIT BROADER"))
-        );
+        assert!(network_enforcement.iter().any(|s| s.contains(if outbound {
+            "Any reachable destination"
+        } else {
+            "EXPLICIT BROADER"
+        })));
         let Response::Job { receipt } = f.call(Action::Invoke {
             invocation: prepared.invocation,
         }) else {
@@ -1820,7 +1956,11 @@ fn installed_linux_broader_tcp_directions_and_descendants() {
                 .unwrap()
                 .dependencies
                 .iter()
-                .any(|s| s.contains("EXPLICIT BROADER NETWORK/IPC"))
+                .any(|s| s.contains(if outbound {
+                    "Any reachable destination"
+                } else {
+                    "EXPLICIT BROADER NETWORK/IPC"
+                }))
         );
         assert_eq!(fs::read(work.join(mode)).unwrap(), b"retained TCP result\n");
         origins[family].set_nonblocking(true).unwrap();
@@ -1894,7 +2034,7 @@ fn installed_linux_broader_tcp_directions_and_descendants() {
     assert_eq!(f.terminal(&admitted.job_id).state, JobState::Completed);
     f.assert_no_side_effects();
     let original = fs::read(&config).unwrap();
-    for invalid in ["broader", "udp", "ipc"] {
+    for invalid in ["broader", "listener", "ipc"] {
         let mut changed: Configuration = serde_json::from_slice(&original).unwrap();
         let e = &mut changed
             .target
@@ -1905,7 +2045,11 @@ fn installed_linux_broader_tcp_directions_and_descendants() {
             .execution;
         match invalid {
             "broader" => e.broader.clear(),
-            "udp" => e.network.destinations[0].transport = NetworkTransport::Udp,
+            "listener" => e.network.listeners.push(NetworkListener {
+                address: v4,
+                port: service_ports[0],
+                transport: NetworkTransport::Tcp,
+            }),
             "ipc" => e.network.ipc.push(IpcEndpoint::UnixSocket {
                 path: f.root.join("forbidden.socket").to_str().unwrap().into(),
             }),
@@ -3254,6 +3398,7 @@ fn installed_api_authentication_and_cross_principal_reads_cannot_change_authorit
             expires_at: now() + 120,
             expected: Some(f.target.request_revisions(issuer, grant, &action).unwrap()),
             action,
+            work_link_sha256: None,
             untrusted_rationale: "bounded fixture".into(),
         };
         f.call_bytes(

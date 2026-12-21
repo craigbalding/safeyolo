@@ -33,9 +33,11 @@ pub(crate) const CONFIGURATION_FIELDS: &[&str] = &[
     "lifecycle",
 ];
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Agent {
+    #[serde(skip_deserializing)]
     pub name: String,
+    #[serde(rename(deserialize = "agent_id"))]
     pub id: String,
     pub(crate) folder: Option<String>,
     pub(crate) launcher: Option<String>,
@@ -43,18 +45,78 @@ pub struct Agent {
     pub(crate) authentication: Option<String>,
     pub(crate) memory_mb: Option<i64>,
     pub(crate) kfence_sample_interval_ms: Option<i64>,
+    #[serde(default)]
     pub(crate) vmcore: bool,
     pub(crate) vmcore_directory: Option<String>,
     pub(crate) vmcore_memory_mb: Option<i64>,
     pub(crate) rootfs_overlay: Option<String>,
+    #[serde(default)]
     pub(crate) nested_docker: bool,
+    #[serde(default)]
     pub(crate) user_default_args: Vec<String>,
+    #[serde(default)]
     pub(crate) mounts: Vec<String>,
+    #[serde(default)]
     pub(crate) dangerously_allow_unowned: bool,
     pub(crate) lifecycle: Option<crate::host_lifecycle::scheduled::Configuration>,
 }
 
 impl Agent {
+    /// Project only host metadata from an already parsed active agent entry.
+    /// Permissions and credentials are not fields of this type.
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "Consumers migrate in the separate #2096 children."
+        )
+    )]
+    pub(crate) fn from_active(name: &str, fields: &Value) -> Result<Self, Error> {
+        let mut agent = <Self as serde::Deserialize>::deserialize(fields)?;
+        agent.name = name.to_owned();
+        agent.validate_configuration()?;
+        if let Some(lifecycle) = fields.get("lifecycle") {
+            agent.lifecycle = Some(crate::host_lifecycle::scheduled::configuration(lifecycle)?);
+        }
+        Ok(agent)
+    }
+
+    fn validate_configuration(&self) -> Result<(), Error> {
+        if self.memory_mb.is_some_and(|value| value <= 0) {
+            return Err("agent memory_mb must be a positive integer".into());
+        }
+        if self
+            .authentication
+            .as_deref()
+            .is_some_and(|mode| !matches!(mode, "client" | "host-vault"))
+        {
+            return Err("agent authentication must be client or host-vault".into());
+        }
+        if self
+            .kfence_sample_interval_ms
+            .is_some_and(|value| value < 0)
+        {
+            return Err("agent kfence_sample_interval_ms must be a nonnegative integer".into());
+        }
+        if self.vmcore_memory_mb.is_some_and(|value| value <= 0) {
+            return Err("agent vmcore_memory_mb must be a positive integer".into());
+        }
+        if self.vmcore && self.vmcore_directory.as_deref().is_none_or(str::is_empty) {
+            return Err(
+                "vmcore capture needs --vmcore-directory for its private durable output".into(),
+            );
+        }
+        if self.vmcore
+            && self
+                .vmcore_memory_mb
+                .unwrap_or(crate::kernel_vmcore::DEFAULT_MEMORY_MB)
+                >= self.memory_mb.unwrap_or(4096)
+        {
+            return Err("capture memory must be smaller than the VM's total memory".into());
+        }
+        Ok(())
+    }
+
     fn from_item(name: String, item: &Item) -> Result<Self, Error> {
         Self::definition(name, item, true)
     }
@@ -78,7 +140,7 @@ impl Agent {
         }
         if table
             .get("memory_mb")
-            .is_some_and(|item| item.as_integer().is_none_or(|value| value <= 0))
+            .is_some_and(|item| item.as_integer().is_none())
         {
             return Err("agent memory_mb must be a positive integer".into());
         }
@@ -88,36 +150,20 @@ impl Agent {
             }
         }
         let string = |key| table.get(key).and_then(Item::as_str).map(str::to_owned);
-        if string("authentication")
-            .is_some_and(|mode| !matches!(mode.as_str(), "client" | "host-vault"))
-        {
-            return Err("agent authentication must be client or host-vault".into());
-        }
         if table
             .get("kfence_sample_interval_ms")
-            .is_some_and(|item| item.as_integer().is_none_or(|value| value < 0))
+            .is_some_and(|item| item.as_integer().is_none())
         {
             return Err("agent kfence_sample_interval_ms must be a nonnegative integer".into());
         }
         let integer = |key| table.get(key).and_then(Item::as_integer);
         if table
             .get("vmcore_memory_mb")
-            .is_some_and(|item| item.as_integer().is_none_or(|value| value <= 0))
+            .is_some_and(|item| item.as_integer().is_none())
         {
             return Err("agent vmcore_memory_mb must be a positive integer".into());
         }
         let vmcore = table.get("vmcore").and_then(Item::as_bool).unwrap_or(false);
-        if vmcore && string("vmcore_directory").is_none_or(|directory| directory.is_empty()) {
-            return Err(
-                "vmcore capture needs --vmcore-directory for its private durable output".into(),
-            );
-        }
-        if vmcore
-            && integer("vmcore_memory_mb").unwrap_or(crate::kernel_vmcore::DEFAULT_MEMORY_MB)
-                >= integer("memory_mb").unwrap_or(4096)
-        {
-            return Err("capture memory must be smaller than the VM's total memory".into());
-        }
         let strings = |key| -> Result<Vec<String>, Error> {
             let Some(item) = table.get(key) else {
                 return Ok(Vec::new());
@@ -135,7 +181,7 @@ impl Agent {
                 })
                 .collect()
         };
-        Ok(Self {
+        let agent = Self {
             name,
             id: match string("agent_id") {
                 Some(id) => id,
@@ -172,7 +218,9 @@ impl Agent {
                     crate::host_lifecycle::scheduled::configuration(&authored["lifecycle"])
                 })
                 .transpose()?,
-        })
+        };
+        agent.validate_configuration()?;
+        Ok(agent)
     }
 }
 
@@ -588,6 +636,51 @@ pub async fn configure(
     configure_with_host_state(name, options, create, factory, None).await
 }
 
+/// Prepare the saved selection without changing authority or repeating a
+/// completed host setup. The ordinary setup lock also serializes start.
+pub(crate) async fn prepare_saved(agent: &Agent) -> Result<serde_json::Value, Error> {
+    let directory = crate::host_platform::config_dir()
+        .join("agents")
+        .join(&agent.name);
+    let _setup = crate::host_lifecycle::SetupLock::acquire_in_async(&directory).await?;
+    let current = refresh(agent)?;
+    crate::host_boot::validate(&current)?;
+    let command = directory.join("home/.safeyolo-command");
+    let receipt = crate::guest_commands::read_state(&directory.join("host-setup.json"))?;
+    let identity = current
+        .host_script
+        .as_ref()
+        .map(|_| crate::host_boot::setup_identity(&current))
+        .transpose()?;
+    if command.is_file() && (identity.is_none() || receipt.as_ref() == identity.as_ref()) {
+        return Ok(
+            serde_json::json!({"state":"prepared","reused":true,"source":"existing agent setup"}),
+        );
+    }
+    let runtime = crate::host_lifecycle::runtime(&current).await?;
+    if runtime["runtime_state"] != "stopped" {
+        // Existing agents can predate setup receipts. Keep a working staged
+        // command, while disclosing that its original setup source is unknown.
+        if command.is_file() && receipt.is_none() {
+            return Ok(
+                serde_json::json!({"state":"prepared","reused":true,"source":"existing command; original host setup receipt unavailable"}),
+            );
+        }
+        return Err(format!("agent {} has pending setup; inspect agent diagnostics and stop this agent before staging changed host setup", current.name).into());
+    }
+    if identity.is_none() {
+        return Err(format!("agent {} has no staged command or saved host setup script; use agent configure {} --host-script PATH", current.name,current.name).into());
+    }
+    crate::host_boot::setup(&current, None, Some(false)).await?;
+    if !command.is_file() {
+        return Err(
+            "host setup completed without a staged command; inspect the selected setup script"
+                .into(),
+        );
+    }
+    Ok(serde_json::json!({"state":"prepared","reused":false,"source":"saved agent host setup"}))
+}
+
 /// The first-launch host prompt supplies a scoped choice. Existing explicit
 /// host-script callers keep their current staging behavior.
 pub(crate) async fn configure_with_host_state(
@@ -692,7 +785,11 @@ pub(crate) async fn configure_with_host_state(
                     .remove("launcher");
                 continue;
             }
-            "launcher" | "host_script" | "rootfs_overlay" => value(text.as_str()),
+            "host_script" => value(crate::host_harness::resolve_script(
+                &crate::host_platform::config_dir(),
+                text,
+            )?),
+            "launcher" | "rootfs_overlay" => value(text.as_str()),
             "authentication" if matches!(text.as_str(), "client" | "host-vault") => {
                 value(text.as_str())
             }
@@ -1227,6 +1324,63 @@ mod tests {
             assert_eq!(agents[1].mounts, [expected_mount]);
         })
         .await;
+    }
+
+    #[test]
+    fn active_and_saved_metadata_use_the_same_configuration_constraints() {
+        for setting in [
+            "",
+            "memory_mb=512",
+            "memory_mb=0",
+            "memory_mb='512'",
+            "kfence_sample_interval_ms=0",
+            "kfence_sample_interval_ms=-1",
+            "authentication='host-vault'",
+            "authentication='invalid'",
+            "vmcore=true\nvmcore_directory='/private'\nvmcore_memory_mb=256\nmemory_mb=1024",
+            "vmcore=true",
+            "vmcore_memory_mb=0",
+            "vmcore=true\nvmcore_directory='/private'\nvmcore_memory_mb=1024\nmemory_mb=1024",
+            "nested_docker=true",
+            "nested_docker=1",
+            "mounts=['/owned:/work:rw']",
+            "mounts=[false]",
+            "folder='2026-01-01'",
+            "folder=2026-01-01",
+            "launcher=2026-01-01T00:00:00Z",
+            "host_script=2026-01-01",
+            "rootfs_overlay=2026-01-01",
+            "vmcore_directory=2026-01-01",
+            "mounts=[2026-01-01]",
+            "user_default_args=[2026-01-01]",
+            "user_default_args=['--model', 'owned']",
+            "lifecycle={mode='on_demand'}",
+            "lifecycle={mode='invalid'}",
+            "lifecycle={mode='on_demand',stop_by=2099-01-01T00:00:00Z}",
+        ] {
+            let source = format!("[agents.alice]\nagent_id='ag-alice'\n{setting}\n");
+            let document: DocumentMut = source.parse().unwrap();
+            let saved = Agent::from_item("alice".into(), &document["agents"]["alice"]);
+            let active = (|| -> Result<Agent, Error> {
+                let policy = crate::policy::Policy::native_source(
+                    &source,
+                    Path::new("/owned/policy.toml"),
+                    None,
+                    0.,
+                )?;
+                policy
+                    .agent_metadata("alice")?
+                    .ok_or_else(|| "active metadata missing".into())
+            })();
+            assert_eq!(saved.is_ok(), active.is_ok(), "{setting}");
+            if let (Ok(saved), Ok(active)) = (saved, active) {
+                assert_eq!(
+                    serde_json::to_value(saved).unwrap(),
+                    serde_json::to_value(active).unwrap(),
+                    "{setting}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -19,8 +19,8 @@ inspection program. Adopted Linux commands can also use selected
 [`filesystem.write` paths](host-execution-contract.md#linux-writable-paths)
 and descendants under the same authority. File results stay at those host
 paths after job cleanup; the Output route returns stdout/stderr only.
-For TCP clients or listeners, an adopted Linux operation can select
-[broader TCP authority](host-execution-contract.md#linux-broader-tcp-authority).
+For outbound clients or TCP listeners, an adopted Linux operation can select
+[broader network authority](host-execution-contract.md#linux-outbound-and-listening-authority).
 The operator must assess its account-wide address/port exposure. Discovery and
 proposals show the target's actual network boundary before invocation. The
 starter's ordinary narrow definitions remain disconnected. Its Unix
@@ -312,6 +312,14 @@ Do not substitute an agent-provided identity or explanation.
 This is a field reference: replace the identities, paths, times and assessment
 revision with the selected owner's actual values before the next command.
 The deliberately expired reference values cannot create a usable grant.
+
+For a timed troubleshooting grant use a short `expires_at` and scope the
+operation, arguments and call budget. For standing diagnostics that must
+survive agent restarts, set `"allow_run_refresh": true` explicitly. This
+retains the same durable agent and task, expiry and call budget. The default
+keeps the grant scoped to the original run. An exact approval remains the
+appropriate route for a one-off sensitive invocation such as signing.
+
 
 ```sh
 ./safeyolo-host-executor prepare-issuer --settings issuer-settings.json --output issuers.json
@@ -606,6 +614,12 @@ through those paths remains supported. Missing or unreadable files are
 unavailable, including after host storage failure. Windows file retrieval is
 not implemented; its existing job/stream inspection remains available.
 
+The managed Cargo route described below has one additional file scope: its
+completed job can retrieve its immutable published build artifacts. The target
+derives that directory from its protected build configuration and receipt.
+Current file and operation/resource authority still apply. This grants no
+access to another caller's private job.
+
 Selected files stay at their host paths after completion, failure, cancellation
 and restart. The target operator controls their retention/removal. This route
 adds no artifact copy, lifetime extension, rollback or file-storage quota.
@@ -642,6 +656,121 @@ the actual deadline; a smaller task budget can time out the helper while the
 service manager continues its separately governed work. Inspect service status
 before another effect after a timeout.
 
+## Managed Cargo on Linux
+
+The Linux executor can manage one Cargo operation through `native.rust_build`
+in its protected configuration. The existing gateway authenticates the caller.
+The existing job ledger retains pending requests. Only one request reserves
+the operation's compilation slot. The native control group retains that slot
+until compiler and linker descendants stop, including after cancellation or
+failure. An uncertain cleanup retains the reservation. A restart reconciles
+prior native ownership and does not replay a pending request.
+
+This service does not prevent direct compilation through other worker entry
+points. Worker routing, compiler exclusion, independent worker test
+execution and production activation require their separately selected installed
+configuration. Use matching executor and gateway source: the shared protocol
+includes the `queued` job state and `rust_build` receipt.
+
+The protected `rust_build` configuration has these fields:
+
+| Field | Required value or purpose |
+|---|---|
+| `operation_id` | One adopted Cargo operation. Its exact target ceiling must set `concurrent` to `1`. Each caller still needs its own current grant and permitted arguments. |
+| `volume`, `device`, `filesystem` | Canonical external mount path and its current mount device and filesystem type. Missing or different mounts refuse admission. |
+| `reserve_bytes` | Host-side free-space reserve. The executor checks before staging, dispatch and publication, and each second during execution. Storage refusal terminates the owned process tree before releasing its slot. |
+| `sources` | Map from an adopted resource ID to `{ "path": "CANONICAL_SOURCE_ROOT", "exclude": [".git", "proxy/target", "host-executor/target"] }`. These are configured host inputs. Requests cannot supply host paths. Excluded files are absent from the source snapshot. Include all local path dependencies inside that snapshot. |
+| `source_mount` | Private empty directory used as the build's read-only working directory. |
+| `snapshots`, `artifacts` | Separate private executor-owned directories for source snapshots, bounded Cargo output and immutable publication. Builds cannot read or write these parent directories. |
+| `target`, `cargo_home`, `scratch` | Separate private directories for compiled outputs, prepared registry/Git inputs and compiler/linker scratch. All configured source and build directories must resolve to the selected external volume. |
+| `source_bytes`, `source_files` | Positive operator-selected bounds for each source snapshot. |
+
+The adopted operation must pin the actual Cargo executable. Its native argv
+uses the `cargo_args` string-list argument. Its exact scopes select the allowed
+complete argument lists. Include `source_mount`, the prepared `cargo_home` and
+the actual toolchain/runtime input trees in its read scope. Include `target`
+and `scratch` in its write scope. The service also permits explicitly selected
+Cargo bookkeeping files directly inside `cargo_home`: `.package-cache`,
+`.package-cache-mutate`, `.global-cache`, `.global-cache-wal` and
+`.global-cache-shm`. Pre-create selected files. Registry and Git source inputs
+remain read-only. Prepare required dependencies before using this disconnected
+build route.
+
+The service supports `build`, `check` and compilation of test executables.
+It adds `--frozen`, `--jobs=1`, a fixed target directory and JSON compiler
+messages. Test compilation adds `--no-run`. It fixes `CARGO_HOME`,
+`CARGO_TARGET_DIR`, `CARGO_BUILD_JOBS`, `TMPDIR`, `TMP` and `TEMP` to the
+configured build paths. A request cannot override job count, configuration or
+output paths. Other flags and environment values need the adopted operation's
+existing argument authority. These controls do not certify build-script or
+test-program behavior.
+
+The service snapshots the selected source through pinned directory descriptors.
+It refuses special files, filesystem crossings and source links that escape
+the snapshot. Finished-artifact identity covers snapshot content, toolchain and
+read-only dependency input content, Cargo arguments and the exact environment.
+Thus source, profile, feature, flag, target or toolchain differences select a
+different finished-artifact key. Cargo still decides which intermediate outputs
+are fresh. A completed compatible hit verifies published binary bytes and
+returns a receipt without starting Cargo or taking the compilation slot.
+Publication occurs after native cleanup, outside build-writable paths. A build
+receipt identifies inputs and output bytes; it does not certify their behavior.
+
+For worker use, stage `contrib/cargo-managed.sh` as `cargo` and keep
+`cargo-managed.py` beside the existing `host-operation.py` helper. Set
+`SAFEYOLO_CARGO_CLIENT` to the staged Python client if it is outside the installed
+skill. To give direct Rust commands the managed-service instruction, stage the
+same shell wrapper as `rustc`, `rustdoc` and `rust-lld` in the worker's first
+command search directory. These entry points print the service instruction and
+exit with status 69 without starting a compiler, linker or gateway request.
+Keep the existing Cargo route and its formatting and inspection tools. These
+command entry points do not restrict general shell use, guest administration
+or independent execution of returned binaries. They do not govern tools invoked
+through other paths. Configure these values once for the selected worker route:
+
+| Worker environment | Meaning |
+|---|---|
+| `SAFEYOLO_CARGO_BINDING` | Existing scoped gateway binding. |
+| `SAFEYOLO_CARGO_OPERATION` | Adopted operation; defaults to `rust-build`. |
+| `SAFEYOLO_CARGO_RESOURCE` | Selected source resource in that operation. |
+| `SAFEYOLO_CARGO_SOURCE_ROOT` | Corresponding source root inside this worker. The current directory must be inside it. |
+| `SAFEYOLO_CARGO_ARTIFACTS` | Worker directory on its external-volume share for downloaded binaries and receipts. |
+
+Tests run in the current worker sandbox, with its current directory, environment
+and terminal streams. The host artifact path in a build receipt is not a worker
+path. On first use, the client retrieves the binary through the existing scoped
+file route and verifies its byte count and SHA-256 digest. It keeps that copy
+under its digest in `SAFEYOLO_CARGO_ARTIFACTS`. Later test invocations verify
+the retained copy against the current build receipt and use it without another
+download. A changed copy refuses execution. Build admission, host cache writes
+and worker isolation keep their existing owners.
+
+Formatting, inspection, version and help commands use the worker's existing
+Cargo shim. Build commands submit through the selected gateway. For example,
+`cargo test --lib -- --test-threads=1` compiles or reuses the selected test
+binary, verifies its digest and runs it in the worker after build completion.
+The command returns the test's exit status. `cargo test --no-run` returns verified
+worker copies without executing them. A later test can reuse those copies.
+Select test executables with `--lib`, `--tests`, `--test`, `--bin`, `--example`
+or `--all-targets` for automatic execution. Documentation tests compile during
+execution and remain on the assigned isolated continuous integration (CI)
+route. The front end reports this limit instead of treating omitted tests as
+passed.
+
+The worker test does not reserve the compilation slot. It uses the worker's
+runtime libraries and fixtures. A missing runtime input is a preparation
+failure; the completed build remains available. A test that needs another
+executable must receive that matching input explicitly. A binary digest alone
+does not establish runtime readiness.
+
+The client prints its original request identity and receipt directory before
+invocation. A lost reply does not submit another build. Use the existing host
+client to inspect that original job. While polling a known job, interruption
+reads its current state, sends one needed revision-bound cancellation and reports the job that needs cleanup
+inspection. Published artifacts stay with the trusted service; worker copies
+and receipts stay in the selected worker artifact directory. Retire these
+reproducible outputs through the instance's existing storage policy.
+
 ## Starter index and adaptation
 
 | Task | Linux/macOS starter | Windows starter |
@@ -652,7 +781,7 @@ before another effect after a timeout.
 | Registry | No OS registry counterpart | Machine/workload-user hive, selected key/value and 32/64 view; value type; absent differs from denied. |
 | Processes, system, software, updates | Adapt a fixed installed tool, such as the hostctl `host-memory` or `host-cpu` recipe, to actual supported bounds | Process parent/start/resource observations; OS/hostname/uptime; bounded uninstall-registry and update inventories with source limits. |
 | Files | Native bounded directory/content evidence | Directory/metadata/hash/bounded-content commands, selected literal paths. |
-| Network | `endpoint-inspect` checks only adopted endpoint choices. Starter workload definitions retain socket denial. Custom Linux definitions can select broader TCP authority. Custom macOS definitions can select broader TCP/UDP direction, port and loopback/all-address authority. | Interface/routes/listeners in `network-inspect`; separately granted destination/port probe in `network-diagnostics`. No reconfiguration. |
+| Network | `endpoint-inspect` checks only adopted endpoint choices. Starter workload definitions retain socket denial. Custom Linux definitions can select ordinary outbound TCP/UDP/ping or TCP listener authority. Custom macOS definitions can select broader TCP/UDP direction, port and loopback/all-address authority. | Interface/routes/listeners in `network-inspect`; separately granted destination/port probe in `network-diagnostics`. No reconfiguration. |
 | Scheduled tasks | No general scheduler authority in this starter | Enumerate/filter tasks; selected definitions/principal/actions/recent status. No execution, registration or modification. |
 | Fixed installed executable | The content-pinned executor's inspection commands; typed limits and exact environment | `fixed-executable` runs pinned `whoami.exe`; typed allowed argument, exact account/environment, native deadline/output/status. |
 

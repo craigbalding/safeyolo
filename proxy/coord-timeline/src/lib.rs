@@ -181,31 +181,31 @@ fn boundaries(work: &Value) -> Value {
 
 // Every source is restricted to the already-authorized room, including receipts
 // and related checks. Raw bodies never leave this query's projection boundary.
-const FEED: &str = "WITH scope AS (
- SELECT work_id FROM coord_work WHERE room_id=?1 AND (work_id=?2
- OR json_extract(document_json,'$.check.subject.root_work_id')=?2
- OR json_extract(document_json,'$.challenge.subject.root_work_id')=?2)),
+/// Canonical root and linked evidence in the authorized room. A Work named by
+/// multiple relations appears once.
+pub const WORK_SCOPE: &str = include_str!("scope.sql");
+const FEED: &str = concat!("WITH scope AS (", include_str!("scope.sql"), "),
  feed AS (
  SELECT 'revision' source,'revision:'||r.work_id||':'||printf('%020d',r.version) event_id,
  r.created_at at,r.work_id,r.document_json,r.actor_kind,r.actor_id,
  COALESCE((SELECT operation_type FROM coord_operations o WHERE o.principal_kind=r.actor_kind AND o.principal_id=r.actor_id AND o.operation_id=r.operation_id AND json_extract(o.outcome_json,'$.work.work_id')=r.work_id AND json_extract(o.outcome_json,'$.work.version')=r.version LIMIT 1),
  CASE WHEN json_extract(r.document_json,'$.check') IS NOT NULL AND r.version=1 THEN 'coord.work.factory_check' ELSE 'unknown' END) operation
- FROM coord_work_revisions r JOIN scope s ON s.work_id=r.work_id WHERE r.room_id=?1
+ FROM scope s CROSS JOIN coord_work_revisions r ON r.work_id=s.work_id WHERE r.room_id=?1
  UNION ALL
  SELECT 'receipt','receipt:'||o.operation_id,o.created_at,w.work_id,o.outcome_json,o.principal_kind,o.principal_id,o.operation_type
- FROM coord_operations o JOIN coord_work w ON w.work_id=json_extract(o.outcome_json,'$.action.work_id')
- JOIN scope s ON s.work_id=w.work_id WHERE w.room_id=?1 AND o.operation_type='coord.work.receive_action'
+ FROM scope w CROSS JOIN coord_operations o ON CAST(json_extract(o.outcome_json,'$.action.work_id') AS TEXT)=w.work_id
+ WHERE o.operation_type='coord.work.receive_action'
  UNION ALL
  SELECT 'access','access:'||a.action_key,a.observed_at,a.work_id,
  json_object('action',json(a.action_json),'version',a.work_version),
  json_extract(a.participant_json,'$.kind'),json_extract(a.participant_json,'$.id'),'read_work'
- FROM coord_work_access a JOIN scope s ON s.work_id=a.work_id WHERE a.room_id=?1
+ FROM scope s CROSS JOIN coord_work_access a ON a.work_id=s.work_id WHERE a.room_id=?1
  UNION ALL
  SELECT 'supervisor',o.event_id,o.received_at,o.work_id,o.document_json,
  'agent',o.actor_id,'supervisor.report'
- FROM coord_work_supervisor o JOIN scope s ON s.work_id=o.work_id WHERE o.room_id=?1)
+ FROM scope s CROSS JOIN coord_work_supervisor o ON o.work_id=s.work_id WHERE o.room_id=?1)
  SELECT source,event_id,at,work_id,document_json,actor_kind,actor_id,operation FROM feed
- WHERE at<=?3 AND (at>?4 OR (at=?4 AND event_id>?5)) ORDER BY at,event_id LIMIT ?6";
+ WHERE at<=?3 AND (at>?4 OR (at=?4 AND event_id>?5)) ORDER BY at,event_id LIMIT ?6");
 
 /// Paging bounds and source availability for a Work timeline.
 pub struct PageOptions<'a> {
@@ -261,11 +261,13 @@ pub fn page(
             |r| r.get(0),
         )?;
         let current = decode(&current)?;
-        let last: i64 = conn.query_row("SELECT MAX(at) FROM (SELECT MAX(created_at) at FROM coord_work_revisions WHERE room_id=?1 UNION ALL SELECT MAX(observed_at) FROM coord_work_access WHERE room_id=?1 UNION ALL SELECT MAX(received_at) FROM coord_work_supervisor WHERE room_id=?1 UNION ALL SELECT MAX(o.created_at) FROM coord_operations o JOIN coord_work w ON w.work_id=json_extract(o.outcome_json,'$.action.work_id') WHERE w.room_id=?1 AND o.operation_type='coord.work.receive_action')", [room], |r|r.get::<_,Option<i64>>(0))?.unwrap_or(0);
-        let cutoff = cursor["cutoff"]
-            .as_i64()
-            .unwrap_or(if stale { last } else { now })
-            .min(if stale { last.min(now) } else { now });
+        let latest = if stale {
+            let last: i64 = conn.query_row("SELECT MAX(at) FROM (SELECT MAX(created_at) at FROM coord_work_revisions WHERE room_id=?1 UNION ALL SELECT MAX(observed_at) FROM coord_work_access WHERE room_id=?1 UNION ALL SELECT MAX(received_at) FROM coord_work_supervisor WHERE room_id=?1 UNION ALL SELECT MAX(o.created_at) FROM coord_operations o JOIN coord_work w ON w.work_id=json_extract(o.outcome_json,'$.action.work_id') WHERE w.room_id=?1 AND o.operation_type='coord.work.receive_action')", [room], |r|r.get::<_,Option<i64>>(0))?.unwrap_or(0);
+            last.min(now)
+        } else {
+            now
+        };
+        let cutoff = cursor["cutoff"].as_i64().unwrap_or(latest).min(latest);
         let instance: String = conn.query_row("SELECT id FROM instance", [], |r| r.get(0))?;
         let mut result = json!({"schema_version":1,"room_id":room,"room_name":name,"origin_instance_id":instance,"work_id":id,
             "observed_at":cutoff,"source":{"recorder":"coord","clock":"unix_ms","precision_ms":1,"freshness":if stale {"stale"} else if after.is_empty() {"current"} else {"cutoff"}},
@@ -281,11 +283,7 @@ pub fn page(
         result["current"]["factory"] = current["factory"]["reference"].clone();
         // State is current at this read, even when events use an earlier cutoff.
         result["current"]["read_at"] = json!(now);
-        let mut waits = Vec::new();
-        for action in pending.iter().take(20) {
-            waits.push(wait(conn, room, action, cutoff)?);
-        }
-        result["pending"] = json!(waits);
+        result["pending"] = json!(waits(conn, room, pending, cutoff)?);
         result["pending_truncated"] = json!(pending.len() > 20);
         let mut invocations = supervisor::invocations(conn, room, id, cutoff)?;
         result["invocations_truncated"] = json!(invocations.len() > 16);
@@ -414,6 +412,19 @@ fn duration(start: Option<i64>, end: Option<i64>) -> Value {
         .and_then(|(a, b)| b.checked_sub(a))
         .filter(|n| *n >= 0)
         .map_or(Value::Null, |v| json!(v))
+}
+
+pub fn waits(
+    conn: &Connection,
+    room: &str,
+    pending: &[Value],
+    cutoff: i64,
+) -> rusqlite::Result<Vec<Value>> {
+    pending
+        .iter()
+        .take(20)
+        .map(|action| wait(conn, room, action, cutoff))
+        .collect()
 }
 
 fn wait(conn: &Connection, room: &str, action: &Value, cutoff: i64) -> rusqlite::Result<Value> {

@@ -50,6 +50,7 @@ fn validate_deciders(
     room: &str,
     challenge: &Challenge,
     deciders: &[Principal],
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<(), WorkError> {
     if deciders.is_empty() {
         return Err(invalid(
@@ -57,7 +58,7 @@ fn validate_deciders(
         ));
     }
     for decider in deciders {
-        decider.validate(conn, room)?;
+        decider.validate(conn, room, policy)?;
         if challenge.independent {
             subjects::independent(&challenge.subject, decider)?;
             if *decider == challenge.responder {
@@ -85,10 +86,11 @@ pub(super) fn raise(
     independent: bool,
     external_ref: Option<String>,
     at: i64,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<Work, WorkError> {
     subjects::evidence(&assertion, &[])?;
     subjects::evidence(&grounds, &evidence_refs)?;
-    responder.validate(conn, room)?;
+    responder.validate(conn, room, policy)?;
     let subject = subjects::bind(conn, room, reference)?;
     let challenge = Challenge {
         author: actor.principal(),
@@ -103,7 +105,7 @@ pub(super) fn raise(
         disposition: None,
         recovery_reason: None,
     };
-    validate_deciders(conn, room, &challenge, &challenge.deciders)?;
+    validate_deciders(conn, room, &challenge, &challenge.deciders, policy)?;
     subjects::record_bound(&challenge)?;
     let mut work = new_work(room, actor, assertion, external_ref, at);
     work.challenge = Some(challenge);
@@ -254,6 +256,7 @@ pub(super) fn recover_deciders(
     actor: Actor<'_>,
     deciders: Vec<Principal>,
     reason: String,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<(), WorkError> {
     if !matches!(actor, Actor::Operator) {
         return Err(WorkError(
@@ -266,7 +269,7 @@ pub(super) fn recover_deciders(
         .challenge
         .as_mut()
         .ok_or_else(|| conflict("work is not a challenge"))?;
-    validate_deciders(conn, &work.room_id, challenge, &deciders)?;
+    validate_deciders(conn, &work.room_id, challenge, &deciders, policy)?;
     challenge.deciders = deciders;
     challenge.recovery_reason = Some(reason);
     Ok(())

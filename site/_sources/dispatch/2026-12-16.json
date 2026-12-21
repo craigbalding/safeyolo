@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-16",
+    "end": "2026-12-16"
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Control access and preserve running work",
+          "title": "Pair Commander and manage active shares",
+          "body": "Operators can pair a device with a SafeYOLO host through a QR scan, list paired devices and revoke a device. Enrollment proves possession of the device key and consumes a single-use invite. The Commander operator interface can list active browser and desktop shares, reopen a share with a fresh unlock code, or extend it within existing authority. Reopening keeps the current expiry; extension checks the current share and its limits. Revocation removes device sessions and closes their event streams. This is the merged host capability. Separate Android and Windows client drafts have not shipped through this change.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Commander pairing and shares",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2006"
+            }
+          ]
+        },
+        {
+          "theme": "Control access and preserve running work",
+          "title": "Recover the proxy while sandboxes stay running",
+          "body": "When an agent request stalls, operators can use the Doctor diagnostic command to diagnose the request and save private evidence before confirming a proxy restart. Recovery keeps agent sandboxes and the managed NATS message broker running. If graceful shutdown times out, killing the verified proxy requires separate confirmation. Linux host and terminal tests cover capture, cancellation, stale inputs and recovery. Those fixtures do not establish a live coding-client recovery or the full macOS journey.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Proxy diagnosis and recovery",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2024"
+            }
+          ]
+        },
+        {
+          "theme": "Control access and preserve running work",
+          "title": "Repair a desktop connection without losing open apps",
+          "body": "If the display is healthy, SafeYOLO can repair a failed VNC server or preview bridge and reuse that display. Re-sharing an existing preview also attempts repair. Failed preview setup preserves the existing application session. The CLI reports whether it reused the display, created a new display or could not complete recovery. A new display does not restore earlier applications. Real TigerVNC and Xvfb/x11vnc tests retained application identities during the exercised repairs. The original reported display-server crash remains unexplained.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Desktop connection repair",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2063"
+            }
+          ]
+        },
+        {
+          "theme": "Scoped host checks",
+          "title": "Grant bounded Linux diagnostics",
+          "body": "Operators can approve Linux host checks for service health, capacity, processes, open ports, connectivity and disk access through the existing approval system. Related reads share the selected target, lifetime and call budget. Approval summaries identify the checks and registered sandbox. Qualification includes a disposable Linux systemd VM, runtime and connectivity probes, and timer results under an ordinary account with existing journal access. Audit records omit observation payloads. Runtime qualification remains partial: the systemd-coredump reader, positive crash results and physical Android rendering remain unqualified. These results do not establish equivalent diagnostics on macOS or Windows.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Scoped Linux diagnostics",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2020"
+            },
+            {
+              "kind": "pr",
+              "label": "Independent qualification and limits",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2020#issuecomment-7694848322"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -523,17 +523,7 @@ final class SafeYoloClient: ObservableObject {
             for item in fresh {
                 if let id = item.outcomeID { ids.insert(id) }
             }
-            for id in ids.sorted() {
-                guard let encoded = encodePathComponent(id) else { continue }
-                do {
-                    let outcome = try await readApprovalOutcome("/admin/approvals/\(encoded)")
-                    guard outcome.id == id else { throw ClientError.invalidResponse }
-                    approvalOutcomes[id] = outcome
-                    unavailableApprovalOutcomes.remove(id)
-                } catch {
-                    unavailableApprovalOutcomes.insert(id)
-                }
-            }
+            await refreshTrackedOutcomes(ids)
             if approvals != fresh { approvals = fresh }
             approvalObservation.succeeded()
             let newApprovals = fresh.filter { !knownApprovalIDs.contains($0.id) }
@@ -571,6 +561,30 @@ final class SafeYoloClient: ObservableObject {
         let data = try await request(path: "/admin/expiring-access", method: "POST",
                                      json: ["id": item.id, "revision": item.revision, "add_seconds": seconds])
         return try JSONDecoder().decode(ExpiringAccess.ExtensionResult.self, from: data)
+    }
+
+    private func refreshTrackedOutcomes(_ ids: Set<String>) async {
+        let requests = ids.sorted().compactMap { id in
+            encodePathComponent(id).map { (id, "/admin/approvals/\($0)") }
+        }
+        await withTaskGroup(of: (String, ApprovalResolution?).self) { group in
+            var remaining = requests.makeIterator()
+            func scheduleNext() {
+                guard let (id, path) = remaining.next() else { return }
+                group.addTask { [self] in (id, try? await readApprovalOutcome(path)) }
+            }
+            // Limit foreground reads on the selected instance, including remote links.
+            for _ in 0..<4 { scheduleNext() }
+            while let (id, outcome) = await group.next() {
+                if let outcome, outcome.id == id {
+                    approvalOutcomes[id] = outcome
+                    unavailableApprovalOutcomes.remove(id)
+                } else {
+                    unavailableApprovalOutcomes.insert(id)
+                }
+                scheduleNext()
+            }
+        }
     }
 
     private func readApprovalOutcome(_ path: String) async throws -> ApprovalResolution {

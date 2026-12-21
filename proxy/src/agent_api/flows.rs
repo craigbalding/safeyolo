@@ -573,7 +573,7 @@ fn body_id(value: &CircuitValue) -> Result<Id, FlowFailure> {
         CircuitValue::Float(value) if value.is_infinite() => return Err(FlowFailure::Overflow),
         CircuitValue::Float(value) => value.to_bigint().ok_or(FlowFailure::Value)?,
         value @ (CircuitValue::Integer(_) | CircuitValue::Other(Value::String(_))) => {
-            flow_store::integer(value).ok_or(FlowFailure::Value)?
+            safeyolo_python_json::circuit_value::integer(value).ok_or(FlowFailure::Value)?
         }
         _ => return Err(FlowFailure::Type),
     };
@@ -698,7 +698,9 @@ fn failed(request: Request<'_>, failure: FlowFailure) -> Outcome<'static> {
         FlowFailure::Store(ErrorKind::Deflate) => "error",
         FlowFailure::Store(ErrorKind::Database) => "DatabaseError",
         FlowFailure::Store(ErrorKind::Integrity) => "IntegrityError",
-        FlowFailure::Store(ErrorKind::Operational) => "OperationalError",
+        FlowFailure::Store(ErrorKind::Operational | ErrorKind::WebSocketBudget) => {
+            "OperationalError"
+        }
         FlowFailure::Store(ErrorKind::Programming) => "ProgrammingError",
         FlowFailure::Store(ErrorKind::Poisoned) => "RuntimeError",
         FlowFailure::Store(

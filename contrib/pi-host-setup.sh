@@ -22,8 +22,8 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 # fetched by exact package/version, checked against the published integrity,
 # and only then installed with lifecycle scripts disabled.
 PI_PACKAGE="@earendil-works/pi-coding-agent"
-PI_VERSION="0.85.0"
-PI_INTEGRITY="sha512-INxVkLAVfAMju5MojJpmyu/0bMP+r+ffZuS7UqVv32E2JwHBRbcHfELDfmFNvapEbgYfKN2r9OYO1p3TqDBR+g=="
+PI_VERSION="1.10.0"
+PI_INTEGRITY="sha512-9300XHCA+1ZeRH8QeDhA2JVKhDhRAtyUZ5/goIzDMy0dfmNH+K4/wtLZczrSy10KyULW3c2a6E8XLmHqr6rArg=="
 
 # The script never reads any host Pi path. The only host-side filesystem work
 # is SafeYolo's own baseline and the native read-only skill link.
@@ -79,9 +79,7 @@ pi_validate_launcher_destination ||
 if [ "${SAFEYOLO_PI_COORD_SUPERVISOR:-0}" = "1" ]; then
     : "${SAFEYOLO_FACTORY_SNAPSHOT:?set the approved factory snapshot}"
     : "${SAFEYOLO_FACTORY_ROLE:?set the role bound by the factory snapshot}"
-    # shellcheck source=lib/stage-coord-native.sh
-    . "$SCRIPT_DIR/lib/stage-coord-native.sh"
-    stage_coord_native "$AGENT_HOME"
+    # Shared context has already staged the checked runtime and set coord_host.
     extension_src="$SCRIPT_DIR/pi-coord-extension.ts"
     [ -f "$extension_src" ] || pi_fail "Pi Coord extension source is missing"
     "$coord_host" factory-stage \
@@ -104,8 +102,8 @@ set -euo pipefail
 : "${SAFEYOLO_PI_NODE_SPEC:=node@22.19.0}"
 : "${SAFEYOLO_PI_PREFIX:=$HOME/.local}"
 PI_PACKAGE="@earendil-works/pi-coding-agent"
-PI_VERSION="0.85.0"
-PI_INTEGRITY="sha512-INxVkLAVfAMju5MojJpmyu/0bMP+r+ffZuS7UqVv32E2JwHBRbcHfELDfmFNvapEbgYfKN2r9OYO1p3TqDBR+g=="
+PI_VERSION="1.10.0"
+PI_INTEGRITY="sha512-9300XHCA+1ZeRH8QeDhA2JVKhDhRAtyUZ5/goIzDMy0dfmNH+K4/wtLZczrSy10KyULW3c2a6E8XLmHqr6rArg=="
 PI_MIN_NODE="22.19.0"
 
 export MISE_DATA_DIR="${MISE_DATA_DIR:-$HOME/.mise}"
@@ -115,8 +113,13 @@ export MISE_OVERRIDE_CONFIG_FILENAMES="/etc/safeyolo/mise-project-config-disable
 export MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES="none"
 export PATH="$SAFEYOLO_PI_PREFIX/bin:$HOME/.local/bin:$MISE_DATA_DIR/shims:${PATH}"
 
+sy_setup() {
+    "$HOME/.safeyolo/safeyolo-coord" client-setup pi "$@"
+}
+sy_setup runtime
+
 pi_fail() {
-    echo "pi-host-setup: $1" >&2
+    echo "pi-host-setup: $1. Saved settings and authentication are retained. Repair this stage, then repeat launch for the same agent." >&2
     exit 1
 }
 
@@ -158,14 +161,14 @@ pi_validate_node() {
 
 if [ -f /etc/alpine-release ]; then
     if ! pi_validate_node; then
-        sudo -n apk add nodejs npm >&2 ||
+        sy_setup runtime -- sudo -n apk add nodejs npm >/dev/null ||
             pi_fail "Alpine requires native nodejs/npm with Node >= $PI_MIN_NODE; package installation failed"
     fi
 else
     if ! pi_validate_node; then
         command -v mise >/dev/null 2>&1 ||
             pi_fail "mise is required to install Node >= $PI_MIN_NODE"
-        mise use -g "$SAFEYOLO_PI_NODE_SPEC" >/dev/null 2>&1 ||
+        sy_setup runtime -- mise use -g "$SAFEYOLO_PI_NODE_SPEC" >/dev/null ||
             pi_fail "could not install the requested Node runtime; need Node >= $PI_MIN_NODE"
     fi
 fi
@@ -262,15 +265,16 @@ process.stdout.write(`${p.name}\t${p.version}`);
     "$pi_bin" --version >/dev/null 2>&1
 }
 
+sy_setup readiness
 if ! pi_identity_is_healthy; then
     if ! command -v npm >/dev/null 2>&1; then
         if [ -f /etc/alpine-release ]; then
-            sudo -n apk add nodejs npm >&2 ||
+            sy_setup runtime -- sudo -n apk add nodejs npm >/dev/null ||
                 pi_fail "Alpine requires native nodejs/npm to repair the Pi installation"
         else
             command -v mise >/dev/null 2>&1 ||
                 pi_fail "npm is unavailable and mise cannot repair the Pi installation"
-            mise use -g "$SAFEYOLO_PI_NODE_SPEC" >/dev/null 2>&1 ||
+            sy_setup runtime -- mise use -g "$SAFEYOLO_PI_NODE_SPEC" >/dev/null ||
                 pi_fail "could not provision npm for the reviewed Pi installation"
         fi
     fi
@@ -280,7 +284,15 @@ if ! pi_identity_is_healthy; then
     pi_path_is_safe "$pi_prefix" ||
         pi_fail "unsafe Pi install prefix after creation"
 
-    pi_tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/safeyolo-pi.XXXXXX")"
+    # Keep a verified package across failed/interrupted installation. Recheck
+    # its digest before every reuse. npm retains its own dependency cache.
+    pi_cache="$HOME/.safeyolo/pi-package"
+    pi_path_is_safe "$pi_cache" || pi_fail "unsafe Pi package cache path"
+    mkdir -p "$pi_cache"
+    pi_validate_dir "$pi_cache" || pi_fail "unsafe Pi package cache directory"
+    pi_cached_tarball="$pi_cache/pi-$PI_VERSION.tgz"
+    pi_validate_optional_file "$pi_cached_tarball" || pi_fail "unsafe cached Pi package"
+    pi_tmp_dir="$(mktemp -d "$pi_cache/stage.XXXXXX")"
     pi_tarball=""
     pi_digest_file=""
     pi_cleanup() {
@@ -293,27 +305,40 @@ if ! pi_identity_is_healthy; then
         rmdir "$pi_tmp_dir" 2>/dev/null || true
     }
     trap pi_cleanup EXIT
-    pi_pack_name="$(npm pack --ignore-scripts --pack-destination "$pi_tmp_dir" "$PI_PACKAGE@$PI_VERSION" 2>/dev/null | tail -n 1)" ||
-        pi_fail "could not acquire the reviewed Pi package $PI_PACKAGE@$PI_VERSION"
-    case "$pi_pack_name" in
-        *.tgz) pi_tarball="$pi_tmp_dir/$pi_pack_name" ;;
-        *) pi_fail "the reviewed Pi package did not produce a bounded tarball" ;;
-    esac
+    if [ -f "$pi_cached_tarball" ]; then
+        pi_tarball="$pi_cached_tarball"
+    else
+        pi_pack_name="$(sy_setup download -- npm pack --ignore-scripts --pack-destination "$pi_tmp_dir" "$PI_PACKAGE@$PI_VERSION" | tail -n 1)" ||
+            pi_fail "could not acquire the reviewed Pi package $PI_PACKAGE@$PI_VERSION"
+        case "$pi_pack_name" in
+            *[!A-Za-z0-9._-]*|'') pi_fail "the reviewed Pi package did not produce a bounded tarball" ;;
+            *.tgz) pi_tarball="$pi_tmp_dir/$pi_pack_name" ;;
+            *) pi_fail "the reviewed Pi package did not produce a bounded tarball" ;;
+        esac
+    fi
     [ -f "$pi_tarball" ] || pi_fail "the reviewed Pi package tarball is unavailable"
     pi_digest_file="$pi_tmp_dir/digest.bin"
-    openssl dgst -sha512 -binary "$pi_tarball" > "$pi_digest_file" 2>/dev/null ||
+    sy_setup integrity -- openssl dgst -sha512 -binary "$pi_tarball" > "$pi_digest_file" ||
         pi_fail "cannot verify the reviewed Pi package integrity"
     pi_actual_integrity="sha512-$(openssl base64 -A -in "$pi_digest_file" 2>/dev/null)" ||
         pi_fail "cannot verify the reviewed Pi package integrity"
-    [ "$pi_actual_integrity" = "$PI_INTEGRITY" ] ||
-        pi_fail "Pi package integrity differs from the reviewed pin; refusing installation"
+    if [ "$pi_actual_integrity" != "$PI_INTEGRITY" ]; then
+        rm -f -- "$pi_tarball"
+        pi_fail "Pi package integrity differs from the reviewed pin; refusing installation. The invalid cached package was removed; retry reacquires it"
+    fi
+    if [ "$pi_tarball" != "$pi_cached_tarball" ]; then
+        mv -- "$pi_tarball" "$pi_cached_tarball"
+    fi
+    pi_tarball=""
 
-    npm install --global --prefix "$pi_prefix" --ignore-scripts "$pi_tarball" >/dev/null 2>&1 ||
+    sy_setup install -- npm install --global --prefix "$pi_prefix" --ignore-scripts "$pi_cached_tarball" >/dev/null ||
         pi_fail "could not install the reviewed Pi package into the persistent agent home"
+    sy_setup readiness
     pi_identity_is_healthy ||
         pi_fail "Pi installation identity or executable verification failed"
 fi
 
+sy_setup gateway
 pi_path_is_safe "$HOME/.safeyolo" || pi_fail "unsafe SafeYolo baseline path"
 pi_validate_dir "$HOME/.safeyolo" || pi_fail "unsafe SafeYolo baseline directory"
 pi_baseline="$HOME/.safeyolo/AGENTS.md"
@@ -343,6 +368,7 @@ if [ -f "$pi_baseline" ]; then
     args+=(--append-system-prompt "$(cat "$pi_baseline")")
 fi
 
+sy_setup ready
 exec "$pi_bin" "${args[@]}" "$@"
 EOF
 install -m 0755 "$pi_launcher_tmp" "$AGENT_HOME/.safeyolo-interactive-command"
@@ -356,4 +382,4 @@ mv -f -- "$pi_launcher_tmp" "$AGENT_HOME/.safeyolo-command" ||
     pi_fail "could not atomically publish the Pi launcher"
 pi_launcher_tmp=""
 
-echo "pi-host-setup: $SAFEYOLO_AGENT_NAME ready at $AGENT_HOME"
+echo "pi-host-setup: $SAFEYOLO_AGENT_NAME command staged at $AGENT_HOME; client readiness is not yet observed"

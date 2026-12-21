@@ -154,6 +154,7 @@ pub(crate) fn risk_decision(
             effect: Effect::Allow,
             matched_resource: None,
             budget_remaining: None,
+            exhausted_budget: None,
         };
     }
     let mut all_enables = enables.to_vec();
@@ -177,6 +178,7 @@ pub(crate) fn risk_decision(
             effect: Effect::Allow,
             matched_resource: None,
             budget_remaining: None,
+            exhausted_budget: None,
         }
     } else {
         decision

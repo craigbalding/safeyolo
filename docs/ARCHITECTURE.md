@@ -83,7 +83,7 @@ See [SECURITY.md](../SECURITY.md) for the full security model.
 |---|---|---|---|
 | `safeyolo` | Rust | `proxy/src/bin/safeyolo.rs` + `proxy/src/host_*`, `operator_commands*` | Host CLI: install/start/stop, agent lifecycle, policy, credentials, operator evidence, Coord, configure |
 | `safeyolo-proxy` | Rust | `proxy/src/main.rs`, `proxy/src/lib.rs` | The enforcement process. Reloads on SIGHUP and on watched policy/service changes |
-| `safeyolo-coord` | Rust | `proxy/src/bin/safeyolo-coord.rs` | Guest-side Coord tools, MCP stdio server, bounded harness supervision, staging helpers |
+| `safeyolo-coord` | Rust | `proxy/coord/src/main.rs` | Guest-side Coord tools, MCP stdio server, bounded harness supervision, staging helpers |
 | `safeyolo-guest` | Rust | `guest/command/` | Guest PID 1 and command supervisor, probes, clock, desktop bridge, Lab evidence |
 | `safeyolo-vm` | Swift | `vm/` | macOS microVM helper: VZ configuration, vsock proxy relay and shell bridge |
 | Command Centre | Swift | `command-centre/macos/` | Optional macOS GUI over the Admin API and live events; approvals and agent state |
@@ -263,7 +263,9 @@ limits.
 
 ## Policy and decisions
 
-- **Source of truth**: `policy.toml`. `safeyolo policy check FILE` validates a
+- **Durable configuration**: `policy.toml`. The [policy lifecycle contract](policy-lifecycle.md)
+  separates saved configuration, activated authority, time rules and live state.
+  It identifies the remaining consumer migrations. `safeyolo policy check FILE` validates a
   candidate without activating it. `safeyolo policy apply FILE` validates the
   candidate, requests activation through the Admin API and checks that the
   result is active. `safeyolo policy show` reads active policy state; if the
@@ -323,7 +325,7 @@ bounded. [native-observations.md](native-observations.md),
 | Admin API | Operator tools, Command Centre | `127.0.0.1`, bearer token (constant-time check) | `admin_api`, `admin_listener` |
 | Operator events | Command Centre | Local listener | `operator_events`, `command_centre` |
 | Agent API | Agents | Virtual host through the agent's own proxy socket | `agent_api` |
-| Model Context Protocol (MCP) | Agent harnesses | `safeyolo-coord mcp` (stdio) → Agent API | `bin/safeyolo-coord.rs`, `coord_tools` |
+| Model Context Protocol (MCP) | Agent harnesses | `safeyolo-coord mcp` (stdio) → Agent API | `coord/src/main.rs`, `coord_tools` |
 | Skills | Agents | Staged into guests at launch | `cli/src/safeyolo/agent_context/skills/` |
 
 The Agent API is how agents explain blocks, request access, read their own
@@ -418,4 +420,4 @@ use their own local Agent API.
 | How does an agent start? | `host_lifecycle.rs`, `host_launch.rs`, `host_platform.rs`, `guest/command/src/main.rs` |
 | Where are credentials swapped in? | `services.rs`, `credential_injection.rs`, `grants.rs` |
 | What does an agent see and call? | `agent_api.rs`, `cli/src/safeyolo/agent_context/skills/safeyolo/` |
-| How does Coord work? | `coord_rooms.rs`, `coord_supervisor.rs`, `bin/safeyolo-coord.rs` |
+| How does Coord work? | `coord_rooms.rs`, `coord_supervisor.rs`, `coord/src/main.rs` |

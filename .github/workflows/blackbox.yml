@@ -32,17 +32,86 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  claude-event:
-    name: Record trusted Claude invocation
+  merge-scope:
+    name: Check native merge smoke scope
     runs-on: ubuntu-24.04
     if: >-
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/proxy-rust.yml'
+    outputs:
+      skip_merge_smoke: ${{ steps.scope.outputs.skip_merge_smoke }}
+    steps:
+      - name: Read the completed native push scope
+        id: scope
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUSH_RUN: ${{ github.event.workflow_run.id }}
+          PUSH_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          if ! skip_merge_smoke=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PUSH_RUN/attempts/$PUSH_ATTEMPT/jobs?per_page=100" \
+            --jq 'def passed_step($name):
+                    [(.steps // [])[] | select(.name == $name)] | length == 1 and .[0].conclusion == "success";
+                  def passed_process($platforms):
+                    [.jobs[] | select(.name | startswith("Native CLI and host process contracts ("))] as $process |
+                    ($process | map(.name) | sort) ==
+                      ($platforms | map("Native CLI and host process contracts (" + . + ")") | sort) and
+                    all($process[]; .conclusion == "success" and
+                        passed_step("Run changed public CLI and host assertions"));
+                  passed_process(["ubuntu-latest"]) as $linux_process |
+                  passed_process(["ubuntu-latest", "macos-latest"]) as $both_process |
+                  [.jobs[] | select(.name == "Select affected native builds and tests")] as $selector |
+                  [.jobs[] | select(.name == "Affected proxy control contracts")] as $policy |
+                  [.jobs[] | select(.name == "Guest archive verifier contracts")] as $verifier |
+                  [.jobs[] | select(.name == "Linux host gateway tests")] as $gateway |
+                  [.jobs[] | select(.name == "Operator CLI component contracts")] as $cli_component |
+                  ["Test budget enforcement and Agent API boundaries", "Test the affected circuit implementation",
+                   "Test circuit enforcement, reload and recovery against the built proxy",
+                   "Test the affected policy implementation",
+                   "Test native policy matching and gateway boundaries"] as $names |
+                  [($policy[0].steps // [])[] | select(.name as $name | $names | index($name))] as $checks |
+                  ($selector | length == 1) and $selector[0].conclusion == "success" and
+                  ($selector[0] | passed_step("Static publication needs no native smoke") or
+                   passed_step("Queued validation workflow changes need no installed merge smoke") or
+                   (passed_step("Operator CLI fixture changes need no installed merge smoke") and
+                    ($cli_component | length == 1) and $cli_component[0].conclusion == "success" and
+                    ($cli_component[0] | passed_step("Test the operator CLI component fixtures"))) or
+                   (passed_step("Gateway fixture changes need no installed merge smoke") and
+                    ($gateway | length == 1) and $gateway[0].conclusion == "success" and
+                    ($gateway[0] | passed_step("Test the Linux host gateway"))) or
+                   (passed_step("Guest verifier changes need no installed merge smoke") and
+                    ($verifier | length == 1) and $verifier[0].conclusion == "success" and
+                    ($verifier[0] | passed_step("Build and test the guest archive verifier") and
+                     passed_step("Check OCI layout verification and extraction"))) or
+                   ($linux_process and passed_step("Linux process tests need no installed merge smoke") and
+                    (passed_step("Linux and macOS process tests need no installed merge smoke") | not)) or
+                   ($both_process and passed_step("Linux and macOS process tests need no installed merge smoke") and
+                    (passed_step("Linux process tests need no installed merge smoke") | not)) or
+                   (($names | length) as $required |
+                    passed_step("Focused policy needs no installed merge smoke") and
+                    ($policy | length == 1) and $policy[0].conclusion == "success" and
+                    ((passed_step("Matching policy requires native boundary proof") | not) or
+                     ($policy[0] | passed_step("Test native policy matching and gateway boundaries"))) and
+                    ($checks | length == $required and (map(.name) | unique | length == $required) and
+                     all(.[]; .conclusion == "success" or .conclusion == "skipped") and
+                     any(.[]; .conclusion == "success"))))'); then
+            echo 'Cannot verify merge scope. Keep native merge smoke.' >&2
+            skip_merge_smoke=false
+          fi
+          printf 'skip_merge_smoke=%s\n' "$skip_merge_smoke" >> "$GITHUB_OUTPUT"
+
+  claude-event:
+    name: Record trusted Claude invocation
+    runs-on: ubuntu-24.04
+    needs: merge-scope
+    if: >-
+      !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
       (github.event_name != 'workflow_run' ||
-       (github.event.workflow_run.event == 'push' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.head_branch == github.event.repository.default_branch &&
-        github.event.workflow_run.head_repository.full_name == github.repository &&
-        github.event.workflow_run.path == '.github/workflows/proxy-rust.yml'))
+       (needs.merge-scope.result == 'success' && needs.merge-scope.outputs.skip_merge_smoke != 'true'))
     steps:
       - name: Write nonsecret event operands
         env:
@@ -73,12 +142,84 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-  systrap:
+  guest-smoke:
     if: github.event_name != 'workflow_run'
     permissions:
       contents: read
       actions: read
       packages: write
+    name: Installed guest smoke — Linux systrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.9.24"
+          prune-cache: true
+      - name: Prepare test instruments
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          uv sync --frozen --group dev --python 3.13
+          scripts/install_oras.sh "$RUNNER_TEMP/test-tools"
+          printf '%s\n' "$RUNNER_TEMP/test-tools" >> "$GITHUB_PATH"
+      - name: Prepare the supported systrap host
+        run: |
+          tests/blackbox/prepare-retained-systrap-host.sh
+      - name: Freeze and download retained inputs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOST_RUN: ${{ inputs.host_run }}
+          GUEST_INDEX: ${{ inputs.guest_index }}
+          RETRY_ELIGIBLE: ${{ github.event_name == 'schedule' }}
+        run: |
+          options=()
+          if [[ -n $HOST_RUN ]]; then options+=(--host-run "$HOST_RUN"); fi
+          if [[ -n $GUEST_INDEX ]]; then options+=(--guest-index "$GUEST_INDEX"); fi
+          if [[ $RETRY_ELIGIBLE == true ]]; then options+=(--retry-eligible); fi
+          .venv/bin/python scripts/select_blackbox_artifacts.py --platform linux-amd64 \
+            --output "$RUNNER_TEMP/selection" "${options[@]}"
+      - name: Run core guest-image smoke sections
+        env:
+          SAFEYOLO_RUNSC_DEBUG: "1"
+        run: |
+          .venv/bin/python tests/blackbox/retained_inputs.py run --lane systrap --yes \
+            --selection "$RUNNER_TEMP/selection/selection.json" \
+            --artifacts tests/blackbox/artifacts/guest-smoke \
+            --section isolation --section ingress --section workloads --section lifecycle
+      - name: Retain digest-bound installed guest result
+        if: ${{ always() && !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPORTS: tests/blackbox/artifacts/guest-smoke
+        run: |
+          if [[ -f "$REPORTS/selection.json" ]]; then
+            printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+            .venv/bin/python scripts/guest_release.py record-smoke --reports "$REPORTS" \
+              --gate-url "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          fi
+      - name: Upload reports and failed attempts
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: blackbox-systrap-guest-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/selection/selection.json
+            tests/blackbox/artifacts/**/*.json
+            tests/blackbox/artifacts/**/*.xml
+          retention-days: 30
+          if-no-files-found: warn
+
+  systrap:
+    if: github.event_name != 'workflow_run'
+    permissions:
+      contents: read
+      actions: read
     name: Installed guest sections and host continuity — Linux systrap
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -99,17 +240,20 @@ jobs:
           scripts/install_oras.sh "$RUNNER_TEMP/test-tools"
           printf '%s\n' "$RUNNER_TEMP/test-tools" >> "$GITHUB_PATH"
       - name: Prepare the supported systrap host
-        run: tests/blackbox/prepare-systrap-host.sh
+        run: |
+          tests/blackbox/prepare-retained-systrap-host.sh
       - name: Freeze and download retained inputs
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOST_RUN: ${{ inputs.host_run }}
           GUEST_INDEX: ${{ inputs.guest_index }}
+          RETRY_ELIGIBLE: ${{ github.event_name == 'schedule' }}
         run: |
           options=()
           if [[ -n $HOST_RUN ]]; then options+=(--host-run "$HOST_RUN"); fi
           if [[ -n $GUEST_INDEX ]]; then options+=(--guest-index "$GUEST_INDEX"); fi
+          if [[ $RETRY_ELIGIBLE == true ]]; then options+=(--retry-eligible); fi
           .venv/bin/python scripts/select_blackbox_artifacts.py --platform linux-amd64 \
             --output "$RUNNER_TEMP/selection" "${options[@]}"
       - name: Run retained installed sections
@@ -119,17 +263,6 @@ jobs:
           .venv/bin/python tests/blackbox/retained_inputs.py run --lane systrap --yes \
             --selection "$RUNNER_TEMP/selection/selection.json" \
             --artifacts tests/blackbox/artifacts/systrap
-      - name: Retain digest-bound installed guest result
-        if: ${{ always() && !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPORTS: tests/blackbox/artifacts/systrap
-        run: |
-          if [[ -f "$REPORTS/selection.json" ]]; then
-            printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-            .venv/bin/python scripts/guest_release.py record-smoke --reports "$REPORTS" \
-              --gate-url "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
-          fi
       - name: Upload reports and failed attempts
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0

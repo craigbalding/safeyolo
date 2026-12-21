@@ -18,6 +18,7 @@ pub(crate) enum WatchUpdate {
     StreamUnavailable(Option<String>),
     ApprovalsUnavailable(String),
     StreamRecovered(String),
+    ApprovalsRecovered(String),
     Notice(String),
 }
 
@@ -32,6 +33,7 @@ fn print_update(update: WatchUpdate) -> Result<(), Error> {
         }
         WatchUpdate::StreamUnavailable(Some(notice))
         | WatchUpdate::ApprovalsUnavailable(notice)
+        | WatchUpdate::ApprovalsRecovered(notice)
         | WatchUpdate::StreamRecovered(notice)
         | WatchUpdate::Notice(notice) => eprintln!("{notice}"),
         WatchUpdate::StreamUnavailable(None) => {}
@@ -67,10 +69,48 @@ async fn exact(config: &Path, expected: &Value) -> Result<Value, Error> {
         Duration::from_secs(5),
     )
     .await?;
+    verify_exact(value, expected)
+}
+
+fn verify_exact(value: Value, expected: &Value) -> Result<Value, Error> {
     if metadata(&value["signal"], &value["content_hash"]) != *expected {
         return Err("signal event metadata differs from the canonical immutable revision".into());
     }
     Ok(value)
+}
+
+async fn changed_revisions(
+    config: &Path,
+    changed: &[&Value],
+    batch_supported: bool,
+) -> Result<Vec<Value>, Error> {
+    if changed.len() > 1 && batch_supported {
+        let keys: Vec<_> = changed.iter().map(|m| json!({"signal_id":m["signal_id"], "room_id":m["room_id"], "revision":m["revision"]})).collect();
+        let reply = native_client::admin(
+            config,
+            "/admin/coord/signals/revisions",
+            Method::POST,
+            json!(keys),
+            Duration::from_secs(5),
+        )
+        .await?;
+        let Value::Array(values) = reply else {
+            return Err("invalid exact signal revision batch".into());
+        };
+        if values.len() != changed.len() {
+            return Err("incomplete exact signal revision batch".into());
+        }
+        return values
+            .into_iter()
+            .zip(changed)
+            .map(|(value, expected)| verify_exact(value, expected))
+            .collect();
+    }
+    let mut values = Vec::with_capacity(changed.len());
+    for item in changed {
+        values.push(exact(config, item).await?);
+    }
+    Ok(values)
 }
 
 pub(crate) fn json_text(value: &Value) -> Result<String, Error> {
@@ -150,7 +190,6 @@ pub(super) async fn watch(config: &Path, args: &[String]) -> Result<(), Error> {
         match arg.as_str() {
             "--once" if !once => once = true,
             "--no-follow" if !no_follow => no_follow = true,
-            "--follow" | "-f" | "--interactive" | "-i" => {}
             "--json" if !json_flag => {
                 json_flag = true;
                 json = true;
@@ -273,7 +312,7 @@ pub(crate) async fn follow(
             Err(error) => {
                 stream_unavailable(
                     format!(
-                        "Operator stream unavailable; pending view may be stale: {}",
+                        "Operator stream unavailable ({}).",
                         visible(&error.to_string())
                     ),
                     &mut stream_failure,
@@ -308,7 +347,7 @@ pub(crate) async fn follow(
                 Err(error) => {
                     stream_unavailable(
                         format!(
-                            "Operator stream interrupted; history may be missing; reconnecting: {}",
+                            "Operator stream interrupted ({}).",
                             visible(&error.to_string())
                         ),
                         &mut stream_failure,
@@ -320,29 +359,9 @@ pub(crate) async fn follow(
             // A handshake followed by an immediate failure is still the same
             // outage. Recovery needs a real event after canonical snapshots.
             if stream_failure.take().is_some() {
-                emit(WatchUpdate::StreamRecovered("Operator stream recovered; live events resumed. Recorded history may still be missing.".into()))?;
+                emit(WatchUpdate::StreamRecovered("Operator stream recovered. Live events resumed. Earlier history is still unverified.".into()))?;
             }
-            if event["type"] == "operator_state" {
-                if event["log"] == "unavailable" {
-                    if !log_unavailable {
-                        emit(WatchUpdate::Notice("Recorded event feed unavailable; current pending state is independent of JSONL delivery.".into()))?;
-                    }
-                    log_unavailable = true;
-                } else if event["log"] == "following" && log_unavailable {
-                    log_unavailable = false;
-                    emit(WatchUpdate::Notice("Recorded event feed recovered; following new records. Recorded history may still be missing.".into()))?;
-                }
-                if let Some(gap) = event["history_gap"].as_str() {
-                    let current = (event["history_gap_id"].clone(), gap.to_owned());
-                    if history_gap.as_ref() != Some(&current) {
-                        emit(WatchUpdate::Notice(format!(
-                            "Recorded event history gap: {}. Current-state refresh does not replay history.",
-                            visible(gap)
-                        )))?;
-                        history_gap = Some(current);
-                    }
-                }
-            }
+            recorded_feed(&event, &mut log_unavailable, &mut history_gap, &mut emit)?;
             let refresh = crate::operator_events::refreshes_pending(&event);
             crate::credentials::wipe_json(&mut event);
             if refresh
@@ -365,6 +384,37 @@ pub(crate) async fn follow(
     }
 }
 
+// A current snapshot or a new connection cannot repair a gap in history.
+fn recorded_feed(
+    event: &Value,
+    log_unavailable: &mut bool,
+    history_gap: &mut Option<(Value, String)>,
+    emit: &mut impl FnMut(WatchUpdate) -> Result<(), Error>,
+) -> Result<(), Error> {
+    if event["type"] == "operator_state" {
+        if event["log"] == "unavailable" {
+            if !*log_unavailable {
+                emit(WatchUpdate::Notice("Recorded event feed unavailable. Pending views refresh separately. Earlier records may be missing.".into()))?;
+            }
+            *log_unavailable = true;
+        } else if event["log"] == "following" && *log_unavailable {
+            *log_unavailable = false;
+            emit(WatchUpdate::Notice("Recorded event feed recovered. Following new records. Earlier history is still unverified.".into()))?;
+        }
+        if let Some(gap) = event["history_gap"].as_str() {
+            let current = (event["history_gap_id"].clone(), gap.to_owned());
+            if history_gap.as_ref() != Some(&current) {
+                emit(WatchUpdate::Notice(format!(
+                    "Recorded event history gap: {}. Current-state refresh does not replay history.",
+                    visible(gap)
+                )))?;
+                *history_gap = Some(current);
+            }
+        }
+    }
+    Ok(())
+}
+
 fn stream_unavailable(
     notice: String,
     previous: &mut Option<String>,
@@ -372,9 +422,12 @@ fn stream_unavailable(
 ) -> Result<(), Error> {
     // Every failure invalidates current state, including after a successful
     // snapshot on a short-lived attachment. Only the repeated text is quiet.
-    let changed = previous.as_ref() != Some(&notice);
+    let changed = previous.is_none();
     emit(WatchUpdate::StreamUnavailable(
-        changed.then(|| notice.clone()),
+        changed.then(|| {
+            let command = crate::host_lifecycle::recovery_command().unwrap_or_else(|_| "safeyolo".to_owned());
+            format!("{notice}\nWatch is retrying. Pending views may be stale. Check this instance in another terminal with {command} doctor.")
+        }),
     ))?;
     *previous = Some(notice);
     Ok(())
@@ -415,7 +468,7 @@ async fn refresh_current(
             *approval_failure = Some(notice);
         }
     } else if approval_failure.take().is_some() {
-        emit(WatchUpdate::Notice(
+        emit(WatchUpdate::ApprovalsRecovered(
             "Pending approvals recovered; current approval state refreshed.".into(),
         ))?;
     }
@@ -434,18 +487,37 @@ async fn refresh_signals(
     let mut current = BTreeMap::new();
     let mut output = String::new();
     let mut after = String::new();
+    let mut request_total = false;
     loop {
-        let page = native_client::admin(
+        let path = format!(
+            "/admin/coord/signals?after={}&limit=100{}",
+            crate::coord_tools::segment(&after),
+            if request_total { "" } else { "&total=false" },
+        );
+        let page = match native_client::admin(
             config,
-            &format!(
-                "/admin/coord/signals?after={}&limit=100",
-                crate::coord_tools::segment(&after)
-            ),
+            &path,
             Method::GET,
             Value::Null,
             Duration::from_secs(5),
         )
-        .await?;
+        .await
+        {
+            Err(error)
+                if !request_total
+                    && error
+                        .downcast_ref::<native_client::ApiError>()
+                        .is_some_and(|e| {
+                            e.status == 400 && e.body["error"] == "invalid signal query"
+                        }) =>
+            {
+                // Older hosts reject the optional metadata query field.
+                request_total = true;
+                continue;
+            }
+            result => result?,
+        };
+        let mut changed = Vec::new();
         for item in page["items"]
             .as_array()
             .ok_or("invalid pending signal page")?
@@ -457,9 +529,14 @@ async fn refresh_signals(
                 .as_u64()
                 .ok_or("invalid pending signal revision")?;
             if seen.get(id) != Some(&rev) {
-                output.push_str(&render(&exact(config, item).await?, json, true)?);
+                changed.push(item);
             }
             current.insert(id.to_owned(), rev);
+        }
+        for revision in
+            changed_revisions(config, &changed, page["supports_revision_batch"] == true).await?
+        {
+            output.push_str(&render(&revision, json, true)?);
         }
         let Some(next) = page["next_after"].as_str() else {
             break;
@@ -487,14 +564,7 @@ async fn refresh_approvals(
     seen: &mut BTreeMap<String, Value>,
     emit: &mut impl FnMut(WatchUpdate) -> Result<(), Error>,
 ) -> Result<(), Error> {
-    let page = native_client::admin(
-        config,
-        "/admin/approvals",
-        Method::GET,
-        Value::Null,
-        Duration::from_secs(5),
-    )
-    .await?;
+    let page = native_client::pending_approvals(config).await?;
     let mut current = BTreeMap::new();
     let mut output = String::new();
     for item in page["approvals"]
@@ -536,6 +606,38 @@ async fn refresh_approvals(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recorded_history_and_stream_recover_independently() {
+        let mut notices = Vec::new();
+        let mut unavailable = false;
+        let mut gap = None;
+        let mut stream = None;
+        let mut emit = |update| {
+            notices.push(update);
+            Ok(())
+        };
+        let lost = json!({"type":"operator_state","log":"unavailable","history_gap":"missing","history_gap_id":1});
+        recorded_feed(&lost, &mut unavailable, &mut gap, &mut emit).unwrap();
+        stream_unavailable("interrupted".into(), &mut stream, &mut emit).unwrap();
+        stream_unavailable("refused".into(), &mut stream, &mut emit).unwrap();
+        recorded_feed(&lost, &mut unavailable, &mut gap, &mut emit).unwrap();
+        assert!(unavailable);
+        recorded_feed(
+            &json!({"type":"operator_state","log":"following"}),
+            &mut unavailable,
+            &mut gap,
+            &mut emit,
+        )
+        .unwrap();
+        assert!(!unavailable && gap.is_some() && stream.is_some());
+        assert_eq!(notices.len(), 5);
+        assert!(
+            matches!(&notices[2], WatchUpdate::StreamUnavailable(Some(msg)) if msg.contains("doctor"))
+        );
+        assert!(matches!(&notices[3], WatchUpdate::StreamUnavailable(None)));
+        assert!(matches!(&notices[4],WatchUpdate::Notice(msg) if msg.contains("unverified")));
+    }
+
     #[test]
     fn json_escapes_controls_without_changing_the_canonical_payload() {
         let controls = "\u{001b}\u{007f}\u{0085}\u{009b}\u{009d}\u{061c}\u{200e}\u{200f}\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}";

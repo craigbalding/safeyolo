@@ -40,7 +40,7 @@ existing="existing.txt"
     (root / "assets/services").mkdir()
     shutil.copyfile(REPO / "cli/src/safeyolo/services/github.yaml", root / "assets/services/github.yaml")
     for name in ("runtime.json", "safeyolo-hyperlight", "python.cpio", "core.elf", "checker.py",
-                 "service_checker.py", "artifact_checker.py"):
+                 "service_checker.py", "artifact_checker.py", "network_checker.py", "task_action_checker.py"):
         (runtime / name).write_text(name)
     spec = importlib.util.spec_from_file_location("builder", REPO / "scripts/build_hyperlight_jobs.py")
     builder = importlib.util.module_from_spec(spec)
@@ -80,6 +80,7 @@ def test_installed_helper_proposes_scoped_authority_without_applying(installed, 
     candidate = tomllib.loads((output / "candidate.toml").read_text())
     assert "# Retain existing operator choices." in (output / "candidate.toml").read_text()
     assert candidate["hosts"]["api.github.com"]["egress"] == "deny"
+    assert candidate["service_endpoints"] == {"https://api.github.com:443": "github"}
     assert candidate["agents"]["keeper"] == {"token": "synthetic-local-token", "services": {"github": "read_work"}}
     assert candidate["lists"]["existing"] == str(installed / "policy/existing.txt")
     author = candidate["checks"]["example_issue_author"]
@@ -94,7 +95,7 @@ def test_installed_helper_proposes_scoped_authority_without_applying(installed, 
     service = yaml.safe_load((output / "github.yaml").read_text())
     assert service["capabilities"]["read_work"]
     assert service["capabilities"]["read_example_issues"]["routes"] == [
-        {"methods": ["GET"], "path": "/repos/owner/repository/issues/*"}]
+        {"endpoint": "api", "methods": ["GET"], "path": "/repos/owner/repository/issues/*"}]
     assert candidate["agents"]["gate:hyperlight-service-check"]["services"]["github"] == {
         "capability": "read_example_issues", "token": "existing-github"}
     assert output.stat().st_mode & 0o777 == 0o700

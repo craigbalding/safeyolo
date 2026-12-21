@@ -1,6 +1,6 @@
 //! Parser-owned policy input. The value crate owns its opaque temporal types.
 use super::{Result, invalid};
-pub(crate) use safeyolo_python_json::temporal::{TemporalEntry, TemporalValue, TimestampPaths};
+pub(crate) use safeyolo_python_json::temporal::{TemporalValue, TimestampPaths};
 use serde_json::{Map, Value};
 pub(super) struct ParsedPolicy {
     pub(super) document: Map<String, Value>,

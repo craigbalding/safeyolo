@@ -1,14 +1,17 @@
 //! Linux guest command operations. PID 1 owns the supervisor; the host owns boot inputs.
 
 mod clock;
+mod desktop_appearance;
 mod desktop_bridge;
 mod desktop_probe;
 mod extra_mount;
 mod git_credential;
+mod incidents;
 mod investigate;
 mod lab_evidence;
 mod observation;
 mod probe;
+mod proxy_forwarder;
 mod retained_state;
 mod supervision;
 mod vmcore;
@@ -178,6 +181,7 @@ fn run() -> Result<i32, Error> {
         [capture, action] if capture == "vmcore" && action == "prepare" => vmcore::prepare(&paths),
         [capture, action] if capture == "vmcore" && action == "status" => vmcore::status(&paths),
         [clock] if clock == "clock-sync" => clock::run(false),
+        [observe] if observe == "incident-observe" => incidents::run(&paths),
         [clock, watch] if clock == "clock-sync" && watch == "watch" => clock::run(true),
         [state, rest @ ..] if state == "retained-state" => retained_state::run(rest),
         [git, rest @ ..] if git == "git-credential" => git_credential::run(&paths, rest),
@@ -187,12 +191,22 @@ fn run() -> Result<i32, Error> {
         }
         [help] if help == "--help" => {
             println!(
-                "safeyolo-guest [--context FILE] [--records DIR] [--state FILE] [--stop FILE] [--workspace DIR] git-credential get|store|erase | observe check | observe exec -- PROGRAM [ARGS] | observe stop GENERATION LAUNCH_ID | supervise [check | owner-binding | owner-exit BINDING STATUS] | clock-sync [watch] | vmcore prepare|status | probe ID [--ssh-port PORT] | desktop-probe | desktop-bridge --web DIRECTORY LOOPBACK:PORT VNC_LOOPBACK:PORT | lab-evidence capture --output DIR [--socket PATH] [--pane ID] [--file PATH] | lab-evidence redact [--check-text FILE | INPUT OUTPUT]\nGuest-only Linux executable. PID 1 launches supervise as the agent user and uses owner-binding/owner-exit to record its reaped owner. The host publishes command state in the shared home."
+                "safeyolo-guest [--context FILE] [--records DIR] [--state FILE] [--stop FILE] [--workspace DIR] git-credential get|store|erase | observe check | observe exec -- PROGRAM [ARGS] | observe stop GENERATION LAUNCH_ID | supervise [check | owner-binding | owner-exit BINDING STATUS] | clock-sync [watch] | vmcore prepare|status | incident-observe | probe ID [--ssh-port PORT] | desktop-probe | desktop-bridge --web DIRECTORY LOOPBACK:PORT VNC_LOOPBACK:PORT | lab-evidence capture --output DIR [--socket PATH] [--pane ID] [--file PATH] | lab-evidence redact [--check-text FILE | INPUT OUTPUT]\nGuest-only Linux executable. PID 1 launches supervise as the agent user and uses owner-binding/owner-exit to record its reaped owner. The host publishes command state in the shared home."
             );
             Ok(0)
         }
+        [forwarder, port, socket, pump] if forwarder == "proxy-forwarder" => proxy_forwarder::run(
+            &paths,
+            port.to_str().ok_or("invalid relay port")?.parse()?,
+            socket.as_ref(),
+            pump.as_ref(),
+        ),
         [desktop, rest @ ..] if desktop == "desktop-bridge" => desktop_bridge::run(rest),
         [desktop] if desktop == "desktop-probe" => desktop_probe::run(),
+        [desktop, launcher] if desktop == "desktop-appearance" => {
+            desktop_appearance::run(launcher.as_ref())?;
+            Ok(0)
+        }
         [lab, rest @ ..] if lab == "lab-evidence" => lab_evidence::run(rest),
         [mount, rest @ ..] if mount == "extra-mount" => extra_mount::run(&paths, rest),
         [observe, check] if observe == "observe" && check == "check" => observation::check(&paths),

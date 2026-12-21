@@ -12,7 +12,18 @@ fn scheduler_spool_is_per_agent_and_survives_boot_staging() {
     let spool = alice.join("overlay/var/spool/cron");
     fs::create_dir_all(&rootfs).unwrap();
     let spec = |directory: &Path, ephemeral| {
-        oci(root, directory, &rootfs, root, root, &[], ephemeral, false).unwrap()
+        oci(
+            "0123456789abcdef0123456789abcdef",
+            root,
+            directory,
+            &rootfs,
+            root,
+            root,
+            &[],
+            ephemeral,
+            false,
+        )
+        .unwrap()
     };
     let mounted_spool = |spec: Value| {
         spec["mounts"]
@@ -63,7 +74,20 @@ fn scheduler_spool_is_per_agent_and_survives_boot_staging() {
     assert_eq!(fs::read_dir(&spool).unwrap().count(), 0);
     fs::remove_dir_all(bob.join("overlay")).unwrap();
     fs::write(bob.join("overlay"), "not a directory").unwrap();
-    assert!(oci(root, &bob, &rootfs, root, root, &[], false, false).is_err());
+    assert!(
+        oci(
+            "0123456789abcdef0123456789abcdef",
+            root,
+            &bob,
+            &rootfs,
+            root,
+            root,
+            &[],
+            false,
+            false
+        )
+        .is_err()
+    );
 }
 
 #[tokio::test]
