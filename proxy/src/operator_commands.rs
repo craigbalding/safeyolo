@@ -1523,6 +1523,7 @@ fn show_approval_details(view: &Value) -> Result<(), Error> {
         println!("Local read-only diagnostic disclosure:");
         let selected = view["result"]
             .get("diagnostic_selection")
+            .or_else(|| view["result"].get("disclosure"))
             .unwrap_or(&view["action"]["grant"]);
         show_evidence_fields(selected, 2);
         resources::show_disclosure_categories(selected);

@@ -6,6 +6,8 @@
 //! Callers must run filesystem/database operations off asynchronous workers.
 
 mod details;
+#[cfg(test)]
+mod digest_tests;
 mod query;
 pub use query::{QueryError, QueryOperation, query_contract};
 mod gzip;
@@ -285,6 +287,10 @@ impl FlowStore {
             "intent",
             "expect",
             "evidence_owner",
+            "producer_id",
+            "producer_run_id",
+            "request_sha256",
+            "response_sha256",
             "trusted_transport_identity",
             "initiator",
             "attribution_status",
@@ -294,6 +300,12 @@ impl FlowStore {
             if !columns.iter().any(|value| value == column) {
                 connection.execute(&format!("ALTER TABLE flows ADD COLUMN {column} TEXT"), [])?;
             }
+        }
+        if !columns.iter().any(|name| name == "body_digest_version") {
+            connection.execute(
+                "ALTER TABLE flows ADD COLUMN body_digest_version INTEGER",
+                [],
+            )?;
         }
         if version < 2 {
             connection.execute_batch("BEGIN DEFERRED")?;
@@ -383,7 +395,7 @@ impl FlowStore {
             )),
             _ => None,
         };
-        let mut values = SqlParams(Vec::with_capacity(53));
+        let mut values = SqlParams(Vec::with_capacity(58));
         for field in METADATA_COLUMNS {
             let value = match *field {
                 "evidence_owner" => owner,
@@ -422,6 +434,14 @@ impl FlowStore {
             SqlValue::Text(request.index.to_string()),
             SqlValue::Integer(request.size),
             SqlValue::Integer(response.size),
+            request.sha256(),
+            response.sha256(),
+            // v1 hashes the retained decoded prefix before optional storage gzip.
+            if request.sha256.is_some() || response.sha256.is_some() {
+                SqlValue::Integer(1)
+            } else {
+                SqlValue::Null
+            },
             SqlValue::Integer(i64::from(!request.data.is_empty())),
             SqlValue::Integer(i64::from(!response.data.is_empty())),
             SqlValue::Integer(i64::from(request.truncated)),
@@ -572,6 +592,8 @@ const METADATA_COLUMNS: &[&str] = &[
     "engagement_id",
     "agent_id",
     "evidence_owner",
+    "producer_id",
+    "producer_run_id",
     "trusted_transport_identity",
     "initiator",
     "attribution_status",
@@ -676,6 +698,7 @@ struct PreparedBody {
     compressed: bool,
     size: i64,
     truncated: bool,
+    sha256: Option<String>,
 }
 impl PreparedBody {
     fn new(
@@ -691,6 +714,14 @@ impl PreparedBody {
             return Err(Error(ErrorKind::Value));
         }
         let body = &body.bytes[..length];
+        let sha256 = (!body.is_empty()).then(|| {
+            use std::fmt::Write as _;
+            let mut hex = String::with_capacity(64);
+            for byte in ring::digest::digest(&ring::digest::SHA256, body).as_ref() {
+                write!(hex, "{byte:02x}").expect("writing to a String");
+            }
+            hex
+        });
         let text_like = is_text_like_content_type(content_type)?;
         let index = Zeroizing::new(if text_like {
             String::from_utf8_lossy(body).into_owned()
@@ -728,6 +759,7 @@ impl PreparedBody {
             compressed,
             size,
             truncated,
+            sha256,
         })
     }
     fn encoding(&self) -> SqlValue {
@@ -743,6 +775,11 @@ impl PreparedBody {
         } else {
             SqlValue::Blob(self.data.to_vec())
         }
+    }
+    fn sha256(&self) -> SqlValue {
+        self.sha256
+            .as_ref()
+            .map_or(SqlValue::Null, |digest| SqlValue::Text(digest.clone()))
     }
 }
 
@@ -792,6 +829,49 @@ pub fn is_text_like_content_type(value: &Value) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stored_digests_cover_the_retained_prefix_and_preserve_missing_sides() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("flows.db");
+        let store = FlowStore::open(
+            &path,
+            Settings {
+                max_request_body_bytes: 3.into(),
+                ..Settings::default()
+            },
+        )
+        .unwrap();
+        let metadata = serde_json::json!({
+            "request_id": "synthetic-1", "ts_start": 1000, "engagement_id": "test",
+            "host": "synthetic.invalid", "flow_state": "completed", "evidence_owner": "test",
+            "producer_id": "producer-1", "producer_run_id": "run-1"
+        });
+        store
+            .record(
+                FlowRecord {
+                    metadata: metadata.as_object().unwrap(),
+                    request_body: Some(BodyInput::decoded_prefix(b"abcdef", 6)),
+                    response_body: None,
+                },
+                1000,
+            )
+            .unwrap();
+        drop(store);
+        let reopened = FlowStore::open(&path, Settings::default()).unwrap();
+        let valid: bool = reopened
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT producer_id='producer-1' AND producer_run_id='run-1'
+                AND request_body_truncated=1 AND request_sha256=?1 AND response_sha256 IS NULL
+             FROM flows WHERE request_id='synthetic-1'",
+                ["ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(valid);
+    }
 
     #[test]
     fn failed_start_keeps_source_pending_migration_until_owner_drop() {
