@@ -445,6 +445,114 @@ capabilities:
         request_shape: enforced
         transport_hygiene: enforced
 
+  manage_issues:
+    description: Read, comment on, create, update and close issues in one approved repository
+    routes:
+      - endpoint: api
+        methods: [GET, POST]
+        path: /repos/*/*/issues
+      - endpoint: api
+        methods: [GET, PATCH]
+        path: /repos/*/*/issues/*
+      - endpoint: api
+        methods: [GET, POST]
+        path: /repos/*/*/issues/*/comments
+    contract:
+      template: github.manage_issues.v1
+      bindings:
+        owner: {source: operator, type: string}
+        repository: {source: operator, type: string}
+      operations:
+        - name: list_issues
+          request:
+            method: GET
+            path: /repos/{owner}/{repository}/issues
+            transport: {require_no_body: true, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query:
+              allow:
+                state: {enum: [open, closed, all]}
+                labels: {type: string}
+                sort: {enum: [created, updated, comments]}
+                direction: {enum: [asc, desc]}
+                per_page: {integer_range: [1, 100]}
+                page: {type: integer}
+              deny_unknown: true
+        - name: read_issue
+          request:
+            method: GET
+            path: /repos/{owner}/{repository}/issues/{issue_number}
+            transport: {require_no_body: true, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query: {allow: {}, deny_unknown: true}
+        - name: list_issue_comments
+          request:
+            method: GET
+            path: /repos/{owner}/{repository}/issues/{issue_number}/comments
+            transport: {require_no_body: true, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query:
+              allow:
+                per_page: {integer_range: [1, 100]}
+                page: {type: integer}
+              deny_unknown: true
+        - name: create_issue
+          request:
+            method: POST
+            path: /repos/{owner}/{repository}/issues
+            transport: {require_no_body: false, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query: {allow: {}, deny_unknown: true}
+            body:
+              allow:
+                title: {type: string, required: true}
+                body: {type: string}
+                labels: {type: array, items: {type: string}}
+                assignees: {type: array, items: {type: string}}
+                milestone: {type: integer, nullable: true}
+              deny_unknown: true
+        - name: update_issue
+          request:
+            method: PATCH
+            path: /repos/{owner}/{repository}/issues/{issue_number}
+            transport: {require_no_body: false, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query: {allow: {}, deny_unknown: true}
+            body:
+              allow:
+                title: {type: string}
+                body: {type: string}
+                state: {enum: [open, closed]}
+                state_reason: {enum: [completed, not_planned, reopened], nullable: true}
+                labels: {type: array, items: {type: string}}
+                assignees: {type: array, items: {type: string}}
+                milestone: {type: integer, nullable: true}
+              deny_unknown: true
+        - name: comment_issue
+          request:
+            method: POST
+            path: /repos/{owner}/{repository}/issues/{issue_number}/comments
+            transport: {require_no_body: false, deny_ambiguous_encoding: true, allow_headers: [Accept, User-Agent, X-GitHub-Api-Version]}
+            path_params:
+              owner: {equals_var: owner}
+              repository: {equals_var: repository}
+            query: {allow: {}, deny_unknown: true}
+            body:
+              allow:
+                body: {type: string, required: true}
+              deny_unknown: true
+      enforcement: {request_shape: enforced, transport_hygiene: enforced}
+
   integrate_candidate:
     description: Merge a pull request at the supplied accepted head in one approved repository
     routes:
@@ -495,6 +603,51 @@ capabilities:
                 type: string
               commit_message:
                 type: string
+            deny_unknown: true
+      enforcement:
+        request_shape: enforced
+        transport_hygiene: enforced
+
+  rerun_failed_actions:
+    description: Rerun only failed jobs of an existing Actions workflow run in one approved repository
+    routes:
+    - endpoint: api
+      methods:
+      - POST
+      path: /repos/*/*/actions/runs/*/rerun-failed-jobs
+    contract:
+      template: github.rerun_failed_actions.v1
+      bindings:
+        owner:
+          source: operator
+          type: string
+        repository:
+          source: operator
+          type: string
+      operations:
+      - name: rerun_failed_jobs
+        request:
+          method: POST
+          path: /repos/{owner}/{repository}/actions/runs/{run_id}/rerun-failed-jobs
+          transport:
+            require_no_body: false
+            allow_headers:
+            - Accept
+            - User-Agent
+            - X-GitHub-Api-Version
+            deny_ambiguous_encoding: true
+          path_params:
+            owner:
+              equals_var: owner
+            repository:
+              equals_var: repository
+          query:
+            allow: {}
+            deny_unknown: true
+          body:
+            allow:
+              enable_debug_logging:
+                type: boolean
             deny_unknown: true
       enforcement:
         request_shape: enforced

@@ -595,8 +595,8 @@ pub(crate) fn save_policy(path: &Path, source: &str) -> std::result::Result<(), 
     save_policy_with_metadata(path, source).map(|_| ())
 }
 
-/// Return the written file's metadata before rename, so a caller can identify
-/// its own replacement even if another writer replaces the path immediately.
+/// Return metadata from the written descriptor after rename. The change time
+/// includes the rename, and another path replacement cannot retarget this read.
 pub(crate) fn save_policy_with_metadata(
     path: &Path,
     source: &str,
@@ -616,12 +616,10 @@ pub(crate) fn save_policy_with_metadata(
             .open(&temporary.0)?;
         file.write_all(source.as_bytes())?;
         file.sync_all()?;
-        let written = file.metadata()?;
-        drop(file);
         std::fs::rename(&temporary.0, path)?;
         committed = true;
         File::open(parent)?.sync_all()?;
-        Ok(written)
+        file.metadata()
     })();
     result.map_err(|error| SaveError { error, committed })
 }
@@ -699,10 +697,12 @@ pub(crate) fn prepare_policy_edit<T>(
     Ok((result, changed))
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum PolicyActivation {
+#[derive(Clone)]
+pub enum PolicyActivation {
     Candidate,
-    Rollback { list_mtime: f64 },
+    Rollback {
+        lists: crate::policy::watch::ListFileTimes,
+    },
 }
 
 pub(crate) fn policy_transaction<T>(
@@ -755,12 +755,12 @@ fn restore_policy(
     // them. Reading the candidate file here would observe the wrong lists.
     // Invalid saved inputs must still be restored; the watcher retains its
     // existing validation/error behavior if it later reaches those inputs.
-    let list_mtime = crate::policy::Policy::saved_lists_mtime(path, original).unwrap_or_default();
+    let lists = crate::policy::Policy::saved_list_files(path, original).unwrap_or_default();
     save_policy(path, original).map_err(|error| ApprovalError {
         kind: ErrorKind::Rollback,
         message: format!("failed to restore original policy: {}", error.error),
     })?;
-    activate(original, PolicyActivation::Rollback { list_mtime }).map_err(|error| ApprovalError {
+    activate(original, PolicyActivation::Rollback { lists }).map_err(|error| ApprovalError {
         kind: ErrorKind::Rollback,
         message: format!("failed to reactivate restored policy: {error}"),
     })

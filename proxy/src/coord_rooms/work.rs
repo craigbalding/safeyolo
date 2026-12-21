@@ -336,6 +336,16 @@ pub(crate) fn authorize(
     actor: Actor<'_>,
     write: bool,
 ) -> Result<String, WorkError> {
+    authorize_with_policy(conn, room, actor, write, None)
+}
+
+pub(crate) fn authorize_with_policy(
+    conn: &Connection,
+    room: &str,
+    actor: Actor<'_>,
+    write: bool,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<String, WorkError> {
     let room_id: String = conn
         .query_row("SELECT room_id FROM rooms WHERE name=?1", [room], |r| {
             r.get(0)
@@ -347,14 +357,31 @@ pub(crate) fn authorize(
             .map_err(|_| WorkError(403, "federation access changed".into()))?;
     }
     if !matches!(actor, Actor::Operator) {
-        member(conn, &room_id, actor.id(), write)?;
+        member_with_policy(conn, &room_id, actor.id(), write, policy)?;
     }
     Ok(room_id)
 }
 
-fn member(conn: &Connection, room_id: &str, agent: &str, write: bool) -> Result<(), WorkError> {
-    let permissions = super::membership::effective(conn, room_id)
-        .map_err(|e| WorkError(503, e.to_string()))?
+pub(super) fn members(
+    conn: &Connection,
+    room: &str,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Vec<super::membership::EffectiveMember>, WorkError> {
+    match policy {
+        Some(policy) => super::membership::effective_with_policy(conn, room, policy),
+        None => super::membership::effective(conn, room),
+    }
+    .map_err(|e| WorkError(503, e.to_string()))
+}
+
+fn member_with_policy(
+    conn: &Connection,
+    room_id: &str,
+    agent: &str,
+    write: bool,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<(), WorkError> {
+    let permissions = members(conn, room_id, policy)?
         .into_iter()
         .find(|m| m.participant.principal_kind == "agent" && m.participant.principal_id == agent)
         .map(|m| m.participant.permissions)
@@ -388,7 +415,7 @@ pub(crate) fn read_with_policy(
     policy: Option<&crate::policy::Policy>,
 ) -> Result<Value, WorkError> {
     let tx = conn.transaction()?;
-    let room_id = authorize(&tx, room, actor, false)?;
+    let room_id = authorize_with_policy(&tx, room, actor, false, policy)?;
     describe_with_policy(&tx, current(&tx, &room_id, work_id)?, policy)
 }
 
@@ -399,8 +426,19 @@ pub(crate) fn read_at_version(
     work_id: &str,
     version: i64,
 ) -> Result<Value, WorkError> {
+    read_at_version_with_policy(conn, room, actor, work_id, version, None)
+}
+
+pub(crate) fn read_at_version_with_policy(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    work_id: &str,
+    version: i64,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, WorkError> {
     let tx = conn.transaction()?;
-    let room_id = authorize(&tx, room, actor, false)?;
+    let room_id = authorize_with_policy(&tx, room, actor, false, policy)?;
     current(&tx, &room_id, work_id)?;
     if version < 1 {
         return Err(invalid("work version must be positive"));
@@ -437,7 +475,7 @@ pub(crate) fn list_with_policy(
     policy: Option<&crate::policy::Policy>,
 ) -> Result<Value, WorkError> {
     let tx = conn.transaction()?;
-    let room_id = authorize(&tx, room, actor, false)?;
+    let room_id = authorize_with_policy(&tx, room, actor, false, policy)?;
     if !(1..=MAX_PAGE).contains(&limit)
         || state.is_some_and(|s| !["open", "claimed", "done", "cancelled"].contains(&s))
     {
@@ -469,7 +507,7 @@ pub(crate) fn list_with_policy(
     Ok(json!({"room_id":room_id,"items":items,"next_after":next}))
 }
 
-fn current(conn: &Connection, room_id: &str, work_id: &str) -> Result<Work, WorkError> {
+pub(super) fn current(conn: &Connection, room_id: &str, work_id: &str) -> Result<Work, WorkError> {
     let document: String = conn
         .query_row(
             "SELECT document_json FROM coord_work WHERE room_id=?1 AND work_id=?2",
@@ -577,8 +615,9 @@ fn validate_request(
     actor: Actor<'_>,
     mutation: &Mutation,
     operation: Option<&str>,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<MutationRequest, WorkError> {
-    let room_id = authorize(conn, room, actor, true)?;
+    let room_id = authorize_with_policy(conn, room, actor, true, policy)?;
     if matches!(
         mutation,
         Mutation::Continue { .. } | Mutation::SelectContext { .. }
@@ -673,7 +712,14 @@ pub(super) fn preflight(
         input,
         replay,
         ..
-    } = validate_request(&tx, room, actor, &mutation, operation)?;
+    } = validate_request(
+        &tx,
+        room,
+        actor,
+        &mutation,
+        operation,
+        configured.policy.as_deref(),
+    )?;
     if let Some(result) = replay {
         return Ok(Preflight::Replay(result));
     }
@@ -696,7 +742,14 @@ pub(super) fn preflight(
         action_key,
     } = &mutation
     {
-        current_delivery_action(&tx, &room_id, actor, work_id, action_key)?;
+        current_delivery_action(
+            &tx,
+            &room_id,
+            actor,
+            work_id,
+            action_key,
+            configured.policy.as_deref(),
+        )?;
     } else {
         prepare_change(
             factory_files,
@@ -719,8 +772,9 @@ fn current_delivery_action(
     actor: Actor<'_>,
     work_id: &str,
     action_key: &str,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<actions::Action, WorkError> {
-    actions::for_source(conn, room_id, actor, work_id)?
+    actions::for_source_with_policy(conn, room_id, actor, work_id, policy)?
         .into_iter()
         .find(|a| a.key == action_key)
         .ok_or_else(|| conflict("work action is no longer current for this participant"))
@@ -759,7 +813,14 @@ pub(crate) fn mutate_prepared(
         operation_type,
         request_hash,
         replay,
-    } = validate_request(&tx, room, actor, &mutation, operation)?;
+    } = validate_request(
+        &tx,
+        room,
+        actor,
+        &mutation,
+        operation,
+        configured.policy.as_deref(),
+    )?;
     if let Some(result) = replay {
         return Ok(result);
     }
@@ -790,7 +851,14 @@ pub(crate) fn mutate_prepared(
         action_key,
     } = &mutation
     {
-        let action = current_delivery_action(&tx, &room_id, actor, work_id, action_key)?;
+        let action = current_delivery_action(
+            &tx,
+            &room_id,
+            actor,
+            work_id,
+            action_key,
+            configured.policy.as_deref(),
+        )?;
         let result = json!({"action":action,"operation_id":operation});
         tx.execute("INSERT INTO coord_operations(principal_kind,principal_id,operation_type,operation_id,request_hash,outcome_kind,outcome_json,created_at) VALUES(?1,?2,?3,?4,?5,'success',?6,?7)", params![actor.kind(),actor.id(),operation_type,operation,request_hash,result.to_string(),changed_at])?;
         tx.commit()?;
@@ -809,11 +877,26 @@ pub(crate) fn mutate_prepared(
     )?;
     let changed_at = work.updated_at;
     if action == "publish_output" {
-        factory_policy::publication(&tx, &mut work, actor, operation, changed_at)?;
+        factory_policy::publication(
+            &tx,
+            &mut work,
+            actor,
+            operation,
+            changed_at,
+            configured.policy.as_deref(),
+        )?;
         // Bind obligations after Factory selects the new output's review requirements.
         automatic::retain(&configured, room, &mut work, &automatic, action, changed_at)?;
     }
-    let result = record_change(&tx, &work, actor, operation, action, attestation)?;
+    let result = record_change(
+        &tx,
+        &work,
+        actor,
+        operation,
+        action,
+        attestation,
+        configured.policy.as_deref(),
+    )?;
     tx.execute("INSERT INTO coord_operations(principal_kind,principal_id,operation_type,operation_id,request_hash,outcome_kind,outcome_json,created_at) VALUES(?1,?2,?3,?4,?5,'success',?6,?7)", params![actor.kind(),actor.id(),operation_type,operation,request_hash,result.to_string(),changed_at])?;
     // Only the commit holds the runtime read guard. No evidence acquisition or
     // job execution occurs under this guard or the Coord transaction.
@@ -854,13 +937,14 @@ fn prepare_change(
                 if assignee.kind != "agent" {
                     return Err(invalid("execution assignment requires a durable agent ID"));
                 }
-                assignee.validate(conn, room_id)?;
+                assignee.validate(conn, room_id, configured.policy.as_deref())?;
             }
             let mut work = new_work(room_id, actor, title, external_ref, changed_at);
             work.assignee = assignee;
             if let Some(reference) = automatic.factory.clone().or(factory) {
                 factory_policy::select(
                     factory_files,
+                    configured.policy.as_deref(),
                     conn,
                     room,
                     actor,
@@ -887,6 +971,7 @@ fn prepare_change(
             independent,
             external_ref,
             changed_at,
+            configured.policy.as_deref(),
         )?,
         Mutation::RaiseChallenge {
             subject,
@@ -910,6 +995,7 @@ fn prepare_change(
             independent,
             external_ref,
             changed_at,
+            configured.policy.as_deref(),
         )?,
         mutation => {
             let id = input["work_id"].as_str().unwrap();
@@ -926,6 +1012,7 @@ fn prepare_change(
                 };
                 factory_policy::select(
                     factory_files,
+                    configured.policy.as_deref(),
                     conn,
                     room,
                     selector,
@@ -965,6 +1052,7 @@ fn prepare_change(
                         context,
                         reason,
                         changed_at,
+                        configured.policy.as_deref(),
                     )?;
                 }
                 Mutation::ResolveAction {
@@ -990,9 +1078,15 @@ fn prepare_change(
                     reason,
                     evidence_refs,
                     ..
-                } => {
-                    continuation::select(conn, &mut work, actor, reason, evidence_refs, changed_at)?
-                }
+                } => continuation::select(
+                    conn,
+                    &mut work,
+                    actor,
+                    reason,
+                    evidence_refs,
+                    changed_at,
+                    configured.policy.as_deref(),
+                )?,
                 Mutation::SetRequirements {
                     expected_requirements_version,
                     authorities,
@@ -1014,6 +1108,7 @@ fn prepare_change(
                     challenges,
                     reason,
                     changed_at,
+                    configured.policy.as_deref(),
                 )?,
                 Mutation::SelectReview {
                     expected_requirements_version,
@@ -1108,7 +1203,14 @@ fn prepare_change(
                 Mutation::RecoverChallengeDeciders {
                     deciders, reason, ..
                 } => {
-                    challenges::recover_deciders(conn, &mut work, actor, deciders, reason)?;
+                    challenges::recover_deciders(
+                        conn,
+                        &mut work,
+                        actor,
+                        deciders,
+                        reason,
+                        configured.policy.as_deref(),
+                    )?;
                 }
                 Mutation::PublishOutput {
                     expected_target_generation,
@@ -1123,7 +1225,12 @@ fn prepare_change(
                 } => {
                     context::expect(&work, expected_context_generation)?;
                     if let Some(input) = &mut assessment {
-                        super::records::resolve_context(conn, actor, input)?;
+                        super::records::resolve_context(
+                            conn,
+                            actor,
+                            input,
+                            configured.policy.as_deref(),
+                        )?;
                         assessment::validate_input(input)?;
                     }
                     outputs::publish(
@@ -1138,7 +1245,13 @@ fn prepare_change(
                         changed_at,
                     )?;
                     work.output.as_mut().unwrap().assessment = assessment;
-                    let evaluation = assessment::evaluate(conn, &work, actor, changed_at)?;
+                    let evaluation = assessment::evaluate(
+                        conn,
+                        &work,
+                        actor,
+                        changed_at,
+                        configured.policy.as_deref(),
+                    )?;
                     // Retain a small publication-time observation. Exact inputs
                     // are already retained; the current read supplies detail.
                     work.output.as_mut().unwrap().evaluation = evaluation.map(|v|json!({
@@ -1251,7 +1364,13 @@ fn prepare_change(
                     if action == "claim" && work.state != "open" {
                         return Err(conflict("work is not open for claim"));
                     }
-                    member(conn, room_id, agent_id, true)?;
+                    member_with_policy(
+                        conn,
+                        room_id,
+                        agent_id,
+                        true,
+                        configured.policy.as_deref(),
+                    )?;
                     if action == "claim"
                         && work
                             .assignee
@@ -1343,6 +1462,7 @@ fn record_change(
     operation: &str,
     action: &str,
     attestation: Option<Value>,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<Value, WorkError> {
     let room_id = &work.room_id;
     let changed_at = work.updated_at;
@@ -1369,6 +1489,7 @@ fn record_change(
             &record.reference.owner,
             &record.reference.set,
             &publication,
+            policy,
         )?;
     }
     if action == "select_context"
@@ -1383,6 +1504,7 @@ fn record_change(
             &record.reference.owner,
             &record.reference.set,
             &publication,
+            policy,
         )?;
     }
     if action == "publish_output"
@@ -1395,11 +1517,11 @@ fn record_change(
             invalid("record-set output requires coord-record-set://OWNER/sha256:DIGEST")
         })?;
         safeyolo_records::Store::new(conn).bytes(
-            &super::records::view(conn, actor)?,
+            &super::records::view_with_policy(conn, actor, policy)?,
             owner,
             set,
         )?;
-        super::records::record_publication(conn, actor, owner, set, &publication)?;
+        super::records::record_publication(conn, actor, owner, set, &publication, policy)?;
     }
     let mut result = json!({"work":work,"operation_id":operation});
     let document = result["work"].to_string();
@@ -1414,7 +1536,7 @@ fn record_change(
     let content_hash = hash(revision_document.as_bytes());
     conn.execute("INSERT INTO coord_work_revisions(work_id,room_id,version,document_json,content_hash,actor_kind,actor_id,operation_id,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![work.work_id,room_id,work.version,revision_document,content_hash,actor.kind(),actor.id(),operation,changed_at])?;
     conn.execute("INSERT INTO coord_work(work_id,room_id,version,state,document_json) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(work_id) DO UPDATE SET version=excluded.version,state=excluded.state,document_json=excluded.document_json",params![work.work_id,room_id,work.version,work.state,document])?;
-    stage_attention(conn, work, actor, changed_at)?;
+    stage_attention(conn, work, actor, changed_at, policy)?;
     let event_id = format!("evt-{}", uuid::Uuid::new_v4().simple());
     let timestamp = time::OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)
@@ -1431,9 +1553,9 @@ fn stage_attention(
     work: &Work,
     actor: Actor<'_>,
     changed_at: i64,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<(), WorkError> {
-    let recipients = super::membership::effective(conn, &work.room_id)
-        .map_err(|e| WorkError(503, e.to_string()))?
+    let recipients = members(conn, &work.room_id, policy)?
         .into_iter()
         .filter(|m| {
             m.participant.principal_kind == "agent"
@@ -1451,9 +1573,15 @@ fn stage_attention(
         // (for example an explicitly non-independent acceptance decision).
         if !matches!(actor, Actor::Operator)
             && actor.id() == agent
-            && !actions::for_source(conn, &work.room_id, Actor::Agent(&agent), &work.work_id)?
-                .iter()
-                .any(|a| a.requires_action)
+            && !actions::for_source_with_policy(
+                conn,
+                &work.room_id,
+                Actor::Agent(&agent),
+                &work.work_id,
+                policy,
+            )?
+            .iter()
+            .any(|a| a.requires_action)
         {
             continue;
         }

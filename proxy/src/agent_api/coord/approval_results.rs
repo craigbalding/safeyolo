@@ -27,7 +27,7 @@ async fn canonical(
     let state = runtime.ok_or(CoordError::Unavailable)?;
     let runtime = state.read().map_err(|_| CoordError::Unavailable)?.clone();
     let policy = if reference.source == "review" {
-        Arc::new(crate::peer_support::current_policy(state).map_err(|_| CoordError::Unavailable)?)
+        crate::peer_support::current_policy(state).map_err(|_| CoordError::Unavailable)?
     } else {
         runtime.policy.clone().ok_or(CoordError::Unavailable)?
     };

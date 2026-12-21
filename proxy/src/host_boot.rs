@@ -11,7 +11,12 @@ use std::{
 };
 
 pub(crate) fn workspace(path: &Path, allow_unowned: bool) -> Result<PathBuf, Error> {
-    let path = path.canonicalize()?;
+    let path = path.canonicalize().map_err(|error| {
+        format!(
+            "workspace is missing or unreadable: {} ({error})",
+            crate::operator_output::path(path)
+        )
+    })?;
     crate::instance::check_writable_asset(&path)?;
     let metadata = path.metadata()?;
     if !metadata.is_dir() {
@@ -122,19 +127,22 @@ pub(crate) fn mount(spec: &str) -> Result<(PathBuf, String, bool), Error> {
 }
 
 pub(crate) fn validate(agent: &Agent) -> Result<(), Error> {
-    validate_sandbox(agent)?;
+    validate_sandbox(agent, crate::host_lifecycle::PolicySource::Saved)?;
     if agent.launcher.is_some() {
         let launcher = crate::host_lifecycle::selected_launcher(agent)?;
         if matches!(launcher["kind"].as_str(), Some("script" | "manager"))
             && let Some(script) = launcher.get("script").and_then(Value::as_str)
         {
-            validate_script_for_agent(agent, script)?;
+            validate_script_for_agent(agent, script, crate::host_lifecycle::PolicySource::Saved)?;
         }
     }
     Ok(())
 }
 
-pub(crate) fn validate_sandbox(agent: &Agent) -> Result<(), Error> {
+pub(crate) fn validate_sandbox(
+    agent: &Agent,
+    source: crate::host_lifecycle::PolicySource<'_>,
+) -> Result<(), Error> {
     if agent.nested_docker && !cfg!(target_os = "linux") {
         return Err("nested Docker is supported only by the Linux/gVisor sandbox".into());
     }
@@ -154,14 +162,23 @@ pub(crate) fn validate_sandbox(agent: &Agent) -> Result<(), Error> {
         mount(spec)?;
     }
     if let Some(script) = &agent.host_script {
-        validate_script_for_agent(agent, script)?;
+        validate_script_for_agent(agent, script, source)?;
     }
     Ok(())
 }
 
-pub(crate) fn validate_script_for_agent(agent: &Agent, script: &str) -> Result<(), Error> {
-    let path = Path::new(script).canonicalize()?;
-    crate::host_lifecycle::validate_host_script(&path)?;
+pub(crate) fn validate_script_for_agent(
+    agent: &Agent,
+    script: &str,
+    source: crate::host_lifecycle::PolicySource<'_>,
+) -> Result<(), Error> {
+    let path = Path::new(script).canonicalize().map_err(|error| {
+        format!(
+            "host setup script is missing or unreadable: {} ({error})",
+            crate::operator_output::path(Path::new(script))
+        )
+    })?;
+    source.validate_script(&path)?;
     let mut writable = vec![workspace(
         Path::new(agent.folder.as_deref().ok_or("missing workspace")?),
         agent.dangerously_allow_unowned,
@@ -195,7 +212,11 @@ pub(crate) async fn setup(
             .ok_or("host script is missing")?,
     )
     .canonicalize()?;
-    validate_script_for_agent(agent, script.to_str().ok_or("invalid host script path")?)?;
+    validate_script_for_agent(
+        agent,
+        script.to_str().ok_or("invalid host script path")?,
+        crate::host_lifecycle::PolicySource::Saved,
+    )?;
     let mut command = tokio::process::Command::new(&script);
     command
         .stdout(std::process::Stdio::from(std::io::stderr()))
@@ -237,14 +258,7 @@ pub(crate) async fn setup(
                 if preparing { "1" } else { "0" },
             );
     }
-    let shipped = ["claude-host-setup.sh", "codex-host-setup.sh"]
-        .iter()
-        .any(|name| {
-            root.join("assets/contrib")
-                .join(name)
-                .canonicalize()
-                .is_ok_and(|candidate| candidate == script)
-        });
+    let shipped = crate::host_harness::installed(&root, &script).is_some();
     let result = if shipped {
         // The parent already presented host setup and workspace consent.
         // Retain failed helper diagnostics; successful plumbing is not a screen.
@@ -296,7 +310,22 @@ pub(crate) fn setup_identity(agent: &Agent) -> Result<Value, Error> {
 }
 
 pub async fn stage(agent: &Agent, ip: &str, run_id: &str) -> Result<Value, Error> {
-    validate_sandbox(agent)?;
+    stage_with_policy(
+        agent,
+        ip,
+        run_id,
+        crate::host_lifecycle::PolicySource::Saved,
+    )
+    .await
+}
+
+pub(crate) async fn stage_with_policy(
+    agent: &Agent,
+    ip: &str,
+    run_id: &str,
+    source: crate::host_lifecycle::PolicySource<'_>,
+) -> Result<Value, Error> {
+    validate_sandbox(agent, source)?;
     let root = config_dir();
     crate::instance::verify_guest_assets(&root)?;
     crate::instance::check_agent_socket_paths(&root, &agent.name)?;

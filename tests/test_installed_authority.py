@@ -45,6 +45,11 @@ def test_authority_and_lifecycle_read_native_status_before_guest_effects(native_
     assert len(observed) == 2 and all(value["runtime_state"] == "stopped" for value in observed)
     assert observed[0]["agent_id"] != observed[1]["agent_id"]
 
+    # This rejects the historical driver invocation before any guest effect.
+    rejected = execute([*cli, "--json", "agent", "shell", "support", "-c", "true"],
+                       capture_output=True, text=True, timeout=15)
+    assert rejected.returncode == 2 and "agent shell does not support --json" in rejected.stderr
+
     # Match the installed host pytest path without collecting its guest tests.
     monkeypatch.syspath_prepend(str(acquisition.REPO / "tests/blackbox"))
     from tests.blackbox.host.lifecycle.test_token_lifecycle import TestLiveAgentLifecycle
@@ -54,6 +59,62 @@ def test_authority_and_lifecycle_read_native_status_before_guest_effects(native_
     with pytest.raises(AssertionError, match="selected sandbox is not running"):
         TestLiveAgentLifecycle()._sandbox(root, "support")
     assert observed[-1]["runtime_state"] == "stopped"
+
+
+@pytest.mark.parametrize("shell_exit", [0, 2])
+def test_peer_driver_reads_raw_guest_response_after_identity_and_stops_on_error(tmp_path, monkeypatch, shell_exit):
+    root = tmp_path / "instance"
+    root.mkdir()
+    folders = {name: tmp_path / name for name in ("support", "target")}
+    for folder in folders.values():
+        folder.mkdir()
+    (root / "policy.toml").write_text("\n".join(
+        f"[agents.{name}]\nfolder = {json.dumps(str(folder))}" for name, folder in folders.items()))
+    calls, shell_calls = [], []
+
+    def completed(command, **_options):
+        words = command[3:]
+        calls.append(words)
+        if words[:2] == ["agent", "shell"]:
+            shell_calls.append(words)
+            assert words[2:4] == ["support", "-c"]
+            if len(shell_calls) == 2:
+                raise RuntimeError("reached the next scope refusal")
+            receipt = {"state": "completed", "initiator": {"agent_id": "ag-support"},
+                       "target_id": "ag-target", "result": {"runtime_state": "stopped"}}
+            return subprocess.CompletedProcess(command, shell_exit, json.dumps(receipt) + "\n200",
+                                               "controlled shell failure" if shell_exit else "")
+        assert words.pop(0) == "--json", "native metadata readers need structured output"
+        if words[:2] == ["agent", "status"]:
+            value = {"runtime_state": "stopped", "agent_id": "ag-" + words[2]}
+        elif words[:2] == ["support", "grants"]:
+            value = {"instance_id": "owned-instance"}
+        elif words[:2] == ["support", "preview"]:
+            proposal = json.loads((tmp_path / "scratch/proposal.json").read_text())
+            value = {"warnings": ["controlled preview"], "after": proposal["grant"],
+                     "acknowledgment": "controlled", "authority": {}}
+        elif words[:2] == ["support", "apply"]:
+            value = {"revision": 1, "lifetime": "standing"}
+        else:
+            assert words[:2] in (["agent", "start"], ["agent", "stop"])
+            value = {}
+        return subprocess.CompletedProcess(command, 0, json.dumps(value), "")
+
+    monkeypatch.setattr(peer_support.subprocess, "run", completed)
+    monkeypatch.setattr(peer_support, "running_guest", lambda *_args:
+                        {"backend_pid": os.getpid(), "backend_token": "controlled"})
+    args = SimpleNamespace(cli=tmp_path / "safeyolo", root=root, scratch=tmp_path / "scratch",
+                           probe_recovery=False, support="support", target="target",
+                           output=tmp_path / "result.json", platform="systrap")
+    error, message = ((RuntimeError, "next scope refusal") if shell_exit == 0
+                      else (AssertionError, "controlled shell failure"))
+    with pytest.raises(error, match=message):
+        peer_support.run(args)
+    assert len(shell_calls) == (2 if shell_exit == 0 else 1)
+    assert calls[-2:] == [["agent", "stop", "target"], ["agent", "stop", "support"]]
+    assert not any(tmp_path.glob("*/.support-canary-*"))
+    procedure = json.loads((tmp_path / "procedure.json").read_text())
+    assert procedure["checkpoints"] == ["identity"] and not procedure["finished"]
 
 
 @pytest.mark.parametrize("section", ["peer-support", "shared-approvals"])

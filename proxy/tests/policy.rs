@@ -430,7 +430,7 @@ fn schema_lists_and_permission_tiers_are_not_silently_coerced() {
 }
 
 #[test]
-fn expiry_is_scoped_to_agent_and_port_and_applied_only_at_reload() {
+fn expiry_is_scoped_to_agent_and_port_and_applied_at_decision_time() {
     let source = r#"
 [hosts]
 '*'={egress='allow'}
@@ -453,8 +453,8 @@ fn expiry_is_scoped_to_agent_and_port_and_applied_only_at_reload() {
             )
             .unwrap()
             .effect,
-        Effect::Deny,
-        "evaluation does not promise a timer-driven reload"
+        Effect::Allow,
+        "the decision deadline does not depend on reload"
     );
     let after = before
         .reload_from_source_at(source, Format::Toml, boundary)

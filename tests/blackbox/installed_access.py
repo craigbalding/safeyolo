@@ -55,8 +55,8 @@ else:
     from installed_workloads import control
 from urllib.parse import urlencode, urlsplit
 
-from websockets.exceptions import ConnectionClosed, InvalidStatus
-from websockets.sync.client import connect
+from websockets.exceptions import ConnectionClosed, ConnectionClosedError, InvalidStatus
+from websockets.sync.client import ClientConnection, connect
 
 from safeyolo.api import AdminAPI, APIError
 from safeyolo.operator_approvals import approve
@@ -389,13 +389,13 @@ def check_origin(sinkhole: SinkholeClient, credential: str, marker: str) -> dict
 
 def operator_terminal(cli: str, root: Path, agent: str, marker: str) -> dict:
     """Attach to an owned shell command while opening an independent shell."""
-    prefix = [cli, "--instance-dir", str(root), "--json", "agent"]
+    prefix = [cli, "--instance-dir", str(root), "agent"]
     checked([*prefix, "configure", agent, "--launcher", "tmux-window", "--command",
              f"printf '{marker}\\n'; exec sleep 600"])
     checked([*prefix, "start", agent], timeout=130)
     deadline = time.monotonic() + 15
     while True:
-        before = json.loads(checked([*prefix, "status", agent]).stdout)
+        before = json.loads(checked([cli, "--instance-dir", str(root), "--json", "agent", "status", agent]).stdout)
         if before["agent_state"] == "running":
             break
         assert time.monotonic() < deadline, "owned terminal command did not start"
@@ -436,7 +436,7 @@ def operator_terminal(cli: str, root: Path, agent: str, marker: str) -> dict:
                 os.killpg(viewer.pid, signal.SIGKILL)
                 viewer.wait(timeout=5)
         os.close(master)
-    after = json.loads(checked([*prefix, "status", agent]).stdout)
+    after = json.loads(checked([cli, "--instance-dir", str(root), "--json", "agent", "status", agent]).stdout)
     assert after["agent_state"] == "running", after
     for field in ("agent_id", "run_id", "launch_id"):
         assert after[field] == before[field], f"terminal/shell operation changed {field}"
@@ -516,17 +516,34 @@ def operator_desktop(api: AdminAPI, agent_id: str, *, presentation=None, after_b
 
 def refused_viewer(url, cookie, *, retired=False):
     """Observe refusal before a viewer can deliver any VNC bytes."""
+    connection = None
+
+    def observe_connection(*args, **kwargs):
+        nonlocal connection
+        connection = ClientConnection(*args, **kwargs)
+        return connection
+
     try:
-        with connect(f"ws://{url.netloc}/_safeyolo_desktop/viewer", origin=f"http://{url.netloc}",
-                     additional_headers={"Cookie": cookie}, subprotocols=["binary"], proxy=None,
-                     sock=socket.create_connection(("127.0.0.1", url.port), timeout=5)):
-            raise AssertionError("unauthorized viewer completed its upgrade")
+        websocket = connect(f"ws://{url.netloc}/_safeyolo_desktop/viewer", origin=f"http://{url.netloc}",
+                            additional_headers={"Cookie": cookie}, subprotocols=["binary"], proxy=None,
+                            sock=socket.create_connection(("127.0.0.1", url.port), timeout=5),
+                            create_connection=observe_connection)
     except InvalidStatus as error:
         assert error.response.status_code in {401, 403, 404, 410}, "unexpected viewer refusal"
         return error.response.status_code
     except ConnectionRefusedError:
         assert retired, "live viewer observer was unavailable"
         return "listener-closed"
+    except ConnectionClosedError as error:
+        assert retired, "live viewer observer was unavailable"
+        assert connection is not None and connection.response is None, "viewer closed after an HTTP response"
+        assert error.rcvd is None and error.sent is None, "unexpected viewer close frame"
+        # A verified retired listener can close after TCP acceptance but before
+        # the WebSocket handshake. No HTTP upgrade or viewer bytes arrived.
+        return "listener-closed-before-upgrade"
+    else:
+        with websocket:
+            raise AssertionError("unauthorized viewer completed its upgrade")
 
 
 def desktop_action_observation(response: dict) -> dict:
@@ -632,7 +649,7 @@ def desktop_sharing(api, cli, root, worker, output):
                 elif phase == "stale-run":
                     checked([*prefix, "agent", "stop", worker], timeout=130)
                     checked([*prefix, "agent", "start", worker, "--sandbox-only"], timeout=130)
-                    current = json.loads(checked([*prefix, "agent", "status", worker]).stdout)
+                    current = json.loads(checked([*prefix, "--json", "agent", "status", worker]).stdout)
                     assert current["agent_id"] == ids[worker] and current["run_id"] != action["run"]["run_id"]
                     observation["new_run_id"] = current["run_id"]
                     phase_report.update(observation)
@@ -651,6 +668,14 @@ def desktop_sharing(api, cli, root, worker, output):
                     raise AssertionError("retired desktop kept delivering viewer bytes")
                 phase_report.update(observation)
                 save(path, report)
+                retired = api.approval(identifier)
+                observation["retired_authority"] = {
+                    "grant_active": retired.get("grant_active"),
+                    "preview_active": retired["result"].get("preview_active"),
+                }
+                phase_report.update(observation)
+                save(path, report)
+                assert all(value is False for value in observation["retired_authority"].values()), "retired desktop authority is active or unknown"
                 observation["old_session"] = refused_viewer(url, cookie, retired=True)
                 phase_report.update(observation)
                 save(path, report)
@@ -675,7 +700,7 @@ def operator_restart(cli: str, root: Path, agent: str, marker: str, terminal: di
     policy = _sha256(root / "policy.toml")
     before = guest(cli, agent, platform, marker + "-before", "operator-traffic")
     checked([*prefix, "agent", "stop", agent], timeout=130)
-    stopped = json.loads(checked([*prefix, "agent", "status", agent]).stdout)
+    stopped = json.loads(checked([*prefix, "--json", "agent", "status", agent]).stdout)
     assert stopped["runtime_state"] == "stopped", stopped
     absent = subprocess.run([*prefix, "agent", "attach", agent], capture_output=True, text=True, timeout=10)
     assert absent.returncode != 0 and "terminal" in absent.stderr.lower(), "attach hid the stopped target"
@@ -685,7 +710,7 @@ def operator_restart(cli: str, root: Path, agent: str, marker: str, terminal: di
     checked([*prefix, "start"], timeout=60)
     checked([*prefix, "agent", "start", agent], timeout=130)
     prepare_guest_tests(cli, agent)
-    returned = json.loads(checked([*prefix, "agent", "status", agent]).stdout)
+    returned = json.loads(checked([*prefix, "--json", "agent", "status", agent]).stdout)
     assert returned["runtime_state"] == "running" and returned["agent_id"] == terminal["agent_id"], returned
     assert returned["run_id"] != terminal["run_id"], "restart reused the stopped guest run"
     assert (root / "data/instance_id").read_text() == instance and _sha256(root / "policy.toml") == policy

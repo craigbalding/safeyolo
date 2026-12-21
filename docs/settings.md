@@ -221,6 +221,7 @@ passed to the existing storage/queue owners without a new positive-only rule.
 | `admin_api_token_file` | Path; `data/admin_token` | Generated operator token path; Admin authentication and CLI. |
 | `readiness_file` | Path; `data/ready.json` | Generated readiness path; accepted process/listener marker. |
 | `audit_log_path` | Path; `logs/audit.jsonl` | One event log for operational, security and diagnostic events, through the canonical audit writer. |
+| `vm_incidents` | Table; defaults below | Managed macOS VZ agent console, progress observations and retained evidence. Settings apply at the next explicit agent start. Existing running helpers retain their captured settings. |
 | `circuit_state_file` | Path; `data/circuits.json` | Generated circuit snapshot path; existing circuit state owner. Empty disables snapshots. |
 | `gateway_builtin_services_dir`, `gateway_services_dir` | Paths; `builtin-services`, `services` | Standalone init creates these directories; the installer selects `assets/services` and `data/services`. Operator definitions override builtins by name. CLI and delivery read the same accepted catalogue. Set both together. |
 | `onepassword_executable` | Absolute host executable path; absent | Optional 1Password resolver, after service/policy/approval checks. Authentication stays in the host environment. Restart after changing it; local credentials do not need it. |
@@ -241,6 +242,7 @@ passed to the existing storage/queue owners without a new positive-only rule.
 | `collaboration.max_participants`, `collaboration.max_message_bytes` | Integers; `8`, `1048576` | New approved collaboration rooms. The message bound counts UTF-8 body bytes. Zero skips the body check; HTTP/envelope/broker bounds still apply. |
 | `collaboration.default_ttl_seconds` | Integer; `3600` | Collaboration deadline measured from the request. Nonpositive defaults select 3600. See [collaboration limits](../cli/src/safeyolo/agent_context/skills/safeyolo/references/agent-api.md#approved-collaboration-rooms). |
 | `capture.max_request_body_bytes`, `capture.max_response_body_bytes` | Integers; `1048576`, `4194304` | Former flow-store tuning; FlowStore body limits. |
+| `capture.max_websocket_store_bytes` | Optional nonnegative integer. Omit for unlimited storage. | At startup, limits total encoded WebSocket block bytes in the instance's FlowStore. Zero blocks all new writes. A block that would exceed the limit is rejected in full. Existing records remain readable. SQLite overhead, journals and HTTP records are excluded. This setting alone does not enable recording. |
 | `capture.preview_text_chars`, `capture.compress_bodies`, `capture.queue_max` | Integer/Boolean/integer; `8192`, `true`, `500` | Former flow-store tuning and `SAFEYOLO_FLOW_QUEUE_MAX`; body preview/storage and recorder queue. |
 | `trace.ttl_s`, `trace.global_max`, `trace.per_agent_max` | Integers; `300`, `1000`, `200` | Former trace environment inputs; existing TraceStore retention and capacity. |
 | `trace.steps_max`, `trace.details_max_bytes` | Integers; `128`, `4096` | Former trace environment inputs; existing TraceStore step/detail bounds. |
@@ -272,6 +274,42 @@ Use `safeyolo agent status NAME` or `safeyolo agent diagnostics NAME` to inspect
 the named provider. The client still receives HTTP 502 with the generic
 `Proxy request failed` error. Provider diagnostics do not include guest or tool
 standard error output.
+
+For managed VZ agents, the `[vm_incidents]` table selects these bounded defaults:
+
+```toml
+[vm_incidents]
+context_bytes = 1048576
+incident_bytes = 4194304
+retain_count = 8
+retain_seconds = 604800
+retain_bytes = 67108864
+probe_seconds = 10
+progress_timeout_seconds = 30
+capture_seconds = 5
+```
+
+`context_bytes` bounds each run's rolling console. `incident_bytes` bounds each
+incident's separately retained first-fault console, including preceding context.
+`retain_count`, `retain_seconds` and `retain_bytes` apply separately to retained
+incidents and ordinary run context. The current run and collecting incident stay
+protected while the helper uses them. The helper checks retention on start,
+after incident capture and once per minute. Its bounded last-expiry receipt
+identifies the most recent removal. Source gaps and truncated bytes remain visible
+in retained observations.
+
+The host submits a pathname-lookup probe every `probe_seconds` after a completed
+response. An unresolved probe stops further submissions. After
+`progress_timeout_seconds`, the helper reports inferred loss of progress without
+claiming that the guest command terminated. `capture_seconds` bounds supplemental
+collection after detection. Missing sources produce a partial incident.
+
+Limits must be positive. `incident_bytes` must cover `context_bytes`.
+`retain_bytes` must cover one incident plus 2 MiB for bounded structured evidence.
+Idle operation writes console and kernel-ring files only when their content
+changes. Progress observations and a small host status remain periodic. These
+settings do not select recovery, symbols, all-CPU backtraces or vmcore capture.
+See [retained VZ incidents](agent-debugging.md#read-retained-vz-incidents).
 
 ## Named policy controls
 

@@ -75,6 +75,8 @@ pub(super) fn owner(handler: Handler) -> Owner {
         | AgentMountsUpdate
         | AgentMountsRemove
         | AgentDiagnostics
+        | AgentDiagnosticsIncidents
+        | AgentDiagnosticsIncident
         | AgentDiagnosticsRelays
         | AgentDiagnosticsDump
         | AgentDiagnosticsCancel
@@ -170,9 +172,8 @@ pub(super) fn owner(handler: Handler) -> Owner {
         SignalsConfigure | SignalsStatus | SignalsAssess | SignalsPublish | SignalsKeygenUpdate
         | SignalsSignUpdate => Owner::Signals,
         SshProxy | ConfigCheck | PolicyShow | PolicyCheck | PolicyEvaluate | PolicyApply
-        | PolicyCapabilities | PolicyAssess | PolicyRestore | Init | GuestCommandStage => {
-            Owner::Builtin
-        }
+        | PolicySetup | PolicyCapabilities | PolicyAssess | PolicyRestore | Init
+        | GuestCommandStage => Owner::Builtin,
         TestContext | TestContextDeclare | TestContextCurrent | TestContextClear => Owner::Context,
         CodexPrefetch | CodexImport => Owner::Codex,
         CoordCatchUp

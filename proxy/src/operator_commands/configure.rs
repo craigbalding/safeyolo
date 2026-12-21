@@ -1062,6 +1062,10 @@ async fn support(root: &Path, name: &str) -> Result<(), Error> {
                 "observation_health",
                 "owner observation/notification health changed; gaps remain explicit",
             ),
+            (
+                "guest_incident",
+                "host retained a guest kernel or progress incident",
+            ),
         ],
         &grant["notifications"],
     )?;

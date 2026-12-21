@@ -2,7 +2,9 @@
 
 Use the source-drift check to identify changes that need review. A clean result
 means that the checker detected no drift against the selected trusted snapshot.
-It does not establish complete security coverage or operator approval. Use the
+It does not establish complete security coverage or operator approval. See the
+[assurance approach](assurance-approach.md) for the v1 maintainer commitment
+and planned independent-tool programme, and use the
 [security testing design](security-testing-design.md) for containment procedures
 and actual-platform evidence limits.
 
@@ -14,13 +16,10 @@ or duplicate symbols instead of silently dropping them.
 
 The [checked-in snapshot](../tools/assurance/accepted.json) binds the trusted
 checker and the independently accepted map, workflow and acceptance-tool lock
-listed below. A control-pin correction keeps the product source revision,
-extracted functions, operations and dependency/build input baseline unchanged. The map still
-contains symbols for removed Python runtime files. The snapshot's
-`source_revision` identifies its extraction input; it does not track current
-master. These limits prevent treating the retained snapshot as current product
-acceptance. The checker continues to report source drift and stale symbols;
-they must not be waived by generating another snapshot.
+listed below, re-baselined to `master` after reconciling the removed Python CLI
+and refactored Rust symbols in [docs/assurance-map.toml](assurance-map.toml).
+The snapshot's `source_revision` records its extraction input; subsequent PRs
+drift only on actual changes after that accepted baseline.
 
 | Control | Bound source and review |
 | --- | --- |

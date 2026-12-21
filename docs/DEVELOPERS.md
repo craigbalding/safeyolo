@@ -15,7 +15,11 @@ and no direct external network interface. The Rust proxy owns policy,
 credential inspection, the Agent and Admin APIs, traffic evidence, and the
 read-only terminal inspector. The CLI reads and updates instance configuration,
 uses the authenticated Admin API, and displays JSON Lines (JSONL) audit events.
-The instance policy file is the source of truth for durable permissions.
+The instance policy file stores durable configuration. Runtime authority comes
+from the last successfully activated generation, together with required live
+checks. Follow the [policy lifecycle contract](policy-lifecycle.md) when changing
+policy detection, publication, expiry or authorization. Its transition guidance
+identifies consumers that still need migration.
 
 The [host execution contract](host-execution-contract.md) defines the shared
 issuer/target protocol, versioned operation package and executable contract
@@ -304,6 +308,29 @@ tests also use `SAFEYOLO_COORD_TEST_BINARY` and check its source and profile.
 Cargo compiles every binary in a package for an integration target. An explicit
 `--test` filter alone does not isolate a production proxy build.
 
+The runtime package owns in-process integration tests. Its explicit targets
+are in `proxy/runtime/Cargo.toml`. Grouped targets use modules in
+`proxy/component-tests/runtime/`; their source files and shared fixtures remain
+in `proxy/tests/`. Self-spawning tests retain separate targets and exact names.
+Executable and installed journeys remain with the root application package.
+The root manifest registers those targets explicitly. Register new integration
+tests with their package; the discovery check rejects an unregistered root file.
+
+From the repository root in an ordinary developer checkout, use the pinned
+Rust toolchain and the existing disk-space guard to run the HTTP group:
+
+```sh
+scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --test runtime_http
+```
+
+This command runs the grouped HTTP parser and transport cases without selecting
+application binaries. The existing CI selector maps each verified test or
+private fixture to its owning targets. Mixed changes select the union. Shared
+fixtures and unknown ownership retain broader validation. CI checks the Cargo
+artifact records and discovered test names before execution. The pinned NATS
+TLS case keeps its explicit ignored-test run. Scheduled and release selections
+retain the complete workspace tests and platform checks.
+
 An isolated `proxy/src/policy/budgets.rs` or `evaluation.rs` edit runs the
 policy component's private tests, builds only the production proxy, and runs
 the Agent API and CONNECT budget contracts. It does not compile the proxy's
@@ -394,6 +421,94 @@ It does not generate `native.json`, select an old backend, install a wheel or
 fall back to Python. Source `install.sh` and the unpacked bundle use the same
 [installer](installation.md#install-and-start). Builds remain separate
 from an operator's ordinary install/start journey.
+
+### Published policy access for runtime consumers
+
+Inside the proxy runtime, call `active_policy(&state)` to acquire the published
+`Arc<Policy>`. The function releases the `RuntimeState` read lock before it returns. The policy retains its identity root
+and shared budget state. An existing snapshot remains usable after publication;
+acquire again at each existing authorization check after a wait or input/output
+(I/O). Do not keep one snapshot for a worker's lifetime.
+
+A saved edit does not change this view. The existing startup, preparation and
+activation paths validate policy before publication. A rejected update retains
+the last working policy, including permissions the invalid edit tried to remove.
+The existing policy status and audit paths report saved differences and failures.
+Runtime access does not read or compile the saved document.
+
+For Coord principal lookup, use the listener name with the acquired policy:
+
+```rust,ignore
+let active = crate::active_policy(state)?;
+let principal = active.evidence_agent_id(listener_name)
+    .filter(|id| valid_agent_id(id))
+    .ok_or(CoordError::Unavailable)?;
+```
+
+For `agent_api/coord/inventory.rs::room_state`, keep both `read_current` calls
+and both `retain_active_grants` checks. The first call selects the provider
+queries. The second call follows provider I/O and checks live membership,
+advertisements, declarations and service grants again. In each call, acquire a
+fresh active view. Resolve each current member ID with
+`active.agent_name(member_id)`. This method excludes duplicate identities
+without projecting all configured agents. Use `active.identity_root()` for
+the owning root, and retain the existing live Coord instance check at that root.
+Release the active view before provider I/O; do not retain a runtime guard or reuse the initial member
+names in the final projection. These accessors expose no saved document.
+
+For support target selection or lifecycle status, select typed host metadata
+from the same policy used for authorization:
+
+```rust,ignore
+let active = crate::active_policy(state)?;
+let agent = active.agent_metadata(target_name)?
+    .filter(|agent| agent.id == target_id)
+    .ok_or("active target identity unavailable")?;
+```
+
+`agent_metadata` returns the existing host `Agent` fields: name, durable ID,
+launch settings, mounts and lifecycle settings. It excludes permission rules
+and credential references. Metadata lookup rejects ambiguous identities and
+uses the host configuration checks, including authored TOML field types.
+Keep live run, peer trust, budget,
+reservation and consumption checks at their current boundaries. After waiting
+for a lifecycle lock, reacquire policy and metadata and reauthorize the selected
+name and ID before execution. Offline host administration continues to use
+`host_agents::list`; runtime consumers must not fall back to that saved-file path.
+
+Scheduled jobs use `scheduled_jobs` from the published policy. Lifecycle polls
+use `configured_agents`; per-agent checks use `agent_metadata`. Shared lifecycle
+helpers take an explicit `PolicySource`: proxy decisions use `Active`, and
+offline host configuration and setup use `Saved`. Reacquire active metadata and
+completion authority after existing waits. Retained activation and cutoff
+receipts, live run ownership, adopted job artifacts, occurrence identities and
+duplicate checks remain separate. A mandatory cutoff uses the admitted run and
+its captured limits, including after removal of its active definition.
+
+Desktop previews keep the agent name, durable ID and run captured when they open.
+Their target and renewal checks acquire current published metadata and check the
+live run. Sandbox inspection resolves the published target before and after its
+platform observation. Desktop settings and instance configuration still come
+from `config.toml`; process and run records remain live operational evidence.
+These reads do not refresh saved policy authority.
+
+Gateway requests use the `gateway_grant_view` from the same `Runtime` as the
+policy. The grant store prepares this immutable view during activation and
+passes it through the existing publication callback. Rollback restores the
+prior policy and grant view together. Store clones retain live session grants,
+once reservations and success-only consumption. Request matching checks expiry
+without reading, hashing, locking or compiling the saved policy file. Expired
+metadata can remain saved; it grants no access at or after its deadline.
+
+Store mutation callbacks retain the `PolicyActivation` distinction between a
+candidate and rollback. A transaction that does not change the document cannot
+publish unrelated saved grants. Process-local session changes remain live.
+The existing runtime lock is released before provider I/O.
+
+The #2096 consumer changes are integrated. Their focused checks cover their
+named authorization boundaries. #2111 owns integrated platform qualification
+and review of remaining direct and indirect source readers. These accessors
+alone do not establish whole-process zero policy I/O or installed behavior.
 
 ### Focused inspection, terminal and maintained-feed checks
 
@@ -628,9 +743,12 @@ caches after selecting the pinned toolchain. Jobs save these dependency caches
 even when later checks fail, so correction rounds can reuse them.
 The macOS PR and overnight checks let Cargo use the available CPUs. They enable
 incremental compilation after the dependency cache action, which disables it.
-The standalone executor jobs, Linux PR checks and macOS PR and overnight checks
-use a separate native-output cache to retain workspace and incremental outputs,
-including after test failures. The overnight macOS job saves these outputs only
+The standalone executor jobs, Linux production, proxy-test and accounting builds,
+and macOS PR and overnight checks use a separate native-output cache to retain
+workspace and incremental outputs, including after test failures. Linux runtime
+and component test lanes retain dependency caches and enable incremental
+compilation within each job. They do not restore or save whole workspaces.
+The overnight macOS job saves its workspace outputs only
 after all test targets compile. A compilation timeout can leave a compiler
 writing those files until the runner cleans up its processes. Executor jobs
 enable incremental compilation after the dependency cache action. The Linux and
@@ -719,7 +837,7 @@ and reserve settings for that host:
 
 ```sh
 scripts/cargo_with_space.sh test --manifest-path proxy/Cargo.toml \
-  --locked -p safeyolo-proxy --test host_semantics
+  --locked -p safeyolo-proxy-runtime --test runtime_host
 ```
 
 This suite uses the public host-operation APIs and the shared Windows starter
@@ -852,9 +970,14 @@ The existing producer shares Linux ARM64 guest executables with the Mac build.
 Successful producer jobs retain `nightly-host-<platform>-production` artifacts
 for 30 days. Each artifact contains the archive, `SHA256SUMS` and `build.json`
 with its source, platform, profile and producer identity. Check the selected
-run and package identities before publication or installed tests. This request
-does not publish a host release or change guest channels. Scheduled runs and
-manual runs without `packages_only=true` keep the full contract matrix.
+run and package identities before publication or installed tests. Manual package
+runs retain these artifacts for review and recovery. The scheduled job publishes
+the verified Linux AMD64, Linux ARM64 and macOS ARM64 archives for each new
+source commit as one regular `host-COMMIT` release with a combined `SHA256SUMS`.
+The publisher reuses the produced bytes and verifies the uploaded assets before
+making the release Latest. This host publication leaves guest promotion to the
+existing guest workflow. Scheduled runs and manual runs without
+`packages_only=true` keep the full contract matrix.
 
 ### Disposable development instance
 

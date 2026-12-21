@@ -349,14 +349,15 @@ jobs:
         with:
           version: "0.9.24"
           prune-cache: true
-      - name: Prepare test instruments and the supported host
+      - name: Prepare test instruments
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           uv sync --frozen --group dev --python 3.13
           scripts/install_oras.sh "$RUNNER_TEMP/test-tools"
           printf '%s\n' "$RUNNER_TEMP/test-tools" >> "$GITHUB_PATH"
-          tests/blackbox/prepare-systrap-host.sh
+      - name: Prepare the supported systrap host
+        run: tests/blackbox/prepare-retained-systrap-host.sh
       - name: Freeze and download retained inputs
         shell: bash
         env:

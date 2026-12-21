@@ -35,7 +35,7 @@ pytestmark = pytest.mark.skipif(os.uname().sysname != "Linux", reason="Controlle
 
 
 @pytest.mark.skipif(not os.environ.get("SAFEYOLO_DESKTOP_BROWSER_PYTHON"), reason="Opt-in needs Playwright Python, noVNC 1.6 assets, native guest helper, Xvfb and x11vnc")
-@pytest.mark.parametrize("desktop", [{"mode": "compiled", "desktop": {}, "browser_storage": True}], indirect=True)
+@pytest.mark.parametrize("desktop", [{"mode": "passive", "desktop": {}, "browser_storage": True}], indirect=True)
 def test_native_desktop_real_browser(desktop):
     i, root = desktop, desktop.root
     # X11 and the native bridge share this fixture's loopback. Only the fixed

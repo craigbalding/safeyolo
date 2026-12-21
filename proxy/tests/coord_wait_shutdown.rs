@@ -37,7 +37,7 @@ struct Reply {
 
 fn config(root: &Path) -> Config {
     Config {
-        native_product: false,
+        native_product: true,
         ingress_bindings: vec![],
         native_settings: None,
         native_config_dir: None,
@@ -279,11 +279,12 @@ fn write_fixture(root: &Path) {
     fs::create_dir_all(root.join("data")).unwrap();
     fs::write(root.join("data/agent_token"), AGENT_TOKEN).unwrap();
     fs::write(root.join("admin-token"), OPERATOR_TOKEN).unwrap();
-    // The native coordination principal is resolved from this exact policy
-    // file. The room grant and room id are read from the retained fixture DB.
+    // Coord resolves the principal from the active native policy. The generic
+    // policy loader does not retain this identity. The room grant and room id
+    // are read from the retained fixture DB.
     fs::write(
         root.join("policy.toml"),
-        "[agents.alice]\nagent_id = 'ag-alice'\n\n[[permissions]]\naction = 'network:request'\nresource = '*'\neffect = 'deny'\n",
+        "[agents.alice]\nagent_id = 'ag-alice'\n",
     )
     .unwrap();
 }
@@ -294,6 +295,19 @@ fn file_lines(path: &Path) -> Vec<String> {
         .lines()
         .map(str::to_owned)
         .collect()
+}
+
+fn assert_wait_pending(socket: &UnixStream) {
+    let mut response = [0; 4096];
+    match socket.try_read(&mut response) {
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+        Ok(0) => panic!("Coord wait closed before shutdown"),
+        Ok(length) => panic!(
+            "Coord wait returned before shutdown: {}",
+            String::from_utf8_lossy(&response[..length])
+        ),
+        Err(error) => panic!("Coord wait failed before shutdown: {error}"),
+    }
 }
 
 fn assert_wait_shutdown_audit(
@@ -463,6 +477,7 @@ async fn native_attention_wait_is_reclaimed_by_proxy_shutdown() {
         }
         sleep(Duration::from_millis(20)).await;
     }
+    assert_wait_pending(&wait_socket);
     assert!(
         subscriptions_before >= 1,
         "native attention wait must create a live NATS subscription: {connz_before}"
@@ -558,6 +573,7 @@ async fn native_attention_wait_is_reclaimed_by_proxy_shutdown() {
         }
         sleep(Duration::from_millis(20)).await;
     }
+    assert_wait_pending(&restarted_wait_socket);
     assert!(
         restarted_subscriptions_before >= 1,
         "restarted attention wait must create a live NATS subscription"
@@ -715,6 +731,7 @@ async fn native_room_wait_consumer_is_reclaimed_by_proxy_shutdown() {
         }
         sleep(Duration::from_millis(20)).await;
     }
+    assert_wait_pending(&wait_socket);
     assert_eq!(
         consumers_before, 1,
         "one process-owned wait consumer is expected"
@@ -799,6 +816,7 @@ async fn native_room_wait_consumer_is_reclaimed_by_proxy_shutdown() {
         }
         sleep(Duration::from_millis(20)).await;
     }
+    assert_wait_pending(&restarted_wait_socket);
     assert_eq!(restarted_consumers_before, 1);
     let restarted_audit_before = file_lines(config.audit_log_path.as_ref().unwrap());
     restarted.shutdown().await;

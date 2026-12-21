@@ -172,8 +172,19 @@ pub(crate) fn read(
     id: &str,
     rev: Option<i64>,
 ) -> Result<Value, SignalError> {
+    read_with_policy(conn, room, actor, id, rev, None)
+}
+
+pub(crate) fn read_with_policy(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    id: &str,
+    rev: Option<i64>,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, SignalError> {
     let tx = conn.transaction()?;
-    let room_id = work::authorize(&tx, room, actor, false)?;
+    let room_id = work::authorize_with_policy(&tx, room, actor, false, policy)?;
     let rev = match rev {
         Some(rev) => rev,
         None => current(&tx, Some(&room_id), id)?.revision,
@@ -190,8 +201,22 @@ pub(crate) fn list(
     state: Option<&str>,
     needs_operator: bool,
 ) -> Result<Value, SignalError> {
+    list_with_policy(conn, room, actor, after, limit, state, needs_operator, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn list_with_policy(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    after: &str,
+    limit: usize,
+    state: Option<&str>,
+    needs_operator: bool,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, SignalError> {
     let tx = conn.transaction()?;
-    let room_id = work::authorize(&tx, room, actor, false)?;
+    let room_id = work::authorize_with_policy(&tx, room, actor, false, policy)?;
     page(
         &tx,
         Some(&room_id),
@@ -334,9 +359,62 @@ pub(crate) fn mutate(
     mutation: Mutation,
     operation: Option<&str>,
 ) -> Result<Value, SignalError> {
+    mutate_with_policy(conn, room, actor, mutation, operation, None)
+}
+
+/// Commit a host receipt under its original Work claim. An existing delivery
+/// needs only current read permission; a new signal needs the active claim.
+pub(crate) fn host_result(
+    conn: &mut Connection,
+    room: &str,
+    agent_id: &str,
+    work_id: &str,
+    claim_generation: i64,
+    job_id: &str,
+    summary: String,
+) -> Result<Value, SignalError> {
+    mutate_with_claim_and_policy(
+        conn,
+        room,
+        Actor::Agent(agent_id),
+        Mutation::Create {
+            kind: Kind::Result,
+            basis: Basis::Observed,
+            summary,
+            work_id: Some(work_id.into()),
+            refs: vec![job_id.into()],
+            supersedes: None,
+        },
+        Some(&format!("host-result-{job_id}")),
+        Some(claim_generation),
+        None,
+    )
+}
+
+pub(crate) fn mutate_with_policy(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    mutation: Mutation,
+    operation: Option<&str>,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, SignalError> {
+    mutate_with_claim_and_policy(conn, room, actor, mutation, operation, None, policy)
+}
+
+fn mutate_with_claim_and_policy(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    mutation: Mutation,
+    operation: Option<&str>,
+    claim_generation: Option<i64>,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, SignalError> {
     conn.busy_timeout(std::time::Duration::from_secs(30))?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let room_id = work::authorize(&tx, room, actor, true)?;
+    let room_id =
+        work::authorize_with_policy(&tx, room, actor, claim_generation.is_none(), policy)?;
     let generated = uuid::Uuid::new_v4().simple().to_string();
     let operation = operation.unwrap_or(&generated);
     let input = serde_json::to_value(&mutation)?;
@@ -349,11 +427,11 @@ pub(crate) fn mutate(
     }
     let action = input["action"].as_str().unwrap();
     let operation_type = format!("coord.signal.{action}");
-    let request_hash = hash(
-        json!({"room_id":room_id,"mutation":input})
-            .to_string()
-            .as_bytes(),
-    );
+    let mut request = json!({"room_id":room_id,"mutation":input});
+    if let Some(generation) = claim_generation {
+        request["claim_generation"] = generation.into();
+    }
+    let request_hash = hash(request.to_string().as_bytes());
     let prior:Option<(String,String)>=tx.query_row("SELECT request_hash,outcome_json FROM coord_operations WHERE principal_kind=?1 AND principal_id=?2 AND operation_type=?3 AND operation_id=?4",params![actor.kind(),actor.id(),operation_type,operation],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
     if let Some((original, result)) = prior {
         if original != request_hash {
@@ -364,6 +442,22 @@ pub(crate) fn mutate(
         return Ok(serde_json::from_str(&result)?);
     }
     let changed_at = now();
+    if let Some(generation) = claim_generation {
+        work::authorize_with_policy(&tx, room, actor, true, policy)?;
+        let item = work::current(&tx, &room_id, input["work_id"].as_str().unwrap())?;
+        if item.state != "claimed"
+            || item.claim_agent_id.as_deref() != Some(actor.id())
+            || item.claim_generation != generation
+            || item
+                .claim_expires_at
+                .is_some_and(|expiry| expiry <= changed_at)
+        {
+            return Err(SignalError(
+                410,
+                "the Work link no longer has the current agent claim".into(),
+            ));
+        }
+    }
     let mut claim_hash = String::new();
     let signal = match mutation {
         Mutation::Create {
@@ -444,7 +538,7 @@ pub(crate) fn mutate(
             }
             let page_status = if !matches!(kind, Kind::Blocker | Kind::Decision) {
                 "not_requested"
-            } else if !can_page(&tx, &room_id, actor)? {
+            } else if !can_page(&tx, &room_id, actor, policy)? {
                 "permission_denied"
             } else if page_limited(&tx, &room_id, actor, changed_at)? {
                 "rate_limited"
@@ -521,12 +615,17 @@ pub(crate) fn mutate(
     Ok(result)
 }
 
-fn can_page(conn: &Connection, room: &str, actor: Actor<'_>) -> Result<bool, SignalError> {
+fn can_page(
+    conn: &Connection,
+    room: &str,
+    actor: Actor<'_>,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<bool, SignalError> {
     if matches!(actor, Actor::Operator) {
         return Ok(true);
     }
-    Ok(super::membership::effective(conn, room)
-        .map_err(|e| SignalError(503, e.to_string()))?
+    Ok(work::members(conn, room, policy)
+        .map_err(|e| SignalError(e.0, e.1))?
         .iter()
         .any(|m| {
             m.participant.principal_kind == "agent"

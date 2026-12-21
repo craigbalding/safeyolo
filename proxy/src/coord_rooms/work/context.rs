@@ -152,6 +152,7 @@ pub(super) fn select(
     mut input: Option<Input>,
     reason: String,
     at: i64,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<(), WorkError> {
     acceptance::requirements_authority(
         work,
@@ -168,10 +169,10 @@ pub(super) fn select(
     expect(work, Some(expected_context_generation))?;
     subjects::evidence(&reason, &[])?;
     if let Some(input) = &mut input {
-        super::super::records::resolve_context(conn, actor, input)?;
+        super::super::records::resolve_context(conn, actor, input, policy)?;
         input.context()?;
     }
-    let profile = super::assessment::select_profile(conn, actor, input.as_ref())?;
+    let profile = super::assessment::select_profile(conn, actor, input.as_ref(), policy)?;
     let selection = Selection {
         record: input,
         profile,

@@ -162,6 +162,7 @@ fi
     stale_id = i.ask(parameters, reason=reason)["approval_id"]
     source = i.policy.read_text()
     i.policy.write_text(source.replace(ALICE, "ag-33333333333333333333333333333333"))
+    wait_for("replacement requester policy did not become active", lambda: i.show()["saved_matches_active"])
     assert i.decide(stale_id, status=409)["status"] == "superseded"
     i.policy.write_text(source)
     wait_for("restored requester policy did not become active", lambda: i.show()["saved_matches_active"])

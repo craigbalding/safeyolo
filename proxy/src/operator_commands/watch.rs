@@ -217,6 +217,7 @@ fn display_value(value: &Value) -> String {
 fn disclosure(view: &Value) -> String {
     let grant = view["result"]
         .get("diagnostic_selection")
+        .or_else(|| view["result"].get("disclosure"))
         .unwrap_or(&view["action"]["grant"]);
     let scope = grant.get("diagnostics").unwrap_or(grant);
     let subjects = grant["targets"]
@@ -236,6 +237,28 @@ fn disclosure(view: &Value) -> String {
     if scope["runtime"] == true {
         sources.push("current runtime observations".to_owned());
     }
+    let traffic = &scope["traffic"];
+    let mut traffic_permissions = Vec::new();
+    if traffic["metadata"] == true {
+        traffic_permissions.push("enumerate retained HTTP metadata".to_owned());
+    }
+    if traffic["websocket"] == true {
+        traffic_permissions.push(
+            "WebSocket metadata and raw payloads in both directions (retained until eviction or proxy restart)"
+                .to_owned(),
+        );
+    }
+    if traffic["headers"] == true {
+        traffic_permissions
+            .push("read selected request and response headers by explicit request ID".to_owned());
+    }
+    if traffic["request_body"] == true {
+        traffic_permissions.push("read selected request bodies by explicit request ID".to_owned());
+    }
+    if traffic["response_body"] == true {
+        traffic_permissions.push("read selected response bodies by explicit request ID".to_owned());
+    }
+    sources.extend(traffic_permissions);
     for category in scope["system_categories"]
         .as_array()
         .into_iter()
@@ -990,4 +1013,67 @@ pub(super) async fn run_scoped(
         })
     })
     .await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(grant: Value) -> Value {
+        json!({"agent":"agent-a","approval":{"target":"local"},
+            "action":{"kind":"diagnostic_disclosure","grant":grant},
+            "options":[], "result":{}})
+    }
+
+    #[test]
+    fn review_displays_the_exact_selected_diagnostic_permissions() {
+        let view = view(
+            json!({"targets":[{"name":"agent-a"}],"expires_at":"2027-01-01T00:00:00Z",
+            "diagnostics":{"audit":true,"runtime":false,"traffic":{"websocket":true,"request_body":true},
+                "system_categories":["coord_health"],"rooms":[],"history":{"since":null,"until":null,"future":true},"snapshot":false}}),
+        );
+        let shown = disclosure(&view);
+        assert!(shown.contains("agent-a"));
+        assert!(shown.contains("retained audit events"));
+        assert!(shown.contains("WebSocket metadata and raw payloads"));
+        assert!(shown.contains("read selected request bodies"));
+        assert!(shown.contains("Coord health"));
+        assert!(shown.contains("2027-01-01T00:00:00Z"));
+        assert!(!shown.contains("current runtime observations"));
+        assert!(!shown.contains("enumerate retained HTTP metadata"));
+        assert!(!shown.contains("read selected response bodies"));
+    }
+
+    #[test]
+    fn review_uses_the_narrowed_selection() {
+        let mut approval = view(
+            json!({"diagnostics":{"traffic":{"websocket":true,"request_body":true,"metadata":true,"headers":true,"response_body":true}}}),
+        );
+        approval["result"]["diagnostic_selection"] = json!({
+            "targets":[{"name":"producer"}],
+            "diagnostics":{"audit":false,"runtime":false,"rooms":[],"system_categories":[],
+               "traffic":{"metadata":true,"headers":true,"response_body":true},
+               "history":{"since":null,"until":null,"future":true},"snapshot":false}
+        });
+        let shown = disclosure(&approval);
+        assert!(shown.contains("enumerate retained HTTP metadata"));
+        assert!(shown.contains("selected request and response headers"));
+        assert!(shown.contains("selected response bodies"));
+        assert!(!shown.contains("WebSocket metadata"));
+        assert!(!shown.contains("selected request bodies"));
+    }
+
+    #[test]
+    fn review_of_legacy_scope_does_not_invent_traffic_permissions() {
+        let view = view(json!({"targets":[{"name":"agent-a"}],"expires_at":null,
+            "diagnostics":{"audit":true,"runtime":false,"system_categories":[],"rooms":[],
+                "history":{"since":null,"until":null,"future":false},"snapshot":false}}));
+        let shown = disclosure(&view);
+        assert!(shown.contains("retained audit events"));
+        assert!(!shown.contains("enumerate retained HTTP metadata"));
+        assert!(!shown.contains("WebSocket metadata"));
+        assert!(!shown.contains("selected request and response headers"));
+        assert!(!shown.contains("selected request bodies"));
+        assert!(!shown.contains("selected response bodies"));
+    }
 }

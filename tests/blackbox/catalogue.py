@@ -53,6 +53,22 @@ RUST_TEST = re.compile(
     r"(?P<attrs>(?:\s*#\[[^\]]+\]\s*)+)\s*(?:async\s+)?fn\s+(?P<name>\w+)\s*\(", re.MULTILINE)
 
 
+def cargo_target_source(witness: dict, root: Path) -> Path:
+    """Resolve the current package and its explicit or discovered Cargo target."""
+    crate = root / Path(witness.get("manifest", "proxy/Cargo.toml")).parent
+    manifest = tomllib.loads((crate / "Cargo.toml").read_text())
+    if (package := witness.get("package")) and manifest.get("package", {}).get("name") != package:
+        crate = next(crate / member for member in manifest["workspace"]["members"]
+                     if tomllib.loads((crate / member / "Cargo.toml").read_text())["package"]["name"] == package)
+        manifest = tomllib.loads((crate / "Cargo.toml").read_text())
+    if witness["target"] == "lib":
+        return (crate / manifest.get("lib", {}).get("path", "src/lib.rs")).resolve()
+    target = next((row for row in manifest.get("test", []) if row["name"] == witness["target"]), {})
+    if not target and manifest.get("package", {}).get("autotests") is False:
+        raise ValueError(f"unregistered Cargo target: {witness['target']}")
+    return (crate / target.get("path", "tests/" + witness["target"] + ".rs")).resolve()
+
+
 def workflows(root: Path) -> list[dict]:
     """Read executable YAML run steps, with their actual job conditions."""
     commands = []
@@ -164,7 +180,7 @@ def resolve(witness: dict, reference: str, root: Path) -> list[dict]:
                     end = start + closing.start()
         constraint_sources = [source, (root / witness["owner"]).read_text()]
         if witness["target"] != "lib":
-            target = root / Path(witness.get("manifest", "proxy/Cargo.toml")).parent / "tests" / (witness["target"] + ".rs")
+            target = cargo_target_source(witness, root)
             constraint_sources.append(target.read_text())
         file_constraints = "\n".join(dict.fromkeys(
             constraint for content in constraint_sources for constraint in re.findall(r"#!\[cfg[^\]]*\]", content)))
@@ -270,7 +286,7 @@ def selection(witness: dict, reference: str, node: dict, commands: list[dict], p
         matches = [command for command in commands if any(
             token.endswith(filename) or token == filename.removesuffix(".py").replace("/", ".")
             for token in command["tokens"])]
-    selected += [f"[{command['job']}]({link(command['path'])}) ({command['cadence']}; condition `{command['condition'] or 'none'}`)"
+    selected += [f"[{command['job']}]({link(command['path'])}) ({command['cadence']})"
                  for command in matches]
     return list(dict.fromkeys(selected)) or ["manual; no recurring selector resolved"]
 
@@ -344,29 +360,22 @@ def validate_controls(controls: list[dict], root: Path) -> set[str]:
 
 def validate_cargo_source(witness: dict, root: Path) -> None:
     owner = root / witness["owner"]
-    crate = root / Path(witness.get("manifest", "proxy/Cargo.toml")).parent
+    target = cargo_target_source(witness, root)
     if not witness["module"] and witness["target"] != "lib":
-        expected = crate / "tests" / (witness["target"] + ".rs")
-        if owner != expected or any(root / path != expected for path in witness["paths"]):
+        included = {target, *((owner.parent / path).resolve() for path in
+                              re.findall(r'include!\("([^\"]+)"\)', owner.read_text()))}
+        if owner.resolve() != target or any((root / path).resolve() not in included for path in witness["paths"]):
             raise ValueError(f"unwired Cargo root target: {witness['paths']}")
         return
     leaf = witness["module"].split("::")[-1]
-    crate_root = False
+    crate_root = owner.resolve() == target
     if witness["target"] == "lib":
-        manifest = tomllib.loads((crate / "Cargo.toml").read_text())
-        if package := witness.get("package"):
-            members = [crate / member for member in manifest["workspace"]["members"]]
-            crate = next(member for member in members
-                         if tomllib.loads((member / "Cargo.toml").read_text())["package"]["name"] == package)
-            manifest = tomllib.loads((crate / "Cargo.toml").read_text())
-        lib = (crate / manifest.get("lib", {}).get("path", "src/lib.rs")).resolve()
-        crate_root = owner == lib
-        prefix = () if crate_root else owner.relative_to(lib.parent).with_suffix("").parts
+        prefix = () if crate_root else owner.relative_to(target.parent).with_suffix("").parts
     else:
-        owner_parts = owner.relative_to(crate / "tests").with_suffix("").parts
-        if owner_parts[0] != witness["target"]:
+        owner_parts = owner.relative_to(target.parent).with_suffix("").parts
+        if not crate_root and owner_parts[0] != target.stem:
             raise ValueError(f"unresolved Cargo target: {witness['target']}")
-        prefix = owner_parts[1:]
+        prefix = () if crate_root else owner_parts[1:]
     if witness["module"] != "::".join((*prefix, leaf)):
         raise ValueError(f"unresolved Cargo module identity: {witness['module']}")
     source = owner.read_text()
@@ -416,8 +425,8 @@ def load(root: Path = ROOT) -> tuple[list[dict], list[dict], list[dict]]:
     return controls, witnesses, metadata.get("out_of_scope", [])
 
 
-def link(path: str, line: int | None = None) -> str:
-    return "../" + path + (f"#L{line}" if line else "")
+def link(path: str) -> str:
+    return "../" + path
 
 
 def render_control_rows(controls: list[dict], witnesses: list[dict], commands: list[dict], phases: dict) -> list[str]:
@@ -437,7 +446,7 @@ def render_control_rows(controls: list[dict], witnesses: list[dict], commands: l
                   "no maintained witness resolved. The owner above retains the missing control."), ""]
         for witness in matching:
             for reference, nodes in witness["resolved"]:
-                lines += [f"- [{reference}]({link(reference.split('::', 1)[0], nodes[0]['line'])}) — "
+                lines += [f"- [{reference}]({link(reference.split('::', 1)[0])}) — "
                           f"{witness['scope']}. Evidence: {witness['adapter']}."]
                 if witness["kind"] == "procedure":
                     lines += ["  Selection: " + "; ".join(selection(witness, reference, nodes[0], commands, phases)) + "."]
@@ -467,7 +476,7 @@ def render_witness_identities(witnesses: list[dict], commands: list[dict], phase
                     if package := witness.get("package"):
                         manifest += " -p " + package
                     identity = f"cargo test --manifest-path {manifest} {target} {identity} -- --exact" + (" --ignored" if node["ignored"] else "")
-                lines += [f"- [`{identity}`]({link(reference.split('::', 1)[0], node['line'])})"]
+                lines += [f"- [`{identity}`]({link(reference.split('::', 1)[0])})"]
                 if witness["kind"] == "cargo":
                     constraints = re.findall(r"#!?\[(?:ignore|cfg)[^\]]*\]", node["cfg"])
                     if constraints:

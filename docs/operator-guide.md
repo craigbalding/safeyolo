@@ -135,8 +135,10 @@ Doctor asks a connected broker for JetStream account information. A
 timeout fails the check. A disconnected client leaves delivery unverified.
 If the managed broker is stopped, use `safeyolo coord start`. Check with
 the recipient before resending a message that lacked an acknowledgement.
-Also check `safeyolo policy show`. The proxy can still serve inference
-while invalid saved policy prevents room access.
+Also check `safeyolo policy show` for a failed activation. The running proxy
+uses the last successfully activated policy for room access. An invalid saved
+edit does not change that authority. Correct the saved policy and check that
+activation succeeds before relying on changed permissions.
 
 ### Support note for a disconnected turn on gVisor
 
@@ -1555,6 +1557,16 @@ session option expires when the proxy restarts. Other pending authority can
 survive restart while its bound inputs remain valid. Known credential expiry
 also expires a request bound to that credential. Ordinary network and inline
 credential approvals have no added pending timeout.
+
+Policy activation is the boundary specified by the
+[policy lifecycle contract](policy-lifecycle.md). Approval views, decisions,
+challenges and operator actions use activated authority. An unactivated saved
+edit does not change approval eligibility. Deliberate writes still check the
+saved document for conflicts and retain receipt recovery. Gateway grant
+lookups use the published policy generation and its grant view, with live
+reservation and consumption checks. A rejected edit leaves the last working
+generation in force. Declared expiry applies at decision time without another
+reload. Saving an edit alone does not change approval or gateway authority.
 
 Terminal decisions remain inspectable. Repeating a decision returns its saved
 result; it cannot create another grant or change the chosen lifetime. A

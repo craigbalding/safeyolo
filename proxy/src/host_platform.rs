@@ -1103,6 +1103,10 @@ async fn start_prepared_linux_sandbox(
     let root = runsc_root();
     let pid = start_userns(name).await?;
     let result = async {
+        let use_scope = systemd_user_scope_available().await;
+        if !use_scope {
+            crate::linux_host::worker_memory::prepare(name, memory_mb)?;
+        }
         let mut spec: serde_json::Value = serde_json::from_slice(&std::fs::read(&bundle)?)?;
         let namespaces = spec
             .pointer_mut("/linux/namespaces")
@@ -1162,14 +1166,12 @@ async fn start_prepared_linux_sandbox(
         // runsc create forks a sandbox and gofer. A pipe inherited by either
         // child can keep Command::output waiting after create itself exits.
         let stderr = tempfile::tempfile()?;
-        let use_scope = systemd_user_scope_available().await;
         let mut create = if use_scope {
             scoped_runsc_create(name, memory_mb)?
         } else {
-            eprintln!(
-                "systemd user scope unavailable; starting {name} without host MemoryMax/CPUQuota limits"
-            );
-            userns_command(name, "runsc")?
+            let mut command = userns_command(name, "runsc")?;
+            crate::linux_host::worker_memory::attach(name, &mut command)?;
+            command
         };
         let create = create
             .arg("--root")
@@ -1195,7 +1197,9 @@ async fn start_prepared_linux_sandbox(
             .stdout(std::process::Stdio::null())
             .stderr(stderr.try_clone()?)
             .status()
-            .await?;
+            .await.map_err(|error| io::Error::other(format!(
+                "worker {name} could not enter its memory boundary or execute runsc (requested {memory_mb} MiB): {error}; inspect agent diagnostics {name} and the delegated cgroup; no workload was released"
+            )))?;
         if !create.success() {
             use std::io::{Read, Seek};
             let mut stderr = stderr;
@@ -1204,9 +1208,28 @@ async fn start_prepared_linux_sandbox(
             stderr.take(4096).read_to_string(&mut detail)?;
             return Err(io::Error::other(format!("runsc create failed: {}", detail)));
         }
+        let state = runsc_command(name)?.args(["state", &id]).output().await?;
+        if !state.status.success() {
+            return Err(io::Error::other(
+                "runsc could not identify the created backend",
+            ));
+        }
+        let value: serde_json::Value = serde_json::from_slice(&state.stdout)?;
+        let backend = value
+            .get("pid")
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|pid| u32::try_from(pid).ok())
+            .ok_or(io::Error::other("runsc did not identify its backend"))?;
+        crate::host_runs::remember_process(name, "backend", backend).map_err(io::Error::other)?;
+        std::fs::write(directory.join("container.pid"), backend.to_string())?;
+        if use_scope {
+            crate::linux_host::worker_memory::adopt_scope(name, memory_mb, backend)?;
+        }
+        crate::linux_host::worker_memory::verify(name, backend)?;
         // Status and shell calls do not hold the startup lock. Publish this
         // gate before runsc can report running, including while start awaits.
-        let mut run = crate::host_runs::read(name).map_err(io::Error::other)?
+        let mut run = crate::host_runs::read(name)
+            .map_err(io::Error::other)?
             .ok_or_else(|| io::Error::other("sandbox runtime record disappeared"))?;
         run["linux"] = crate::linux_host::runsc_report();
         run["linux"]["platform"] = platform.into();
@@ -1225,19 +1248,6 @@ async fn start_prepared_linux_sandbox(
                 String::from_utf8_lossy(&start.stderr)
             )));
         }
-        let state = runsc_command(name)?.args(["state", &id]).output().await?;
-        let value: serde_json::Value = serde_json::from_slice(&state.stdout)?;
-        let backend = value.get("pid").and_then(serde_json::Value::as_u64)
-            .and_then(|pid| u32::try_from(pid).ok()).ok_or(io::Error::other("runsc did not identify its backend"))?;
-        crate::host_runs::remember_process(name, "backend", backend).map_err(io::Error::other)?;
-        std::fs::write(
-            directory.join("container.pid"),
-            value
-                .get("pid")
-                .and_then(serde_json::Value::as_u64)
-                .unwrap_or(0)
-                .to_string(),
-        )?;
         if !job {
             crate::linux_host::shares::attach_startup(name)
                 .await
@@ -1245,6 +1255,7 @@ async fn start_prepared_linux_sandbox(
         }
         // Linux extras must be mounted before guest-init performs static
         // setup or launches any workload. The OCI entry shell waits here.
+        crate::linux_host::worker_memory::verify(name, backend)?;
         std::fs::write(share.join("per-run-go"), b"")?;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
         while tokio::time::Instant::now() < deadline && backend_pid(name).is_some() {
@@ -1255,15 +1266,26 @@ async fn start_prepared_linux_sandbox(
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
                     .kill_on_drop(true)
-                    .status().await?.success()
+                    .status()
+                    .await?
+                    .success()
             } else {
                 status_dir.join("per-run-started").is_file()
             };
             if ready {
-                let mut run = crate::host_runs::read(name).map_err(io::Error::other)?
-                    .ok_or_else(|| io::Error::other("sandbox record disappeared before readiness"))?;
-                if run["run_id"].as_str().map(|generation| format!("safeyolo-{generation}")) != Some(id.clone()) {
-                    return Err(io::Error::other("sandbox incarnation changed before readiness"));
+                let mut run = crate::host_runs::read(name)
+                    .map_err(io::Error::other)?
+                    .ok_or_else(|| {
+                        io::Error::other("sandbox record disappeared before readiness")
+                    })?;
+                if run["run_id"]
+                    .as_str()
+                    .map(|generation| format!("safeyolo-{generation}"))
+                    != Some(id.clone())
+                {
+                    return Err(io::Error::other(
+                        "sandbox incarnation changed before readiness",
+                    ));
                 }
                 run["linux"]["extra_share_startup"] = "ready".into();
                 crate::host_runs::save(name, &run).map_err(io::Error::other)?;
@@ -1523,6 +1545,7 @@ pub(crate) async fn stop_sandbox(name: &str) -> io::Result<()> {
         crate::host_runs::stop_without_holder(name)
             .await
             .map_err(io::Error::other)?;
+        crate::linux_host::worker_memory::cleanup(name).await?;
         return crate::linux_host::shares::cleanup_stopped(name)
             .await
             .map_err(io::Error::other);
@@ -1584,6 +1607,7 @@ pub(crate) async fn stop_sandbox(name: &str) -> io::Result<()> {
         crate::host_runs::stop_without_holder(name)
             .await
             .map_err(io::Error::other)?;
+        crate::linux_host::worker_memory::cleanup(name).await?;
         return crate::linux_host::shares::cleanup_stopped(name)
             .await
             .map_err(io::Error::other);
@@ -1595,6 +1619,7 @@ pub(crate) async fn stop_sandbox(name: &str) -> io::Result<()> {
     if !status.success() && guest_exec_available(name).await {
         return Err(io::Error::other("runsc could not delete the sandbox"));
     }
+    crate::linux_host::worker_memory::cleanup(name).await?;
     revalidate_holder()?;
     if unsafe {
         libc::syscall(
@@ -2191,7 +2216,10 @@ fn spawn_vz(
         runner.as_deref(),
         runner_timeout.as_deref(),
     )?;
-    let cmdline = crate::kernel_kfence::vz_kernel_command_line(&launch_context, ephemeral);
+    let mut cmdline = crate::kernel_kfence::vz_kernel_command_line(&launch_context, ephemeral);
+    if !job {
+        cmdline = cmdline.replacen(" quiet", " loglevel=5 printk.time=1", 1);
+    }
     command.arg("run").args([
         "--kernel",
         kernel.to_str().unwrap_or_default(),
@@ -2217,6 +2245,53 @@ fn spawn_vz(
         control.to_str().unwrap_or_default(),
         "--no-terminal",
     ]);
+    if !job {
+        let agent_id = launch_context["agent_id"].as_str().ok_or(io::Error::other(
+            "incident capture requires a durable agent identity",
+        ))?;
+        let run_id = launch_context["generation"]
+            .as_str()
+            .ok_or(io::Error::other(
+                "incident capture requires a sandbox run identity",
+            ))?;
+        let base = crate::vm_incidents::directory(&config, agent_id)
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        std::fs::create_dir_all(&base)?;
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700))?;
+        if run_id.len() != 32 || !run_id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(io::Error::other("invalid incident run identity"));
+        }
+        let retained = base.join("runs").join(run_id);
+        std::fs::create_dir_all(base.join("runs"))?;
+        // A reused generation must never truncate evidence from an earlier
+        // attempt. The lifecycle owner supplies a fresh run for a new start.
+        std::fs::create_dir(&retained)?;
+        std::fs::set_permissions(&retained, std::fs::Permissions::from_mode(0o700))?;
+        let context = retained.join("boot.json");
+        let console = retained.join("console.log");
+        let latest = directory.join("console.log.next");
+        match std::fs::remove_file(&latest) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        std::os::unix::fs::symlink(&console, &latest)?;
+        std::fs::rename(&latest, directory.join("console.log"))?;
+        command.arg("--serial-log").arg(&console);
+        crate::guest_commands::write_json(&context,&serde_json::json!({
+            "instance_id":crate::vm_incidents::instance(&config).map_err(|e|io::Error::other(e.to_string()))?,
+            "agent":name,"agent_id":agent_id,"run_id":run_id,
+            "mounts":launch_context["extra_shares"],"failure_domain":"outer managed VZ guest; nested workers share this kernel"}))
+            .map_err(|e|io::Error::other(e.to_string()))?;
+        let settings = crate::native_config::host_settings()
+            .map_err(|e| io::Error::other(e.to_string()))?
+            .vm_incidents;
+        command
+            .arg("--incident-context")
+            .arg(context)
+            .arg("--incident-options")
+            .arg(serde_json::to_string(&settings)?);
+    }
     if launch_context["vmcore"]["enabled"] == true {
         let directory = launch_context["vmcore"]["host_directory"]
             .as_str()

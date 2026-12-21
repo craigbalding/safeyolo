@@ -28,7 +28,8 @@ struct VMConfiguration {
     ///   fails with EINVAL ("invalid argument").
     static func build(
         from config: RunConfig,
-        machineIdentifier: VZGenericMachineIdentifier? = nil
+        machineIdentifier: VZGenericMachineIdentifier? = nil,
+        consoleCapture: VMIncidentCapture? = nil
     ) throws -> VZVirtualMachineConfiguration {
         // Validate file paths exist
         var requiredPaths: [(String, String)] = [
@@ -83,7 +84,13 @@ struct VMConfiguration {
                 .deletingLastPathComponent()
                 .appendingPathComponent("console.log")
         }
-        vmConfig.serialPorts = [createSerialPort(toFileAt: consoleLogURL)]
+        if let consoleCapture {
+            let serial = VZVirtioConsoleDeviceSerialPortConfiguration()
+            serial.attachment = VZFileHandleSerialPortAttachment(fileHandleForReading:nil,fileHandleForWriting:consoleCapture.pipe.fileHandleForWriting)
+            vmConfig.serialPorts = [serial]
+        } else {
+            vmConfig.serialPorts = [createSerialPort(toFileAt: consoleLogURL)]
+        }
 
         // Root disk (/dev/vda) and optional overlay upper (/dev/vdb).
         // Order matters: vda first, vdb second — the guest's initramfs

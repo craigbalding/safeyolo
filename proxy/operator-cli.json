@@ -68,7 +68,7 @@
           [
             "--harness"
           ],
-          "claude|codex",
+          "claude|codex|pi",
           "Use the setup that ships with this coding tool."
         ],
         [
@@ -669,7 +669,7 @@
           [
             "--harness"
           ],
-          "claude|codex",
+          "claude|codex|pi",
           "Choose the coding tool."
         ],
         [
@@ -8266,6 +8266,64 @@
       ]
     },
     {
+      "path": "policy setup",
+      "args": "",
+      "purpose": "Choose or revisit network and content policy.",
+      "aliases": [],
+      "options": [
+        [
+          [
+            "--network"
+          ],
+          "recommended|allowlist|unrestricted|keep",
+          "Select destination policy."
+        ],
+        [
+          [
+            "--content"
+          ],
+          "none|secrets|secrets-pii|custom|keep",
+          "Select additional content checks."
+        ],
+        [
+          [
+            "--feed"
+          ],
+          "NAME",
+          "Use HaGeZi, StevenBlack, or an already configured source."
+        ],
+        [
+          [
+            "--patterns"
+          ],
+          "FILE",
+          "Review native scan_patterns or literal keywords from a private TOML file."
+        ],
+        [
+          [
+            "--preview"
+          ],
+          null,
+          "Show the proposed policy without saving or acquiring a list."
+        ],
+        [
+          [
+            "--apply"
+          ],
+          null,
+          "Apply explicit choices without prompting."
+        ]
+      ],
+      "example": "policy setup",
+      "effects": "Choices affect this instance. Existing custom rules, credentials and budgets remain. Interactive use shows a review before applying. Automation supplies both choices and --apply or --preview. Recommended access uses the maintained HaGeZi threat list; --feed stevenblack selects its adware/malware list. Custom sources use policy feeds configure FILE, then --feed NAME. DNS remains unchanged. Use policy show to verify running activation.",
+      "json": true,
+      "handler": "PolicySetup",
+      "positionals": [
+        0,
+        0
+      ]
+    },
+    {
       "path": "project check",
       "purpose": "Check a project’s definitions and local settings before deployment.",
       "args": "[MANIFEST]",
@@ -8637,7 +8695,10 @@
       "example": "configure commander-qr",
       "json": false,
       "handler": "ConfigureCommanderQr",
-      "positionals": [0, 0]
+      "positionals": [
+        0,
+        0
+      ]
     },
     {
       "path": "configure commander-pair",
@@ -9599,6 +9660,58 @@
       ]
     },
     {
+      "path": "agent diagnostics incidents",
+      "args": "NAME",
+      "purpose": "List retained incidents for the selected agent.",
+      "options": [],
+      "aliases": [],
+      "effects": "Reads retained host evidence without executing a command in the guest. Missing or expired evidence does not prove that no failure occurred.",
+      "example": "agent diagnostics incidents work",
+      "json": true,
+      "handler": "AgentDiagnosticsIncidents",
+      "positionals": [
+        1,
+        1
+      ]
+    },
+    {
+      "path": "agent diagnostics incident",
+      "args": "NAME latest|previous|ID [ARTIFACT] [--offset BYTES] [--length BYTES] [--output FILE]",
+      "purpose": "Inspect a retained incident or read a verified artifact range.",
+      "options": [
+        [
+          [
+            "--offset"
+          ],
+          "BYTES",
+          "Start at this byte offset."
+        ],
+        [
+          [
+            "--length"
+          ],
+          "BYTES",
+          "Read at most this many bytes."
+        ],
+        [
+          [
+            "--output"
+          ],
+          "FILE",
+          "Save the selected artifact range to this file."
+        ]
+      ],
+      "aliases": [],
+      "effects": "Uses the selected agent’s durable identity and retained boot evidence. Artifact reads verify integrity and return a bounded range. Use latest or previous interactively; select the retained incident ID for a stable scripted read.",
+      "example": "agent diagnostics incident work latest",
+      "json": true,
+      "handler": "AgentDiagnosticsIncident",
+      "positionals": [
+        2,
+        3
+      ]
+    },
+    {
       "path": "agent diagnostics relays",
       "args": "NAME",
       "purpose": "List the agent’s active relay flows.",
@@ -10190,10 +10303,10 @@
       "credential_detection_unknown": "Credential: {detection}; account, type and origin unknown"
     },
     "launch": {
-      "harness": "Choose a coding agent\n  1  Claude Code\n  2  Codex\n  q  Cancel",
-      "harness_prompt": "Harness [1/2/q]: ",
-      "harness_invalid": "Choose 1, 2 or q.",
-      "harness_nonterminal": "Choose a harness in a terminal, or select --harness claude or --harness codex.\nNo agent was created.",
+      "harness": "Choose a coding agent\n  1  Claude Code\n  2  Codex\n  3  Pi\n  q  Cancel",
+      "harness_prompt": "Harness [1/2/3/q]: ",
+      "harness_invalid": "Choose 1, 2, 3 or q.",
+      "harness_nonterminal": "Choose a harness in a terminal, or select --harness claude, --harness codex or --harness pi.\nNo agent was created.",
       "consent": "Agent: {name} ({harness})\n  Host: SafeYOLO prepares agent files and settings as your account.\n  Sandbox: {harness} runs in YOLO mode.\n  Shared read/write: {workspace} -> /workspace",
       "consent_prompt": "Create agent and share workspace? [y/N]: ",
       "cancelled_new": "Launch cancelled. No agent was created.",
@@ -10772,6 +10885,63 @@
     },
     "logs": {
       "pivots": "\nUse logs connection ID or logs request ID with the listed --instance ID --runtime ID, optional --agent NAME --sandbox-run RUN_ID, and the same --file/--lines selection. IDs above use JSON escaping; decode escapes when supplying an argument. Select --json for complete listing metadata. Pivots include complete original records and evidence with --json."
+    },
+    "policy_setup": {
+      "usage": "Use policy setup --help. Supply --network and --content with --apply or --preview for automation.",
+      "nonterminal": "Policy choices need a terminal, or explicit --network and --content with --apply or --preview. Installation and init do not ask questions. Unrestricted destinations are never selected by skipping this review.",
+      "current": "Policy choices for {root}\nSaved default destinations: {current_egress}; first-use source: {current_source}; built-in patterns: {current_sets}.\nThis review changes instance-wide defaults. Existing host and agent rules keep their precedence. Live activation is verified only after applying.",
+      "network": "Where may agents connect?\n  1  Recommended: internet access with HaGeZi threat blocking\n     Blocks listed threat domains and descendants. Unlisted sites are not necessarily safe.\n  2  Only approved destinations: SafeYOLO development starter 2026-12-01\n     Exact package-registry and coding-service hosts; other destinations are denied.\n     A permitted registry does not make its packages trustworthy.\n  3  Unrestricted destinations: no first-use destination exclusions\n     Credential controls and other existing rules still apply.\n  k  Keep a policy you have already supplied\n  q  Cancel\nOther lists: --feed stevenblack adds adware/malware exclusions; custom sources use policy feeds configure FILE, then --feed NAME. No advertising or content-category list is silently selected.\nDNS stays unchanged; protective DNS needs a separate routing integration.",
+      "network_prompt": "Network choice [1/2/3/k/q]: ",
+      "network_invalid": "Choose recommended, allowlist, unrestricted or keep; use policy setup --help.",
+      "fresh_choice": "The fresh policy has no selected threat exclusions. Choose recommended, allowlist or explicitly unrestricted. No policy changes were applied.",
+      "content": "What additional content should SafeYOLO check?\n  1  No additional built-in patterns; retain existing custom rules\n  2  Secret formats: block selected key/private-key patterns\n  3  Secret formats plus personal information (PII) detection: PII matches are logged, not blocked\n  4  Review a custom keyword/pattern file\n  k  Keep current checks\n  q  Cancel\nRules inspect supported HTTP and WebSocket text in both directions. Secret rules also inspect selected URLs/headers; PII and literal keywords inspect bodies. Coverage is limited; false positives are possible. Streamed or unsupported text is not a clean scan. Credential-header protection is separate and stays unchanged. Selecting blocking checks also enables enforcement of existing custom blocking rules.",
+      "content_prompt": "Content choice [1/2/3/4/k/q]: ",
+      "content_invalid": "Choose none, secrets, secrets-pii, custom or keep; use policy setup --help.",
+      "pattern_prompt": "Private TOML pattern file (q cancels): ",
+      "pattern_file": "Use a private TOML file with keywords = [\"literal text\"] and/or [[scan_patterns]] rules. Supply --patterns FILE with --content custom. No private examples need to leave this host.",
+      "pattern_invalid": "A custom rule was skipped or did not compile. Correct the pattern file, then review it again. No policy changes were applied.",
+      "pattern_collision": "A custom rule name already exists with different content. Use a distinct name or review the change through policy check/apply. Existing rules were preserved.",
+      "custom_collision": "An existing first-use list/rule contains custom changes. Review those changes through policy check/apply; setup did not replace them.",
+      "custom_review": "Custom rules to review (names, expressions, directions, scopes and actions):",
+      "review": "Review policy for {root}\nScope: this instance; existing host rules and {existing_rule_count} agent-specific policies retain precedence.\nDestination choice: {network_choice}; selected maintained source: {feed_name}.\nContent choice: {content_choice}. PII stays log-only; credential protection stays separate.\nUnknown credentials: {credential_choice}; wildcard request rate/minute: {rate_value}; instance request budget: {budget_value}. Values shown as unavailable are inherited or absent; inspect full policy for details.\nA selected list is acquired and validated on Apply. Missing or stale selected data cannot become a protected result. DNS is unchanged.\nCustom rules and unrelated settings remain. Details shows the exact proposed policy, including starter destinations and custom checks.",
+      "apply_prompt": "Apply these choices [a apply/d details/p preview only/q cancel]: ",
+      "cancelled": "Policy choices were not applied. Return with policy setup.",
+      "active": "Policy choices are active for this instance. Review/change: {command} policy setup",
+      "saved": "Policy choices saved; live activation is unverified. Start this instance, then inspect {command} policy show. Review/change: {command} policy setup",
+      "feed_failed": "Selected list acquisition failed. Feed configuration/retry state may be saved; policy choices were not applied. Inspect policy feeds status, retry with policy feeds refresh NAME, or change the selection with policy setup.",
+      "apply_uncertain": "Policy activation was not confirmed. Inspect policy show for saved/active state before applying again. Completed feed acquisition is retained; no automatic retry was made.",
+      "admin_unavailable": "The proxy is running but its policy state is unavailable. Policy choices were not saved. Restore the Admin API, then inspect policy show and repeat policy setup.",
+      "changed": "Saved policy changed during review. Policy choices were not applied. Run policy setup again to review the current policy.",
+      "discovery": "Review/change network and content policy: {command} policy setup",
+      "control_state": "Credential guard: {credential_enabled}; configured action: {credential_action}.\nBuilt-in pattern sets: {effective_sets}; custom patterns: {custom_pattern_count}.",
+      "source_state": "List: {source_kind}; matching: {source_scope}.\nBefore Apply: {source_freshness}. Maximum evidence age: {source_age} seconds; when stale: {source_stale}.",
+      "active_feed_unavailable": "Policy choices were applied, but selected threat evidence is unavailable or stale. The feed failure policy governs traffic. Inspect policy show and policy feeds status; refresh or change the source with policy setup. No protected result is claimed.",
+      "retained_stale": "Selected source evidence is stale. Its explicit retain policy keeps the last accepted members; this is not fresh threat protection. Inspect policy feeds status to refresh or policy setup to change it.",
+      "network_recommended": "internet access with selected list exclusions",
+      "network_allowlist": "only development-starter destinations",
+      "network_unrestricted": "unrestricted destinations; other custom rules remain",
+      "network_keep": "retain current destination policy",
+      "content_none": "no additional built-in patterns; custom rules remain",
+      "content_secrets": "selected secret-format checks",
+      "content_secrets-pii": "secret-format checks and log-only personal information detection",
+      "content_custom": "reviewed custom keywords/patterns",
+      "content_keep": "retain current content checks",
+      "source_hagezi": "HaGeZi TIF Mini, threat-oriented exclusions",
+      "source_stevenblack": "StevenBlack, adware/malware exclusions",
+      "source_custom": "operator-configured source; coverage is operator-defined",
+      "scope_domain_suffix": "listed domains and their subdomains",
+      "scope_hostname": "exact hostnames",
+      "stale_deny": "deny governed network requests",
+      "stale_retain": "retain the last accepted members",
+      "source_missing": "not acquired; Apply must acquire and validate the list",
+      "source_current": "accepted snapshot is current",
+      "source_expired": "accepted snapshot is stale",
+      "source_unknown": "freshness unavailable",
+      "feed_option": "--feed selects a source for --network recommended. Choose recommended or omit --feed; no policy choices were applied.",
+      "patterns_option": "--patterns needs --content custom. Choose custom to review that file; no policy choices were applied.",
+      "source_changed": "Selected source changed during review. Policy choices were not applied. Run policy setup again to review the current source, scope and freshness policy.",
+      "source_none": "none selected",
+      "preparing": "Preparing the selected policy and lists. The result will say whether activation was verified."
     }
   },
   "decisions": {
@@ -10813,10 +10983,11 @@
         "prompt": "harness_prompt",
         "keys": [
           "1",
-          "2"
+          "2",
+          "3"
         ],
         "default": null,
-        "invalid": "Choose 1, 2 or q."
+        "invalid": "Choose 1, 2, 3 or q."
       },
       "authentication": {
         "prompt": "authentication_prompt",
@@ -11133,6 +11304,41 @@
         "default": "generate",
         "prompt": "tls_material_prompt",
         "invalid": "Choose generate, renew, import, reuse or q."
+      }
+    },
+    "policy_setup": {
+      "network": {
+        "prompt": "network_prompt",
+        "keys": [
+          "1",
+          "2",
+          "3",
+          "k"
+        ],
+        "default": null,
+        "invalid": "Choose 1, 2, 3, k or q."
+      },
+      "content": {
+        "prompt": "content_prompt",
+        "keys": [
+          "1",
+          "2",
+          "3",
+          "4",
+          "k"
+        ],
+        "default": null,
+        "invalid": "Choose 1, 2, 3, 4, k or q."
+      },
+      "apply": {
+        "prompt": "apply_prompt",
+        "keys": [
+          "a",
+          "d",
+          "p"
+        ],
+        "default": null,
+        "invalid": "Choose a, d, p or q."
       }
     }
   },
@@ -11938,7 +12144,26 @@
     "report_status": "Factory report read state: current, empty, stale or partial; failed reads return an error and retain the selection.",
     "factory_snapshot": "Retained approved Factory snapshot digest selecting the report room and Work.",
     "report_delay_ms": "Largest recorded ready-to-access duration from ended or still-pending actions in the selected timeline projection; null remains unavailable.",
-    "timeline_cause": "pending[].cause is unknown unless an observed cause supplies status=observed, kind, source and a permitted blocking_work {room_name,work_id}. Only that explicit source-recorded relationship enables blocker navigation. Frozen synthetic replies demonstrate the renderer; the scheduling producer is separate."
+    "timeline_cause": "pending[].cause is unknown unless an observed cause supplies status=observed, kind, source and a permitted blocking_work {room_name,work_id}. Only that explicit source-recorded relationship enables blocker navigation. Frozen synthetic replies demonstrate the renderer; the scheduling producer is separate.",
+    "network_choice": "Explicit network selection validated by policy_setup; no unrestricted default.",
+    "content_choice": "Explicit content selection validated by policy_setup.",
+    "feed_name": "Selected private feed configuration name; endpoints and provider keys are not rendered.",
+    "budget_value": "Current policy budget; other named budgets remain visible in progressive policy detail.",
+    "rate_value": "Current wildcard rate; existing specific host and agent limits retain precedence.",
+    "credential_choice": "Current wildcard unknown_creds action; separate credential controls remain unchanged.",
+    "existing_rule_count": "Number of existing agent policy tables in the proposed source.",
+    "current_egress": "Saved wildcard egress action, not an observation of live activation.",
+    "current_sets": "Saved builtin_sets; an omitted array uses the scanner default.",
+    "credential_enabled": "Current selected policy control or maintained-source configuration/retained status, read by policy_setup; no live activation inferred.",
+    "credential_action": "Current selected policy control or maintained-source configuration/retained status, read by policy_setup; no live activation inferred.",
+    "source_kind": "Current selected policy control or maintained-source configuration/retained status, read by policy_setup; no live activation inferred.",
+    "source_scope": "Current selected policy control or maintained-source configuration/retained status, read by policy_setup; no live activation inferred.",
+    "source_age": "Current selected policy control or maintained-source configuration/retained status, read by policy_setup; no live activation inferred.",
+    "source_stale": "Current selected policy control or maintained-source configuration/retained status, read by policy_setup; no live activation inferred.",
+    "current_source": "Saved or proposed native policy settings read by policy_setup; omitted builtin_sets means the existing empty default.",
+    "effective_sets": "Saved or proposed native policy settings read by policy_setup; omitted builtin_sets means the existing empty default.",
+    "custom_pattern_count": "Saved or proposed native policy settings read by policy_setup; omitted builtin_sets means the existing empty default.",
+    "source_freshness": "Whether the selected source has a retained accepted snapshot, with current/stale/unavailable freshness from policy_feeds.status; no activation inferred."
   },
   "scenario_bindings": {
     "operator_home": "/home/sam",

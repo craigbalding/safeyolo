@@ -13,6 +13,21 @@ export MISE_OVERRIDE_CONFIG_FILENAMES="/etc/safeyolo/mise-project-config-disable
 export MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES="none"
 export PATH="$HOME/.local/bin:$MISE_DATA_DIR/shims:${PATH}"
 
+sy_setup() {
+    "$HOME/.safeyolo/safeyolo-coord" client-setup codex "$@"
+}
+sy_setup runtime
+
+sy_remote_version() {
+    local result status
+    result="$(sy_setup lookup -- mise latest "$1")" || {
+        status=$?
+        case "$status" in 129|130|143) return "$status";; esac
+        return 0
+    }
+    printf '%s\n' "$result" | tail -1
+}
+
 if [ -z "${SAFEYOLO_CODEX_NPM_SPEC:-}${SAFEYOLO_CODEX_NPM_PACKAGE:-}" ]; then
     sy_default_native=0
     if [ -z "${SAFEYOLO_CODEX_NATIVE_SPEC:-}" ]; then sy_default_native=1; fi
@@ -50,7 +65,7 @@ if [ -z "${SAFEYOLO_CODEX_NPM_SPEC:-}${SAFEYOLO_CODEX_NPM_PACKAGE:-}" ]; then
         sy_root="$sy_import/payload"
         sy_expected="$sy_target"
         sy_native_ready &&
-        mise link --force "${sy_tool}@${sy_target}" "$sy_root" >&2
+        sy_setup download-install -- mise link --force "${sy_tool}@${sy_target}" "$sy_root" >/dev/null
     }
     sy_ready=0
     if sy_native_ready; then
@@ -99,7 +114,7 @@ if [ -z "${SAFEYOLO_CODEX_NPM_SPEC:-}${SAFEYOLO_CODEX_NPM_PACKAGE:-}" ]; then
     fi
     if [ "$sy_ready" = 0 ]; then
         echo "SafeYolo: downloading or repairing native Codex and its companion tools." >&2
-        sy_target="$(mise latest "$sy_spec" 2>/dev/null | tail -1)"
+        sy_target="$(sy_remote_version "$sy_spec")"
         if [ -n "$sy_target" ]; then
             sy_spec="${sy_tool}@${sy_target}"
         else
@@ -110,7 +125,8 @@ if [ -z "${SAFEYOLO_CODEX_NPM_SPEC:-}${SAFEYOLO_CODEX_NPM_PACKAGE:-}" ]; then
         if ! sy_link_prefetched; then
             # The complete upstream package carries bin/, codex-path/ and
             # codex-resources/. Mise verifies its GitHub release asset digest.
-            mise use -g --force "$sy_spec" >&2
+            sy_setup download-install -- mise use -g --force "$sy_spec" >/dev/null
+            sy_setup readiness
             sy_root="$(mise where "$sy_spec")"
             sy_expected="$sy_target"
             if [ -z "$sy_expected" ]; then
@@ -130,7 +146,7 @@ if [ -z "${SAFEYOLO_CODEX_NPM_SPEC:-}${SAFEYOLO_CODEX_NPM_PACKAGE:-}" ]; then
     echo "codex-host-setup: codex $sy_running" >&2
     sy_available="$sy_target"
     if [ -z "$sy_available" ]; then
-        sy_available="$(mise latest "$sy_tool" 2>/dev/null | tail -1)"
+        sy_available="$(sy_remote_version "$sy_tool")"
     fi
     if [ -n "$sy_available" ] && [ "$sy_available" != "$sy_running" ]; then
         echo "codex-host-setup: codex $sy_available is available; not upgrading automatically (run: mise use -g ${sy_tool}@${sy_available})" >&2
@@ -167,7 +183,6 @@ fi
 # probe, but mise can decide the existing install already satisfies
 # `latest` and do nothing, leaving the agent unable to launch. Resolve the
 # remote version explicitly and install that exact value.
-sy_remote_version() { mise latest "$1" 2>/dev/null | tail -1; }
 
 sy_spec="$SAFEYOLO_CODEX_NPM_SPEC"
 if [ "$sy_alpine" = 1 ]; then sy_spec="npm:$SAFEYOLO_CODEX_NPM_PACKAGE"; fi
@@ -188,10 +203,10 @@ if ! command -v codex >/dev/null 2>&1 || ! codex --version >/dev/null 2>&1; then
     sy_target=""
     if [ "$sy_alpine" = 1 ]; then
         if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
-            sudo -n apk add nodejs npm >&2
+            sy_setup runtime -- sudo -n apk add nodejs npm >/dev/null
         fi
     else
-        mise use -g "$SAFEYOLO_CODEX_NODE_SPEC" >&2
+        sy_setup runtime -- mise use -g "$SAFEYOLO_CODEX_NODE_SPEC" >/dev/null
     fi
     # Both platforms use mise's release-age-aware npm backend.
     sy_target="$(sy_remote_version "$sy_spec")"
@@ -199,13 +214,13 @@ if ! command -v codex >/dev/null 2>&1 || ! codex --version >/dev/null 2>&1; then
         # The npm backend verifies registry package integrity. An exact
         # selection is per repair, not a permanent update policy or a
         # claim that the registry/publisher is independently trusted.
-        mise use -g --force "${sy_tool}@${sy_target}" >&2
+        sy_setup download-install -- mise use -g --force "${sy_tool}@${sy_target}" >/dev/null
     else
         # Remote lookup failed (offline, registry down). Fall back to the
         # configured spec rather than refusing to start.
         echo "codex-host-setup: could not resolve a remote version for" \
              "$sy_spec; falling back to $sy_spec" >&2
-        mise use -g --force "$sy_spec" >&2
+        sy_setup download-install -- mise use -g --force "$sy_spec" >/dev/null
     fi
     sy_selected="${sy_package##*@}"
     if [ -z "$sy_target" ] && [[ "$sy_selected" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[[:alnum:].-]+)?(\+[[:alnum:].-]+)?$ ]]; then
@@ -284,4 +299,5 @@ if [ -f "$HOME/.safeyolo/AGENTS.md" ]; then
     supervised_args+=(-c "developer_instructions=$(toml_string_from_file "$HOME/.safeyolo/AGENTS.md")")
 fi
 
+sy_setup gateway
 exec "$HOME/.safeyolo/safeyolo-coord" client-exec codex -- codex "${args[@]}" "$@"

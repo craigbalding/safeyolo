@@ -880,7 +880,7 @@ def _seed_pi_install(agent_home: Path, *, pi_script: str | None = None) -> Path:
     prefix = agent_home / ".local"
     package_dir = prefix / "lib/node_modules/@earendil-works/pi-coding-agent"
     package_dir.mkdir(parents=True)
-    (package_dir / "package.json").write_text('{"name":"@earendil-works/pi-coding-agent","version":"0.85.0"}\n')
+    (package_dir / "package.json").write_text('{"name":"@earendil-works/pi-coding-agent","version":"1.10.0"}\n')
     pi = prefix / "bin/pi"
     pi.parent.mkdir(parents=True, exist_ok=True)
     pi.write_text(
@@ -906,7 +906,8 @@ def _pi_command_env(agent_home: Path, fake_bin: Path, tmp_path: Path) -> dict[st
     return env
 
 
-def test_pi_setup_is_agent_local_and_launches_with_reviewed_flags(tmp_path: Path) -> None:
+@pytest.mark.parametrize("exit_code", [0, 23])
+def test_pi_setup_is_agent_local_and_launches_with_reviewed_flags(tmp_path: Path, exit_code: int) -> None:
     operator_home = tmp_path / "operator"
     agent_home = tmp_path / "agent"
     fake_bin = tmp_path / "bin"
@@ -925,6 +926,7 @@ def test_pi_setup_is_agent_local_and_launches_with_reviewed_flags(tmp_path: Path
             'if [ "$1" = --version ]; then exit 0; fi\n'
             'printf "%s" "$PATH" > "$TEST_PI_PATH"\n'
             'printf \'%s\\0\' "$@" > "$TEST_PI_EXEC_LOG"\n'
+            f'exit {exit_code}\n'
         ),
     )
 
@@ -933,7 +935,7 @@ def test_pi_setup_is_agent_local_and_launches_with_reviewed_flags(tmp_path: Path
         "#!/bin/sh\n"
         'if [ "$1" = --version ]; then echo v22.19.0; exit 0; fi\n'
         "if [ \"$1\" = -e ]; then printf '%s\\t%s' "
-        "'@earendil-works/pi-coding-agent' '0.85.0'; exit 0; fi\n"
+        "'@earendil-works/pi-coding-agent' '1.10.0'; exit 0; fi\n"
         "exit 1\n"
     )
     fake_node.chmod(0o755)
@@ -941,13 +943,13 @@ def test_pi_setup_is_agent_local_and_launches_with_reviewed_flags(tmp_path: Path
     env["TEST_PI_PATH"] = str(tmp_path / "pi-path")
 
     result = subprocess.run(
-        [str(agent_home / ".safeyolo-command"), "--", "-leading", "value with spaces"],
+        [str(_host_command(agent_home / ".safeyolo-command")), "--", "-leading", "value with spaces"],
         env=env,
         capture_output=True,
         text=True,
     )
 
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == exit_code, result.stderr
     assert pi.exists()
     assert not (agent_home / ".pi/agent/auth.json").exists()
     assert not (agent_home / ".pi/agent/host-sentinel").exists()
@@ -1212,7 +1214,7 @@ def test_pi_rejects_node_2218_before_package_install(tmp_path: Path) -> None:
     env["TEST_MISE_LOG"] = str(tmp_path / "mise.log")
 
     result = subprocess.run(
-        [str(agent_home / ".safeyolo-command")],
+        [str(_host_command(agent_home / ".safeyolo-command"))],
         env=env,
         capture_output=True,
         text=True,
@@ -1227,7 +1229,8 @@ def test_pi_rejects_node_2218_before_package_install(tmp_path: Path) -> None:
     ]
 
 
-def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> None:
+@pytest.fixture
+def pi_repair_inputs(tmp_path: Path):
     operator_home = tmp_path / "operator"
     agent_home = tmp_path / "agent"
     fake_bin = tmp_path / "bin"
@@ -1240,7 +1243,7 @@ def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> No
         "#!/bin/sh\n"
         'if [ "$1" = --version ]; then echo v22.19.0; exit 0; fi\n'
         "if [ \"$1\" = -e ]; then printf '%s\\t%s' "
-        "'@earendil-works/pi-coding-agent' '0.85.0'; exit 0; fi\n"
+        "'@earendil-works/pi-coding-agent' '1.10.0'; exit 0; fi\n"
     )
     node.chmod(0o755)
     npm = fake_bin / "npm"
@@ -1253,8 +1256,8 @@ def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> No
         '    if [ "$prev" = --pack-destination ]; then dest="$arg"; fi\n'
         '    prev="$arg"\n'
         "  done\n"
-        '  : > "$dest/pi-coding-agent-0.85.0.tgz"\n'
-        "  echo pi-coding-agent-0.85.0.tgz\n"
+        '  : > "$dest/pi-coding-agent-1.10.0.tgz"\n'
+        "  echo pi-coding-agent-1.10.0.tgz\n"
         "  exit 0\n"
         "fi\n"
         'prefix=""; prev=""\n'
@@ -1265,7 +1268,7 @@ def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> No
         'pkg="$prefix/lib/node_modules/@earendil-works/pi-coding-agent"\n'
         'mkdir -p "$pkg" "$prefix/bin"\n'
         "printf '%s\\n' "
-        '\'{"name":"@earendil-works/pi-coding-agent","version":"0.85.0"}\' '
+        '\'{"name":"@earendil-works/pi-coding-agent","version":"1.10.0"}\' '
         '> "$pkg/package.json"\n'
         "printf '%s\\n' '#!/bin/sh' "
         "'if [ \"$1\" = --version ]; then exit 0; fi' "
@@ -1279,14 +1282,19 @@ def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> No
         'if [ "$1" = dgst ]; then printf x; exit 0; fi\n'
         'if [ "$1" != base64 ] || [ "$2" != -A ] || [ "$3" != -in ]; then exit 1; fi\n'
         "printf '%s' "
-        "'INxVkLAVfAMju5MojJpmyu/0bMP+r+ffZuS7UqVv32E2JwHBRbcHfELDfmFNvapEbgYfKN2r9OYO1p3TqDBR+g=='\n"
+        "'9300XHCA+1ZeRH8QeDhA2JVKhDhRAtyUZ5/goIzDMy0dfmNH+K4/wtLZczrSy10KyULW3c2a6E8XLmHqr6rArg=='\n"
     )
     openssl.chmod(0o755)
     env = _pi_command_env(agent_home, fake_bin, tmp_path)
     env["TEST_NPM_LOG"] = str(tmp_path / "npm.log")
+    return agent_home, env
+
+
+def test_pi_repair_uses_exact_package_and_integrity_policy(pi_repair_inputs) -> None:
+    agent_home, env = pi_repair_inputs
 
     result = subprocess.run(
-        [str(agent_home / ".safeyolo-command"), "--probe"],
+        [str(_host_command(agent_home / ".safeyolo-command")), "--probe"],
         env=env,
         capture_output=True,
         text=True,
@@ -1295,10 +1303,37 @@ def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> No
     assert result.returncode == 0, result.stderr
     npm_args = [arg.decode() for arg in Path(env["TEST_NPM_LOG"]).read_bytes().split(b"\0") if arg]
     assert npm_args[:3] == ["pack", "--ignore-scripts", "--pack-destination"]
-    assert "@earendil-works/pi-coding-agent@0.85.0" in npm_args
+    assert "@earendil-works/pi-coding-agent@1.10.0" in npm_args
     assert "--ignore-scripts" in npm_args
     assert "--global" in npm_args
     assert "--prefix" in npm_args
+
+
+def test_pi_setup_retry_keeps_verified_package_and_user_state(pi_repair_inputs, tmp_path):
+    agent_home, env = pi_repair_inputs
+    npm = tmp_path / "bin/npm"
+    failure = tmp_path / "fail-install"
+    failure.touch()
+    source = npm.read_text()
+    npm.write_text(source.replace('#!/bin/sh\n', f'#!/bin/sh\nif [ "$1" = install ] && [ -f "{failure}" ]; then exit 17; fi\n', 1))
+    auth = agent_home / ".pi/agent/auth.json"
+    auth.write_text('{"fixture":"retained-authentication"}\n')
+    auth.chmod(0o600)
+    command = str(_host_command(agent_home / ".safeyolo-command"))
+    failed = subprocess.run([command, "--probe"], env=env, capture_output=True, text=True, timeout=15)
+    assert failed.returncode != 0 and "pi install failed" in failed.stderr
+    assert "setup verified" not in failed.stderr
+    assert (agent_home / ".safeyolo/pi-package/pi-0.85.0.tgz").is_file()
+    failure.unlink()
+    repaired = subprocess.run([command, "--probe"], env=env, capture_output=True, text=True, timeout=15)
+    assert repaired.returncode == 0, repaired.stderr
+    assert "setup verified; opening the client" in repaired.stderr
+    before_warm = Path(env["TEST_NPM_LOG"]).read_bytes()
+    assert before_warm.split(b"\0").count(b"pack") == 1
+    warm = subprocess.run([command, "--probe"], env=env, capture_output=True, text=True, timeout=15)
+    assert warm.returncode == 0, warm.stderr
+    assert Path(env["TEST_NPM_LOG"]).read_bytes() == before_warm
+    assert auth.read_text() == '{"fixture":"retained-authentication"}\n'
 
 
 def test_pi_repair_fails_closed_on_checksum_mismatch(tmp_path: Path) -> None:
@@ -1314,7 +1349,7 @@ def test_pi_repair_fails_closed_on_checksum_mismatch(tmp_path: Path) -> None:
         "#!/bin/sh\n"
         'if [ "$1" = --version ]; then echo v22.19.0; exit 0; fi\n'
         "if [ \"$1\" = -e ]; then printf '%s\\t%s' "
-        "'@earendil-works/pi-coding-agent' '0.85.0'; exit 0; fi\n"
+        "'@earendil-works/pi-coding-agent' '1.10.0'; exit 0; fi\n"
     )
     node.chmod(0o755)
     npm = fake_bin / "npm"
@@ -1326,8 +1361,8 @@ def test_pi_repair_fails_closed_on_checksum_mismatch(tmp_path: Path) -> None:
         '  if [ "$prev" = --pack-destination ]; then dest="$arg"; fi\n'
         '  prev="$arg"\n'
         "done\n"
-        ': > "$dest/pi-coding-agent-0.85.0.tgz"\n'
-        "echo pi-coding-agent-0.85.0.tgz\n"
+        ': > "$dest/pi-coding-agent-1.10.0.tgz"\n'
+        "echo pi-coding-agent-1.10.0.tgz\n"
     )
     npm.chmod(0o755)
     openssl = fake_bin / "openssl"
@@ -1342,7 +1377,7 @@ def test_pi_repair_fails_closed_on_checksum_mismatch(tmp_path: Path) -> None:
     env["TMPDIR"] = str(tmp_path)
 
     result = subprocess.run(
-        [str(agent_home / ".safeyolo-command")],
+        [str(_host_command(agent_home / ".safeyolo-command"))],
         env=env,
         capture_output=True,
         text=True,

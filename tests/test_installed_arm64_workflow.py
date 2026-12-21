@@ -130,14 +130,14 @@ def test_manual_route_separates_acquisition_and_pins_read_only_qualification():
     assert upload["if"] == "always()" and upload["with"]["path"] == "${{ env.SAFEYOLO_BLACKBOX_ARTIFACTS_DIR }}"
     nightly = yaml.safe_load((ROOT / ".github/workflows/blackbox.yml").read_text())
     assert set(nightly.get("on", nightly.get(True))["workflow_dispatch"]["inputs"]) == {"host_run", "guest_index"}
-    assert set(nightly["jobs"]) == {"merge-scope", "systrap", "macos-package", "claude-event"}
+    assert set(nightly["jobs"]) == {"merge-scope", "guest-smoke", "systrap", "macos-package", "claude-event"}
     assert all(nightly["jobs"][name]["if"] == "github.event_name != 'workflow_run'"
-               for name in ("systrap", "macos-package"))
+               for name in ("guest-smoke", "systrap", "macos-package"))
     preparation = step("Prepare the supported systrap host")["run"]
     assert preparation == "tests/blackbox/prepare-systrap-host.sh"
     source_preparation = next(item for item in nightly["jobs"]["systrap"]["steps"]
                               if item.get("name") == "Prepare the supported systrap host")
-    assert source_preparation["run"] == "tests/blackbox/prepare-systrap-host.sh"
+    assert source_preparation["run"].strip() == "tests/blackbox/prepare-retained-systrap-host.sh"
 
 
 @pytest.fixture

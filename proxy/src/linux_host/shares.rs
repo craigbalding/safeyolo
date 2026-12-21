@@ -327,6 +327,12 @@ exec "$@""#,
 }
 
 fn gofer_command(run: &Run) -> Result<Command, Error> {
+    if run.receipt["worker_memory"]["backend"] == "cgroup_v2" {
+        run.check()?;
+        let mut command = Command::new("nsenter");
+        super::worker_memory::attach(&run.name, &mut command)?;
+        return Ok(command);
+    }
     let pid = run.receipt["backend_pid"]
         .as_u64()
         .ok_or("sandbox PID is missing")?;

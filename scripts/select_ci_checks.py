@@ -314,6 +314,155 @@ PROXY_LIBRARY_TEST_INPUTS = {
     "proxy/src/http/traffic/tests.rs",
     "proxy/src/http/traffic/upgrade_stats_tests.rs",
 }
+DELEGATED_EXPIRY_TEST = "proxy/runtime/tests/delegated_credential_expiry.rs"
+
+# Integration tests registered by runtime/Cargo.toml. Source paths stay
+# outside src so tests do not become production definition inputs. Shared
+# fixtures used by executable journeys stay on the existing broad route.
+RUNTIME_INTEGRATION_TARGETS = (
+    "runtime_controls",
+    "runtime_credentials",
+    "runtime_services",
+    "runtime_http",
+    "runtime_host",
+    "admin_transport",
+    "audit",
+    "circuit_persistence_close",
+    "gateway_contract_workflow",
+    "grants",
+    "host_execution",
+    "nats_tls",
+    "operator_controls",
+    "peer_support",
+    "shared_approvals",
+    "state_policy_transition",
+    "websocket",
+    "command_centre_installed",
+    "credential_http_runtime",
+)
+
+RUNTIME_INTEGRATION_INPUTS = {
+    "proxy/component-tests/runtime/runtime_controls.rs": ("runtime_controls",),
+    "proxy/component-tests/runtime/runtime_credentials.rs": ("runtime_credentials",),
+    "proxy/component-tests/runtime/runtime_host.rs": ("runtime_host",),
+    "proxy/component-tests/runtime/runtime_http.rs": ("runtime_http",),
+    "proxy/component-tests/runtime/runtime_services.rs": ("runtime_services",),
+    "proxy/tests/admin_audit_source.json": ("admin_transport",),
+    "proxy/tests/admin_budgets.rs": ("runtime_controls",),
+    "proxy/tests/admin_budgets_oracle.py": ("runtime_controls",),
+    "proxy/tests/admin_budgets_source.json": ("runtime_controls",),
+    "proxy/tests/admin_shield.rs": ("runtime_controls",),
+    "proxy/tests/admin_shield_extra_source.json": ("runtime_controls",),
+    "proxy/tests/admin_shield_failure_source.json": ("runtime_controls",),
+    "proxy/tests/admin_shield_oracle.py": ("runtime_controls",),
+    "proxy/tests/admin_shield_source.json": ("runtime_controls",),
+    "proxy/tests/admin_transport.rs": ("admin_transport",),
+    "proxy/tests/agent_status.rs": ("runtime_controls",),
+    "proxy/tests/agent_status_oracle.py": ("runtime_controls",),
+    "proxy/tests/agent_status_source.json": ("runtime_controls",),
+    "proxy/tests/approvals.rs": ("runtime_credentials",),
+    "proxy/tests/audit.rs": ("audit",),
+    "proxy/tests/audit_durability.rs": ("runtime_host",),
+    "proxy/tests/budget_reset.rs": ("runtime_controls",),
+    "proxy/tests/budget_reset_oracle.py": ("runtime_controls",),
+    "proxy/tests/budget_reset_source.json": ("runtime_controls",),
+    "proxy/tests/budgets.rs": ("runtime_controls",),
+    "proxy/tests/budgets_oracle.py": ("runtime_controls",),
+    "proxy/tests/budgets_source.json": ("runtime_controls",),
+    "proxy/tests/circuit_api.rs": ("runtime_controls",),
+    "proxy/tests/circuit_api_source.json": ("runtime_controls",),
+    "proxy/tests/circuit_api_source.py": ("runtime_controls",),
+    "proxy/tests/circuit_json.rs": ("runtime_controls",),
+    "proxy/tests/circuit_json_oracle.py": ("runtime_controls",),
+    "proxy/tests/circuit_json_source.json": ("runtime_controls",),
+    "proxy/tests/circuit_nonfinite_source.json": ("runtime_controls",),
+    "proxy/tests/circuit_numeric.rs": ("runtime_controls",),
+    "proxy/tests/circuit_numeric_cases.json": ("runtime_controls",),
+    "proxy/tests/circuit_numeric_extra_oracle.py": ("runtime_controls",),
+    "proxy/tests/circuit_numeric_oracle.py": ("runtime_controls",),
+    "proxy/tests/circuit_numeric_source.json": ("runtime_controls",),
+    "proxy/tests/circuit_persistence.rs": ("runtime_controls",),
+    "proxy/tests/circuit_persistence_close.rs": ("circuit_persistence_close",),
+    "proxy/tests/circuit_ratio_source.json": ("runtime_controls",),
+    "proxy/tests/circuits.rs": ("runtime_controls",),
+    "proxy/tests/contracts.rs": ("runtime_controls",),
+    "proxy/tests/credential_guard.rs": ("runtime_credentials",),
+    "proxy/tests/command_centre_installed.rs": ("command_centre_installed",),
+    "proxy/tests/credential_http/boundary.rs": ("credential_http_runtime",),
+    "proxy/tests/credential_http/ghcr.rs": ("credential_http_runtime",),
+    "proxy/tests/credential_http/runtime.rs": ("credential_http_runtime",),
+    "proxy/tests/credential_http_runtime.rs": ("credential_http_runtime",),
+    "proxy/tests/credential_injection.rs": ("runtime_credentials",),
+    "proxy/tests/credential_text.rs": ("runtime_credentials",),
+    "proxy/tests/credentials.rs": ("runtime_credentials",),
+    "proxy/tests/dispatch.rs": ("runtime_services",),
+    "proxy/tests/docker_real_daemon.rs": ("runtime_services",),
+    "proxy/tests/docker_transport.rs": ("runtime_services",),
+    "proxy/tests/engine_stats.rs": ("runtime_controls",),
+    "proxy/tests/engine_stats_oracle.py": ("runtime_controls",),
+    "proxy/tests/engine_stats_source.json": ("runtime_controls",),
+    "proxy/tests/fixtures/circuit_close_fault.c": ("circuit_persistence_close",),
+    "proxy/tests/fixtures/docker/compose-exec-defaults.json": ("runtime_services",),
+    "proxy/tests/fixtures/docker/create-defaults.json": ("runtime_services",),
+    "proxy/tests/fixtures/docker/update-defaults.json": ("runtime_services",),
+    "proxy/tests/fixtures/service-authoring/job.generated.yaml": ("runtime_services",),
+    "proxy/tests/fixtures/service-authoring/job.openapi.json": ("runtime_services",),
+    "proxy/tests/gateway_contract_workflow.rs": ("gateway_contract_workflow",),
+    "proxy/tests/gateway_snapshot.rs": ("runtime_services",),
+    "proxy/tests/github_app.rs": ("runtime_services",),
+    "proxy/tests/github_check_contracts.rs": ("runtime_services",),
+    "proxy/tests/github_git.rs": ("runtime_services",),
+    "proxy/tests/grants.rs": ("grants",),
+    "proxy/tests/guest_command_output.rs": ("runtime_host",),
+    "proxy/tests/guest_probe_recovery.rs": ("runtime_host",),
+    "proxy/tests/host_execution.rs": ("host_execution",),
+    "proxy/tests/host_names.rs": ("runtime_host",),
+    "proxy/tests/host_semantics.rs": ("runtime_host",),
+    "proxy/tests/nats_tls.rs": ("nats_tls",),
+    "proxy/tests/network_guard.rs": ("runtime_controls",),
+    "proxy/tests/oauth.rs": ("runtime_credentials",),
+    "proxy/tests/operator_controls.rs": ("operator_controls",),
+    "proxy/tests/peer_support.rs": ("peer_support",),
+    "proxy/tests/policy.rs": ("runtime_controls",),
+    "proxy/tests/request_completion_h1.rs": ("runtime_http",),
+    "proxy/tests/request_completion_h2.rs": ("runtime_http",),
+    "proxy/tests/response_completion_h1.rs": ("runtime_http",),
+    "proxy/tests/response_completion_h2.rs": ("runtime_http",),
+    "proxy/tests/response_head_capture.rs": ("runtime_http",),
+    "proxy/tests/service_authoring.rs": ("runtime_services",),
+    "proxy/tests/service_effects.rs": ("runtime_services",),
+    "proxy/tests/services.rs": ("runtime_services",),
+    "proxy/tests/shared_approvals.rs": ("shared_approvals",),
+    "proxy/tests/state_policy_transition.rs": ("state_policy_transition",),
+    "proxy/tests/subscription_login.rs": ("runtime_credentials",),
+    "proxy/tests/tasks.rs": ("runtime_controls",),
+    "proxy/tests/tasks_oracle.py": ("runtime_controls",),
+    "proxy/tests/tasks_source.json": ("runtime_controls",),
+    "proxy/tests/test_context.rs": ("runtime_controls",),
+    "proxy/tests/transport.rs": ("runtime_http",),
+    "proxy/tests/websocket.rs": ("websocket",),
+}
+
+# These inputs are also compiled by existing library/component tests.
+RUNTIME_SHARED_TEST_INPUTS = {
+    "proxy/src/http/circuit_completion.rs": ("proxy_dependency_tests",),
+    "proxy/src/http/response_progress.rs": ("proxy_dependency_tests",),
+    "proxy/tests/admin_shield_source.json": ("policy", "proxy_dependency_tests"),
+    "proxy/tests/admin_budgets_source.json": ("policy", "proxy_dependency_tests"),
+    "proxy/tests/circuit_api_source.json": ("policy", "proxy_dependency_tests"),
+    "proxy/tests/circuit_nonfinite_source.json": ("policy", "circuit_unit_tests"),
+    "proxy/tests/engine_stats_source.json": ("policy", "proxy_dependency_tests"),
+    "proxy/tests/fixtures/docker/create-defaults.json": ("policy", "proxy_dependency_tests"),
+    "proxy/tests/fixtures/docker/compose-exec-defaults.json": ("policy", "proxy_dependency_tests"),
+}
+
+
+def runtime_integration_targets(paths: list[str]) -> list[str]:
+    if any(path.startswith(("proxy/tests/support/", "proxy/tests/test_owned_endpoint/")) for path in paths):
+        return sorted(RUNTIME_INTEGRATION_TARGETS)
+    return sorted({target for path in paths for target in RUNTIME_INTEGRATION_INPUTS.get(path, ())})
+
+
 RUNTIME_PRIVATE_TEST_INPUTS = {
     "proxy/component-tests/runtime/network_trace.rs",
     *(f"proxy/component-tests/runtime/agent_api/{name}.rs" for name in (
@@ -355,11 +504,30 @@ def private_component_test(path: str) -> str | None:
                  if path == prefix or (prefix.endswith("/") and path.startswith(prefix))), None)
 
 FULL_NATIVE_CHECKS = (
-    "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests",
-    "coord_tests", "project_tests", "project_launch_tests", "project_coord_tests",
+    "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "delegated_expiry_tests",
+    "coord_tests", "coord_policy_tests", "project_tests", "project_launch_tests", "project_coord_tests",
     "runtime_private_tests", "component_tests", "gateway_refresh_tests", "circuit_unit_tests",
     *FOCUSED_COMPONENTS,
 )
+COORD_POLICY_INPUTS = {
+    "proxy/src/lib.rs", "proxy/src/policy_runtime.rs", "proxy/src/policy.rs",
+    "proxy/src/policy/native.rs", "proxy/src/policy/delegation.rs", "proxy/src/host_agents.rs",
+    "proxy/src/agent_api/coord.rs", "proxy/src/agent_api/coord/work.rs",
+    "proxy/src/agent_api/coord/signals.rs", "proxy/src/agent_api/coord/inventory.rs",
+    "proxy/src/agent_api/coord/outbox.rs", "proxy/src/coord_rooms/membership.rs",
+    "proxy/src/agent_api/coord/diagnostics.rs", "proxy/src/peer_support/diagnostics.rs", "proxy/src/agent_watch.rs",
+    "proxy/src/agent_api/coord/federation.rs", "proxy/src/agent_api/coord/operational.rs",
+    "proxy/src/coord_rooms/records.rs", "proxy/src/peer_support/operations.rs",
+    "proxy/src/coord_rooms/collaboration.rs", "proxy/src/coord_rooms/work.rs",
+    "proxy/src/coord_rooms/signals.rs", "proxy/src/factory/work.rs",
+}
+POLICY_ACCOUNTING_DIRECTORY = "tests/proxy_contracts/fixtures/policy_accounting/"
+COORD_POLICY_FIXTURES = {
+    POLICY_ACCOUNTING_DIRECTORY + name for name in (
+        "policy_accounting.py", "policy_accounting.rs", "policy_file_observer.c", "policy_file_observer_darwin.c",
+        "test_accounting_guards.py", "test_coord_policy.py", "test_work_page.py", "test_policy_accounting.py",
+    )
+}
 
 
 def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
@@ -398,6 +566,8 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
             and not path.startswith((*component_paths, "proxy/src/bin/")))
            for path in paths):
         selected["runtime_private_tests"] = True
+    if DELEGATED_EXPIRY_TEST in paths:
+        selected["delegated_expiry_tests"] = True
     return selected
 
 
@@ -411,6 +581,7 @@ NATIVE_FILES = {
     "proxy/operator-output/tests/coord_output.rs",
     "proxy/runtime/Cargo.toml",
     "proxy/runtime/build.rs",
+    "proxy/runtime/tests/delegated_credential_expiry.rs",
     *EMBEDDED_PROXY_INPUTS,
     ".cargo/config.toml", "proxy/.cargo/config.toml", "proxy/.gitignore",
     "proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/build.rs", "proxy/definition_inputs.rs",
@@ -596,9 +767,31 @@ def agent_lifecycle_process_step_moved(old: dict, new: dict) -> bool:
     return changed == {"compiled", "process"} and old | {"steps": steps} == new
 
 
+# Ubuntu native validation lanes that fan into the required focused-pr gate.
+LINUX_VALIDATION_LANE_JOBS = (
+    "focused-pr-build",
+    "focused-pr-rust-tests",
+    "focused-pr-runtime-tests",
+    "focused-pr-component-tests",
+    "focused-pr-cli-contracts",
+    "focused-pr-installed-contracts",
+    "focused-pr-feature-contracts",
+    "focused-pr-accounting-build",
+    "focused-pr-accounting",
+)
+LINUX_VALIDATION_JOBS = ("focused-pr", *LINUX_VALIDATION_LANE_JOBS)
+
+# macOS native validation lanes that fan into the required macos-pr gate.
+MACOS_VALIDATION_LANE_JOBS = (
+    "macos-pr-build",
+    "macos-pr-runtime-tests",
+)
+MACOS_VALIDATION_JOBS = ("macos-pr", *MACOS_VALIDATION_LANE_JOBS)
+
+
 def desktop_process_workflow_checks(key: str, old: dict, new: dict) -> dict[str, bool] | None:
     """Classify the desktop assertion move and its shared Linux prerequisite."""
-    if key == "focused-pr":
+    if key in {"focused-pr", "focused-pr-feature-contracts"}:
         return {"desktop_tests": True} if (desktop_process_step_moved(old, new) or agent_lifecycle_process_step_moved(old, new)) else None
     if key not in {"native-process-contracts", "policy-control"}:
         return None
@@ -694,7 +887,8 @@ def process_proof_reuse_change(old: dict, new: dict) -> bool:
 
 def proxy_library_check(key: str) -> dict:
     """Describe the existing library command and its actual lane guard."""
-    name = ("Test the changed macOS proxy dependency closure" if key == "macos-pr" else
+    is_macos = key in {"macos-pr", "macos-pr-runtime-tests"}
+    name = ("Test the changed macOS proxy dependency closure" if is_macos else
             "Test the affected proxy library" if key == "policy-control" else
             "Test the affected proxy library after a shared build")
     command = "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib"
@@ -702,7 +896,7 @@ def proxy_library_check(key: str) -> dict:
     return {
         "name": name, "if": "steps.proof.outputs.reused != 'true' && " + guard if key == "policy-control" else guard,
         "env": {"SAFEYOLO_PYTHON": "${{ github.workspace }}/.venv/bin/python"},
-        "run": command if key != "macos-pr" else (
+        "run": command if not is_macos else (
             "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib -- -D warnings\n"
             + command + "\n"
         ),
@@ -728,7 +922,7 @@ def proxy_dependency_workflow_checks(key: str, old: dict, new: dict) -> dict[str
                     return ({"coord": True, "coord_tests": True, "proxy_dependency_tests": True}
                             if key == "coord-client" else {"gateway_tests": True})
         return None
-    if key not in {"focused-pr", "macos-pr"}:
+    if key not in {"focused-pr", "focused-pr-rust-tests", "focused-pr-runtime-tests", "macos-pr", "macos-pr-runtime-tests"}:
         return None
     expected = proxy_library_check(key)
     name = expected["name"]
@@ -739,8 +933,9 @@ def proxy_dependency_workflow_checks(key: str, old: dict, new: dict) -> dict[str
         return None
     if added != [expected]:
         raise ValueError(f"unclassified native proxy dependency check: {key}")
+    is_macos = key in {"macos-pr", "macos-pr-runtime-tests"}
     setup = {"Install the pinned Rust toolchain", "Restore Rust dependency cache",
-             "Restore macOS workspace outputs", "Enable macOS incremental compilation"} if key == "macos-pr" else set()
+             "Restore macOS workspace outputs", "Enable macOS incremental compilation"} if is_macos else set()
     previous_guard = "needs.native-changes.outputs.rust == 'true'"
     dependency_guard = f"({previous_guard} || needs.native-changes.outputs.proxy_dependency_tests == 'true')"
     restored = []
@@ -752,7 +947,7 @@ def proxy_dependency_workflow_checks(key: str, old: dict, new: dict) -> dict[str
         restored.append(step)
     if old != new | {"steps": restored}:
         raise ValueError(f"unclassified native proxy dependency setup: {key}")
-    return {"proxy_dependency_tests": True, "policy" if key == "focused-pr" else "macos": True}
+    return {"proxy_dependency_tests": True, "policy" if not is_macos else "macos": True}
 
 
 def added_component_test_checks(old: dict, new: dict) -> dict[str, bool] | None:
@@ -772,11 +967,185 @@ def added_component_test_checks(old: dict, new: dict) -> dict[str, bool] | None:
     return {"component_tests": True} | {known[step["name"]][0]: True for step in added}
 
 
+def policy_watch_runtime_tests_added(old: dict, new: dict) -> bool:
+    """Recognize the watcher modules and their required passing results."""
+    runtime = next((step for step in old.get("steps", []) if step.get("name") == "Test focused runtime logic"), {})
+    run = runtime.get("run", "")
+    replacements = (
+        ("active_policy_tests:: policy_runtime::tests::",
+         "active_policy_tests:: policy_runtime::tests:: policy::watch:: service_catalog_tests::policy_watch:: policy_adoption_tests::"),
+        ("network_guard::trace_tests; do",
+         "network_guard::trace_tests policy::watch service_catalog_tests::policy_watch policy_adoption_tests; do"),
+    )
+    for before, after in replacements:
+        if run.count(before) != 1:
+            return False
+        run = run.replace(before, after)
+    steps = [runtime | {"run": run} if step is runtime else step for step in old["steps"]]
+    return new == old | {"steps": steps}
+
+
+def scheduled_runtime_tests_added(old: dict, new: dict) -> bool:
+    """Recognize the scheduled runtime filters and their scoped broker witness."""
+    runtime = next((step for step in old.get("steps", []) if step.get("name") == "Test focused runtime logic"), {})
+    run = runtime.get("run", "")
+    replacements = (
+        ('if [ "$RUNTIME_PRIVATE_TESTS" = true ]; then\n',
+         'if [ "$RUNTIME_PRIVATE_TESTS" = true ]; then\n'
+         '  if [ "$RUST_SOURCE" = true ] || [ "$RUNTIME_INTEGRATION_TESTS" = true ]; then\n'
+         '    test -x "$SAFEYOLO_COORD_NATS_BINARY"\n  fi\n'),
+        (' | tee "$RUNNER_TEMP/runtime-unit-tests.txt"',
+         ' \\\n'
+         '    jobs::scheduled::tests host_lifecycle::scheduled:: signals::responses::tests::startup_ \\\n'
+         '    --nocapture | tee "$RUNNER_TEMP/runtime-unit-tests.txt"'),
+        ('  grep -Eq \'^test result: ok[.] [1-9][0-9]* passed; 0 failed;\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n',
+         '  grep -Eq \'^test result: ok[.] [1-9][0-9]* passed; 0 failed;\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
+         '  # Private-only changes do not select the existing NATS producer.\n'
+         '  if [ "$RUST_SOURCE" = true ] || [ "$RUNTIME_INTEGRATION_TESTS" = true ]; then\n'
+         '    grep -Fq \'scheduled broker assertions reached: pending, rejected, active jobs and lifecycle\' "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
+         '  fi\n'),
+    )
+    for before, after in replacements:
+        if run.count(before) != 1:
+            return False
+        run = run.replace(before, after)
+    steps = [runtime | {"run": run} if step is runtime else step for step in old["steps"]]
+    return new == old | {"steps": steps}
+
+
+def shared_authorization_accounting_change(old: dict, new: dict) -> bool:
+    """Match the gateway/approval move to one instrumented executable."""
+    recipes = {step["name"]: step for step in focused_runtime_steps()}
+    federated = recipes["Test federated approval activation"]
+    if (new["steps"].count(federated) == 1
+            and old == new | {"steps": [step for step in new["steps"] if step != federated]}):
+        return True
+    build = recipes["Build proxy for gateway and approval accounting"]
+    if (new["steps"].count(build) == 1
+            and old == new | {"steps": [step for step in new["steps"] if step != build]}):
+        return True
+    gateway = recipes["Count gateway authorization reads and compilations"]
+    additions = [recipes[name] for name in (
+        "Count approval authorization reads and compilations",
+        "Retain approval authorization accounting",
+    )]
+    if build in new["steps"]:
+        additions = [build, *additions]
+    if federated in new["steps"]:
+        additions = [federated, *additions]
+    previous_gateway = gateway | {"run": r'''accounting_source="$RUNNER_TEMP/gateway-accounting-source"
+accounting_results="$RUNNER_TEMP/gateway-accounting-results"
+git worktree add --detach "$accounting_source" HEAD
+python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source"
+mkdir -p "$accounting_results"
+git -C "$accounting_source" diff > "$accounting_results/accounting-hooks.patch"
+CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \
+  scripts/cargo_with_space.sh build --release --locked --manifest-path "$accounting_source/proxy/Cargo.toml" \
+  -p safeyolo-proxy --bin safeyolo-proxy
+cp proxy/target/release/safeyolo-proxy "$accounting_results/safeyolo-proxy"
+export SAFEYOLO_RUST_PROXY="$accounting_results/safeyolo-proxy"
+uv run --frozen pytest -q -s \
+  tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py::test_gateway_grant_hits_and_misses_use_active_state \
+  --basetemp "$accounting_results/tests"
+'''}
+    retained = [previous_gateway if step == gateway else step
+                for step in new["steps"] if step not in additions]
+    return (all(new["steps"].count(step) == 1 for step in [gateway, *additions])
+            and old == new | {"steps": retained})
+
+
+def coord_policy_accounting_checks(old: dict, new: dict) -> dict[str, bool] | None:
+    """Keep the new Coord controls in the existing Linux accounting producer."""
+    checks = {"rust": True, "coord_policy_tests": True}
+    previous_runtime = next((step for step in old["steps"] if step.get("name") == "Test focused runtime logic"), None)
+    runtime = next((step for step in new["steps"] if step.get("name") == "Test focused runtime logic"), None)
+    if (previous_runtime is None) != (runtime is None):
+        return None
+    if runtime is not None and runtime != previous_runtime:
+        witnesses = (
+            "coord_rooms::work::tests::factory_tests::online_factory_selection_keeps_active_identities_until_activation",
+            "coord_rooms::work::tests::automatic_tests::prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit",
+            "coord_rooms::work::tests::automatic_tests::prerequisite_completed_effect_does_not_restore_revoked_requester_membership",
+            "coord_rooms::work::tests::automatic_tests::prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress",
+            "coord_rooms::work::tests::automatic_tests::prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry",
+            "coord_rooms::work::tests::automatic_tests::automatic_adopted_job_change_while_pending_prevents_work_commit",
+            "coord_rooms::work::tests::automatic_tests::automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_status",
+            "coord_rooms::work::tests::automatic_tests::automatic_current_authority_read_invalidates_a_previously_accepted_finding",
+        )
+        run = previous_runtime.get("run", "")
+        filters = "policy_adoption_tests:: \\\n"
+        boundary = "fi\n# A full native selection covers changed build inputs."
+        if run.count(filters) != 1 or run.count(boundary) != 1:
+            return None
+        run = run.replace(filters, filters + "    " + " \\\n    ".join(witnesses) + " \\\n")
+        results = ('  for witness in ' + ' '.join(witnesses) + '; do\n'
+                   '    grep -Fxq "test ${witness} ... ok" "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
+                   '  done\n')
+        run = run.replace(boundary, results + boundary)
+        if runtime != previous_runtime | {"run": run}:
+            return None
+        new = new | {"steps": [previous_runtime if step is runtime else step for step in new["steps"]]}
+        checks["runtime_private_tests"] = True
+        if old == new:
+            return checks
+    recipes = {step["name"]: step for step in focused_runtime_steps()}
+    additions = [recipes[name] for name in (
+        "Count Coord authorization reads and compilations", "Retain Coord authorization accounting",
+    ) if recipes[name] in new["steps"]]
+    build = recipes["Build proxy for gateway and approval accounting"]
+    before_build = build | {"run": build["run"].replace(
+        "uv run --frozen pytest -q tests/proxy_contracts/fixtures/policy_accounting/test_accounting_guards.py\n", "",
+    )}
+    replacements = {build["name"]: before_build} if build in new["steps"] else {}
+    selected = [*additions, *(recipes[name] for name in replacements)]
+    if not selected or not all(new["steps"].count(step) == 1 for step in selected):
+        return None
+    retained = [replacements.get(step.get("name"), step) for step in new["steps"] if step not in additions]
+    return checks if old == new | {"steps": retained} else None
+
+
+def scheduler_policy_accounting_change(old: dict, new: dict) -> bool:
+    """Match scheduler accounting inside the existing instrumented producer."""
+    recipes = {step["name"]: step for step in focused_runtime_steps()}
+    builder = recipes["Build proxy for gateway and approval accounting"]
+    hooks = ('accounting_hooks=()\n'
+             'if [ "$SCHEDULER_ACCOUNTING" = true ]; then accounting_hooks+=(--scheduler); fi\n'
+             'python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source" "${accounting_hooks[@]}"\n')
+    previous_builder = builder | {"run": builder["run"].replace(hooks,
+        'python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source"\n')}
+    previous_builder.pop("env")
+    additions = [recipes[name] for name in (
+        "Count scheduler policy reads and compilations",
+        "Retain scheduler policy accounting and executable",
+    )]
+    retained = [previous_builder if step == builder else step
+                for step in new["steps"] if step not in additions]
+    retained_job = new | {"steps": retained}
+    return (all(new["steps"].count(step) == 1 for step in [builder, *additions])
+            and (old == retained_job or scheduled_runtime_tests_added(old, retained_job)))
+
+
 def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool) -> dict[str, bool] | None:
     """Map changed native jobs to their existing contract consumers."""
     desktop_checks = desktop_process_workflow_checks(key, old, new)
     if desktop_checks is not None:
         return desktop_checks
+    if key in {"focused-pr", "focused-pr-rust-tests", "focused-pr-runtime-tests", "focused-pr-accounting-build", "focused-pr-accounting"}:
+        accounting = coord_policy_accounting_checks(old, new)
+        if accounting is not None:
+            return accounting
+        if not changed_recipe and (policy_watch_runtime_tests_added(old, new) or scheduled_runtime_tests_added(old, new)):
+            return {"runtime_private_tests": True}
+        if shared_authorization_accounting_change(old, new):
+            return {"rust": True, "policy_tests": True, "macos": True}
+        if scheduler_policy_accounting_change(old, new):
+            return {"rust": True, "runtime_private_tests": True, "scheduler_accounting": True}
+        known = support_policy_proof_steps()
+        added = [step for step in new["steps"] if step.get("name") not in {
+            previous.get("name") for previous in old["steps"]}]
+        retained = [step for step in new["steps"] if step not in added]
+        if added and all(step in known for step in added) and old == new | {"steps": retained}:
+            return {"rust": True}
     if key == "storage-components":
         return dict.fromkeys(("component_tests", "flow_tests", "trace_tests", "storage_components_only", "storage_callers"), True)
     if key == "host-executor":
@@ -832,8 +1201,14 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
         return selected
     if key == "coord-client" and changed_recipe:
         return dict.fromkeys(("coord", "coord_tests", "coord_source"), True)
-    if key in {"focused-pr", "coord-client"} and not changed_recipe:
-        if key == "focused-pr" and (components := added_component_test_checks(old, new)) is not None:
+    if key in {"focused-pr", "focused-pr-rust-tests", "focused-pr-component-tests", "focused-pr-feature-contracts", "coord-client"} and not changed_recipe:
+        if key in {"focused-pr", "focused-pr-rust-tests"}:
+            codex = next(step for step in focused_runtime_steps()
+                         if step.get("name") == "Test imported Codex credentials and scoped provider operations")
+            retained = [step for step in new["steps"] if step != codex]
+            if new["steps"].count(codex) == 1 and old == new | {"steps": retained}:
+                return {"rust": True}
+        if key in {"focused-pr", "focused-pr-rust-tests", "focused-pr-component-tests"} and (components := added_component_test_checks(old, new)) is not None:
             return components
         old_steps = {step.get("name"): step for step in old["steps"]}
         new_steps = {step.get("name"): step for step in new["steps"]}
@@ -1031,17 +1406,27 @@ def macos_coord_steps(coord: dict) -> list[dict]:
 
 def macos_coord_inputs_match(workflow: dict) -> bool:
     """Keep the Mac fallback unless the primary executes matching commands."""
-    primary = workflow.get("jobs", {}).get("macos-pr")
-    coord = workflow.get("jobs", {}).get("coord-client-macos")
-    if not isinstance(primary, dict) or not isinstance(coord, dict):
+    jobs = workflow.get("jobs", {})
+    gate = jobs.get("macos-pr")
+    coord = jobs.get("coord-client-macos")
+    if not isinstance(gate, dict) or not isinstance(coord, dict):
         return False
-    steps = [{step.get("name"): step for step in job["steps"]} for job in (primary, coord)]
-    macos, fallback = steps
+    split = "macos-pr-build" in jobs or "macos-pr-runtime-tests" in jobs
+    primary = jobs.get("macos-pr-build") if split else gate
+    runtime_job = jobs.get("macos-pr-runtime-tests") if split else gate
+    if not isinstance(primary, dict) or not isinstance(runtime_job, dict):
+        return False
+    macos = {step.get("name"): step for step in primary["steps"]}
+    runtime_steps = {step.get("name"): step for step in runtime_job["steps"]}
+    fallback = {step.get("name"): step for step in coord["steps"]}
     transferred = macos_coord_steps(coord)
-    if (any(len(by_name) != len(job["steps"]) for by_name, job in zip(steps, (primary, coord), strict=True))
+    if (len(macos) != len(primary["steps"]) or len(runtime_steps) != len(runtime_job["steps"])
+            or len(fallback) != len(coord["steps"])
             or not transferred or any(macos.get(step["name"]) != step for step in transferred)
             or not {"Install the pinned Rust toolchain", "Install uv", "Prepare platform test dependencies",
-                    "Test the changed macOS proxy dependency closure", "Test affected Coord and direct MCP contracts on macOS"} <= macos.keys()
+                    "Test affected Coord and direct MCP contracts on macOS"} <= macos.keys()
+            or not {"Install the pinned Rust toolchain", "Install uv", "Prepare platform test dependencies",
+                    "Test the changed macOS proxy dependency closure"} <= runtime_steps.keys()
             or not {"Install the pinned Rust toolchain", "Install uv", "Install the focused contract test environment",
                     "Test the affected proxy library after a shared build", "Test native MCP input, output and refusal contracts",
                     "Test Coord implementation without root integration targets"} <= fallback.keys()):
@@ -1058,7 +1443,7 @@ def macos_coord_inputs_match(workflow: dict) -> bool:
         "Test the affected policy implementation alongside Coord": "needs.native-changes.outputs.policy_unit_tests == 'true'",
     }
     library = fallback["Test the affected proxy library after a shared build"]
-    owner = macos["Test the changed macOS proxy dependency closure"]
+    owner = runtime_steps["Test the changed macOS proxy dependency closure"]
     test = library["run"]
     expected_library = command(library) | {"run": test.replace(" test ", " clippy ", 1) + " -- -D warnings\n" + test + "\n"}
     direct = macos["Test affected Coord and direct MCP contracts on macOS"]
@@ -1068,28 +1453,202 @@ def macos_coord_inputs_match(workflow: dict) -> bool:
     expected_direct = command(adapter) | {"run": "\n".join((build, unit["run"], adapter["run"])) + "\n"}
     python = "uv sync --frozen --group dev --python 3.12"
     proof_index = primary["steps"].index(macos["Record the shared macOS Coord proof"])
+    lane_jobs = (primary, runtime_job) if split else (primary,)
+    lane_step_maps = (macos, runtime_steps) if split else (macos,)
+    gate_ok = (not split) or all((
+        gate.get("needs") == ["native-changes", "recheck-macos", *MACOS_VALIDATION_LANE_JOBS],
+        gate.get("outputs", {}).get("coord_proof") == "${{ steps.gate.outputs.coord_proof }}",
+        primary.get("outputs", {}).get("coord_proof") == "${{ steps.coord-proof.outputs.head }}",
+        "needs.native-changes.outputs.proxy_dependency_tests == 'true'" in runtime_job.get("if", ""),
+    ))
+    order_ok = (
+        all(primary["steps"].index(step) < proof_index for step in (*transferred[:-1], direct))
+        and (split or primary["steps"].index(owner) < proof_index)
+    )
     return all((
-        primary.get("runs-on") == "macos-latest",
+        gate_ok,
+        all(lane.get("runs-on") == "macos-latest" for lane in lane_jobs),
         coord.get("strategy", {}).get("matrix", {}).get("os") == ["macos-latest"],
-        primary.get("env", {}) == coord.get("env", {}),
-        primary.get("defaults", {}) == coord.get("defaults", {}),
-        primary["steps"][0].get("with", {}).get("ref") == coord["steps"][0].get("with", {}).get("ref"),
-        all(command(macos[name]) == command(fallback[name]) for name in ("Install the pinned Rust toolchain", "Install uv")),
-        macos["Install the pinned Rust toolchain"].get("if") == "(needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.proxy_dependency_tests == 'true')",
-        macos["Prepare platform test dependencies"]["run"].strip() == python,
+        all(lane.get("env", {}) == coord.get("env", {}) for lane in lane_jobs),
+        all(lane.get("defaults", {}) == coord.get("defaults", {}) for lane in lane_jobs),
+        all(lane["steps"][0].get("with", {}).get("ref") == coord["steps"][0].get("with", {}).get("ref") for lane in lane_jobs),
+        all(command(step_map[name]) == command(fallback[name]) for step_map in lane_step_maps for name in ("Install the pinned Rust toolchain", "Install uv")),
+        all(step_map["Install the pinned Rust toolchain"].get("if") == "(needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.proxy_dependency_tests == 'true')" for step_map in lane_step_maps),
+        all(step_map["Prepare platform test dependencies"]["run"].strip() == python for step_map in lane_step_maps),
         fallback["Install the focused contract test environment"]["run"].splitlines() == ["uv python install 3.12", python],
         all(fallback.get(name, {}).get("if") == guard for name, guard in guards.items()),
         command(owner) == expected_library,
         owner.get("if") == "needs.native-changes.outputs.proxy_dependency_tests == 'true'",
         command(direct) == expected_direct,
         direct.get("if") == "needs.native-changes.outputs.coord_tests == 'true'",
-        all(primary["steps"].index(step) < proof_index for step in (*transferred[:-1], owner, direct)),
+        order_ok,
     ))
 
 
 
+def delegated_expiry_steps() -> list[dict]:
+    """The focused runtime regression and retained CLI cases."""
+    return [
+        {
+            'name': 'Test delegated credential expiry without application binaries',
+            'if': "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true'",
+            "run": (
+                'set -o pipefail\n'
+                'output="$RUNNER_TEMP/delegated-expiry"\n'
+                'mkdir -p "$output"\n'
+                'python3 tools/review_evidence.py build \\\n'
+                '  --binary "$output/delegated_credential_expiry" --output "$output/build.json" --test-binary \\\n'
+                '  --compiler "$(rustc -vV)" --profile production --target "$(rustc -vV | sed -n \'s/^host: //p\')" \\\n'
+                "  -- bash -euo pipefail -c 'scripts/cargo_with_space.sh test --release --locked \\\n"
+                '  --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \\\n'
+                '  --manifest-path proxy/Cargo.toml \\\n'
+                '  -p safeyolo-proxy-runtime --test delegated_credential_expiry --no-run --message-format=json \\\n'
+                '  > "$RUNNER_TEMP/delegated-expiry/cargo.jsonl"\n'
+                'python3 -c \'"\'"\'import json, os, shutil\n'
+                'from pathlib import Path\n'
+                'root = Path(os.environ["RUNNER_TEMP"]) / "delegated-expiry"\n'
+                'rows = [json.loads(line) for line in (root / "cargo.jsonl").read_text().splitlines()]\n'
+                'artifacts = [row for row in rows if row.get("reason") == "compiler-artifact"]\n'
+                'applications = [row["target"]["name"] for row in artifacts if "bin" in row["target"]["kind"]]\n'
+                'assert not applications, applications\n'
+                'hits = [row for row in artifacts if row["target"]["name"] == "delegated_credential_expiry" and row.get("executable")]\n'
+                'assert len(hits) == 1, hits\n'
+                'shutil.copy2(hits[0]["executable"], root / "delegated_credential_expiry")\n'
+                'print("Selected target:", hits[0]["package_id"], hits[0]["target"]["name"], "; application binaries: 0")\n'
+                '\'"\'"\'\'\n'
+                'python3 tools/review_evidence.py test --build "$output/build.json" --output "$output/review-evidence.json" \\\n'
+                "  --actions-job 'Native runtime tests (Ubuntu)' \\\n"
+                "  --actions-test-step 'Test delegated credential expiry without application binaries' \\\n"
+                "  -- '{binary}' delegation_expiry_bounds_a_credential_grant_without_policy_reload --exact --nocapture\n"
+                'grep -Eq \'^test result: ok[.] 1 passed; 0 failed;\' "$output/review-evidence.log"\n'
+            ),
+        },
+        {
+            'name': 'Retain the delegated expiry test and review evidence',
+            'if': "${{ !cancelled() && (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true') }}",
+            'uses': 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f',
+            'with': {'name': 'delegated-credential-expiry', 'path': '${{ runner.temp }}/delegated-expiry', 'retention-days': 7, 'if-no-files-found': 'error'},
+        },
+        {
+            'name': 'Test retained delegated approval cases',
+            'if': "needs.native-changes.outputs.rust == 'true'",
+            "run": (
+                'scripts/cargo_with_space.sh test --release --locked '
+                '--manifest-path proxy/Cargo.toml -p safeyolo-proxy --test delegated_approvals'
+            ),
+        },
+    ]
+
+
+def support_policy_proof_steps() -> list[dict]:
+    return [{'name': 'Test support authority across four owners',
+  'if': "needs.native-changes.outputs.rust == 'true' && "
+        "contains(fromJSON(needs.native-changes.outputs.runtime_test_targets || '[]'), 'peer_support')",
+  'env': {'SAFEYOLO_PYTHON': '${{ github.workspace }}/.venv/bin/python',
+          'SAFEYOLO_POLICY_PYTHON': '${{ github.workspace }}/.venv/bin/python'},
+  'run': 'set -euo pipefail\n'
+         'output="$RUNNER_TEMP/support-authority"\n'
+         'mkdir -p "$output"\n'
+         'scripts/cargo_with_space.sh build --release --locked \\\n'
+         '  --manifest-path proxy/Cargo.toml -p safeyolo-coord --bin safeyolo-coord\n'
+         'scripts/cargo_with_space.sh test --release --locked \\\n'
+         '  --manifest-path proxy/Cargo.toml \\\n'
+         '  -p safeyolo-proxy --test native_coord --no-run --message-format=json > '
+         '"$output/cargo.jsonl"\n'
+         "python3 - <<'PYTHON'\n"
+         'import json, os, shutil\n'
+         'from pathlib import Path\n'
+         "output = Path(os.environ['RUNNER_TEMP']) / 'support-authority'\n"
+         "rows = [json.loads(line) for line in (output / 'cargo.jsonl').read_text().splitlines()]\n"
+         "hits = [row['executable'] for row in rows if row.get('reason') == 'compiler-artifact' and "
+         "row['target']['name'] == 'native_coord' and row.get('executable')]\n"
+         'assert len(hits) == 1, hits\n'
+         "shutil.copy2(hits[0], output / 'native_coord')\n"
+         'PYTHON\n'
+         'printf \'Source: %s\\nProfile: release\\n\' "$SAFEYOLO_BUILD_REVISION" > "$output/build.txt"\n'
+         'rustc -vV >> "$output/build.txt"\n'
+         '"$SAFEYOLO_COORD_NATS_BINARY" --version >> "$output/build.txt"\n'
+         'sha256sum "$output/native_coord" '
+         'proxy/target/release/{safeyolo,safeyolo-coord,safeyolo-proxy} \\\n'
+         '  "$SAFEYOLO_COORD_NATS_BINARY" > "$output/SHA256SUMS"\n'
+         '(cd proxy && "$output/native_coord" \\\n'
+         '  '
+         'federation::support::authority::four_owner_report_discovers_typed_upstream_downstream_and_destination_owned_authority '
+         '\\\n'
+         '  --exact --ignored --nocapture) 2>&1 | tee "$output/tests.txt"\n'
+         'grep -Eq \'^test result: ok[.] 1 passed; 0 failed;\' "$output/tests.txt"\n'},
+ {'name': 'Retain the four-owner support result and executable',
+  'if': "always() && contains(fromJSON(needs.native-changes.outputs.runtime_test_targets || '[]'), "
+        "'peer_support')",
+  'uses': 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f',
+  'with': {'name': 'support-authority-${{ env.SAFEYOLO_BUILD_REVISION }}',
+           'path': '${{ runner.temp }}/support-authority/',
+           'retention-days': 7,
+           'if-no-files-found': 'warn'}},
+ {'name': 'Count support authorization reads and compilations',
+  'if': "${{ !cancelled() && needs.native-changes.outputs.rust == 'true' && "
+        "contains(fromJSON(needs.native-changes.outputs.runtime_test_targets || '[]'), 'peer_support') "
+        '}}',
+  'env': {'SAFEYOLO_PYTHON': '${{ github.workspace }}/.venv/bin/python',
+          'SAFEYOLO_POLICY_PYTHON': '${{ github.workspace }}/.venv/bin/python'},
+  'run': 'set -euo pipefail\n'
+         'accounting_source="$RUNNER_TEMP/support-accounting-source"\n'
+         'output="$RUNNER_TEMP/support-accounting-results"\n'
+         'mkdir -p "$output"\n'
+         'git worktree add --detach "$accounting_source" HEAD\n'
+         'python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py '
+         '"$accounting_source" \\\n'
+         '  | tee "$output/hooks.txt"\n'
+         'git -C "$accounting_source" diff > "$output/accounting-hooks.patch"\n'
+         'cp "$accounting_source/proxy/src/policy_accounting.rs" "$output/"\n'
+         'CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \\\n'
+         '  scripts/cargo_with_space.sh test --release --locked \\\n'
+         '  --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \\\n'
+         '  --manifest-path "$accounting_source/proxy/Cargo.toml" \\\n'
+         '  -p safeyolo-proxy-runtime --test peer_support --no-run --message-format=json > '
+         '"$output/cargo.jsonl"\n'
+         "python3 - <<'PYTHON'\n"
+         'import json, os, shutil\n'
+         'from pathlib import Path\n'
+         "output = Path(os.environ['RUNNER_TEMP']) / 'support-accounting-results'\n"
+         "rows = [json.loads(line) for line in (output / 'cargo.jsonl').read_text().splitlines()]\n"
+         "artifacts = [row for row in rows if row.get('reason') == 'compiler-artifact']\n"
+         "assert not any('bin' in row['target']['kind'] for row in artifacts), 'application binary "
+         "selected'\n"
+         "hits = [row['executable'] for row in artifacts if row['target']['name'] == 'peer_support' and "
+         "row.get('executable')]\n"
+         'assert len(hits) == 1, hits\n'
+         "shutil.copy2(hits[0], output / 'peer_support')\n"
+         'PYTHON\n'
+         "printf 'Source: %s\\nProfile: release\\nInstrumented source: %s\\n' \\\n"
+         '  "$SAFEYOLO_BUILD_REVISION" "$accounting_source" > "$output/build.txt"\n'
+         'rustc -vV >> "$output/build.txt"\n'
+         'sha256sum "$output/peer_support" > "$output/SHA256SUMS"\n'
+         'export SAFEYOLO_POLICY_ACCOUNTING_LOG="$output/policy-events.tsv"\n'
+         'touch "$SAFEYOLO_POLICY_ACCOUNTING_LOG"\n'
+         '(cd "$accounting_source/proxy/runtime" && "$output/peer_support" \\\n'
+         '  support_reads_keep_active_authority_without_saved_source --exact --nocapture) 2>&1 | tee '
+         '"$output/tests.txt"\n'
+         'grep -Eq \'^test result: ok[.] 1 passed; 0 failed;\' "$output/tests.txt"\n'
+         'test "$(grep -c \'^support authorization:\' "$output/tests.txt")" -eq 6\n'},
+ {'name': 'Retain support authorization accounting and executable',
+  'if': "always() && contains(fromJSON(needs.native-changes.outputs.runtime_test_targets || '[]'), "
+        "'peer_support')",
+  'uses': 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f',
+  'with': {'name': 'support-accounting-${{ env.SAFEYOLO_BUILD_REVISION }}',
+           'path': '${{ runner.temp }}/support-accounting-results/',
+           'retention-days': 7,
+           'if-no-files-found': 'warn'}}]
+
+
 def focused_runtime_steps() -> list[dict]:
     steps = [{
+        "name": "Test imported Codex credentials and scoped provider operations",
+        "if": "needs.native-changes.outputs.rust == 'true'",
+        "run": "scripts/cargo_with_space.sh test --release --locked "
+               "--manifest-path proxy/Cargo.toml "
+               "-p safeyolo-proxy --test credential_http codex::",
+    }, {
         "name": "Test focused runtime logic",
         "if": "needs.native-changes.outputs.runtime_private_tests == 'true'",
         "timeout-minutes": 10,
@@ -1102,6 +1661,19 @@ def focused_runtime_steps() -> list[dict]:
                '  grep -Eq "^test ${module}::.* [.]{3} ok$" "$RUNNER_TEMP/runtime-unit-tests.txt"\n'
                "done\n",
     }, {
+        "name": "Retain the selected runtime test executables",
+        "if": "always() && env.SAFEYOLO_RUNTIME_INTEGRATION_INPUTS_READY == 'true'",
+        "uses": "actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f",
+        "with": {
+            "name": "runtime-integration-inputs-${{ env.SAFEYOLO_BUILD_REVISION }}",
+            "path": "${{ runner.temp }}/runtime-integration-inputs.tar.gz\n"
+                    "${{ runner.temp }}/runtime-integration-tests.txt\n"
+                    "${{ runner.temp }}/runtime-nats-tls-tests.txt\n",
+            "compression-level": 0,
+            "retention-days": 7,
+            "if-no-files-found": "error",
+        },
+    }, {
         "name": "Test the retained-flow process contract after a shared build",
         "if": "needs.native-changes.outputs.rust == 'true'",
         "run": 'uv run --frozen pytest -q tests/proxy_contracts/test_native_flow_lookup.py --basetemp "$RUNNER_TEMP/storage-contracts"',
@@ -1112,6 +1684,131 @@ def focused_runtime_steps() -> list[dict]:
                 "SAFEYOLO_RUST_PROXY": "${{ github.workspace }}/proxy/target/release/safeyolo-proxy"},
         "run": 'uv run --frozen pytest -q tests/proxy_contracts/test_native_oauth_refresh.py --basetemp "$RUNNER_TEMP/native-oauth"',
     }]
+    steps.extend([{'name': 'Test gateway grant activation and lifecycle',
+      'if': "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'",
+      'run': 'scripts/cargo_with_space.sh test --release --locked '
+             '--manifest-path proxy/Cargo.toml -p safeyolo-proxy --test gateway_workflow'},
+     {'name': 'Build proxy for gateway and approval accounting',
+      'if': "needs.native-changes.outputs.rust == 'true'",
+      'env': {'SCHEDULER_ACCOUNTING': '${{ needs.native-changes.outputs.scheduler_accounting }}'},
+      'run': 'accounting_source="$RUNNER_TEMP/authorization-accounting-source"\n'
+             'accounting_build="$RUNNER_TEMP/authorization-accounting-build"\n'
+             'git worktree add --detach "$accounting_source" HEAD\n'
+             'uv run --frozen pytest -q tests/proxy_contracts/fixtures/policy_accounting/test_accounting_guards.py\n'
+             'accounting_hooks=()\n'
+             'if [ "$SCHEDULER_ACCOUNTING" = true ]; then accounting_hooks+=(--scheduler); fi\n'
+             'python3 tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.py "$accounting_source" '
+             '"${accounting_hooks[@]}"\n'
+             'mkdir -p "$accounting_build"\n'
+             'git -C "$accounting_source" diff > "$accounting_build/accounting-hooks.patch"\n'
+             'CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \\\n'
+             '  scripts/cargo_with_space.sh build --release --locked \\\n'
+             '  --manifest-path "$accounting_source/proxy/Cargo.toml" \\\n'
+             '  -p safeyolo-proxy --bin safeyolo-proxy\n'
+             'cp proxy/target/release/safeyolo-proxy "$accounting_build/safeyolo-proxy"\n'},
+     {'name': 'Count gateway authorization reads and compilations',
+ 'if': "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'",
+ 'env': {'SAFEYOLO_NATIVE_ARTIFACTS': '${{ runner.temp }}/authorization-accounting-build',
+         'SAFEYOLO_NATIVE_CLI': '${{ runner.temp }}/authorization-accounting-build/safeyolo',
+         'SAFEYOLO_POLICY_ACCOUNTING_EXPECT': '1'},
+ 'run': 'accounting_build="$RUNNER_TEMP/authorization-accounting-build"\n'
+        'accounting_results="$RUNNER_TEMP/gateway-accounting-results"\n'
+        'mkdir -p "$accounting_results"\n'
+        'cp "$accounting_build/accounting-hooks.patch" "$accounting_results/accounting-hooks.patch"\n'
+        'cp "$RUNNER_TEMP/production-host"/{safeyolo,safeyolo-coord} "$accounting_build/"\n'
+        'export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"\n'
+        'uv run --frozen pytest -q -s \\\n'
+        '  '
+        'tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py::test_gateway_grant_hits_and_misses_use_active_state '
+        '\\\n'
+        '  --basetemp "$accounting_results/tests"\n'},
+     {'name': 'Retain gateway authorization accounting',
+      'if': "${{ always() && needs.native-changes.outputs.rust == 'true' && "
+            "needs.native-changes.outputs.policy_tests == 'true' }}",
+      'uses': 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f',
+      'with': {'name': 'gateway-grant-accounting',
+               'path': '${{ runner.temp }}/gateway-accounting-results/accounting-hooks.patch\n'
+                       '${{ runner.temp }}/gateway-accounting-results/tests/**/gateway-grants-accounting.json\n',
+               'if-no-files-found': 'warn',
+               'retention-days': 7}}])
+    steps.extend([{'name': 'Test federated approval activation',
+      'if': "needs.native-changes.outputs.rust == 'true'",
+      'run': 'set -euo pipefail\n'
+             'scripts/cargo_with_space.sh test --release --locked \\\n'
+             '  --manifest-path proxy/Cargo.toml \\\n'
+             '  -p safeyolo-proxy --test native_coord \\\n'
+             '  '
+             'federation::operator::remote_decisions_use_activated_authority_and_preserve_pending_on_failed_reload '
+             '\\\n'
+             '  -- --exact --ignored --nocapture | tee "$RUNNER_TEMP/approval-federation.txt"\n'
+             'grep -Eq \'^test result: ok[.] 1 passed; 0 failed;\' "$RUNNER_TEMP/approval-federation.txt"\n'},
+     {'name': 'Count approval authorization reads and compilations',
+ 'if': "needs.native-changes.outputs.rust == 'true'",
+ 'env': {'SAFEYOLO_NATIVE_ARTIFACTS': '${{ runner.temp }}/authorization-accounting-build',
+         'SAFEYOLO_NATIVE_CLI': '${{ runner.temp }}/authorization-accounting-build/safeyolo',
+         'SAFEYOLO_POLICY_ACCOUNTING_EXPECT': '1'},
+ 'run': 'set -euo pipefail\n'
+        'accounting_build="$RUNNER_TEMP/authorization-accounting-build"\n'
+        'accounting_results="$RUNNER_TEMP/approval-accounting-results"\n'
+        'mkdir -p "$accounting_results"\n'
+        'cp "$accounting_build/accounting-hooks.patch" "$accounting_results/accounting-hooks.patch"\n'
+        'cp "$RUNNER_TEMP/production-host"/{safeyolo,safeyolo-coord} "$accounting_build/"\n'
+        'export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"\n'
+        'uv run --frozen pytest -q -s \\\n'
+        '  tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py \\\n'
+        '  --basetemp "$accounting_results/tests"\n'},
+     {'name': 'Retain approval authorization accounting',
+      'if': "${{ always() && needs.native-changes.outputs.rust == 'true' }}",
+      'uses': 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f',
+      'with': {'name': 'approval-policy-accounting',
+               'path': '${{ runner.temp }}/approval-accounting-results/accounting-hooks.patch\n'
+                       '${{ runner.temp }}/approval-accounting-results/tests/**/approval-policy-accounting.json\n'
+                       '${{ runner.temp }}/approval-accounting-results/tests/**/process.log\n',
+               'if-no-files-found': 'warn',
+               'retention-days': 7}}])
+    steps.extend([{'name': 'Count scheduler policy reads and compilations',
+      'if': "needs.native-changes.outputs.scheduler_accounting == 'true'",
+      'run': 'set -euo pipefail\n'
+             'accounting_source="$RUNNER_TEMP/authorization-accounting-source"\n'
+             'output="$RUNNER_TEMP/scheduler-accounting-results"\n'
+             'mkdir -p "$output"\n'
+             'cp "$RUNNER_TEMP/authorization-accounting-build/accounting-hooks.patch" "$output/"\n'
+             'cp "$accounting_source/proxy/src/policy_accounting.rs" "$output/"\n'
+             'started=$SECONDS\n'
+             'CARGO_TARGET_DIR="$GITHUB_WORKSPACE/proxy/target" \\\n'
+             '  scripts/cargo_with_space.sh test --release --locked \\\n'
+             '  --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \\\n'
+             '  --manifest-path "$accounting_source/proxy/Cargo.toml" \\\n'
+             '  -p safeyolo-proxy-runtime --lib --no-run --message-format=json > "$output/cargo.jsonl"\n'
+             "printf 'Source: %s\\nProfile: release; safeyolo-proxy-runtime opt-level=0\\nBuild seconds: "
+             "%s\\nInstrumented source: %s\\n' \\\n"
+             '  "$SAFEYOLO_BUILD_REVISION" "$((SECONDS-started))" "$accounting_source" > "$output/build.txt"\n'
+             'rustc -vV >> "$output/build.txt"\n'
+             "python3 - <<'PYTHON'\n"
+             'import json, os, shutil\n'
+             'from pathlib import Path\n'
+             "output = Path(os.environ['RUNNER_TEMP']) / 'scheduler-accounting-results'\n"
+             "rows = [json.loads(line) for line in (output / 'cargo.jsonl').read_text().splitlines()]\n"
+             "artifacts = [row for row in rows if row.get('reason') == 'compiler-artifact']\n"
+             "assert not any('bin' in row['target']['kind'] for row in artifacts), 'application binary "
+             "selected'\n"
+             "hits = [row['executable'] for row in artifacts if row['target']['name'] == 'safeyolo_proxy'\n"
+             "        and row['profile']['test'] and row.get('executable')]\n"
+             'assert len(hits) == 1, hits\n'
+             "shutil.copy2(hits[0], output / 'scheduler-tests')\n"
+             'PYTHON\n'
+             'sha256sum "$output/scheduler-tests" > "$output/SHA256SUMS"\n'
+             'export SAFEYOLO_SCHEDULER_TEST_BINARY="$output/scheduler-tests"\n'
+             'uv run --frozen pytest -q -s \\\n'
+             '  tests/proxy_contracts/fixtures/policy_accounting/test_scheduler_policy.py \\\n'
+             '  --basetemp "$output/tests"\n'},
+     {'name': 'Retain scheduler policy accounting and executable',
+      'if': "${{ always() && needs.native-changes.outputs.scheduler_accounting == 'true' }}",
+      'uses': 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f',
+      'with': {'name': 'scheduler-policy-accounting-${{ env.SAFEYOLO_BUILD_REVISION }}',
+               'path': '${{ runner.temp }}/scheduler-accounting-results/',
+               'if-no-files-found': 'warn',
+               'retention-days': 7}}])
     names = {"inspection_tests": "inspection", "audit_tests": "audit", "archive_tests": "guest archive",
              "boot_tests": "boot", "flow_tests": "flow store", "trace_tests": "request trace", "client_tests": "Coord client",
              "dispatch_component_tests": "Dispatch"}
@@ -1130,6 +1827,43 @@ def focused_runtime_steps() -> list[dict]:
         steps.append({"name": f"Test the affected {name} component after a shared build",
                       "if": f"needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.{flag} == 'true'" + guard,
                       "run": "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p " + packages})
+    steps.extend([{'name': 'Count Coord authorization reads and compilations',
+ 'if': "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_policy_tests == "
+       "'true'",
+ 'env': {'SAFEYOLO_NATIVE_ARTIFACTS': '${{ runner.temp }}/authorization-accounting-build',
+         'SAFEYOLO_NATIVE_CLI': '${{ runner.temp }}/authorization-accounting-build/safeyolo',
+         'SAFEYOLO_POLICY_ACCOUNTING_EXPECT': '1'},
+ 'run': 'set -euo pipefail\n'
+        'accounting_build="$RUNNER_TEMP/authorization-accounting-build"\n'
+        'accounting_results="$RUNNER_TEMP/coord-accounting-results"\n'
+        'mkdir -p "$accounting_results"\n'
+        'cp "$accounting_build/accounting-hooks.patch" "$accounting_results/"\n'
+        'cp "$RUNNER_TEMP/production-host"/{safeyolo,safeyolo-coord} "$accounting_build/"\n'
+        'printf \'Source: %s\\nProfile: production\\n\' "$SAFEYOLO_BUILD_REVISION" > '
+        '"$accounting_results/build.txt"\n'
+        'rustc -vV >> "$accounting_results/build.txt"\n'
+        'sha256sum "$accounting_build"/{safeyolo,safeyolo-coord,safeyolo-proxy} > '
+        '"$accounting_results/SHA256SUMS"\n'
+        'export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"\n'
+        'uv run --frozen pytest -q -s \\\n'
+        '  tests/proxy_contracts/fixtures/policy_accounting/test_coord_policy.py \\\n'
+        '  tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py \\\n'
+        '  --basetemp "$accounting_results/tests"\n'},
+     {'name': 'Retain Coord authorization accounting',
+ 'if': "${{ always() && needs.native-changes.outputs.rust == 'true' && "
+       "needs.native-changes.outputs.coord_policy_tests == 'true' }}",
+ 'uses': 'actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f',
+ 'with': {'name': 'coord-policy-accounting',
+          'path': '${{ runner.temp }}/coord-accounting-results/accounting-hooks.patch\n'
+                  '${{ runner.temp }}/coord-accounting-results/build.txt\n'
+                  '${{ runner.temp }}/coord-accounting-results/SHA256SUMS\n'
+                  '${{ runner.temp }}/coord-accounting-results/tests/**/coord-policy-accounting.json\n'
+                  '${{ runner.temp }}/coord-accounting-results/tests/**/coord-metadata-accounting.json\n'
+                  '${{ runner.temp }}/coord-accounting-results/tests/**/work-page-accounting.json\n'
+                  '${{ runner.temp }}/coord-accounting-results/tests/**/work-regression-accounting.json\n'
+                  '${{ runner.temp }}/coord-accounting-results/tests/**/process.log\n',
+          'if-no-files-found': 'warn',
+          'retention-days': 7}}])
     return steps
 
 
@@ -1177,7 +1911,7 @@ def validate_added_native_steps(key: str, old: dict, new: dict, macos_steps: lis
     # The process mapping checks its complete command and guard changes.
     if key == "native-process-contracts" and process_proof_reuse_change(old, new):
         return
-    allowed = (macos_steps or []).copy() if key == "macos-pr" else []
+    allowed = (macos_steps or []).copy() if key in {"macos-pr", "macos-pr-build"} else []
     cache_dependency = {
         "native-process-contracts": "Restore outputs for an unmatched executable",
         "policy-control": "Restore Rust dependency cache",
@@ -1187,9 +1921,11 @@ def validate_added_native_steps(key: str, old: dict, new: dict, macos_steps: lis
         dependency = next((step for step in old["steps"] if step.get("name") == cache_dependency), None)
         if dependency is not None:
             allowed.extend(focused_workspace_cache_steps(dependency["if"]))
-    if key == "focused-pr":
+    if key in {"focused-pr", *LINUX_VALIDATION_LANE_JOBS}:
         allowed.append(DESKTOP_PROCESS_STEP)
         allowed.extend(focused_runtime_steps())
+        allowed.extend(support_policy_proof_steps())
+        allowed.extend(delegated_expiry_steps())
     if key == "storage-components":
         names = {
             "Install uv", "Install the storage contract test environment",
@@ -1198,7 +1934,7 @@ def validate_added_native_steps(key: str, old: dict, new: dict, macos_steps: lis
             "Record the new storage proxy", "Retain the verified storage proxy",
         }
         allowed.extend(step for step in new.get("steps", []) if step.get("name") in names)
-    if key in {"focused-pr", "macos-pr", "coord-client", "policy-control"}:
+    if key in {"focused-pr", "focused-pr-rust-tests", "focused-pr-runtime-tests", "macos-pr", "macos-pr-runtime-tests", "coord-client", "policy-control"}:
         allowed.append(proxy_library_check(key))
     if key == "project-contracts":
         allowed.append({
@@ -1232,14 +1968,18 @@ def validate_added_native_steps(key: str, old: dict, new: dict, macos_steps: lis
         allowed.remove(step)
 
 
-def linux_job_without_shared_coord(before: dict, after: dict) -> dict | None:
+def linux_job_without_shared_coord(before: dict, after: dict) -> dict[str, dict] | None:
     """Remove a verified Coord transfer so other changed inputs keep their checks."""
-    old, new = before.get("focused-pr"), after.get("focused-pr")
-    if not isinstance(old, dict) or not isinstance(new, dict):
+    sharded_keys = ("focused-pr-build", "focused-pr-component-tests", "focused-pr-feature-contracts")
+    split_keys = ("focused-pr-build", "focused-pr-rust-tests", "focused-pr-feature-contracts")
+    target_keys = (sharded_keys if all(k in before and k in after for k in sharded_keys)
+                   else split_keys if all(k in before and k in after for k in split_keys)
+                   else ("focused-pr",))
+    if not all(isinstance(before.get(k), dict) and isinstance(after.get(k), dict) for k in target_keys):
         return None
     sharing = "needs.native-changes.outputs.shared_linux_coord == 'true'"
     label = "${{ " + sharing + " && 'ubuntu-24.04' || 'ubuntu-latest' }}"
-    if old.get("runs-on") != "ubuntu-latest" or new.get("runs-on") != label:
+    if any(before[k].get("runs-on") != "ubuntu-latest" or after[k].get("runs-on") != label for k in target_keys):
         return None
     publisher = after["coord-client"]["strategy"]["matrix"]["os"]
     shared_matrix = ("${{ fromJSON(" + sharing + " && '[\"macos-latest\"]' || "
@@ -1268,20 +2008,22 @@ def linux_job_without_shared_coord(before: dict, after: dict) -> dict | None:
         return None
     transferred = [step | {"if": step["if"].replace("runner.os == 'Linux'", sharing)}
                    for step in scoped_steps]
-    steps = new["steps"].copy()
+    unshared = {k: after[k]["steps"].copy() for k in target_keys}
     for step in transferred:
-        if steps.count(step) != 1:
+        owners = [k for k in target_keys if unshared[k].count(step) == 1]
+        if len(owners) != 1 or any(unshared[k].count(step) > 1 for k in target_keys):
             return None
-        steps.remove(step)
+        unshared[owners[0]].remove(step)
     original = "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_tests == 'true'"
     widened = ("needs.native-changes.outputs.rust == 'true' && "
                f"(needs.native-changes.outputs.coord_tests == 'true' || {sharing})")
-    for index, step in enumerate(steps):
-        if step.get("name") == "Test affected Coord implementation and direct MCP contracts":
-            if step.get("if") != widened:
-                return None
-            steps[index] = step | {"if": original}
-    return new | {"runs-on": "ubuntu-latest", "steps": steps}
+    for k in target_keys:
+        for index, step in enumerate(unshared[k]):
+            if step.get("name") == "Test affected Coord implementation and direct MCP contracts":
+                if step.get("if") != widened:
+                    return None
+                unshared[k][index] = step | {"if": original}
+    return {k: after[k] | {"runs-on": "ubuntu-latest", "steps": unshared[k]} for k in target_keys}
 
 
 def macos_coord_fallback_matches(jobs: dict, *, reuse: bool) -> bool:
@@ -1306,7 +2048,7 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
     before, after = workflows
     unshared = linux_job_without_shared_coord(before["jobs"], after["jobs"])
     if unshared is not None:
-        after = after | {"jobs": after["jobs"] | {"focused-pr": unshared}}
+        after = after | {"jobs": after["jobs"] | unshared}
     headers = [{key: value for key, value in workflow.items() if key != "jobs"} for workflow in (before, after)]
     changed_headers = {key for key in headers[0].keys() | headers[1].keys()
                        if headers[0].get(key) != headers[1].get(key)}
@@ -1321,9 +2063,26 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
                 if unshared is not None else {})
     previous_macos_steps = macos_coord_steps(before["jobs"].get("coord-client", {}))
     macos_shared_steps = []
+    added_ubuntu_lanes = set(LINUX_VALIDATION_LANE_JOBS) - before["jobs"].keys()
+    ubuntu_split = (
+        "focused-pr" in before["jobs"] and "focused-pr" in after["jobs"]
+        and bool(added_ubuntu_lanes)
+        and set(LINUX_VALIDATION_LANE_JOBS) <= after["jobs"].keys()
+    )
+    ubuntu_lane_needs = (
+        ["native-changes", "recheck-ubuntu"],
+        ["native-changes", "recheck-ubuntu", "focused-pr-build"],
+        ["native-changes", "recheck-ubuntu", "focused-pr-build", "focused-pr-accounting-build"],
+    )
+    macos_split = (
+        "macos-pr" in before["jobs"] and "macos-pr" in after["jobs"]
+        and set(MACOS_VALIDATION_LANE_JOBS).isdisjoint(before["jobs"])
+        and set(MACOS_VALIDATION_LANE_JOBS) <= after["jobs"].keys()
+    )
+    macos_coord_target = "macos-pr-build" if "macos-pr-build" in after["jobs"] else "macos-pr"
     if ("coord-client-macos" not in before["jobs"]
             and previous_macos_steps
-            and after["jobs"].get("macos-pr", {}).get("outputs", {}).get("coord_proof") == "${{ steps.coord-proof.outputs.head }}"
+            and after["jobs"].get(macos_coord_target, {}).get("outputs", {}).get("coord_proof") == "${{ steps.coord-proof.outputs.head }}"
             and macos_coord_inputs_match(after)):
         candidate_steps = macos_coord_steps(after["jobs"]["coord-client-macos"])
         build, *remaining_steps = previous_macos_steps
@@ -1339,6 +2098,45 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
     for key in before["jobs"].keys() | after["jobs"].keys():
         old, new = before["jobs"].get(key), after["jobs"].get(key)
         if old == new:
+            continue
+        if ubuntu_split and key in added_ubuntu_lanes and old is None and isinstance(new, dict):
+            if new.get("needs") not in ubuntu_lane_needs:
+                raise ValueError(f"unclassified native workflow job addition, removal or structure: {key}")
+            shared = True
+            continue
+        if ubuntu_split and key == "focused-pr" and isinstance(old, dict) and isinstance(new, dict):
+            if (new.get("name") != "Native platform validation (Ubuntu)"
+                    or [step.get("name") for step in new.get("steps", [])] != ["Verify all selected Ubuntu validation lanes succeeded"]):
+                raise ValueError(f"unclassified native workflow job change: {key}")
+            shared = True
+            continue
+        if ubuntu_split and key in LINUX_VALIDATION_LANE_JOBS and isinstance(old, dict) and isinstance(new, dict):
+            if new.get("needs") not in ubuntu_lane_needs:
+                raise ValueError(f"unclassified native workflow job change: {key}")
+            shared = True
+            continue
+        if macos_split and key in MACOS_VALIDATION_LANE_JOBS and old is None and isinstance(new, dict):
+            if new.get("needs") != ["native-changes", "recheck-macos"]:
+                raise ValueError(f"unclassified native workflow job addition, removal or structure: {key}")
+            if key == "macos-pr-runtime-tests":
+                selected["proxy_dependency_tests"] = True
+            shared = True
+            continue
+        if macos_split and key == "macos-pr" and isinstance(old, dict) and isinstance(new, dict):
+            if (new.get("name") != "Relevant macOS platform checks"
+                    or [step.get("name") for step in new.get("steps", [])] != ["Verify all selected macOS validation lanes succeeded"]):
+                raise ValueError(f"unclassified native workflow job change: {key}")
+            shared = True
+            continue
+        if key == "publish-nightly-host":
+            # The release job consumes scheduled packages and has no PR build targets.
+            if new is not None and (
+                new.get("if") != "github.event_name == 'schedule' && github.repository == 'craigbalding/safeyolo' && "
+                "github.ref_name == github.event.repository.default_branch"
+                or new.get("needs") != "guest-inputs"
+                or new.get("permissions") != {"actions": "read", "contents": "write"}
+            ):
+                raise ValueError(f"unclassified native workflow job change: {key}")
             continue
         if key == "coord-client-macos":
             before_primary = macos_coord_fallback_matches(before["jobs"], reuse=False)
@@ -1359,7 +2157,7 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
         if any(name in removed_actions for _, name, _ in added_steps):
             raise ValueError(f"unclassified native workflow action replacement: {key}")
         consumer = new
-        if key == "macos-pr" and macos_shared_steps:
+        if key == macos_coord_target and macos_shared_steps:
             # Attribute the verified transfer separately so a simultaneous
             # library-proof addition can still match its original recipe.
             selected.update(dict.fromkeys(("rust", "macos", "coord", "coord_tests", "proxy_dependency_tests"), True))
@@ -1377,16 +2175,16 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
         validate_added_native_steps(key, old, new, macos_shared_steps or previous_macos_steps)
         if checks is not None:
             selected.update(checks)
-        elif key == "macos-pr" and macos_shared_steps:
+        elif key == macos_coord_target and macos_shared_steps:
             raise ValueError(f"unclassified native workflow changes alongside the shared Coord proof: {key}")
-        elif key == "macos-pr" and added_steps:
+        elif key in {"macos-pr", "macos-pr-build"} and added_steps:
             # The exact transferred commands passed validation above. Keep
             # the proxy library selected alongside the wider shared setup.
             selected["proxy_dependency_tests"] = True
             shared = True
-        elif key in {"focused-pr", "macos-pr", "contracts", "guest-inputs", "package-inputs"}:
-            if added_steps and not (key == "focused-pr" and all(
-                    step in focused_runtime_steps() for step in new["steps"]
+        elif key in {*LINUX_VALIDATION_JOBS, *MACOS_VALIDATION_JOBS, "contracts", "guest-inputs", "package-inputs"}:
+            if added_steps and not (key in LINUX_VALIDATION_JOBS and all(
+                    step in [*focused_runtime_steps(), *delegated_expiry_steps(), *support_policy_proof_steps()] for step in new["steps"]
                     if step.get("name") not in {old_step.get("name") for old_step in old["steps"]})):
                 raise ValueError(f"unclassified native workflow step addition: {key}")
             # Existing shared steps still own broad native proof when they change.
@@ -1511,6 +2309,8 @@ def is_general_test_input(path: str) -> bool:
 def general_addon_tests_for_path(path: str) -> set[str]:
     """Match the retained quick suites to changed tests and their shared inputs."""
     groups = {name for name, tests in GENERAL_ADDON_TESTS.items() if path in tests}
+    if path == "tools/publish_nightly_host.py":
+        groups.add("workflow_tests")
     if path in PACKAGE_TEST_INPUTS:
         groups.update(("package_tests", "workflow_tests"))
     if path.startswith("tests/blackbox/"):
@@ -1573,6 +2373,9 @@ def select(paths: list[str], *, assurance_fields: list[str] | None = None) -> di
                 raise ValueError("assurance snapshot requires a complete field comparison")
             # The independent assurance workflows consume this record. General
             # CLI, package, harness, lint and site checks do not read its fields.
+            continue
+        if path in RUNTIME_INTEGRATION_INPUTS:
+            selected["lint"] = True
             continue
         if path in DISPATCH_PYTHON_TEST_INPUTS:
             # These retained oracles have direct generation and command tests.
@@ -1642,8 +2445,26 @@ def select(paths: list[str], *, assurance_fields: list[str] | None = None) -> di
 def classify_native_inputs(paths: list[str], base: str, head: str, event: str) -> tuple[list[str], dict, list[str] | None]:
     native_paths = [path for path in paths if is_native_input(path)]
     workflow_checks = focused_native_checks(native_paths, head)
+    if COORD_POLICY_FIXTURES.intersection(native_paths):
+        workflow_checks.update(rust=True, coord_policy_tests=True)
+    if any(path in COORD_POLICY_INPUTS or path.startswith(("proxy/src/coord_rooms/work/", "proxy/src/coord_rooms/signals/"))
+           for path in native_paths):
+        workflow_checks.update(rust=True, coord_policy_tests=True)
+    native_paths = [path for path in native_paths if path not in COORD_POLICY_FIXTURES
+                    and path != POLICY_ACCOUNTING_DIRECTORY + "policy_accounting.md"]
+    if any(path in {"proxy/src/jobs/scheduled.rs", "proxy/src/host_lifecycle/scheduled.rs",
+                    "proxy/src/agent_api/lifecycle.rs",
+                    "tests/proxy_contracts/fixtures/policy_accounting/test_scheduler_policy.py"}
+           or path.startswith(("proxy/src/jobs/scheduled/", "proxy/src/host_lifecycle/scheduled/"))
+           for path in native_paths):
+        workflow_checks.update(rust=True, runtime_private_tests=True, scheduler_accounting=True)
+    workflow_checks.update({flag: True for path in native_paths for flag in RUNTIME_SHARED_TEST_INPUTS.get(path, ())})
+    if runtime_integration_targets(native_paths):
+        workflow_checks["runtime_integration_tests"] = True
     native_paths = [path for path in native_paths
-                    if path not in RUNTIME_PRIVATE_TEST_INPUTS and not private_component_test(path)]
+                    if path != DELEGATED_EXPIRY_TEST and path not in RUNTIME_PRIVATE_TEST_INPUTS
+                    and path not in RUNTIME_INTEGRATION_INPUTS
+                    and not private_component_test(path)]
     changed_dependencies = None
     if PROXY_LIBRARY_TEST_INPUTS.intersection(native_paths):
         native_paths = [path for path in native_paths if path not in PROXY_LIBRARY_TEST_INPUTS]
@@ -1725,6 +2546,7 @@ def main() -> None:
                       "ci_workflow_changed": ".github/workflows/ci.yml" in paths,
                       "proxy_dependency_comparison": {"base": args.base, "head": args.head,
                                                       "changed_packages": changed_dependencies},
+                      "runtime_test_targets": runtime_integration_targets(paths),
                       "native_workflow_checks": workflow_checks}, sort_keys=True))
 
 

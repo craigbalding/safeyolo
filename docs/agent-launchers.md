@@ -8,14 +8,39 @@ coding agent is running. Install the [host commands](installation.md)
 before following this reference.
 
 For ordinary project return, run `safeyolo agent launch` from the saved workspace.
-An omitted harness reuses an unambiguous saved Claude or Codex binding, including
+An omitted harness reuses an unambiguous saved Claude, Codex or Pi binding, including
 custom agent names. With `--name NAME` and no workspace argument, launch reuses
 that agent’s saved workspace. When several agents match, an interactive terminal asks for
 a name; a noninteractive call lists the choices and requires `--name NAME`.
 `--harness` selects the matching saved harness explicitly. Conflicting named
-configuration is retained and reported. Only a new agent defaults to Claude.
+configuration is retained and reported. A new agent offers Claude Code, Codex
+and Pi.
 Launch still needs an interactive terminal for setup, login and approvals;
 explicit `agent create` and `agent start` remain available for automation.
+
+In a new project directory on a configured host, run
+`safeyolo agent launch --harness pi --name qwen`. Pi setup installs its pinned
+package and runtime in the persistent agent home. Return with
+`safeyolo agent launch --name qwen` or run `safeyolo agent launch` in the same
+workspace. The saved harness and workspace are reused. The bundled
+`--host-script @pi` selector resolves to the same installed Pi setup; custom
+scripts still use an explicit path.
+
+Setup reports runtime checks, download, integrity verification, installation,
+saved authentication and executable checks. Codex and Claude's native installer
+combines download, integrity verification and installation in one stage.
+Quiet installer commands report elapsed time every five seconds. A quiet stage
+has an unknown cause; inspect actual approvals through the existing host controls.
+An observed pending approval is separate from a stalled installer. Setup never
+decides an approval or replays a refused request. Feedback goes to standard
+error; structured client output stays on standard output.
+
+After a failure or interruption, repair the named stage and repeat launch for
+the same agent. Completed installations, Pi's verified package cache and user
+state are retained. Setup verification means the selected executable passed
+its checks. Login, provider access and a successful task require their own
+observations. `agent status` and `agent diagnostics` retain the actual child
+state and content-free setup events; an exited child is not ready.
 
 For native Codex and Claude, launch offers client-held or host-vault
 [authentication](coding-client-gateway.md#choose-authentication-at-launch).
@@ -25,6 +50,10 @@ the host and obtains a current scoped token at each client launch. For a stopped
 agent, use `agent auth NAME` to change custody or resume setup. Use
 `agent auth NAME --json` to inspect configuration, authorization and vault
 availability without changing them. First-request approvals remain separate.
+Pi retains its own provider configuration and authentication. Use Pi's `/login`
+or `auth check` for the selected provider. Automatic host-vault setup for Pi is
+not available through `agent auth`; `agent auth NAME --json` reports this limit
+without reading secret values.
 
 Recorded launch transitions refresh Command Centre through the existing event
 stream. Opening its menu also requests current status; Refresh Agent Status

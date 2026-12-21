@@ -14,7 +14,14 @@ mod shared_approval_fixture;
 mod test_owned_endpoint;
 use shared_approval_fixture::*;
 
+fn ensure_definition_version() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        safeyolo_proxy::set_definition_version(env!("SAFEYOLO_DEFINITION_VERSION"));
+    });
+}
 fn candidate(definition: &str, value: Value) -> Value {
+    ensure_definition_version();
     json!({"definition":definition,"value":value,"definition_version":capabilities::discover()["definition_version"]})
 }
 fn validate(input: Value) -> Result<Value, safeyolo_proxy::Error> {
@@ -22,6 +29,7 @@ fn validate(input: Value) -> Result<Value, safeyolo_proxy::Error> {
 }
 #[test]
 fn generated_types_and_authoritative_validators_agree() {
+    ensure_definition_version();
     let discovery = capabilities::discover();
     let controls = discovery["definitions"]
         .as_array()
@@ -79,6 +87,7 @@ fn generated_types_and_authoritative_validators_agree() {
 
 #[tokio::test]
 async fn installed_tools_discover_compose_validate_without_policy_disclosure_or_effects() {
+    ensure_definition_version();
     let fixture = Fixture::new().await;
     let source = fixture.source();
     let client = Client {
@@ -143,7 +152,9 @@ async fn installed_tools_discover_compose_validate_without_policy_disclosure_or_
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert!(String::from_utf8_lossy(&output.stdout).contains("Scope:"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("Scope:"));
+    assert!(stdout.contains(env!("SAFEYOLO_DEFINITION_VERSION")));
     fixture.stop().await;
 }
 
@@ -171,6 +182,7 @@ async fn grant(fixture: &Fixture, admin: bool) -> Value {
 
 #[tokio::test]
 async fn current_permissions_readiness_and_undisclosed_targets_remain_distinct() {
+    ensure_definition_version();
     let fixture = Fixture::new().await;
     let _run = controlled_runs::agent_run(
         fixture.root.path(),
@@ -322,6 +334,8 @@ fn compiled_definition_version_tracks_operation_source_and_schema_changes() {
     use ring::digest::{Context, SHA256};
     use std::path::Path;
 
+    ensure_definition_version();
+
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let paths = definition_inputs::paths(root);
     assert!(paths.iter().any(|path| path.starts_with("coord-client/")));
@@ -376,6 +390,7 @@ fn compiled_definition_version_tracks_operation_source_and_schema_changes() {
 
 #[tokio::test]
 async fn configured_service_discovery_omits_secret_and_other_agent_fields() {
+    ensure_definition_version();
     let fixture = Fixture::new().await;
     fs::write(fixture.root.path().join("services/example.yaml"),"schema_version: 1\nname: example\ndescription: Example public description\ncapabilities:\n  read:\n    routes:\n      - methods: [GET]\n        path: '/**'\n").unwrap();
     let fixture = fixture.restart().await;

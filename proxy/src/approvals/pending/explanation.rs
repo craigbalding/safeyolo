@@ -255,7 +255,11 @@ pub(super) fn explain_view(
         "request_method":method,"request_scheme":record.authority.scheme});
     if kind == "diagnostic_disclosure" {
         facts["requested_disclosure"] = action["grant"].clone();
-        facts["operator_selection"] = view["result"]["diagnostic_selection"].clone();
+        facts["operator_selection"] = view["result"]
+            .get("diagnostic_selection")
+            .or_else(|| view["result"].get("disclosure"))
+            .cloned()
+            .unwrap_or(Value::Null);
         facts["authority_delta"] = json!(
             "Read-only diagnostic disclosure through existing support grants. History and access lifetime are independent. Explicit room selections grant no room identity or send rights. Narrow a pending selection through this approval's diagnostic-selection route; after approval use support grant preview/apply/revoke."
         );
@@ -434,6 +438,9 @@ pub(super) fn explain_view(
         .options
         .iter()
         .map(|offered| {
+            let projected = view["options"]
+                .as_array()
+                .and_then(|options| options.iter().find(|option| option["id"] == offered.id));
             let mut effect = if !known {
                 "Unknown grant meaning.".to_owned()
             } else if kind == "gateway_route" {
@@ -446,6 +453,11 @@ pub(super) fn explain_view(
                         .replace(path, "[selected exact request path; value omitted]"),
                     None => "Exact path and grant meaning unavailable.".into(),
                 }
+            } else if kind == "diagnostic_disclosure" {
+                projected
+                    .and_then(|option| option["effect"].as_str())
+                    .unwrap_or("Diagnostic permission unavailable.")
+                    .to_owned()
             } else {
                 offered.effect.clone()
             };
@@ -458,9 +470,7 @@ pub(super) fn explain_view(
             if kind == "gateway_route" && offered.id == "remembered" {
                 effect.push_str(" Remembered grants survive proxy restart until expiry or revocation.");
             }
-            let status = view["options"]
-                .as_array()
-                .and_then(|options| options.iter().find(|option| option["id"] == offered.id))
+            let status = projected
                 .map(|option| &option["status"])
                 .cloned()
                 .unwrap_or(Value::Null);
@@ -505,7 +515,7 @@ pub(super) fn explain_view(
         "action":scope,"assessment":view["assessment"],"guidance":view["guidance"],
         "assessment_changed":view["assessment_changed"],"created_at":view["created_at"],
         "option":view["option"],"result":outcome,"effect":effect,"expires_at":record.authority.expires_at,
-        "current_policy":"The recorded request still requires a decision under the current saved and active policy. Each option shows its current availability. A later decision checks the policy and credentials again.",
+        "current_policy":"The recorded request requires a decision under the active policy. Each option shows its current availability. A later decision checks active authority and credentials again. Deliberate writes also check the saved document for conflicts. A saved receipt can recover a committed result but grants no current permission.",
         "selected_option":selection,"options":options,"non_grants":non_grants,"unknowns":unknowns,
         "interpretation":"The effects describe the offered approval, not a recommendation to approve. An explanation grants no permission and does not establish the agent's intent.",
         "evidence":{"source":"canonical pending approval recorded at enforcement",
