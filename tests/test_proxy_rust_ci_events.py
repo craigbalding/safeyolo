@@ -506,19 +506,20 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     cli_job = jobs["focused-pr-cli-contracts"]
     installed_job = jobs["focused-pr-installed-contracts"]
     feature_job = jobs["focused-pr-feature-contracts"]
+    accounting_build_job = jobs["focused-pr-accounting-build"]
     accounting_job = jobs["focused-pr-accounting"]
     assert "github.event_name == 'push'" in job["if"]
     assert "github.event.action != 'ready_for_review'" in job["if"]
     for changed in ("rust", "guest", "linux"):
         assert f"needs.native-changes.outputs.{changed} == 'true'" in job["if"]
-    for lane in (build_job, rust_tests_job, accounting_job):
+    for lane in (build_job, rust_tests_job, accounting_build_job, accounting_job):
         assert "CARGO_BUILD_JOBS" not in lane["env"]
     assert job["needs"] == [
         "native-changes", "recheck-ubuntu", "focused-pr-build", "focused-pr-rust-tests",
         "focused-pr-cli-contracts", "focused-pr-installed-contracts",
-        "focused-pr-feature-contracts", "focused-pr-accounting",
+        "focused-pr-feature-contracts", "focused-pr-accounting-build", "focused-pr-accounting",
     ]
-    for lane in (build_job, rust_tests_job, cli_job, installed_job, feature_job, accounting_job):
+    for lane in (build_job, rust_tests_job, cli_job, installed_job, feature_job, accounting_build_job, accounting_job):
         checkout = lane["steps"][0]
         assert checkout["with"]["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
     classification = jobs["native-changes"]
@@ -1393,13 +1394,14 @@ def test_quick_native_runner_preparation_preserves_cargo_admission(tmp_path, fai
     job = rust_workflow()["jobs"]["focused-pr-rust-tests"]
     steps = job["steps"]
     prepare = next(step for step in steps if step.get("name") == "Free unused Android SDK space for native checks")
+    wait = next(step for step in steps if step.get("name") == "Wait for unused Android SDK cleanup")
     cache = next(step for step in steps if step.get("name") == "Restore Rust dependency cache")
     lint = next(step for step in steps if step.get("name") == "Check Rust formatting and lint")
-    assert steps.index(prepare) < steps.index(cache) < steps.index(lint)
-    assert prepare["if"] == cache["if"]
+    assert steps.index(prepare) < steps.index(wait) < steps.index(cache) < steps.index(lint)
+    assert prepare["if"] == wait["if"] == cache["if"]
     assert "SAFEYOLO_CARGO_RESERVE_GIB" not in job["env"]
     assert "SAFEYOLO_CARGO_RESERVE_GIB" not in lint.get("env", {})
-    assert "shell" not in prepare and "shell" not in lint
+    assert "shell" not in prepare and "shell" not in wait and "shell" not in lint
     commands = tmp_path / "commands"
     commands.mkdir()
     sdk = tmp_path / "android-sdk"
@@ -1436,6 +1438,7 @@ def test_quick_native_runner_preparation_preserves_cargo_admission(tmp_path, fai
     for command in (sudo, df, cargo):
         command.chmod(0o755)
     env = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", BASH_ENV=os.devnull,
+               RUNNER_TEMP=str(tmp_path),
                FIXTURE_FAILURE=failure or "", FIXTURE_SDK=str(sdk), FIXTURE_CARGO_CALLS=str(calls),
                CARGO_TARGET_DIR=str(target), SAFEYOLO_CARGO_SPACE_POLL_SECONDS="1",
                RUST_SOURCE="true", COMPONENT_TESTS="false", RUNTIME_PRIVATE_TESTS="false")
@@ -1443,26 +1446,34 @@ def test_quick_native_runner_preparation_preserves_cargo_admission(tmp_path, fai
     # Unspecified Linux Actions steps run Bash -e, without pipefail or nounset.
     preparation = subprocess.run(["bash", "-e", "-c", prepare["run"]], cwd=tmp_path,
                                  capture_output=True, text=True, env=env, check=False)
-    if failure in {"cleanup", "df"}:
-        assert preparation.returncode == {"cleanup": 23, "df": 27}[failure]
+    if failure == "df":
+        assert preparation.returncode == 27
         assert sdk.is_dir()
         assert not calls.exists()
     else:
         assert preparation.returncode == 0, preparation.stderr
-        assert not sdk.exists()
         assert "15868284" in preparation.stdout
-        result = subprocess.run(["bash", "-e", "-c", lint["run"]], cwd=tmp_path / "proxy",
+        waited = subprocess.run(["bash", "-e", "-c", wait["run"]], cwd=tmp_path,
                                 capture_output=True, text=True, env=env, check=False)
-        if failure == "space":
-            assert result.returncode == 75, result.stderr
-            assert "below 20 GiB reserve" in result.stderr
+        if failure == "cleanup":
+            assert waited.returncode == 23
+            assert sdk.is_dir()
             assert not calls.exists()
         else:
-            assert result.returncode == 0, result.stderr
-            assert "29360128" in result.stdout
-            assert calls.read_text().splitlines() == [
-                "fmt --all -- --check", "clippy --release --locked --all-targets -- -D warnings"
-            ]
+            assert waited.returncode == 0, waited.stderr
+            assert not sdk.exists()
+            result = subprocess.run(["bash", "-e", "-c", lint["run"]], cwd=tmp_path / "proxy",
+                                    capture_output=True, text=True, env=env, check=False)
+            if failure == "space":
+                assert result.returncode == 75, result.stderr
+                assert "below 20 GiB reserve" in result.stderr
+                assert not calls.exists()
+            else:
+                assert result.returncode == 0, result.stderr
+                assert "29360128" in result.stdout
+                assert calls.read_text().splitlines() == [
+                    "fmt --all -- --check", "clippy --release --locked --all-targets -- -D warnings"
+                ]
     assert dependency.read_text() == "useful Rust cache"
 
 
@@ -1494,7 +1505,7 @@ def test_native_producers_and_consumers_share_the_existing_compatible_dependency
                 assert options["shared-key"] == expected
                 assert "key" not in options  # The pinned action ignores key when shared-key is set.
                 workspaces = ["proxy -> target"]
-                if not focused and job_id not in {"native-process-contracts", "focused-pr-accounting"}:
+                if not focused and job_id not in {"native-process-contracts", "focused-pr-accounting-build"}:
                     workspaces += ["guest/command -> target"]
                 if workflow is shared:
                     workspaces += ["jobs/hyperlight-host -> target", "jobs/hyperlight-guest -> target"]
@@ -1671,7 +1682,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert "install.sh" not in runs and "bootstrap" not in runs
 
 
-@pytest.mark.parametrize("job_name", ["macos-pr-build", "macos-pr-runtime-tests", "contracts", "focused-pr-build", "focused-pr-rust-tests", "focused-pr-accounting", "host-executor"])
+@pytest.mark.parametrize("job_name", ["macos-pr-build", "macos-pr-runtime-tests", "contracts", "focused-pr-build", "focused-pr-rust-tests", "focused-pr-accounting-build", "host-executor"])
 def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, job_name):
     executor = job_name == "host-executor"
     workflow = executor_workflow() if executor else rust_workflow()
@@ -1694,7 +1705,7 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
     assert prune["if"] == save["if"]
     target = '"$CARGO_TARGET_DIR"' if executor else "proxy/target"
     host_adapter_target = ["jobs/hyperlight-host/target"] if job_name == "contracts" else []
-    shared_targets = ["proxy/target"] if job_name == "focused-pr-accounting" else ["proxy/target", "guest/command/target", *host_adapter_target]
+    shared_targets = ["proxy/target"] if job_name == "focused-pr-accounting-build" else ["proxy/target", "guest/command/target", *host_adapter_target]
     assert prune["run"].splitlines() == [
         "python3 scripts/prune_ci_cargo_cache.py " + (
             target if executor else " ".join(shared_targets)
@@ -1767,7 +1778,7 @@ def test_native_build_jobs_use_available_cpus():
     jobs = rust_workflow()["jobs"]
     shared = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
     for job in [executor_workflow()["jobs"]["host-executor"], jobs["focused-pr-build"],
-                jobs["focused-pr-rust-tests"], jobs["focused-pr-accounting"],
+                jobs["focused-pr-rust-tests"], jobs["focused-pr-accounting-build"],
                 jobs["macos-pr-build"], jobs["macos-pr-runtime-tests"],
                 jobs["contracts"], shared["jobs"]["macos-host"]]:
         assert "CARGO_BUILD_JOBS" not in job["env"]
@@ -2930,27 +2941,33 @@ def test_publish_verifies_all_assets_before_making_release_latest(tmp_path, monk
 
 
 @pytest.mark.parametrize("selection,results,expected_exit", [
-    ("full", dict.fromkeys(("BUILD", "RUST_TESTS", "CLI_CONTRACTS", "INSTALLED_CONTRACTS", "FEATURE_CONTRACTS", "ACCOUNTING"), "success"), 0),
-    ("full", {"BUILD": "success", "RUST_TESTS": "failure", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING": "success"}, 1),
-    ("full", {"BUILD": "success", "RUST_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "cancelled", "FEATURE_CONTRACTS": "success", "ACCOUNTING": "success"}, 1),
-    ("full", {"BUILD": "success", "RUST_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING": "skipped"}, 1),
-    ("linux_only", {"BUILD": "skipped", "RUST_TESTS": "skipped", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING": "skipped"}, 0),
-    ("linux_only", {"BUILD": "skipped", "RUST_TESTS": "failure", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING": "skipped"}, 1),
-    ("private_only", {"BUILD": "skipped", "RUST_TESTS": "success", "CLI_CONTRACTS": "skipped", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING": "skipped"}, 0),
+    ("full", dict.fromkeys(("BUILD", "RUST_TESTS", "CLI_CONTRACTS", "INSTALLED_CONTRACTS", "FEATURE_CONTRACTS", "ACCOUNTING_BUILD", "ACCOUNTING"), "success"), 0),
+    ("full", {"BUILD": "success", "RUST_TESTS": "failure", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING_BUILD": "success", "ACCOUNTING": "success"}, 1),
+    ("full", {"BUILD": "success", "RUST_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "cancelled", "FEATURE_CONTRACTS": "success", "ACCOUNTING_BUILD": "success", "ACCOUNTING": "success"}, 1),
+    ("full", {"BUILD": "success", "RUST_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING_BUILD": "failure", "ACCOUNTING": "skipped"}, 1),
+    ("full", {"BUILD": "success", "RUST_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING_BUILD": "success", "ACCOUNTING": "skipped"}, 1),
+    ("linux_only", {"BUILD": "skipped", "RUST_TESTS": "skipped", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING_BUILD": "skipped", "ACCOUNTING": "skipped"}, 0),
+    ("linux_only", {"BUILD": "skipped", "RUST_TESTS": "failure", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING_BUILD": "skipped", "ACCOUNTING": "skipped"}, 1),
+    ("private_only", {"BUILD": "skipped", "RUST_TESTS": "success", "CLI_CONTRACTS": "skipped", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING_BUILD": "skipped", "ACCOUNTING": "skipped"}, 0),
 ])
 def test_ubuntu_parallel_dag_eliminates_duplicate_release_compile_and_gates_required_check(selection, results, expected_exit):
     jobs = rust_workflow()["jobs"]
     build_job = jobs["focused-pr-build"]
     rust_tests_job = jobs["focused-pr-rust-tests"]
+    accounting_build_job = jobs["focused-pr-accounting-build"]
     accounting_job = jobs["focused-pr-accounting"]
     gate_job = jobs["focused-pr"]
     assert gate_job["name"] == "Native platform validation (Ubuntu)"
     assert rust_tests_job["needs"] == ["native-changes", "recheck-ubuntu"]
+    assert accounting_build_job["needs"] == ["native-changes", "recheck-ubuntu"]
+    assert accounting_job["needs"] == ["native-changes", "recheck-ubuntu", "focused-pr-build", "focused-pr-accounting-build"]
     # Production build lane never runs cargo test so safeyolo-proxy-runtime compiles once in --release.
     assert not any("cargo_with_space.sh test" in step.get("run", "") for step in build_job["steps"])
-    # Accounting builds the instrumented proxy in --release (avoiding opt-level=0 Tokio stack bloat),
+    # Downstream accounting execution lane runs only pytest against downloaded artifacts (no Cargo compile).
+    assert not any("cargo_with_space.sh" in step.get("run", "") for step in accounting_job["steps"])
+    # Accounting build lane builds the instrumented proxy in --release at t=0 in parallel with focused-pr-build,
     # while isolated runtime unit/expiry tests keep runtime opt-level=0 with warm release dependencies.
-    accounting_build = next(step for step in accounting_job["steps"]
+    accounting_build = next(step for step in accounting_build_job["steps"]
                             if step.get("name") == "Build proxy for gateway and approval accounting")
     assert "scripts/cargo_with_space.sh build --release --locked" in accounting_build["run"]
     assert "opt-level=0" not in accounting_build["run"]
@@ -2962,9 +2979,9 @@ def test_ubuntu_parallel_dag_eliminates_duplicate_release_compile_and_gates_requ
         assert "profile.release.package.safeyolo-proxy-runtime.opt-level=0" in step["run"]
 
     expected_flags = {
-        "full": dict.fromkeys(("BUILD", "RUST_TESTS", "CLI_CONTRACTS", "INSTALLED_CONTRACTS", "FEATURE_CONTRACTS", "ACCOUNTING"), "true"),
-        "linux_only": {"BUILD": "false", "RUST_TESTS": "false", "CLI_CONTRACTS": "true", "INSTALLED_CONTRACTS": "false", "FEATURE_CONTRACTS": "false", "ACCOUNTING": "false"},
-        "private_only": {"BUILD": "false", "RUST_TESTS": "true", "CLI_CONTRACTS": "false", "INSTALLED_CONTRACTS": "false", "FEATURE_CONTRACTS": "false", "ACCOUNTING": "false"},
+        "full": dict.fromkeys(("BUILD", "RUST_TESTS", "CLI_CONTRACTS", "INSTALLED_CONTRACTS", "FEATURE_CONTRACTS", "ACCOUNTING_BUILD", "ACCOUNTING"), "true"),
+        "linux_only": {"BUILD": "false", "RUST_TESTS": "false", "CLI_CONTRACTS": "true", "INSTALLED_CONTRACTS": "false", "FEATURE_CONTRACTS": "false", "ACCOUNTING_BUILD": "false", "ACCOUNTING": "false"},
+        "private_only": {"BUILD": "false", "RUST_TESTS": "true", "CLI_CONTRACTS": "false", "INSTALLED_CONTRACTS": "false", "FEATURE_CONTRACTS": "false", "ACCOUNTING_BUILD": "false", "ACCOUNTING": "false"},
     }[selection]
     env = dict(os.environ, BASH_ENV=os.devnull)
     for key, value in expected_flags.items():

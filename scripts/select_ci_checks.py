@@ -774,6 +774,7 @@ LINUX_VALIDATION_LANE_JOBS = (
     "focused-pr-cli-contracts",
     "focused-pr-installed-contracts",
     "focused-pr-feature-contracts",
+    "focused-pr-accounting-build",
     "focused-pr-accounting",
 )
 LINUX_VALIDATION_JOBS = ("focused-pr", *LINUX_VALIDATION_LANE_JOBS)
@@ -1017,12 +1018,17 @@ def shared_authorization_accounting_change(old: dict, new: dict) -> bool:
     if (new["steps"].count(federated) == 1
             and old == new | {"steps": [step for step in new["steps"] if step != federated]}):
         return True
+    build = recipes["Build proxy for gateway and approval accounting"]
+    if (new["steps"].count(build) == 1
+            and old == new | {"steps": [step for step in new["steps"] if step != build]}):
+        return True
     gateway = recipes["Count gateway authorization reads and compilations"]
     additions = [recipes[name] for name in (
-        "Build proxy for gateway and approval accounting",
         "Count approval authorization reads and compilations",
         "Retain approval authorization accounting",
     )]
+    if build in new["steps"]:
+        additions = [build, *additions]
     if federated in new["steps"]:
         additions = [federated, *additions]
     previous_gateway = gateway | {"run": r'''accounting_source="$RUNNER_TEMP/gateway-accounting-source"
@@ -1083,14 +1089,14 @@ def coord_policy_accounting_checks(old: dict, new: dict) -> dict[str, bool] | No
     recipes = {step["name"]: step for step in focused_runtime_steps()}
     additions = [recipes[name] for name in (
         "Count Coord authorization reads and compilations", "Retain Coord authorization accounting",
-    )]
+    ) if recipes[name] in new["steps"]]
     build = recipes["Build proxy for gateway and approval accounting"]
     before_build = build | {"run": build["run"].replace(
         "uv run --frozen pytest -q tests/proxy_contracts/fixtures/policy_accounting/test_accounting_guards.py\n", "",
     )}
-    replacements = {build["name"]: before_build}
+    replacements = {build["name"]: before_build} if build in new["steps"] else {}
     selected = [*additions, *(recipes[name] for name in replacements)]
-    if not all(new["steps"].count(step) == 1 for step in selected):
+    if not selected or not all(new["steps"].count(step) == 1 for step in selected):
         return None
     retained = [replacements.get(step.get("name"), step) for step in new["steps"] if step not in additions]
     return checks if old == new | {"steps": retained} else None
@@ -1122,7 +1128,7 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
     desktop_checks = desktop_process_workflow_checks(key, old, new)
     if desktop_checks is not None:
         return desktop_checks
-    if key in {"focused-pr", "focused-pr-rust-tests", "focused-pr-accounting"}:
+    if key in {"focused-pr", "focused-pr-rust-tests", "focused-pr-accounting-build", "focused-pr-accounting"}:
         accounting = coord_policy_accounting_checks(old, new)
         if accounting is not None:
             return accounting
@@ -1911,7 +1917,7 @@ def validate_added_native_steps(key: str, old: dict, new: dict, macos_steps: lis
         dependency = next((step for step in old["steps"] if step.get("name") == cache_dependency), None)
         if dependency is not None:
             allowed.extend(focused_workspace_cache_steps(dependency["if"]))
-    if key in {"focused-pr", "focused-pr-rust-tests", "focused-pr-feature-contracts", "focused-pr-accounting", "focused-pr-cli-contracts", "focused-pr-installed-contracts"}:
+    if key in {"focused-pr", *LINUX_VALIDATION_LANE_JOBS}:
         allowed.append(DESKTOP_PROCESS_STEP)
         allowed.extend(focused_runtime_steps())
         allowed.extend(support_policy_proof_steps())
@@ -2050,10 +2056,16 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
                 if unshared is not None else {})
     previous_macos_steps = macos_coord_steps(before["jobs"].get("coord-client", {}))
     macos_shared_steps = []
+    added_ubuntu_lanes = set(LINUX_VALIDATION_LANE_JOBS) - before["jobs"].keys()
     ubuntu_split = (
         "focused-pr" in before["jobs"] and "focused-pr" in after["jobs"]
-        and set(LINUX_VALIDATION_LANE_JOBS).isdisjoint(before["jobs"])
+        and bool(added_ubuntu_lanes)
         and set(LINUX_VALIDATION_LANE_JOBS) <= after["jobs"].keys()
+    )
+    ubuntu_lane_needs = (
+        ["native-changes", "recheck-ubuntu"],
+        ["native-changes", "recheck-ubuntu", "focused-pr-build"],
+        ["native-changes", "recheck-ubuntu", "focused-pr-build", "focused-pr-accounting-build"],
     )
     macos_split = (
         "macos-pr" in before["jobs"] and "macos-pr" in after["jobs"]
@@ -2080,15 +2092,19 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
         old, new = before["jobs"].get(key), after["jobs"].get(key)
         if old == new:
             continue
-        if ubuntu_split and key in LINUX_VALIDATION_LANE_JOBS and old is None and isinstance(new, dict):
-            if new.get("needs") not in (["native-changes", "recheck-ubuntu"],
-                                        ["native-changes", "recheck-ubuntu", "focused-pr-build"]):
+        if ubuntu_split and key in added_ubuntu_lanes and old is None and isinstance(new, dict):
+            if new.get("needs") not in ubuntu_lane_needs:
                 raise ValueError(f"unclassified native workflow job addition, removal or structure: {key}")
             shared = True
             continue
         if ubuntu_split and key == "focused-pr" and isinstance(old, dict) and isinstance(new, dict):
             if (new.get("name") != "Native platform validation (Ubuntu)"
                     or [step.get("name") for step in new.get("steps", [])] != ["Verify all selected Ubuntu validation lanes succeeded"]):
+                raise ValueError(f"unclassified native workflow job change: {key}")
+            shared = True
+            continue
+        if ubuntu_split and key in LINUX_VALIDATION_LANE_JOBS and isinstance(old, dict) and isinstance(new, dict):
+            if new.get("needs") not in ubuntu_lane_needs:
                 raise ValueError(f"unclassified native workflow job change: {key}")
             shared = True
             continue

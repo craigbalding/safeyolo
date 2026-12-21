@@ -452,7 +452,8 @@ def test_general_quick_reuse_skips_preparation_and_preserves_other_checks(event,
 def native_producers(native, event, selector_failed=False, *, recheck_result="skipped", recheck_reuse="",
                      cancelled=False, action="synchronize", rechecks=None,
                      macos_result="skipped", macos_coord_proof="", recheck_macos_coord="", head="candidate-head",
-                     policy_proxy=False, include_linux_lanes=False, include_macos_lanes=False, build_result="success"):
+                     policy_proxy=False, include_linux_lanes=False, include_macos_lanes=False, build_result="success",
+                     accounting_build_result=None):
     admitted = []
     jobs = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]
     native = native_schedule_outputs(native)
@@ -479,6 +480,10 @@ def native_producers(native, event, selector_failed=False, *, recheck_result="sk
             condition = condition.replace(f"needs.native-changes.outputs.{key}", repr(native.get(key, "")))
         condition = condition.replace("needs.native-changes.result", repr("failure" if selector_failed else "success"))
         condition = condition.replace("needs.focused-pr-build.result", repr(build_result))
+        condition = condition.replace(
+            "needs.focused-pr-accounting-build.result",
+            repr(build_result if accounting_build_result is None else accounting_build_result),
+        )
         condition = condition.replace("needs.macos-pr.result", repr(macos_result))
         condition = condition.replace("needs.macos-pr.outputs.coord_proof", repr(macos_coord_proof))
         condition = condition.replace("needs.recheck-macos.outputs.reuse_macos_coord", repr(recheck_macos_coord))
@@ -4181,7 +4186,7 @@ def test_shared_authorization_accounting_recipe_keeps_focused_scope(history, eve
         "Count approval authorization reads and compilations",
         "Retain approval authorization accounting",
     }
-    for key in ("focused-pr-rust-tests", "focused-pr-accounting"):
+    for key in ("focused-pr-rust-tests", "focused-pr-accounting-build", "focused-pr-accounting"):
         previous["jobs"][key]["steps"] = [step for step in previous["jobs"][key]["steps"]
                                           if step.get("name") not in additions]
     job = previous["jobs"]["focused-pr-accounting"]
@@ -4219,7 +4224,8 @@ uv run --frozen pytest -q -s \
         return
     assert selected == {"rust": "true", "policy_tests": "true", "macos": "true"}
     assert set(native_producers(selected, event)) == {"focused-pr", "macos-pr"}
-    for step in workflow["jobs"]["focused-pr-accounting"]["steps"]:
+    for step in [s for key in ("focused-pr-accounting-build", "focused-pr-accounting")
+                 for s in workflow["jobs"][key]["steps"]]:
         if step.get("name") not in {
             "Build proxy for gateway and approval accounting",
             "Count gateway authorization reads and compilations",
@@ -4252,7 +4258,8 @@ def test_coord_accounting_reuses_the_existing_producer(history, event, work_witn
         end = run.index("  done\n", start) + len("  done\n")
         runtime["run"] = run[:start] + run[end:]
     job["steps"] = [step for step in job["steps"] if step.get("name") not in additions]
-    build = next(step for step in job["steps"] if step.get("name") == "Build proxy for gateway and approval accounting")
+    build_job = previous["jobs"]["focused-pr-accounting-build"]
+    build = next(step for step in build_job["steps"] if step.get("name") == "Build proxy for gateway and approval accounting")
     build["run"] = build["run"].replace(
         "uv run --frozen pytest -q tests/proxy_contracts/fixtures/policy_accounting/test_accounting_guards.py\n", "",
     )
@@ -5019,7 +5026,7 @@ def test_support_policy_proof_additions_keep_scope_and_refusals(history, event, 
     path.parent.mkdir(parents=True)
     workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
     rust_job = workflow["jobs"]["focused-pr-rust-tests"]
-    acct_job = workflow["jobs"]["focused-pr-accounting"]
+    acct_job = workflow["jobs"]["focused-pr-accounting-build"]
     proofs = select_ci_checks.support_policy_proof_steps()
     assert all(step in rust_job["steps"] or step in acct_job["steps"] for step in proofs)
     rust_job["steps"] = [step for step in rust_job["steps"] if step not in proofs]
@@ -5118,7 +5125,7 @@ def test_scheduler_accounting_recipe_keeps_scoped_build_and_refusals(history, ev
     current = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
     before = copy.deepcopy(current)
     names = {"Count scheduler policy reads and compilations", "Retain scheduler policy accounting and executable"}
-    job = before["jobs"]["focused-pr-accounting"]
+    job = before["jobs"]["focused-pr-accounting-build"]
     if combined:
         remove_scheduled_runtime_recipe(before["jobs"]["focused-pr-rust-tests"])
     job["steps"] = [step for step in job["steps"] if step.get("name") not in names]
@@ -5135,7 +5142,7 @@ def test_scheduler_accounting_recipe_keeps_scoped_build_and_refusals(history, ev
     git(root, "add", ".")
     git(root, "commit", "-qm", "workflow before scheduler accounting")
     base = git(root, "rev-parse", "HEAD")
-    job = current["jobs"]["focused-pr-accounting"]
+    job = current["jobs"]["focused-pr-accounting-build"]
     counter = next(step for step in job["steps"] if step.get("name") == "Count scheduler policy reads and compilations")
     if defect == "command":
         counter["run"] += "cargo build --workspace\n"
@@ -5218,7 +5225,7 @@ elif name == "rustc":
                        FIXTURE_CALLS=str(calls), GITHUB_WORKSPACE=str(root), RUNNER_TEMP=str(temporary),
                        SAFEYOLO_BUILD_REVISION="0" * 40,
                        SCHEDULER_ACCOUNTING=selected.get("scheduler_accounting", ""))
-    steps = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr-accounting"]["steps"]
+    steps = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr-accounting-build"]["steps"]
     for name in ("Build proxy for gateway and approval accounting", "Count scheduler policy reads and compilations"):
         step = next(step for step in steps if step.get("name") == name)
         condition = re.sub(r"needs\.native-changes\.outputs\.(\w+)",
@@ -5244,7 +5251,7 @@ elif name == "rustc":
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("selection,build_result,expected_lanes", [
     ({"rust": "true"}, "success", set(select_ci_checks.LINUX_VALIDATION_LANE_JOBS) | {"focused-pr"}),
-    ({"rust": "true"}, "failure", {"focused-pr-build", "focused-pr-rust-tests", "focused-pr"}),
+    ({"rust": "true"}, "failure", {"focused-pr-build", "focused-pr-rust-tests", "focused-pr-accounting-build", "focused-pr"}),
     ({"guest": "true"}, "success", {"focused-pr-build", "focused-pr-cli-contracts", "focused-pr"}),
     ({"linux": "true"}, "skipped", {"focused-pr-cli-contracts", "focused-pr"}),
     ({"delegated_expiry_tests": "true"}, "skipped", {"focused-pr-rust-tests", "focused-pr"}),
