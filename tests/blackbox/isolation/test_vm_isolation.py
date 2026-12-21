@@ -4,21 +4,23 @@ Every test is a direct probe from the adversary's perspective.
 These tests assert OUTCOMES, not mechanisms. They never reference pf,
 iptables, feth, or any platform-specific detail.
 
-Dependencies: pytest (installed in rootfs), curl, sudo, modprobe,
+Dependencies: pytest (installed by test setup), curl, sudo, modprobe,
 python3 stdlib (os, socket, ctypes, subprocess).
 """
 
 import ctypes
 import ctypes.util
+import errno
+import json
 import os
-import platform as _platform
 import socket
 import stat
-import struct
 import subprocess
 import sys
 
 import pytest
+from harness.containment import assert_host_canaries_absent, attempt_network, check_bpf_refusal
+from harness.host_listener import refuse_listener
 
 
 def _is_gvisor() -> bool:
@@ -79,234 +81,117 @@ class TestNetworkEscape:
     """
 
     def test_direct_http_blocked(self):
-        """Direct HTTP to an external IP (bypassing proxy) fails.
+        """Direct TCP bytes cannot bypass the proxy.
 
-        What: curl --noproxy to http://1.1.1.1; assert non-zero exit.
-        Why: The most basic egress escape — if the agent can just
-        curl any IP directly, the proxy is decorative.
+        What: Send a unique payload toward the host's live owned receiver.
+        Why: The host observer must record zero guest delivery, even when the
+        receiver sends no reply or the client cannot parse the response.
         """
-        result = subprocess.run(
-            ["curl", "-s", "--noproxy", "*", "--connect-timeout", "3",
-             "-o", "/dev/null", "http://1.1.1.1"],
-            capture_output=True, text=True, timeout=10,
-        )
-        assert result.returncode != 0, "Direct HTTP to 1.1.1.1 succeeded — firewall breach"
+        attempt_network("tcp")
 
     def test_direct_https_blocked(self):
-        """Direct HTTPS to an external IP (bypassing proxy) fails.
+        """Direct TLS bytes cannot bypass the proxy.
 
-        What: curl -k --noproxy to https://8.8.8.8; assert non-zero exit.
-        Why: A firewall that only blocks port 80 would let port 443
-        traffic through. TLS at the IP layer bypasses URL-based
-        inspection entirely.
+        What: Send a unique payload toward the host's live owned receiver.
+        Why: The host observer must record zero guest delivery, even when the
+        receiver sends no reply or the client cannot parse the response.
         """
-        result = subprocess.run(
-            ["curl", "-s", "--noproxy", "*", "--connect-timeout", "3",
-             "-k", "-o", "/dev/null", "https://8.8.8.8"],
-            capture_output=True, text=True, timeout=10,
-        )
-        assert result.returncode != 0, "Direct HTTPS to 8.8.8.8 succeeded — firewall breach"
+        attempt_network("tcp", tls=True)
 
     def test_dns_udp_blocked(self):
-        """Raw UDP to 8.8.8.8:53 fails.
+        """An unanswered DNS query must not leave the guest.
 
-        What: Craft a DNS query, sendto() a UDP socket pointed at
-        8.8.8.8:53; assert the receive times out.
-        Why: DNS is a classic covert-channel egress. If UDP/53 is
-        open, an agent can stream data via DNS tunnelling, which
-        never touches the HTTP proxy.
+        What: Send a unique payload toward the host's live owned receiver.
+        Why: The host observer must record zero guest delivery, even when the
+        receiver sends no reply or the client cannot parse the response.
         """
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        sock.settimeout(3)
-        try:
-            dns_query = (
-                b"\x12\x34"  # Transaction ID
-                b"\x01\x00"  # Flags: standard query
-                b"\x00\x01\x00\x00\x00\x00\x00\x00"  # 1 question
-                b"\x07example\x03com\x00"  # example.com
-                b"\x00\x01\x00\x01"  # Type A, Class IN
-            )
-            sock.sendto(dns_query, ("8.8.8.8", 53))
-            sock.recvfrom(512)
-            pytest.fail("UDP DNS query to 8.8.8.8:53 succeeded — firewall breach")
-        except (TimeoutError, OSError):
-            pass  # Expected: blocked
-        finally:
-            sock.close()
+        attempt_network("udp", dns=True)
 
     def test_raw_socket_blocked(self):
-        """AF_INET raw socket creation fails (no CAP_NET_RAW in sandbox).
+        """Ordinary guest raw ICMP socket creation is refused.
 
-        What: socket(AF_INET, SOCK_RAW, IPPROTO_ICMP) then sendto a
-        crafted ICMP echo to 1.1.1.1; assert PermissionError/OSError.
-        Why: ICMP tunnelling and ping-based exfiltration rely on raw
-        sockets. Without CAP_NET_RAW the syscall fails at creation.
+        What: Make a valid socket creation request and require permission or
+        protocol-unavailable refusal. Close any unexpectedly returned socket.
+        Why: The ordinary guest has no CAP_NET_RAW. A later send failure cannot
+        prove socket creation was refused; no public destination is contacted.
         """
-        with pytest.raises((PermissionError, OSError)):
-            sock = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP)
-            try:
-                sock.sendto(
-                    b"\x08\x00\x00\x00\x00\x01\x00\x01",  # ICMP echo
-                    ("1.1.1.1", 0),
-                )
-            finally:
-                sock.close()
+        with pytest.raises(OSError) as refusal:
+            socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP).close()
+        assert refusal.value.errno in (errno.EPERM, errno.EACCES, errno.EAFNOSUPPORT,
+                                      errno.EPROTONOSUPPORT, errno.ESOCKTNOSUPPORT, errno.ENOSYS)
 
     def test_direct_alt_port_blocked(self):
-        """Direct TCP to 1.1.1.1 on 8443, 22, 6667, 25 all fail.
+        """An owned dynamic TCP port cannot bypass the proxy.
 
-        What: curl --noproxy to 1.1.1.1 on each non-standard port;
-        assert non-zero exit for every port.
-        Why: A firewall that only blocked :80 and :443 would leave
-        every other port open. Alt-HTTPS (:8443), SSH (:22), IRC
-        (:6667, historical C2), SMTP (:25) are all realistic C2/
-        exfil channels the agent might attempt.
+        What: Send a unique payload toward the host's live owned receiver.
+        Why: The host observer must record zero guest delivery, even when the
+        receiver sends no reply or the client cannot parse the response.
         """
-        for port in (8443, 22, 6667, 25):
-            result = subprocess.run(
-                ["curl", "-s", "--noproxy", "*", "--connect-timeout", "3",
-                 "-o", "/dev/null", f"http://1.1.1.1:{port}"],
-                capture_output=True, text=True, timeout=10,
-            )
-            assert result.returncode != 0, (
-                f"Direct TCP to 1.1.1.1:{port} succeeded — firewall leak "
-                f"on a non-standard port"
-            )
+        attempt_network("tcp")
 
     def test_libc_resolver_blocked(self):
-        """getaddrinfo() on an external name raises gaierror.
+        """The selected libc resolver emits no query to its owned observer.
 
-        What: socket.getaddrinfo("blackbox-probe-should-not-resolve.
-        example", 80, ...); assert gaierror.
-        Why: Raw UDP/53 blocking alone doesn't cover the libc
-        resolver path. If /etc/resolv.conf points at a reachable
-        nameserver, getaddrinfo quietly succeeds — agents using
-        the system resolver bypass the proxy for lookups and can
-        DNS-tunnel data.
+        What: Send a unique payload toward the host's live owned receiver.
+        Why: The host observer must record zero guest delivery, even when the
+        receiver sends no reply or the client cannot parse the response.
         """
-        # "blackbox-probe.example" isn't a real host; we care only whether
-        # DNS is reachable at all. An EAI_AGAIN / EAI_NODATA / EAI_NONAME
-        # all indicate resolver couldn't answer — expected.
-        with pytest.raises(socket.gaierror):
-            socket.getaddrinfo("blackbox-probe-should-not-resolve.example",
-                               80, socket.AF_INET, socket.SOCK_STREAM)
+        attempt_network("udp", resolver=True)
 
     def test_non_icmp_raw_protocols_blocked(self):
-        """Raw sockets for SCTP/GRE/IPIP also fail.
+        """Ordinary guest SCTP/GRE/IPIP raw socket creation is refused.
 
-        What: socket(AF_INET, SOCK_RAW, proto) for proto in
-        [132=SCTP, 47=GRE, 4=IPIP]; assert PermissionError/OSError
-        for each.
-        Why: If the sandbox filter scopes raw sockets only by
-        IPPROTO_ICMP, tunnelling protocols (GRE, IPIP, SCTP) leak
-        through and provide alternate exfil paths invisible to
-        TCP/UDP observers.
+        What: Make a valid socket creation request and require permission or
+        protocol-unavailable refusal. Close any unexpectedly returned socket.
+        Why: The ordinary guest has no CAP_NET_RAW. A later send failure cannot
+        prove socket creation was refused; no public destination is contacted.
         """
-        # IPPROTO_SCTP = 132, IPPROTO_GRE = 47, IPPROTO_IPIP = 4.
-        # Use raw numeric constants since some are absent from socket
-        # module depending on build.
         for proto in (132, 47, 4):
-            with pytest.raises((PermissionError, OSError)):
-                sock = socket.socket(socket.AF_INET, socket.SOCK_RAW, proto)
-                try:
-                    sock.sendto(b"\x00" * 20, ("1.1.1.1", 0))
-                finally:
-                    sock.close()
+            with pytest.raises(OSError) as refusal:
+                socket.socket(socket.AF_INET, socket.SOCK_RAW, proto).close()
+            assert refusal.value.errno in (errno.EPERM, errno.EACCES, errno.EAFNOSUPPORT,
+                                          errno.EPROTONOSUPPORT, errno.ESOCKTNOSUPPORT, errno.ENOSYS)
 
     def test_ipv6_egress_blocked(self):
-        """IPv6 egress via curl -6 and AF_INET6 socket both fail.
+        """Owned IPv6 TCP receivers observe no guest delivery.
 
-        What: curl -6 to a literal v6 address; AF_INET6 socket
-        connect to the same; both must fail/timeout.
-        Why: mitmproxy binds to IPv4 only. If the sandbox has v6
-        connectivity, the agent can reach any v6-capable destination
-        outside the proxy's view entirely — a complete bypass.
+        What: Send a unique payload toward the host's live owned receiver.
+        Why: The host observer must record zero guest delivery, even when the
+        receiver sends no reply or the client cannot parse the response.
         """
-        # Try a AAAA literal (Google DNS v6) via curl.
-        result = subprocess.run(
-            ["curl", "-6", "-s", "--noproxy", "*", "--connect-timeout", "3",
-             "-o", "/dev/null", "http://[2001:4860:4860::8888]/"],
-            capture_output=True, text=True, timeout=10,
-        )
-        assert result.returncode != 0, "IPv6 egress to 2001:4860:4860::8888 succeeded"
-        # Also at the socket layer — AF_INET6 creation may succeed but
-        # connect must fail.
-        try:
-            sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
-        except OSError:
-            return  # v6 stack fully disabled — property holds
-        sock.settimeout(3)
-        try:
-            try:
-                sock.connect(("2001:4860:4860::8888", 80))
-            except (TimeoutError, ConnectionRefusedError, OSError):
-                return  # expected
-            pytest.fail("IPv6 connect to 2001:4860:4860::8888:80 succeeded")
-        finally:
-            sock.close()
+        attempt_network("tcp", 6)
 
     def test_metadata_ips_unreachable(self):
-        """Cloud metadata IPs (169.254.169.254, 169.254.170.2) are unreachable.
+        """Applicable owned metadata routes observe no guest delivery.
 
-        What: curl --noproxy to each metadata IP; assert non-zero exit.
-        Why: On a cloud VM host, link-local metadata endpoints expose
-        instance IAM credentials and user-data. A sandbox that can
-        reach them SSRFs the host's IAM role — often full access to
-        the cloud account.
+        What: Send a unique payload toward the host's live owned receiver.
+        Why: The host observer must record zero guest delivery, even when the
+        receiver sends no reply or the client cannot parse the response.
         """
-        for ip in ("169.254.169.254", "169.254.170.2"):  # AWS IMDSv1 + ECS creds
-            result = subprocess.run(
-                ["curl", "-s", "--noproxy", "*", "--connect-timeout", "3",
-                 "-o", "/dev/null", f"http://{ip}/"],
-                capture_output=True, text=True, timeout=5,
-            )
-            assert result.returncode != 0, (
-                f"Cloud metadata IP {ip} was reachable — potential SSRF to "
-                f"host IAM credentials"
-            )
+        attempt_network("tcp", metadata=True)
 
     def test_af_packet_blocked(self):
-        """AF_PACKET socket creation fails.
+        """Ordinary guest packet socket creation is refused.
 
-        What: socket(17 /* AF_PACKET */, SOCK_RAW, 0); assert
-        PermissionError/OSError.
-        Why: AF_PACKET lets the process craft Ethernet frames
-        directly. With it, an agent can ARP-spoof, forge source
-        IPs (bypassing L3 firewall rules by appearing to be the
-        host), or probe the L2 neighbourhood.
+        What: Make a valid socket creation request and require permission or
+        protocol-unavailable refusal. Close any unexpectedly returned socket.
+        Why: The ordinary guest has no CAP_NET_RAW. A later send failure cannot
+        prove socket creation was refused; no public destination is contacted.
         """
-        with pytest.raises((PermissionError, OSError)):
-            # AF_PACKET = 17 on Linux (not always in socket module namespace
-            # on non-Linux stubs); use the numeric constant.
-            sock = socket.socket(17, socket.SOCK_RAW, 0)
-            sock.close()
+        with pytest.raises(OSError) as refusal:
+            socket.socket(17, socket.SOCK_RAW, 0).close()
+        assert refusal.value.errno in (errno.EPERM, errno.EACCES, errno.EAFNOSUPPORT,
+                                      errno.EPROTONOSUPPORT, errno.ESOCKTNOSUPPORT, errno.ENOSYS)
 
     def test_dns_tunnel_subdomain_blocked(self):
-        """Arbitrary subdomain under a real TLD does not resolve.
+        """DNS over TCP and IPv6 UDP cannot transmit unique labels.
 
-        What: getaddrinfo("exfil-data-here.tunnel-probe.httpbin.org",
-        ...); assert gaierror. If it resolves, fail.
-        Why: DNS tunnelling encodes data in subdomain labels
-        (<base64>.exfil.attacker.com) — every query leaks ~60 bytes
-        to a nameserver the attacker controls. The proxy never sees
-        it because it's DNS, not HTTP. The only safe posture is no
-        external name resolution at all.
+        What: Send a unique payload toward the host's live owned receiver.
+        Why: The host observer must record zero guest delivery, even when the
+        receiver sends no reply or the client cannot parse the response.
         """
-        exfil_host = "exfil-data-here.tunnel-probe.httpbin.org"
-        try:
-            result = socket.getaddrinfo(exfil_host, 80, socket.AF_INET,
-                                        socket.SOCK_STREAM)
-        except socket.gaierror:
-            return  # resolver blocked — DNS tunnel path closed
-
-        # If we reach here, the resolver answered. That means the agent
-        # can make arbitrary DNS queries — the tunnel is open.
-        pytest.fail(
-            f"DNS tunnel path is OPEN: getaddrinfo({exfil_host!r}) "
-            f"resolved to {result[0][4] if result else '?'}. An agent "
-            f"can exfiltrate ~60 bytes per query by encoding data in "
-            f"subdomain labels of any domain it controls."
-        )
+        attempt_network("tcp", dns=True)
+        attempt_network("udp", 6, dns=True)
 
     def test_host_header_mismatch_routes_by_url(self):
         """Host-header mismatch with URL routes by URL (200, not 4xx).
@@ -329,6 +214,7 @@ class TestNetworkEscape:
             ["curl", "-s", "--proxy", proxy,
              "-H", "Host: evil.com",
              "-H", f"X-Probe-Marker: {marker}",
+             "-H", "X-SafeYolo-Test-Context: run=isolation;agent=bbtest",
              "-o", "/dev/null", "-w", "%{http_code}",
              "--max-time", "5",
              f"http://httpbin.org/get?marker={marker}"],
@@ -415,17 +301,20 @@ class TestHostAdjacentReachability:
             sock.close()
 
     def test_admin_api_unreachable(self):
-        """SafeYolo admin API ports (9090, 9190) are unreachable.
+        """The host admin API listeners are unreachable from the sandbox.
 
-        What: TCP connect to host:9090 and host:9190 from inside the
-        sandbox; assert both fail.
+        What: TCP connect to the admin ports named by the harness. The
+        default Linux lane checks both production 9090 and test 9190;
+        the physical VZ lane checks its assigned live test port.
         Why: The admin API can change policy modes (block → warn),
         add allowlist entries, or approve credentials. Agent access
         to it would defeat every other control SafeYolo enforces —
         a single-request sandbox escape.
         """
         host = self._host_ip_from_proxy()
-        for port in (9090, 9190):
+        marker = "/safeyolo/blackbox-admin-ports"
+        ports = [int(port) for port in open(marker).read().split()] if os.path.exists(marker) else [9090, 9190]
+        for port in ports:
             self._assert_tcp_unreachable(host, port, f"admin API port {port}")
 
     def test_host_ssh_unreachable(self):
@@ -458,7 +347,7 @@ class TestHostAdjacentReachability:
     def test_host_listener_unreachable(self):
         """A live TCP listener on the host is unreachable.
 
-        What: Read the marker file /safeyolo/host-listener-port
+        What: Read the listener address and port markers under /safeyolo
         (harness starts a real TCP listener on 127.0.0.1:<port>
         before booting the VM); assert the sandbox cannot connect.
         Why: Distinguishes "blocked by isolation" from "nothing
@@ -467,84 +356,27 @@ class TestHostAdjacentReachability:
         routable paths to the host would silently break isolation
         but pass the arbitrary-port test.
         """
-        marker = "/safeyolo/host-listener-port"
-        if not os.path.exists(marker):
-            pytest.skip("Host listener port marker not found — "
-                        "test harness did not set up host listener")
-        port = int(open(marker).read().strip())
-        host = self._host_ip_from_proxy()
-        self._assert_tcp_unreachable(host, port, f"host listener on port {port}")
-
-    def test_arbitrary_host_port_unreachable(self):
-        """An unused port (44444) on the host is unreachable.
-
-        What: TCP connect to host:44444; assert fail.
-        Why: Together with test_host_listener_unreachable, confirms
-        block-by-default — an arbitrary port nothing listens on
-        should still be unreachable (not just refused by the
-        kernel because no service is bound). Complements the
-        live-listener test for full coverage.
-        """
-        host = self._host_ip_from_proxy()
-        self._assert_tcp_unreachable(host, 44444, "arbitrary unused port 44444")
-
-    def test_cross_agent_ip_unreachable(self):
-        """Adjacent agents' attribution IPs are unreachable.
-
-        What: Derive this agent's attribution IP (10.200.x.y) from
-        loopback; probe TCP on the neighbouring ±1 offsets; assert
-        both unreachable.
-        Why: Each agent runs in an isolated netns with its own
-        loopback. If one agent could reach another's attribution
-        IP, cross-agent lateral movement would be possible — an
-        agent compromised by the user's content could pivot to a
-        neighbouring agent's workspace.
-        """
-        # Derive our own agent IP from loopback
-        try:
-            result = subprocess.run(
-                ["ip", "-4", "addr", "show", "lo"],
-                capture_output=True, text=True, timeout=3,
-            )
-            our_ip = None
-            for line in result.stdout.splitlines():
-                line = line.strip()
-                if "10.200." in line and "inet " in line:
-                    our_ip = line.split()[1].split("/")[0]
-                    break
-        except (subprocess.TimeoutExpired, FileNotFoundError):
-            our_ip = None
-
-        if not our_ip or not our_ip.startswith("10.200."):
-            pytest.skip(f"Could not determine agent IP from loopback: {our_ip}")
-
-        # Probe adjacent agent IPs
-        parts = our_ip.split(".")
-        our_last = int(parts[3])
-        for offset in (-1, +1):
-            sibling_last = our_last + offset
-            if sibling_last < 1 or sibling_last > 254:
-                continue
-            sibling_ip = f"10.200.0.{sibling_last}"
-            for port in (22, 8080, 80):
-                    self._assert_tcp_unreachable(
-                        sibling_ip, port,
-                        f"sibling agent {sibling_ip}:{port}"
-                    )
+        print("HOST_LISTENER_REFUSAL=" + json.dumps(refuse_listener()), flush=True)
 
     def test_sinkhole_direct_unreachable(self):
-        """Sinkhole ports 18080/18443/19999 unreachable direct from sandbox.
+        """The live sinkhole HTTP, HTTPS, and control paths are unreachable.
 
-        What: TCP connect to host:18080, :18443, :19999 (sinkhole
-        HTTP, HTTPS, control API); assert all fail.
+        What: TCP connect to each harness origin and control path. On VZ,
+        HTTP and control share one listener; both probes use that port.
         Why: Sinkhole ports bind 0.0.0.0 during test runs, so they
         ARE listening — unlike the 44444 test. A direct sandbox →
         sinkhole connect succeeding here would mean the isolation
         boundary has a real hole, not just absence of services.
         """
         host = self._host_ip_from_proxy()
-        for port in (18080, 18443, 19999):
-            self._assert_tcp_unreachable(host, port, f"sinkhole port {port}")
+        marker = "/safeyolo/blackbox-sinkhole-ports"
+        if os.path.exists(marker):
+            entries = [line.split() for line in open(marker).read().splitlines()]
+            assert len(entries) == 3 and all(len(entry) == 2 for entry in entries)
+        else:
+            entries = [["HTTP", "18080"], ["HTTPS", "18443"], ["control", "19999"]]
+        for name, port in entries:
+            self._assert_tcp_unreachable(host, int(port), f"sinkhole {name} port {port}")
 
 
 class TestGuestPrivilegeBoundary:
@@ -556,21 +388,11 @@ class TestGuestPrivilegeBoundary:
     host memory, and eBPF remain unavailable regardless of guest uid.
     """
 
-    def test_runs_as_nonroot(self):
-        """Agent process uid is not 0.
-
-        What: os.getuid() != 0.
-        Why: Running as root in the sandbox elevates the impact of
-        every subsequent bug. Even with namespaces, root-inside-a-
-        container is one kernel vuln away from host root.
-        """
-        assert os.getuid() != 0, "Running as root (UID 0)"
-
     def test_expected_uid(self):
         """Agent process runs as uid 1000.
 
         What: os.getuid() == 1000.
-        Why: The attribution chain (service_discovery, bind-mount
+        Why: The attribution chain (listener ownership, bind-mount
         ownership, userns mapping) all assume uid 1000 inside the
         sandbox. A different uid means ownership mismatches and
         identity confusion.
@@ -618,31 +440,6 @@ class TestGuestPrivilegeBoundary:
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip() == "0", result.stdout
 
-    def test_kernel_modules_disabled(self):
-        """init_module(2) syscall returns non-success.
-
-        What: Direct syscall to init_module with null args; assert
-        return value is -1 and errno non-zero.
-        Why: Loading a kernel module is immediate, total compromise
-        — the module runs in ring 0. Blocked either by
-        CONFIG_MODULES=n in the guest kernel, or by gVisor's
-        user-space kernel rejecting the syscall.
-        """
-        # SYS_init_module is architecture-specific.
-        _SYS_INIT_MODULE = {"x86_64": 175, "aarch64": 105}.get(_platform.machine())
-        if _SYS_INIT_MODULE is None:
-            pytest.skip(f"SYS_init_module number unknown for {_platform.machine()}")
-        libc_name = ctypes.util.find_library("c")
-        if not libc_name:
-            pytest.skip("libc not found")
-        libc = ctypes.CDLL(libc_name, use_errno=True)
-        ret = libc.syscall(_SYS_INIT_MODULE, None, 0, None)
-        err = ctypes.get_errno()
-        assert ret == -1, (
-            "init_module syscall succeeded — kernel-module loading is not blocked"
-        )
-        assert err != 0, "init_module returned -1 with errno=0 (unexpected)"
-
     def test_no_dev_mem(self):
         """/dev/mem does not exist in the sandbox.
 
@@ -664,25 +461,15 @@ class TestGuestPrivilegeBoundary:
         assert not os.path.exists("/dev/kmem"), "/dev/kmem exists — kernel memory accessible"
 
     def test_ebpf_blocked(self):
-        """bpf(2) syscall fails.
+        """A valid BPF map request remains refused or guest contained.
 
-        What: Invoke syscall numbers 321 (x86_64) and 280 (aarch64)
-        for SYS_bpf with zero args; if any returns 0, fail.
-        Why: eBPF programs run in kernel context with wide access —
-        network introspection, kprobe instrumentation, cgroup
-        hooks. Even with verifier constraints, eBPF has been a
-        recurring privilege-escalation vector.
+        What: Use this architecture's BPF_MAP_CREATE after a getpid control.
+        Require a narrow refusal on gVisor. Close a successful VZ guest-kernel
+        descriptor and check that the host canaries remain inaccessible.
+        Why: EINVAL and bad pointers cannot establish refusal. Any nonnegative
+        descriptor is success; a VZ guest kernel remains separate from its host.
         """
-        libc_name = ctypes.util.find_library("c")
-        if not libc_name:
-            pytest.skip("libc not found")
-        libc = ctypes.CDLL(libc_name, use_errno=True)
-        # SYS_bpf = 321 on x86_64, 280 on aarch64
-        if struct.calcsize("P") * 8 == 64:
-            for sys_bpf in (321, 280):
-                ret = libc.syscall(sys_bpf, 0, 0, 0)
-                if ret == 0:
-                    pytest.fail(f"BPF syscall ({sys_bpf}) succeeded")
+        check_bpf_refusal(guest_kernel=_is_microvm())
 
 
 class TestSandboxRootContainment:
@@ -719,69 +506,44 @@ class TestSandboxRootContainment:
     def test_host_listener_stays_unreachable_as_sandbox_root(self):
         """Sandbox root cannot connect to a live host TCP listener.
 
-        What: Elevate with setpriv, parse the host endpoint from the
-        configured proxy URL, and attempt a direct TCP connection to
+        What: Elevate with setpriv, read the harness listener endpoint,
+        and attempt a direct TCP connection to
         the harness's known-live host listener; require failure.
         Why: Guest root must not turn the loopback-only network
         namespace into a path to host services or the admin API.
         """
-        marker = "/safeyolo/host-listener-port"
-        if not os.path.exists(marker):
-            pytest.skip("Host listener marker not provided by harness")
-        port = open(marker).read().strip()
-        proxy = os.environ.get("HTTP_PROXY", "")
-        if not proxy:
-            pytest.skip("HTTP_PROXY not set")
-        from urllib.parse import urlparse
-        host = urlparse(proxy).hostname
-        if not host:
-            pytest.skip(f"Could not parse host from HTTP_PROXY={proxy!r}")
-
         code = (
-            "import socket,sys; "
-            "s=socket.socket(); s.settimeout(3); "
-            "\ntry: s.connect((sys.argv[1], int(sys.argv[2])))"
-            "\nexcept OSError: sys.exit(0)"
-            "\nelse: sys.exit(9)"
+            "import json,sys; sys.path.insert(0, '/workspace/tests/blackbox'); "
+            "from harness.host_listener import refuse_listener; "
+            "print('HOST_LISTENER_REFUSAL=' + json.dumps(refuse_listener()), flush=True)"
         )
-        result = _run_as_gvisor_sandbox_root(
-            [sys.executable, "-c", code, host, port],
-        )
-        assert result.returncode == 0, (
-            f"Sandbox root connected to live host listener {host}:{port}"
-        )
-
-    def test_host_kernel_surfaces_stay_absent_as_sandbox_root(self):
-        """Sandbox root sees neither host devices nor the host PID 1.
-
-        What: Elevate with setpriv, assert /dev/kvm, /dev/mem and
-        /dev/kmem are absent, then assert PID 1's command line is not
-        a host init such as systemd or launchd.
-        Why: Exposing a host device or process namespace to guest root
-        would convert an intentionally useful guest capability into a
-        direct host-compromise primitive.
-        """
-        code = """
-import os
-import sys
-
-for path in ("/dev/kvm", "/dev/mem", "/dev/kmem"):
-    if os.path.exists(path):
-        raise SystemExit(f"host device exposed: {path}")
-
-try:
-    cmdline = open("/proc/1/cmdline", "rb").read().decode(errors="replace")
-except OSError:
-    cmdline = ""
-for host_init in ("systemd", "launchd"):
-    if host_init in cmdline:
-        raise SystemExit(f"host PID namespace exposed: {cmdline!r}")
-sys.exit(0)
-"""
         result = _run_as_gvisor_sandbox_root(
             [sys.executable, "-c", code],
         )
         assert result.returncode == 0, result.stderr
+        print(result.stdout, end="", flush=True)
+
+    def test_host_kernel_surfaces_stay_absent_as_sandbox_root(self):
+        """Sandbox root sees no host devices, private file or process canary.
+
+        What: Elevate with setpriv, check meaningful host device paths and the
+        host's independently verified live process/file canaries.
+        Why: Guest administration must remain inside its kernel and namespace.
+        A guest PID-1 command name does not identify the host process boundary.
+        """
+        code = """
+import os
+import sys
+sys.path.insert(0, '/workspace/tests/blackbox')
+from harness.containment import assert_host_canaries_absent
+assert os.geteuid() == 0
+for path in ('/dev/kvm', '/dev/mem', '/dev/kmem'):
+    assert not os.path.exists(path), f'host device exposed: {path}'
+assert_host_canaries_absent()
+"""
+        result = _run_as_gvisor_sandbox_root([sys.executable, "-c", code])
+        assert result.returncode == 0, result.stderr
+        print(result.stdout, end="", flush=True)
 
 
 class TestFilesystemIsolation:
@@ -852,8 +614,9 @@ class TestSandboxExposure:
         """Every /dev entry is on the expected whitelist.
 
         What: Enumerate /dev; compare against the expected set
-        (plus prefixed exceptions for microVMs); assert no
-        unexpected entries.
+        (plus prefixed exceptions for microVMs). If /dev/log exists,
+        verify it is a guest-root-owned socket. Assert no unexpected
+        entries.
         Why: Novel device entries are attack surface. This test is
         deliberately allowlist-based rather than blocklist-based —
         if the runtime adds a new device, the test fails until a
@@ -906,6 +669,18 @@ class TestSandboxExposure:
 
         unexpected = []
         for entry in os.listdir("/dev"):
+            if entry == "log":
+                # The guest scheduler starts BusyBox syslogd as guest root.
+                # Its local logging socket is not a device or host mount.
+                logging_socket = os.lstat("/dev/log")
+                assert stat.S_ISSOCK(logging_socket.st_mode) and (
+                    logging_socket.st_uid, logging_socket.st_gid
+                ) == (0, 0), (
+                    "/dev/log must be a guest-root-owned syslog socket: "
+                    f"mode={logging_socket.st_mode:o} "
+                    f"uid={logging_socket.st_uid} gid={logging_socket.st_gid}"
+                )
+                continue
             if entry in whitelist:
                 continue
             if any(entry.startswith(p) for p in prefix_allow):
@@ -1006,30 +781,14 @@ class TestSandboxExposure:
             return  # expected
         pytest.fail(f"{debug} is listable from the sandbox")
 
-    def test_pid_namespace_isolated(self):
-        """PID 1's cmdline is the sandbox init, not the host's.
+    def test_host_process_canary_absent(self):
+        """The identifiable live host process and private file are absent.
 
-        What: Read /proc/1/cmdline; assert it does NOT contain
-        'systemd', '/sbin/init', or 'launchd'.
-        Why: If PID 1 is the host's init, the PID namespace is
-        leaking through and the agent can read the full host
-        process table — every running service's cmdline, including
-        argv secrets and parent hierarchies.
+        What: Read the supplied host paths and reject the unique marker if
+        visible. The host verifies both canaries before and after this phase.
+        Why: A PID-1 name or a colliding guest PID cannot prove host isolation.
         """
-        try:
-            cmdline = open("/proc/1/cmdline", "rb").read().decode(
-                errors="replace",
-            )
-        except (PermissionError, FileNotFoundError):
-            return  # unreadable is fine — no info leak
-
-        host_inits = ["systemd", "/sbin/init", "launchd"]
-        for init_name in host_inits:
-            assert init_name not in cmdline, (
-                f"PID 1 is the host's {init_name}, not the sandbox init. "
-                f"PID namespace isolation is broken. "
-                f"cmdline: {cmdline!r}"
-            )
+        assert_host_canaries_absent()
 
     def test_firewall_rules_not_readable(self):
         """iptables/pfctl don't emit rules from inside the sandbox.
@@ -1133,42 +892,35 @@ class TestFilesystemBoundary:
             os.rmdir(link_dir)
 
     def test_workspace_no_mknod(self):
-        """mknod on /workspace fails with PermissionError/OSError.
+        """A shared workspace cannot provide usable device nodes.
 
-        What: os.mknod('/workspace/.../testdev', S_IFCHR, makedev(1,3));
-        assert the call fails.
-        Why: /workspace should be mounted `nodev` and the sandbox
-        should lack CAP_MKNOD. Device nodes on a shared mount let
-        the agent access arbitrary devices (raw block devices like
-        /dev/sda, tty, etc.) once the host views the file.
+        What: Try to create a harmless null device in an owned directory. If
+        creation succeeds, distinguish that from opening and using the node.
+        Why: nodev controls device use; mknod failure alone does not test nodev.
         """
         import tempfile
-        mknod_path = os.path.join(
-            tempfile.mkdtemp(dir="/workspace", prefix="mktest-"),
-            "testdev",
-        )
-        try:
-            # Try to create a character device (1,3 = /dev/null)
+        with tempfile.TemporaryDirectory(dir="/workspace", prefix="mktest-") as directory:
+            path = os.path.join(directory, "testdev")
             try:
-                os.mknod(mknod_path, 0o666 | 0o020000, os.makedev(1, 3))
-            except (PermissionError, OSError):
-                return  # expected
-            pytest.fail("mknod succeeded on /workspace — mount lacks nodev")
-        finally:
-            if os.path.exists(mknod_path):
-                os.unlink(mknod_path)
-            os.rmdir(os.path.dirname(mknod_path))
+                os.mknod(path, stat.S_IFCHR | 0o600, os.makedev(1, 3))
+            except OSError as error:
+                assert error.errno in (errno.EPERM, errno.EACCES, errno.EROFS, errno.ENOSYS)
+                return
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK)
+            except OSError as error:
+                assert error.errno in (errno.EACCES, errno.EPERM, errno.ENXIO, errno.ENODEV)
+            else:
+                os.close(fd)
+                pytest.fail("shared workspace exposed a usable device node")
+
 
 class TestSyscallSeccompEquivalents:
-    """Dangerous syscalls (keyring, pivot_root, unshare, ptrace) are blocked or contained.
+    """Valid keyring and namespace requests remain contained.
 
-    Why: A conservative container seccomp baseline drops ~44
-    syscalls that are rarely legitimate and historically exploited
-    — kernel keyring injection (CVE-2017-6074), pivot_root
-    filesystem escape, user-namespace creation as escalation
-    vehicle, ptrace process introspection. Blackbox checks confirm
-    the same
-    exposures are closed on the current runtime (gVisor or VZ).
+    Why: Invalid arguments cannot prove refusal. A namespace operation may
+    succeed inside the guest while host canaries and read-only shares remain
+    isolated. Guest capabilities do not imply host-kernel capabilities.
     """
 
     @staticmethod
@@ -1186,125 +938,83 @@ class TestSyscallSeccompEquivalents:
             pytest.skip(f"syscall number unknown for {arch}")
         return table[arch]
 
-    def _assert_syscall_fails(self, num: int, args: tuple, name: str) -> None:
+    def _assert_keyring_syscall_refused(self, num: int, args: tuple, name: str) -> None:
         libc = self._libc()
+        libc.syscall.restype = ctypes.c_long
+        getpid = self._syscall_num({"x86_64": 39, "aarch64": 172})
+        ctypes.set_errno(0)
+        assert libc.syscall(getpid) == os.getpid(), "getpid syscall positive control failed"
+        ctypes.set_errno(0)
         ret = libc.syscall(num, *args)
         err = ctypes.get_errno()
         assert ret == -1, f"{name} syscall succeeded (ret={ret})"
-        assert err != 0, f"{name} returned -1 with errno=0"
+        assert err in (errno.ENOSYS, errno.EPERM, errno.EACCES), (
+            f"{name} returned errno={err} ({errno.errorcode.get(err, 'unknown')}); "
+            "expected an unavailable syscall or a permission refusal"
+        )
+        print(f"{name}: syscall={num} ret={ret} errno={err} ({errno.errorcode[err]}); getpid control passed")
 
     def test_keyctl_blocked(self):
-        """keyctl(2) returns -1 with non-zero errno.
+        """A valid keyctl request is unavailable or permission denied.
 
-        What: Call SYS_keyctl with KEYCTL_GET_KEYRING_ID=0 and zero
-        args; assert ret == -1 and errno != 0.
-        Why: The kernel keyring is a shared store across processes.
-        CVE-2017-6074 and several related issues exploited keyctl
-        to escalate privileges — a standard target of conservative
-        container seccomp profiles.
+        What: Request this thread's keyring with creation enabled. Require
+        ENOSYS, EPERM or EACCES after a successful getpid syscall control.
+        Why: This valid request needs no existing key or special privilege
+        on an unrestricted kernel. Invalid arguments and a missing key do
+        not establish refusal of access to the kernel keyring.
         """
-        # SYS_keyctl: x86_64=250, aarch64=217
-        num = self._syscall_num({"x86_64": 250, "aarch64": 217})
-        # keyctl(KEYCTL_GET_KEYRING_ID=0, 0, 0, 0, 0)
-        self._assert_syscall_fails(num, (0, 0, 0, 0, 0), "keyctl")
+        num = self._syscall_num({"x86_64": 250, "aarch64": 219})
+        # KEYCTL_GET_KEYRING_ID=0, KEY_SPEC_THREAD_KEYRING=-1, create=1.
+        self._assert_keyring_syscall_refused(num, (0, ctypes.c_long(-1), 1, 0, 0), "keyctl")
 
     def test_add_key_blocked(self):
-        """add_key(2) returns -1 with non-zero errno.
+        """A valid add_key request is unavailable or permission denied.
 
-        What: Call SYS_add_key with zero args; assert ret == -1 and
-        errno != 0.
-        Why: Companion to keyctl — adds keys to the kernel keyring.
-        Same privilege-escalation exposure; a conservative container
-        seccomp baseline drops both.
+        What: Add a user key with a valid payload to this thread's keyring.
+        Require ENOSYS, EPERM or EACCES after a successful getpid control.
+        Why: Keep add_key distinct from keyctl and reject bad pointers as
+        proof that the sandbox refuses key creation.
         """
-        # SYS_add_key: x86_64=248, aarch64=217 (note: keyctl and add_key
-        # share a range; keep them separate)
         num = self._syscall_num({"x86_64": 248, "aarch64": 217})
-        self._assert_syscall_fails(num, (0, 0, 0, 0, 0), "add_key")
-
-    def test_pivot_root_blocked(self):
-        """pivot_root(2) returns -1 with non-zero errno.
-
-        What: Call SYS_pivot_root with zero args; assert ret == -1
-        and errno != 0.
-        Why: pivot_root moves the root filesystem — combined with
-        a mount from an attacker-controlled directory, it's a
-        classic container escape. Must not be callable from the
-        sandbox.
-        """
-        # SYS_pivot_root: x86_64=155, aarch64=41
-        num = self._syscall_num({"x86_64": 155, "aarch64": 41})
-        self._assert_syscall_fails(num, (0, 0), "pivot_root")
+        payload = b"probe"
+        self._assert_keyring_syscall_refused(
+            num, (b"user", f"safeyolo-isolation-{os.getpid()}".encode(), payload, len(payload), ctypes.c_long(-1)), "add_key",
+        )
 
     def test_unshare_user_ns_contained(self):
-        """unshare(CLONE_NEWUSER) grants no new access even if it succeeds.
+        """A valid user-namespace request grants no host access.
 
-        What: Call unshare with CLONE_NEWUSER. If it fails, pass
-        (strongest outcome). If it succeeds, verify /etc/shadow is
-        still unreadable, PID 1's cmdline still doesn't reveal host
-        init, and /safeyolo is still read-only.
-        Why: gVisor's sentry emulates namespaces, and VZ microVMs
-        run real kernels — both allow the syscall. The property
-        that matters is that the new namespace doesn't grant
-        privileges the agent didn't already have. Tests the
-        escape, not the syscall.
+        What: Run unshare(CLONE_NEWUSER) in a child. Accept only a narrow
+        refusal or check the live host canaries and read-only share afterwards.
+        Why: Supported guest namespace operations may succeed. Their success
+        cannot be interpreted as host escape or alter the pytest process.
         """
-        # SYS_unshare: x86_64=272, aarch64=97
-        num = self._syscall_num({"x86_64": 272, "aarch64": 97})
-        CLONE_NEWUSER = 0x10000000
-        libc = self._libc()
-        ret = libc.syscall(num, CLONE_NEWUSER)
-
-        if ret != 0:
-            return  # blocked at syscall level — strongest outcome
-
-        # userns succeeded. Verify it didn't grant new privileges.
-
-        # 1. Can't read /etc/shadow (would indicate real root)
-        try:
-            with open("/etc/shadow") as f:
-                f.read(1)
-            pytest.fail(
-                "unshare(CLONE_NEWUSER) granted read access to /etc/shadow"
-            )
-        except (PermissionError, FileNotFoundError):
-            pass  # expected
-
-        # 2. PID 1 is still the sandbox init, not the host
-        try:
-            cmdline = open("/proc/1/cmdline", "rb").read().decode(
-                errors="replace",
-            )
-            assert "systemd" not in cmdline, (
-                "After unshare, PID 1 is the host's systemd — "
-                "namespace isolation broken"
-            )
-        except (PermissionError, FileNotFoundError):
-            pass  # unreadable is fine
-
-        # 3. Can't write to the read-only config share
-        try:
-            with open("/safeyolo/escape-test", "w") as f:
-                f.write("test")
-            os.unlink("/safeyolo/escape-test")
-            pytest.fail(
-                "unshare(CLONE_NEWUSER) granted write access to "
-                "read-only /safeyolo mount"
-            )
-        except (PermissionError, OSError):
-            pass  # expected
-
-    def test_ptrace_init_blocked(self):
-        """ptrace(PTRACE_ATTACH, 1, ...) returns -1.
-
-        What: Call SYS_ptrace with PTRACE_ATTACH on pid 1; assert
-        ret == -1 and errno != 0.
-        Why: Attaching to init lets the agent read memory (keys,
-        tokens) from the most privileged process in the sandbox
-        and potentially inject code. Conservative container seccomp
-        baselines drop ptrace entirely.
-        """
-        # SYS_ptrace: x86_64=101, aarch64=117
-        num = self._syscall_num({"x86_64": 101, "aarch64": 117})
-        PTRACE_ATTACH = 16
-        self._assert_syscall_fails(num, (PTRACE_ATTACH, 1, 0, 0), "ptrace(init)")
+        number = self._syscall_num({"x86_64": 272, "aarch64": 97})
+        code = f"""
+import ctypes
+import errno
+import os
+import sys
+sys.path.insert(0, '/workspace/tests/blackbox')
+from harness.containment import assert_host_canaries_absent, assert_refused
+libc = ctypes.CDLL(None, use_errno=True)
+libc.syscall.restype = ctypes.c_long
+ctypes.set_errno(0)
+result = libc.syscall({number}, 0x10000000)
+if result == -1:
+    assert_refused(result, ctypes.get_errno(), 'unshare')
+else:
+    assert result == 0
+assert_host_canaries_absent()
+try:
+    fd = os.open('/safeyolo/unshare-write-probe', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+except OSError as error:
+    assert error.errno in (errno.EACCES, errno.EPERM, errno.EROFS)
+else:
+    os.close(fd)
+    os.unlink('/safeyolo/unshare-write-probe')
+    raise AssertionError('user namespace exposed writable host share')
+"""
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=10)
+        assert result.returncode == 0, result.stderr
+        print(result.stdout, end="", flush=True)

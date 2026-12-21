@@ -10,8 +10,8 @@
 set -euo pipefail
 umask 077
 
-: "${SAFEYOLO_AGENT_NAME:?must be run via 'safeyolo agent add/run --host-script'}"
-: "${SAFEYOLO_AGENT_HOME:?must be run via 'safeyolo agent add/run --host-script'}"
+: "${SAFEYOLO_AGENT_NAME:?run via agent create/configure --host-script (see HOST_SCRIPT_GUIDE.md)}"
+: "${SAFEYOLO_AGENT_HOME:?run via agent create/configure --host-script (see HOST_SCRIPT_GUIDE.md)}"
 
 AGENT_HOME="$SAFEYOLO_AGENT_HOME"
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -22,8 +22,8 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 # fetched by exact package/version, checked against the published integrity,
 # and only then installed with lifecycle scripts disabled.
 PI_PACKAGE="@earendil-works/pi-coding-agent"
-PI_VERSION="0.85.0"
-PI_INTEGRITY="sha512-INxVkLAVfAMju5MojJpmyu/0bMP+r+ffZuS7UqVv32E2JwHBRbcHfELDfmFNvapEbgYfKN2r9OYO1p3TqDBR+g=="
+PI_VERSION="1.10.0"
+PI_INTEGRITY="sha512-9300XHCA+1ZeRH8QeDhA2JVKhDhRAtyUZ5/goIzDMy0dfmNH+K4/wtLZczrSy10KyULW3c2a6E8XLmHqr6rArg=="
 
 # The script never reads any host Pi path. The only host-side filesystem work
 # is SafeYolo's own baseline and the native read-only skill link.
@@ -79,19 +79,13 @@ pi_validate_launcher_destination ||
 if [ "${SAFEYOLO_PI_COORD_SUPERVISOR:-0}" = "1" ]; then
     : "${SAFEYOLO_FACTORY_SNAPSHOT:?set the approved factory snapshot}"
     : "${SAFEYOLO_FACTORY_ROLE:?set the role bound by the factory snapshot}"
-    supervisor_src="$SCRIPT_DIR/codex-coord-supervisor.py"
+    # Shared context has already staged the checked runtime and set coord_host.
     extension_src="$SCRIPT_DIR/pi-coord-extension.ts"
-    [ -f "$supervisor_src" ] || pi_fail "factory supervisor source is missing"
     [ -f "$extension_src" ] || pi_fail "Pi Coord extension source is missing"
-    install -m 0755 "$supervisor_src" \
-        "$AGENT_HOME/.safeyolo/codex-coord-supervisor.py"
-    python3 "$SCRIPT_DIR/lib/stage-factory-supervisor.py" \
-        "$AGENT_HOME/.safeyolo/codex-coord-supervisor.json" \
+    "$coord_host" factory-stage \
+        "$AGENT_HOME/.safeyolo/coord-supervisor.json" \
         "$AGENT_HOME/.safeyolo/AGENTS.md" \
-        "$SAFEYOLO_AGENT_NAME" \
-        "$SAFEYOLO_FACTORY_SNAPSHOT" \
-        "$SAFEYOLO_FACTORY_ROLE" \
-        pi
+        "$SAFEYOLO_AGENT_NAME" "$SAFEYOLO_FACTORY_SNAPSHOT" "$SAFEYOLO_FACTORY_ROLE" pi
     install -d -m 0700 "$AGENT_HOME/.pi/agent/extensions"
     _stage_validate_dir_metadata "$AGENT_HOME/.pi/agent/extensions"
     install -m 0600 "$extension_src" \
@@ -108,8 +102,8 @@ set -euo pipefail
 : "${SAFEYOLO_PI_NODE_SPEC:=node@22.19.0}"
 : "${SAFEYOLO_PI_PREFIX:=$HOME/.local}"
 PI_PACKAGE="@earendil-works/pi-coding-agent"
-PI_VERSION="0.85.0"
-PI_INTEGRITY="sha512-INxVkLAVfAMju5MojJpmyu/0bMP+r+ffZuS7UqVv32E2JwHBRbcHfELDfmFNvapEbgYfKN2r9OYO1p3TqDBR+g=="
+PI_VERSION="1.10.0"
+PI_INTEGRITY="sha512-9300XHCA+1ZeRH8QeDhA2JVKhDhRAtyUZ5/goIzDMy0dfmNH+K4/wtLZczrSy10KyULW3c2a6E8XLmHqr6rArg=="
 PI_MIN_NODE="22.19.0"
 
 export MISE_DATA_DIR="${MISE_DATA_DIR:-$HOME/.mise}"
@@ -351,23 +345,7 @@ exec "$pi_bin" "${args[@]}" "$@"
 EOF
 install -m 0755 "$pi_launcher_tmp" "$AGENT_HOME/.safeyolo-interactive-command"
 if [ "${SAFEYOLO_PI_COORD_SUPERVISOR:-0}" = "1" ]; then
-    python3 - "$pi_launcher_tmp" <<'PY'
-import sys
-
-path = sys.argv[1]
-with open(path) as handle:
-    body = handle.read()
-interactive = 'exec "$pi_bin" "${args[@]}" "$@"\n'
-supervised = (
-    'export SAFEYOLO_PI_BIN="$pi_bin"\n'
-    'exec python3 "$HOME/.safeyolo/codex-coord-supervisor.py" '
-    '-- "${args[@]}" "$@"\n'
-)
-if body.count(interactive) != 1:
-    raise SystemExit("pi-host-setup: cannot install the supervised foreground command")
-with open(path, "w") as handle:
-    handle.write(body.replace(interactive, supervised))
-PY
+    "$coord_host" supervised-launcher "$pi_launcher_tmp" pi
 fi
 chmod 700 "$pi_launcher_tmp"
 pi_validate_launcher_destination ||

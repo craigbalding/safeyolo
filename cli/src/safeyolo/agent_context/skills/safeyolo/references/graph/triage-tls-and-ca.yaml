@@ -43,7 +43,7 @@ nodes:
   - id: sym.tls_handshake_reset
     kind: symptom
     label: "TLS handshake times out or resets before ANY response"
-    detail: "Distinct from cert failure -- this is either the proxy not reachable or the client bypassing the proxy."
+    detail: "The reset alone cannot identify the failing hop or the cause."
     keywords: ["handshake timeout", "handshake reset", "connection refused", "connect timeout"]
     source: authored
 
@@ -54,6 +54,18 @@ nodes:
     source: authored
 
   # ---- Evidence --------------------------------------------------------
+  - id: ev.tls_explain
+    kind: evidence
+    label: "Read /explain for this agent's matching request or CONNECT ID"
+    detail: "Check route, stage and category. A CONNECT 200 can precede a failed handshake."
+    source: proxy/src/audit/diagnostic/server.rs
+
+  - id: con.tls_hop
+    kind: conclusion
+    label: "Follow the scoped transport diagnosis for the recorded hop"
+    detail: "Keep client trust, local certificate setup and upstream validation separate. A generic handshake failure alone cannot identify a certificate fault."
+    source: proxy/src/audit/diagnostic/server.json
+
   - id: ev.tls_check_ca_file_present
     kind: evidence
     label: "test -r /usr/local/share/ca-certificates/safeyolo.crt (SafeYolo intermediate CA present in guest)"
@@ -87,7 +99,7 @@ nodes:
 
   - id: ev.tls_check_agent_api_health
     kind: evidence
-    label: "Read /app/agent_token fresh; pipe the Authorization header to curl -sS --header @- http://_safeyolo.proxy.internal/health -- if THIS fails the proxy is unreachable"
+    label: "Read /app/agent_token fresh; pipe the Authorization header to curl -sS --header @- http://_safeyolo.proxy.internal/health and record whether the Agent API replied"
     source: authored
 
   - id: ev.check_client_updates_upstream
@@ -123,9 +135,9 @@ nodes:
     label: "Client is bypassing the proxy (missing/wrong HTTPS_PROXY, hardcoded direct connect)"
     source: authored
 
-  - id: cls.tls_proxy_unreachable
+  - id: cls.tls_health_unverified
     kind: classification
-    label: "The proxy socket path is broken (Agent API health also fails)"
+    label: "Agent API health could not be confirmed. The failing hop is unknown."
     source: authored
 
   - id: cls.tls_client_library_bug
@@ -162,7 +174,7 @@ nodes:
 
   - id: ask.tls_agent_diag
     kind: operator_ask
-    label: "Ask operator to run `safeyolo agent diag <name>` -- Agent API being unreachable points at the socket/attribution path"
+    label: "Ask operator to run `safeyolo agent diagnostics <name>` -- inspect runtime and proxy attachment separately"
     source: authored
 
   - id: ask.tls_doctor
@@ -202,9 +214,14 @@ edges:
   - {from: sym.tls_curl_ok_python_fails,   to: ev.tls_check_python_env,       kind: next_check}
 
   # Agent API health -> proxy reachability decision
-  - {from: ev.tls_check_agent_api_health, to: cls.tls_proxy_unreachable, kind: implies, when: "health call itself fails / times out"}
-  - {from: ev.tls_check_agent_api_health, to: ev.tls_check_ca_file_present, kind: next_check, when: "health call succeeds"}
-  - {from: cls.tls_proxy_unreachable,     to: ask.tls_agent_diag, kind: escalates_to}
+  - {from: ev.tls_check_agent_api_health, to: cls.tls_health_unverified, kind: implies, when: "health call itself fails / times out"}
+  - {from: ev.tls_check_agent_api_health, to: ev.tls_explain, kind: next_check, when: "health call succeeds and a request or CONNECT ID is available"}
+  - {from: ev.tls_explain, to: con.tls_hop, kind: implies, when: "matching transport.* diagnosis"}
+  - {from: ev.tls_explain, to: ev.tls_check_ca_file_present, kind: next_check, when: "no conclusive match and the client reported a trust error"}
+  - {from: ev.tls_explain, to: ask.tls_agent_diag, kind: escalates_to, when: "evidence unavailable or conflicting and no client trust error"}
+  - {from: ev.tls_check_agent_api_health, to: ev.tls_check_ca_file_present, kind: next_check, when: "health call succeeds without a request or CONNECT ID and the client reported a trust error"}
+  - {from: ev.tls_check_agent_api_health, to: ask.tls_doctor, kind: escalates_to, when: "health call succeeds without a request or CONNECT ID and the client reported a generic handshake failure"}
+  - {from: cls.tls_health_unverified,     to: ask.tls_agent_diag, kind: escalates_to}
 
   # CA present but bundle not regenerated
   - {from: ev.tls_check_ca_file_present,        to: ev.tls_check_system_ca_bundle_updated, kind: next_check, when: "safeyolo.crt is present on disk"}

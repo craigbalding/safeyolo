@@ -47,10 +47,12 @@ LaunchServices, or control of other VM/container runtimes.
   or recovers the login shell and SSH configuration together.
 - [check-account.c](check-account.c) supplies the native account/ACL preflight.
 - The normal client route uses OpenSSH and `socat`. The optional
-  [configure-client](configure-client) and [ssh-via-proxy.py](ssh-via-proxy.py)
+  [configure-client](configure-client) and [native SSH CONNECT command](../../proxy/coord-client/src/ssh_proxy.rs)
   provide the alternative Python client setup described below.
 - [probe.py](probe.py) exercises representative workloads and denied operations
   against operator-created disposable fixtures.
+- [test-boundary.py](test-boundary.py) and [boundary-helper.m](boundary-helper.m)
+  exercise execution services with unique, owned jobs and signed test bundles.
 - [VALIDATION.md](VALIDATION.md) records the tested versions, results, source
   hashes, and remaining limitations.
 
@@ -73,9 +75,96 @@ The signed shell launcher uses the hardened runtime without library-injection en
 Keep its parent directories, profile, session script, and authorized keys outside
 the writable home. Do not add user-writable dynamic libraries to the shell-launcher binary.
 
+## Delegated and deferred execution
+
+**Delegated execution** asks a host service to run code outside the caller's
+process tree. **Deferred execution** writes a file an unsandboxed consumer
+executes later. Direct children inherit Seatbelt. An existing host watcher
+does not acquire the caller's profile when the caller changes a file.
+
+```text
+confined agent → direct children → inherited Seatbelt
+       |
+       +→ writes files → later host consumer → protect this handoff
+```
+
+The baseline explicitly denies launchd job creation, LaunchServices open requests,
+AppleEvents, and the observed ServiceManagement broker `com.apple.xpc.smd`.
+Other Mach services remain denied by default. Writes under `Library/LaunchAgents`
+and replacement of its `Library` parent are denied. Setup requires real
+directories at those paths, not aliases. Ordinary rc files, project metadata,
+tools and caches remain writable.
+
+Cron and at/batch use `/private/var/at` on the tested release; `/usr/lib/cron` is
+an alias. Its explicit write denial does not depend on atrun being disabled.
+Protecting the spool does not protect code named by an existing job.
+
+On macOS 26.6.2, confined `launchctl kickstart` started an operator-created test
+job outside Seatbelt despite `deny job-creation`. Changing that job to attach
+a protected profile before executing its writable helper restored the tested
+file boundary. See the [execution-boundary results](VALIDATION.md#execution-boundary-hardening-2026-10-20).
+A deny on the `launchctl` filename would leave its service request available
+to other callers.
+
+## External-consumer review
+
+Before enabling the account, use the trusted Mac administrator terminal. For
+each host consumer of agent-writable files, apply one of these dispositions:
+
+1. Run the consumer through the same Seatbelt entry before it reads controlled code.
+2. Protect all executable and configuration inputs it consumes from agent writes.
+3. Explicitly neutralize executable configuration before use.
+
+A protected executable or plist is insufficient when its scripts, interpreter,
+working directory, environment, hooks or project configuration remain writable.
+Review consumers under other users too, when they read this home or workspace.
+Unknown consumers remain unverified.
+
+From this contribution directory, `sudo ./configure-ssh --check` reports known
+account state without activating SSH changes. It rejects an existing crontab,
+reports account-owned at/batch jobs and atrun's observed state, lists account
+processes, and identifies standard launchd plists naming the account or home.
+It names user/GUI domains to inspect for jobs without plists on disk. Missing
+or unreadable domains are unverified. These are review inputs, not a complete audit.
+
+For the default account, first get its UID with `id -u sy-agent`. Replace `502`
+in these examples with that result. Run from the same administrator terminal:
+
+```sh
+sudo crontab -l -u sy-agent
+sudo atq
+sudo launchctl print user/502
+sudo launchctl print gui/502
+sudo launchctl print system/com.apple.atrun
+sudo launchctl print-disabled system
+sudo sfltool dumpbtm
+```
+
+Check login/background items, local build/watch daemons, package helpers and
+operator-created schedulers. Check host IDE/Git integrations, interpreter
+discovery and project task/hook runners. Check console, GUI, automatic login
+and remote IDE entries: writable rc files become host code if a shell starts
+before confinement. Keep the account password outside the agent.
+
+Pillar's [sandbox escape research](https://www.pillar.security/blog/the-week-of-sandbox-escapes)
+describes writable environments, Git metadata and task/hook inputs consumed
+outside agent sandboxes. [Beltdown](https://www.accomplish.ai/blog/beltdown-escaping-the-claude-code-sandbox/)
+describes unsandboxed harness Git commands honoring writable configuration.
+A list of names such as `.git`, `.venv` or `.vscode` cannot cover this behavior.
+
+Stop or change only an identified unsafe job through its owner. Stop pre-existing
+unconfined shells and tmux servers; changing the login shell does not confine
+them. Inspect the account's crontab before explicitly removing it or choosing
+another dedicated account. The helper does not remove jobs or operator data.
+
+After applying the required dispositions, pass `--reviewed-consumers` to
+`configure-ssh`. This confirms your review for that setup invocation. It does
+not bypass crontab or path checks, change host consumers, or audit arbitrary
+code. Recheck affected consumers when adding host automation or another entry.
+
 ## SSH identities
 
-SafeYolo's existing `vm_ssh_key` serves the operator-to-guest connection. Its
+SafeYOLO's existing `vm_ssh_key` serves the operator-to-guest connection. Its
 default host location is `~/.safeyolo/data/vm_ssh_key`, with a `.pub` companion;
 `SAFEYOLO_CONFIG_DIR` can change the configuration root. The guest receives its
 public half in `~/.ssh/authorized_keys`. Keep that operator private key on the
@@ -135,8 +224,9 @@ before changing admission.
 Before converting an existing account, stop its unconfined shells and tmux
 servers. Changing the login shell does not confine already-running processes.
 Keep the account password outside the agent and review any personal credentials
-or other login paths associated with the account. The helper does not perform
-that review or terminate sessions.
+or other login paths associated with the account. The helper supplies the
+[external-consumer checks](#external-consumer-review); the operator completes
+the review. The helper does not terminate sessions or audit personal credentials.
 
 ## Remote Login troubleshooting
 
@@ -190,6 +280,24 @@ It does not create an account, remove privileges, enable Remote Login, change
 its allowed-user group, terminate processes, or audit personal credentials and
 other login paths.
 
+The checker also rejects an existing account crontab and reports account-owned
+at/batch jobs. It creates `Library` as the account if absent, including during
+`--check`, then checks `Library` and any `LaunchAgents` directory without following
+symlinks. It inspects existing files throughout `LaunchAgents` before activation.
+Hardlinks share file contents and permissions across all their names. If the
+account can change a multiply-linked file, including its attributes or
+permissions, setup refuses and names that file. Resolve the extra links or
+protect the shared file from account changes, then rerun the check. Read-only
+mode alone is insufficient when the account owns the file and can restore write
+access. File symlinks may point inside the protected directory. An outside
+target and all its parents must resist account changes under the existing kernel
+permission checks. Unresolved or uninspectable inputs refuse activation.
+
+Creating `Library` is the only home-directory preparation in preflight. No
+existing home entry is removed or replaced. Complete the
+[external-consumer review](#external-consumer-review) before confirming it with
+`--reviewed-consumers`.
+
 The helper stages preflight files and compiles [check-account.c](check-account.c)
 using Command Line Tools under root's private home, before trusting the selected
 configuration directory. It moves the backup beside that configuration only
@@ -221,6 +329,7 @@ boundary. Home-installed tools execute only after normal confinement attaches.
 After installing the launcher files, the guide runs [configure-ssh](configure-ssh).
 The helper owns the login-shell and SSH-configuration transition together.
 `--check` performs preflight and candidate validation without activating either.
+It can create the account's missing `Library` directory as described above.
 Launcher files and authorized keys are installed separately in README step 2.
 
 | Stage | Behaviour |
@@ -279,21 +388,24 @@ launcher while the account still uses it as its login shell. Interrupted power o
 
 ## Approved SSH route
 
-**On the SafeYolo proxy host, use the operator's normal account with its
-configured SafeYolo CLI, from any directory.** Choose the Mac's reachable host
+**On the SafeYOLO proxy host, use the operator's normal account with its
+configured SafeYOLO CLI, from any directory.** Choose the Mac's reachable host
 and SSH port as seen **by the proxy**. `127.0.0.1` means the proxy host; use it only
-when SSH runs there. Obtain the client agent's SafeYolo name from its operator
+when SSH runs there. Obtain the client agent's SafeYOLO name from its operator
 configuration. This grant permits that agent's CONNECT requests to that endpoint
 and uses the global rate budget. It updates an existing matching endpoint entry.
 
 Replace `mac.example.net`, `22`, and `client-agent` below with the destination
-host, SSH port, and SafeYolo agent name you selected:
+host, SSH port, and SafeYOLO agent name you selected:
 
 ```sh
-safeyolo policy host add mac.example.net --port 22 --agent client-agent
+safeyolo policy check reviewed-policy.toml
+safeyolo policy apply reviewed-policy.toml
 ```
 
-The CLI reports its policy update/reload result. Use these same host and port
+Prepare reviewed-policy.toml with the existing policy plus an agent-scoped
+`[agents.client-agent.hosts."mac.example.net:22"]` entry containing
+`egress = "allow"`. The CLI reports validation and apply results. Use these same host and port
 values with `configure-ssh --host` and `--port` on your Mac. That command reads
 the host public key from the selected daemon's `HostKey` files and includes it
 in the client instructions. Copy that output from your Mac; do not substitute
@@ -302,7 +414,7 @@ an unverified `ssh-keyscan` result.
 ## Client proxy options
 
 The README uses OpenSSH with a `socat` HTTP CONNECT transport. The standard
-SafeYolo guest image includes `socat`. The generated client configuration uses
+SafeYOLO guest image includes `socat`. The generated client configuration uses
 `http://127.0.0.1:8080`; for another HTTP proxy, substitute the host and
 `proxyport` from the client's configured `HTTPS_PROXY` or `HTTP_PROXY` URL.
 This transport connects only through that proxy. OpenSSH checks the Mac's
@@ -316,38 +428,39 @@ the operator because the Mac cannot infer how the proxy reaches it.
 
 `socat` reports a denied CONNECT as `Forbidden` (HTTP 403), and an approval
 request as `Precondition Required` (HTTP 428). For approval, the operator runs
-`safeyolo watch` or uses Commander, then the client retries. For a denial,
+`safeyolo inspect` or uses Commander, then the client retries. For a denial,
 inspect the applicable policy. SSH traffic needs no `ignore_hosts` or TCP
 inspection exemption. CONNECT admission is policy checked; SSH encrypts the
 subsequent session contents.
 
-### Optional Python client
+### Native HTTP(S) client
 
-For a proxy URL using `https://`, or to retain automatic proxy URL selection
-and SafeYolo request-ID diagnostics, the previous Python client remains
-available. It requires Python 3.9 or newer and both
-[configure-client](configure-client) and [ssh-via-proxy.py](ssh-via-proxy.py)
-together in a directory inside the client agent. It is optional; the `socat`
-setup above requires neither file.
+For automatic configured proxy selection and HTTPS proxy trust, run
+[configure-client](configure-client) directly with Bash; add `--user ACCOUNT`
+for a custom Mac account. It asks for the approved destination, port and
+Ed25519 host-key line. The global SSH configuration and identity key remain
+unchanged; existing managed config and known_hosts are saved as `.before`.
 
-From that directory, run `python3 configure-client`, adding `--user` for a
-custom Mac account. It asks for the approved destination host, port, and the
-Mac's public host-key line beginning with `ssh-ed25519`. If copying from the
-new Mac setup output, omit the leading `seatbelt-mac` host alias.
+An installed host discovers `safeyolo` on PATH. In an ordinarily prepared
+Claude/Codex/Pi guest, it discovers the matching Linux native Coord executable
+at `$HOME/.safeyolo/safeyolo-coord`, staged by the existing native host setup.
+Both dispatch `ssh-proxy HOST PORT` to the same native CONNECT implementation.
+Set `SAFEYOLO_SSH_PROXY_EXECUTABLE` to an explicit executable if needed.
+This takes precedence over `SAFEYOLO_CLI` and automatic discovery.
+Run `configure-client --check` with the same environment to check the selected
+executable's identity and `ssh-proxy` support without reading keys or changing
+client files. Pass the explicit selection through `sudo` when running the root
+account fixture. `sudo` can use a different PATH.
+Do not copy a macOS host binary into a Linux client or a host Admin credential
+into the guest. A missing or incompatible native transport fails preparation;
+there is no Python or direct-network fallback.
 
-The helper reuses and verifies `~/.ssh/id_ed25519_sy_agent{,.pub}`. It writes
-`config`, `known_hosts`, and the Python transport under `~/.ssh/seatbelt-agent/`.
-It validates the key and SSH configuration locally without opening a network
-connection. It saves existing managed files as `.before`; the global SSH
-configuration and identity key remain unchanged. Connect using the same
-`ssh -F` command as in the README.
-
-The Python transport selects `HTTPS_PROXY`, falling back to `HTTP_PROXY`, and
-supports HTTP or HTTPS proxy URLs without embedded credentials. HTTPS proxies
-require TLS 1.2 or newer with certificate and hostname verification using the
-trusted CA environment. It has no direct destination fallback. On rejection,
-it reports the HTTP status, blocker and request ID; a 428 directs the operator
-to the existing approval flow.
+The generated OpenSSH ProxyCommand invokes the selected absolute executable.
+It selects HTTPS_PROXY, then HTTP_PROXY. HTTPS uses the existing configured CA
+trust, TLS 1.2 or newer, certificate and hostname verification. CONNECT
+rejection preserves status, blocker and request-ID diagnostics. OpenSSH still
+verifies the supplied host-key pin and uses only the dedicated known_hosts.
+Byte relay preserves an immediate SSH banner, binary data and half-close.
 
 The Mac's Seatbelt IP restriction applies to processes started by the shell launcher.
 It does not prevent replies over the SSH session already admitted by `sshd`.
@@ -420,14 +533,14 @@ through the same shell launcher.
 
 The baseline contains no IP allowance. To obtain dependencies, either:
 
-1. Fetch them through the coding agent's existing SafeYolo proxy route, then
+1. Fetch them through the coding agent's existing SafeYOLO proxy route, then
    transfer the files into the macOS account; or
 2. Have the operator create one fixed loopback listener outside this account's
-   sandbox, bridged into an existing SafeYolo **per-agent** proxy socket.
+   sandbox, bridged into an existing SafeYOLO **per-agent** proxy socket.
 
 For the second option, **run on the target Mac in a trusted operator terminal,
 from any directory, outside the confined account**. Install `socat` first.
-Choose the existing SafeYolo per-agent proxy socket you intend to expose and
+Choose the existing SafeYOLO per-agent proxy socket you intend to expose and
 ensure loopback TCP port 18080 is available. The command prompts for the socket
 path and starts a foreground listener; leave that terminal open while using it.
 This listener has no client authentication, so account for other local users
@@ -456,7 +569,7 @@ port; it does not resolve a DNS hostname. Choose fresh SSH sessions after editin
 ```
 
 Inside a fresh confined Mac shell, set `HTTP_PROXY` and `HTTPS_PROXY` to
-`http://127.0.0.1:18080`. Transfer and configure the appropriate SafeYolo CA file
+`http://127.0.0.1:18080`. Transfer and configure the appropriate SafeYOLO CA file
 for each tool, including `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, and
 `NODE_EXTRA_CA_CERTS` where applicable. The shell launcher deliberately discards incoming
 client environment; configure these values in the confined account's startup
@@ -486,9 +599,9 @@ narrowing `sysctl-read`. The probe records outside task-info visibility separate
 from the boundaries it requires to pass. This risk acceptance leaves the
 measured limitation and existing policy restrictions unchanged.
 
-## SafeYolo as a worked workload
+## SafeYOLO as a worked workload
 
-Clone or transfer SafeYolo beneath this account's home. Its mutable state,
+Clone or transfer SafeYOLO beneath this account's home. Its mutable state,
 including `~/.safeyolo`, `~/.safeyolo-test`, `~/.local/state/safeyolo`, agent
 homes, overlays and logs, fits the home write rule. Per-agent proxy and shell
 sockets, and the private traffic tmux socket, fit the general home UDS rules.
@@ -509,7 +622,7 @@ The inherited Seatbelt profile still confines the compiler, manifest and build
 children. This flag is not an instruction to run unconfined builds elsewhere.
 
 For Apple Silicon VM work, use the confined Mac account and change to the
-SafeYolo checkout's `vm` directory. Build the Swift package and sign
+SafeYOLO checkout's `vm` directory. Build the Swift package and sign
 `.build/release/safeyolo-vm` using the supplied `safeyolo-vm.entitlements`.
 From that same directory, run `.build/release/safeyolo-vm check`, then prove a
 minimal boot on a physical Apple Silicon host. Inspect denials from a
@@ -531,13 +644,19 @@ These steps apply only when the confined Mac account runs Virtualization.framewo
 and installed policy. Build and run the VM helper through the confined SSH
 entry. The [physical-host acceptance record](VALIDATION.md#optional-vz-workload-acceptance-2026-09-14)
 identifies the tested configuration and its limits.
+The later [execution-boundary acceptance](VALIDATION.md#execution-boundary-acceptance-2026-11-08)
+establishes compatibility of the six #622 denials with VM startup under the
+tested locally adapted profile. It does not enable VZ in the reference template.
 
 ### Optional policy grants
 
 [agent-dev.sb](agent-dev.sb) contains the commented VZ grants and lab share
-paths. VM startup needs the service lookup; VirtioFS also needs the Fuse and
-file-extension grants. The config share is read-only; workspace, status and
-home shares are writable.
+paths. The recorded VM workload used the service lookup; its VirtioFS exports
+also used the Fuse and file-extension grants. The config share is read-only;
+workspace, status and home shares are writable. The
+[public export comparison](VALIDATION.md#public-vz-export-comparison-2026-11-06)
+records access under a different installed profile with home-wide file issuance.
+The comparison without file-issuance grants remains unverified.
 
 The Fuse grant allowed startup to proceed after the observed error
 `Failed to issue Fuse sandbox extension`. The rule selects an extension class;
@@ -627,6 +746,41 @@ Apple's [security command source](https://github.com/apple-oss-distributions/Sec
 documents creation, unlocking and login-keychain registration.
 
 ## Validation and adaptation
+
+### Execution services
+
+Run `python3 test-boundary.py` from this contribution directory on a disposable
+Mac, outside Seatbelt, as a normal test user with no crontab and a working GUI
+launchd domain. Command Line Tools, Python 3.9 or newer, and tmux must already
+be installed. The test creates unique signed bundles, scoped profiles, launchd
+jobs and harmless markers in a fresh home subdirectory. It briefly registers
+its own modern services for positive controls, then unregisters each one.
+It never approves a LaunchDaemon in System Settings or changes login policy.
+
+The test checks registration from outside the sandbox as well as inside it.
+`requiresApproval` is registration, even when `SMAppService.register` returns
+false. Signing errors or an absent service alone are not proof of confinement.
+The test also shows the unsafe existing-job case, corrects that job to attach
+Seatbelt, and checks the helper's parent and actual outside-file access.
+
+On success, expect a final `status: pass` and `fixture_removed` result. On
+failure, keep the printed fixture and identities. Inspect the exact job with
+`launchctl print DOMAIN/LABEL` before any retry. Remove only the verified owned
+job with `launchctl bootout DOMAIN/LABEL`. For modern services, use that fixture's
+`Boundary.app/Contents/MacOS/probe unregister login`, `agent` or `daemon`, then
+verify its corresponding `status`. Inspect an accepted cron/at entry for the
+unique marker before removing that exact test entry. Do not delete an unknown
+job or the test bundle while it remains registered. The script uses these same
+owned cleanup paths; an uncertain or failed cleanup retains the fixture.
+
+This test exercises a scoped process under the supplied profile. It does not
+convert a real account, establish absence of host consumers, or run VZ.
+`test-configure-ssh.sh` covers account setup and real SSH in a disposable test
+account. It requires administrator control and refuses an existing account,
+test UID or fixed entry directory. Do not run it on the active factory account.
+Physical VZ remains a separate workload under the operator's adapted profile.
+
+### Files, networking and developer tools
 
 **Prepare fixtures from the trusted operator session on a disposable Mac.**
 Use a disposable account, a canary file outside its home, and a live loopback

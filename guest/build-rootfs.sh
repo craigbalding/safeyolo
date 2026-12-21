@@ -2,7 +2,7 @@
 #
 # Build the SafeYolo base rootfs from the official Debian trixie OCI image.
 #
-# Pulls docker://debian:trixie via skopeo, unpacks with umoci, apt-installs
+# Pulls a digest-pinned Debian trixie image via skopeo, unpacks with umoci, apt-installs
 # our baseline toolkit inside a chroot, runs rootfs-customize-hook.sh to
 # stamp SafeYolo-specific bits (mise, gh, init stub, sshd config, agent
 # user, package-manager proxy/cache support), then writes two artifacts:
@@ -20,11 +20,11 @@
 # EROFS output was dropped in the unification — gVisor's EROFS-sourced
 # rootfs silently ignores dir= overlay (PR #12337: "EROFS mounts skip
 # gofer-specific processing"), which blocked disk-backed write
-# persistence on Linux. A directory-tree root.path doesn't have that
-# constraint, so Linux now gets the same persistence model as macOS.
+# backing on Linux. A directory-tree root.path allows disk-backed tmpfs, but
+# that temporary upper still disappears on stop. Persistent files need binds.
 #
 # Dependencies (install via the host's package manager):
-#   skopeo umoci e2fsprogs curl
+#   skopeo umoci e2fsprogs curl jq rsync
 #
 set -euo pipefail
 
@@ -50,6 +50,12 @@ if [ "$(uname)" != "Linux" ]; then
     exit 1
 fi
 
+NATIVE_CLI="${SAFEYOLO_NATIVE_CLI:-$(command -v safeyolo || true)}"
+[[ -x "$NATIVE_CLI" ]] || {
+    echo 'Set SAFEYOLO_NATIVE_CLI to the built SafeYolo CLI for canonical guest ownership, ACL and capability normalization.' >&2
+    exit 1
+}
+
 # --- Architecture selection -------------------------------------------------
 HOST_ARCH=$(uname -m)
 case "${ARCH:-$HOST_ARCH}" in
@@ -61,21 +67,17 @@ esac
 # --- Fixed-size ext4 image (matches the historical 2 GiB sparse) ------------
 ROOTFS_SIZE_MB="${ROOTFS_SIZE_MB:-2048}"  # DOC: guest/README.md
 
-# --- Pinned tarballs installed by the customize-hook -----------------------
-MISE_VERSION="${MISE_VERSION:-2026.8.8}"  # DOC: guest/README.md
-MISE_SHA256_ARM64="${MISE_SHA256_ARM64:-6e6e96d319fe274996db5aed691f5398552865e641dc4b6fb6b01d73f4853a17}"
-MISE_SHA256_AMD64="${MISE_SHA256_AMD64:-58edfbdba6d4255b6536a61daeaf3b21f7a059430c789e948c8494ba32d59e1f}"
-
-GH_VERSION="${GH_VERSION:-2.98.0}"  # DOC: guest/README.md
-GH_SHA256_ARM64="${GH_SHA256_ARM64:-cf689084f3a3618f7eae4a2420d335d74626d65f5e594b9828d125d69f800d86}"
-GH_SHA256_AMD64="${GH_SHA256_AMD64:-3b8ac6b30336802fc1a858d7c084e11cdf24ac1a761ca90b68022d7d729208de}"
-
-# --- Debian source image ----------------------------------------------------
-# TODO: replace with `docker://debian:trixie@sha256:<digest>` once we pick a
-# canonical digest to pin. Floating tag is no worse than mmdebstrap's
-# "whatever deb.debian.org has today" — reproducibility has always been
-# a future-work item — but pinning by digest is a strict improvement.
-DEBIAN_IMAGE="${DEBIAN_IMAGE:-docker://debian:trixie}"  # DOC: guest/README.md, contrib/ROOTFS_SCRIPT_GUIDE.md
+# Resolve once for this build. Explicit frozen inputs remain usable offline.
+export SAFEYOLO_GUEST_SRC_DIR="$SCRIPT_DIR"
+source "$SCRIPT_DIR/input-functions.sh"
+if [[ -z ${GUEST_INPUTS:-} ]]; then
+    mkdir -p "$OUTPUT_DIR"
+    GUEST_INPUTS=$(mktemp "$OUTPUT_DIR/inputs.XXXXXX.json")
+    "${SAFEYOLO_BUILD_PYTHON:-python3}" "$SCRIPT_DIR/resolve_inputs.py" resolve \
+        --tools mise gh --base --output "$GUEST_INPUTS"
+    export GUEST_INPUTS
+fi
+guest_rootfs_inputs "$DEB_ARCH"
 
 # --- Helper: `command -v` that also probes /usr/sbin / /sbin --------------
 # Debian packages these binaries into system sbin dirs that aren't on
@@ -90,6 +92,7 @@ command_x() {
 }
 
 # --- Dependency check -------------------------------------------------------
+command_x jq || { echo "Error: jq not installed (required for OCI build provenance)." >&2; exit 1; }
 command_x skopeo || {
     echo "Error: skopeo not installed." >&2
     echo "  Debian/Ubuntu: sudo apt-get install skopeo" >&2
@@ -132,75 +135,37 @@ mkdir -p "$OUTPUT_DIR"
 OUTPUT_EXT4="$OUTPUT_DIR/rootfs-base.ext4"
 OUTPUT_TREE="$OUTPUT_DIR/rootfs-tree"
 
-# Short-circuit only if BOTH artifacts are already present. A partial
-# build can never self-heal otherwise.
-if [ -f "$OUTPUT_EXT4" ] && [ -d "$OUTPUT_TREE" ]; then  # DOC: guest/README.md
-    echo "Rootfs already present:"
-    echo "  $OUTPUT_EXT4"
-    echo "  $OUTPUT_TREE/"
-    echo "Delete them to rebuild."
-    exit 0
-fi
-if [ -f "$OUTPUT_EXT4" ] || [ -d "$OUTPUT_TREE" ]; then
-    echo "Partial build detected. Rebuilding both."
-    sudo rm -rf "$OUTPUT_EXT4" "$OUTPUT_TREE" 2>/dev/null \
-        || rm -rf "$OUTPUT_EXT4" "$OUTPUT_TREE" 2>/dev/null \
-        || true
-fi
+# Existing output is never freshness evidence. Replace only these build outputs.
+sudo -n rm -rf -- "$OUTPUT_EXT4" "$OUTPUT_TREE"
+rm -f -- "$OUTPUT_DIR/build-base.txt"
 
 # --- Download cache ---------------------------------------------------------
 DOWNLOAD_CACHE="$OUTPUT_DIR/.download-cache"
 OCI_CACHE="$DOWNLOAD_CACHE/oci"
 mkdir -p "$DOWNLOAD_CACHE" "$OCI_CACHE"
 
-# Pre-fetch mise + gh tarballs, SHA256-verified. The customize-hook reads
-# MISE_TARBALL / GH_TARBALL and installs the pre-fetched binaries without
-# re-downloading, so rebuilds are fast.
-fetch_pinned() {
-    local label="$1" url="$2" sha="$3" dest="$4"
-    if [ -f "$dest" ]; then
-        if echo "${sha}  $dest" | sha256sum -c - >/dev/null 2>&1; then
-            return 0
-        fi
-        echo "Cached $label has wrong SHA256, re-downloading: $dest" >&2
-        rm -f "$dest"
-    fi
-    echo "--- Fetching $label ($url) ---"
-    curl -fsSL "$url" -o "$dest"
-    echo "${sha}  $dest" | sha256sum -c -
-}
-
-# mise uses "x64" for its amd64 asset, not Debian's "amd64". arm64 matches.
-case "$DEB_ARCH" in
-    amd64) MISE_ARCH=x64 ;;
-    arm64) MISE_ARCH=arm64 ;;
-esac
-MISE_URL="https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-${MISE_ARCH}.tar.gz"
-MISE_TARBALL="$DOWNLOAD_CACHE/mise-v${MISE_VERSION}-linux-${MISE_ARCH}.tar.gz"
-case "$DEB_ARCH" in
-    arm64) _MISE_SHA="$MISE_SHA256_ARM64" ;;
-    amd64) _MISE_SHA="$MISE_SHA256_AMD64" ;;
-esac
-fetch_pinned "mise ${MISE_VERSION} ($DEB_ARCH)" "$MISE_URL" "$_MISE_SHA" "$MISE_TARBALL"
-export MISE_TARBALL
-
-GH_URL="https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${DEB_ARCH}.tar.gz"
-GH_TARBALL="$DOWNLOAD_CACHE/gh_${GH_VERSION}_linux_${DEB_ARCH}.tar.gz"
-case "$DEB_ARCH" in
-    arm64) _GH_SHA="$GH_SHA256_ARM64" ;;
-    amd64) _GH_SHA="$GH_SHA256_AMD64" ;;
-esac
-fetch_pinned "gh ${GH_VERSION} ($DEB_ARCH)" "$GH_URL" "$_GH_SHA" "$GH_TARBALL"
-export GH_TARBALL
-
-MISE_SHA256="$_MISE_SHA"
-GH_SHA256="$_GH_SHA"
-
 # --- Pull the Debian OCI image ---------------------------------------------
+rm -f "$OUTPUT_DIR/build-base.txt"
 OCI_REF="debian-trixie-${DEB_ARCH}"
 echo "=== Pulling $DEBIAN_IMAGE ($DEB_ARCH) via skopeo ==="
+copy_options=()
+if [[ "$DEBIAN_IMAGE" == docker://*@sha256:* ]]; then
+    copy_options+=(--preserve-digests)
+    skopeo --override-arch="$DEB_ARCH" --override-os=linux inspect --config "$DEBIAN_IMAGE" | jq -e --arg arch "$DEB_ARCH" \
+        '.os == "linux" and .architecture == $arch' >/dev/null
+fi
 skopeo --override-arch="$DEB_ARCH" --override-os=linux \
-    copy "$DEBIAN_IMAGE" "oci:$OCI_CACHE:$OCI_REF"
+    copy "${copy_options[@]}" "$DEBIAN_IMAGE" "oci:$OCI_CACHE:$OCI_REF"
+# Record the manifest actually unpacked. Keep contributor transport overrides;
+# only registry inputs can supply the qualified build-base for OCI publication.
+BUILD_BASE=""
+if [[ "$DEBIAN_IMAGE" == docker://*@sha256:* ]]; then
+    base_name=$(skopeo inspect --no-tags --format '{{.Name}}' "$DEBIAN_IMAGE")
+    base_digest=$(jq -er --arg ref "$OCI_REF" \
+        '.manifests[] | select(.annotations["org.opencontainers.image.ref.name"] == $ref) | .digest' \
+        "$OCI_CACHE/index.json")
+    BUILD_BASE="$base_name@$base_digest"
+fi
 
 # --- Unpack ----------------------------------------------------------------
 # umoci layout: bundle/{rootfs,config.json,umoci.json}. We only want rootfs.
@@ -208,12 +173,15 @@ skopeo --override-arch="$DEB_ARCH" --override-os=linux \
 # --rootless=false (equivalent to omitting --rootless) leaves real ownership
 # + xattrs — necessary so mkfs.ext4 -d later reads the tree back correctly.
 # alpine-minimal has the same rationale.
-WORK_DIR="$(mktemp -d -t safeyolo-rootfs.XXXXXX)"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/var/tmp}/safeyolo-rootfs.XXXXXX")"
 cleanup_workdir() {
     if [ -n "$WORK_DIR" ] && [ -d "$WORK_DIR" ]; then
         sudo -n rm -rf "$WORK_DIR" 2>/dev/null \
             || rm -rf "$WORK_DIR" 2>/dev/null \
             || true
+    fi
+    if [[ -n ${TREE_STAGE:-} && -d $TREE_STAGE ]]; then
+        sudo -n rm -rf -- "$TREE_STAGE"
     fi
 }
 trap cleanup_workdir EXIT
@@ -239,11 +207,25 @@ path-include /usr/share/locale/en*
 path-include /usr/share/locale/locale.alias
 NODOC
 
+# Package installation must not start cron/at in the builder's namespace.
+# Restore the base image's policy after installation; runtime service control
+# remains available to guest administrators.
+if sudo test -e "$ROOTFS/usr/sbin/policy-rc.d"; then
+    sudo cp -a "$ROOTFS/usr/sbin/policy-rc.d" "$WORK_DIR/policy-rc.d"
+fi
+sudo mkdir -p "$ROOTFS/usr/sbin"
+sudo rm -f "$ROOTFS/usr/sbin/policy-rc.d"
+sudo tee "$ROOTFS/usr/sbin/policy-rc.d" >/dev/null <<'SERVICE_POLICY'
+#!/bin/sh
+exit 101
+SERVICE_POLICY
+sudo chmod 0755 "$ROOTFS/usr/sbin/policy-rc.d"
+
 # --- Chroot apt-get install ------------------------------------------------
-# debian:trixie OCI is minimal. We need a baseline toolkit that the
-# customize-hook (mise/gh/sshd/useradd/pip3) and the agent runtime
+# debian:trixie OCI is minimal. Keep the packages that the
+# customize-hook (mise/gh/sshd/useradd) and the agent runtime
 # (socat for proxy forwarding, openssh-server for `safeyolo agent shell`)
-# depend on, plus the small developer toolkit agents benefit from.
+# depend on. Language runtimes and development tools are installed on demand.
 #
 # A conventional host resolver is useful when the chroot connects directly.
 # A SafeYolo guest deliberately has no /etc/resolv.conf: its build traffic
@@ -288,36 +270,71 @@ if [ -n "${SSL_CERT_FILE:-}" ] && [ -r "$SSL_CERT_FILE" ]; then
     echo "Staged the build host TLS CA at $SSL_CERT_FILE inside the temporary chroot."
 fi
 
+# Debian OCI images can lack ca-certificates until the first package install.
+# Stage a verified builder CA for HTTPS APT without replacing the guest bundle
+# that ca-certificates will generate. It never enters the packaged artifact.
+BUILD_APT_CA=$("${SAFEYOLO_BUILD_PYTHON:-python3}" -c 'import ssl; print(ssl.get_default_verify_paths().cafile or "")')
+[[ -r "$BUILD_APT_CA" ]] || { echo 'No readable builder TLS CA bundle for APT.' >&2; exit 1; }
+sudo install -D -m 0644 "$BUILD_APT_CA" "$ROOTFS/tmp/safeyolo-build-ca.pem"
+APT_TLS_OPTIONS=(-o Acquire::https::CaInfo=/tmp/safeyolo-build-ca.pem)
+
 echo "=== apt-get update (inside chroot) ==="
-sudo chroot "$ROOTFS" /usr/bin/apt-get update
+# Restrict the default build to the intended signed Trixie suites.
+sudo rm -f "$ROOTFS/etc/apt/sources.list"
+sudo rm -rf "$ROOTFS/etc/apt/sources.list.d"
+sudo mkdir -p "$ROOTFS/etc/apt/sources.list.d"
+sudo tee "$ROOTFS/etc/apt/sources.list.d/debian.sources" >/dev/null <<'APT_SOURCES'
+Types: deb
+URIs: https://deb.debian.org/debian
+Suites: trixie trixie-updates
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: https://deb.debian.org/debian-security
+Suites: trixie-security
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+APT_SOURCES
+sudo chroot "$ROOTFS" /usr/bin/apt-get -o APT::Update::Error-Mode=any update "${APT_TLS_OPTIONS[@]}"
+sudo chroot "$ROOTFS" env DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get -y dist-upgrade "${APT_TLS_OPTIONS[@]}"
+remaining=$(sudo chroot "$ROOTFS" /usr/bin/apt list --upgradable 2>/dev/null)
+if [[ "$remaining" == *$'\n'* ]]; then
+    echo "Inherited Trixie packages remain upgradable: $remaining" >&2
+    exit 1
+fi
 
 echo "=== Installing base packages ==="
-# build-essential is back in the default base. Rationale: under rootless
-# gVisor, the rootfs overlay is memory-backed (dir= is silently ignored),
-# so runtime `apt-get install` lands in the memory upper and vanishes on
-# agent stop. An on-demand install of build-essential would cost ~20–30s
-# of dpkg unpacking on every agent start that needed a compiler. Since
-# the rootfs tree is shared across ALL agents (/share/rootfs-tree,
-# mounted read-only via the overlay lower), the ~250 MB cost is paid
-# once globally, not per-agent. Keeping the compiler in the shared base
-# is the better tradeoff.
-#
-# Agents that need OTHER packages at runtime can still install them as
+# Git stays available for gh repository commands and agent edits/checks.
+# SSH client and server remain available on both gVisor and VZ.
+# curl and xz support tool downloads; BusyBox supplies nc/hexdump and poweroff.
+# Agents that need development packages at runtime can install them as
 # namespace-root without host sudo. The SafeYolo sudo shim uses the sandbox's
 # CAP_SETUID/CAP_SETGID path; /etc/apt/apt.conf.d/99safeyolo-proxy plus the
 # /var/cache/apt + /var/lib/apt/lists cache binds keep traffic mediated and
-# downloads warm. The unpacked install does not survive restart.
+# downloads warm. Linux rootfs overlays discard installed files on stop;
+# persistent package caches make repeated unpacking cheaper.
 sudo chroot "$ROOTFS" env DEBIAN_FRONTEND=noninteractive \
-    /usr/bin/apt-get install -y --no-install-recommends \
-    ca-certificates curl git jq build-essential gnupg \
-    openssh-server iproute2 iputils-ping procps util-linux less xz-utils \
-    libgomp1 libatomic1 \
-    python3 python3-pip python3-venv \
-    busybox-static socat file pkg-config \
-    ripgrep fd-find unzip zip lsof strace tmux \
-    sudo
+    /usr/bin/apt-get install -y --no-install-recommends "${APT_TLS_OPTIONS[@]}" \
+    ca-certificates curl git openssh-client openssh-server \
+    iproute2 procps util-linux xz-utils busybox-static socat fd-find sudo cron at sensible-utils etckeeper
 
-# --- SafeYolo customize-hook (unchanged from mmdebstrap era) --------------
+# etckeeper initialized this newly assembled standard base's /etc repository.
+# Runtime capture uses the persistent mirror; do not ship a duplicate history.
+sudo rm -rf "$ROOTFS/etc/.git"
+
+# Capture the verified build repositories before the hook clears APT lists
+# and installs the separate runtime proxy settings.
+mkdir -p "$OUTPUT_DIR/provenance"
+sudo cat "$ROOTFS/etc/apt/sources.list.d/debian.sources" > "$OUTPUT_DIR/provenance/apt-sources-$DEB_ARCH.txt"
+# apt has verified the InRelease signatures through Signed-By. Retain the exact
+# verified metadata, package-index hashes and archive-keyring identity.
+sudo bash -c 'cd "$1"; tar -cf - etc/apt usr/share/keyrings/debian-archive-keyring.gpg var/lib/apt/lists/*_InRelease' \
+    -- "$ROOTFS" > "$OUTPUT_DIR/provenance/apt-$DEB_ARCH.tar"
+sudo bash -c 'cd "$1"; sha256sum var/lib/apt/lists/*_InRelease var/lib/apt/lists/*Packages*' \
+    -- "$ROOTFS" > "$OUTPUT_DIR/provenance/apt-indexes-$DEB_ARCH.sha256"
+
+# --- SafeYolo customize hook ---------------------------------------------
 CUSTOMIZE_HOOK_SCRIPT="$SCRIPT_DIR/rootfs-customize-hook.sh"
 [ -r "$CUSTOMIZE_HOOK_SCRIPT" ] || {
     echo "Missing $CUSTOMIZE_HOOK_SCRIPT" >&2; exit 1
@@ -330,11 +347,33 @@ echo "=== Running customize-hook ==="
 sudo --preserve-env=DEB_ARCH,MISE_VERSION,MISE_SHA256,GH_VERSION,GH_SHA256,MISE_TARBALL,GH_TARBALL,SAFEYOLO_GUEST_SRC_DIR \
     bash "$CUSTOMIZE_HOOK_SCRIPT" "$ROOTFS"
 
+sudo rm -f "$ROOTFS/usr/sbin/policy-rc.d"
+if sudo test -e "$WORK_DIR/policy-rc.d"; then
+    sudo cp -a "$WORK_DIR/policy-rc.d" "$ROOTFS/usr/sbin/policy-rc.d"
+fi
+
+# Keep signed repository metadata and final inventory before the chroot is removed.
+mkdir -p "$OUTPUT_DIR/provenance"
+cp -- "$GUEST_INPUTS" "$OUTPUT_DIR/provenance/inputs.json"
+actual_mise=$(sudo chroot "$ROOTFS" /usr/local/bin/mise --version)
+actual_gh=$(sudo chroot "$ROOTFS" /usr/local/bin/gh --version)
+[[ "$actual_mise" == "$MISE_VERSION "* || "$actual_mise" == "mise $MISE_VERSION "* ]] || {
+    echo 'Installed mise version/interface differs from the frozen release.' >&2; exit 1;
+}
+[[ "$actual_gh" == "gh version $GH_VERSION "* ]] || {
+    echo 'Installed gh version/interface differs from the frozen release.' >&2; exit 1;
+}
+printf '%s\n' "$actual_mise" > "$OUTPUT_DIR/provenance/mise-version-$DEB_ARCH.txt"
+printf '%s\n' "$actual_gh" > "$OUTPUT_DIR/provenance/gh-version-$DEB_ARCH.txt"
+sudo chroot "$ROOTFS" /usr/bin/dpkg-query -W '-f=${binary:Package}\t${Version}\t${Architecture}\n' > "$OUTPUT_DIR/provenance/dpkg-$DEB_ARCH.tsv"
+{ date -u +%Y-%m-%dT%H:%M:%SZ; skopeo --version; "$UMOCI" --version; \
+  rsync --version; mkfs.ext4 -V 2>&1; } > "$OUTPUT_DIR/provenance/builder-$DEB_ARCH.txt"
+
 # --- Strip temporary host network state before packing ---------------------
 # Shipping /etc/resolv.conf or the outer SafeYolo CA would leak host-specific
 # network configuration into every agent. guest-init writes a resolver at
 # boot, and the runtime bind-mounts the correct per-instance proxy CA.
-sudo rm -f "$ROOTFS/etc/resolv.conf"
+sudo rm -f "$ROOTFS/etc/resolv.conf" "$ROOTFS/tmp/safeyolo-build-ca.pem"
 if [ -n "$BUILD_SSL_CERT_DEST" ]; then
     sudo rm -f -- "$BUILD_SSL_CERT_DEST"
     if [ -n "$BUILD_SSL_CERT_BACKUP" ]; then
@@ -346,6 +385,10 @@ if [ -n "$BUILD_SSL_CERT_DEST" ]; then
     fi
 fi
 
+# Capture only final static defaults, after temporary builder network material
+# has been removed. A retained reference must not copy that material back in.
+sudo chroot "$ROOTFS" /usr/local/lib/safeyolo/guest-state-base
+
 # --- Emit: directory tree for Linux gVisor ------------------------------
 # gVisor's OCI root.path wants a real filesystem directory, and
 # dir= overlay needs a tree-based root (not rootfs.source=erofs).
@@ -354,23 +397,18 @@ fi
 # under sudo gets flustered by overlayfs-style special files in
 # certain rootfs contents, the tar pipe is more reliable.
 echo "=== Emitting directory tree ==="
+TREE_STAGE=$(mktemp -d "$OUTPUT_DIR/extract-default.XXXXXX")
+chmod 0700 "$TREE_STAGE"
+sudo rsync -aHAX --numeric-ids "$ROOTFS/" "$TREE_STAGE/rootfs-tree/"
+# Reuse profile export's normalizer: all guest IDs, named ACL principals and
+# capability root identities use base 100000. chown alone loses guest users
+# and leaves embedded ACL/capability IDs in ordinary guest coordinates.
+sudo -n "$NATIVE_CLI" host archive-profile-tree "$TREE_STAGE/rootfs-tree" "$(id -u)"  # DOC: guest/README.md, SECURITY.md
 sudo rm -rf "$OUTPUT_TREE"
-sudo mkdir -p "$OUTPUT_TREE"
-sudo rsync -aHAX --numeric-ids "$ROOTFS/" "$OUTPUT_TREE/"
-
-# Rootless gVisor userns semantics: container uid 0 is mapped to host
-# uid 100000 (see linux.py::_start_userns), and CAP_DAC_OVERRIDE inside
-# the sandbox only covers files owned by uids in the subordinate range
-# (100000–101000). If we ship the tree owned by host uid 0, those files
-# show as `nobody` inside the sandbox and sandbox-root can't modify
-# them — apt-get install dies on dpkg lock EACCES. Shipping the tree
-# pre-owned by 100000 makes it writable by sandbox-root out of the box.
-# No-op / harmless for macOS VZ (ext4 image is rebuilt from the tree
-# below; file ownership in the image is preserved by mkfs.ext4 -d, but
-# VZ runs a full Linux VM with its own real root, so ownership doesn't
-# matter there).
-echo "=== Chowning tree to 100000:100000 (rootless subuid-root) ==="
-sudo chown -R 100000:100000 "$OUTPUT_TREE"  # DOC: guest/README.md, SECURITY.md
+# Moving the normalized directory to another parent requires write access to it.
+sudo -n mv -- "$TREE_STAGE/rootfs-tree" "$OUTPUT_TREE"
+rmdir -- "$TREE_STAGE"
+TREE_STAGE=
 echo "tree:  $OUTPUT_TREE/ ($(sudo du -sh "$OUTPUT_TREE" | cut -f1))"
 
 # --- Emit: ext4 for macOS VZ ---------------------------------------------
@@ -381,16 +419,18 @@ sudo chown "$(id -u):$(id -g)" "$OUTPUT_EXT4"
 echo "ext4:  $OUTPUT_EXT4 ($(du -sh "$OUTPUT_EXT4" | cut -f1))"
 
 # --- Emit: package cache paths (Linux bridge) ----------------------------
-# On Linux gVisor the root overlay is memory-backed (dir= is silently
-# ignored, see cli/src/safeyolo/platform/linux.py), so runtime writes to
-# /var/cache/apt etc. vanish on agent stop. SafeYolo bind-mounts a
-# per-agent host dir onto each listed path so `apt install` hits a warm
-# cache after restart. Macro contract: one absolute in-rootfs path per
+# SafeYolo bind-mounts a per-agent host directory onto each listed path so
+# package downloads remain available even when an ephemeral root overlay
+# is discarded. Contract: one absolute in-rootfs path per
 # line; see contrib/ROOTFS_SCRIPT_GUIDE.md.
 cat > "$OUTPUT_DIR/cache-paths.txt" <<'CACHE_PATHS'
 /var/cache/apt
 /var/lib/apt/lists
 CACHE_PATHS
 echo "cache-paths: $OUTPUT_DIR/cache-paths.txt"
+if [[ -n "$BUILD_BASE" ]]; then
+    printf '%s\n' "$BUILD_BASE" > "$OUTPUT_DIR/build-base.txt"
+    echo "build-base: $BUILD_BASE"
+fi
 
 echo "=== Rootfs build complete ==="

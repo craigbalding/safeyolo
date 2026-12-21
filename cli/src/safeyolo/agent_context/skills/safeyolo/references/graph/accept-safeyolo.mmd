@@ -23,24 +23,23 @@ flowchart TD
     sym.accept_security_analysis(["Changed production Python needs deterministic security and data-flow analysis"])
     sym.accept_state_integrity(["State transitions or interfaces may admit impossible, partial, or confused states"])
     sym.accept_race_risk(["Concurrency, shared resources, ordering, or state leakage needs stress evidence"])
-    sym.accept_dependency_security(["The exact locked Python runtime dependency closure needs vulnerability review"])
+    sym.accept_dependency_security(["The exact locked Python test and development dependencies need vulnerability review"])
     ev.accept_select_boundary["Choose one material affected, stale, failed, or currently unproven boundary"]
     ev.accept_python_lane["Use focused pytest, pytest-cov, and Hypothesis for Python behavior"]
-    ev.accept_policy_chaos_lane["Use the Hypothesis-backed policy transaction chaos runner"]
-    ev.accept_proxy_lane["Use real mitmproxy, per-agent UDS, sinkhole, curl/TLS, and host pytest through the proxy blackbox lane"]
+    ev.accept_proxy_lane["Use the installed Rust proxy, per-agent UDS, sinkhole, curl/TLS, and host pytest through the proxy blackbox lane"]
     ev.accept_runsc_lane["Use real runsc/gVisor with systrap or KVM through the full isolation blackbox lane"]
     ev.accept_vz_lane["Use safeyolo-vm on physical Apple Silicon for VZ isolation and snapshot acceptance"]
-    ev.accept_coord_lane["Use the focused real-NATS Coord retention and two-revision upgrade acceptance"]
+    ev.accept_coord_lane["Use focused native Coord tests with an owned real NATS instance"]
     ev.accept_supervisor_contract_lane["Use focused supervisor and doctor tests for deterministic state-machine coverage"]
     ev.accept_factory_recovery_lab["Use a controlled nested lab to prove real supervisor and checkout recovery"]
     ev.accept_nested_linux_lane["Use the repository's real SafeYolo-in-SafeYolo Linux acceptance lane"]
     ev.accept_rootfs_lane["Use skopeo, umoci, chroot package installation, and ext4 tooling through the trusted rootfs builder"]
-    ev.accept_uds_lane["Use current blackbox UDS transport plus focused socket and attribution pytest"]
+    ev.accept_uds_lane["Use current blackbox UDS transport plus focused native socket ownership tests"]
     ev.accept_ruff_lane["Use Ruff and the trusted pre-commit hooks for changed-file quality and complexity checks"]
     ev.accept_mypy_lane["Use mypy to challenge affected state and interface contracts"]
     ev.accept_concurrency_stress_lane["Use pytest-repeat and pytest-xdist to stress ordering and shared-state assumptions"]
     ev.accept_semgrep_lane["Use the local tested Semgrep rules for high-signal SafeYolo security invariants"]
-    ev.accept_dependency_audit_lane["Use pip-audit on an exact hash-bearing export of runtime dependencies"]
+    ev.accept_dependency_audit_lane["Use pip-audit on a locked export of Python test and development dependencies"]
     ev.accept_radon_lane["Use Radon for an independent complexity and maintainability view"]
     ev.accept_codeql_lane["Use the checksum-pinned local CodeQL bundle for production Python security and data-flow analysis"]
     ev.accept_classify_result["Classify what the trusted probe actually established"]
@@ -60,8 +59,8 @@ flowchart TD
     sym.accept_candidate -->|"next_check: identify the candidate's material claims and affected boundaries"| ev.accept_select_boundary
     sym.accept_background -->|"next_check: choose one recent, stale, failed, or unproven useful boundary"| ev.accept_select_boundary
     ev.accept_select_boundary -->|"next_check: a focused Python behavior or regression is material"| ev.accept_python_lane
-    ev.accept_select_boundary -->|"next_check: generated policy sequences, concurrency, or failure stages are material"| ev.accept_policy_chaos_lane
-    ev.accept_select_boundary -->|"next_check: install, mitmproxy, policy enforcement, credentials, HTTP, or TLS is material"| ev.accept_proxy_lane
+    ev.accept_select_boundary -->|"implies: the claim needs generated native policy sequences; the Python chaos lane was retired at cutover"| cls.accept_coverage_gap
+    ev.accept_select_boundary -->|"next_check: install, native proxy, policy enforcement, credentials, HTTP, or TLS is material"| ev.accept_proxy_lane
     ev.accept_select_boundary -->|"next_check: Linux runsc, systrap, KVM, guest-root, isolation, or lifecycle is material"| ev.accept_runsc_lane
     ev.accept_select_boundary -->|"next_check: Apple VZ, safeyolo-vm, or snapshot behavior is material"| ev.accept_vz_lane
     ev.accept_select_boundary -->|"next_check: Coord retention, JetStream, or schema upgrade is material"| ev.accept_coord_lane
@@ -74,12 +73,12 @@ flowchart TD
     ev.accept_select_boundary -->|"next_check: state shape, optionality, or interface contracts are material"| ev.accept_mypy_lane
     ev.accept_select_boundary -->|"next_check: ordering, cleanup, shared resources, or intermittent behavior are material"| ev.accept_concurrency_stress_lane
     ev.accept_select_boundary -->|"next_check: a local high-signal security invariant is material"| ev.accept_semgrep_lane
-    ev.accept_select_boundary -->|"next_check: the exact runtime dependency closure needs current vulnerability evidence"| ev.accept_dependency_audit_lane
+    ev.accept_select_boundary -->|"next_check: the exact locked Python test and development dependencies need current vulnerability evidence"| ev.accept_dependency_audit_lane
     ev.accept_select_boundary -->|"next_check: structural complexity or maintainability regression is material"| ev.accept_radon_lane
     ev.accept_select_boundary -->|"next_check: security, taint, or data-flow analysis is material"| ev.accept_codeql_lane
     sym.accept_install_proxy -->|"next_check: exercise the installed real proxy and sinkhole boundary"| ev.accept_proxy_lane
     sym.accept_python_behavior -->|"next_check: reuse or write a focused pytest or Hypothesis test"| ev.accept_python_lane
-    sym.accept_policy_assurance -->|"next_check: generated transaction sequences or concurrency are material"| ev.accept_policy_chaos_lane
+    sym.accept_policy_assurance -->|"implies: generated native policy sequences or concurrency are material; the old Python chaos tool is retired"| cls.accept_coverage_gap
     sym.accept_policy_assurance -->|"next_check: the claim is actual loaded-proxy enforcement rather than the policy transaction engine"| ev.accept_proxy_lane
     sym.accept_agent_isolation -->|"next_check: the affected production platform is Linux/gVisor"| ev.accept_runsc_lane
     sym.accept_agent_isolation -->|"next_check: the affected production platform is physical Apple Silicon/VZ"| ev.accept_vz_lane
@@ -100,16 +99,15 @@ flowchart TD
     sym.accept_static_quality -->|"implies: the needed architecture fitness rule is not configured"| cls.accept_coverage_gap
     sym.accept_security_analysis -->|"next_check: the changed code is production Python on a supported CodeQL platform"| ev.accept_codeql_lane
     sym.accept_security_analysis -->|"next_check: the trusted local rules cover the changed security boundary"| ev.accept_semgrep_lane
-    sym.accept_security_analysis -->|"next_check: the risk is in the locked runtime dependency closure"| ev.accept_dependency_audit_lane
+    sym.accept_security_analysis -->|"next_check: the risk is in the locked Python test and development dependencies"| ev.accept_dependency_audit_lane
     sym.accept_security_analysis -->|"implies: only a platform without a pinned native CodeQL bundle is available"| cls.accept_resource_missing
     sym.accept_state_integrity -->|"next_check: challenge impossible or confused states at Python interfaces"| ev.accept_mypy_lane
-    sym.accept_state_integrity -->|"next_check: state transitions need generated dynamic sequences"| ev.accept_policy_chaos_lane
+    sym.accept_state_integrity -->|"implies: generated native state transitions are needed and no bound tool exercises them"| cls.accept_coverage_gap
     sym.accept_state_integrity -->|"next_check: a focused state-transition regression can be exercised directly"| ev.accept_python_lane
     sym.accept_race_risk -->|"next_check: bounded repeated or multi-process stress can expose the suspected coupling"| ev.accept_concurrency_stress_lane
-    sym.accept_race_risk -->|"next_check: policy transaction interleavings or crash stages are material"| ev.accept_policy_chaos_lane
-    sym.accept_dependency_security -->|"next_check: audit the exact locked product runtime closure"| ev.accept_dependency_audit_lane
+    sym.accept_race_risk -->|"implies: native policy transaction interleavings or crash stages need a new probe"| cls.accept_coverage_gap
+    sym.accept_dependency_security -->|"next_check: audit the exact locked Python test and development dependencies"| ev.accept_dependency_audit_lane
     ev.accept_python_lane -->|"next_check: focused tests complete or fail"| ev.accept_classify_result
-    ev.accept_policy_chaos_lane -->|"next_check: the chaos report completes or records a finding/infrastructure error"| ev.accept_classify_result
     ev.accept_proxy_lane -->|"next_check: the real proxy lane completes or fails"| ev.accept_classify_result
     ev.accept_runsc_lane -->|"next_check: the asserted runsc platform lane completes or fails"| ev.accept_classify_result
     ev.accept_vz_lane -->|"next_check: the physical VZ probe completes or fails"| ev.accept_classify_result
@@ -160,7 +158,6 @@ flowchart TD
     class sym.accept_dependency_security symptom
     class ev.accept_select_boundary evidence
     class ev.accept_python_lane evidence
-    class ev.accept_policy_chaos_lane evidence
     class ev.accept_proxy_lane evidence
     class ev.accept_runsc_lane evidence
     class ev.accept_vz_lane evidence

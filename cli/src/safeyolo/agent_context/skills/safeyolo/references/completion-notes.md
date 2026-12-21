@@ -32,9 +32,10 @@ kinds are `issue`, `pr`, `commit`, `head`, `tree`, `test`, `runtime`, `coord`,
 and `document`. The limits are 8 candidates, 8 evidence entries per candidate,
 and 32 KiB of JSON.
 
-Use `safeyolo.coord.completion_notes.append_completion_notes` to render the
-suffix. Passing no candidates returns the original completion body
-byte-for-byte. An issue owner may add a genuine `DISPATCH_CANDIDATE` to final
+Write one compact JSON line using the contract above, and send the complete
+body through the ordinary Coord command or MCP tool. The bundle
+does not ship a Python completion-note helper. With no candidates, omit the
+suffix and preserve the original completion body byte-for-byte. An issue owner may add a genuine `DISPATCH_CANDIDATE` to final
 `DONE`; an independent reviewer may add a genuine `FACTORY_CANDIDATE` to an
 exact-head disposition. Never add filler to satisfy an imagined quota.
 
@@ -45,9 +46,11 @@ invalidate the trailer if authored.
 
 ## Trusted coordinator ingestion
 
-Pass the complete canonical envelope returned by `read_room` to
-`safeyolo.coord.completion_notes.parse_completion_envelope`. For accepted
-candidates, it attaches provenance from the canonical envelope: message ID,
+On the host, run `safeyolo --instance-dir PATH coord completion-notes ROOM SEQUENCE`.
+In a guest, run `safeyolo-coord completion-notes ROOM SEQUENCE` through the
+ordinary scoped Agent API connection. Each command reads exactly that retained
+sequence using the existing Coord reader. No envelope file or authored sender
+identity is accepted. For accepted candidates, the parser attaches canonical provenance: message ID,
 coord sequence, send time, sender kind and agent identity, and origin instance.
 Do not infer these values from message-body text.
 
@@ -63,3 +66,10 @@ authority to publish or change workflow automatically. Exclude credentials,
 private or customer data, chain-of-thought, unnecessary transcript, and
 unredacted sensitive snippets. Prefer durable authoritative evidence refs over
 copied material.
+
+Use the [Factory proposal operations](factory-proposals.md) for verified
+correlation and operator decisions. The replaced Python libraries remain only
+in test fixtures. Dispatch generation consumes neither private
+nominations nor the proposal ledger; give the generator only Relay's final public manifest.
+Do not treat a body-authored provenance field or unvalidated candidate as a
+substitute for canonical ingestion.

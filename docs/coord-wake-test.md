@@ -26,15 +26,20 @@ collaboration.
 
 ## Prerequisites
 
-- SafeYolo running (`safeyolo start`).
-- One agent registered with the bundled harness setup, for example:
-  `safeyolo agent add wake-test-bob <folder> --host-script @claude`.
-- Coord initialized: `safeyolo coord init`.
-- A room with wake-test-bob granted:
-  `safeyolo coord room create wake-loop --member wake-test-bob`.
-- For an existing bundled agent, reapply its normal setup with
-  `safeyolo agent run wake-test-bob --host-script @claude`. The setup stages
-  and registers `safeyolo-coord`; no manual MCP config edit is needed.
+Use an already prepared [instance](coord-operations.md). Replace `ROOT`
+with its absolute directory in every command below. Its proxy and Coord must
+be running, and `wake-test-bob` must already have the approved Claude Code
+launcher, authentication and registered `safeyolo-coord` MCP adapter.
+This runbook does not prepare that harness. The shipped Claude host setup stages the matching Coord executable and uses
+its `claude-state` operation. See the
+[responsibility map](settings.md#operator-entry-responsibilities).
+
+Create the fixture room and grant the configured agent before starting it:
+
+```sh
+ROOT/bin/safeyolo --instance-dir PATH coord room create wake-loop
+ROOT/bin/safeyolo --instance-dir PATH coord grant wake-loop wake-test-bob
+```
 
 ## Setup — Claude's system prompt
 
@@ -57,14 +62,14 @@ Give wake-test-bob a short, explicit system prompt (via Claude Code's
 In one terminal:
 
 ```sh
-safeyolo agent run wake-test-bob
+ROOT/bin/safeyolo --instance-dir PATH agent start wake-test-bob
 # Claude Code should start, load the system prompt, and call wait_for_coord
 ```
 
 In another terminal, attach as operator:
 
 ```sh
-safeyolo coord chat wake-loop
+ROOT/bin/safeyolo --instance-dir PATH coord chat wake-loop --to wake-test-bob
 ```
 
 Then, one at a time, type these prompts and hit Enter. **Wait for bob's
@@ -81,8 +86,8 @@ third message with slightly more content
 
 - Each of the three real messages produces exactly one `ack:` from bob,
   within a few seconds of you sending.
-- Bob's messages carry `sender_agent_id` = bob's `agent_id` (verify in the
-  transcript header or via `safeyolo coord chat wake-loop --observe`).
+- Bob's canonical messages carry `sender_agent_id` = bob's `agent_id` (verify
+  with `ROOT/bin/safeyolo --instance-dir PATH coord history wake-loop`).
 - After each ack, bob re-arms `wait_for_coord` without you doing
   anything.
 - On `:done`, bob stops.

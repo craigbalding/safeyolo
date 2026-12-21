@@ -1,16 +1,21 @@
-# Contributing to the SafeYolo repo
+# Contributing to the SafeYOLO repo
 
-Load this when you are editing files in the SafeYolo checkout itself
+Load this when you are editing files in the SafeYOLO checkout itself
 (source under `cli/src/safeyolo/`, `guest/`, `scripts/`; user-facing
-docs; CI configs). Do not load for unrelated project work — SafeYolo
+docs; CI configs). Do not load for unrelated project work — SafeYOLO
 being the sandbox boundary does not mean every task inside it is
-SafeYolo development.
+SafeYOLO development.
 
 Before implementation or review, read the target checkout's root `AGENTS.md`,
 including "Security boundaries and operator policy". Keep unrequested policy
 ideas advisory and unapplied; preserve the existing security boundaries and
 fix concrete in-scope vulnerabilities. That repository file holds the rule;
 this skill does not add another approval stage.
+
+For policy implementation and review, follow the
+[policy lifecycle contract](../../../../../../../docs/policy-lifecycle.md)
+at `docs/policy-lifecycle.md` in the target checkout. Distinguish saved
+configuration, activated authority, decision-time expiry and live state.
 
 For the *why* behind these rules, read the "Documentation drift
 protection" section of `docs/DEVELOPERS.md`. This file is the operational

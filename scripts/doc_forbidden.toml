@@ -64,3 +64,60 @@ forbidden = [
     "\npre-commit install",
     "\npre-commit run",
 ]
+
+# #1053 A retires the product qualifier. Keep this focused on the active
+# onboarding, CLI and skill surfaces; implementation comparisons and historical
+# evidence still need human review under docs/technical-writing.md.
+[[rule]]
+name = "one-safeyolo-product-name"
+docs = [
+    "README.md",
+    "cli/README.md",
+    "docs/installation.md",
+    "docs/credentials.md",
+    "docs/operator-guide.md",
+    "docs/coord-operations.md",
+    "docs/CONFIGURATION.md",
+    "docs/factories.md",
+    "docs/coord-mattermost.md",
+    "docs/nested-linux-lab.md",
+    "cli/src/safeyolo/agent_context/skills/readme-usability/references/safeyolo.md",
+    "cli/src/safeyolo/agent_context/skills/safeyolo/references/coord.md",
+    "cli/src/safeyolo/agent_context/skills/safeyolo/references/desktop.md",
+    "cli/src/safeyolo/agent_context/skills/safeyolo/references/non-http-clients.md",
+    "proxy/src/bin/safeyolo.rs",
+    "proxy/src/demo.rs",
+    "proxy/src/lab.rs",
+    "proxy/src/guest_acquisition.rs",
+    "scripts/native_package.sh",
+    "scripts/build_host_packages.sh",
+]
+reason = "#1053 retires the product qualifier. Use SafeYolo, proxy, installer, release or settings. Keep technical and historical distinctions explicit."
+forbidden = [
+    "native product", "Native product",
+    "native release", "Native release",
+    "native proxy", "Native proxy",
+    "native installer", "Native installer",
+    "native settings", "Native settings",
+    "native CLI", "Native CLI",
+    "native instance", "Native instance",
+]
+
+[[rule]]
+name = "website-no-detection-overclaims"
+docs = ["website/*.html", "website/**/*.html"]
+reason = "The default policy allows any destination, and prompt-injection signals are recorded as evidence, not used to decide. The website may describe what policy lets an operator block, not claim that SafeYOLO detects or prevents exfiltration or prompt injection, or denies outbound access by default."
+forbidden = [
+    "prevents prompt injection", "Prevents prompt injection",
+    "stops prompt injection", "Stops prompt injection",
+    "blocks prompt injection", "Blocks prompt injection",
+    "detects prompt injection", "Detects prompt injection",
+    "protects against prompt injection", "Protects against prompt injection",
+    "detects exfiltration", "Detects exfiltration",
+    "prevents exfiltration", "Prevents exfiltration",
+    "detects secrets and checks where they are going",
+    "no outbound access by default", "No outbound access by default",
+    "no network access by default", "No network access by default",
+    "deny by default", "Deny by default",
+    "default-deny", "Default-deny",
+]

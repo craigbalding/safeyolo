@@ -1,19 +1,26 @@
-# SafeYolo Dispatch generation
+# SafeYOLO Dispatch generation
 
-The SafeYolo Dispatch is a concise public engineering digest selected and
-edited by Relay, SafeYolo's coordinator. The generation command produces
+The SafeYOLO Dispatch is a concise public engineering digest selected and
+edited by Relay, SafeYOLO's coordinator. The generation command produces
 repository Markdown only: it does not deploy, schedule, create issues, change
 factory policy, or approve its own output. Scheduling, operator approval, CI,
 and Pages deployment are separate plumbing described in
 [Dispatch delivery and publication](dispatch-publication.md).
 
-The intended reader understands ordinary software and security concepts but
-does not know SafeYolo internals. Sources own their terminology definitions;
-the renderer supports any concise defined term and emits it only where the
-content uses it. Relay, Forge, and Lens are expanded in the standard editorial
-and attribution labels.
+The intended reader understands ordinary software and security concepts and
+may be new to SafeYOLO. Define a term only if it helps the reader understand a
+SafeYOLO feature or mechanism. For example, a short definition of Coord can
+help. Readers do not need glossary entries for API or HTTPS. Omit
+`definitions` when the edition needs none. The renderer shows only definitions
+that the edition uses.
 
-## Repository paths and deterministic command
+## Generate and check output
+
+Use an installed `safeyolo` executable on your command path. See
+[installation](installation.md#install-and-start) if it is not installed.
+Run generation from the SafeYOLO repository root, using the checked-in source
+below or an independently edited public manifest. Generation needs neither a
+running proxy nor Coord, operator credentials, Python, or network access.
 
 Public editorial sources and generated Markdown live under:
 
@@ -26,14 +33,20 @@ site/
   snapshots/2026-08.md
 ```
 
-Generate one strict source or verify committed output without writing:
+Generate the dated Dispatch and topic output, then verify the same files without
+writing:
 
 ```sh
-uv run python scripts/generate_dispatch.py \
+safeyolo dispatch generate \
   site/_sources/dispatch/2026-08-29.json --output-root site
-uv run python scripts/generate_dispatch.py \
+safeyolo dispatch generate \
   site/_sources/dispatch/2026-08-29.json --output-root site --check
 ```
+
+The first command reports the generated paths, or reports that the output is
+already current. The second reports `Dispatch output is current (2 files).`
+Missing or stale output makes `--check` fail without writing. Invalid source,
+unreadable input, unsafe paths and failed writes return a nonzero exit status.
 
 Dates and content are explicit inputs; generation never reads the clock or
 network. The same source produces identical bytes. Writes are atomic and
@@ -51,15 +64,34 @@ public issues, pull requests, exact-commit tests, and live-trial evidence.
 ## Operator editorial interaction
 
 Before Relay drafts a substantive item, Relay gives the operator a short,
-normal-language account of what SafeYolo was trying to do, what happened, and
+normal-language account of what SafeYOLO was trying to do, what happened, and
 why it may be interesting. When the significance needs operator judgment,
 Relay asks one focused question—not a questionnaire, writing assignment, or
 request to review repeated drafts. The response becomes source material for one
 authored item, or Relay omits the material if it is not worth publishing.
 
-The resulting item establishes what SafeYolo is doing and why before it
+The resulting item establishes what SafeYOLO is doing and why before it
 introduces internal mechanisms. Public evidence and attribution remain
-traceable without structuring the prose like an audit record.
+traceable without structuring the prose like an audit record. The introduction
+tells readers that Relay shares notable SafeYOLO changes and why they matter.
+Keep the internal drafting and verification process out of the introduction.
+
+## Edit and preview the edition
+
+- Follow the [technical writing rules](technical-writing.md). Use short,
+  active sentences and visible breaks when the subject changes. Split a long
+  item at a natural boundary when each part has its own point and source.
+  Keep each edition under three minutes.
+- Use **SafeYOLO** in visible wording. Keep the CLI name `safeyolo` and preserve
+  command examples, paths, and link destinations.
+- Lead the `evidence` array with the public source that best supports the item.
+  The title links to that source. Additional source links appear beside the
+  body text. The introduction credits Relay for the edition. An item adds an
+  attribution line when it has a distinct credit, such as a Lens finding.
+- Preview both `/dispatch/` and the individual edition at phone and desktop
+  widths. Readers should see the latest full editions first on `/dispatch/`.
+  Check that item titles are clearly larger than body text, that they go to
+  the intended source, and that each edition still has its own link.
 
 ## Public content model
 
@@ -67,7 +99,7 @@ The strict JSON root contains:
 
 - `version`, currently `1`;
 - `period`, with `kind`, `start`, and `end`;
-- `definitions`, a content-owned map of concise terms actually used;
+- optional `definitions`, a map of SafeYOLO-specific terms the reader needs;
 - `sections`, in editorial order; and
 - optional `topic_updates`.
 
@@ -93,7 +125,27 @@ Lens review, Forge implementation discovery, a pre-existing bug exposed by
 testing, infrastructure/environment behavior, a factory-process observation,
 and Relay synthesis. The renderer escapes editorial text as plain Markdown;
 only validated evidence records become links and only a dedicated snippet
-becomes a code fence.
+becomes a code fence. Liquid template expressions remain literal in the Jekyll
+site. Pipes remain literal in prose and fenced snippets.
+
+Use this shape for a short item. Add `definitions` only if a SafeYOLO term
+needs an explanation.
+
+```json
+{
+  "theme": "Gateway access",
+  "title": "Choose credentials for each endpoint",
+  "body": "The gateway identifies the endpoint before it chooses a credential.",
+  "attribution": "relay_synthesis",
+  "evidence": [
+    {
+      "kind": "pr",
+      "label": "Endpoint selection",
+      "url": "https://github.com/craigbalding/safeyolo/pull/2004"
+    }
+  ]
+}
+```
 
 ## The final manifest is the publication input
 
@@ -132,7 +184,21 @@ evidence corrections may keep the same key; a genuinely material state change
 uses a new one. No topic entry in the source means no topic write.
 
 Generated Markdown includes fixed Jekyll front matter and canonical
-permalinks. `scripts/check_dispatch_site.py` regenerates every retained source
+permalinks. `safeyolo dispatch check-site` regenerates every retained source
 in memory and checks committed bytes, metadata, duplicate periods and paths,
 obvious leaks, local and HTTPS links, and publication-branch path scope. The
 check is mechanical; it does not judge Relay's prose or evidence quality.
+
+From the same repository root, check the whole publication tree with:
+
+```sh
+safeyolo dispatch check-site --site-root site
+```
+
+Success reports `Dispatch site validation passed.` For a `dispatch/<date>`
+branch, also use `--publication-base REVISION`, replacing `REVISION` with the
+publication PR's base commit. The checker uses Git to reject changes outside the
+fixed site content paths. It ignores links shown as inert examples in fenced
+code or escaped prose; actual Markdown links still need valid destinations.
+The publication and Pages workflows invoke this same checker before the
+existing Jekyll build.

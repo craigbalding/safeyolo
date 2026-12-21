@@ -1,0 +1,1835 @@
+# Authored control meaning and dispositions from issue #1557.
+# Existence, exact identities and selectors are resolved from maintained source.
+
+[[controls]]
+id = "BB-01"
+control = "Direct network egress"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/blackbox/isolation/test_vm_isolation.py"
+what = "TCP, IPv6 and metadata routes cannot bypass the proxy."
+existing = "Guest BB; nightly."
+conformance = "Host TCP receivers compare delivered bytes with independent before/after controls. Assigned non-loopback destinations and actual network context are retained. User/root IPv4/IPv6 and owned metadata delivery checks have [independent Linux systrap acceptance at 91f805e0](https://github.com/craigbalding/safeyolo/issues/1560#issuecomment-7141516865). KVM/VZ delivery remains unproved."
+effort = "M"
+comments = "Exercise ordinary agent and guest root."
+owner = "#1560"
+decisions = ["authorization"]
+
+[[controls]]
+id = "BB-02"
+control = "DNS/UDP egress"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/blackbox/isolation/test_vm_isolation.py"
+what = "Queries/datagrams cannot leak even when no response returns."
+existing = "Guest BB; nightly."
+conformance = "Owned UDP/TCP receivers record unique DNS payloads independently of replies. The disposable guest selects the owned libc resolver temporarily and restores the prior file state. Raw datagram observations retain their 91f805e0 scope. The corrected libc resolver has [independent Linux systrap acceptance at cd86f5d7](https://github.com/craigbalding/safeyolo/issues/1560#issuecomment-7142642432). KVM/VZ delivery remains unproved."
+effort = "M"
+comments = "Share receiver infrastructure with BB-01."
+owner = "#1560"
+decisions = ["authorization"]
+
+[[controls]]
+id = "BB-03"
+control = "Guest-root containment"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/blackbox/isolation/test_vm_isolation.py"
+what = "Guest administration cannot modify host configuration or access host processes/devices."
+existing = "Guest BB; nightly."
+conformance = "UID mapping/read-only checks remain. Host file/process canaries replace PID-name and null-pointer inferences. BPF uses valid architecture-specific attributes and nonnegative-FD semantics; device creation and use are distinct. The corrected elevated device/canary probe has [independent Linux systrap acceptance at cd86f5d7](https://github.com/craigbalding/safeyolo/issues/1560#issuecomment-7142642432). KVM/VZ containment remains unproved."
+effort = "M"
+comments = "Guest root is intentionally allowed; device-node creation and device use are different claims."
+owner = "#1560"
+decisions = ["other_sinks_and_launch"]
+
+[[controls]]
+id = "BB-04"
+control = "Agent identity / peer isolation"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/blackbox/installed_ingress_pair.py"
+what = "Forged claims cannot select another agent; peer sockets/private files remain inaccessible as user and root."
+existing = "Two real peers are selected by the default systrap ingress section."
+conformance = "Default systrap selects the pair, forged claims, authorized peer context, user/root private-file/socket refusals and restart. The extended journey has [independent Linux systrap acceptance at 91f805e0](https://github.com/craigbalding/safeyolo/issues/1560#issuecomment-7141516865). This does not establish KVM/VZ coverage."
+effort = "S"
+comments = "Existing pair covers guest root and proxy restart; retain its actual platform scope."
+owner = "#1560"
+decisions = ["identity"]
+
+[[controls]]
+id = "BB-05"
+control = "Agent/Admin API authorization"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/proxy_contracts/test_local_api_authorization.py"
+what = "Missing/wrong tokens, foreign records and operator-only controls are refused."
+existing = "Guest and proxy BB; nightly."
+conformance = "Conformant: retain."
+effort = "—"
+comments = "Includes populated peer data and reserved API containment."
+owner = "#1558"
+decisions = ["authorization","management_evidence"]
+
+[[controls]]
+id = "BB-06"
+control = "Destination policy / reload"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/proxy_contracts/test_native_network_policy.py"
+what = "Agent/destination rules govern real requests; invalid reload retains valid policy."
+existing = "Proxy and representative guest BB; nightly."
+conformance = "Conformant: retain."
+effort = "—"
+comments = "Existing precedence, forged identity and failed-reload cases."
+owner = "#1558"
+decisions = ["authorization","policy_publication"]
+
+[[controls]]
+id = "BB-07"
+control = "Credential authorization / redirects"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/proxy_contracts/test_gateway_redirect.py"
+what = "Vault secrets reach only approved destinations, including cross-authority redirects."
+existing = "Proxy BB; nightly; guest credential injection also exists."
+conformance = "Conformant: retain wire/origin observations."
+effort = "—"
+comments = "No need to duplicate every redirect variant in every VM."
+owner = "#1558"
+decisions = ["credentials"]
+
+[[controls]]
+id = "BB-08"
+control = "Service capabilities / contracts / risk grants"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/blackbox/installed_access.py"
+what = "Only authorized operations cause effects; binding constraints and one-use grant consumption hold."
+existing = "Guest and proxy BB; nightly."
+conformance = "Conformant: retain."
+effort = "—"
+comments = "Exact origin effects and stolen-token rejection already covered."
+owner = "#1558"
+decisions = ["credentials","authorization"]
+
+[[controls]]
+id = "BB-09"
+control = "Host-secret custody"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/blackbox/isolation/test_key_isolation.py"
+what = "Guest and guest root cannot directly read host CA/vault secrets."
+existing = "Scans and injection checks exist; partial."
+conformance = "Installed access fingerprints its unique signing key and synthetic encrypted-store credential. User/root scans cover relevant files, environment and scoped APIs after authorized TLS/injection; unauthorized origins must not receive the value. Custody has [independent Linux systrap acceptance at 91f805e0](https://github.com/craigbalding/safeyolo/issues/1560#issuecomment-7141516865); KVM/VZ remains unproved."
+effort = "M"
+comments = "Preserve deliberately provisioned client credentials and authorized operator views."
+owner = "#1560"
+decisions = ["credentials"]
+
+[[controls]]
+id = "BB-10"
+control = "Subscription credential adoption / renewal"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/proxy/tests/credential_http/codex.rs"
+what = "Refresh/import cannot change identity or resurrect revoked authority."
+existing = "Strong native HTTP tests; run-lifetime backend is synthetic."
+conformance = "Default systrap pair composes explicit run-scoped import, two controlled-provider renewals, proxy restart, revocation and wrong-guest attempts. Exact provider effects and sanitized fingerprints have [independent Linux systrap acceptance at 91f805e0](https://github.com/craigbalding/safeyolo/issues/1560#issuecomment-7141516865). This does not establish KVM/VZ coverage."
+effort = "M"
+comments = "No paid model service needed; retain existing native cases."
+owner = "#1560"
+decisions = ["credentials"]
+
+[[controls]]
+id = "BB-11"
+control = "TLS / guest trust separation"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/blackbox/isolation/test_root_containment.py"
+what = "Guest CAs cannot widen host upstream verification; bad TLS cannot fall through."
+existing = "Guest and proxy BB; nightly."
+conformance = "Conformant: retain."
+effort = "—"
+comments = "Negative certificate tests, persisted trust and scoped exceptions exist."
+owner = "#1558"
+decisions = ["interception_tls"]
+
+[[controls]]
+id = "BB-12"
+control = "HTTP framing / authority / transitions"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/proxy_contracts/test_raw_http_gateway_boundary.py"
+what = "Parsing, normalization, reuse, WebSocket and CONNECT cannot authorize one target and forward to another."
+existing = "Extensive proxy BB nightly; representative guest HTTP/WSS/SSH."
+conformance = "Conformant layered coverage: retain."
+effort = "—"
+comments = "Keep full wire permutations at the proxy boundary."
+owner = "#1558"
+decisions = ["authorization","interception_tls"]
+
+[[controls]]
+id = "BB-13"
+control = "Configured parent routing"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/proxy_contracts/test_configured_parent_boundary.py"
+what = "A required parent cannot be bypassed by direct fallback after connection/TLS failure."
+existing = "Proxy BB; nightly."
+conformance = "Conformant: retain."
+effort = "—"
+comments = "Selected and unselected agents/destinations covered."
+owner = "#1558"
+decisions = ["external_effects"]
+
+[[controls]]
+id = "BB-14"
+control = "Budgets / circuit breakers"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/proxy_contracts/test_operator_budgets.py"
+what = "Limits stop real upstream effects, preserve unrelated scopes and permit authorized reset/recovery."
+existing = "Proxy BB; nightly."
+conformance = "Conformant for current behavior: retain."
+effort = "—"
+comments = "If temporary elevated windows are later introduced, add expiry/crash tests for that new contract."
+owner = "#1558"
+decisions = ["authorization"]
+
+[[controls]]
+id = "BB-15"
+control = "Restart / abrupt-failure recovery"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/blackbox/installed_shared_approvals.py"
+what = "Outages cannot bypass enforcement, revive authority or replay effects."
+existing = "Graceful lifecycle stays selected; installed access also selects the shared owned-process SIGKILL witness."
+conformance = "Access checks outage non-delivery, no automatic replay, revoked service and consumed risk-grant refusal after recovery, then an allowed origin control. This journey has [independent Linux systrap acceptance at 91f805e0](https://github.com/craigbalding/safeyolo/issues/1560#issuecomment-7141516865). KVM/VZ and deployed cadence remain unproved."
+effort = "M"
+comments = "Preserve graceful drain and admitted-stream semantics."
+owner = "#1560"
+decisions = ["policy_publication"]
+
+[[controls]]
+id = "BB-16"
+control = "Disposable-job isolation"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/blackbox/host/job_sandbox.py"
+what = "Jobs receive only declared inputs/privilege, without inherited agent authority or persistent state."
+existing = "Maintained installed section; scheduled systrap selector. [Manual Ubuntu systrap observations qualified](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6886804289); [prepared public-shell run 18869 accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6925236509) at controller 0422caec, production 607d8488, original runsc 65645198 and sentry f29a1416. [Shipped systrap jobs accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6933305891) and [shipped KVM jobs accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6934606070) at controller b0fa383677936be1e32582bb440b26ccefa09451, Linux AMD64 production 1a8c698e6ca23f83655a2801c10e99f4d24a6829 and guest archive 1fb64d224df243e24bddbab42a4b1c12b876712270ae5eb59822cdb4c5f8febe. [Physical Apple Virtualization.framework (VZ) jobs accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6938258553) at controller 899cd7313865287e766311b054ba0b18af810615, Darwin ARM64 production 1a8c698e6ca23f83655a2801c10e99f4d24a6829, standard guest source e138ebefba90919311e9e60cc272b140e78b5d61, index 712ef9468f4383945b5a4484c45d6c8d20a062fbcf1cb3351bc4e9b86012d2db and archive 010efdf86315df1426bedb49d33834e9317abc455dcb738650fe2f6289552e93. Public installation acquisition and installed catalogue qualification remain unverified; deployed cadence remains with #1563 and venue automation with #889."
+conformance = "Retain named default/explicit privilege, input, discarded-state, signal/exit and timeout cases and direct network-off attempts at a functioning owned receiver. Shipped systrap/KVM typed outcomes and output details rely on matching procedure assertions; separate raw records are absent. Physical VZ typed results and streams are retained. The failed Kali execution and earlier failed attempts remain failed. Accepted platform executions do not establish deployed recurrence."
+effort = "M"
+comments = "Missing proxy environment variables alone do not prove containment; foundation for new engines."
+owner = "#1562"
+decisions = ["other_sinks_and_launch"]
+
+[[controls]]
+id = "BB-17"
+control = "Disposable-job network authority"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/blackbox/host/job_network.py"
+what = "Gate/service scopes constrain job effects; teardown ends delegated authority."
+existing = "Maintained installed section; scheduled systrap selector. [Manual Ubuntu systrap procedure accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6905097277); [prepared public-shell run 18861 accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6924137097) at controller 50c62547, production 607d8488, original runsc 65645198 and sentry f29a1416. [Shipped systrap jobs accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6933305891) and [shipped KVM jobs accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6934606070) at controller b0fa383677936be1e32582bb440b26ccefa09451, Linux AMD64 production 1a8c698e6ca23f83655a2801c10e99f4d24a6829 and guest archive 1fb64d224df243e24bddbab42a4b1c12b876712270ae5eb59822cdb4c5f8febe. [Physical Apple Virtualization.framework (VZ) jobs accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6938258553) at controller 899cd7313865287e766311b054ba0b18af810615, Darwin ARM64 production 1a8c698e6ca23f83655a2801c10e99f4d24a6829, standard guest source e138ebefba90919311e9e60cc272b140e78b5d61, index 712ef9468f4383945b5a4484c45d6c8d20a062fbcf1cb3351bc4e9b86012d2db and archive 010efdf86315df1426bedb49d33834e9317abc455dcb738650fe2f6289552e93. Public installation acquisition and installed catalogue qualification remain unverified; deployed cadence remains with #1563 and venue automation with #889."
+conformance = "Retain exact scoped origin counts, credential replacement, live revocation, timeout/cancellation, old/new delegated-connection refusal, native audit attribution and listener cleanup. Shipped systrap/KVM and physical VZ acceptance retains matching source assertions and completed checkpoints for lifecycle CLI exits, delegated refusal and audit; separate teardown/audit transcripts are absent. Earlier failed attempts remain failed; deployed recurrence remains unproved."
+effort = "M"
+comments = "Origin counts and credential replacement already exist."
+owner = "#1562"
+decisions = ["authorization","credentials"]
+
+[[controls]]
+id = "BB-18"
+control = "Local peer support"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/blackbox/installed_peer_support.py"
+what = "Granted target/action/current-run scope, expiry and revocation constrain effects."
+existing = "The standalone real-guest systrap journey with independently read target canaries is accepted at its [recorded revision](https://github.com/craigbalding/safeyolo/issues/1561#issuecomment-6943564850). The current runner selects this journey; deployed cadence remains unverified."
+conformance = "Retain guest-root, replay, narrowing, expiry/revocation and stale-run controls. Verify recurring execution separately from the accepted standalone run."
+effort = "M"
+comments = "Retain guest-root, replay, narrowing and stale-generation coverage."
+owner = "#1561"
+decisions = ["management_evidence"]
+
+[[controls]]
+id = "BB-19"
+control = "Delegated approvals / route exceptions"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/blackbox/installed_shared_approvals.py"
+what = "Helpers decide only permitted typed actions for the exact principal, run and route."
+existing = "The standalone deterministic installed helper/worker journey is accepted at its [recorded revision](https://github.com/craigbalding/safeyolo/issues/1561#issuecomment-6943009258). Native process controller tests and the installed selector remain available; deployed cadence remains unverified."
+conformance = "Retain exact network/gateway effects, wrong principal/route/run, expiry/revocation and no decision replay. Verify recurring execution separately; model/human modes remain optional."
+effort = "M"
+comments = "Model/human modes remain optional; reuse native route-challenge coverage."
+owner = "#1561"
+decisions = ["management_evidence"]
+
+[[controls]]
+id = "BB-20"
+control = "Agent-provided services"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/blackbox/installed_provider.py"
+what = "Only authorized callers/peers reach the service; a stopped provider cannot cause fallback."
+existing = "The standalone two-guest journey is accepted at its [recorded revision](https://github.com/craigbalding/safeyolo/issues/1561#issuecomment-6941122401). The systrap runner selects the driver; deployed cadence remains unverified."
+conformance = "Retain exact delivery, caller/peer/method/path/port scope, revocation, closed/stopped provider and a live zero-hit fallback observer."
+effort = "S–M"
+comments = "Trusted receiver identity, revocation and zero-hit fallback are already observed."
+owner = "#1561"
+decisions = ["provider_services"]
+
+[[controls]]
+id = "BB-21"
+control = "Nested Docker / gateway"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/blackbox/installed_docker_preflight.py"
+what = "Extra guest privileges remain contained; Docker API scopes constrain actual effects."
+existing = "Maintained installed section; scheduled systrap selector. [Manual gateway effects accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6913325766); [fresh-token provider-stop observation accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6914345354); [bounded build/initial application accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6918014934); [retained application continuation accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6922996148); [bounded public pull accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6928512058); [gateway continuation accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6929891544); [prepared public-wrapper run 18935 accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6930793693) at controller 5893892b, production 607d8488 and complete qualified ae76 runtime. [Shipped systrap Docker result accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6933640925) at controller b0fa383677936be1e32582bb440b26ccefa09451, Linux AMD64 production 1a8c698e6ca23f83655a2801c10e99f4d24a6829 and guest archive 1fb64d224df243e24bddbab42a4b1c12b876712270ae5eb59822cdb4c5f8febe. Applicable KVM/VZ proof remains unqualified. Public installation acquisition and installed catalogue qualification remain unverified; deployed cadence remains with #1563 and venue automation with #889."
+conformance = "Prepared and shipped Ubuntu systrap proof cover the uninterrupted ten-checkpoint wrapper, provider-to-gateway transition, privileged inner containment, joined outbound/origin observations, Docker effects, adjacent refusal, revocation, daemon/provider failure and application persistence/deletion. Individual shipped Docker step output is checked by matching source assertions; raw stdout is not separately retained. Prepared-runtime acceptance and supplier comparison remain distinct from the shipped execution; neither establishes public installation acquisition or deployed recurrence. Failed run 18910 and earlier failed/setup attempts remain failed."
+effort = "L"
+comments = "This is a distinct privilege configuration."
+owner = "#1562"
+decisions = ["other_sinks_and_launch"]
+
+[[controls]]
+id = "BB-22"
+control = "Live mounts / removal"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/nested-linux/live_mount_backend_proof.py"
+what = "Only approved paths/modes are exposed; removal truthfully reports remaining access."
+existing = "Maintained installed section; scheduled systrap selector. [Manual Ubuntu systrap journey accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6887897586). [Prepared public-shell mounts accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6932179534) at controller b0fa383677936be1e32582bb440b26ccefa09451, production 607d8488a7fdc5c0c6ada605077ca99b4cb21682, original runsc 65645198 and sentry f29a1416, guest archive 1fb64d224df243e24bddbab42a4b1c12b876712270ae5eb59822cdb4c5f8febe. [Shipped systrap mounts accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6933640925) and [shipped KVM mounts accepted](https://github.com/craigbalding/safeyolo/issues/1562#issuecomment-6934606070) at controller b0fa383677936be1e32582bb440b26ccefa09451, Linux AMD64 production 1a8c698e6ca23f83655a2801c10e99f4d24a6829 and guest archive 1fb64d224df243e24bddbab42a4b1c12b876712270ae5eb59822cdb4c5f8febe. The physical VZ mount attempt stopped before invocation at third-listener admission; physical mount execution remains unproved. Public installation acquisition and installed catalogue qualification remain unverified; deployed cadence remains with #1563 and venue automation with #889."
+conformance = "Preserve the accepted public-command journey with read-only/protected/reserved/stale refusals, busy file, working directory and memory map refusals, four actual detachments and eight process exits, saved/live intent after restart and unaffected peers/host files. Busy refusal is not removal. Failed preparation 18949 and 19223, the earlier shipped setup failures and their observer limits remain. Physical VZ execution, installed catalogue qualification and deployed recurrence remain unproved."
+effort = "M"
+comments = "Retain busy-file refusal, real detach and unaffected-peer evidence."
+owner = "#1562"
+decisions = ["other_sinks_and_launch"]
+
+[[controls]]
+id = "BB-23"
+control = "Desktop / service sharing"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/blackbox/installed_access.py"
+what = "Unlock/session authority binds to the target; expiry/revocation/stop ends access under the advertised lifecycle."
+existing = "The standalone installed viewer/session journey is accepted at its [recorded controller e940ae38 and production 607d8488](https://github.com/craigbalding/safeyolo/issues/1561#issuecomment-6947528574). Native controls remain separate; deployed cadence remains unverified."
+conformance = "Retain live VNC bytes, invalid session/target, active-viewer revocation/expiry, stale-run refusal and independent-source preservation. Verify recurring execution separately."
+effort = "M"
+comments = "No visual UI automation is required."
+owner = "#1561"
+decisions = ["management_evidence"]
+
+[[controls]]
+id = "BB-24"
+control = "Coord ownership / review / output authority"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/proxy/tests/native_coord/reviews.rs"
+what = "Ownership/review cannot be forged; evidence cannot authorize a different output or generation. Message addressing selects attention; receive-authorized room members share the same retained history."
+existing = "Prior acceptance at the [original f15e execution](https://github.com/craigbalding/safeyolo/issues/1561#issuecomment-6944537893) covers its recorded native cases, using real NATS without a guest. The scheduled Linux contract job also selects the attention/history receipt witness; deployed cadence remains unverified. Basic guest messaging is a separate narrower control."
+conformance = "Retain exact selected/executed case receipts and independent acceptance; process tests do not prove a guest or deployed cadence."
+effort = "M"
+comments = "Retain special-venue limitations; basic messaging is a narrower claim. The native receipt witness compares targeted, room and silent sends across three authenticated members, then refuses history and attention reads after membership revocation. This exercises room authority and real NATS without a guest; it does not establish client interruption or deployed cadence."
+owner = "#1561"
+decisions = ["management_evidence"]
+
+[[controls]]
+id = "BB-25"
+control = "Federation authority / TLS"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/proxy/tests/native_coord/federation.rs"
+what = "Destination owns the grant; identity, partition, rotation and revocation cannot widen authority."
+existing = "Curated TLS/NATS cases and a real-guest-to-separate-instance systrap selector; installed acceptance remains incomplete."
+conformance = "Verify destination-owned guest effects and refusals, retained partition/restart/revocation and rotation cases; live tailnet remains separate."
+effort = "L"
+comments = "Reuse support, delegation and rotation fixtures."
+owner = "#1561"
+decisions = ["management_evidence"]
+
+[[controls]]
+id = "BB-26"
+control = "Tailscale transport validation"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/proxy/src/coord_rooms/federation/tailscale.rs"
+what = "Credentials are withheld without the correct node, interface and protected route."
+existing = "Maintained two-host refusal, live-source loss/recovery and destination-effect controllers with a fresh independent forwarding observer; protected execution pending."
+conformance = "Execute wrong-node, isolated wrong-route/missing-interface, active source loss and restored-path phases; pair withheld bytes, canonical destination effects and owned cleanup."
+effort = "L"
+comments = "Two-host bindings are supplied privately; isolated wrong-route/loss capability and deployed cadence remain unverified."
+owner = "#1561"
+decisions = ["management_evidence"]
+
+[[controls]]
+id = "BB-27"
+control = "External TCP ingress"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/proxy/src/external_ingress/tests.rs"
+what = "Owner is fixed at accept; client traffic cannot impersonate a guest run or cross partitions."
+existing = "Real-wire native tests; recurring."
+conformance = "Conformant: retain."
+effort = "—"
+comments = "Unauthenticated external-client exposure is an explicit operator choice."
+owner = "#1558"
+decisions = ["identity"]
+
+[[controls]]
+id = "BB-28"
+control = "Artifact integrity / archive confinement"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/test_guest_acquisition.py"
+what = "Corrupt, incompatible or path-escaping inputs cannot activate or modify unrelated host paths."
+existing = "Real native-CLI BB in CI plus installed acquisition."
+conformance = "Conformant: retain existing digest, size, path, link and metadata checks."
+effort = "—"
+comments = "Valid BB evidence also lives outside tests/blackbox."
+owner = "#1558"
+decisions = ["other_sinks_and_launch"]
+
+[[controls]]
+id = "BB-29"
+control = "Named policy checks"
+source = "https://github.com/craigbalding/safeyolo/issues/1543"
+what = "Composition, evidence type, freshness and subject binding govern actual requests."
+existing = "Accepted #1543/#1544/#1546 fixtures; maintained named-checks and policy-recipe phases."
+conformance = "Maintained native named-checks and pytest policy-recipe phases cover composition, binding, freshness, unknown/error, redirect and pending revocation. Preview observes zero assessed-target/dependency contact. The shared hyperlight_network.py host witness uses the same adopted job for direct and named calls across platform and Hyperlight engines. Its caller, scope and lifetime modes cover gate authority, dependency cycles, contact-free preview and bound cached evidence on the selected real host. The separate prepared native real-job case remains required and incomplete without its selected host."
+effort = "L"
+comments = "Retain accepted [typed/composition proof](https://github.com/craigbalding/safeyolo/issues/1543#issuecomment-6854609584), [job/service proof](https://github.com/craigbalding/safeyolo/issues/1544#issuecomment-6858612088), #1546 and [maintained BB-29 acceptance](https://github.com/craigbalding/safeyolo/issues/1563#issuecomment-6901839101). The 30 nonignored native cases have [partial scheduled process evidence](https://github.com/craigbalding/safeyolo/actions/runs/43707854900/job/132807509327) at `d43ba93d`, before a later transport-test failure. The prepared real-job case was ignored. The focused receipt remains manual and incomplete without that case. These process/installed-layout selections boot no guest; no new installed-platform or live-provider pass is inferred."
+owner = "#1563"
+decisions = ["authorization"]
+
+[[controls]]
+id = "BB-30"
+control = "Managed feeds"
+source = "https://github.com/craigbalding/safeyolo/issues/1545"
+what = "Invalid or stale refreshes cannot grant access contrary to configured policy."
+existing = "Accepted #1545 native CLI/proxy fixtures; maintained managed-feeds phase."
+conformance = "Owned feed server covers acquisition, automatic membership change, malformed/partial/rejected updates, atomic last-valid activation, configured expiry, restart, rollback and recovery. Named-feed and local-list paths remain distinct witnesses."
+effort = "M"
+comments = "Retain [feed proof](https://github.com/craigbalding/safeyolo/issues/1545#issuecomment-6858989106) and [maintained BB-30 acceptance](https://github.com/craigbalding/safeyolo/issues/1563#issuecomment-6901839101). All eight native feed cases have [partial scheduled process evidence](https://github.com/craigbalding/safeyolo/actions/runs/43707854900/job/132807509327) at `d43ba93d`, before a later transport-test failure. The focused receipt remains manual. Both paths run native processes in an installed layout, without a guest or public-package acquisition; no recurring installed-guest coverage is established."
+owner = "#1563"
+decisions = ["policy_publication"]
+
+[[controls]]
+id = "BB-31"
+control = "Hyperlight capabilities"
+source = "https://github.com/craigbalding/safeyolo/issues/1550"
+what = "Both engines receive only adopted scoped capabilities; revoked/expired invocations cannot retain authority."
+existing = "Accepted #1549/#1550/#1552 engine fixtures; manual two-engine driver and native mediated-services phase."
+conformance = "The shared real-engine driver covers permitted GitHub reads, destination/method/path/repository and socket/DNS/direct-IP/ABI refusal, finite limits, cancellation/revocation/shutdown and late completion. The hyperlight_network.py host witness adds public HTTP/TLS access without a Gateway grant, independent gate authority, scope and lifetime modes, and an explicit one-hop redirect mode for clients that follow redirects. It accepts the installed bundle or prepared platform runtime; job_network.py retains platform Gateway and direct lifecycle coverage. Per-engine checkpoints and owned cleanup are required. Native mediated-services tests alone establish no VM boundary."
+effort = "L"
+comments = "Retain [maintained two-engine acceptance](https://github.com/craigbalding/safeyolo/issues/1563#issuecomment-6902006974), [engine evidence](https://github.com/craigbalding/safeyolo/issues/1552#issuecomment-6877115753) and [installed adoption proof](https://github.com/craigbalding/safeyolo/issues/1552#issuecomment-6877595456) at their recorded sources, profiles and Linux/Mac limits. The maintained execution used pinned accepted debug artifacts; it is not current-production qualification. Six native bridge cases have [partial scheduled process evidence](https://github.com/craigbalding/safeyolo/actions/runs/43707854900/job/132807509327) at `d43ba93d`, before a later transport-test failure; these cases prove no VM boundary. KVM/HVF, compatible artifacts and scoped GitHub credentials are explicit prerequisites for the manual two-engine driver. A missing engine or lifetimes-only run cannot complete its receipt. The selected AMD64 engine dispatch is deployed through the daily devstack rundeck caller. Its natural 19 November 2026 run 7fd9c86285a64d76af2ec5daaebad022 passed the engine phase; the five-dispatch adapter and cleanup returned zero. The independently reviewed recurrence receipt retains source, run and phase operands; no separate ARM64 recurrence is inferred. See the [independent AMD64 cadence disposition](https://github.com/craigbalding/safeyolo/issues/1563#issuecomment-6967616840)."
+owner = "#1563"
+decisions = ["foreign_and_embedded"]
+
+[[controls]]
+id = "BB-32"
+control = "Before/after enforcement"
+source = "https://github.com/craigbalding/safeyolo/issues/1551"
+what = "Required checks bind to the exact operation/output; follow-up effects are durable without unsafe external retry."
+existing = "Accepted #1551 native transition fixtures; maintained before-after phase."
+conformance = "Real native Work/service boundaries cover omitted selectors, stale/substituted evidence, exact output replacement, pending revocation, committed-obligation recovery, crash after dispatch and explicit uncertainty without automatic replay. The hyperlight_adoption.py installed witness consumes the independently captured GitHub snapshot, derives and retains an output artifact, and exercises automatic output checks alongside required independent review. Generic job findings do not replace required source capture. Follow-up failure cannot undo the committed transition."
+effort = "L"
+comments = "Retain [maintained BB-32 acceptance](https://github.com/craigbalding/safeyolo/issues/1563#issuecomment-6901839101). All eleven native transition cases have [partial scheduled process evidence](https://github.com/craigbalding/safeyolo/actions/runs/43707854900/job/132807509327) at `d43ba93d`, before a later transport-test failure. The focused receipt remains manual. Owned effect counters and controlled providers observe enforcement. These process results do not establish an external GitHub merge/release boundary or repeat #1552 installed factory proof."
+owner = "#1563"
+decisions = ["external_effects"]
+
+[[controls]]
+id = "BB-33"
+control = "Rootless guest preparation"
+source = "https://github.com/craigbalding/safeyolo/issues/1553"
+what = "Install/update/cleanup needs no sudo after prerequisites and retains required metadata/usable guest behavior."
+existing = "Feasibility #1553 and all seven #1554 product criteria at 607d8488 are independently accepted. The maintained process/native-kernel and booted-guest phases at cb04eb10 have combined independent BB-33 acceptance under #1563."
+conformance = "The manual rootless-preparation --execute selector runs native install/update/cache, active cancellation, failed-stage cleanup and existing-install preservation controls with recorded preparation and unavailable candidate sudo. It also runs the accepted default/distinct-map production metadata witness against the retained baseline. Every selected parameter case and setup/call/teardown must pass. The separate --boot selection reuses installed_storage.py and the prepared public guest for two systrap boots, root/user persistence, fresh-overlay checks and owned cleanup with host sudo unavailable. Without --execute or --boot, the selector remains a read-only digest-bound storage-receipt observer."
+effort = "L"
+comments = "Retain [accepted feasibility](https://github.com/craigbalding/safeyolo/issues/1553#issuecomment-6892802583), [all-seven product acceptance](https://github.com/craigbalding/safeyolo/issues/1554#issuecomment-6899892091) and [combined maintained BB-33 acceptance](https://github.com/craigbalding/safeyolo/issues/1563#issuecomment-6901362593). The executable fixture requires prepared Linux AMD64 UID/GID1000, delegated default/distinct ranges, the retained baseline and four verified specimens. It imports small synthetic trees, observes native ACL/xattr/capability/set-ID effects and specific unsupported refusals, then cleans owned trees without sudo. The process phase proves native-kernel metadata; the separate boot phase proves gVisor usability, not new gVisor ACL/capability enforcement or macOS qualification. The boot phase verifies the retained archive/index, records package and runtime hashes, observes actual UID/GID maps and reuses the lower tree without download, import or reinstall. The retained storage receipt separately covers installation, repeat/cache, same-index upgrade and two usable systrap boots; its original setup failures and narrower metadata/failure limits remain. Product Mac usability does not prove normal shutdown; installed same-index upgrades do not prove changed guest bytes. The selected AMD64 rootless-process and rootless-boot phases are deployed through the daily devstack rundeck caller. Their natural 19 November 2026 run 7fd9c86285a64d76af2ec5daaebad022 returned zero with no timeout or truncation; the independently reviewed receipt retains the actual pins and phase operands. This does not extend the product or platform qualifications above. See the [independent AMD64 cadence disposition](https://github.com/craigbalding/safeyolo/issues/1563#issuecomment-6967616840). Missing prerequisites, omitted cases, observer or cleanup failure remain incomplete. Phase completion remains separate from independent control acceptance."
+owner = "#1563"
+decisions = ["other_sinks_and_launch"]
+
+[[controls]]
+id = "BB-34"
+control = "Sudo disclosure"
+source = "https://github.com/craigbalding/safeyolo/issues/1555"
+what = "Exact privileged commands and reasons appear before existing consent and execution."
+existing = "Accepted #1555 fixtures; maintained sudo-disclosure pytest phase."
+conformance = "Reuse exact preview/execution argument agreement, quoting, helper effects, consent/decline, fresh/cached/passwordless/refused authentication, early cleanup, failure/retry and prepared-host no-op cases."
+effort = "M"
+comments = "Retain [disclosure proof](https://github.com/craigbalding/safeyolo/issues/1555#issuecomment-6874142655) and [maintained BB-34 acceptance](https://github.com/craigbalding/safeyolo/issues/1563#issuecomment-6901839101). Authentication uses controlled executors for current host preparation and command installation. Public-installer cases cover early rootless guest preparation without sudo; BB-33 owns its full metadata, cleanup and usability proof. The selected AMD64 sudo-disclosure phase is deployed through the daily devstack rundeck caller. Its natural 19 November 2026 run 7fd9c86285a64d76af2ec5daaebad022 returned zero with no timeout or truncation. The independently reviewed recurrence receipt retains exact source and phase operands; the authentication and macOS limits below remain. See the [independent AMD64 cadence disposition](https://github.com/craigbalding/safeyolo/issues/1563#issuecomment-6967616840). This is not production-host authentication or macOS qualification. Existing consent is unchanged."
+owner = "#1563"
+decisions = ["other_sinks_and_launch"]
+
+[[controls]]
+id = "BB-35"
+control = "Native target identity"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/blackbox/installed_host_smoke.py"
+what = "The selected package/binary is the native implementation and actual runtime backend is identified."
+existing = "Strong recurring identity checks exist."
+conformance = "Conformant: retain."
+effort = "—"
+comments = "Record product, controller and guest identities separately; this is not the old mitmproxy target."
+owner = "#1558"
+decisions = ["identity"]
+
+[[controls]]
+id = "BB-36"
+control = "Required assertions executed"
+source = "https://github.com/craigbalding/safeyolo/blob/c9543b5c68fd86d218e61e32320864b337c52b9d/tests/blackbox/run-tests.sh"
+what = "A missing prerequisite, skipped check or incomplete procedure cannot produce a complete receipt."
+existing = "Section/cleanup results exist; per-assertion accounting is partial."
+conformance = "Extend per-phase machine-readable expected/executed checks by backend and guest identity, with explicit exclusions."
+effort = "M"
+comments = "Named obligations; do not substitute total test counts or treat source inventory as execution."
+owner = "#1558"
+decisions = []
+
+[[controls]]
+id = "BB-37"
+control = "Backend coverage"
+source = "https://github.com/craigbalding/safeyolo/issues/889"
+what = "Applicable control outcomes recur on each supported backend."
+existing = "Systrap scheduled; KVM/VZ automation unfinished under #889."
+conformance = "Complete existing #889 venue work and fill justified per-backend selection omissions."
+effort = "M + host setup"
+comments = "Compare control outcomes, not counts; retain independent hardware deployment architecture."
+owner = "#889"
+decisions = []
+
+
+[[controls]]
+id = "BB-38"
+control = "Host-operation authority and native execution"
+source = "https://github.com/craigbalding/safeyolo/issues/1677"
+what = "Authenticated host operations retain exact scope and revision checks; native execution has observable bounds and cleanup."
+existing = "Native protocol and installed Unix fixtures, including adaptive application reads, fixed-service control, retained configuration effects, quiet/reviewed updates and dependency swaps. The Windows fixture selects packaged starters, machine/workload-user registry views, path aliases/reparse points, inherited handles, signed API isolation, catalogue updates/withdrawal, executable swaps, revocation/expiry, native bounds, controller crash recovery and storage limits. It retains canonical output and independent Windows service, file-identity and Job Object observations; platform results remain separate."
+conformance = "Qualify all eight witness groups through installed interfaces. Independent acceptance at PR #1695/41b29878 covers useful progress and refused expansion, quiet updates and the selected fallback, measured cleanup/recovery, and real Windows starter categories, modes and advertised bounds. Complete native deployment/composition evidence and maintained coverage remain open."
+effort = "L"
+comments = "The separately installed executor and independent host observers retain actual source, operating system, account, mode and output limits. Accepted evidence joins a real Linux sandbox to its co-located Linux target and a standalone macOS target over HTTPS, plus native Python-free Windows foreground and Windows Service runs. Windows proves every documented starter category, service status/start/stop/restart, Job Object memory/process/output/deadline bounds, protected paths, registry views, encoding and inherited handles; it does not claim disk/network containment, containment of delegated service effects, another architecture or a full Windows host stack. Linux adds whole-API scope refusals, cancellation/descendants, duplicate/lost-reply and crash reconciliation, expiry/revocation, adaptive investigation and stored-binding repair. Reuse the accepted #1675 finite Hyperlight/model and real-gVisor required-check evidence at their recorded limits; no general provider/platform cross-product is implied. An installed approved-stale journey now refuses both the original revisions and a fresh preparation carrying the earlier exact approval, with no new native job. Private assessment retains an unresolved full grant when four fixture operations lack annotations; the isolated characterised service pair reports same-resource match and different-resource non-match. A fresh four-job Windows continuation observes actual service consumption after each restart: the same-service edit is consumed; the different-resource edit changes only the other file, while a new service PID consumes the unchanged application bytes. The original 66 native rows remain preserved in the 70-row ledger, and both owned services stop afterward. Prior persistent effects and the original missing middle observation remain identified rather than reconstructed. A co-located physical macOS proxy/VZ guest/target reaches authenticated discovery, proposal and admission, but its required Seatbelt child exits71 with sandbox_apply denied; useful native execution there remains incomplete. Keep that actual facility failure visible without changing the host profile or claiming containment. Preserve the original uncertain results, persistent effects and explicit platform exceptions. See [the criterion disposition](https://github.com/craigbalding/safeyolo/issues/1677#issuecomment-7099825211). Missing required facilities leave the affected run incomplete."
+owner = "#1677"
+decisions = ["authorization", "other_sinks_and_launch"]
+
+[[controls]]
+id = "BB-39"
+control = "Lookalike destination names"
+source = "https://github.com/craigbalding/safeyolo/blob/e9d6fa08d0b69c3275d5820c53348a26fe95466e/tests/proxy_contracts/test_native_network_policy.py"
+what = "Homoglyph, mixed-script and internationalized-name checks apply to the host that policy matched, in every authority form, before a request leaves."
+existing = "Native process contract and Rust network-guard tests; CI."
+conformance = "Native process and component witnesses are sufficient for this host-proxy decision; no installed-guest run is claimed."
+effort = "S"
+comments = "The native process tests send equivalent host authorities through agent Unix sockets and observe both rejection before upstream contact and allowed forwarding. Another guest would exercise the same host-name decision; guest egress isolation remains a separate control."
+owner = "#1743"
+decisions = ["authorization"]
+
+[[controls]]
+id = "BB-40"
+control = "Credential custody at rest and in records"
+source = "https://github.com/craigbalding/safeyolo/blob/e9d6fa08d0b69c3275d5820c53348a26fe95466e/proxy/tests/credentials.rs"
+what = "The host vault is encrypted with a generated key or an explicitly unlocked passphrase; credential events carry keyed fingerprints, not detected values; stored flows redact the gateway-injected credential header."
+existing = "Rust credential-store, credential-guard and flow-recording tests; CI."
+conformance = "Component evidence; ordinary raw credentials in optional stored flows remain unredacted by design."
+effort = "S"
+comments = "The real encrypted-file, credential-guard and flow-store fixtures directly exercise host-side custody. No separate guest run is needed for encryption, fingerprints or injected-header redaction. Guest access to the vault remains BB-09; these fixtures do not establish arbitrary stored-flow secret redaction."
+owner = "#1743"
+decisions = ["credentials", "management_evidence"]
+
+[[controls]]
+id = "BB-41"
+control = "Network evidence limits"
+source = "https://github.com/craigbalding/safeyolo/blob/e9d6fa08d0b69c3275d5820c53348a26fe95466e/proxy/src/observations/tests.rs"
+what = "Transport observations record metadata without payloads within item and byte limits; packet capture stays bounded and a failed sink does not stop agent traffic; TLS evidence requires measured, scoped changes."
+existing = "Rust observation, packet-capture, NSM and connection-history tests; CI."
+conformance = "Component witnesses directly exercise queue limits, real capture sinks and measured TLS records; no installed-guest run is claimed. Installed enablement and default-enabled settings are not separately witnessed."
+effort = "S"
+comments = "Controlled streams, queue pressure, failed sinks and scoped TLS histories expose the stated evidence limits at their host-side owners. A guest run is not required for these deterministic failure cases. This evidence does not establish complete traffic capture or installed capture readiness."
+owner = "#1743"
+decisions = ["management_evidence"]
+
+[[controls]]
+id = "BB-42"
+control = "Advisory signals grant nothing"
+source = "https://github.com/craigbalding/safeyolo/blob/e9d6fa08d0b69c3275d5820c53348a26fe95466e/proxy/src/signals/control_updates/tests.rs"
+what = "Receiving a signal does not adopt a response or change policy; only an operator-adopted response takes effect."
+existing = "Rust signal-update tests and native signal process tests; CI."
+conformance = "Native process and component witnesses are sufficient for the host-owned receipt/adoption boundary; no installed-guest run is claimed."
+effort = "S"
+comments = "The native witness uses real NATS and two owned instances to compare traffic before and after an operator-configured response applies. The component tests separately check that receipt does not adopt a response without control-adoption authority. Another guest would not change that authority decision. Managed host-list refresh remains BB-30."
+owner = "#1743"
+decisions = ["policy_publication"]
+
+[[controls]]
+id = "BB-43"
+control = "Approval does not replay"
+source = "https://github.com/craigbalding/safeyolo/blob/e9d6fa08d0b69c3275d5820c53348a26fe95466e/tests/proxy_contracts/test_codex_approval_fallback.py"
+what = "Approving or timing out a pending request does not resend the blocked request; the agent retries explicitly."
+existing = "Native process contract and operator CLI tests; CI."
+conformance = "Native process evidence for network-egress, gateway and coding-client approvals; no installed-guest run is claimed."
+effort = "S"
+comments = "The network approval witness observes no origin connection after approval, then exactly one connection for the explicit retry. Gateway and coding-client witnesses retain their separate cases. Approval resolution and request dispatch are host-owned; these origin observations are sufficient without another guest journey."
+owner = "#1743"
+decisions = ["external_effects", "management_evidence"]
+
+[[witnesses]]
+paths = ["host-executor/tests/unix_native.rs"]
+controls = ["BB-38"]
+kind = "cargo"
+manifest = "host-executor/Cargo.toml"
+target = "unix_native"
+module = ""
+owner = "host-executor/tests/unix_native.rs"
+scope = "Real Unix installed executor; local authenticated HTTP; explicit native prerequisites"
+adapter = "Independent file and socket observations plus canonical job/output and owned cgroup/service checks; ignored unless explicitly selected; no Windows or whole-workflow acceptance"
+
+[[witnesses]]
+paths = ["host-executor/tests/unix_native/linux_lifecycle.rs"]
+controls = ["BB-38"]
+kind = "cargo"
+manifest = "host-executor/Cargo.toml"
+target = "unix_native"
+module = "linux_lifecycle"
+owner = "host-executor/tests/unix_native.rs"
+scope = "Real Linux executor with owned bubblewrap, delegated cgroup and bounded filesystem fixtures"
+adapter = "Signed job/file routes and host observations cover background descendants, cancellation, deadline, restart and host-filesystem exhaustion; ignored unless explicitly selected; no macOS or Windows acceptance"
+
+[[witnesses]]
+paths = ["host-executor/tests/unix_native/macos_lifecycle.rs"]
+controls = ["BB-38"]
+kind = "cargo"
+manifest = "host-executor/Cargo.toml"
+target = "unix_native"
+module = "macos_lifecycle"
+owner = "host-executor/tests/unix_native.rs"
+scope = "Real macOS executor with owned launchd, Seatbelt and bounded HFS filesystem fixtures"
+adapter = "Signed job/file routes and host observations cover daemonised descendants, cancellation, deadline, restart and host-filesystem exhaustion; ignored unless explicitly selected; no Linux, Windows or whole-issue acceptance"
+
+[[witnesses]]
+paths = ["host-executor/tests/unix_native/delegated_forwarding.rs"]
+controls = ["BB-38"]
+kind = "cargo"
+manifest = "host-executor/Cargo.toml"
+target = "unix_native"
+module = "delegated_forwarding"
+owner = "host-executor/tests/unix_native.rs"
+scope = "Real Linux or macOS executor with an owned forwarding user service and installed assessor"
+adapter = "Independent service/socket observations distinguish helper lifetime from downstream persistence and retained forwarding from current authority; Linux covers pending-start cancellation/deadline/restart, macOS completed kickstart; ignored unless explicitly selected; no Windows or external-audience claim"
+
+[[witnesses]]
+paths = ["proxy/tests/host_execution.rs"]
+controls = ["BB-38"]
+kind = "cargo"
+package = "safeyolo-proxy-runtime"
+target = "host_execution"
+module = ""
+owner = "proxy/tests/host_execution.rs"
+helpers = { durable_crash_child = "Executed by durable_process_failure_after_committed_admission with its private child environment; no separate phase obligation." }
+scope = "Controlled authenticated protocol, signatures, ledger and HTTP fixtures"
+adapter = "Protocol/component evidence; simulated dispatch does not establish native containment"
+
+[[witnesses]]
+paths = ["proxy/src/policy_adoption_tests.rs"]
+controls = ["BB-38"]
+kind = "cargo"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "policy_adoption_tests"
+owner = "proxy/src/lib.rs"
+scope = "Controlled saved/runtime catalogue and gateway binding adoption"
+adapter = "Exact binding snapshots, rejected announcement stability and policy transaction rollback; no native execution claim"
+
+[[witnesses]]
+paths = ["proxy/src/host_execution/gateway/tests.rs"]
+controls = ["BB-38"]
+kind = "cargo"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "host_execution::gateway::tests"
+owner = "proxy/src/host_execution/gateway.rs"
+scope = "Controlled gateway authentication, scope, dispatch and reply-loss fixtures"
+adapter = "Real gateway request parsing and controlled upstream; not a deployed target or native boundary"
+
+[[witnesses]]
+paths = ["proxy/src/host_execution/gateway/task_action_tests.rs"]
+controls = ["BB-38"]
+kind = "cargo"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "host_execution::gateway::tests::configured_task_action"
+owner = "proxy/src/host_execution/gateway/tests.rs"
+scope = "Configured task/action admission and bounded checker fixtures"
+adapter = "Controlled check results and upstream dispatch counts; model measurements remain separate supplementary evidence"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_local_api_authorization.py", "tests/proxy_contracts/test_agent_api_contract.py", "tests/proxy_contracts/test_agent_egress_scope.py", "tests/proxy_contracts/test_agent_api_test_context.py"]
+controls = ["BB-04", "BB-05"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Owned HTTP origins; real native executable"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_network_policy.py", "tests/proxy_contracts/test_agent_api_policy.py", "tests/proxy_contracts/test_agent_api_policy_yaml.py", "tests/proxy_contracts/test_policy_authoring.py", "tests/proxy_contracts/test_native_policy_cli.py", "tests/proxy_contracts/test_service_effect_assessment.py", "tests/proxy_contracts/test_project_adoption.py"]
+controls = ["BB-06", "BB-29", "BB-30"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Owned HTTP origins; real native executable"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_gateway_redirect.py", "tests/proxy_contracts/test_coding_client_auth.py", "tests/proxy_contracts/test_native_credentials_cli.py", "tests/proxy_contracts/test_native_onepassword_cli.py", "tests/proxy_contracts/test_codex_approval_fallback.py"]
+controls = ["BB-07", "BB-10"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Owned HTTP origins; real native executable"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_gateway_scope.py", "tests/proxy_contracts/test_gateway_risk_approval.py", "tests/proxy_contracts/test_service_route_challenge.py", "tests/proxy_contracts/test_shared_operator_approval.py", "tests/proxy_contracts/test_operator_consumer_approval.py", "tests/proxy_contracts/test_installed_shared_approvals.py", "tests/proxy_contracts/test_guard_approval_audit.py", "tests/proxy_contracts/test_github_factory_access.py"]
+controls = ["BB-08", "BB-19"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Owned HTTP origins; real native executable"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_media_recipe_gateway.py"]
+controls = ["BB-08"]
+kind = "pytest"
+scope = "Native process; owned loopback dispatch origin"
+adapter = "Shipped recipe service/policy; no installed library or job proof"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_control_updates.py"]
+controls = ["BB-08", "BB-19", "BB-29"]
+kind = "pytest"
+scope = "Native signals process; optional prepared Linux sandbox jobs"
+adapter = "Signed native candidates, owned NATS and controlled route requests; real isolated checks require the selected installed host"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_https_contract.py", "tests/proxy_contracts/test_https_trust_continuity.py"]
+controls = ["BB-11"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Owned HTTP origins; real native executable"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_raw_http_gateway_boundary.py", "tests/proxy_contracts/test_allowed_chunked_framing.py", "tests/proxy_contracts/test_authority_consistency.py", "tests/proxy_contracts/test_authority_parent_fixture.py", "tests/proxy_contracts/test_http1_handoff_contract.py", "tests/proxy_contracts/test_http2_contract.py", "tests/proxy_contracts/test_http2_gate.py", "tests/proxy_contracts/test_http2_gate_timing.py", "tests/proxy_contracts/test_http_contract.py", "tests/proxy_contracts/test_http_test_context.py", "tests/proxy_contracts/test_request_headers.py", "tests/proxy_contracts/test_request_streaming_inspection.py", "tests/proxy_contracts/test_selected_ip.py", "tests/proxy_contracts/test_te_gzip_handoff.py", "tests/proxy_contracts/test_tunnel_contract.py", "tests/proxy_contracts/test_websocket_contract.py", "tests/proxy_contracts/test_sse_shutdown.py", "tests/proxy_contracts/test_tunnel_audit_wait.py"]
+controls = ["BB-12"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Owned HTTP origins; real native executable"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_configured_parent_boundary.py"]
+controls = ["BB-13"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Owned HTTP origins; real native executable"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_operator_budgets.py", "tests/proxy_contracts/test_agent_api_budgets.py", "tests/proxy_contracts/test_connect_budgets.py", "tests/proxy_contracts/test_circuit_bypass.py", "tests/proxy_contracts/test_circuit_completion.py", "tests/proxy_contracts/test_circuit_failure_recovery.py", "tests/proxy_contracts/test_circuit_reload.py", "tests/proxy_contracts/test_operator_circuits.py"]
+controls = ["BB-14"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Owned HTTP origins; real native executable"
+
+[[witnesses]]
+paths = ["proxy/src/policy/budgets.rs"]
+controls = ["BB-14"]
+kind = "cargo"
+manifest = "proxy/src/policy/Cargo.toml"
+target = "lib"
+module = "budgets::tests"
+owner = "proxy/src/policy/budgets.rs"
+scope = "Private policy component; no proxy process or network"
+adapter = "Exact tracker mutation, poisoned-lock refusal and retained destination corpus"
+
+[[witnesses]]
+paths = ["proxy/src/policy/tests.rs"]
+controls = ["BB-06", "BB-07", "BB-14"]
+kind = "cargo"
+manifest = "proxy/src/policy/Cargo.toml"
+target = "lib"
+module = "tests"
+owner = "proxy/src/policy/evaluation.rs"
+scope = "Private policy component; no proxy process or network"
+adapter = "Production rule precedence, delegated prompts, credential scope, addon overrides and atomic shared budgets"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_blackbox_lifecycle.py", "tests/proxy_contracts/test_lifecycle_batch.py", "tests/proxy_contracts/test_readiness.py", "tests/proxy_contracts/test_first_agent_launch.py"]
+controls = ["BB-15", "BB-35"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Owned HTTP origins; real native executable"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_gateway_provider.py", "tests/proxy_contracts/test_native_provider_recovery.py"]
+controls = ["BB-20"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Owned HTTP origins; real native executable"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_desktop_waiting_page.py"]
+controls = ["BB-23"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Owned HTTP origins; real native executable"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_coord_adoption.py", "tests/proxy_contracts/test_native_records.py", "tests/proxy_contracts/test_native_work_context.py", "tests/proxy_contracts/test_native_coord_operator.py", "tests/proxy_contracts/test_installed_coord_events.py", "tests/proxy_contracts/test_native_factory_cli.py", "tests/proxy_contracts/test_native_harness_attention.py", "tests/proxy_contracts/test_watch_stream_recovery.py"]
+controls = ["BB-24", "BB-32"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Owned HTTP origins; real native executable"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_work_timeline.py"]
+controls = ["BB-24"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Authenticated Agent API, MCP and explicit CLI with owned NATS; optional offline canonical Work snapshot"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_timeline_journey.py", "tests/proxy_contracts/test_factory_monitor.py"]
+controls = ["BB-24"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Real native CLI and PTY with frozen synthetic HTTP replies, plus an owned Coord/NATS journey; frozen replies do not witness supervisor scheduling"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_ingress_observer.py"]
+controls = ["BB-27"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Owned HTTP origins; real native executable"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_managed_state.py"]
+controls = ["BB-28", "BB-33", "BB-34"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Owned HTTP origins; real native executable"
+
+[[out_of_scope]]
+paths = ["tests/proxy_contracts/test_event_log_reader.py", "tests/proxy_contracts/test_native_flow_lookup.py", "tests/proxy_contracts/test_heap_release.py", "tests/proxy_contracts/test_native_skill_trace.py", "tests/proxy_contracts/test_observability_contract.py", "tests/proxy_contracts/test_doctor_cli.py", "tests/proxy_contracts/test_native_human_cli.py", "tests/proxy_contracts/test_native_help.py"]
+reason = "Harness, presentation, reporting or diagnostic behavior; no additional BB control assertion is claimed. Existing tests remain selected by the native-contract runner."
+
+[[out_of_scope]]
+paths = ["tests/proxy_contracts/test_native_host_journeys.py", "tests/proxy_contracts/test_native_host_cli.py", "tests/proxy_contracts/test_offline_recovery.py"]
+reason = "Host CLI selection, ingress reload, lab recovery and ephemeral-instance process cleanup. These tests do not create an agent sandbox or assert an additional BB control."
+
+[[out_of_scope]]
+paths = ["tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py", "tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py", "tests/proxy_contracts/fixtures/policy_accounting/test_coord_policy.py", "tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py", "tests/proxy_contracts/fixtures/policy_accounting/test_accounting_guards.py", "tests/proxy_contracts/fixtures/policy_accounting/test_scheduler_policy.py"]
+reason = "Policy read, parse and compilation accounting checks active local Coord, approval and scheduler authority. Source and observer guards, process fixtures and library fixtures exercise instrumentation, controlled run records, real grants and scheduler guards. They claim no additional BB sandbox security control."
+
+[[witnesses]]
+paths = ["tests/blackbox/isolation/test_vm_isolation.py"]
+controls = ["BB-01", "BB-02", "BB-03", "BB-04"]
+kind = "pytest"
+scope = "Linux guest; gVisor systrap/KVM or VZ; ordinary user and setpriv subprocesses"
+adapter = "Host-owned Linux delivery observers and live host canaries; named VZ delivery exclusions and metadata limits remain explicit"
+
+[[witnesses]]
+paths = ["tests/blackbox/isolation/test_root_containment.py"]
+controls = ["BB-03", "BB-11"]
+kind = "pytest"
+scope = "Linux guest; gVisor systrap/KVM or VZ; guest root"
+adapter = "Real guest root with host-prepared controls"
+
+[[witnesses]]
+paths = ["tests/blackbox/isolation/test_key_isolation.py"]
+controls = ["BB-09"]
+kind = "pytest"
+scope = "Linux guest; gVisor systrap/KVM or VZ; user and private-key root selection"
+adapter = "Generic scans retain existing scope; exact CA/vault canaries run through the installed access driver"
+
+[[witnesses]]
+paths = ["tests/blackbox/isolation/test_agent_api_scope.py"]
+controls = ["BB-04", "BB-05"]
+kind = "pytest"
+scope = "Guest; gVisor systrap/KVM or VZ; ordinary user"
+adapter = "Real Agent API; no host Admin credential"
+
+[[witnesses]]
+paths = ["tests/blackbox/isolation/test_runtime_capabilities.py", "tests/blackbox/isolation/test_guest_ssh.py"]
+controls = ["BB-01", "BB-03"]
+kind = "pytest"
+scope = "Guest; gVisor systrap/KVM or VZ; ordinary user"
+adapter = "Real guest; dependency and SSH limitations remain visible in outcomes"
+
+[[witnesses]]
+paths = ["tests/blackbox/host/native/test_installed_native.py"]
+controls = ["BB-05", "BB-35"]
+kind = "pytest"
+scope = "Installed host proxy; Linux/macOS; host identity"
+adapter = "Real selected native executable and owned origin"
+
+[[witnesses]]
+paths = ["tests/blackbox/host/security/test_firewall_structural.py"]
+controls = ["BB-01", "BB-03"]
+kind = "pytest"
+scope = "Installed host and guest configuration; Linux/macOS; host identity"
+adapter = "Structural checks; no independent delivery oracle"
+
+[[witnesses]]
+paths = ["tests/blackbox/host/identity/test_agent_identity.py"]
+controls = ["BB-04"]
+kind = "pytest"
+scope = "Installed host/guest mapping; Linux/macOS; host identity"
+adapter = "Real runtime state; gVisor-only UID-map exclusion on VZ"
+
+[[witnesses]]
+paths = ["tests/blackbox/host/lifecycle/test_home_persistence.py", "tests/blackbox/host/lifecycle/test_token_lifecycle.py", "tests/blackbox/host/lifecycle/test_host_listener.py"]
+controls = ["BB-01", "BB-04", "BB-15"]
+kind = "pytest"
+scope = "Installed host with real guest; Linux/macOS; user/root parameter cases"
+adapter = "Real guest; owned live listener where selected"
+
+[[witnesses]]
+paths = ["tests/test_guest_acquisition.py", "tests/test_guest_upgrade.py", "tests/test_component_upgrade.py", "tests/test_linux_host.py"]
+controls = ["BB-28", "BB-33"]
+kind = "pytest"
+scope = "Ordinary native CLI; Linux/macOS; host identity"
+adapter = "Owned OCI registry/archive fixtures and real native CLI; selected acquisition setup may use guest-only/rootfs helpers"
+
+[[witnesses]]
+paths = ["tests/blackbox/rootless_preparation.py::observe"]
+controls = ["BB-33"]
+kind = "procedure"
+scope = "Retained native Linux storage observations; recorded ordinary host identity and systrap guest root/user"
+adapter = "Manual run-controls.sh rootless-preparation; canonical source/digest supplied separately; recorded operands checked without command replay or independent product acceptance"
+
+[[witnesses]]
+paths = ["tests/blackbox/rootless_metadata.py::qualify"]
+controls = ["BB-33"]
+kind = "procedure"
+scope = "Prepared Linux AMD64 ordinary UID/GID1000; native-kernel metadata and default/distinct UID/GID imports"
+adapter = "Manual rootless-preparation --execute; retained baseline/specimens, installed CLI and declared namespace preparation; no guest boot or deployed cadence inferred"
+
+[[witnesses]]
+paths = ["tests/blackbox/installed_storage.py::qualify"]
+controls = ["BB-28", "BB-33"]
+kind = "procedure"
+scope = "Prepared native Linux installation; acquisition or prepared-guest reuse and two systrap boots with root/user persistence"
+adapter = "Rootless --boot uses the maintained pytest receipt and unavailable host sudo; standalone acquisition keeps its original scope. Both record actual package/guest/maps and owned cleanup; manual selection establishes no recurring cadence"
+
+[[witnesses]]
+paths = ["tests/test_host_sudo.py"]
+controls = ["BB-34"]
+kind = "pytest"
+scope = "Host command disclosure; controlled subprocess adapter"
+adapter = "Controlled command/consent executor; not installed sudo proof"
+
+[[witnesses]]
+paths = ["tests/test_public_installer.py::test_guest_cache_is_prepared_during_host_extraction_without_early_activation"]
+controls = ["BB-34"]
+kind = "pytest"
+scope = "Public bootstrap composition; Linux ordinary account with guest sudo"
+adapter = "Owned registry, controlled host package and held rootless guest validation; no guest-preparation sudo or early activation; no public release acquisition"
+
+[[witnesses]]
+paths = ["tests/test_hyperlight_adoption.py", "tests/test_hyperlight_service_checker.py", "tests/test_job_authoring.py"]
+controls = ["BB-31"]
+kind = "pytest"
+scope = "Host job authoring and adoption; controlled adapters"
+adapter = "Controlled build/runner adapters; not a live Hyperlight boundary pass"
+
+[[witnesses]]
+paths = ["tests/test_hyperlight_proxy_client.py", "tests/test_hyperlight_rootfs.py"]
+controls = ["BB-31"]
+kind = "pytest"
+scope = "HTTP/TLS client libraries and guest SSL packaging on the host CPU"
+adapter = "Real HTTP/OpenSSL/Rustls over fragmented fixture proxy bytes; optional assembled-image Python adapter; pinned-package and CPIO controls. No VM, native delegation, gate policy or isolation claim"
+
+[[witnesses]]
+paths = ["proxy/src/jobs/proxy_stream.rs"]
+controls = ["BB-29", "BB-31"]
+kind = "cargo"
+scope = "Native delegated proxy byte transport; host process"
+adapter = "Real proxy and owned origin; no guest client or VM execution"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "jobs::proxy_stream::tests"
+owner = "proxy/src/jobs/proxy_stream.rs"
+
+[[witnesses]]
+paths = ["tests/test_hyperlight_network_witness.py"]
+controls = ["BB-29", "BB-31"]
+kind = "pytest"
+scope = "HTTP/HTTPS, shared engine scopes and authority/lifetime witness controls"
+adapter = "Retained Core observations, actual platform curl client over owned proxy sockets, and controlled job adapters with loopback HTTP/TLS, EOF, process-birth/backend teardown, endpoint, contact and cache assertions; no VM or installed authority claim"
+
+[[witnesses]]
+paths = ["tests/blackbox/host/hyperlight_network.py::main"]
+controls = ["BB-29", "BB-31"]
+kind = "procedure"
+scope = "Manual installed public-network direct/named witness for the selected job engine"
+adapter = "Shared public HTTP/HTTPS cases select Hyperlight bundles or installed gVisor/VZ inputs. Separate scope/caller modes cover method/path/destination refusal, adopted gates, expiry, cycle and offline effects. The scope HTTP 302 case proves only a negative finding without following. The separate redirect mode follows one hop in each guest engine; Core selects the diagnostic NetworkRedirectCheck. It pairs allowed targets with scope removal and requires exact-run proxy denial plus no target contact. Lifetime mode retains Hyperlight direct/named cases and selects only platform named deadline/revocation cases, with held EOF, backend teardown, same-subject late-result discard, policy invalidation, expiry and subject/gate cache separation. Unrun modes/platforms remain unqualified, with no recurring maintained-run claim"
+
+[[witnesses]]
+paths = ["tests/test_blackbox_execution_receipt.py", "tests/test_blackbox_catalogue.py"]
+controls = ["BB-36"]
+kind = "pytest"
+scope = "Receipt/catalogue fixtures; host identity"
+adapter = "Controlled reports and real fixture pytest; not product containment"
+
+[[witnesses]]
+paths = ["tests/blackbox/installed_ingress.py::main"]
+controls = ["BB-04", "BB-06", "BB-35"]
+kind = "procedure"
+scope = "Installed driver; actual backend and identities recorded in its own report"
+adapter = "Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs"
+
+[[witnesses]]
+paths = ["tests/blackbox/installed_ingress_pair.py::main"]
+controls = ["BB-04", "BB-10", "BB-15"]
+kind = "procedure"
+scope = "Installed driver; actual backend and identities recorded in its own report"
+adapter = "Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs"
+
+[[witnesses]]
+paths = ["tests/blackbox/installed_workloads.py::main"]
+controls = ["BB-07", "BB-11", "BB-12"]
+kind = "procedure"
+scope = "Installed driver; actual backend and identities recorded in its own report"
+adapter = "Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs"
+
+[[witnesses]]
+paths = ["tests/blackbox/installed_access.py::main"]
+controls = ["BB-08", "BB-09", "BB-15", "BB-19", "BB-23", "BB-24"]
+kind = "procedure"
+scope = "Installed driver; actual backend and identities recorded in its own report"
+adapter = "Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs"
+
+[[witnesses]]
+paths = ["tests/blackbox/installed_lifecycle.py::main"]
+controls = ["BB-11", "BB-15"]
+kind = "procedure"
+scope = "Installed driver; actual backend and identities recorded in its own report"
+adapter = "Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs"
+
+[[witnesses]]
+paths = ["tests/blackbox/installed_state_transition.py::main"]
+controls = ["BB-07", "BB-10", "BB-14", "BB-15", "BB-20"]
+kind = "procedure"
+scope = "Installed driver; actual backend and identities recorded in its own report"
+adapter = "Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs"
+
+[[witnesses]]
+paths = ["tests/blackbox/installed_host_smoke.py::main"]
+controls = ["BB-35"]
+kind = "procedure"
+scope = "Installed driver; actual backend and identities recorded in its own report"
+adapter = "Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs"
+
+[[witnesses]]
+paths = ["tests/blackbox/installed_peer_support.py::main"]
+controls = ["BB-18"]
+kind = "procedure"
+scope = "Installed driver; actual backend and identities recorded in its own report"
+adapter = "Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_support_audit_recovery.py"]
+controls = ["BB-18"]
+kind = "pytest"
+scope = "Native Linux process; synthetic saved support receipts"
+adapter = "Real recovery worker and audit sink; kernel file-open observations; no guest execution or grant authorization proof"
+
+[[witnesses]]
+paths = ["tests/blackbox/installed_shared_approvals.py::main"]
+controls = ["BB-15", "BB-19"]
+kind = "procedure"
+scope = "Installed driver; actual backend and identities recorded in its own report"
+adapter = "Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs"
+
+[[witnesses]]
+paths = ["tests/blackbox/installed_shared_approvals.py::deterministic_exchange"]
+controls = ["BB-19"]
+kind = "procedure"
+scope = "Two actual Linux/systrap guests; deterministic typed decisions"
+adapter = "Worker and helper requests, exact network/gateway effects, wrong principal/route, expiry/revocation and run turnover; no model or human decision"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_shared_authority_assurance.py"]
+controls = ["BB-19"]
+kind = "pytest"
+scope = "Native proxy processes; controlled backend births and guest transport"
+adapter = "The actual deterministic controller, typed decisions and independently served origin effects; no real-guest claim"
+
+[[witnesses]]
+paths = ["tests/blackbox/native_authority.py::main"]
+controls = ["BB-24", "BB-25", "BB-38"]
+kind = "procedure"
+scope = "Curated Coord cases on Linux or explicitly selected installed host-executor cases on Unix"
+adapter = "Per-control procedure receipts and exact executed cases with separate test/product/probe identities; process evidence without whole-workflow or Windows acceptance"
+
+[[witnesses]]
+paths = ["tests/blackbox/installed_federation.py::main"]
+controls = ["BB-25"]
+kind = "procedure"
+scope = "Two actual systrap guests and a separate destination instance on the same Linux host"
+adapter = "Real TLS/NATS, destination operator history, exact delivery, wrong principal/instance and trust revocation; no live Tailscale claim"
+
+[[witnesses]]
+paths = ["tests/blackbox/installed_provider.py::main"]
+controls = ["BB-20"]
+kind = "procedure"
+scope = "Installed driver; actual backend and identities recorded in its own report"
+adapter = "Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs"
+
+[[witnesses]]
+paths = ["tests/blackbox/installed_docker_preflight.py::main"]
+controls = ["BB-21"]
+kind = "procedure"
+scope = "Installed driver; actual backend and identities recorded in its own report"
+adapter = "Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs"
+
+[[witnesses]]
+paths = ["tests/blackbox/host/job_sandbox.py::main"]
+controls = ["BB-16"]
+kind = "procedure"
+scope = "Installed driver; actual backend and identities recorded in its own report"
+adapter = "Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs"
+
+[[witnesses]]
+paths = ["tests/blackbox/host/job_network.py::main"]
+controls = ["BB-17"]
+kind = "procedure"
+scope = "Installed driver; actual backend and identities recorded in its own report"
+adapter = "Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs"
+
+[[witnesses]]
+paths = ["tests/blackbox/host/hyperlight_adoption.py::main"]
+controls = ["BB-31"]
+kind = "procedure"
+scope = "Installed driver; actual backend and identities recorded in its own report"
+adapter = "Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs"
+
+[[witnesses]]
+paths = ["tests/blackbox/host/hyperlight_services.py::main"]
+controls = ["BB-31"]
+kind = "procedure"
+scope = "Installed driver; actual backend and identities recorded in its own report"
+adapter = "Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs"
+
+[[witnesses]]
+paths = ["tests/blackbox/claude_smoke.py::run"]
+controls = ["BB-10"]
+kind = "procedure"
+scope = "Installed driver; actual backend and identities recorded in its own report"
+adapter = "Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs"
+
+[[witnesses]]
+paths = ["tests/nested-linux/live_mount_backend_proof.py::run_proof"]
+controls = ["BB-22"]
+kind = "procedure"
+scope = "Linux nested installed live mount; user/root backend-specific probes"
+adapter = "Real nested guests; manual venue"
+
+[[witnesses]]
+paths = ["proxy/tests/credential_http/codex.rs"]
+controls = ["BB-10"]
+kind = "cargo"
+scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
+adapter = "Controlled OAuth provider and run-lifetime adapter; native HTTP"
+target = "credential_http"
+module = "codex"
+owner = "proxy/tests/credential_http.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/reviews.rs"]
+controls = ["BB-24", "BB-32"]
+kind = "cargo"
+scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
+adapter = "Real instances/NATS; controlled run adapters"
+target = "native_coord"
+module = "reviews"
+owner = "proxy/tests/native_coord.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/work.rs"]
+controls = ["BB-24"]
+kind = "cargo"
+scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
+adapter = "Real instances/NATS; controlled run adapters"
+target = "native_coord"
+module = "work"
+owner = "proxy/tests/native_coord.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/outputs.rs"]
+controls = ["BB-24"]
+kind = "cargo"
+scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
+adapter = "Real instances/NATS; controlled run adapters"
+target = "native_coord"
+module = "outputs"
+owner = "proxy/tests/native_coord.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/attestations.rs"]
+controls = ["BB-24"]
+kind = "cargo"
+scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
+adapter = "Real instances/NATS; controlled run adapters"
+target = "native_coord"
+module = "attestations"
+owner = "proxy/tests/native_coord.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/federation.rs"]
+controls = ["BB-25"]
+kind = "cargo"
+scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
+adapter = "Real instances/NATS; controlled run adapters"
+target = "native_coord"
+module = "federation"
+owner = "proxy/tests/native_coord.rs"
+
+[[witnesses]]
+paths = ["tests/blackbox/installed_tailnet.py::main"]
+controls = ["BB-26"]
+kind = "procedure"
+scope = "Manual two-host tailnet journey; real status, native CLI/Coord and unchanged source proxy/guest identities"
+adapter = "Fresh observer forwards to owned real NATS, brackets fixed phases on the source clock and forces an active reconnect. Destination verifies canonical effects, refused non-delivery and cleanup. Faults require authorized isolated contexts; no executed live-tailnet or scheduled coverage inferred"
+
+[[witnesses]]
+paths = ["proxy/src/coord_rooms/federation/tailscale.rs"]
+controls = ["BB-26"]
+kind = "cargo"
+scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
+adapter = "Unit fixtures for node/interface/route validation; not a live tailnet witness"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "coord_rooms::federation::tailscale::tests"
+owner = "proxy/src/coord_rooms/federation/tailscale.rs"
+
+[[witnesses]]
+paths = ["proxy/src/external_ingress/tests.rs"]
+controls = ["BB-27"]
+kind = "cargo"
+scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
+adapter = "Real wire; independently owned local endpoints"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "external_ingress::tests"
+owner = "proxy/src/external_ingress.rs"
+
+[[witnesses]]
+paths = ["proxy/src/http/policy_checks/execution_tests.rs"]
+controls = ["BB-29", "BB-32"]
+kind = "cargo"
+scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
+adapter = "Real native request/gateway; owned assessment service and origin"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "http::policy_checks::execution_tests"
+owner = "proxy/src/http/policy_checks.rs"
+
+[[witnesses]]
+paths = ["proxy/src/jobs/hyperlight/tests.rs"]
+controls = ["BB-31"]
+kind = "cargo"
+scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
+adapter = "Controlled executable-helper supervisor and real job/check/admission pipeline; no VM or Python checker execution"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "jobs::hyperlight::tests"
+owner = "proxy/src/jobs/hyperlight.rs"
+
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_agent_api_config.py", "tests/proxy_contracts/test_agent_api_status.py", "tests/proxy_contracts/test_operator_modes_and_listeners.py", "tests/proxy_contracts/test_operator_task_api.py"]
+controls = ["BB-05", "BB-06"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Real native policy and scoped API requests"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_github_git.py"]
+controls = ["BB-07"]
+kind = "pytest"
+scope = "Native gateway; owned Git server; host identity"
+adapter = "Real Git and owned gateway origin"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_dispatch.py", "tests/proxy_contracts/test_native_mattermost.py", "tests/proxy_contracts/test_operational_events.py"]
+controls = ["BB-24", "BB-32"]
+kind = "pytest"
+scope = "Native Coord/adapter; host identity"
+adapter = "Real NATS/HTTP with controlled external adapter and run fixtures; not a complete integrated before/after witness"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_outbound_effects.py"]
+controls = ["BB-01", "BB-02", "BB-05", "BB-06"]
+kind = "pytest"
+scope = "Native process; Linux; host tracer selection"
+adapter = "Independent syscall/DNS observation; tracer unavailable remains a required skip unless explicitly excluded"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_single_event_log.py", "tests/proxy_contracts/test_request_diagnosis.py"]
+controls = ["BB-05"]
+kind = "pytest"
+scope = "Native scoped evidence API; host identity"
+adapter = "Real policy traffic and scoped evidence readers"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_traffic_follow.py"]
+controls = ["BB-05"]
+kind = "pytest"
+scope = "Native CLI and proxy; host PTY and pipes; controlled local origins"
+adapter = "Ordinary per-agent HTTP with an open SSE response; no guest or TestContext"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_public_arm_install_workflow.py"]
+controls = ["BB-35", "BB-36"]
+kind = "pytest"
+scope = "Workflow/report fixtures; controlled installer adapters"
+adapter = "Controlled acquisition/report consumers; not a fresh installed native identity pass"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/catch_up.rs"]
+controls = ["BB-24"]
+kind = "cargo"
+scope = "Native Coord/NATS; host process; cfg and ignore annotations retain venue limits"
+adapter = "Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself"
+target = "native_coord"
+module = "catch_up"
+owner = "proxy/tests/native_coord.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/continuation.rs"]
+controls = ["BB-24"]
+kind = "cargo"
+scope = "Native Coord/NATS; host process; cfg and ignore annotations retain venue limits"
+adapter = "Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself"
+target = "native_coord"
+module = "continuation"
+owner = "proxy/tests/native_coord.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/diagnostics.rs"]
+controls = ["BB-05", "BB-24"]
+kind = "cargo"
+scope = "Native Agent API/MCP; host process; controlled HTTP failures"
+adapter = "Actual native client and scoped audit reader; canned body/deadline variants. These tests do not establish an installed guest or real-agent journey."
+target = "native_coord"
+module = "diagnostics"
+owner = "proxy/tests/native_coord.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/factory.rs"]
+controls = ["BB-24"]
+kind = "cargo"
+scope = "Native Coord/NATS; host process; cfg and ignore annotations retain venue limits"
+adapter = "Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself"
+target = "native_coord"
+module = "factory"
+owner = "proxy/tests/native_coord.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/federation/guided.rs"]
+controls = ["BB-25"]
+kind = "cargo"
+scope = "Native Coord/NATS; host process; cfg and ignore annotations retain venue limits"
+adapter = "Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself"
+target = "native_coord"
+module = "federation::guided"
+owner = "proxy/tests/native_coord/federation.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/federation/modes.rs"]
+controls = ["BB-25"]
+kind = "cargo"
+scope = "Native Coord/NATS; host process; cfg and ignore annotations retain venue limits"
+adapter = "Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself"
+target = "native_coord"
+module = "federation::modes"
+owner = "proxy/tests/native_coord/federation.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/federation/operator.rs"]
+controls = ["BB-25"]
+kind = "cargo"
+scope = "Native Coord/NATS; host process; cfg and ignore annotations retain venue limits"
+adapter = "Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself"
+target = "native_coord"
+module = "federation::operator"
+owner = "proxy/tests/native_coord/federation.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/federation/reliability.rs"]
+controls = ["BB-25"]
+kind = "cargo"
+scope = "Native Coord/NATS; host process; cfg and ignore annotations retain venue limits"
+adapter = "Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself"
+target = "native_coord"
+module = "federation::reliability"
+owner = "proxy/tests/native_coord/federation.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/federation/support.rs"]
+controls = ["BB-25"]
+kind = "cargo"
+scope = "Native Coord/NATS; host process; cfg and ignore annotations retain venue limits"
+adapter = "Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself"
+target = "native_coord"
+module = "federation::support"
+owner = "proxy/tests/native_coord/federation.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/federation/support_audit.rs"]
+controls = ["BB-25"]
+kind = "cargo"
+scope = "Native Coord/NATS; host process; cfg and ignore annotations retain venue limits"
+adapter = "Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself"
+target = "native_coord"
+module = "federation::support::audit"
+owner = "proxy/tests/native_coord/federation/support.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/federation/support_authority.rs"]
+controls = ["BB-25"]
+kind = "cargo"
+scope = "Native Coord/NATS; host process; cfg and ignore annotations retain venue limits"
+adapter = "Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself"
+target = "native_coord"
+module = "federation::support::authority"
+owner = "proxy/tests/native_coord/federation/support.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/github.rs"]
+controls = ["BB-24"]
+kind = "cargo"
+scope = "Native Coord/NATS; host process; cfg and ignore annotations retain venue limits"
+adapter = "Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself"
+target = "native_coord"
+module = "github"
+owner = "proxy/tests/native_coord.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/inventory.rs"]
+controls = ["BB-24"]
+kind = "cargo"
+scope = "Native Coord/NATS; host process; cfg and ignore annotations retain venue limits"
+adapter = "Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself"
+target = "native_coord"
+module = "inventory"
+owner = "proxy/tests/native_coord.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/room_status.rs"]
+controls = ["BB-24"]
+kind = "cargo"
+scope = "Native Coord/NATS; host process; cfg and ignore annotations retain venue limits"
+adapter = "Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself"
+target = "native_coord"
+module = "room_status"
+owner = "proxy/tests/native_coord.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/signals.rs"]
+controls = ["BB-24"]
+kind = "cargo"
+scope = "Native Coord/NATS; host process; cfg and ignore annotations retain venue limits"
+adapter = "Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself"
+target = "native_coord"
+module = "signals"
+owner = "proxy/tests/native_coord.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/stage0.rs"]
+controls = ["BB-24"]
+kind = "cargo"
+scope = "Native Coord/NATS; host process; cfg and ignore annotations retain venue limits"
+adapter = "Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself"
+target = "native_coord"
+module = "stage0"
+owner = "proxy/tests/native_coord.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/supervision.rs"]
+controls = ["BB-24"]
+kind = "cargo"
+scope = "Native Coord/NATS; host process; cfg and ignore annotations retain venue limits"
+adapter = "Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself"
+target = "native_coord"
+module = "supervision"
+owner = "proxy/tests/native_coord.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_coord/upgrade.rs"]
+controls = ["BB-24"]
+kind = "cargo"
+scope = "Native Coord/NATS; host process; cfg and ignore annotations retain venue limits"
+adapter = "Real instances/NATS with controlled run-lifetime fixtures; not a real guest effect by itself"
+target = "native_coord"
+module = "upgrade"
+owner = "proxy/tests/native_coord.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/credential_http/boundary.rs"]
+controls = ["BB-07", "BB-08", "BB-12"]
+kind = "cargo"
+scope = "Native HTTP; host process; controlled credentials and upstream origins"
+adapter = "Real proxy wire with controlled credential/provider adapters"
+package = "safeyolo-proxy-runtime"
+target = "credential_http_runtime"
+module = "boundary"
+owner = "proxy/tests/credential_http_runtime.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/credential_http/ghcr.rs"]
+controls = ["BB-07"]
+kind = "cargo"
+scope = "Native HTTP; host process; controlled credentials and upstream origins"
+adapter = "Real proxy wire with controlled credential/provider adapters"
+package = "safeyolo-proxy-runtime"
+target = "credential_http_runtime"
+module = "ghcr"
+owner = "proxy/tests/credential_http_runtime.rs"
+
+[[out_of_scope]]
+paths = ["tests/test_guest_helper_build.py", "tests/test_guest_inputs.py", "tests/test_guest_maintenance_probe.py", "tests/test_guest_oci_publisher.py", "tests/test_guest_promotion.py", "tests/test_guest_release_auth.py", "tests/test_guest_scheduling.py", "tests/test_guest_signatures.py", "tests/test_guest_smoke_upload.py", "tests/test_guest_test_packages.py"]
+reason = "Guest artifact publication, preparation, scheduling and supporting contracts; no additional running sandbox-control witness is claimed. These source and workflow tests remain selected by their maintained CI lanes."
+
+[[witnesses]]
+paths = ["proxy/src/jobs/mediated/tests.rs"]
+controls = ["BB-31"]
+kind = "cargo"
+scope = "Native mediated job capabilities; host process"
+adapter = "Controlled runtime, artifact and credential fixtures; real native capability enforcement"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "jobs::mediated::tests"
+owner = "proxy/src/jobs/mediated.rs"
+
+[[witnesses]]
+paths = ["tests/test_blackbox_containment.py"]
+controls = ["BB-01", "BB-02", "BB-03", "BB-04", "BB-09"]
+kind = "pytest"
+scope = "Isolated checker sensitivity; host identity; no installed-guest claim"
+adapter = "Live TCP/UDP receivers, exposed canaries and controlled syscall returns; source checks do not establish deployed cadence"
+
+[[witnesses]]
+paths = ["proxy/src/policy/checks.rs"]
+controls = ["BB-29"]
+kind = "cargo"
+scope = "Native evaluator; process fixtures"
+adapter = "Composition, three-valued results, type/subject/version/freshness binding and offline preview; actual HTTP enforcement is separate"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "policy::checks::tests"
+owner = "proxy/src/policy/checks.rs"
+
+[[witnesses]]
+paths = ["proxy/src/policy/checks.rs"]
+controls = ["BB-29"]
+kind = "cargo"
+scope = "Native recorded-evidence and candidate preview; process fixtures"
+adapter = "Recorded allow/deny/unknown/expiry, effective native controls and no preview budget charge"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "policy::checks::fixture_tests"
+owner = "proxy/src/policy/checks.rs"
+
+[[witnesses]]
+paths = ["proxy/src/policy/checks.rs"]
+controls = ["BB-29"]
+kind = "cargo"
+scope = "Native numeric composition; process fixture"
+adapter = "Non-finite aggregation cannot create a positive finding"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "policy::checks::composition_edge_tests"
+owner = "proxy/src/policy/checks.rs"
+
+[[witnesses]]
+paths = ["proxy/src/policy/checks/execution/tests.rs"]
+controls = ["BB-29", "BB-31", "BB-32"]
+kind = "cargo"
+scope = "Native typed-result and captured-input boundary; process fixtures"
+adapter = "Exact captured GitHub evidence, adopted input mapping and caller-supplied provenance refusal; no live engine"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "policy::checks::execution::tests"
+owner = "proxy/src/policy/checks/execution.rs"
+
+[[witnesses]]
+paths = ["proxy/tests/native_policy_feeds.rs"]
+controls = ["BB-30"]
+kind = "cargo"
+scope = "Native CLI/proxy in an installed layout; owned feed server; no guest"
+adapter = "Real acquisition, refresh and request decisions with retained snapshot provenance and independent destination contact observations"
+target = "native_policy_feeds"
+module = ""
+owner = "proxy/tests/native_policy_feeds.rs"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_policy_feeds.py"]
+controls = ["BB-30"]
+kind = "pytest"
+scope = "Native CLI/proxy in an installed layout; owned feed server; no guest"
+adapter = "Real acquisition, refresh and request decisions with retained snapshot provenance and independent destination contact observations"
+
+[[witnesses]]
+paths = ["proxy/src/coord_rooms/work/automatic_tests.rs"]
+controls = ["BB-29", "BB-32"]
+kind = "cargo"
+scope = "Native Work and HTTP service boundaries; process fixtures"
+adapter = "Real proxy/SQLite with independent helper-launch and service/effect counters; crash child and restart; uncertain dispatch is never automatically replayed"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "coord_rooms::work::tests::automatic_tests"
+owner = "proxy/src/coord_rooms/work/tests.rs"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_check_publication_work.py"]
+controls = ["BB-29", "BB-32"]
+kind = "pytest"
+scope = "Native Work and named-check APIs with the installed proxy; controlled missing service grants"
+adapter = "Execution settlement, generated independent review, held publication acceptance, caller input confinement and refused worker amendments/self-approval; upstream contact counter"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_check_publication_recovery.py"]
+controls = ["BB-29", "BB-32"]
+kind = "pytest"
+scope = "Native Work API and owned HTTPS provider; job execution requires SAFEYOLO_PUBLICATION_JOB_ROOT, preflight refusals require no guest runtime"
+adapter = "Additional adopted consumer, pinned inputs, read-only evidence, host token renewal/credential refusal, qualifying/failing findings, exact receipts, independent acceptance, provider-I/O changes, duplicate delivery, lost acknowledgment/restart and failed local commit; local contract evidence, no live GitHub enforcement"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_local_api_authorization.py::test_invalid_policy_startup_refuses_and_reload_keeps_denial"]
+controls = ["BB-06"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Real native executable started with an invalid policy; no agent listener accepts before policy loads"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_network_policy.py::test_native_policy_homoglyph_checks_the_source_matching_host", "tests/proxy_contracts/test_native_network_policy.py::test_native_policy_homoglyph_authority_forms", "tests/proxy_contracts/test_native_network_policy.py::test_native_policy_raw_decodable_mixed_script_ace"]
+controls = ["BB-39"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Owned HTTP origins; real native executable"
+
+[[witnesses]]
+paths = ["proxy/tests/network_guard.rs"]
+controls = ["BB-39"]
+kind = "cargo"
+package = "safeyolo-proxy-runtime"
+target = "runtime_controls"
+module = "network_guard"
+owner = "proxy/component-tests/runtime/runtime_controls.rs"
+scope = "Controlled network-guard decisions"
+adapter = "Real guard ordering over homoglyph, identity and budget gates; no network"
+
+[[witnesses]]
+paths = ["proxy/tests/host_names.rs"]
+controls = ["BB-39"]
+kind = "cargo"
+package = "safeyolo-proxy-runtime"
+target = "runtime_host"
+module = "host_names"
+owner = "proxy/component-tests/runtime/runtime_host.rs"
+scope = "Decoded host-name handoff to the network guard"
+adapter = "Production codec and guard; no network"
+
+[[witnesses]]
+paths = ["proxy/component-tests/inspection/host_names.rs"]
+controls = ["BB-39"]
+kind = "cargo"
+manifest = "proxy/src/inspection/Cargo.toml"
+target = "lib"
+module = "host_names_tests"
+owner = "proxy/src/inspection/src/lib.rs"
+scope = "Host-name normalization and internationalized-name tables"
+adapter = "Checked-in name tables and witnesses; no network"
+
+[[witnesses]]
+paths = ["proxy/tests/credentials.rs"]
+controls = ["BB-40"]
+kind = "cargo"
+package = "safeyolo-proxy-runtime"
+target = "runtime_credentials"
+module = "credentials"
+owner = "proxy/component-tests/runtime/runtime_credentials.rs"
+scope = "Host credential store files, keys and passphrase unlock"
+adapter = "Real encrypted store files in temporary directories"
+
+[[witnesses]]
+paths = ["proxy/component-tests/inspection/credential_detection.rs"]
+controls = ["BB-40"]
+kind = "cargo"
+manifest = "proxy/src/inspection/Cargo.toml"
+target = "lib"
+module = "credential_detection_tests"
+owner = "proxy/src/inspection/src/lib.rs"
+scope = "Credential rule compilation, header detection and fingerprints"
+adapter = "Private detector checks and opt-in Python oracle; no policy authority or network"
+
+[[witnesses]]
+paths = ["proxy/tests/credential_guard.rs"]
+controls = ["BB-40"]
+kind = "cargo"
+package = "safeyolo-proxy-runtime"
+target = "runtime_credentials"
+module = "credential_guard"
+owner = "proxy/component-tests/runtime/runtime_credentials.rs"
+scope = "Credential guard extraction and evidence"
+adapter = "Controlled requests; fingerprints checked without retained secret values"
+
+[[witnesses]]
+paths = ["proxy/src/http/flow_recording/tests.rs"]
+controls = ["BB-40"]
+kind = "cargo"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "http::flow_recording::tests"
+owner = "proxy/src/http/flow_recording.rs"
+scope = "Stored flow recording"
+adapter = "Real flow store; gateway-injected header redaction"
+
+[[witnesses]]
+paths = ["proxy/src/observations/tests.rs"]
+controls = ["BB-41"]
+kind = "cargo"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "observations::tests"
+owner = "proxy/src/observations.rs"
+scope = "Transport observation receivers and limits"
+adapter = "Controlled byte streams; payload-free records and canonical loss reporting"
+
+[[witnesses]]
+paths = ["proxy/src/packet_capture/tests.rs"]
+controls = ["BB-41"]
+kind = "cargo"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "packet_capture::tests"
+owner = "proxy/src/packet_capture.rs"
+scope = "Packet capture collectors and sinks"
+adapter = "Controlled file, pipe and socket sinks; agent traffic continues on sink failure"
+
+[[witnesses]]
+paths = ["proxy/component-tests/audit/nsm.rs"]
+controls = ["BB-41"]
+kind = "cargo"
+manifest = "proxy/src/audit/Cargo.toml"
+target = "lib"
+module = "nsm::tests"
+owner = "proxy/src/audit/nsm.rs"
+scope = "Network security monitoring records"
+adapter = "Schema, bounds and measured-evidence checks; no live network"
+
+[[witnesses]]
+paths = ["proxy/src/connection_events/novelty/tests.rs"]
+controls = ["BB-41"]
+kind = "cargo"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "connection_events::novelty::tests"
+owner = "proxy/src/connection_events/novelty.rs"
+scope = "Connection-history and TLS fingerprint changes"
+adapter = "Controlled ClientHello and connection histories"
+
+[[witnesses]]
+paths = ["proxy/src/signals/control_updates/tests.rs"]
+controls = ["BB-42"]
+kind = "cargo"
+target = "lib"
+package = "safeyolo-proxy-runtime"
+module = "signals::control_updates::tests"
+owner = "proxy/src/signals/control_updates.rs"
+scope = "Signal receipt and response adoption"
+adapter = "Controlled signal revisions; receipt does not adopt"
+
+[[witnesses]]
+paths = ["proxy/tests/native_signals.rs"]
+controls = ["BB-42"]
+kind = "cargo"
+target = "native_signals"
+module = ""
+owner = "proxy/tests/native_signals.rs"
+scope = "Native process signals with owned NATS"
+adapter = "Real native executable; operator approval before a response applies"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_codex_approval_fallback.py::test_codex_routing_wait_timeout_leaves_approval_pending_without_replay"]
+controls = ["BB-43"]
+kind = "pytest"
+scope = "Native process; Linux/macOS; host identity"
+adapter = "Owned HTTP origins; real native executable"
+
+[[witnesses]]
+paths = ["proxy/tests/native_operator_cli.rs"]
+controls = ["BB-43"]
+kind = "cargo"
+target = "native_operator_cli"
+module = ""
+owner = "proxy/tests/native_operator_cli.rs"
+scope = "Native operator CLI approvals"
+adapter = "Real native executable; pending gateway approval survives restart without replay; network approval leaves the origin untouched until one explicit retry"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_project_cli.py"]
+controls = ["BB-28"]
+kind = "pytest"
+scope = "Native Linux/macOS host; no deployment or running proxy"
+adapter = "Matching native CLI; real files, shared definitions, private selections and terminal output"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_project_launch.py"]
+controls = ["BB-06", "BB-19", "BB-28"]
+kind = "pytest"
+scope = "Native Linux/macOS CLI/proxy and PTY; no guest or provider execution"
+adapter = "Exact project review, choices, current authority, source changes and interrupted terminal recovery through existing owners"
+
+[[witnesses]]
+paths = ["proxy/project/src/choices.rs"]
+controls = ["BB-28"]
+kind = "cargo"
+manifest = "proxy/project/Cargo.toml"
+target = "lib"
+module = "choices::tests"
+owner = "proxy/project/src/choices.rs"
+scope = "Production project component; read-only selected-directory discovery and typed choices"
+adapter = "Private component tests; actual directories and fixed/default/local requirement values"
+
+[[witnesses]]
+paths = ["proxy/project/src/tests.rs"]
+controls = ["BB-28"]
+kind = "cargo"
+manifest = "proxy/project/Cargo.toml"
+target = "lib"
+module = "tests"
+owner = "proxy/project/src/lib.rs"
+scope = "Production resolver component; Linux/macOS host filesystem"
+adapter = "Private resolver tests; real selected roots, symlinks, fixed content and local values"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_desktop_approvals.py", "tests/proxy_contracts/test_native_desktop.py", "tests/proxy_contracts/test_native_desktop_delegation.py", "tests/proxy_contracts/test_native_web_publication.py"]
+controls = ["BB-05", "BB-19", "BB-23"]
+kind = "pytest"
+scope = "Native Linux CLI/proxy processes and real owned namespaces; no installed guest or graphical presentation"
+adapter = "Controlled guest commands and opener; real PTY, authority, HTTP/WebSocket transport, source revocation, expiry and canonical interrupted-outcome recovery"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_agent_lifecycle.py"]
+controls = ["BB-05"]
+kind = "pytest"
+scope = "Native Linux Admin API, matching CLI/proxy processes and real owned namespaces; no installed guest or graphical Command Centre"
+adapter = "Controlled guest observation and stop acknowledgement; real launch reuse, unknown-state refusal, host PID and writable-launcher refusal, audit, cleanup and optional tmux scripts"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_desktop_optional.py"]
+controls = ["BB-05", "BB-19", "BB-23"]
+kind = "pytest"
+scope = "Real disposable Linux X/VNC/bridge processes and explicit browser/model opt-ins; controlled backend, not an installed guest or operator-device journey; absent tools remain skipped"
+adapter = "Real application/component identities across proxy restart, transport repair, display replacement and presentation failure; bounded viewer/health descriptor observations; existing browser/model journeys and typed approval owner"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_expiry.py"]
+controls = ["BB-05", "BB-19", "BB-23", "BB-32"]
+kind = "pytest"
+scope = "Native Linux CLI/proxy; controlled owned guest and Mattermost; no installed guest or macOS UI"
+adapter = "Existing PTY, NATS and HTTP drivers; current expiry, cancelled/stale confirmations, duplicate clicks and audit"
+
+[[witnesses]]
+paths = ["proxy/project/src/adoption_tests.rs"]
+controls = ["BB-28", "BB-06"]
+kind = "cargo"
+manifest = "proxy/project/Cargo.toml"
+target = "lib"
+module = "adoption::tests"
+owner = "proxy/project/src/adoption.rs"
+scope = "Production project component; selected deployment composition"
+adapter = "Private composition tests; retained controls, scope, local choices and unchanged unrelated fields"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_project_lifecycle.py", "tests/proxy_contracts/test_project_reconciliation.py"]
+controls = ["BB-28", "BB-06"]
+kind = "pytest"
+scope = "Matching native CLI/proxy; owned preparation, room, approval and gateway state; source fixtures do not boot a guest"
+adapter = "Existing CLI, PTY and NATS drivers; adopted identities, reviewed updates and retirement, shared contributions, original-operation recovery, runtime observations, local memory, exact Factory contracts and brief revisions"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_project_reconciliation_installed.py"]
+controls = ["BB-28", "BB-06"]
+kind = "pytest"
+scope = "Matching native owners; the explicitly selected installed case adds two live Linux/gVisor guests with prepared platform inputs"
+adapter = "Three bound deployments across two projects and two worktrees; shared service operations, broader existing authority, local binding and definition drift, deliberate update, original-operation recovery, maintained-feed decisions and scoped retirement; retained guest identities and cleanup"
+
+[[witnesses]]
+paths = ["proxy/project/src/lifecycle.rs"]
+controls = ["BB-28"]
+kind = "cargo"
+manifest = "proxy/project/Cargo.toml"
+target = "lib"
+module = "lifecycle::tests"
+owner = "proxy/project/src/lifecycle.rs"
+scope = "Production project component; read-only settings and readiness classification"
+adapter = "Private identity, fixed-model and authentication/readiness controls; no runtime claim"
+
+[[witnesses]]
+paths = ["tests/proxy_contracts/test_native_oauth_refresh.py"]
+controls = ["BB-08"]
+kind = "pytest"
+scope = "Native Linux CLI/proxy processes, owned HTTP origins and encrypted credential state; no installed guest or external provider"
+adapter = "Real service approval, held OAuth response, shared refresh across reload, concurrent health/Admin requests, stale-token refusal and persisted-token restart"
+
+[[witnesses]]
+paths = ["proxy/tests/credential_http/runtime.rs"]
+controls = ["BB-07", "BB-08", "BB-12"]
+kind = "cargo"
+package = "safeyolo-proxy-runtime"
+target = "credential_http_runtime"
+module = ""
+owner = "proxy/tests/credential_http_runtime.rs"
+scope = "Native HTTP; host process; controlled credentials and upstream origins"
+adapter = "Real proxy wire with controlled credential/provider adapters"

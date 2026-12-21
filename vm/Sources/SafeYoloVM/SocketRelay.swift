@@ -29,6 +29,11 @@ struct RelayRecord: Codable {
     var phase = "accepted"
     var bytesIn: UInt64 = 0
     var bytesOut: UInt64 = 0
+    // Milliseconds since this helper accepted the connection.
+    var lastWriteInMs: Int?
+    var lastWriteOutMs: Int?
+    var incomingReadEOFMs: Int?
+    var outgoingReadEOFMs: Int?
     var bufferedIn = 0
     var bufferedOut = 0
     var lastProgress: Double
@@ -316,7 +321,13 @@ final class SocketRelayLoop {
         flow.record.bufferedIn = 0; flow.record.bufferedOut = 0
         ledger.finish(flow.record)
         let duration = Int((flow.record.closedAt! - flow.record.acceptedAt) * 1000)
-        Log.relay("\(kind)-relay", "event=relay_closed flow=\(flow.record.id) agent=\(agent) type=\(kind) bytes_in=\(flow.record.bytesIn) bytes_out=\(flow.record.bytesOut) duration_ms=\(duration) error=\(error ?? "none")")
+        let record = flow.record
+        var message = "event=relay_closed flow=\(record.id) agent=\(agent) type=\(kind) bytes_in=\(record.bytesIn) bytes_out=\(record.bytesOut) duration_ms=\(duration) error=\(error ?? "none")"
+        if kind == "proxy" {
+            func ms(_ value: Int?) -> String { value.map { String($0) } ?? "unknown" }
+            message += " scope=connection last_to_guest_write_ms=\(ms(record.lastWriteOutMs)) last_to_proxy_write_ms=\(ms(record.lastWriteInMs)) guest_vsock_read_eof_ms=\(ms(record.incomingReadEOFMs)) proxy_read_eof_ms=\(ms(record.outgoingReadEOFMs))"
+        }
+        Log.relay("\(kind)-relay", message)
     }
 
     private func receiveCommands() -> Bool {
@@ -430,6 +441,8 @@ final class SocketRelayLoop {
                     if incoming { flow.toIncoming.removeFirst(n); flow.record.bytesOut += UInt64(n) }
                     else { flow.toOutgoing.removeFirst(n); flow.record.bytesIn += UInt64(n) }
                     flow.record.lastProgress = ProcessInfo.processInfo.systemUptime
+                    let elapsed = Int((flow.record.lastProgress - flow.record.acceptedAt) * 1000)
+                    if incoming { flow.record.lastWriteOutMs = elapsed } else { flow.record.lastWriteInMs = elapsed }
                 } else if n < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK {
                     close(flow, error: RelaySocket.posix("write").localizedDescription); return
                 }
@@ -444,8 +457,10 @@ final class SocketRelayLoop {
                 else { flow.toIncoming.append(contentsOf: scratch.prefix(n)) }
                 flow.record.lastProgress = ProcessInfo.processInfo.systemUptime
             } else if n == 0 {
-                if incoming { flow.incomingEOF = true } else { flow.outgoingEOF = true }
                 flow.record.lastProgress = ProcessInfo.processInfo.systemUptime
+                let elapsed = Int((flow.record.lastProgress - flow.record.acceptedAt) * 1000)
+                if incoming { flow.incomingEOF = true; flow.record.incomingReadEOFMs = elapsed }
+                else { flow.outgoingEOF = true; flow.record.outgoingReadEOFMs = elapsed }
             } else if errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK {
                 close(flow, error: RelaySocket.posix("read").localizedDescription)
             }

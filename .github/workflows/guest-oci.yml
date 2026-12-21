@@ -1,0 +1,553 @@
+name: Prepare and publish guest OCI releases
+
+on:
+  schedule:
+    - cron: '17 1 * * *'
+    - cron: '47 2 * * *'
+  workflow_dispatch:
+    inputs:
+      activity:
+        description: Build and stage, promote, override the wait, roll back, inspect, attach smoke, or publish a selected layout
+        type: choice
+        options: [build-stage, promote, promote-override, rollback, inspect, record-smoke, transport-fixture, custom-profile]
+        default: build-stage
+      override_index:
+        description: Exact staged sha256 index digest (promote-override only)
+        type: string
+      override_reason:
+        description: Reason to skip the 48-hour wait (required for promote-override and retained in GHCR)
+        type: string
+      rollback_index:
+        description: Exact previously accepted sha256 index digest (rollback only)
+        type: string
+      rollback_reason:
+        description: Reason to restore the digest and pause this workflow (required for rollback and retained in GHCR)
+        type: string
+      compatibility:
+        description: Guest compatibility identifier (nightly uses v1)
+        type: string
+        required: true
+        default: v1
+      version:
+        description: Optional immutable guest-YYYY-MM-DD.N for this fresh build
+        type: string
+      transport_run:
+        description: Exact retained layout producer run (transport fixture only)
+        type: string
+      transport_artifact:
+        description: Exact retained layout artifact ID (transport fixture only)
+        type: string
+      transport_index:
+        description: Exact retained seed index digest (transport fixture only)
+        type: string
+      smoke_reports:
+        description: JSON object with original runner reports or selection and installed-continuation texts (record-smoke only)
+        type: string
+      smoke_gate_url:
+        description: Original installed execution result link (record-smoke only)
+        type: string
+      promotion_job:
+        description: Actions promotion job ID whose retained decision is needed (inspect only)
+        type: string
+      custom_profile:
+        description: JSON with ordered layout_assets IDs, layout_sha256, index, source_revision, profile and per-platform archive/build_inputs digests
+        type: string
+
+permissions:
+  contents: read
+
+# All guest version/channel writes share the existing serialization.
+concurrency:
+  group: default-guest-publication
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event.schedule == '17 1 * * *' || inputs.activity == 'build-stage') }}
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.inputs.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install input resolver tools from Ubuntu
+        run: |
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$ubuntu_sources"
+          apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_sources[@]}" -o APT::Update::Error-Mode=any update -qq
+          sudo apt-get "${apt_sources[@]}" install -y -qq skopeo gnupg dirmngr
+      - id: inputs
+        name: Freeze common stable inputs for both architectures
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          python3 guest/resolve_inputs.py resolve --base --output "$RUNNER_TEMP/inputs.json"
+          version=${REQUESTED_VERSION:-guest-$(date -u +%Y-%m-%d).$((GITHUB_RUN_ID * 1000 + GITHUB_RUN_ATTEMPT))}
+          [[ $version =~ ^guest-[0-9]{4}-[0-9]{2}-[0-9]{2}\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: guest-resolved-inputs
+          path: ${{ runner.temp }}/inputs.json
+          if-no-files-found: error
+
+  build:
+    needs: resolve
+    strategy:
+      fail-fast: false
+      matrix:
+        architecture: [amd64, arm64]
+    runs-on: ${{ matrix.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: guest-resolved-inputs
+          path: ${{ runner.temp }}/resolved
+      - name: Install maintained builder and archive prerequisites
+        run: |
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$ubuntu_sources"
+          apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_sources[@]}" -o APT::Update::Error-Mode=any update -qq
+          sudo apt-get "${apt_sources[@]}" install -y -qq --no-install-recommends skopeo umoci e2fsprogs rsync curl jq zstd
+      - name: Install ARM kernel and initramfs prerequisites
+        if: matrix.architecture == 'arm64'
+        run: |
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$ubuntu_sources"
+          apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_sources[@]}" install -y -qq --no-install-recommends \
+            build-essential bc flex bison libelf-dev libssl-dev gnupg dirmngr \
+            gcc-aarch64-linux-gnu busybox-static pax-utils cpio pkg-config
+      - name: Install the pinned Rust toolchain
+        working-directory: proxy
+        run: |
+          rustup show active-toolchain
+          printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
+          workspaces: proxy -> target
+          shared-key: guest-archive-normalizer
+          cache-bin: false
+          cache-on-failure: true
+      - name: Build the current archive normalizer
+        env:
+          CARGO_BUILD_JOBS: '1'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          scripts/cargo_with_space.sh build --manifest-path proxy/Cargo.toml --locked --bin safeyolo
+          printf 'SAFEYOLO_NATIVE_CLI=%s/proxy/target/debug/safeyolo\n' "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+      - name: Build fresh finished default guest outputs
+        env:
+          ARCH: ${{ matrix.architecture }}
+          BUILD_KERNEL: ${{ matrix.architecture == 'arm64' && '1' || '0' }}
+          GUEST_INPUTS: ${{ runner.temp }}/resolved/inputs.json
+          OUTPUT_DIR: ${{ runner.temp }}/guest-build
+          TMPDIR: ${{ runner.temp }}/guest-work
+        run: |
+          mkdir -p "$TMPDIR"
+          ./guest/build-all.sh
+      - name: Archive backend files and retain build origins
+        env:
+          ARCH: ${{ matrix.architecture }}
+        run: |
+          ./guest/archive-default.sh "linux/$ARCH" "$RUNNER_TEMP/guest-build" "$RUNNER_TEMP/archives/linux-$ARCH"
+          if [[ "$ARCH" == arm64 ]]; then
+            ./guest/archive-default.sh darwin/arm64 "$RUNNER_TEMP/guest-build" "$RUNNER_TEMP/archives/darwin-arm64"
+          fi
+          mkdir -p "$RUNNER_TEMP/provenance/$ARCH"
+          cp -a "$RUNNER_TEMP/guest-build/provenance/." "$RUNNER_TEMP/provenance/$ARCH/"
+          cp "$RUNNER_TEMP/guest-build/build-base.txt" "$RUNNER_TEMP/provenance/$ARCH/"
+          printf '%s\n' "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/provenance/$ARCH/run-attempt.txt"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: guest-archives-${{ matrix.architecture }}
+          path: |
+            ${{ runner.temp }}/archives
+            ${{ runner.temp }}/provenance
+          if-no-files-found: error
+      - name: Retain failed build origins
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: failed-guest-build-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/guest-build/provenance
+
+  stage:
+    needs: [resolve, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      index: ${{ steps.stage.outputs.index }}
+      staged_at: ${{ steps.stage.outputs.staged_at }}
+      run_attempt: ${{ steps.stage.outputs.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: guest-archives-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/built
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: guest-resolved-inputs
+          path: ${{ runner.temp }}/built/provenance
+      - name: Install the frozen verified publisher
+        env:
+          GUEST_INPUTS: ${{ runner.temp }}/built/provenance/inputs.json
+        run: |
+          scripts/install_oras.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          cp "$RUNNER_TEMP/bin/oras-inputs.json" "$RUNNER_TEMP/built/provenance/"
+      - name: Build the shared native OCI verifier
+        env:
+          CARGO_BUILD_JOBS: '1'
+          SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
+        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --package safeyolo-guest-archive --example verify_guest_oci_archive
+      - name: Prepare and verify complete local content
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          COMPATIBILITY: ${{ inputs.compatibility || 'v1' }}
+        run: |
+          scripts/publish_guest_oci.sh --artifacts "$RUNNER_TEMP/built/archives" \
+            --layout "$RUNNER_TEMP/layout" --version "$VERSION" --compatibility "$COMPATIBILITY" \
+            --revision "$GITHUB_SHA" --verifier proxy/target/release/examples/verify_guest_oci_archive
+      - name: Authenticate with the repository publication token
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - id: stage
+        name: Upload and read back every archive and the complete index
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          COMPATIBILITY: ${{ inputs.compatibility || 'v1' }}
+        run: |
+          scripts/publish_guest_oci.sh --from-layout --layout "$RUNNER_TEMP/layout" \
+            --version "$VERSION" --compatibility "$COMPATIBILITY" --revision "$GITHUB_SHA" \
+            --verifier proxy/target/release/examples/verify_guest_oci_archive --publish ghcr.io/craigbalding/safeyolo-guest
+          echo "index=$(oras resolve --oci-layout "$RUNNER_TEMP/layout:$VERSION")" >> "$GITHUB_OUTPUT"
+          echo "staged_at=$(cat "$RUNNER_TEMP/layout/verified-staged-at.txt")" >> "$GITHUB_OUTPUT"
+          echo "run_attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          oras version > "$RUNNER_TEMP/built/provenance/publisher-oras.txt"
+          { rustc -Vv; cargo --version; sha256sum proxy/Cargo.lock scripts/publish_guest_oci.sh; } \
+            > "$RUNNER_TEMP/built/provenance/publisher-builder.txt"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: verified-guest-provenance
+          path: ${{ runner.temp }}/built/provenance
+          if-no-files-found: error
+
+  receipt:
+    # This follows the completed stage job. A failed stage cannot acquire age.
+    needs: stage
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: verified-guest-provenance
+          path: ${{ runner.temp }}/provenance
+      - env:
+          GUEST_INPUTS: ${{ runner.temp }}/provenance/inputs.json
+        run: |
+          scripts/install_oras.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Attach the original staging receipt and inventories
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INDEX: ${{ needs.stage.outputs.index }}
+          STAGED_AT: ${{ needs.stage.outputs.staged_at }}
+          STAGE_ATTEMPT: ${{ needs.stage.outputs.run_attempt }}
+        run: |
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          scripts/publish_guest_oci.sh --record-stage --index "$INDEX" --staged-at "$STAGED_AT" --stage-attempt "$STAGE_ATTEMPT" \
+            --provenance "$RUNNER_TEMP/provenance"
+
+  promote:
+    # Independent of today's resolve/build/stage jobs, including their failures.
+    if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event.schedule == '47 2 * * *' || (github.event_name == 'workflow_dispatch' && (inputs.activity == 'promote' || inputs.activity == 'promote-override'))) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          scripts/install_oras.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Check whether promotion needs content verification
+        id: eligibility
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMPATIBILITY: ${{ inputs.compatibility || 'v1' }}
+          ACTIVITY: ${{ inputs.activity }}
+          OVERRIDE_INDEX: ${{ inputs.override_index }}
+          OVERRIDE_REASON: ${{ inputs.override_reason }}
+        run: |
+          override=()
+          if [[ "$ACTIVITY" == promote-override ]]; then
+            override=(--override-index="$OVERRIDE_INDEX" --override-reason="$OVERRIDE_REASON")
+          fi
+          scripts/publish_guest_oci.sh --promote --check-only --compatibility "$COMPATIBILITY" \
+            --verifier proxy/target/release/examples/verify_guest_oci_archive --work-directory "$RUNNER_TEMP" \
+            "${override[@]}" > "$RUNNER_TEMP/promotion-check.json"
+          python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          import json, os
+          from pathlib import Path
+          result = json.loads((Path(os.environ['RUNNER_TEMP']) / 'promotion-check.json').read_text())
+          print(f"prepare_verifier={str(result['decision'] == 'eligible').lower()}")
+          PYTHON
+      - name: Build the shared native OCI verifier
+        if: steps.eligibility.outputs.prepare_verifier == 'true'
+        env:
+          CARGO_BUILD_JOBS: '1'
+          SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
+        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --package safeyolo-guest-archive --example verify_guest_oci_archive
+      - name: Verify and promote a staged guest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMPATIBILITY: ${{ inputs.compatibility || 'v1' }}
+          ACTIVITY: ${{ inputs.activity }}
+          OVERRIDE_INDEX: ${{ inputs.override_index }}
+          OVERRIDE_REASON: ${{ inputs.override_reason }}
+        run: |
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          override=()
+          if [[ "$ACTIVITY" == promote-override ]]; then
+            override=(--override-index="$OVERRIDE_INDEX" --override-reason="$OVERRIDE_REASON")
+          fi
+          scripts/publish_guest_oci.sh --promote --compatibility "$COMPATIBILITY" --verifier proxy/target/release/examples/verify_guest_oci_archive \
+            --work-directory "$RUNNER_TEMP" "${override[@]}"
+
+  rollback:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.activity == 'rollback' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the maintained publisher
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          scripts/install_oras.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Pause publication and restore a previously accepted guest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMPATIBILITY: ${{ inputs.compatibility }}
+          ROLLBACK_INDEX: ${{ inputs.rollback_index }}
+          ROLLBACK_REASON: ${{ inputs.rollback_reason }}
+        run: |
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          scripts/publish_guest_oci.sh --rollback --compatibility "$COMPATIBILITY" \
+            --index="$ROLLBACK_INDEX" --reason="$ROLLBACK_REASON"
+
+  inspect:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.activity == 'inspect' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the maintained publisher
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          scripts/install_oras.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Read the retained promotion decision
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROMOTION_JOB: ${{ inputs.promotion_job }}
+        run: |
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          scripts/publish_guest_oci.sh --inspect --promotion-job "$PROMOTION_JOB" > "$RUNNER_TEMP/guest-inspection.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: guest-promotion-inspection
+          path: ${{ runner.temp }}/guest-inspection.json
+
+  record-smoke:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.activity == 'record-smoke' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore retained report files
+        env:
+          SMOKE_REPORTS: ${{ inputs.smoke_reports }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          from scripts.guest_release import CONTINUATION_REPORTS, SMOKE_REPORTS
+
+          texts = json.loads(os.environ["SMOKE_REPORTS"])
+          if (not isinstance(texts, dict) or set(texts) not in (set(SMOKE_REPORTS), set(CONTINUATION_REPORTS))
+                  or any(not isinstance(value, str) for value in texts.values())):
+              raise ValueError("smoke_reports must contain original runner reports or selection and installed-continuation texts")
+          reports = Path(os.environ["RUNNER_TEMP"]) / "retained-reports"
+          (reports / "guest").mkdir(parents=True)
+          for name in texts:
+              (reports / name).write_bytes(texts[name].encode("utf-8"))
+          PY
+      - name: Install the maintained publisher
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          scripts/install_oras.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Attach retained operator evidence
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SMOKE_GATE_URL: ${{ inputs.smoke_gate_url }}
+        run: |
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          python3 scripts/guest_release.py record-smoke \
+            --reports "$RUNNER_TEMP/retained-reports" --gate-url "$SMOKE_GATE_URL"
+
+  transport-fixture:
+    if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.activity == 'transport-fixture' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          artifact-ids: ${{ inputs.transport_artifact }}
+          run-id: ${{ inputs.transport_run }}
+          repository: craigbalding/safeyolo
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/seed
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          scripts/install_oras.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - env:
+          CARGO_BUILD_JOBS: '1'
+          SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
+        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --package safeyolo-guest-archive --example verify_guest_oci_archive
+      - name: Prepare and publish the nonbootable fixture by digest only
+        env:
+          SEED_INDEX: ${{ inputs.transport_index }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 scripts/prepare_guest_transport_fixture.py --seed-layout "$RUNNER_TEMP/seed" --seed-index "$SEED_INDEX" \
+            --output "$RUNNER_TEMP/fixture" --revision "$GITHUB_SHA" --verifier proxy/target/release/examples/verify_guest_oci_archive
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          scripts/publish_guest_by_digest.sh "$RUNNER_TEMP/fixture/layout" \
+            "$(jq -r '.index.digest' "$RUNNER_TEMP/fixture/fixture.json")" \
+            proxy/target/release/examples/verify_guest_oci_archive ghcr.io/craigbalding/safeyolo-guest "$RUNNER_TEMP/fixture/publication"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: guest-transport-fixture-result
+          path: |
+            ${{ runner.temp }}/fixture/fixture.json
+            ${{ runner.temp }}/fixture/publication
+
+  custom-profile:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.activity == 'custom-profile' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Retain the requested custom profile identities
+        shell: bash
+        env:
+          CUSTOM_PROFILE: ${{ inputs.custom_profile }}
+        run: |
+          printf '%s' "$CUSTOM_PROFILE" > "$RUNNER_TEMP/custom-profile-request.json"
+          jq -e '(.layout_assets | type == "array" and length > 0 and
+                   all(.[]; type == "string" and test("^[1-9][0-9]*$"))) and
+                 (.layout_sha256 | type == "string" and test("^[a-f0-9]{64}$"))' \
+            "$RUNNER_TEMP/custom-profile-request.json" > /dev/null
+      - name: Download the selected layout release assets in order
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          jq -r '.layout_assets[]' "$RUNNER_TEMP/custom-profile-request.json" > "$RUNNER_TEMP/custom-profile-assets.txt"
+          : > "$RUNNER_TEMP/custom-profile-layout.tar"
+          while IFS= read -r asset; do
+            gh api --header 'Accept: application/octet-stream' \
+              "repos/craigbalding/safeyolo/releases/assets/$asset" >> "$RUNNER_TEMP/custom-profile-layout.tar"
+          done < "$RUNNER_TEMP/custom-profile-assets.txt"
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          scripts/install_oras.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Build the shared native OCI verifier
+        env:
+          CARGO_BUILD_JOBS: '1'
+          SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
+        run: scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --package safeyolo-guest-archive --example verify_guest_oci_archive
+      - name: Verify the selected custom layout before registry authentication
+        shell: bash
+        env:
+          COMPATIBILITY: ${{ inputs.compatibility }}
+        run: |
+          python3 scripts/verify_guest_profile.py --layout "$RUNNER_TEMP/custom-profile-layout" \
+            --layout-archive "$RUNNER_TEMP/custom-profile-layout.tar" \
+            --request "$RUNNER_TEMP/custom-profile-request.json" --compatibility "$COMPATIBILITY" \
+            --verifier proxy/target/release/examples/verify_guest_oci_archive --output "$RUNNER_TEMP/custom-profile-selection.json"
+      - name: Publish the unchanged custom index and verify complete registry readback
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMPATIBILITY: ${{ inputs.compatibility }}
+        run: |
+          index=$(jq -er '.index.digest' "$RUNNER_TEMP/custom-profile-selection.json")
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          scripts/publish_guest_by_digest.sh "$RUNNER_TEMP/custom-profile-layout" "$index" \
+            proxy/target/release/examples/verify_guest_oci_archive ghcr.io/craigbalding/safeyolo-guest \
+            "$RUNNER_TEMP/custom-profile-publication" --compatibility "$COMPATIBILITY"
+          jq --arg repository ghcr.io/craigbalding/safeyolo-guest --arg publisher_revision "$GITHUB_SHA" \
+            '. + {repository: $repository, publisher_revision: $publisher_revision}' \
+            "$RUNNER_TEMP/custom-profile-selection.json" > "$RUNNER_TEMP/custom-profile-publication/result.json"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: guest-custom-profile-result
+          path: |
+            ${{ runner.temp }}/custom-profile-request.json
+            ${{ runner.temp }}/custom-profile-selection.json
+            ${{ runner.temp }}/custom-profile-publication/public-index.json
+            ${{ runner.temp }}/custom-profile-publication/result.json
+            ${{ runner.temp }}/custom-profile-publication/before-*
+            ${{ runner.temp }}/custom-profile-publication/after-*
+            ${{ runner.temp }}/bin/oras-inputs.json

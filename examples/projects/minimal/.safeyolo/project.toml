@@ -1,0 +1,6 @@
+schema = "safeyolo.project/v1"
+
+[[definitions]]
+name = "access"
+kind = "policy"
+path = "policy.toml"

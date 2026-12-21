@@ -7,7 +7,6 @@ import os
 import subprocess
 import sys
 import time
-import zipfile
 from pathlib import Path
 
 import pytest
@@ -24,11 +23,31 @@ from safeyolo.runtime_identity import (
     fingerprint_source_roots,
     get_runtime_identity,
     initialize_runtime_identity,
+    process_start_token,
 )
 
 pytestmark = pytest.mark.assurance_boundary
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS process identity boundary")
+def test_macos_start_token_identifies_an_owned_child_without_ps(monkeypatch):
+    def ps_unavailable(*args, **kwargs):
+        pytest.fail("macOS process identity required ps")
+
+    child = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(5)"])
+    try:
+        monkeypatch.setattr(subprocess, "run", ps_unavailable)
+        own_token = process_start_token(os.getpid())
+        child_token = process_start_token(child.pid)
+        assert own_token.startswith(f"darwin:{os.getpid()}:")
+        assert child_token.startswith(f"darwin:{child.pid}:")
+        assert process_start_token(child.pid) == child_token
+        assert own_token != child_token
+    finally:
+        child.terminate()
+        child.wait(timeout=5)
 
 
 def _source_roots(tmp_path: Path) -> dict[str, Path]:
@@ -285,27 +304,22 @@ def test_real_subprocess_restart_converges_to_changed_source(tmp_path):
 def test_safe_path_subprocess_imports_the_recorded_roots_not_launch_cwd(tmp_path):
     shadow = tmp_path / "shadow"
     (shadow / "safeyolo").mkdir(parents=True)
-    (shadow / "pdp").mkdir()
     (shadow / "safeyolo" / "__init__.py").write_text("SHADOW = True\n")
-    (shadow / "pdp" / "__init__.py").write_text("SHADOW = True\n")
 
-    safeyolo_root = REPO_ROOT / "cli" / "src" / "safeyolo"
-    pdp_root = REPO_ROOT / "pdp"
+    safeyolo_root = REPO_ROOT / "tests" / "reference" / "safeyolo"
     environment = os.environ.copy()
-    environment["PYTHONPATH"] = os.pathsep.join(
-        [str(safeyolo_root.parent), str(pdp_root.parent)]
-    )
+    environment["PYTHONPATH"] = str(safeyolo_root.parent)
     environment["SAFEYOLO_DEV_MODE"] = "1"
     environment["SAFEYOLO_DEV_SOURCE_ROOTS"] = json.dumps(
-        {"safeyolo": str(safeyolo_root), "pdp": str(pdp_root)}
+        {"safeyolo": str(safeyolo_root)}
     )
     script = (
-        "import json, pathlib, pdp, safeyolo; "
+        "import json, safeyolo; "
         "from safeyolo.runtime_identity import "
         "initialize_runtime_identity_from_environment as init; "
         "identity = init(); "
         "print(json.dumps({'safeyolo': safeyolo.__file__, "
-        "'pdp': pdp.__file__, 'roots': identity.source.roots}))"
+        "'roots': identity.source.roots}))"
     )
 
     result = subprocess.run(
@@ -321,127 +335,4 @@ def test_safe_path_subprocess_imports_the_recorded_roots_not_launch_cwd(tmp_path
     assert Path(imported["safeyolo"]).resolve().is_relative_to(
         Path(imported["roots"]["safeyolo"])
     )
-    assert Path(imported["pdp"]).resolve().is_relative_to(
-        Path(imported["roots"]["pdp"])
-    )
-
-
-def test_isolated_wheel_carries_stamped_identity_without_git(tmp_path):
-    output = tmp_path / "dist"
-    environment = os.environ.copy()
-    environment["SAFEYOLO_BUILD_REVISION"] = "B" * 40
-    environment["SAFEYOLO_BUILD_ID"] = "ci-run-401"
-    subprocess.run(
-        ["uv", "build", "--wheel", "--out-dir", str(output)],
-        cwd=REPO_ROOT,
-        env=environment,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    wheel = next(output.glob("*.whl"))
-    installed = tmp_path / "installed"
-    with zipfile.ZipFile(wheel) as archive:
-        assert "safeyolo/_build_identity.json" in archive.namelist()
-        archive.extractall(installed)
-
-    script = (
-        "import json, sys; sys.path.insert(0, sys.argv[1]); "
-        "import safeyolo.runtime_identity as identity; "
-        "identity._run_git = lambda *a, **k: (_ for _ in ()).throw("
-        "RuntimeError('git forbidden')); "
-        "identity.fingerprint_source_roots = lambda *a, **k: (_ for _ in ())"
-        ".throw(RuntimeError('scan forbidden')); "
-        "print(json.dumps(identity.initialize_runtime_identity("
-        "dev_mode=False).to_dict(), sort_keys=True))"
-    )
-    result = subprocess.run(
-        [sys.executable, "-I", "-c", script, str(installed)],
-        check=True,
-        capture_output=True,
-        text=True,
-        env={**os.environ, "PATH": str(tmp_path / "no-tools")},
-    )
-    identity = json.loads(result.stdout)
-    assert identity["mode"] == "production"
-    assert identity["build"] == {
-        "build_identifier": "ci-run-401",
-        "package_version": "0.1.0",
-        "provenance": "build-environment",
-        "source_revision": "b" * 40,
-        "state": "known",
-    }
-
-
-def test_wheel_build_rejects_a_mutable_revision_name(tmp_path):
-    result = subprocess.run(
-        ["uv", "build", "--wheel", "--out-dir", str(tmp_path / "dist")],
-        cwd=REPO_ROOT,
-        env={**os.environ, "SAFEYOLO_BUILD_REVISION": "main"},
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-
-    assert result.returncode != 0
-    assert "SAFEYOLO_BUILD_REVISION must be" in result.stderr
-
-
-def test_wheel_does_not_stamp_an_unrelated_parent_checkout(tmp_path):
-    parent = tmp_path / "unrelated"
-    source = parent / "data" / "source"
-    package = source / "cli" / "src" / "safeyolo"
-    package.mkdir(parents=True)
-    (package / "__init__.py").write_text("")
-    (source / "hatch_build.py").write_text(
-        (REPO_ROOT / "hatch_build.py").read_text()
-    )
-    (source / "pyproject.toml").write_text(
-        """\
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
-[project]
-name = "safeyolo"
-version = "9.9.9"
-
-[tool.hatch.build.targets.wheel]
-packages = ["cli/src/safeyolo"]
-
-[tool.hatch.build.hooks.custom]
-path = "hatch_build.py"
-"""
-    )
-    parent.mkdir(exist_ok=True)
-    (parent / ".gitignore").write_text("data/\n")
-    _git(parent, "init")
-    _git(parent, "config", "user.email", "identity-test@example.invalid")
-    _git(parent, "config", "user.name", "Identity Test")
-    _git(parent, "add", ".gitignore")
-    _git(parent, "commit", "-m", "unrelated clean parent")
-
-    output = tmp_path / "dist"
-    environment = os.environ.copy()
-    environment.pop("SAFEYOLO_BUILD_REVISION", None)
-    environment.pop("SAFEYOLO_BUILD_ID", None)
-    subprocess.run(
-        ["uv", "build", "--wheel", "--out-dir", str(output), str(source)],
-        cwd=parent,
-        env=environment,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-
-    wheel = next(output.glob("*.whl"))
-    with zipfile.ZipFile(wheel) as archive:
-        stamp = json.loads(archive.read("safeyolo/_build_identity.json"))
-    assert stamp == {
-        "build_identifier": None,
-        "package_version": "9.9.9",
-        "provenance": "unknown",
-        "schema_version": 1,
-        "source_revision": None,
-        "state": "unknown",
-    }
+    assert set(imported["roots"]) == {"safeyolo"}

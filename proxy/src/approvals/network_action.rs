@@ -1,0 +1,457 @@
+//! Human-decided network actions use the existing audit and policy owners.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use toml_edit::{InlineTable, Item, Value as TomlValue};
+use zeroize::Zeroizing;
+
+use super::{NetworkScope, invalid};
+use crate::{
+    audit::{self, Event, Kind, Severity, Writer},
+    policy::{Policy, evidence::Read},
+};
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NetworkAction {
+    kind: ActionKind,
+    pub(crate) agent: String,
+    pub(crate) agent_id: String,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) run: Option<crate::host_runs::AgentRun>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) network_action: Option<String>,
+    revision: String,
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum ActionKind {
+    NetworkAllow,
+}
+
+impl NetworkAction {
+    fn scope(&self) -> super::Result<NetworkScope> {
+        NetworkScope::new(&self.host, Some(&self.agent), Some(self.port))
+    }
+
+    fn current(&self, policy: &Policy) -> bool {
+        policy.evidence_agent_id(&self.agent) == Some(self.agent_id.as_str())
+            && self.run.as_ref().is_none_or(|run| run.current(policy))
+            && policy.network_action_revision(&self.agent).as_deref()
+                == Some(self.revision.as_str())
+    }
+
+    fn effect(&self) -> String {
+        format!(
+            "Allow reusable network access for {} ({}) to {} port {} until explicitly removed.",
+            crate::network_guard::sanitize(&self.agent),
+            self.agent_id,
+            crate::network_guard::sanitize(&self.host),
+            self.port
+        )
+    }
+}
+
+/// Bind newly produced native prompts at their trusted enforcement snapshot.
+/// Name-only historical events remain readable to the operator but cannot be
+/// promoted into an assisted action for a recreated agent.
+pub(crate) fn bind(event: &mut Event, policy: &Policy) {
+    if event
+        .approval
+        .as_ref()
+        .is_none_or(|approval| approval.approval_type != audit::ApprovalType::NetworkEgress)
+    {
+        return;
+    }
+    let (Some(agent), Some(host)) = (event.agent.as_deref(), event.host.as_deref()) else {
+        return;
+    };
+    let Some(agent_id) = policy.evidence_agent_id(agent) else {
+        return;
+    };
+    let Some(revision) = policy.network_action_revision(agent) else {
+        return;
+    };
+    let Some(approval) = &event.approval else {
+        return;
+    };
+    let Ok(hint) = approval.scope_hint.render_json(false) else {
+        return;
+    };
+    let Ok(hint) = serde_json::from_str::<Value>(&hint) else {
+        return;
+    };
+    let Some(port) = hint["port"]
+        .as_u64()
+        .and_then(|port| u16::try_from(port).ok())
+    else {
+        return;
+    };
+    let action = NetworkAction {
+        kind: ActionKind::NetworkAllow,
+        run: None,
+        network_action: None,
+        agent: agent.into(),
+        agent_id: agent_id.into(),
+        host: host.into(),
+        port,
+        revision,
+    };
+    // Existing operator clients display the event summary before deciding.
+    // State the reusable permission there as well as in the canonical read.
+    event.summary = action.effect();
+    if let crate::circuits::CircuitValue::Object(fields) = &mut event.details {
+        fields.insert("network_action".into(), json!(action).into());
+        fields.insert("effect".into(), json!(action.effect()).into());
+    }
+}
+
+pub(crate) struct Record {
+    pub(crate) action: NetworkAction,
+    status: String,
+    reason: Option<String>,
+}
+impl Record {
+    pub(crate) fn view(&self, request_id: &str, operator: bool) -> Value {
+        let mut value = json!({"request_id":request_id,"status":self.status,
+            "action":self.action,"effect":self.action.effect()});
+        if operator && let Some(reason) = &self.reason {
+            value["untrusted_reason_text"] = json!(reason);
+        }
+        value
+    }
+
+    pub(crate) fn readable(
+        &self,
+        policy: &Policy,
+        caller: &str,
+        request_id: &str,
+        read: Read,
+    ) -> bool {
+        policy.evidence_agent_id(&self.action.agent) == Some(self.action.agent_id.as_str())
+            && ((caller == self.action.agent)
+                || policy.evidence_reader(caller, request_id, read).as_deref()
+                    == Some(self.action.agent.as_str()))
+    }
+}
+
+struct AuditDocument(crate::circuits::CircuitValue);
+impl Drop for AuditDocument {
+    fn drop(&mut self) {
+        audit::wipe(&mut self.0);
+    }
+}
+struct Json(Value);
+impl Drop for Json {
+    fn drop(&mut self) {
+        crate::credentials::wipe_json(&mut self.0);
+    }
+}
+
+pub(crate) fn committed_record(policy: &Policy, request_id: &str) -> super::Result<Option<Record>> {
+    // A committed host entry is canonical permission evidence even if the
+    // client lost its response or the post-commit audit write failed.
+    if let Some(source) = policy.native_source_text() {
+        let document = Json(
+            crate::policy::parse_toml_document(source)
+                .map_err(|_| invalid("policy evidence unavailable"))?,
+        );
+        if let Some(agents) = document.0["agents"].as_object() {
+            for (name, agent) in agents {
+                if let Some(hosts) = agent["hosts"].as_object() {
+                    for (destination, entry) in hosts {
+                        if entry["approval_request_id"].as_str() == Some(request_id)
+                            && entry["egress"].as_str() == Some("allow")
+                            && let Ok(action) = serde_json::from_value::<NetworkAction>(
+                                entry["approval_action"].clone(),
+                            )
+                            && action.agent == *name
+                            && action
+                                .scope()
+                                .is_ok_and(|scope| scope.destination() == *destination)
+                            && policy.evidence_agent_id(name) == Some(action.agent_id.as_str())
+                        {
+                            return Ok(Some(Record {
+                                action,
+                                status: "approved".into(),
+                                reason: None,
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn record(
+    writer: &Writer,
+    policy: &Policy,
+    request_id: &str,
+) -> super::Result<Option<Record>> {
+    if let Some(record) = super::pending::lookup(writer, request_id)? {
+        if record.authority.action["kind"] != "network_allow" {
+            return Ok(None);
+        }
+        return Ok(Some(Record {
+            action: serde_json::from_value(record.authority.action.clone())
+                .map_err(|_| invalid("network approval authority unavailable"))?,
+            status: record.current_status(policy)?,
+            reason: record.untrusted_reason_text,
+        }));
+    }
+    if let Some(record) = committed_record(policy, request_id)? {
+        return Ok(Some(record));
+    }
+    let document = AuditDocument(
+        writer
+            .approval_events(request_id)
+            .map_err(|_| invalid("approval evidence unavailable"))?,
+    );
+    let text = Zeroizing::new(
+        document
+            .0
+            .render_json(false)
+            .map_err(|_| invalid("approval evidence unavailable"))?,
+    );
+    let value =
+        Json(serde_json::from_str(&text).map_err(|_| invalid("approval evidence unavailable"))?);
+    let mut events = value
+        .0
+        .as_array()
+        .ok_or_else(|| invalid("approval evidence unavailable"))?
+        .iter()
+        .collect::<Vec<_>>();
+    events.sort_by_key(|event| event["ts"].as_str().unwrap_or(""));
+    let mut result = None;
+    for event in events {
+        if event.pointer("/details/approval_id").is_some() {
+            return Err(invalid(
+                "canonical approval state unavailable; audit text cannot replace its authority",
+            ));
+        }
+        let Some(action) = event.pointer("/details/network_action") else {
+            continue;
+        };
+        let action: NetworkAction = serde_json::from_value(action.clone())
+            .map_err(|_| invalid("approval evidence unavailable"))?;
+        let prior = result.get_or_insert(Record {
+            action: action.clone(),
+            status: "pending".into(),
+            reason: None,
+        });
+        if prior.action != action {
+            return Err(invalid("approval identity has conflicting actions"));
+        }
+        if let Some(status) = event.pointer("/details/resolution").and_then(Value::as_str) {
+            prior.status = status.into();
+        }
+        if let Some(reason) = event
+            .pointer("/details/untrusted_reason_text")
+            .and_then(Value::as_str)
+        {
+            prior.reason = Some(reason.into());
+        }
+    }
+    Ok(result)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Preparation {
+    action: NetworkAction,
+    reason: String,
+}
+
+/// Produce a preparation event for the same immutable pending request. The
+/// reason is literal untrusted text and never enters a summary or notification.
+pub(crate) fn prepare(
+    writer: &Writer,
+    policy: &Policy,
+    caller: &str,
+    request_id: &str,
+    input: Preparation,
+) -> super::Result<Event> {
+    let record =
+        record(writer, policy, request_id)?.ok_or_else(|| invalid("approval unavailable"))?;
+    if !record.readable(policy, caller, request_id, Read::Approval) {
+        return Err(invalid("selected approval read is not granted"));
+    }
+    if record.status != "pending" || !record.action.current(policy) {
+        return Err(invalid(
+            "approval is resolved or stale; read the canonical outcome",
+        ));
+    }
+    if record.action != input.action {
+        return Err(invalid("changed action requires a new canonical request"));
+    }
+    let scope = record.action.scope()?;
+    let mut event = Event::new(
+        "agent.network_action_prepared",
+        Kind::Agent,
+        Severity::High,
+        record.action.effect(),
+    );
+    event.agent = Some(record.action.agent.clone());
+    event.host = Some(record.action.host.clone());
+    event.request_id = Some(request_id.into());
+    event.decision = Some(audit::Decision::RequireApproval);
+    event.approval = Some(audit::Approval {
+        // This annotates the existing canonical prompt. A delayed preparation
+        // must not create or reopen pending work after a terminal decision.
+        required: false,
+        approval_type: audit::ApprovalType::NetworkEgress,
+        key: scope.approval_key()?,
+        target: scope.destination(),
+        scope_hint: json!({"port":scope.port}).into(),
+    });
+    // Sanitize controls with the existing sanitizer, then display metacharacters
+    // literally in both Markdown and HTML consumers.
+    let mut reason = crate::network_guard::sanitize(&input.reason);
+    for (from, to) in [
+        ("&", "&amp;"),
+        ("<", "&lt;"),
+        (">", "&gt;"),
+        ("#", "\\#"),
+        ("[", "\\["),
+        ("]", "\\]"),
+        ("`", "\\`"),
+        ("*", "\\*"),
+    ] {
+        reason = reason.replace(from, to);
+    }
+    event.details = json!({"network_action":record.action,"effect":record.action.effect(),
+        "prepared_by":caller,"prepared_by_id":policy.evidence_agent_id(caller),
+        "untrusted_reason_text":reason})
+    .into();
+    if let Some(pending) = super::pending::lookup(writer, request_id)? {
+        writer.approvals().decide(&pending.approval_id, |pending| {
+            if pending.current_status(policy)? != "pending" {
+                return Err(invalid("approval is resolved or stale"));
+            }
+            pending.untrusted_reason_text = Some(reason.clone());
+            Ok(())
+        })?;
+        super::pending::annotate(&mut event, &pending);
+    }
+    Ok(event)
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Decision {
+    Approve,
+    Reject,
+}
+
+/// Select two already supported read projections without copying evidence or
+/// granting network permission. Use the existing policy lock and activation.
+pub(crate) fn share_reads(
+    state: &crate::RuntimeState,
+    writer: &Writer,
+    request_id: &str,
+    helper: &str,
+    helper_id: &str,
+) -> std::result::Result<(u16, Value), crate::Error> {
+    let mut shared = None;
+    let result = crate::edit_native_policy(state, true, |source| {
+        let runtime = state.read().map_err(|_| invalid("runtime unavailable"))?;
+        let policy = runtime
+            .policy
+            .as_ref()
+            .ok_or_else(|| invalid("active policy unavailable"))?;
+        let Some(record) = record(writer, policy, request_id)? else {
+            return Ok((
+                (404, json!({"error":"approval unavailable"})),
+                source.to_owned(),
+            ));
+        };
+        let path = runtime
+            .config
+            .policy_file
+            .as_ref()
+            .ok_or_else(|| invalid("policy unavailable"))?;
+        let saved = policy
+            .reload_native_source(source, path)
+            .map_err(|_| invalid("saved policy unavailable"))?;
+        // Sharing evidence does not decide the action. Keep the existing read
+        // identity checks; terminal or stale-policy records remain inspectable.
+        if policy.evidence_agent_id(&record.action.agent) != Some(record.action.agent_id.as_str())
+            || saved.evidence_agent_id(&record.action.agent)
+                != Some(record.action.agent_id.as_str())
+            || policy.evidence_agent_id(helper) != Some(helper_id)
+            || saved.evidence_agent_id(helper) != Some(helper_id)
+        {
+            return Ok((
+                (
+                    409,
+                    json!({"error":"Worker or Helper identity changed; select current state"}),
+                ),
+                source.to_owned(),
+            ));
+        }
+        let (mut document, context) = crate::policy::parse_toml_for_edit(source)
+            .map_err(|_| invalid("policy unavailable"))?;
+        let agent = document["agents"][helper]
+            .as_table_like_mut()
+            .ok_or_else(|| invalid("Helper unavailable"))?;
+        let reads = agent
+            .entry("evidence_reads")
+            .or_insert(Item::Value(TomlValue::Array(toml_edit::Array::new())))
+            .as_array_mut()
+            .ok_or_else(|| invalid("evidence_reads must be an array"))?;
+        let mut selected = InlineTable::new();
+        for (key, value) in [
+            ("reader_id", helper_id),
+            ("agent", record.action.agent.as_str()),
+            ("agent_id", record.action.agent_id.as_str()),
+            ("request_id", request_id),
+        ] {
+            selected.insert(key, TomlValue::from(value));
+        }
+        selected.insert(
+            "reads",
+            TomlValue::Array(["diagnostic", "approval"].into_iter().collect()),
+        );
+        let selected = TomlValue::InlineTable(selected);
+        let value = json!({"request_id":request_id,"status":"shared","helper":helper,"helper_id":helper_id,
+            "agent":record.action.agent,"agent_id":record.action.agent_id,"reads":["diagnostic","approval"],
+            "effect":"Selected diagnostic and approval reads only. No network permission or operator authority was granted."});
+        if [Read::Diagnostic, Read::Approval].into_iter().all(|read| {
+            saved.evidence_reader(helper, request_id, read).as_deref()
+                == Some(record.action.agent.as_str())
+        }) {
+            return Ok(((200, value), source.to_owned()));
+        }
+        reads.push(selected);
+        let mut event = Event::new(
+            "admin.evidence_reads_shared",
+            Kind::Admin,
+            Severity::High,
+            "Selected diagnostic and approval reads shared with Helper; no network permission granted.",
+        );
+        event.agent = Some(record.action.agent.clone());
+        event.request_id = Some(request_id.into());
+        event.details =
+            json!({"helper":helper,"helper_id":helper_id,"agent_id":record.action.agent_id,
+            "reads":["diagnostic","approval"]})
+            .into();
+        shared = Some(event);
+        Ok((
+            (200, value),
+            crate::policy::restore_large_toml_integers(&document.to_string(), &context),
+        ))
+    })?;
+    if let Some(event) = shared {
+        tokio::runtime::Handle::current()
+            .block_on(writer.emit_confirmed(event))
+            .map_err(|_| {
+                invalid("read grant saved; audit receipt unavailable; inspect policy show")
+            })?;
+    }
+    Ok(result)
+}

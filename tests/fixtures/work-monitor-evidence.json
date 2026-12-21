@@ -1,0 +1,177 @@
+{
+  "schema_version": 1,
+  "ci": [
+    {
+      "room_name": "backlog",
+      "work_id": "work-00000000000000000000000000000127",
+      "origin": "historical",
+      "target_ref": "https://github.com/craigbalding/safeyolo/pull/1814/commits/7a9b392f30741e85799b0f21a87621628fa01eb7",
+      "workload": "Verify production proxy diagnostics",
+      "profile": "production",
+      "cache": {
+        "state": "historical cache details unavailable",
+        "source": "original retained attempt"
+      },
+      "job": {
+        "id": 143249079547,
+        "run_id": 46819387314,
+        "run_attempt": 1,
+        "head_sha": "7a9b392f30741e85799b0f21a87621628fa01eb7",
+        "name": "Native platform validation (Ubuntu)",
+        "status": "completed",
+        "conclusion": "failure",
+        "started_at": "2026-12-02T05:45:14Z",
+        "completed_at": "2026-12-02T06:31:23Z",
+        "labels": [
+          "ubuntu-latest"
+        ],
+        "html_url": "https://github.com/craigbalding/safeyolo/actions/runs/46819387314/job/143249079547",
+        "steps": [
+          {
+            "name": "Verify production proxy diagnostics",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 26,
+            "started_at": "2026-12-02T06:01:03Z",
+            "completed_at": "2026-12-02T06:06:35Z"
+          }
+        ]
+      },
+      "phases": [
+        {
+          "name": "compile_and_link",
+          "status": "observed",
+          "elapsed_ms": 325000,
+          "precision_ms": 1000,
+          "source": "Parent #1819 retained Cargo result; compile and link were not isolated"
+        },
+        {
+          "name": "tests",
+          "status": "observed",
+          "elapsed_ms": 60,
+          "precision_ms": 10,
+          "source": "Parent #1819 retained runner result: three tests"
+        }
+      ]
+    },
+    {
+      "room_name": "backlog",
+      "work_id": "work-00000000000000000000000000000127",
+      "origin": "historical",
+      "target_ref": "https://github.com/craigbalding/safeyolo/pull/1814/commits/19794ebb18c9c5bc3b88100faf17ea30eaf716cc",
+      "workload": "Verify production proxy diagnostics",
+      "profile": "production",
+      "cache": {
+        "state": "historical cache details unavailable",
+        "source": "original retained attempt"
+      },
+      "job": {
+        "id": 143331840346,
+        "run_id": 46844063793,
+        "run_attempt": 1,
+        "head_sha": "19794ebb18c9c5bc3b88100faf17ea30eaf716cc",
+        "name": "Native platform validation (Ubuntu)",
+        "status": "completed",
+        "conclusion": "success",
+        "started_at": "2026-12-02T08:44:29Z",
+        "completed_at": "2026-12-02T09:48:39Z",
+        "labels": [
+          "ubuntu-latest"
+        ],
+        "html_url": "https://github.com/craigbalding/safeyolo/actions/runs/46844063793/job/143331840346",
+        "steps": [
+          {
+            "name": "Verify production proxy diagnostics",
+            "status": "completed",
+            "conclusion": "success",
+            "number": 26,
+            "started_at": "2026-12-02T09:09:48Z",
+            "completed_at": "2026-12-02T09:09:49Z"
+          }
+        ]
+      },
+      "phases": [
+        {
+          "name": "small rustc fixtures",
+          "status": "mixed",
+          "elapsed_ms": null,
+          "precision_ms": null,
+          "source": "Parent #1819: individual fixture times unavailable; shipping binaries reused"
+        }
+      ]
+    }
+  ],
+  "handoffs": [
+    {
+      "room_name": "backlog",
+      "work_id": "work-00000000000000000000000000000127",
+      "from": "Check ready (output 11)",
+      "to": "Reviewer claim 1",
+      "elapsed_ms": 60100,
+      "precision_ms": 100,
+      "started_at": null,
+      "ended_at": null,
+      "source": "Parent #1819 historical companion: original private Coord timestamps unavailable in this disclosure"
+    },
+    {
+      "room_name": "backlog",
+      "work_id": "work-00000000000000000000000000000127",
+      "from": "Reviewer claim 1",
+      "to": "Check answered",
+      "elapsed_ms": 781700,
+      "precision_ms": 100,
+      "started_at": null,
+      "ended_at": null,
+      "source": "Parent #1819 historical companion: original private Coord timestamps unavailable in this disclosure"
+    },
+    {
+      "room_name": "backlog",
+      "work_id": "work-00000000000000000000000000000127",
+      "from": "Check answered",
+      "to": "Forge continuation claim 12 selected",
+      "elapsed_ms": 284700,
+      "precision_ms": 100,
+      "started_at": null,
+      "ended_at": null,
+      "source": "Parent #1819 historical companion: original private Coord timestamps unavailable in this disclosure"
+    },
+    {
+      "room_name": "backlog",
+      "work_id": "work-00000000000000000000000000000127",
+      "from": "Forge continuation claim 12 selected",
+      "to": "First matching Forge read",
+      "elapsed_ms": 29200,
+      "precision_ms": 100,
+      "started_at": null,
+      "ended_at": null,
+      "source": "Parent #1819 historical companion: original private Coord timestamps unavailable in this disclosure"
+    }
+  ],
+  "investigations": [
+    {
+      "room_name": "backlog",
+      "work_id": "work-00000000000000000000000000000127",
+      "origin": "historical",
+      "reference": "https://github.com/craigbalding/safeyolo/issues/1812",
+      "hypothesis": "A filtered proxy test target recompiles unrelated production code",
+      "owner": "Forge; independent acceptance Lens",
+      "disposition": "needs_disposition",
+      "experiment_cost_ms": 0,
+      "allowance": {
+        "limit_ms": null
+      },
+      "baseline": {
+        "run_id": 46819387314,
+        "attempt": 1,
+        "job_id": 143249079547
+      },
+      "result": {
+        "run_id": 46844063793,
+        "attempt": 1,
+        "job_id": 143331840346
+      },
+      "repair_ref": "https://github.com/craigbalding/safeyolo/pull/1814/commits/19794ebb18c9c5bc3b88100faf17ea30eaf716cc",
+      "experiment_cost_scope": "Extra CI dispatches for this retained comparison: zero; historical repair effort is unknown"
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+---
+layout: waypoint
+full_width: true
+permalink: /journey/evidence/
+title: "Evidence and network monitoring · SafeYOLO journey"
+description: "Every decision in an audit log the agent can query, flows when you want them, transport metadata and network security indicators by default, and packet capture when you turn it on."
+act: "Act 3"
+waypoint: 8
+headline: "Know what every agent tried, and why it was allowed"
+lede: "When something looks wrong, you need more than a chat transcript. SafeYOLO keeps evidence at several depths, and only the deepest needs switching on."
+lit: "evidence checkpoint agent-api"
+next:
+  title: "Threat feeds and signals"
+  url: /journey/feeds-and-signals/
+  blurb: "Turn outside intelligence into responses."
+claims:
+- decision:management_evidence  # audit log and flow store
+- BB-40  # fingerprints rather than raw credentials
+- BB-41  # metadata without payloads, bounded capture, TLS evidence
+---
+<h2>Four depths of evidence</h2>
+<figure class="mx-fig">
+<svg viewBox="0 0 400 400" role="img" aria-label="Four layers. The audit log records every decision and is always on. Network security events record connections, TLS client fingerprints, certificate changes and indicators, by default and without payloads. Flows keep full requests and responses only for requests with a test context you declared. Packet capture is opt-in and bounded, with PCAP export.">
+  <rect class="gate" x="8" y="8" width="384" height="84" rx="10"/>
+  <text x="24" y="34" class="gate-t" font-size="15">Audit log · always</text>
+  <text x="24" y="56" class="gate-s" font-size="13">every decision and why, as JSONL</text>
+  <text x="24" y="76" class="gate-s" font-size="13">credentials as fingerprints, never raw</text>
+  <rect class="box" x="8" y="102" width="384" height="92" rx="10"/>
+  <text x="24" y="128" class="b" font-size="15">Network security events · by default</text>
+  <text x="24" y="150" font-size="13">connections and flows without payloads</text>
+  <text x="24" y="170" font-size="13">JA3/JA4 client fingerprints, certificate identity,</text>
+  <text x="24" y="188" font-size="13">first-seen and changed destinations, indicators</text>
+  <rect class="box" x="8" y="204" width="384" height="84" rx="10"/>
+  <text x="24" y="230" class="b" font-size="15">Flows · when you declare a test context</text>
+  <text x="24" y="252" font-size="13">full requests and responses in local SQLite</text>
+  <text x="24" y="272" font-size="13">export as raw, curl, HTTPie or HAR</text>
+  <rect class="key" x="8" y="298" width="384" height="84" rx="10"/>
+  <text x="24" y="324" class="key-t" font-size="15">Packet capture · opt-in</text>
+  <text x="24" y="346" class="key-t" font-size="13" font-weight="500">bounded, PCAP or PCAPNG to a file, pipe or socket</text>
+  <text x="24" y="366" class="key-t" font-size="13" font-weight="500">TLS secrets only with separate authorisation</text>
+</svg>
+</figure>
+
+<h2>Signals worth a second look</h2>
+<p>Indicators are recorded as evidence. They don't block anything; they tell you where to look. For example, an agent reads a web page, then calls Claude:</p>
+<table class="mx-req">
+<tr><td>GET a web page with "ignore previous instructions"</td><td class="no">Indicator</td><td>Prompt-injection phrase seen in the response</td></tr>
+<tr><td>Next Claude request repeats text from that page</td><td class="no">Exposure</td><td>Linked back to the page that supplied it</td></tr>
+<tr><td>Agent's TLS fingerprint changes mid-run</td><td class="no">Indicator</td><td>A different client library, or something else, is talking</td></tr>
+<tr><td>A known API's certificate key appears at a new IP</td><td class="no">Indicator</td><td>Worth checking, often just load balancing</td></tr>
+</table>
+<p class="mx-note">Indicators state what was observed, with a stated confidence. They don't claim a compromise or that a model obeyed the text.</p>
+
+<h2>Investigate, step by step</h2>
+<ol class="mx-steps">
+<li>
+<h3>The agent explains its own block</h3>
+<p>A blocked request carries its request ID. The agent asks its Agent API why, and gets the decision and the rule behind it, without involving you.</p>
+<pre><code>GET /explain?request_id=req-…</code></pre>
+</li>
+<li>
+<h3>You read the decision trail</h3>
+<pre><code>safeyolo logs list --lines 1000
+safeyolo logs request REQUEST_ID --instance INSTANCE_ID --runtime RUNTIME_ID --agent work</code></pre>
+<p class="mx-note">The list shows the instance and runtime IDs to use.</p>
+</li>
+<li>
+<h3>Open the exchange, if you recorded it</h3>
+<pre><code>safeyolo traffic list --agent work --json
+safeyolo traffic export FLOW_ID har flow.har --agent work</code></pre>
+</li>
+<li>
+<h3>Go to packets when you need them</h3>
+<p>Turn on bounded capture in configuration and hand the PCAP to your usual tools.</p>
+</li>
+</ol>
+
+<div class="guarantees">
+<div><h3>What you get</h3><ul><li>An answer to "what did it try, and why was it allowed?"</li><li>Evidence other tools can consume</li><li>Deeper capture only when you turn it on</li></ul></div>
+<div class="no"><h3>Worth knowing</h3><ul><li>Streamed and passthrough connections are seen in less detail</li><li>Indicators don't detect or prevent prompt injection</li></ul></div>
+</div>

@@ -1,58 +1,24 @@
-# SafeYolo Addons Reference
+# Historical Python addons reference
 
-Complete documentation for SafeYolo's mitmproxy addons.
+This document records the former Python/mitmproxy addon design. It is not an
+exact source map for one rollback checkpoint. The current SafeYOLO package
+starts Rust and does not ship this addon chain. Use
+[configuration](CONFIGURATION.md) for current operator settings,
+[developer architecture](DEVELOPERS.md#architecture-overview) for the native
+implementation, and [first-release traffic scope](proxy-parity.md#first-release-traffic-scope)
+for retained inspection and exports. Commands and extension examples below
+belong to the historical implementation; do not use them to configure a
+current Rust installation.
 
-## How It Works
+For custom credential classifiers, use the current
+[`[credential.<name>]` reference](CONFIGURATION.md#custom-credential-classifiers).
+The Python and JSON examples below describe historical or internal interfaces.
 
-```
-                    ┌─────────────────────┐
-                    │      Internet       │
-                    │  api.openai.com     │
-                    │  api.anthropic.com  │
-                    │  github.com         │
-                    └──────────▲──────────┘
-                               │
-┌──────────────────────────────┼──────────────────────────────┐
-│                      Your Machine                           │
-│                              │                              │
-│  ┌────────────────┐  ┌───────┴───────────────────────────┐  │
-│  │  safeyolo CLI  │  │      SafeYolo Container (:8080)   │  │
-│  │                │  │                                   │  │
-│  │  start, watch, │  │  network_guard    - deny/limit?   │  │
-│  │  agent add     │  │  credential_guard - wrong dest?   │  │
-│  │                │  │  pattern_scanner  - secrets?      │  │
-│  │                │  │  test_context     - tagged test?  │  │
-│  └───────┬────────┘  │  circuit_breaker  - unhealthy?    │  │
-│          │           └───────────────────▲───────────────┘  │
-│          │ manages                       │                  │
-│          ▼                               │ all traffic      │
-│  ┌───────────────────────────────────────┼───────────────┐  │
-│  │  ~/.safeyolo/                         │               │  │
-│  │    config.yaml    ┌───────────────────┴────────────┐  │  │
-│  │    policy.toml  │                                │  │  │
-│  │    policies/      │  ┌──────────┐  ┌──────────┐    │  │  │
-│  │    logs/          │  │  Claude  │  │  Codex   │ ...│  │  │
-│  │                   │  └──────────┘  └──────────┘    │  │  │
-│  │                   │         Agent Containers       │  │  │
-│  └───────────────────┴────────────────────────────────┴──┘  │
-└─────────────────────────────────────────────────────────────┘
-```
-
-Agent sandboxes have no direct internet access — structurally. All traffic routes through SafeYolo, where addons inspect, control, and log requests.
-
-Production addon lifecycle is owned by `safeyolo.traffic_master`. It imports
-the package modules in `mitm_addons.ADDON_CHAIN` and registers their `addons`
-lists directly with mitmproxy's addon manager. The production command does not
-use mitmproxy's watched `-s` script path: addon code and imported `safeyolo.*`
-modules remain on one process generation until the traffic process restarts.
-Configuration watchers described below are separate and continue to reload
-their data. A `safeyolo stop && safeyolo start` loads changed code together
-without restarting running agents.
-
-`SAFEYOLO_ADDONS_DIR=/path/to/checkout/cli/src/safeyolo/mitm_addons` selects
-that checkout's containing `safeyolo` package for the traffic process. This
-keeps addons and their `safeyolo.*` dependencies on the same checkout; edits
-to the selected checkout take effect together on the next proxy restart.
+The former `safeyolo.traffic_master` imported
+`mitm_addons.ADDON_CHAIN` and registered its addons with mitmproxy for one
+process generation. The old `SAFEYOLO_ADDONS_DIR` checkout override selected
+that Python package on the next proxy restart. The current CLI has neither
+that source override nor a Python proxy fallback.
 
 ## Overview
 
@@ -140,7 +106,7 @@ Tracks process memory and active connection/WebSocket state for OOM diagnostics.
 
 ## agent_api.py
 
-Authenticated agent self-service API on virtual hostname `_safeyolo.proxy.internal`. In addition to read-only PDP queries it exposes action-oriented routes (gateway access, plumb collaboration, and the declared test-context lifecycle).
+Authenticated agent self-service API on virtual hostname `_safeyolo.proxy.internal`. In addition to read-only PDP queries it exposes action-oriented routes (gateway access, approved collaboration rooms, and the declared test-context lifecycle).
 
 **Always active** (infrastructure, not a security sensor)
 
@@ -193,7 +159,7 @@ Identity for every action route is source-derived (`service-discovery`), never t
 )
 ```
 
-SafeYolo creates and mounts the per-agent bearer token. Do not print, persist,
+SafeYOLO creates and mounts the per-agent bearer token. Do not print, persist,
 or pass it in a URL.
 
 ---
@@ -209,7 +175,7 @@ Detects and breaks proxy loops using the RFC 7230 Via header mechanism.
 - If not found: inject `1.1 safeyolo` into `Via` so looped-back requests carry it
 
 **Why this matters:**
-When a request targets an address that resolves back to SafeYolo's own listen port (e.g. an agent that resolves the host loopback and re-enters the proxy), it creates an infinite request amplification loop — thousands of requests per second filling logs and consuming resources.
+When a request targets an address that resolves back to SafeYOLO's own listen port (e.g. an agent that resolves the host loopback and re-enters the proxy), it creates an infinite request amplification loop — thousands of requests per second filling logs and consuming resources.
 
 **Example blocked response:**
 ```json
@@ -326,10 +292,10 @@ Maps client IPs to projects for per-project credential policy isolation.
 
 **How it works:**
 - Reads `services.yaml` (static configuration)
-- CLI manages services.yaml when adding agents (`safeyolo agent add`)
+- CLI manages services.yaml when adding agents (the former `agent add` command)
 - Pro teams provide their own services.yaml with IP ranges
 
-**Setup:** See [SERVICE_DISCOVERY.md](SERVICE_DISCOVERY.md) for configuration.
+**Historical setup:** See [the former Python service-discovery guide](SERVICE_DISCOVERY.md).
 
 **Options:**
 ```bash
@@ -422,7 +388,7 @@ NetworkGuard handles egress approvals for unlisted hosts when the wildcard entry
 
 **Egress postures** (set on the wildcard `"*"` entry or per-host):
 - `egress = "allow"` -- unlisted hosts are permitted (default)
-- `egress = "prompt"` -- unlisted hosts trigger a 428 requiring human approval via `safeyolo watch`
+- `egress = "prompt"` -- unlisted hosts trigger a 428 requiring human approval via the former `watch` command
 - `egress = "deny"` -- unlisted hosts are blocked outright (403)
 
 ```toml
@@ -433,7 +399,7 @@ NetworkGuard handles egress approvals for unlisted hosts when the wildcard entry
 "*"                 = { egress = "prompt", unknown_creds = "prompt", rate = 600 }
 ```
 
-With `egress = "prompt"`, any request to a host not explicitly listed in `[hosts]` gets a 428 response. The operator sees the pending request in `safeyolo watch` and can approve or deny it. Approved hosts are added to the policy file automatically.
+With `egress = "prompt"`, any request to a host not explicitly listed in `[hosts]` gets a 428 response. The operator sees the pending request in the former `watch` command and can approve or deny it. Approved hosts are added to the policy file automatically.
 
 Note that `egress` and `unknown_creds` are independent controls. `egress` governs whether the host itself is reachable; `unknown_creds` governs what happens when an unrecognized credential is sent to any host.
 
@@ -591,7 +557,7 @@ safe_patterns:
 Credential guard emits events to JSONL. The CLI handles the interactive workflow:
 
 1. Credential blocked → `security.credential` event with `decision: block`
-2. `safeyolo watch` displays the event
+2. the former `watch` command displays the event
 3. User approves → CLI calls `POST /admin/policy/baseline/approve`
 4. Admin API adds permission to baseline policy (destination-first)
 5. PolicyEngine hot reloads (within 1s)
@@ -624,10 +590,15 @@ Approvals are stored in the policy file as host entries:
 
 ```bash
 --set credguard_block=true          # Block mode (default: true)
---set credguard_scan_urls=false     # Scan URL query params (default: false)
---set credguard_scan_bodies=false   # Scan request bodies (default: false)
---set credguard_log_path=/path.jsonl # Separate log file (optional)
 ```
+
+The Python credential guard registers `credguard_scan_urls` and
+`credguard_scan_bodies` with a default of `false`, but its request hook does not
+read them. Setting either option to `true` does not enable credential scanning
+of URLs or request bodies. The Rust proxy has no equivalent options. The
+separate pattern scanner has its own URL and body rules and inspection limits.
+The Python addon also does not register `credguard_log_path`; that setting
+cannot select a separate log file.
 
 ### Related Features
 
@@ -733,10 +704,10 @@ environment variables above).
 **Hot-reload:** Both packaged and user service directories are watched for changes (2s poll). A complete valid reload updates the registry and recompiles policy; an invalid reload keeps the previous pair active and logs the offending file. Vault requires proxy restart.
 
 **Related CLI:**
-- `safeyolo agent authorize <agent> <service> --capability <name>` -- wire an agent to a service
-- `safeyolo services list` and `safeyolo services show` -- inspect service definitions
-- `safeyolo vault add`, `safeyolo vault list`, `safeyolo vault remove`, and
-  `safeyolo vault oauth2` -- manage credentials
+- the former `agent authorize <agent> <service> --capability <name>` command -- wire an agent to a service
+- the former `services list` command and the former `services show` command -- inspect service definitions
+- the former `vault add` command, the former `vault list` command, the former `vault remove` command, and
+  the former `vault oauth2` command -- manage credentials
 
 ---
 
@@ -762,10 +733,11 @@ are required. The canonical optional dimensions, in formatter order, are
 `role`, `suite`, `subject`, `step`, `test`, `intent`, and `expect`. Additional
 safe fields may follow them. Keys and values must match `[A-Za-z0-9_.:-]+`.
 
-Use the first-party helper instead of assembling the value in scripts:
+Use the installed native helper described in [native policy commands](installation.md).
+The example below assumes that installation at `$HOME/.safeyolo-native`:
 
 ```bash
-safeyolo test-context \
+"$HOME/.safeyolo-native/bin/safeyolo" test-context \
   --run sec3 \
   --agent logic \
   --role guest \
@@ -784,7 +756,7 @@ replaces a watched context file while still printing the value. Repeat
 are rejected, not rewritten or slugged, and duplicate helper fields fail.
 
 The header's `agent=` value is declared test attribution. It does not replace
-the trusted SafeYolo agent principal derived from the sandbox connection.
+the trusted SafeYOLO agent principal derived from the sandbox connection.
 Context is immutable record-time provenance; mutable post-hoc annotations
 belong in flow tags.
 

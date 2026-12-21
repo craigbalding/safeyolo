@@ -1,147 +1,87 @@
-#!/bin/bash
-# Prepare a host through the supported install path, then run one BB lane.
-#
-# Usage:
-#   ./tests/blackbox/run-lane.sh systrap [run-tests.sh options]
-#   ./tests/blackbox/run-lane.sh kvm     [run-tests.sh options]
-#   ./tests/blackbox/run-lane.sh vz      [run-tests.sh options]
-#   ./tests/blackbox/run-lane.sh proxy   [run-tests.sh options]
-
+#!/usr/bin/env bash
+# Prepare the installed native product, then run one maintained black-box selection.
 set -euo pipefail
-
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-LANE="${1:-}"
-
-if [ -z "$LANE" ]; then
-    echo "Usage: $0 {systrap|kvm|vz|proxy} [run-tests.sh options]" >&2
-    exit 2
-fi
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+repository=$(cd -- "$script_dir/../.." && pwd)
+lane=${1:-}
+[[ -n $lane ]] || { echo "Usage: $0 {systrap|kvm|vz|proxy} [--install-checkout DIRECTORY] [--prepare-only|--prepare-kvm-only] [run-tests.sh options]" >&2; exit 2; }
 shift
-
-case "$LANE" in
-    systrap|kvm)
-        if [ "$(uname -s)" != "Linux" ]; then
-            echo "ERROR: $LANE lane requires a Linux host" >&2
-            exit 2
-        fi
-        ;;
-    vz)
-        if [ "$(uname -s)" != "Darwin" ]; then
-            echo "ERROR: vz lane requires a physical Apple Silicon macOS host" >&2
-            exit 2
-        fi
-        ;;
-    proxy)
-        ;;
-    *)
-        echo "ERROR: unknown lane '$LANE' (use systrap|kvm|vz|proxy)" >&2
-        exit 2
-        ;;
+checkout=$repository
+if [[ ${1:-} == --install-checkout ]]; then
+  [[ $# -ge 2 && -f $2/install.sh ]] || { echo '--install-checkout requires a source checkout' >&2; exit 2; }
+  checkout=$(cd -- "$2" && pwd -P)
+  shift 2
+fi
+prepare_only=false
+prepare_kvm_only=false
+case ${1:-} in
+  --prepare-only) prepare_only=true; shift;;
+  --prepare-kvm-only) prepare_kvm_only=true; shift;;
 esac
-
-if ! command -v uv >/dev/null 2>&1; then
-    echo "ERROR: uv is required before running a blackbox lane" >&2
-    exit 2
+case "$lane:$(uname -s)" in
+  systrap:Linux|kvm:Linux|vz:Darwin|proxy:*) ;;
+  *) echo "Unsupported black-box lane/host: $lane/$(uname -s)" >&2; exit 2;;
+esac
+if [[ $prepare_kvm_only == true && $lane != kvm ]]; then
+  echo '--prepare-kvm-only requires the KVM lane' >&2; exit 2
 fi
-
-echo "=== Prepare SafeYolo blackbox lane: $LANE ==="
-
-# Make the software-isolation lane deterministic even if a runner happens to
-# expose /dev/kvm.  KVM is deliberately left to auto-detection: that lane must
-# prove the device is genuinely usable rather than forcing a label.
-if [ "$LANE" = "systrap" ]; then
-    export SAFEYOLO_RUNSC_PLATFORM=systrap
-else
-    unset SAFEYOLO_RUNSC_PLATFORM
+command -v uv >/dev/null || { echo 'uv is required for the Python test drivers' >&2; exit 2; }
+# The installer prepares Linux host prerequisites. VZ and guest inputs are
+# supplied by the owned test host.
+root=${SAFEYOLO_CONFIG_DIR:?Set SAFEYOLO_CONFIG_DIR to a fresh disposable native installation}
+if [[ $lane == systrap || $lane == kvm ]]; then export SAFEYOLO_RUNSC_PLATFORM=$lane; else unset SAFEYOLO_RUNSC_PLATFORM; fi
+if [[ $prepare_kvm_only == true ]]; then
+  "${SAFEYOLO_NATIVE_CLI:-$root/bin/safeyolo}" --instance-dir "$root" host prepare --yes
+  echo 'KVM access prepared; no product installation or guest started'
+  exit 0
 fi
-
-# Exercise the supported user installation path on every acceptance run.
-# `reinstall` is safe on persistent hosts and equivalent to a first install on
-# an ephemeral host after uv reports that no prior tool environment exists.
-if uv tool list | grep -q '^safeyolo '; then
-    "$REPO_ROOT/install.sh" reinstall
-else
-    "$REPO_ROOT/install.sh" install
-fi
-
-# Host-side blackbox pytest uses the development dependency group.  The
-# product CLI still comes from install.sh's isolated uv tool environment.
-uv sync --frozen --group dev
-export PATH="$HOME/.local/bin:$REPO_ROOT/.venv/bin:$PATH"
-
-if [ "$LANE" != "proxy" ]; then
-    if [ "$(uname -s)" = "Linux" ]; then
-        # Bootstrap owns the package list.  Read its structured preflight and
-        # install only the missing apt packages rather than copying another
-        # package list into this harness or the GitHub workflow.
-        PLAN_FILE="$(mktemp)"
-        cleanup_plan() { rm -f "$PLAN_FILE"; }
-        trap cleanup_plan EXIT
-        safeyolo bootstrap --check --json >"$PLAN_FILE" || true
-
-        PACKAGE_MANAGER="$(python3 - "$PLAN_FILE" <<'PY'
-import json, sys
-print(json.load(open(sys.argv[1])).get("package_manager") or "")
-PY
-)"
-        MISSING_DEPS=()
-        while IFS= read -r dep; do
-            [ -n "$dep" ] && MISSING_DEPS+=("$dep")
-        done < <(python3 - "$PLAN_FILE" <<'PY'
-import json, sys
-for dep in json.load(open(sys.argv[1])).get("missing_deps", []):
-    print(dep)
-PY
-)
-
-        if [ "${#MISSING_DEPS[@]}" -gt 0 ]; then
-            if [ "$PACKAGE_MANAGER" != "apt" ]; then
-                echo "ERROR: automatic BB preparation currently supports apt hosts;" >&2
-                echo "       install these $PACKAGE_MANAGER dependencies first: ${MISSING_DEPS[*]}" >&2
-                exit 2
-            fi
-            sudo -n apt-get update
-            sudo -n apt-get install -y --no-install-recommends "${MISSING_DEPS[@]}"
-        fi
-
-        if [ "$LANE" = "kvm" ]; then
-            # Automated acceptance has no interactive logout/login boundary in
-            # which a newly-added `kvm` group becomes effective. Perform the
-            # operator-side prerequisite directly for this process. The normal
-            # product bootstrap below remains responsible for installing the
-            # persistent udev rule and uid 100000 ACL used by rootless runsc.
-            if [ ! -e /dev/kvm ]; then
-                echo "ERROR: KVM lane requires /dev/kvm" >&2
-                exit 2
-            fi
-            if ! command -v setfacl >/dev/null 2>&1; then
-                echo "ERROR: KVM lane requires setfacl after dependency preparation" >&2
-                exit 2
-            fi
-            OPERATOR_UID="$(id -u)"
-            echo "Granting blackbox operator uid $OPERATOR_UID access to /dev/kvm..."
-            sudo -n setfacl -m "u:${OPERATOR_UID}:rw" /dev/kvm
-            if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
-                echo "ERROR: blackbox operator still lacks rw access to /dev/kvm" >&2
-                exit 2
-            fi
-        fi
-        rm -f "$PLAN_FILE"
-        trap - EXIT
+inputs=()
+if [[ $lane != proxy ]]; then
+  platform_assets=${SAFEYOLO_PLATFORM_ASSETS:-$checkout/guest/out}
+  if [[ $lane == vz ]]; then
+    for name in Image initramfs.cpio.gz rootfs-base.ext4; do
+      [[ -f $platform_assets/$name ]] || { echo "Missing prepared VZ input: $platform_assets/$name" >&2; exit 2; }
+    done
+  else
+    [[ -d $platform_assets/rootfs-tree ]] || { echo "Missing prepared Linux rootfs: $platform_assets/rootfs-tree" >&2; exit 2; }
+    if [[ $lane == kvm ]]; then
+      [[ -e /dev/kvm ]] || { echo 'KVM lane requires /dev/kvm' >&2; exit 2; }
     fi
-
-    if [ "$LANE" = "vz" ]; then
-        # bootstrap builds the guest artifacts; the source install deliberately
-        # leaves this host-native Swift helper as an explicit macOS step.
-        make -C "$REPO_ROOT/vm" install
-    fi
-
-    safeyolo bootstrap
-fi
-
-if [ "$LANE" = "proxy" ]; then
-    exec "$SCRIPT_DIR/run-tests.sh" --proxy "$@"
+  fi
+  inputs+=(--platform-assets "$platform_assets")
 else
-    exec "$SCRIPT_DIR/run-tests.sh" --expect-platform "$LANE" "$@"
+  inputs+=(--no-guest-download)
 fi
+if [[ -n ${SAFEYOLO_NATIVE_BUNDLE:-} ]]; then
+  inputs+=(--bundle "$SAFEYOLO_NATIVE_BUNDLE")
+else
+  runtime=${SAFEYOLO_NATIVE_RUNTIME_ARTIFACTS:-}
+  if [[ -z $runtime ]]; then
+    tmux=$(command -v tmux) || { echo 'Prepared native tmux runtime is required' >&2; exit 2; }
+    runtime=$(dirname -- "$tmux")
+  fi
+  inputs+=(--runtime-artifacts "$runtime" --profile "${SAFEYOLO_BUILD_PROFILE:-production}")
+  [[ -z ${SAFEYOLO_NATIVE_ARTIFACTS:-} ]] || inputs+=(--artifacts "$SAFEYOLO_NATIVE_ARTIFACTS")
+  [[ -z ${SAFEYOLO_NATIVE_GUEST_ARTIFACTS:-} ]] || inputs+=(--guest-artifacts "$SAFEYOLO_NATIVE_GUEST_ARTIFACTS")
+  [[ -z ${SAFEYOLO_NATIVE_VM_ARTIFACTS:-} ]] || inputs+=(--vm-artifacts "$SAFEYOLO_NATIVE_VM_ARTIFACTS")
+fi
+# This is the ordinary source entry, delegating to the accepted installer.
+"$checkout/install.sh" --instance-dir "$root" --command-dir "$root/commands" --yes "${inputs[@]}"
+# The separate test environment never publishes a product CLI.
+(cd -- "$repository"; uv sync --frozen --group dev)
+export SAFEYOLO_BLACKBOX_INSTALL_CHECKOUT="$checkout"
+export PATH="$root/bin:$root/libexec:$repository/.venv/bin:$PATH"
+export PYTHONPATH="$repository/tests/reference:$repository${PYTHONPATH:+:$PYTHONPATH}"
+if [[ $prepare_only == true ]]; then
+  nats=()
+  [[ -z ${SAFEYOLO_COORD_NATS_BINARY:-} ]] || nats+=(--binary "$SAFEYOLO_COORD_NATS_BINARY")
+  if [[ $lane == vz ]]; then nats+=(--client-port 46370 --monitor-port 46372); fi
+  safeyolo --instance-dir "$root" coord start ${nats[@]+"${nats[@]}"}
+  safeyolo --instance-dir "$root" coord stop
+  echo "Native product and $lane inputs prepared; no test guest started"
+  exit 0
+fi
+if [[ $lane == proxy ]]; then
+  exec "$script_dir/run-tests.sh" --proxy --rust-bin "$root/bin/safeyolo-proxy" "$@"
+fi
+exec "$script_dir/run-tests.sh" --expect-platform "$lane" "$@"

@@ -1,172 +1,57 @@
-# SafeYolo - Security Proxy for AI Coding Agents
-#
-# Dependency management with uv:
-#   uv lock              - Update lockfile
-#   uv sync              - Install runtime deps
-#   uv sync --group dev  - Install with dev deps
-#   uv run pytest        - Run tests
-
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
+# Python is used by repository tests and black-box instruments only.
 [project]
-name = "safeyolo"
+name = "safeyolo-tests"
 version = "0.1.0"
-description = "Security proxy for AI coding agents"
-readme = "README.md"
-license = "MIT"
 requires-python = ">=3.12,<3.14"
-authors = [
-    { name = "Craig Balding", email = "craig@threatspotting.com" }
-]
-keywords = ["security", "proxy", "ai", "llm", "mitmproxy", "cli"]
-classifiers = [
-    "Development Status :: 3 - Alpha",
-    "Environment :: Console",
-    "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
-    "Operating System :: OS Independent",
-    "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
-    "Topic :: Security",
-    "Topic :: Software Development :: Testing",
-]
+dependencies = []
 
-dependencies = [
-    "mitmproxy>=12.2.2",
-    "argon2-cffi>=25.1.0",
+[tool.uv]
+package = false
+
+[dependency-groups]
+ci-selection = ["pyyaml>=6.0"]
+guest-tests = [
     "httpx>=0.25.0",
-    "tenacity>=8.2.0",
-    "pyyaml>=6.0",
+    "pytest>=9.0.3",
+    "pytest-timeout>=2.0.0",
+]
+dev = [
+    {include-group = "guest-tests"},
+    {include-group = "ci-selection"},
+    "argon2-cffi>=25.1.0",
     "typer>=0.9.0",
+    # Typer 0.21 imports stream helpers deprecated in Click 8.5.
+    "click<8.5",
     "rich>=13.0",
     "jinja2>=3.0",
     "markdown-it-py>=4.0.0",
     "yarl>=1.9.0",
-    "confusable-homoglyphs>=3.3.0",
     "pydantic>=2.10.0,<2.12",
     "cryptography>=50.0.0",
     "tomlkit>=0.12.0",
     "nats-py>=2.15,<3",
     "prompt-toolkit>=3.0,<4",
     "websockets>=16.1,<17",
-]
+    "brotlicffi>=1.2.0.2,<2",
+    "zstandard>=0.25,<1",
+    "pygments>=2.20,<3",
 
-[project.scripts]
-safeyolo = "safeyolo.cli:app"
-
-[project.urls]
-Homepage = "https://github.com/craigbalding/safeyolo"
-Documentation = "https://github.com/craigbalding/safeyolo#readme"
-Repository = "https://github.com/craigbalding/safeyolo"
-Issues = "https://github.com/craigbalding/safeyolo/issues"
-
-[dependency-groups]
-dev = [
+    "h2>=4.3,<5",
     "hypothesis>=6.0.0",
-    "pytest>=9.0.3",
     "pytest-asyncio>=0.21.0",
     "pytest-cov>=4.0.0",
-    "pytest-timeout>=2.0.0",
+    "pytest-xdist>=3.8.0",
     "pre-commit>=3.0.0",
     "ruff>=0.9.4",
-    "websockets>=16.1,<17",
 ]
-# SBOM generation
-sbom = [
-    "cyclonedx-bom>=5.1.0",
-]
-
 # Note: uv.lock includes hashes by default for supply-chain security
 
-[tool.uv]
-# Override mitmproxy transitive deps to pick up security fixes while waiting
-# for mitmproxy to cut a release with updated pins.
-#
-# NOTE: `uv tool install --editable .` does NOT apply these — `[tool.uv]`
-# in the target's pyproject is only read when uv is resolving for the
-# project itself (uv sync, uv run). For `uv tool install` the pins must
-# be passed on the CLI (see `install.sh`, which does exactly that). Keep this
-# list in sync with `install.sh` UV_OVERRIDES.
-override-dependencies = [
-    # Temporary h2 security fix; mitmproxy 12.2.3 still declares h2<=4.3.0.
-    "h2==4.4.1",
-    # CVE-2026-27205: flask XSS (mitmproxy allows 3.1.3 on main, pending release)
-    "flask>=3.1.3",
-    # GHSA-x3rm-644c-6f6g / GHSA-w4q6-m4r4-cjx7: Pygments ReDoS in GUID matching
-    "pygments>=2.20.0",
-    # GHSA-537c-gmf6-5ccf: cryptography wheels included vulnerable OpenSSL (fixed 48.0.1)
-    # GHSA-g6cj-pr64-35w5 / CVE-2026-69247: PKCS#7 EnvelopedData Bleichenbacher oracle (fixed 50.0.0)
-    "cryptography>=50.0.0",
-    # GHSA-6v7p-g79w-8964: msgpack Unpacker reuse can trigger out-of-bounds read/crash
-    "msgpack>=1.2.1",
-    # GHSA-8gmr-7h4m-f8gg / GHSA-9qmg-5rj4-rhxp: pyOpenSSL DTLS + TLS bypass
-    "pyopenssl>=26.0.0",
-    # GHSA-7grc-rmrw-2v4j / GHSA-vf7j-cmrj-x63g: Tornado multipart DoS + cookie validation
-    "tornado>=6.5.5",
-]
-
 [tool.uv.workspace]
-members = [
-    # Note: .clusterfuzzlite is NOT a workspace member.
-    # It has its own lockfile for OSS-Fuzz/ClusterFuzzLite compatibility.
-    "tests/blackbox/sinkhole",
-]
-
-[tool.hatch.build.targets.wheel]
-packages = ["cli/src/safeyolo"]
-
-# Bundle the curated host scripts + their shared helpers as package data,
-# so `--host-script @claude` (etc.) resolves from a wheel install without
-# requiring a repo checkout. Kept in sync with commands/agent.py
-# _HOST_SCRIPT_ALIASES.
-[tool.hatch.build.targets.wheel.force-include]
-"repo-map.toml"                       = "safeyolo/repo-map.toml"
-"contrib/claude-host-setup.sh"          = "safeyolo/contrib/claude-host-setup.sh"
-"contrib/codex-host-setup.sh"           = "safeyolo/contrib/codex-host-setup.sh"
-"contrib/codex-coord-host-setup.sh"     = "safeyolo/contrib/codex-coord-host-setup.sh"
-"contrib/pi-host-setup.sh"              = "safeyolo/contrib/pi-host-setup.sh"
-"contrib/pi-coord-host-setup.sh"        = "safeyolo/contrib/pi-coord-host-setup.sh"
-"contrib/pi-coord-extension.ts"         = "safeyolo/contrib/pi-coord-extension.ts"
-"contrib/codex-coord-supervisor.py"     = "safeyolo/contrib/codex-coord-supervisor.py"
-"contrib/codex-coord-supervisor-fake-codex.sh" = "safeyolo/contrib/codex-coord-supervisor-fake-codex.sh"
-"contrib/mise-shell-host-setup.sh"      = "safeyolo/contrib/mise-shell-host-setup.sh"
-"contrib/lib/stage-safeyolo-context.sh" = "safeyolo/contrib/lib/stage-safeyolo-context.sh"
-"contrib/lib/stage-codex-state.py"      = "safeyolo/contrib/lib/stage-codex-state.py"
-"contrib/lib/stage-factory-supervisor.py" = "safeyolo/contrib/lib/stage-factory-supervisor.py"
-"contrib/HOST_SCRIPT_GUIDE.md"          = "safeyolo/contrib/HOST_SCRIPT_GUIDE.md"
-"contrib/agent-launcher-template.sh"    = "safeyolo/contrib/agent-launcher-template.sh"
-"contrib/agent-launcher-prompt.md"      = "safeyolo/contrib/agent-launcher-prompt.md"
-"docs/agent-launchers.md"              = "safeyolo/docs/agent-launchers.md"
-"contrib/coord-mcp-bootstrap.sh"        = "safeyolo/contrib/coord-mcp-bootstrap.sh"
-"contrib/safeyolo-coord-mcp-launcher.sh" = "safeyolo/contrib/safeyolo-coord-mcp-launcher.sh"
-"contrib/safeyolo-coord-mcp.py"         = "safeyolo/contrib/safeyolo-coord-mcp.py"
-"docs/AGENTS.md"                        = "safeyolo/docs/AGENTS.md"
-
-[tool.hatch.build.targets.wheel.sources]
-"cli/src" = ""
-
-[tool.hatch.build.hooks.custom]
-path = "hatch_build.py"
-
-[tool.hatch.build]
-include = [
-    "cli/src/safeyolo/**/*.py",
-    "cli/src/safeyolo/*.sh",
-    "cli/src/safeyolo/services/*.yaml",
-    "cli/src/safeyolo/agent_context/**/*",
-    "cli/src/safeyolo/templates/**/*.j2",
-    "cli/src/safeyolo/templates/**/*.md",
-    "cli/src/safeyolo/templates/**/*.yaml",
-    "cli/src/safeyolo/templates/**/*.toml",
-    "cli/src/safeyolo/templates/**/.env.example",
-    "cli/src/safeyolo/templates/*.sudoers",
-]
+members = ["tests/blackbox/sinkhole"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+pythonpath = ["tests/reference", "."]
 testpaths = ["tests", "cli/tests"]
 markers = [
     "assurance_boundary: real subject/domain objects with autospecced boundary collaborators only",

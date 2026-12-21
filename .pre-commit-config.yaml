@@ -54,7 +54,7 @@ repos:
         name: Blackbox coverage doc in sync
         entry: uv run python tests/blackbox/gen_docs.py --check
         language: system
-        files: ^(tests/blackbox/.*\.py|docs/blackbox-coverage\.md)$
+        files: ^(tests/.*\.(py|toml|sh)|cli/tests/.*\.py|proxy/(tests|src)/.*\.rs|docs/(blackbox-coverage\.md|assurance-map\.toml)|\.github/workflows/.*\.yml|scripts/check_blackbox_cadence\.py)$
         pass_filenames: false
 
       - id: test-assurance
@@ -127,6 +127,15 @@ repos:
         always_run: true
         pass_filenames: false
 
+      # Website pages name the maintained claims their prose relies on.
+      # See the front-matter claims lists and scripts/check_website_claims.py.
+      - id: website-claims
+        name: Website claims grounding
+        entry: python3 scripts/check_website_claims.py
+        language: system
+        always_run: true
+        pass_filenames: false
+
       # Agent API auth examples must pass the header on stdin. Expanding the
       # token inside curl -H/--header exposes it through process argv.
       - id: agent-token-argv
@@ -165,6 +174,8 @@ repos:
       - id: check-json
       - id: check-toml
       - id: end-of-file-fixer
+        # OCI blob names hash their exact raw bytes, including JSON without LF.
+        exclude: ^proxy/(tests/fixtures/guest-oci/blobs/|vendor/oci-client/tests/fixtures/(config|manifest)\.json$)
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
         exclude: ^cli/src/safeyolo/templates/lists/

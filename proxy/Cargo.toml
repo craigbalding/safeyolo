@@ -1,0 +1,214 @@
+[package]
+name = "safeyolo-proxy"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../LICENSE"
+autolib = false
+autotests = false
+
+[features]
+default = ["operator-output"]
+operator-output = ["dep:safeyolo-operator-output"]
+
+[workspace]
+members = ["runtime", "operator-output", "coord", "coord-client", "src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
+default-members = ["runtime", "operator-output", "coord", "coord-client", "src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
+
+[profile.dev]
+# Keep workspace panic/test backtraces actionable without emitting full DWARF for third-party dependencies.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
+[profile.release.package.safeyolo-proxy-runtime]
+debug = "line-tables-only"
+
+[profile.release.package.safeyolo-proxy]
+# Keep optimized proxy frames useful without rebuilding dependencies with debug info.
+debug = "line-tables-only"
+
+[dependencies]
+safeyolo-proxy-runtime = { path = "runtime" }
+safeyolo-operator-output = { path = "operator-output", optional = true }
+safeyolo-dispatch = { path = "src/dispatch" }
+safeyolo-coord-client = { path = "coord-client" }
+safeyolo-flow-store = { path = "src/flow_store" }
+safeyolo-request-trace = { path = "src/trace" }
+safeyolo-github-checks = { path = "github-checks" }
+safeyolo-inspection = { path = "src/inspection" }
+safeyolo-operator-cli = { path = "src/operator_cli" }
+safeyolo-boot = { path = "src/host_boot" }
+safeyolo-guest-archive = { path = "src/guest_acquisition" }
+safeyolo-policy = { path = "src/policy" }
+safeyolo-circuits = { path = "src/circuits" }
+safeyolo-audit-log = { path = "src/audit" }
+safeyolo-project = { path = "project" }
+safeyolo-python-json = { path = "python-json", features = ["toml"] }
+safeyolo-coord-timeline = { path = "coord-timeline" }
+safeyolo-records = { path = "records" }
+safeyolo-host-executor = { path = "../host-executor" }
+async-nats = { version = "0.47", default-features = false, features = ["jetstream", "kv", "ring", "nuid", "server_2_10", "server_2_11", "server_2_12"] }
+base64 = "0.23"
+brotli-decompressor = "=5.0.3"
+bzip2 = "=0.6.1"
+bytes = "1"
+encoding_rs = "0.8.41"
+fernet = { version = "0.2.2", default-features = false, features = ["rustcrypto"] }
+fancy-regex = "0.19.2"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+h2 = "=0.4.19"
+http-body-util = "0.1"
+hyper = { version = "1.11", features = ["client", "server", "http1", "http2"] }
+hyper-util = { version = "0.1.20", features = ["tokio"] }
+indexmap = "=2.14.2"
+libc = "0.2"
+memmap2 = "0.9"
+num-bigint = "0.4"
+oci-client = { version = "=0.18.0", default-features = false, features = ["rustls-tls-no-provider"] }
+pkcs8 = { version = "0.10", features = ["std"] }
+percent-encoding = "2"
+pulldown-cmark = { version = "=0.13.6", default-features = false }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "x509-parser"] }
+rand = "=0.10.2"
+regex = "1"
+rustyline = { version = "=18.0.1", default-features = false }
+ring = "0.17"
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+rusqlite = { version = "=0.41.0", default-features = false, features = ["bundled"] }
+schemars = "1.2.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
+shlex = "2"
+subtle = "2.6.1"
+tempfile = "3"
+toml_edit = "0.25"
+tree-sitter = "=0.25.10"
+tree-sitter-python = "=0.25.0"
+time = { version = "0.3", features = ["parsing", "formatting"] }
+tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+futures-util = "0.3"
+tokio-rustls = { version = "0.26.5", default-features = false, features = ["ring", "tls12"] }
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+uuid = { version = "1", features = ["v4"] }
+unicode-normalization = "0.1"
+unicode-width = "0.2"
+x509-parser = "0.18"
+zeroize = "1"
+zstd = { version = "=0.14.3", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Observe exit-status, exit-signal and missing status independently over SSH.
+russh = { version = "=0.65.1", default-features = false, features = ["ring"] }
+
+[build-dependencies]
+sha2 = "0.11"
+
+[dev-dependencies]
+rusqlite = { version = "=0.41.0", default-features = false, features = ["trace"] }
+toml = { version = "1.1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["test-util"] }
+
+[[bin]]
+name = "safeyolo-proxy"
+path = "src/main.rs"
+
+[[bin]]
+name = "safeyolo"
+path = "src/bin/safeyolo.rs"
+required-features = ["operator-output"]
+
+
+[patch.crates-io]
+fancy-regex = { path = "vendor/fancy-regex" }
+hyper = { path = "vendor/hyper" }
+h2 = { path = "vendor/h2" }
+rustyline = { path = "vendor/rustyline" }
+oci-client = { path = "vendor/oci-client" }
+russh-util = { path = "vendor/russh-util" }
+
+# Executable journeys stay with the application binaries. In-process targets
+# are registered by runtime/Cargo.toml.
+
+[[test]]
+name = "admin_service_shutdown"
+path = "tests/admin_service_shutdown.rs"
+
+[[test]]
+name = "approval_audit_delivery"
+path = "tests/approval_audit_delivery.rs"
+
+[[test]]
+name = "coding_client"
+path = "tests/coding_client.rs"
+
+[[test]]
+name = "coord_wait_shutdown"
+path = "tests/coord_wait_shutdown.rs"
+
+[[test]]
+name = "credential_http"
+path = "tests/credential_http.rs"
+
+[[test]]
+name = "delegated_approvals"
+path = "tests/delegated_approvals.rs"
+
+[[test]]
+name = "diagnostic_disclosure"
+path = "tests/diagnostic_disclosure.rs"
+
+[[test]]
+name = "gateway_workflow"
+path = "tests/gateway_workflow.rs"
+
+[[test]]
+name = "host_root"
+path = "tests/host_root.rs"
+
+[[test]]
+name = "native_coord"
+path = "tests/native_coord.rs"
+
+[[test]]
+name = "native_host_cli"
+path = "tests/native_host_cli.rs"
+
+[[test]]
+name = "native_nsm_logs"
+path = "tests/native_nsm_logs.rs"
+
+[[test]]
+name = "native_operator_cli"
+path = "tests/native_operator_cli.rs"
+
+[[test]]
+name = "native_policy_feeds"
+path = "tests/native_policy_feeds.rs"
+
+[[test]]
+name = "native_signals"
+path = "tests/native_signals.rs"
+
+[[test]]
+name = "policy_adoption"
+path = "tests/policy_adoption.rs"
+
+[[test]]
+name = "policy_assessment"
+path = "tests/policy_assessment.rs"
+
+[[test]]
+name = "policy_capabilities"
+path = "tests/policy_capabilities.rs"
+
+[[test]]
+name = "policy_snapshots"
+path = "tests/policy_snapshots.rs"
+
+[[test]]
+name = "version"
+path = "tests/version.rs"

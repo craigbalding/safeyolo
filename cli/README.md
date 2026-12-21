@@ -1,586 +1,153 @@
-# SafeYolo CLI
+# SafeYOLO CLI
 
-Command-line interface for managing the SafeYolo host proxy and agent
-sandboxes.
+The installed `safeyolo` command controls the proxy, agents, policy, operator
+evidence and Coord. It uses your default installation at `$HOME/.safeyolo`.
+For another instance, use the [custom-instance reference](../docs/installation.md#other-installation-paths).
+The configuration is `config.toml`; policy and agent settings are in
+`policy.toml`. No Python CLI, wheel or generated YAML configuration is loaded.
 
 ## Installation
 
-Follow the [main quickstart](../README.md#quick-start) for a first installation.
-The commands in this section run on the host, as your usual user, from the
-SafeYolo checkout root.
+Use [SafeYOLO installation](../docs/installation.md#install-and-start) on a
+supported host. The unpacked bundle and the repository's `install.sh` invoke
+the same installer. Supply a fresh root and either `--bundle UNPACKED_BUNDLE`
+or the prepared build inputs described in the
+[source build instructions](../docs/installation.md#build-a-bundle).
+The installer prepares the [host runtime](../docs/installation.md#guest-prerequisites)
+and downloads a compatible prebuilt guest; normal users do not build Linux guests. There is no migration or Python-package rollback
+operation in this fresh-state product.
 
-`./install.sh` installs the CLI through uv, normally at `~/.local/bin/safeyolo`.
-That directory must be on your shell's `PATH`. The installer reads the project's
-Python requirement, currently `>=3.12,<3.14`, and asks uv to select or acquire a
-matching interpreter. A newer host default does not change that requirement.
-
-For source installs on macOS, you need Command Line Tools, Lima for building
-guest images, and tmux for the host proxy session. Lima can be installed with
-`brew install lima`, `sudo port install lima`, or `mise use -g lima`; install
-tmux through your package manager as well.
-
-### Bootstrap and individual phases
-
-`safeyolo bootstrap` initializes configuration and builds missing guest artifacts.
-On Linux, it also runs host setup when runtime prerequisites are missing.
-The command skips phases whose required state is already present.
-
-When Linux build packages are missing, bootstrap prints the package-manager
-command to install them and exits before building. Run that command, then rerun
-bootstrap. Runtime setup can install gVisor, user-namespace tools, and ACL tools
-using apt, dnf, apk, or pacman as appropriate. It explains its privileged changes
-before invoking `sudo`, which may prompt for your password.
-
-To inspect or retry an individual phase, use these commands:
+From a source checkout on the owning host account, this example consumes an
+unpacked bundle at `$HOME/safeyolo-bundle` and prepared guest inputs at
+`$HOME/safeyolo-platform`. Replace those two supplied paths. The example root
+`$HOME/.safeyolo` must have no existing instance configuration. If it is in use,
+preserve it and follow the custom-instance reference. Installation makes
+`safeyolo` available in new terminals without per-terminal setup. It may ask
+for sudo during missing host-prerequisite setup or command linking into an
+unwritable directory. A user-writable `--command-dir` avoids the latter. Guest
+extraction, cleanup, repeat installation and guest upgrades use no sudo after
+host preparation; ordinary execution runs as your account.
 
 ```sh
-safeyolo init
-safeyolo build
+./install.sh --instance-dir "$HOME/.safeyolo" --bundle "$HOME/safeyolo-bundle" --platform-assets "$HOME/safeyolo-platform"
+safeyolo start
+safeyolo status
+safeyolo doctor
 ```
 
-`init` writes configuration under `~/.safeyolo/`, including policy, addon settings,
-and tokens. `build` installs guest artifacts under `~/.safeyolo/share/`: an
-unpacked rootfs tree on Linux, or a kernel, initramfs, and ext4 image on macOS.
-See the [guest build reference](../guest/README.md) for rebuild controls.
+Start returns after the proxy publishes readiness. Status/doctor emit JSON
+and distinguish proxy, sandbox, coding command, terminal and control state.
+Doctor also sends diagnostic requests through the configured policy pipelines;
+`diagnose --agent NAME` reads policy/audit availability without test traffic.
+For an agent or shell failure, use `agent diagnostics NAME` and its `next_action`.
+See [diagnostic selection](../docs/agent-debugging.md).
+An occupied endpoint or missing artifact fails visibly; inspect the named
+error and `logs/proxy.log` before retrying. Version reports source and profile.
 
-On macOS, build and install the Swift VM helper after the guest build:
+## Agents
+
+For normal project return, use `safeyolo agent launch` in the workspace. An omitted
+harness reuses the saved Claude or Codex choice; only a new agent defaults to
+Claude. Use `--name NAME` to select an ambiguous saved binding.
+
+For explicit setup, create an agent with an existing owned workspace and a trusted host script.
+Installed scripts are under `ROOT/assets/contrib`. Relative saved paths are
+resolved by the configuration owner, not by the later shell's directory.
 
 ```sh
-make -C vm install
+safeyolo agent create work --workspace "$HOME/code" --host-script "$HOME/.safeyolo/assets/contrib/codex-host-setup.sh"
+safeyolo agent start work
+safeyolo agent status work
+safeyolo agent attach work
+safeyolo agent shell work -c 'ls -la /workspace'
+safeyolo agent diagnostics work
+safeyolo agent stop work
 ```
 
-Then run host setup. On Linux it applies missing runtime prerequisites,
-AppArmor configuration, and KVM access where applicable. On macOS it checks the
-guest artifacts and Swift helper without privileged changes.
+Use `agent configure` to change the saved workspace, memory, mounts, host
+script, command or launcher. Changes affect the next sandbox start. Use
+`--foreground` for a foreground coding terminal, `--sandbox-only` to boot
+without a harness, and `-- ARGUMENTS...` for that launch's harness arguments.
+Attach only reconnects to an existing terminal. `agent shell --persistent NAME`
+opens an independent persistent shell. Supported launcher choices and explicit
+supervision are in [agent launchers](../docs/agent-launchers.md).
+
+`agent present NAME` opens the running desktop through the existing
+operator presentation owner. Set remembered geometry and permitted host port
+in the [desktop settings](../docs/settings.md#runtime-settings).
+Guest desktop/browser commands remain described in the
+[desktop skill](src/safeyolo/agent_context/skills/safeyolo/references/desktop.md).
+
+Stop each agent separately before `safeyolo stop`. The top-level stop shuts
+down the proxy and owned Coord runtime, while leaving sandboxes intact.
+`agent cleanup NAME` reconciles stopped run state; it is not an instruction
+to delete a persistent home or erase forensic evidence.
+
+## Policy and service gateway
+
+[Policy commands](../docs/installation.md#check-show-and-apply) validate, show and apply
+host-centred policy. Controls keep their existing network, credential, pattern,
+test-context and circuit semantics. Lists resolve relative to their policy.
+Edit a candidate TOML file, check it, then apply it to the running instance:
 
 ```sh
-safeyolo setup
-```
-
-### Troubleshooting installation
-
-Run `safeyolo doctor` on the host. It reports runtime prerequisites, guest
-artifacts, isolation platform, and agent state, and exits nonzero if a check fails.
-On Linux it reports gVisor, KVM or systrap, and user namespaces; on macOS it
-checks Apple Silicon and the Swift helper.
-
-| Output | Command |
-| --- | --- |
-| Normal console report | `safeyolo doctor` |
-| Plain text without color or wrapping | `safeyolo doctor --raw` |
-| Machine-readable JSON | `safeyolo doctor --json` |
-
-If `mitmdump` is missing from the installed tool environment, the optional pipx
-fallback installs mitmproxy and injects SafeYolo's addon dependencies:
-
-```sh
-./scripts/install-mitmproxy-pipx.sh
-```
-
-## Commands
-
-### Setup & Lifecycle
-
-| Command | Description |
-|---------|-------------|
-| `safeyolo init` | Initialize configuration with interactive wizard |
-| `safeyolo start` | Start the host proxy process |
-| `safeyolo stop` | Stop the host proxy process |
-| `safeyolo status` | Show proxy status, addon stats, and memory usage |
-| `safeyolo build` | Build platform-specific guest artifacts from source |
-| `safeyolo check` | Verify setup is working correctly |
-| `safeyolo doctor` | Run diagnostic cascade (config, proxy, addons, sandbox runtime) |
-| `safeyolo demo` | Guided tour of SafeYolo security features |
-| `safeyolo lab` | Create, attach, recover, inspect, or tear down a SafeYolo experimentation workbench |
-
-**Aliases:** `safeyolo up` = `start` (accepts `--wait/--no-wait` and `--profile`), `safeyolo down` = `stop`
-
-#### Lab
-
-```bash
-safeyolo lab                         # Ask for an objective, then propose and confirm a Lab agent
-safeyolo lab --status                 # Inspect the selected Lab agent and its guest controller
-safeyolo lab --recover                # Relaunch an owned dead controller and attach
-safeyolo lab --teardown               # Capture redacted evidence, then remove the Lab session
-safeyolo lab --teardown --keep-agent  # Retain the managed agent for later inspection
-```
-
-Lab selects only agents explicitly marked as Lab-managed. It does not adopt
-or overwrite an unrelated agent or guest tmux session. Teardown retains the
-captured evidence and Lab configuration; deleting retained artifacts is a
-separate operator choice.
-
-The Lab is an optional experiment workflow, independent of `safeyolo demo`.
-The bundled Codex setup also provides `safeyolo-lab` inside an existing running
-agent. From a host terminal, replace `AGENT` with its name and open a shell:
-
-```sh
-safeyolo agent shell AGENT
-```
-
-Inside that guest shell, run:
-
-```sh
-safeyolo-lab
-```
-
-The guest tmux prefix is `C-a`. Run `safeyolo-lab` again after a disconnect to
-attach to the existing Lab. It does not adopt an unrelated guest session or
-start a second controller. See the [Lab skill](../cli/src/safeyolo/agent_context/skills/safeyolo-lab-controller/SKILL.md)
-for the experiment workflow.
-
-#### Start options
-
-```bash
-safeyolo start              # Normal start
-safeyolo start --dev        # Dev mode: run proxy from local repo checkout
-safeyolo start --test       # Enable sinkhole routing + test certificate authority (CA)
-safeyolo start --no-wait    # Skip waiting for healthy status
-```
-
-Build guest artifacts separately with `safeyolo build`. Linux uses an unpacked
-rootfs tree. macOS uses a kernel, initramfs, and ext4 rootfs image. See the
-top-level README.
-
-**Doctor:**
-
-```bash
-safeyolo doctor             # Report host prerequisites, runtime, agents
-```
-
-### Monitoring & Logs
-
-| Command | Description |
-|---------|-------------|
-| `safeyolo logs` | View formatted logs |
-| `safeyolo logs -f` | Follow logs in real-time |
-| `safeyolo logs --event security` | Show structured security events |
-| `safeyolo logs --raw` | Output raw JSONL |
-| `tail -n 50 ~/.local/state/safeyolo/mitmproxy.log` | Show raw mitmproxy/upstream failures (default log path) |
-
-### WebMITM interface
-
-WebMITM listens only on host loopback at `127.0.0.1:8081`. For a remote
-SafeYolo host, it can be persistently exposed to the tailnet without opening a
-public listener:
-
-```bash
-safeyolo proxy web share --tailnet          # Fixed HTTPS port 443
-safeyolo proxy web share --tailnet --port 8446
-safeyolo proxy web status
-safeyolo proxy web open
-safeyolo proxy web unshare
-```
-
-The mapping follows the SafeYolo proxy lifecycle and is restored after a
-restart; it has no daily TTL. Port collisions fail without replacing existing
-Tailscale Serve mappings, so per-agent desktop previews can coexist on their
-own ports. Funnel is never enabled. WebMITM still requires the existing host
-admin credential. Enabling, changing, or disabling the mapping on a running
-host is applied live without restarting the proxy or interrupting agents.
-
-Remote WebMITM access is an administrative capability: a logged-in operator
-can inspect and manipulate proxied traffic. Restrict the URL with Tailnet
-ACLs/grants and do not distribute the admin credential. If Tailscale reports
-`serve config denied`, run `sudo tailscale set --operator=$USER` once on the
-host, then retry the SafeYolo command.
-
-### Approval Workflow
-
-| Command | Description |
-|---------|-------------|
-| `safeyolo watch` | Monitor logs and handle credential + risky route approval requests interactively |
-| `safeyolo watch --log-only` | Display events without prompts |
-| `safeyolo watch --tmux` | Optimized for tmux status bar integration |
-| `safeyolo policies` | List approval policies |
-| `safeyolo policies <project>` | Show policy details |
-
-`safeyolo watch` handles these approval states:
-
-- It presents credential-routing approvals and risky-route grant approvals.
-- At startup, it scans for pending approvals.
-- It deduplicates prompts for the same route.
-- Before final rejection, it presents a second prompt for a denied request.
-
-### Configuration
-
-| Command | Description |
-|---------|-------------|
-| `safeyolo mode` | Show all addon modes |
-| `safeyolo mode <addon>` | Show mode for specific addon |
-| `safeyolo mode <addon> <warn\|block>` | Set addon mode |
-
-### Agent Management
-
-Runs AI agents in isolated sandboxes. macOS uses Apple Virtualization framework
-(VZ) microVMs. Linux uses rootless gVisor. Both platforms route external
-traffic through SafeYolo.
-
-| Command | Description |
-|---------|-------------|
-| `safeyolo agent add <name> <folder> [--host-script PATH] [--rootfs-script PATH\|--rootfs-from AGENT]` | Add an agent and run it |
-| `safeyolo agent run <name> [-f folder] [--host-script PATH] [-- cmd args…]` | Run an existing agent |
-| `safeyolo agent stop <name>` | Stop a running agent |
-| `safeyolo agent list` | List configured agents |
-| `safeyolo agent shell <name>` | Open shell in running agent |
-| `safeyolo agent desktop <name> [--open]` | Start and securely preview an optional graphical desktop |
-| `safeyolo agent config <name> [--folder PATH]` | View or update agent configuration, including the persistent `/workspace` folder |
-| `safeyolo agent remove <name>` | Remove an agent |
-
-**Quick start:**
-
-```bash
-# Initialize
-safeyolo init
-
-# Add and run a Claude Code agent using the bundled host script
-safeyolo agent add myproject ~/code --host-script contrib/claude-host-setup.sh
-
-# Reuse another agent's custom rootfs with fresh home, overlay, and credentials
-safeyolo agent add second-project ~/code-2 --rootfs-from myproject
-
-# Later, just run by name
-safeyolo agent run myproject
-
-# Reapply or switch host setup for an existing agent
-safeyolo agent run myproject --host-script contrib/codex-host-setup.sh
-
-# Opt into a supervised, coord-driven Codex factory worker
-SAFEYOLO_CODEX_COORD_ROOMS=backlog SAFEYOLO_CODEX_COORDINATORS=relay \
-  safeyolo agent run myproject --host-script @codex-coord
-
-# Or run with a different folder
-safeyolo agent run myproject -f ~/other-project
-
-# Persist a new /workspace folder for ordinary future runs
-safeyolo agent config myproject --folder ~/other-project
-
-# Override the default command (the host script's .safeyolo-command)
-safeyolo agent run myproject -- bash -l
-
-# Yolo mode is on by default (auto-accepts permission prompts where supported)
-safeyolo agent run myproject
-
-# Disable yolo mode
-safeyolo agent run myproject --no-yolo
-
-# If the running rootfs supplies a desktop stack, start and open it directly
-safeyolo agent desktop myproject --open
-
-# Override the persistent desktop.size preference for one invocation
-safeyolo agent desktop myproject --size 1600x900 --open
-
-# Set this host's default once, then use ordinary desktop commands thereafter
-safeyolo agent desktop myproject --size 1280x1246 --remember-size --open
-
-# Optionally launch a guest browser and expire the host preview automatically
-safeyolo agent desktop myproject --browser https://example.com --open --ttl 15m
-
-# On a remote Tailscale host, publish the same gated preview to the tailnet
-safeyolo agent desktop myproject --share tailnet --ttl 15m
-
-```
-
-**Host scripts** configure what the agent is. Ready-made examples in `contrib/`:
-- `contrib/claude-host-setup.sh` — Claude Code; copies host authentication and
-  selected extensions into the persistent agent home.
-- `contrib/codex-host-setup.sh` — OpenAI Codex CLI; copies `~/.codex/` into the
-  persistent agent home.
-- `contrib/codex-coord-host-setup.sh` — supervised Codex coord worker (explicit opt-in)
-- `contrib/mise-shell-host-setup.sh` — bring-your-own-agent interactive shell with mise
-- See `contrib/HOST_SCRIPT_GUIDE.md` to write your own.
-
-Files copied into the persistent agent home are mounted at `/home/agent` and
-are readable by the agent process. The service gateway's vault isolation does
-not apply to these deliberately staged coding-harness credentials.
-
-**Notes:**
-- Agent names must be lowercase alphanumeric with hyphens (hostname rules)
-- `add` is idempotent: running it twice with the same folder + script just runs the existing agent
-- Use `--no-run` with `add` to create config without running
-- Without `--host-script`, the sandbox boots to a plain bash shell
-- Inside an agent, use ordinary `sudo apt install ...` (or the distro
-  equivalent) for ephemeral guest packages. This grants root only inside the
-  VM or gVisor sandbox; it does not invoke host sudo. `agent shell --root` is
-  the operator-mediated recovery path when the guest helper itself is broken.
-- `agent desktop` requires an already-running agent and never installs missing
-  guest packages; use `--status` or `--stop` for desktop lifecycle checks
-- Set `desktop.size` in `~/.safeyolo/config.yaml` to `auto` or a persistent
-  `WIDTHxHEIGHT` operator preference. SafeYolo also stages that preference for
-  trusted agent-side desktop orchestrators. `--remember-size` persists an
-  explicit `--size`; without it, `--size` remains a one-shot override.
-- `--share tailnet` keeps the guest and preview gateway loopback-only, then
-  publishes the gated gateway with foreground Tailscale Serve. SafeYolo
-  reserves a stable per-agent HTTPS port starting at 8443.
-
-### Service Gateway
-
-Authorize agents to access external services through the gateway. Each YAML
-service definition supplies:
-
-- the service host;
-- named capabilities and their allowed routes;
-- risky routes and their MITRE ATT&CK tactics; and
-- the authentication method and injection settings.
-
-| Command | Description |
-|---------|-------------|
-| `safeyolo agent authorize <agent> <service>` | Authorize an agent to use a service (with `--capability`) |
-| `safeyolo agent revoke <agent> <service>` | Revoke service access for an agent |
-| `safeyolo services list` | List available service definitions |
-| `safeyolo services show <name>` | Show service details (host, capabilities, risky routes) |
-
-To supply a credential from a host environment variable, first set `GMAIL_TOKEN`
-in your host shell to the token you intend to share. For an existing agent named
-`work`, this command binds that credential to Gmail's `read_agent_folder`
-capability:
-
-```sh
-safeyolo agent authorize work gmail --capability read_agent_folder --token-env GMAIL_TOKEN
-```
-
-**Example flow:**
-
-```bash
-# List available services
-safeyolo services list
-
-# Authorize the agent to use the github service with a specific capability
-safeyolo agent authorize myproject github --capability create_pr
-
-# Verify the policy was updated
-safeyolo policy show --section hosts
-
-# Revoke access when no longer needed
-safeyolo agent revoke myproject github
-```
-
-When the selected capability declares `source: operator` contract bindings,
-`agent authorize` records the service authorization but reports that setup is
-incomplete and lists the binding names. Have the named agent submit the
-operator-provided values to its Agent API at `POST /gateway/submit-binding`,
-then approve the system-authored contract prompt with `safeyolo watch`. There
-is no host-side binding submission command.
-
-### Vault Management
-
-Store and manage credentials used by service gateway integrations.
-
-| Command | Description |
-|---------|-------------|
-| `safeyolo vault add <name>` | Store a credential (value prompted securely) |
-| `safeyolo vault list` | List stored credentials (never shows values) |
-| `safeyolo vault remove <name>` | Remove a credential |
-| `safeyolo vault oauth2 <name> --provider google ...` | Run OAuth2 browser consent flow |
-
-```bash
-# Add a credential
-safeyolo vault add github-token
-
-# List stored credentials
-safeyolo vault list
-
-# Remove a credential
-safeyolo vault remove github-token
-
-# OAuth2 flow (opens browser for consent)
-safeyolo vault oauth2 google-creds --provider google --client-id <id> --client-secret <secret> --scope gmail.readonly
-```
-
-**Note:** The vault is encrypted at rest. An encryption key is auto-generated at `~/.safeyolo/data/vault.key` on first use.
-
-### Policy Inspection
-
-Inspect the merged policy that the proxy enforces at runtime.
-
-| Command | Description |
-|---------|-------------|
-| `safeyolo policy show` | Show merged policy (policy.toml + addons.yaml) |
-| `safeyolo policy show --compiled` | Show compiled Identity and Access Management (IAM) format |
-| `safeyolo policy show --section hosts` | Filter output to one section |
-
-```bash
-# View full merged policy
+safeyolo policy check "$HOME/reviewed-policy.toml"
+safeyolo policy apply "$HOME/reviewed-policy.toml"
 safeyolo policy show
-
-# View only the hosts section
-safeyolo policy show --section hosts
-
-# View compiled IAM representation
-safeyolo policy show --compiled
 ```
 
-### Policy Management
+Show reports loaded effective policy and saved/live differences. Network
+permission does not grant credential permission. [Credentials and
+services](../docs/credentials.md) store local values or host-controlled
+1Password references, then authorize the selected service capability. OAuth
+credentials accept the operator's token and refresh fields; refresh uses the
+same store. Service authorization, contract binding, credential approval
+and risky-route approval remain distinct. See [service discovery and catalogue changes](../docs/credentials.md#catalogue-changes-and-removals)
+and [the responsibility map](../docs/settings.md#operator-entry-responsibilities).
 
-Manage hosts, egress posture, and named lists in policy.toml.
+## Operator evidence and approvals
 
-**Host rules:**
+Use [operator commands](../docs/operator-guide.md) for `inspect`,
+`traffic`, `approvals`, `logs`, `diagnose` and `helper`. They use explicit
+instance/agent selection and the existing evidence and decision authorities.
+Logs and diagnosis remain available when the Admin API is down. The retained
+exports are raw, raw_request, raw_response, curl, httpie, har and zhar.
+Commander provides the Mac GUI with the same owners.
 
-| Command | Description |
-|---------|-------------|
-| `safeyolo policy host add <host> [--rate N] [options]` | Allow a host, optionally with a stricter per-host requests/minute ceiling |
-| `safeyolo policy host remove <host>` | Remove a host rule |
-| `safeyolo policy host deny <host>` | Deny all traffic to a host |
-| `safeyolo policy host list` | List all host rules |
-| `safeyolo policy host bypass <host>` | Bypass proxy for a host (no MITM) |
-| `safeyolo policy host add-list <name> [--rate N] [--egress POSTURE]` | Apply a named list as a host entry |
+## Coord and factories
 
-**Addon list settings:**
+[Guided federation and authority setup](../docs/federation-setup.md) uses
+`safeyolo configure` to connect selected instances and configure support,
+notices, approval delegation and approved factory directions. It retains the
+explicit file interfaces for automation.
 
-| Command | Description |
-|---------|-------------|
-| `safeyolo policy addon-list add <addon> <setting> <value>` | Add a unique string to an `addons.yaml` list |
-| `safeyolo policy addon-list remove <addon> <setting> <value>` | Remove a string from an `addons.yaml` list |
+[Coord operations](../docs/coord-operations.md) covers room setup, scripted
+send, chat, canonical history and event observation. The installed
+`safeyolo-coord` supplies guest commands, MCP stdio and bounded supervision.
+[Factories](../docs/factories.md) reuse these rooms and role contracts.
+[Mattermost](../docs/coord-mattermost.md) and [Dispatch](../docs/dispatch-generation.md)
+retain their selected adapter paths.
 
-**Egress posture:**
+## Demo
 
-| Command | Description |
-|---------|-------------|
-| `safeyolo policy egress set <posture>` | Set egress posture (allow, prompt, deny) |
-| `safeyolo policy egress show` | Show current egress posture |
+[Demo](../docs/demo.md) builds and runs a tiny web app in a disposable guest.
+Run `safeyolo demo` on a prepared Ubuntu host, choose the task and supply or
+reuse normal Codex authentication. Decide the real pending fixture request
+in the command, then read the independently observed app result. Demo stops
+its owned runtime and removes disposable files by default; `--keep` retains
+the files after stopping. It is independent of Lab and needs no pane setup.
 
-**Named lists:**
+## Lab
 
-| Command | Description |
-|---------|-------------|
-| `safeyolo policy list add <name> <host>` | Add a host to a named list |
-| `safeyolo policy list remove <name> <host>` | Remove a host from a named list |
-| `safeyolo policy list show <name>` | Show hosts in a named list |
+[The Lab](../docs/nested-linux-lab.md) prepares and observes controlled
+experiments in an owned agent. Use `safeyolo lab --help` for workspace,
+objective, existing-agent, status and teardown options. The Rust guest helper captures evidence; selected test instruments may use Python outside the product.
 
-### Certificate Management
+## Repository tests
 
-| Command | Description |
-|---------|-------------|
-| `safeyolo cert env` | Print env vars for CA trust and proxy config |
-| `safeyolo cert show` | Show CA certificate location and status |
-
-```bash
-# Configure shell for proxy CA trust (useful for pip, curl, etc.)
-eval $(safeyolo cert env)
-```
-
-### Tmux Integration
-
-| Command | Description |
-|---------|-------------|
-| `safeyolo tmux setup` | Configure current tmux session for SafeYolo status line |
-| `safeyolo tmux config` | Output tmux config snippet |
-| `safeyolo tmux config --write` | Write config to `~/.config/tmux/safeyolo.conf` |
-| `safeyolo tmux status` | Show current SafeYolo status (for status bar scripts) |
-
-### Setup & Prerequisites
-
-| Command | Description |
-|---------|-------------|
-| `safeyolo setup` | Check and apply platform prerequisites idempotently |
-| `safeyolo setup apparmor` | Apply only the Linux `runsc` AppArmor profile |
-| `safeyolo setup sudoers` | Install the optional legacy rootfs-extraction fallback rules on Linux; current runtime paths do not require these rules |
-
-## Configuration
-
-Configuration is stored in `$SAFEYOLO_CONFIG_DIR` when that variable is set.
-Otherwise, SafeYolo uses `~/.safeyolo/`. SafeYolo does not search for a
-project-local `./safeyolo/` directory.
-
-```
-~/.safeyolo/
-├── config.yaml          # Main configuration
-├── policy.toml          # Host-centric policy (hosts, credentials, rate limits)
-├── addons.yaml          # Addon tuning (credential_guard, circuit_breaker, etc.)
-├── services/            # User service definitions (one YAML per service)
-├── certs/               # mitmproxy CA certificate
-├── agents/              # Agent metadata, persistent homes, and overlays
-├── policies/            # Reserved policy-data directory
-├── share/               # Installed guest artifacts
-└── data/                # Runtime data, tokens, and encrypted vault files
-```
-
-Logs default to `$XDG_STATE_HOME/safeyolo/`, or
-`~/.local/state/safeyolo/` when `XDG_STATE_HOME` is unset. Set
-`SAFEYOLO_LOGS_DIR` to override that state directory.
-
-### config.yaml
-
-```yaml
-version: 1
-proxy:
-  port: 8080           # Proxy port for agents
-  admin_port: 9090     # Admin API port
-  image: safeyolo:latest
-  container_name: safeyolo
-modes:
-  credential_guard: block
-  network_guard: block
-  pattern_scanner: warn
-  test_context: block
-```
-
-### policy.toml
-
-Host-centric policy defining hosts, credentials, and rate limits:
-
-```toml
-version = "2.0"
-budget = 12_000  # aggregate requests/minute across all domains
-# egress posture is set on the wildcard [hosts] entry, not at top level
-
-required = ["credential_guard", "network_guard", "circuit_breaker"]
-
-[hosts]
-"api.openai.com"    = { allow = ["openai:*"],    rate = 3_000 }
-"api.anthropic.com" = { allow = ["anthropic:*"],  rate = 3_000 }
-"*"                 = { egress = "allow", unknown_creds = "prompt", rate = 600 }
-
-[credential.openai]
-match   = ['sk-proj-[a-zA-Z0-9_-]{80,}']
-headers = ["authorization", "x-api-key"]
-```
-
-### addons.yaml
-
-Addon tuning lives in a separate file, sibling to `policy.toml`:
-
-```yaml
-addons:
-  credential_guard:
-    enabled: true
-    detection_level: standard
-    entropy: { min_length: 20, min_charset_diversity: 0.5, min_shannon_entropy: 3.5 }
-  circuit_breaker:
-    enabled: true
-    failure_threshold: 5
-```
-
-## Workflow
-
-1. **Initialize** - Run `safeyolo init` to create configuration
-2. **Start** - Run `safeyolo start` to launch the host proxy process
-3. **Configure agent** - Point your AI coding agent at `http://localhost:8080`
-4. **Watch** - Run `safeyolo watch` to handle credential approval requests
-5. **Monitor** - Use `safeyolo logs -f` to watch activity
-
-When a credential is blocked:
-- The proxy returns HTTP 428 with details
-- The event appears in `safeyolo watch`
-- You approve or deny interactively
-- Approved credentials are added to the policy file
-- Subsequent requests pass through
-
-## Requirements
-
-- Python 3.12 or 3.13
-- macOS: Apple Virtualization.framework (built into macOS 13+)
-- Linux: gVisor (`runsc`), `newuidmap`/`newgidmap`, KVM group membership
-
-## Environment Variables
-
-| Variable | Description |
-|----------|-------------|
-| `SAFEYOLO_ADMIN_TOKEN` | Admin API authentication token |
-| `SAFEYOLO_CONFIG_DIR` | Override config directory location |
-| `SAFEYOLO_TUI` | Set to `true` for mitmproxy terminal user interface (TUI) mode (default: headless) |
-| `SAFEYOLO_BLOCK` | Set to `true` to enable blocking for all security addons |
-
-## License
-
-MIT
+Python `>=3.12,<3.14` is required only for repository tests and black-box
+drivers. `uv sync --frozen --group dev` prepares a non-package test environment;
+it does not publish a `safeyolo` entry point. Retained behavior references
+under `tests/reference` construct protocol/storage fixtures. Product behavior
+is tested through `proxy/tests`, `tests/proxy_contracts` and the
+[installed suite](../tests/blackbox/README.md).

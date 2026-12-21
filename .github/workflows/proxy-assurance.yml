@@ -1,0 +1,113 @@
+name: Proxy assurance drift
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  source-drift:
+    name: Proxy assurance drift
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      # The base supplies the checker, rules, map, snapshot and locked tools.
+      # Candidate files are copied only as parser input. Nothing from the
+      # candidate checkout is built, imported or run in this job.
+      - name: Check out trusted base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+          persist-credentials: false
+
+      - name: Check out exact candidate head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+          persist-credentials: false
+
+      - name: Verify both revisions and trusted controls
+        env:
+          EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git -C trusted rev-parse HEAD)" = "$EXPECTED_BASE"
+          test "$(git -C candidate rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test -f trusted/tools/assurance/check.py
+          test -f trusted/tools/assurance/accepted.json
+
+      - name: Check whether both trees differ only in publication files
+        id: scope
+        env:
+          EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          cd trusted
+          # Each checkout has the complete tree. Read both object stores without
+          # importing candidate code or fetching unrelated history.
+          export GIT_ALTERNATE_OBJECT_DIRECTORIES="$GITHUB_WORKSPACE/candidate/.git/objects"
+          python3 -I scripts/select_ci_checks.py --event push \
+            --base "$EXPECTED_BASE" --head "$EXPECTED_HEAD" --output /dev/null
+          python3 -I - <<'PYTHON'
+          import os
+          import runpy
+          import subprocess
+
+          # A PR that first introduces this step still has the older trusted script.
+          predicate = runpy.run_path("scripts/select_codeql_checks.py").get("is_static_site_diff")
+          diff = subprocess.run(
+              ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--raw", "-z",
+               os.environ["EXPECTED_BASE"], os.environ["EXPECTED_HEAD"], "--"],
+              capture_output=True, check=False,
+          )
+          if diff.returncode != 0:
+              raise SystemExit("Cannot read the complete candidate diff.")
+          static_only = not diff.stdout or (predicate is not None and predicate(diff.stdout))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"static_only={str(static_only).lower()}\n")
+          if static_only:
+              print("Only regular site publication inputs changed. No proxy source drift check is needed.")
+          PYTHON
+
+      - name: Install pinned analysis tools from trusted base
+        if: steps.scope.outputs.static_only != 'true'
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.9.24"
+          prune-cache: true
+
+      - name: Set up Python and Semgrep
+        if: steps.scope.outputs.static_only != 'true'
+        run: |
+          uv python install 3.12
+          uv sync --frozen --group static --project trusted/tools/acceptance --python 3.12
+
+      - name: Analyze the candidate as source data
+        if: steps.scope.outputs.static_only != 'true'
+        run: |
+          set +e
+          trusted/tools/acceptance/.venv/bin/python -I trusted/tools/assurance/check.py check \
+            --trusted-root trusted --candidate candidate \
+            --json "$RUNNER_TEMP/proxy-assurance.json" \
+            --markdown "$RUNNER_TEMP/proxy-assurance.md"
+          result=$?
+          if test -f "$RUNNER_TEMP/proxy-assurance.md"; then
+            cat "$RUNNER_TEMP/proxy-assurance.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$result"
+
+      - name: Publish the drift report
+        if: always() && steps.scope.outputs.static_only == 'false'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: proxy-assurance-${{ github.event.pull_request.head.sha }}
+          path: |
+            ${{ runner.temp }}/proxy-assurance.json
+            ${{ runner.temp }}/proxy-assurance.md
+          retention-days: 14
+          if-no-files-found: warn

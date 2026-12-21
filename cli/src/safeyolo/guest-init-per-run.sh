@@ -6,7 +6,7 @@
 # immediately (passthrough / restore) or after taking a snapshot (capture).
 # Contains the state that must be re-applied every run, even when resuming
 # a snapshot captured on a previous run:
-#   - hwclock resync (after restore the system clock has jumped)
+#   - guest clock correction before launch and during VZ use
 #   - VirtioFS readdir (host-side per-run files may be invisible to a
 #     resumed guest until the directory is re-read)
 #   - agent.env / proxy.env sourcing (agent_token, argv overrides,
@@ -57,15 +57,48 @@ ensure_pid1_nofile() {
 }
 
 # --------------------------------------------------------------------------
-# 0. Post-restore fixups (no-ops on cold boot)
+# 0. Initial clock check and restore fixups
 # --------------------------------------------------------------------------
-# System clock jumps across restore -- sync from the VZ-provided hwclock.
-hwclock -s 2>/dev/null || true
+# VZ provides a guest-local RTC. The native helper checks that it advances
+# before using it. Linux/gVisor already follows the host clock and must not
+# gain a clock adjustment capability or a competing periodic correction.
+GUEST_HELPER=/run/safeyolo/safeyolo-guest
+if [ ! -x "$GUEST_HELPER" ]; then
+    GUEST_HELPER=/safeyolo/safeyolo-guest
+fi
+CLOCK_SYNC_PID=
+case "$(uname -r)" in
+    *-gvisor) ;;
+    *)
+        "$GUEST_HELPER" clock-sync >/dev/console 2>&1 || true
+        # nohup treats /dev/console as a terminal and redirects its output
+        # to nohup.out. setsid detaches this child while keeping diagnostics
+        # in the console log.
+        setsid "$GUEST_HELPER" clock-sync watch >/dev/console 2>&1 </dev/null &
+        CLOCK_SYNC_PID=$!
+        ;;
+esac
+
+stop_guest_clock() {
+    if [ -n "${CLOCK_SYNC_PID:-}" ]; then
+        kill "$CLOCK_SYNC_PID" 2>/dev/null || true
+        wait "$CLOCK_SYNC_PID" 2>/dev/null || true
+        CLOCK_SYNC_PID=
+    fi
+}
 
 # Invalidate VirtioFS readdir cache so per-run files the host wrote while
 # the guest was paused/snapshotted become visible. Read of the directory
 # is enough; content isn't used.
 ls /safeyolo >/dev/null 2>&1 || true
+
+if [ -f /safeyolo/vmcore/selected ]; then
+    # A failed load leaves an explicit not-ready receipt and ordinary diagnosis
+    # available. A saved capture choice alone is never a readiness observation.
+    if ! "$GUEST_HELPER" vmcore prepare >/dev/console 2>&1; then
+        echo '[per-run] vmcore capture is not ready; inspect agent diagnostics' > /dev/console
+    fi
+fi
 
 # --------------------------------------------------------------------------
 # 1. Configure environment
@@ -113,13 +146,16 @@ echo 'export HOME=/home/agent' >> /etc/profile.d/safeyolo-proxy.sh
 # UDS on Linux/gVisor (directory-mounted /safeyolo/proxy/proxy.sock, via
 # gVisor --host-uds=open) or vsock on macOS (port 1080 on the VM helper).
 #
-# Runs unconditionally: if neither transport is available, the forwarder
-# logs the reason and exits -- harmless on agents still using the legacy
-# veth/feth path. Runs as daemon; stderr lands on console for diagnostics.
-# Not blocking: guest-init continues even if the forwarder fails to start.
+# Linux relay observations go to the host-mounted status directory. Init
+# continues while the forwarder binds and accepts connections.
 # --------------------------------------------------------------------------
 if [ -x /safeyolo/guest-proxy-forwarder ]; then
-    setsid nohup /safeyolo/guest-proxy-forwarder >/dev/console 2>&1 </dev/null &
+    if [ -n "${SAFEYOLO_RELAY_RUN_ID:-}" ]; then
+        # Inherit the Linux boot log opened by PID 1 before dropping privileges.
+        setsid nohup /safeyolo/guest-proxy-forwarder </dev/null &
+    else
+        setsid nohup /safeyolo/guest-proxy-forwarder >/dev/console 2>&1 </dev/null &
+    fi
     echo "[per-run] started guest-proxy-forwarder (pid=$!)" > /dev/console 2>/dev/null || true
 fi
 
@@ -153,13 +189,16 @@ if [ -x /safeyolo/guest-shell-bridge ]; then
     setsid nohup /safeyolo/guest-shell-bridge >/var/log/shell-bridge.log 2>&1 </dev/null &
     SB_PID=$!
     echo "[per-run] started guest-shell-bridge (pid=$SB_PID)" > /dev/console 2>/dev/null || true
-    sleep 0.5
-    if kill -0 "$SB_PID" 2>/dev/null; then
-        echo "[per-run] guest-shell-bridge alive" > /dev/console
-    else
-        echo "[per-run] guest-shell-bridge EXITED; log:" > /dev/console
-        cat /var/log/shell-bridge.log > /dev/console 2>/dev/null || true
-    fi
+    # This liveness diagnostic is not a readiness check. Let boot continue.
+    (
+        sleep 0.5
+        if kill -0 "$SB_PID" 2>/dev/null; then
+            echo "[per-run] guest-shell-bridge alive" > /dev/console
+        else
+            echo "[per-run] guest-shell-bridge EXITED; log:" > /dev/console
+            cat /var/log/shell-bridge.log > /dev/console 2>/dev/null || true
+        fi
+    ) &
 fi
 
 # --------------------------------------------------------------------------
@@ -171,11 +210,56 @@ if [ -f /safeyolo/agent_token ]; then
     chmod 644 /app/agent_token
 fi
 
+# Start scheduling only after the snapshot gate, time/environment setup and
+# credential refresh. Custom images may deliberately omit this integration.
+if [ -r /usr/local/lib/safeyolo/scheduling.sh ]; then  # DOC: cli/src/safeyolo/agent_context/skills/safeyolo/references/scheduling.md
+    . /usr/local/lib/safeyolo/scheduling.sh
+    if "$GUEST_HELPER" retained-state startup-allowed >/dev/null 2>&1; then
+        start_guest_schedulers
+    else
+        SCHEDULERS_AFTER_MAINTENANCE=1
+    fi
+else
+    mkdir -p /var/log
+    echo 'cron/at unsupported in this image: rebuild with the standard Debian scheduling tools' \
+        >> /var/log/safeyolo-scheduling.log
+    check_guest_schedulers() { :; }
+    stop_guest_schedulers() { :; }
+fi
+
+# Capture uses persistent home after proxy/environment setup, before ordinary work.
+# Restoration remains agent-assisted; failures stay discoverable without preventing recovery.
+if [ -x /usr/local/bin/safeyolo-guest-state ]; then
+    if "$GUEST_HELPER" retained-state start; then
+        "$GUEST_HELPER" retained-state watch >> /var/log/safeyolo-guest-state.log 2>&1 &
+    else
+        echo 'Guest state needs attention; run safeyolo-guest-state status' >&2
+    fi
+fi
+
 # --------------------------------------------------------------------------
 # 3. Run user init hook (legacy; host script can write here too)
 # --------------------------------------------------------------------------
+# Git asks this helper for the current opaque GitHub gateway credential.
+# Keep operator-installed helpers and never write a credential to Git config.
+if command -v git >/dev/null 2>&1; then
+    _safeyolo_git_helper='!/safeyolo/safeyolo-guest git-credential'
+    if [ -x /run/safeyolo/safeyolo-guest ]; then
+        _safeyolo_git_helper='!/run/safeyolo/safeyolo-guest git-credential'
+    fi
+    if ! git config --system --get-all credential.https://github.com.helper |
+        grep -Fxq "$_safeyolo_git_helper"; then
+        git config --system --add credential.https://github.com.helper "$_safeyolo_git_helper"
+    fi
+    unset _safeyolo_git_helper
+fi
+
 if [ -f /home/agent/.safeyolo-hooks/agent-init.sh ]; then
-    su agent -c "bash /home/agent/.safeyolo-hooks/agent-init.sh" || true
+    if "$GUEST_HELPER" retained-state startup-allowed >/dev/null 2>&1; then
+        su agent -c "bash /home/agent/.safeyolo-hooks/agent-init.sh" || true
+    else
+        INIT_AFTER_MAINTENANCE=1
+    fi
 fi
 
 # --------------------------------------------------------------------------
@@ -203,6 +287,8 @@ PID1_IDLE_CHILD=""
 
 graceful_shutdown() {
     trap - TERM INT
+    stop_guest_schedulers
+    stop_guest_clock
     if [ -n "${PID1_IDLE_CHILD:-}" ]; then
         kill "$PID1_IDLE_CHILD" 2>/dev/null || true
         wait "$PID1_IDLE_CHILD" 2>/dev/null || true
@@ -216,11 +302,12 @@ graceful_shutdown() {
 trap graceful_shutdown TERM INT
 
 COMMAND_SUPERVISOR_PID=
+COMMAND_SUPERVISOR_BINDING=
 COMMAND_SUPERVISOR_STATE=/home/agent/.safeyolo-command-supervisor.json
 COMMAND_SUPERVISOR_STOP=/home/agent/.safeyolo-command-supervisor.stop
-COMMAND_SUPERVISOR_SCRIPT=/run/safeyolo/guest-command-supervisor.py
-if [ ! -x "$COMMAND_SUPERVISOR_SCRIPT" ]; then
-    COMMAND_SUPERVISOR_SCRIPT=/safeyolo/guest-command-supervisor.py
+if [ ! -x "$GUEST_HELPER" ]; then
+    echo 'FATAL: required guest helper is missing: /safeyolo/safeyolo-guest; restage the installed guest assets' >&2
+    exit 127
 fi
 
 command_supervisor_terminal() {
@@ -245,8 +332,8 @@ stop_command_supervisor_if_requested() {
 }
 
 start_command_supervisor_if_needed() {
+    "$GUEST_HELPER" retained-state startup-allowed >/dev/null 2>&1 || return 0
     [ -f /safeyolo/command-supervisor-enabled ] || return 0
-    [ -x "$COMMAND_SUPERVISOR_SCRIPT" ] || return 0
     stop_command_supervisor_if_requested
     [ -f "$COMMAND_SUPERVISOR_STOP" ] && return 0
     command_supervisor_terminal && return 0
@@ -254,21 +341,45 @@ start_command_supervisor_if_needed() {
         return 0
     fi
     if [ -n "$COMMAND_SUPERVISOR_PID" ]; then
-        wait "$COMMAND_SUPERVISOR_PID" 2>/dev/null || true
+        supervisor_status=0
+        wait "$COMMAND_SUPERVISOR_PID" 2>/dev/null || supervisor_status=$?
+        # The surviving parent records the exit before replacement. The
+        # helper excludes a saved terminal result or intentional stop fence.
+        if ! su agent -s /bin/bash -c "'$GUEST_HELPER' supervise owner-exit '$COMMAND_SUPERVISOR_BINDING' '$supervisor_status'"; then
+            echo '[per-run] command supervisor exit publication failed; saved owner state remains available' >&2
+        fi
         COMMAND_SUPERVISOR_PID=
     fi
+    # Bind the reaped owner to the state PID 1 actually starts. A host probe
+    # or harness replacement may publish another launch before the next reap.
+    COMMAND_SUPERVISOR_BINDING=$("$GUEST_HELPER" supervise owner-binding) || return 1
     # PID 1 is the durable owner: if this child is killed, the next loop
     # iteration starts a fresh runtime supervisor. The supervisor records its
     # command PID and start token so a replacement fences an orphan before
     # resuming the preserved checkpoint.
-    setsid su agent -s /bin/bash -c \
-        "exec python3 '$COMMAND_SUPERVISOR_SCRIPT'" >/dev/null 2>&1 < /dev/null &
+    case "$(uname -r)" in
+        *-gvisor)
+            # The rootless Linux sudo shim needs only SETUID and SETGID. `su`
+            # clears those capabilities, so retain them for the supervised
+            # agent while leaving the wider guest capability set bounded and
+            # inactive. Hardware VMs use their ordinary setuid sudo binary.
+            setsid setpriv --reuid=agent --regid=agent --clear-groups \
+                --inh-caps=+setuid,+setgid --ambient-caps=+setuid,+setgid \
+                /bin/bash -c \
+                "exec '$GUEST_HELPER' supervise" >/dev/null 2>&1 < /dev/null &
+            ;;
+        *)
+            setsid su agent -s /bin/bash -c \
+                "exec '$GUEST_HELPER' supervise" >/dev/null 2>&1 < /dev/null &
+            ;;
+    esac
     COMMAND_SUPERVISOR_PID=$!
     echo "[per-run] started guest command supervisor (pid=$COMMAND_SUPERVISOR_PID)" > /dev/console 2>/dev/null || true
 }
 
 keep_pid1_alive() {
     while :; do
+        check_guest_schedulers
         start_command_supervisor_if_needed
         sleep 0.25 &
         PID1_IDLE_CHILD=$!
@@ -285,6 +396,22 @@ ensure_pid1_nofile
 echo "$(date +%s)" > /safeyolo-status/per-run-started
 echo "ready" > /safeyolo-status/vm-status
 echo "[per-run-started written] pid=$$" > /dev/console 2>/dev/null || true
+
+# Publish transport readiness before this work gate so the host can collect,
+# patch and recover the guest. User hooks, schedulers and coding commands wait;
+# manual-mode boots keep their original early initialization above.
+until "$GUEST_HELPER" retained-state startup-allowed >/dev/null 2>&1; do
+    sleep 0.25 &
+    PID1_IDLE_CHILD=$!
+    wait "$PID1_IDLE_CHILD" || true
+    PID1_IDLE_CHILD=""
+done
+if [ "${SCHEDULERS_AFTER_MAINTENANCE:-}" = "1" ]; then
+    start_guest_schedulers
+fi
+if [ "${INIT_AFTER_MAINTENANCE:-}" = "1" ]; then
+    su agent -c "bash /home/agent/.safeyolo-hooks/agent-init.sh" || true
+fi
 
 # Detach mode: skip vsock terminal, keep VM alive for SSH access.
 # The host-side safeyolo-vm runs with --no-terminal so it doesn't
@@ -320,6 +447,8 @@ fi
 # We are PID 1, so /sbin/{reboot,poweroff,halt} don't work: they signal init,
 # which is us. Call the reboot() syscall directly via busybox, which relies
 # on PSCI (CONFIG_ARM_PSCI_FW=y) to hand off to VZ.
+stop_guest_schedulers
+stop_guest_clock
 sync
 /usr/bin/busybox poweroff -f 2>/dev/null || true
 # Unreachable if poweroff succeeded. The fallback keeps PID 1 alive. The host

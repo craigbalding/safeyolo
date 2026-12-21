@@ -174,37 +174,6 @@ class TestPathsAndCredentials:
         assert nr.nats_root().stat().st_mode & 0o777 == 0o700
         assert nr.nats_data_path().stat().st_mode & 0o777 == 0o700
 
-    def test_wedged_stop_does_not_emit_runbook_success_signal(
-        self, isolated_coord
-    ):
-        """The manual-rotation guard must fail closed on a caught wedge."""
-        from rich.console import Console
-
-        from safeyolo.commands import lifecycle
-
-        credential = nr.ensure_credentials()
-        output = io.StringIO()
-        with (
-            patch.object(
-                nr,
-                "stop_server",
-                autospec=True,
-                side_effect=nr.WedgedNatsServer("simulated ownership wedge"),
-            ),
-            patch.object(
-                lifecycle,
-                "console",
-                Console(file=output, color_system=None),
-            ),
-        ):
-            lifecycle._stop_coord_best_effort()
-
-        rendered = output.getvalue()
-        assert "coord message plane stopped" not in rendered
-        assert "simulated ownership wedge" in rendered
-        assert nr.nats_creds_path().exists()
-        if credential in rendered:
-            pytest.fail("caught stop failure printed the raw NATS credential")
 
 
 class TestConfig:
@@ -232,6 +201,22 @@ class TestConfig:
         assert f"listen: {nr.NATS_LISTEN_HOST}:{nr.NATS_CLIENT_PORT}" in content
         assert f"http: {nr.NATS_LISTEN_HOST}:{nr.NATS_MONITOR_PORT}" in content
         assert nr.client_url() == "nats://127.0.0.1:4222"
+
+    def test_selected_test_ports_and_bad_input(self, isolated_coord, monkeypatch):
+        monkeypatch.setenv("SAFEYOLO_NATS_TEST_PORTS", "46370,46372")
+        content = nr.write_config("safeyolo-test-ports").read_text()
+        assert "listen: 127.0.0.1:46370" in content
+        assert "http: 127.0.0.1:46372" in content
+
+        for selected in ("46370", "46370,46370", "0,46372", "4222,46372", "bad,46372"):
+            monkeypatch.setenv("SAFEYOLO_NATS_TEST_PORTS", selected)
+            with pytest.raises(RuntimeError, match="SAFEYOLO_NATS_TEST_PORTS"):
+                nr.write_config("safeyolo-test-invalid-ports")
+
+        monkeypatch.delenv("SAFEYOLO_NATS_TEST_INSTANCE")
+        monkeypatch.setenv("SAFEYOLO_NATS_TEST_PORTS", "46370,46372")
+        with pytest.raises(RuntimeError, match="requires SAFEYOLO_NATS_TEST_INSTANCE"):
+            nr.write_config("safeyolo-production-override")
 
     def test_config_references_runtime_credential_environment(self, isolated_coord):
         pw = nr.ensure_credentials()
@@ -901,7 +886,6 @@ class TestMaliciousTarball:
         our synthetic tarball before extraction and the test can't
         exercise the tar-parser defenses."""
         import hashlib
-        import io
         class FakeResp:
             def __init__(self, data):
                 self._buf = io.BytesIO(data)
@@ -926,7 +910,6 @@ class TestMaliciousTarball:
         """A symlink named nats-server pointing at /etc/passwd would let
         a chmod 0755 change the perms of the target if we treated it as
         a regular file. isfile() filter blocks it."""
-        import io
         import tarfile as tf
         buf = io.BytesIO()
         with tf.open(fileobj=buf, mode="w:gz") as t:
@@ -943,7 +926,6 @@ class TestMaliciousTarball:
         """A member named `../../etc/evil/nats-server` should be renamed
         to `nats-server` and land under nats_bin_dir, not outside it.
         The extracted-binary checksum then rejects it since it's fake."""
-        import io
         import tarfile as tf
         buf = io.BytesIO()
         fake_binary = b"#!/bin/sh\necho fake\n"

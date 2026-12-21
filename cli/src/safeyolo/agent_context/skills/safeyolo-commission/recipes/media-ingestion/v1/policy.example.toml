@@ -1,0 +1,22 @@
+# Selected-worker example. Merge with the existing authored policy through its
+# current assessment/adoption owner; this is not a complete instance policy.
+[hosts."rundeck.example.test"]
+service = "media-ingestion"
+allow = ["media-ingestion:*"]
+
+[[hosts."rundeck.example.test".rules]]
+action = "network:request"
+resource = "rundeck.example.test/*"
+effect = "allow"
+condition = { agent = "movie-worker", method = "POST", path_prefix = "/api/56/job/REPLACE-OWNED-JOB-ID/run" }
+
+[agents.movie-worker.services.media-ingestion]
+capability = "import_selected_media"
+token = "operator-owned-media-job-credential"
+
+[[agents.movie-worker.contract_bindings]]
+service = "media-ingestion"
+capability = "import_selected_media"
+template = "media-ingestion.v1"
+bound_values = {}
+grantable_operations = ["import_selected_media"]

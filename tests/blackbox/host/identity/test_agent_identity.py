@@ -1,13 +1,13 @@
 """Host-side agent identity tests.
 
-Validates the agent_map and PROXY protocol v2 identity chain after
+Validates the host listener identity after
 an agent starts. Runs on the host (not inside the VM) with a running
 sandbox.
 """
 
-import json
 import os
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -18,83 +18,44 @@ _CONFIG_DIR = Path(os.environ.get(
 _AGENT_NAME = os.environ.get("SAFEYOLO_TEST_AGENT", "bbtest")
 
 
-class TestAgentMap:
-    """Agent identity is registered in agent_map.json after start.
+class TestAgentListener:
+    """Host-owned Unix domain sockets supply each agent's request identity.
 
-    Why: Every request the proxy sees is attributed to an agent by
-    looking up the client IP in agent_map.json. If an agent is not
-    registered, service_discovery can't name it and downstream addons
-    (flow_recorder, network_guard scoping) fall back to 'unknown' —
-    cross-agent isolation collapses.
+    Why: A missing or shared listener can break guest egress or attribute
+    requests to the wrong agent. Policy and evidence need the correct identity.
     """
 
-    def test_agent_map_has_entry(self):
-        """agent_map.json contains an entry for the running agent.
+    @staticmethod
+    def listener():
+        from installed_host_smoke import _agent_listeners
 
-        What: Reads ~/.safeyolo/data/agent_map.json and asserts the
-        agent name is a key.
-        Why: Without the entry, service_discovery can't map the
-        agent's PROXY-v2 attribution IP back to a name.
+        listeners = [entry for entry in _agent_listeners(_CONFIG_DIR) if entry["agent_id"] == _AGENT_NAME]
+        assert len(listeners) == 1, f"Expected one listener for {_AGENT_NAME}: {listeners}"
+        return listeners[0]
+
+    def test_agent_listener_has_entry(self):
+        """The running agent has a configured listener.
+
+        What: Read the host's native listener configuration and find the agent.
+        Why: Listener ownership determines policy and evidence attribution.
         """
-        map_path = _CONFIG_DIR / "data" / "agent_map.json"
-        if not map_path.exists():
-            pytest.fail(f"agent_map.json not found at {map_path}")
+        assert self.listener()["agent_id"] == _AGENT_NAME
 
-        data = json.loads(map_path.read_text())
-        assert _AGENT_NAME in data, (
-            f"Agent '{_AGENT_NAME}' not in agent_map.json. "
-            f"Entries: {list(data.keys())}"
-        )
+    def test_agent_listener_has_attribution_ip(self):
+        """The managed listener retains its attribution IP.
 
-    def test_agent_map_has_attribution_ip(self):
-        """Attribution IP is in the 10.200.0.0/16 range.
-
-        What: Reads the agent's entry and asserts the 'ip' field
-        starts with '10.200.'.
-        Why: The attribution IP range is load-bearing — the PROXY-v2
-        parser and service_discovery both assume this prefix. An IP
-        outside the range indicates network_guard isolation was
-        misconfigured and traffic would be unattributable.
+        What: Check the listener source address is in 10.200.0.0/16.
+        Why: Host lifecycle operations reserve this range for managed agents.
         """
-        map_path = _CONFIG_DIR / "data" / "agent_map.json"
-        if not map_path.exists():
-            pytest.skip("agent_map.json not found")
-        data = json.loads(map_path.read_text())
-        entry = data.get(_AGENT_NAME)
-        if not entry:
-            pytest.skip(f"Agent '{_AGENT_NAME}' not in agent_map")
+        assert self.listener()["ip"].startswith("10.200.")
 
-        ip = entry.get("ip", "")
-        assert ip, f"No attribution IP for agent '{_AGENT_NAME}'"
-        # Attribution IPs are in the 10.200.x.y range
-        assert ip.startswith("10.200."), (
-            f"Attribution IP '{ip}' not in expected 10.200.x.y range"
-        )
+    def test_agent_listener_has_socket(self):
+        """The configured proxy socket is present.
 
-    def test_agent_map_has_socket(self):
-        """Per-agent proxy socket referenced in the entry exists on disk.
-
-        What: Reads the 'socket' field and asserts the path is a
-        live Unix domain socket (Path.is_socket()).
-        Why: The per-agent UDS (bound by mitmproxy's
-        UnixInstance) is the only egress path for the agent. A missing or
-        stale socket means every agent request fails with ENOENT —
-        effectively a denial of service, not a security issue, but a strong
-        signal that the identity chain is broken.
+        What: Check that the configured listener path is a Unix domain socket.
+        Why: Each guest needs its host-owned socket for proxy egress.
         """
-        map_path = _CONFIG_DIR / "data" / "agent_map.json"
-        if not map_path.exists():
-            pytest.skip("agent_map.json not found")
-        data = json.loads(map_path.read_text())
-        entry = data.get(_AGENT_NAME)
-        if not entry:
-            pytest.skip(f"Agent '{_AGENT_NAME}' not in agent_map")
-
-        sock = entry.get("socket", "")
-        assert sock, f"No bridge socket for agent '{_AGENT_NAME}'"
-        assert Path(sock).is_socket(), (
-            f"Bridge socket does not exist: {sock}"
-        )
+        assert Path(self.listener()["path"]).is_socket()
 
 
 class TestRootlessUidMapping:
@@ -107,11 +68,11 @@ class TestRootlessUidMapping:
     """
 
     def test_sandbox_root_maps_to_subordinate_host_uid(self):
-        """Sandbox uid 0 maps to uid 100000 rather than host root.
+        """Sandbox root maps to the selected subordinate UID and GID.
 
-        What: On Linux, read the live user-namespace holder's uid_map
-        and assert sandbox uid 0 maps to host uid 100000, while uid
-        1000 maps only to the current host operator uid.
+        What: Read the live namespace holder's UID and GID maps. Check
+        that root uses the prepared bases and guest ID 1000 uses the
+        host account. Retain the original mapping for older packages.
         Why: If sandbox uid 0 mapped to host uid 0, setpriv or a package
         maintainer script would gain real host root. If uid 1000 did
         not map to the operator, normal workspace ownership would fail.
@@ -126,29 +87,15 @@ class TestRootlessUidMapping:
         except ValueError as exc:
             pytest.fail(f"Invalid userns holder PID in {pid_path}: {exc}")
 
-        uid_map_path = Path(f"/proc/{pid}/uid_map")
-        assert uid_map_path.exists(), (
-            f"Live userns uid_map not found for holder PID {pid}"
-        )
-        mappings = [
-            tuple(map(int, line.split()))
-            for line in uid_map_path.read_text().splitlines()
-            if line.strip()
-        ]
-
-        def host_uid_for(sandbox_uid: int) -> int | None:
-            for inside, outside, length in mappings:
-                if inside <= sandbox_uid < inside + length:
-                    return outside + sandbox_uid - inside
-            return None
-
-        assert host_uid_for(0) == 100000, (
-            f"Sandbox root mapping is not subordinate: {mappings}"
-        )
-        assert host_uid_for(0) != 0, (
-            f"Sandbox root maps to host root: {mappings}"
-        )
-        assert host_uid_for(1000) == os.getuid(), (
-            f"Sandbox agent uid does not map to operator uid {os.getuid()}: "
-            f"{mappings}"
-        )
+        linux = tomllib.loads((_CONFIG_DIR / "config.toml").read_text()).get("linux")
+        for kind, operator in (("uid", os.getuid()), ("gid", os.getgid())):
+            base = linux[f"{kind}_base"] if linux else 100000
+            assert base != 0, f"selected {kind} base maps to host root"
+            map_path = Path(f"/proc/{pid}/{kind}_map")
+            assert map_path.exists(), f"live {kind} map missing for holder PID {pid}"
+            mappings = [tuple(map(int, line.split())) for line in map_path.read_text().splitlines() if line.strip()]
+            expected = [(0, base, 1000), (1000, operator, 1), (1001, base + 1001, 64535)]
+            legacy = [*expected[:2], (1001, base + 1001, 64534)]
+            assert mappings == expected or not linux and mappings == legacy, (
+                f"live {kind} map differs from the selected rootless mapping: {mappings}"
+            )

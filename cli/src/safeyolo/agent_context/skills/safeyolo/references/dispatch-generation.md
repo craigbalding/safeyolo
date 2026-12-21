@@ -48,7 +48,7 @@ available for exceptions.
 
 Before drafting a substantive public item:
 
-1. Tell the operator in normal language what SafeYolo was trying to do, what
+1. Tell the operator in normal language what SafeYOLO was trying to do, what
    happened, and why it may be interesting. Give enough technical context for
    an informed reaction; do not send publication copy as the prompt.
 2. When the significance needs operator judgment, ask one focused question.
@@ -57,7 +57,7 @@ Before drafting a substantive public item:
 3. Use the response as source material and author one item. If the material is
    not worth publishing, omit it instead of manufacturing a takeaway or hook.
 
-Orient the resulting item around what SafeYolo is doing and why before
+Orient the resulting item around what SafeYOLO is doing and why before
 introducing internal mechanisms. Keep evidence and attribution traceable
 without making the prose read like an audit record.
 
@@ -68,19 +68,40 @@ without making the prose read like an audit record.
   snippet, mechanism, lesson, and public evidence.
 - Omit empty `worth_knowing` and `factory_pulse` sections. A fully quiet source
   emits no Dispatch.
-- Expand SafeYolo-specific terms for a generally software/security-literate
-  public audience; do not explain ordinary concepts without a mechanism-specific
-  reason.
-- Link every material claim to authoritative public evidence. Match known
-  GitHub issue, pull-request, commit, document, and test URL shapes to the
-  declared evidence kind. Keep internal coord provenance private.
-- Preserve exact Lens, Forge, testing, infrastructure, factory-observation, and
-  Relay-synthesis attribution.
+- Use active sentences and short sections. Give each item one clear point.
+  Keep each edition under three minutes.
+- Write **SafeYOLO** in visible copy and `safeyolo` when naming the CLI.
+  Preserve the literal spelling of commands, paths, and URLs.
+- Omit `definitions` unless a term helps readers understand a SafeYOLO
+  feature or mechanism. Explain terms such as Coord when needed. Leave common
+  terms such as API and HTTPS out of the glossary.
+- Link every material claim to public evidence. Put the best source first so
+  the item title links to it. Keep any necessary supporting sources in the
+  array. Match the declared evidence kind to its public URL shape and keep
+  internal Coord provenance private.
+- Use `relay_synthesis` for Relay's editorial work. The edition introduction
+  supplies that credit and tells readers what Relay is sharing. Keep internal
+  editorial process out of the introduction. Keep distinct credits such as
+  independent Lens review.
+
+Before asking for publication approval, preview the full edition and the
+`/dispatch/` page at phone and desktop widths. The latest editions should be
+readable directly on `/dispatch/`. Confirm that item titles are larger than
+body text and open the intended source. Use the item template and writing
+rules in the repository's `docs/dispatch-generation.md`.
 
 Use the repository's strict public source and deterministic command documented
 in `docs/dispatch-generation.md`. Daily, weekly, and monthly output share one
 content model. Topic updates require a new semantic `state_key`; same-key copy
 and evidence corrections are allowed when the material state is unchanged.
+
+From the repository root, use the installed `safeyolo` executable:
+`safeyolo dispatch generate SOURCE --output-root site`, then repeat it with
+`--check` to verify bytes without writing. Replace `SOURCE` with the final public
+JSON manifest. Run `safeyolo dispatch check-site` before the publication PR.
+On a `dispatch/<date>` branch, pass `--publication-base REVISION` with the PR's
+base commit to check the fixed content-path boundary. The generator
+never invokes completion-note ingestion or renders private nominations.
 
 The generator rejects obvious secrets, credentials, private coord identifiers,
 raw completion trailers, host-private paths, and raw-reasoning labels. Relay

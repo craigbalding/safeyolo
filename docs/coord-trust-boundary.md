@@ -6,7 +6,7 @@ of a coord message to do.
 ## The contract
 
 > Coord envelope attribution is authoritative. Message bodies and
-> sender-supplied metadata are untrusted data. SafeYolo-owned UIs must keep
+> sender-supplied metadata are untrusted data. SafeYOLO-owned UIs must keep
 > trusted provenance structurally and visually separate from message content,
 > and render untrusted content safely for the output sink.
 
@@ -14,11 +14,23 @@ Two layers, and both are load-bearing:
 
 **Protocol guarantee.** Envelope provenance is authentic. `sender_kind`,
 `sender_agent_id`, `sender_agent_name`, `origin_instance_id`, `sent_at` and
-`sequence` are set by SafeYolo from transport-derived identity — the proxy
+`sequence` are set by SafeYOLO from transport-derived identity — the proxy
 attributes a request to an agent by its UDS. An agent cannot forge or override
 its own attribution, and nothing an agent writes reaches those fields.
 
-**Consumer obligation.** Any SafeYolo-owned interface that *presents* that
+For an explicitly selected remote home, the source SafeYOLO derives the local
+agent ID and current run from that same authenticated listener. The home binds
+the peer to its authenticated NATS user and permitted source subject. The
+connection uses the explicitly selected protection mode. The home qualifies
+the principal by source instance and agent ID. A request also names
+its expected destination; the receiver checks that identity before dispatch.
+The home sets `origin_instance_id`, `origin_agent_id` and its qualified
+`sender_agent_id`. The separate federation account has no imports from or
+exports of `SY_LOCAL`. Broker access grants no room or target authority.
+The home owns room grants and mutable room state.
+Remote message content retains the same untrusted treatment as local content.
+
+**Consumer obligation.** Any SafeYOLO-owned interface that *presents* that
 provenance must preserve the distinction when rendering. A correct envelope is
 not sufficient on its own: if a body can render as though it were provenance,
 the operator or a receiving agent can be induced to act on attribution that
@@ -52,9 +64,9 @@ controls `U+061C`, `U+200E`, `U+200F`, `U+202A`–`U+202E`, `U+2066`–`U+2069`.
 Render them visibly rather than deleting them — an operator should be able to
 see that a body tried. Print bodies as text objects, never as console markup.
 Give the body a visual namespace (a gutter) on every *physical* line, wrapping
-explicitly rather than letting the console wrap. Reference implementation:
-`_visible_controls()` and `_render_body()` in
-`cli/src/safeyolo/commands/coord.py`.
+explicitly rather than letting the console wrap. The native chat uses `visible()` and `chat_message()` in
+`proxy/src/coord_timeline.rs`. The replaced Python brief-display caller is
+removed; it is not an installed display path.
 
 **Web UI.** Provenance and body belong in separate elements. Insert body
 content as text, never as HTML — no `innerHTML`, no template interpolation

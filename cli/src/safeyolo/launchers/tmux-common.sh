@@ -8,44 +8,22 @@ case "${1:-}" in
     # guest command and run on_exit; that wrapper then closes its own pane.
     stop) exit 0 ;;
 esac
-command -v tmux >/dev/null || { echo "tmux is not installed on this SafeYolo host" >&2; exit 1; }
+tmux_binary=$SAFEYOLO_CONFIG_DIR/bin/tmux
+[ -x "$tmux_binary" ] || { echo "Installed tmux runtime is missing: $tmux_binary" >&2; exit 1; }
 
 session=$SAFEYOLO_TMUX_SESSION
+tmux_target=("$tmux_binary" -S "$SAFEYOLO_TMUX_SOCKET")
 pane=${SAFEYOLO_LAUNCH_PANE:-}
 case "${1:-}" in
     launch)
-        target=
-        format=$'#{socket_path}\n#{pane_id}'
-        # tmux inherits the existing server's environment, which may predate
-        # this installation. Pass this launch's fixed context explicitly.
-        command=(env "SAFEYOLO_CONFIG_DIR=$SAFEYOLO_CONFIG_DIR"
-            "SAFEYOLO_LOGS_DIR=$SAFEYOLO_LOGS_DIR"
-            "$SAFEYOLO_PYTHON" -m safeyolo.cli agent shell "$SAFEYOLO_AGENT_NAME"
-            --agent-command --launch-id "$SAFEYOLO_LAUNCH_ID")
-        if ! tmux has-session -t "=$session" 2>/dev/null; then
-            # Another agent may create the shared session concurrently.
-            target=$(tmux new-session -d -P -F "$format" -s "$session" \
-                -n "$SAFEYOLO_AGENT_NAME" "${command[@]}") || target=
-        fi
-        if [ -z "$target" ]; then
-            if [ "${SAFEYOLO_TMUX_LAYOUT:-window}" = pane ]; then
-                target=$(tmux split-window -d -P -F "$format" -t "=$session:" "${command[@]}")
-            else
-                target=$(tmux new-window -d -P -F "$format" -t "=$session:" \
-                    -n "$SAFEYOLO_AGENT_NAME" "${command[@]}")
-            fi
-        fi
-        # Record both handles from creation, not by querying the pane later.
-        # A very short command can already have exited by this point.
-        "$SAFEYOLO_PYTHON" -c 'import json, sys
-socket, pane = sys.argv[1].rsplit("\n", 1)
-print(json.dumps({"tmux_socket": socket, "pane_id": pane}))' "$target"
+        exec "$SAFEYOLO_EXECUTABLE" --config "$SAFEYOLO_NATIVE_CONFIG_PATH" --json \
+            agent launcher-session "$SAFEYOLO_AGENT_NAME" "$SAFEYOLO_LAUNCH_ID"
         ;;
     attach|status)
         [ -n "$pane" ] || { echo "No recorded agent pane" >&2; exit 1; }
         socket=${SAFEYOLO_TMUX_SOCKET:-}
         [ -n "$socket" ] || { echo "No recorded tmux server for this agent launch" >&2; exit 1; }
-        tmux_target=(tmux -S "$socket")
+        tmux_target=("$tmux_binary" -S "$socket")
         actual=$("${tmux_target[@]}" show-options -p -v -t "$pane" @safeyolo_launch_id) || {
             echo "Cannot reach agent pane $pane on tmux server $socket" >&2; exit 1;
         }

@@ -5,16 +5,19 @@
 > gVisor reads the unpacked directory at
 > `~/.safeyolo/share/rootfs-tree/` directly as its Open Container Initiative
 > (OCI) `root.path`. By default, `--overlay2=root:dir=<path>` stores a
-> per-agent, file-backed writable upper. `--ephemeral` selects a memory-backed
-> upper instead. The macOS Virtualization framework (VZ) path still uses an
+> per-agent, temporary file-backed tmpfs upper. Rootfs writes disappear on stop.
+> `rootfs_overlay = "memory"` selects a memory-backed upper instead. Persistent
+> home, cache and default-mode scheduler spool binds are separate. The macOS
+> Virtualization framework (VZ) path still uses an
 > ext4 rootfs image. See [Architecture](ARCHITECTURE.md),
 > [the guest build guide](../guest/README.md), and the current platform source
-> for authoritative behavior. The EROFS sections below remain unchanged as a
-> historical design record.
+> for authoritative behavior. For current root, home and workspace capacity,
+> see [runtime storage](microvm-architecture.md#persistence). The EROFS sections
+> below remain unchanged as a historical design record.
 
 ## Context
 
-SafeYolo runs on macOS using Apple's Virtualization.framework for agent
+SafeYOLO runs on macOS using Apple's Virtualization.framework for agent
 isolation. This design describes the Linux port, which uses gVisor (runsc)
 to provide agent isolation on Linux servers — including VPS without KVM.
 
@@ -276,7 +279,9 @@ to the agent user. Key fields:
 
 - `process.user`: `{uid: 0, gid: 0}` — init runs as root-in-sandbox
   (mapped to host uid 100000 via the userns); `guest-init-per-run.sh`
-  drops to uid 1000 via `su agent -l` before launching the agent
+  launches the agent as uid 1000. On gVisor it retains only CAP_SETUID and
+  CAP_SETGID so the guest `sudo` shim can enter namespace root; hardware VMs
+  use ordinary setuid `sudo`
 - `process.capabilities`: guest-init receives CAP_CHOWN,
   CAP_DAC_OVERRIDE, CAP_NET_ADMIN, CAP_SETUID, and CAP_SETGID among its
   bounded guest capabilities. CAP_SETUID/CAP_SETGID also provide the

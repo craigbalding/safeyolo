@@ -1,47 +1,42 @@
 # Controller bootstrap and reconnection
 
-Read this reference when the operator starts or reconnects to a SafeYolo lab.
+Read this reference when the operator starts or reconnects to a SafeYOLO lab.
 
 ## Operator workflow
 
-From the host, enter the SafeYolo agent:
+For a Codex Lab, run `safeyolo lab` on the instance host. The entry asks for the
+objective before preparing its guest and checking its own Codex authentication.
+The operator does not enter a guest shell or discover a controller pane first.
 
-```bash
-safeyolo agent shell AGENT
-```
+For a Claude Lab, first prepare an owned guest from the instance host. With the
+default installation, pass
+`--host-script "$HOME/.safeyolo/assets/contrib/claude-host-setup.sh"` to
+`agent create`, or `agent configure` for an existing stopped agent. Select the
+executable script from that instance's `assets/contrib/` directory. For another
+instance root or a trusted checkout script, see the
+[host-script guide](https://github.com/craigbalding/safeyolo/blob/master/contrib/HOST_SCRIPT_GUIDE.md),
+including its host-state copying behavior.
+In that guest, verify the existing account with `claude auth status`. Do not
+capture credential values or login codes. From the pre-lab shell, run
+`safeyolo-lab --harness claude --objective "OBJECTIVE"` with the operator's
+objective. This uses the same bundled skills and tmux helpers. The native
+host `safeyolo lab` command continues to provision Codex Labs.
 
-The guest shell starts in `/home/agent`. Run one command there:
+The guest `safeyolo-lab` helper creates the owned session and a persistent
+interactive controller shell. The runner invokes the staged command without
+replacing that shell. Codex receives the recorded objective, base instructions
+and startup instructions through `developer_instructions`. Claude receives
+the same context through `--append-system-prompt-file`. The private temporary
+file is removed when the runner exits. Both receive `Hello.` as the short
+first user message, acknowledge the objective and propose the smallest useful
+experiment before mutations.
 
-```bash
-safeyolo-lab
-```
+When the controller exits, its shell remains alive with the real exit marker.
+`lab --status` reports that the controller is dead. `lab --recover` explicitly
+restarts it; reattach alone does not start a second controller.
 
-Do not run another startup command inside tmux.
-
-On first use, `safeyolo-lab`:
-
-1. creates the named guest tmux session `lab`;
-2. creates a persistent interactive controller shell;
-3. injects the SafeYolo controller runner with hidden startup instructions;
-4. attaches the operator to the session.
-
-The runner invokes `/home/agent/.safeyolo-command` without replacing the
-interactive shell. When the controller exits, the shell remains alive and
-shows the controller exit marker.
-
-Codex receives `Hello.` as the short first user message. The startup briefing
-and any recorded objective are in developer instructions, so Codex does not
-show them as long user messages. Without an objective, the first controller
-response explains that the lab is a visible tmux workspace for experiments,
-gives brief examples, and invites the operator to state what they want to
-explore. With an objective, it acknowledges that objective and does not ask the
-operator to repeat it. Neither response makes a tool call or changes lab state.
-The controller discusses the pass condition, constraints, evidence, and
-teardown before changing lab state.
-
-The same `safeyolo-lab` command works when the guest is displayed directly and
-when a host tmux pane displays the guest. The guest prefix is `C-a`. A host tmux
-can retain `C-b`. Detach from the guest with `C-a d`.
+The guest prefix is `C-a`. A host tmux can retain `C-b`. Exit the Lab viewer
+with `C-a d`.
 
 The tmux profile does not start a shell, harness, or provider. It sets the
 prefix, status, borders, labels, and scrollback. Its UI-only hooks adapt pane
@@ -56,23 +51,30 @@ the operator must interact with it.
 
 ## Reconnect
 
-After a disconnection, enter the agent again and run:
+After a disconnection from a Codex Lab, run `safeyolo lab` on the same instance
+host. Use `--agent NAME` when several Labs exist. A live owned controller is reused;
+Lab does not inject its runner or startup message again.
 
-```bash
-safeyolo-lab
-```
+For a Claude Lab, run `safeyolo-lab` again from the same guest's pre-lab shell.
+Use `safeyolo-lab --status --json` to inspect the controller. Use `--recover`
+to restart an owned dead controller, or `--relaunch` to replace it explicitly.
+The session retains its harness selection and objective during recovery.
+Use `--teardown` to capture redacted evidence and remove only the owned Lab
+session. These guest commands keep the agent running. When the disposable
+agent is no longer needed, stop it separately from the instance host.
 
-If the `lab` session exists, the command only attaches. It does not inject the
-runner again. Inspect the controller pane before you authorize a new controller
-invocation.
+## Internal guest command
 
-## Command installation
-
-A pre-lab shell in `/home/agent` prints this discovery hint:
+A pre-lab shell in `/home/agent` prepared by Claude host setup prints this
+discovery hint:
 
 ```text
-SafeYolo lab: run safeyolo-lab
+SafeYolo lab: run safeyolo-lab --harness claude
 ```
+
+Codex host setup and the standalone installer print `SafeYolo lab: run safeyolo-lab`.
+Without `--harness`, the helper uses Codex for a fresh session and the saved
+harness for reconnection or recovery.
 
 If the command is absent after the skill is installed, run the internal
 installer once:

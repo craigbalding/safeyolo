@@ -1,25 +1,71 @@
 # Supervised factory workers
 
-The `@codex-coord` and `@pi-coord` host setups run factory roles under the same
-event-driven supervisor. The ordinary `@codex` and `@pi` setups stay
+The `@codex-coord`, `@pi-coord` and `@claude-coord` host setups run factory roles under the same
+`safeyolo-coord supervise` command. The ordinary `@codex`, `@pi` and `@claude` setups stay
 interactive and have no supervisor. A role's factory TOML selects its harness;
 that choice does not create another queue or state machine.
 
-Configure the rooms that the worker must receive from and the agent names that
-the operator designated as coordinators:
+Use the installed SafeYOLO and its matching Linux guest Coord executable.
+Set up the worker's own login before enabling supervision, as described in
+[factory setup](factories.md#fresh-setup-check-approve-and-run).
+
+For a Factory, use the [Factory preparation](factories.md#fresh-setup-check-approve-and-run); it provisions these declared inputs. For a standalone supervised worker, configure its agent through the host commands, then create a room and grant access:
 
 ```bash
-SAFEYOLO_CODEX_COORD_ROOMS=backlog \
-SAFEYOLO_CODEX_COORDINATORS=relay \
-  safeyolo agent run worker --host-script @codex-coord
+safeyolo --instance-dir INSTANCE coord start
+safeyolo --instance-dir INSTANCE coord room create backlog
+safeyolo --instance-dir INSTANCE coord grant backlog relay
+safeyolo --instance-dir INSTANCE coord grant backlog worker
 ```
 
+Room grants use the configured agent identities. The guest client uses the
+Agent API and its own token; it receives no NATS or operator credentials.
+Old-product rooms and checkpoints are not converted. These commands prepare
+new state and do not switch an existing running factory.
+
+Before the first supervised start, use a fresh agent identity or fresh room
+memberships that have never received targeted attention in any configured
+room. Migration of an existing Coord identity with retained attention is
+unsupported. Retained room messages and the identity-wide attention feed are
+separate. Clearing room messages does not reset attention.
+
+Configure the rooms that the worker must receive from and the agent names that
+the operator designated as coordinators. Run from a trusted SafeYOLO checkout
+outside the worker's writable shares. Stop the worker before applying setup:
+
+The first start below confirms the fresh identity or membership and creates
+the initial cursor-zero checkpoint. Put `--confirm-fresh-identity` first among
+the launch arguments. Put any harness options after it.
+
+```bash
+safeyolo agent stop worker
+SAFEYOLO_CODEX_COORD_ROOMS=backlog \
+SAFEYOLO_CODEX_COORDINATORS=relay \
+  safeyolo agent configure worker --host-script "$PWD/contrib/codex-coord-host-setup.sh"
+safeyolo agent start worker -- --confirm-fresh-identity
+```
+
+Without confirmation, a missing checkpoint causes refusal before supervisor
+Coord calls, model work or checkpoint creation. A refused start leaves no
+checkpoint, so retry still requires confirmation.
+
+After supervised activation, send the first targeted task. Keep confirmation
+out of saved harness arguments: use it only for that first launch. For a
+normal restart with a valid checkpoint, run `safeyolo agent start worker`
+without confirmation. Setup reapplication retains the checkpoint. If an
+established worker loses its checkpoint, do not confirm it as fresh; preserve
+its work and inspect retained attention and history. There is no cursor
+migration or automatic start-from-now operation.
+
 Each supervised setup uses its normal harness setup first and preserves that
-agent's own subscription login, SafeYolo instructions, proxy, and TLS
-environment. Codex uses the bundled Coord MCP adapter. Pi uses a small native
-`send` and `read_room` extension. Neither setup imports a host credential.
-The only changed boundary is the foreground command: the guest runs the common supervisor,
-which runs bounded JSON-mode harness turns.
+agent's own subscription login, SafeYOLO instructions, proxy, and TLS
+environment. Codex and Claude use the bundled Coord MCP adapter. Pi uses a small `send` and `read_room` extension. Supervised setups import no host credentials.
+Standalone supervised setup runs the common dispatcher in the guest. Factory
+setup runs that dispatcher under the existing host launch owner. The harness
+still runs bounded JSON-mode turns inside its guest, with the same agent-local
+authentication and Linux descendant cleanup. The host launch owner restarts a
+killed dispatcher from its protected checkpoint, after cleaning the prior guest
+invocation. Source installation alone does not restart an existing Factory.
 
 ## Turn contract
 
@@ -29,9 +75,32 @@ the configured room, sender, message-type, brief, and handoff checks, and
 atomically checkpoints the result. Empty, brief-only, and irrelevant pages
 re-arm the wait without launching a harness.
 
+Private `approval_result` and `approval_review` references have no room ID.
+The supervisor checkpoints them in `approval_notifications` and includes them
+in the next coding turn, alongside any messages and native Work actions.
+These notifications use the same 16-object capacity and replay protection.
+An interrupted turn retains them. A completed turn consumes them as information;
+it does not decide an approval or retry the original request. The worker must
+read the canonical approval and effective access before a decision or retry.
+The approval owner continues to authorize each read and decision. No room
+membership or protocol terminal response is required for a private reference.
+
+The configured `page_limit` is an upper bound (default 16). Each wait requests
+at most the free slots in the 16-object in-flight checkpoint. If the checkpoint
+is full, the supervisor continues the retained work before receiving another
+page. The turn can recover missing downstream information from canonical room
+history; that history read does not advance the attention cursor. Unconsumed
+attention remains available after the turn frees space. A completed turn that
+consumes informational objects counts as progress while remaining tasks are
+suspended on unanswered handoffs and there is no unresolved send or prior
+uncertainty. Informational consumption and empty waits do not clear uncertainty;
+canonical progress or terminal recovery can resolve it. If the turn makes no
+progress, the existing uncertainty and failure backoff apply.
+
 An actionable page launches the selected harness and creates one session.
-Later actionable pages resume that exact session while an inbound request or
-outbound handoff remains pending. Once both lists are empty, the supervisor
+Later actionable pages resume that exact session while an inbound request,
+approval notification, native Work action or outbound handoff remains pending.
+Once those lists are empty, the supervisor
 retires the session before admitting new attention. The next work starts a
 fresh session; Coord state, local files, and old transcripts are retained.
 This uses the existing checkpoint, not role names, response labels, or URL
@@ -56,13 +125,44 @@ turn sends its declared response to every role in the handoff's `response_to`
 list and exits. It does not call or re-arm `wait_for_coord`; waiting is
 supervisor transport behavior rather than an agent task.
 
-Codex and Pi expose the same canonical `send` operation through their native
-tool interfaces. The supervisor normalizes each successful result into one
+When checkpoint capacity permits and no stronger-model repair is selected, the
+supervisor receives one bounded attention page at each safe cycle boundary.
+With runnable work, the receive timeout is zero; an empty page still continues
+the existing task. Idle work and tasks suspended on downstream handoffs use the
+configured wait timeout. New attention alone does not clear an uncertain turn.
+
+Codex and Pi expose the same canonical `send` operation through their tool interfaces. The supervisor normalizes each successful result into one
 outbound-send event before it evaluates a terminal response or records an
 outbound handoff. Downstream behavior does not depend on the selected harness.
 
+The canonical send receipt includes `attention_recipients`, with each recipient's
+agent ID and attention ID. The supervisor stores the downstream recipient's
+attention ID as `request_attention_id` in the awaiting handoff. A response must
+repeat that exact request ID, as well as the declared room, sender, target and
+response kind. A delayed response for an earlier request leaves newer requests
+pending, including requests for the same target.
+
+An older checkpoint or send receipt can lack `request_attention_id`. The
+supervisor preserves that handoff and its parent suspension, but no response
+can complete it automatically. Retained request text alone does not establish
+the missing ID. Preserve the checkpoint and reconcile the identity from
+canonical send evidence before resuming that work. Do not replay the send or
+guess an ID from a response.
+
 A failed wait or canonical-object resolution cannot advance the safe cursor.
 Harness exit code 0 and model text are not work-completion evidence.
+
+Native `publish_work_output` records the holder's exact output and execution
+outcome under current claim and target generations. It does not settle a
+message request or replace its declared handoff. With native work enabled,
+actionable `work_changed` attention routes current assignments to their selected
+participants. Without native work enabled, keep the approved message path.
+An interactive worker uses the same native claim and publication authority
+without a supervisor.
+Assigned checks and challenge response work also use native claims and retain
+their exact subjects. Their answers and dispositions do not settle a supervisor
+message request. Native assignments need no parallel review handoff. See the
+[native review contract](coord-reference.md#assigned-checks-and-peer-challenges).
 
 Each factory agent also has a room named `<agent>-agent`. The supervisor sends
 useful harness events to that room without attention. Codex JSONL is retained
@@ -80,27 +180,58 @@ room. Other agents can receive the retained stream when the operator grants
 them receive permission; receive permission does not let them send or steer
 the supervised agent.
 
-The supervisor also sends start, handled-error, trapped-signal, crash, and exit
+The supervisor also sends startup, invocation-start, handled-error, trapped-signal, crash, and exit
 events to this room. Harness stderr is retained as labelled stderr events. It
 does not emit idle or heartbeat messages. An abruptly killed supervisor cannot
 report its own death; runtime supervision is a separate concern.
 
-Render the retained stream and continue watching it with:
+On the operator host, use the installed CLI. Replace `ROOT` with the
+selected instance root and `AGENT` with the configured supervised agent name.
+Open its activity view in an ordinary terminal or tmux pane on Linux or macOS:
 
 ```bash
-uv run python contrib/watch-agent-room.py <agent>-agent
+safeyolo --instance-dir PATH agent watch AGENT
 ```
 
-The default view renders a concise mixed operator and agent timeline. Use
-`--raw` to show each message body unchanged, or `--json` to emit canonical
+The command selects the activity room from the staged supervisor configuration.
+It reads the existing supervisor checkpoint and follows that room's retained
+events. It does not read private Codex rollout files. The compact view shows
+turns, reasoning summaries, tool activity and completion. Coord send summaries
+include task or response headers, so `DONE` and `BLOCKED` remain distinct from
+the end of a model turn. Approval tool summaries show the approval reference,
+decision and returned status without dumping the approval payload.
+
+Lines marked `= observation:` describe the checkpoint. They show its phase,
+thread, pending task targets, pending handoffs and failure count. The command
+checks for changes once per second. It reports a replaced thread, missing or
+unreadable state, and malformed state. If the configured identity or activity
+room changes, it asks you to reattach after checking setup. It keeps following
+the originally selected room while the checkpoint is unavailable.
+
+A checkpoint does not prove that the supervisor is alive. The view marks a
+checkpoint stale when its age exceeds the configured wait, startup, work,
+completion-grace and maximum-backoff time bounds added together. Staleness is
+an observation, not a stop or recovery action. Use `agent diagnostics AGENT`
+to inspect the runtime. A supervisor restart emits a startup event. The room
+stream continues across bounded turns, supervisor restarts and thread changes.
+
+The named view uses compact rendering, credential redaction, 30 recent messages
+and a 600-character text limit by default. Use `--history`, `--since`,
+`--max-text`, `--once` or `--plain` to adjust the view. Long terminal rows keep
+the existing continuation gutter. Ctrl-C detaches the observer. Starting and
+stopping it does not start or stop the agent, send messages, consume attention,
+advance supervision cursors, or write a checkpoint or lock file.
+
+For direct room observation, use `safeyolo --instance-dir PATH coord watch ROOM`.
+That command renders a mixed operator and agent timeline. Use
+`--raw` to show each message body without event summarization, or `--json` to emit canonical
 Coord messages as JSONL. The rendered view uses colour on a terminal; use
 `--no-color` or `NO_COLOR` for plain output. The default shows the complete
 rendered content after canonical log-safe control-character handling; use
-`--redact` to hide common credential patterns. Raw and JSON modes preserve the
-retained message unless `--redact` is set. Use `--max-text` to opt in to a
+`--redact` to hide common credential patterns. Raw mode makes terminal controls inert; JSON mode preserves the exact payload
+with JSON escaping. `--redact` changes display only. Use `--max-text` to opt in to a
 rendered event-text limit. The watcher also supports `--history`, `--once`, and
-`--show-unknown`. File selection, agent-home selection, and filesystem polling
-do not apply because this watcher reads one retained Coord room.
+`--show-unknown`. Direct room observation does not poll the agent's checkpoint.
 
 If NATS becomes unavailable, the watcher reports the lost connection and
 retries with bounded exponential backoff from the same cursor. It reports
@@ -129,7 +260,7 @@ automatic runtime transition. Peer message text that looks like a brief has no
 such authority.
 
 For each returned object, the supervisor atomically stores a narrow canonical
-checkpoint before it adopts the returned cursor. Only a `TASK` from a
+checkpoint before it adopts the returned cursor. In message mode, only a `TASK` from a
 configured coordinator with an absolute `target` URL and exactly
 `assignee=<worker-name>` becomes work. That task stays in flight until the
 supervisor observes a canonical `DONE`, `BLOCKED`, or `FAILED` in the same room
@@ -149,21 +280,86 @@ the supervisor keeps a bounded set of stable attention IDs for deduplication.
 That historical list stays in the state file and is not included in the model
 prompt. Active work and handoff identifiers remain in the supplied checkpoint.
 
+## Native work delivery
+
+A supervisor can consume native work with `native_work: true` in its private
+configuration. Select one control mode for that agent: an interactive coding
+session or its supervisor. The interactive session uses the same native Work
+API; it does not need a second ownership or review record. Keep the live
+Factory's approved control configuration intact. A Factory snapshot with
+`[work]` stages `native_work: true` for its declared supervised roles and
+selects [native policy](factories.md#select-native-work-policy). It can omit
+message handoffs. A Factory without that selection keeps its message protocol.
+An interactive participant can remain outside the supervised roles with access
+to their room. Native assignment does not change that participant's control
+arrangement or start a supervisor for it.
+
+Native delivery requires room `send` and `receive`. Generic execution wakes
+only the explicitly assigned agent. Unassigned open work remains available for
+an explicit claim. Checks name their reviewer; challenges name their responder
+and deciders. Selected requirements name acceptance deciders. Delivery never
+changes those authorities or the immutable output producer.
+
+For a `work_changed` edge, the supervisor verifies its original work ID, room
+and version. It then calls `read_work_actions` for current participant actions,
+including newly ready acceptance on a review's root work. Unrelated changes,
+already received results and retired assignments cause no model turn. A
+historical exact-subject check remains assigned until answered, cancelled or
+reassigned; output replacement alone does not cancel that check or resolve an
+objection.
+
+The supervisor saves each action in `native_in_flight` before calling
+`receive_work_action` and advancing attention. Coord stores an immutable
+receipt under the participant's canonical `action_key` in its existing operation
+ledger. A claim remains part of the original execution delivery. A changed
+assignment generation, response or acceptance basis can create a new action.
+Partial pages retain their attention cursor until every relevant action fits
+the existing checkpoint bound.
+
+An authorized `continue_work` selects another generation for the same retained
+participant after execution or a check has completed. It uses this same action
+and checkpoint path. The worker reads current Work and `work.continuation` for
+the reason and findings/input references, then reuses its retained active claim.
+Only `complete_work` or `answer_check` settles that new attempt. A result notice
+does not select continuation or grant permission to repeat an uncertain external
+effect. See the [continuation reference](coord-reference.md#continue-with-the-retained-participant).
+
+After restart and after each turn, the supervisor reads current native actions.
+Canonical completion, answer, response, disposition, cancellation, reassignment
+or supersession retires the corresponding actionable delivery. Model prose,
+process exit and `turn.completed` do not. Informational result deliveries have
+`requires_action: false` and can be consumed by a completed turn. Pending native
+actions remain in the checkpoint through uncertainty. Disabling `native_work`
+or removing their room is refused while those deliveries remain pending.
+
+A delivery receipt does not prove execution, review or acceptance. Recover an
+ambiguous native write with its original operation ID and inputs. Read current
+work separately before acting on an old receipt. For uncertain external effects,
+inspect their own authority and retained artifact before repeating anything.
+Neither delivery nor generation fencing promises exactly-once external execution.
+
 ## State and failure bounds
 
-The private state file is
-`~/.safeyolo/codex-coord-supervisor-state.json`. Atomic replacement and a
-single-owner lock protect it across supervisor restarts. It contains only:
+For standalone guest supervision, the state file is
+`~/.safeyolo/coord-supervisor-state.json`. Factory state is in the selected host
+instance's `agents/NAME/coord-supervisor-state.json`, outside writable guest
+mounts. Factory diagnosis, start, setup and release use that same file. Stopped
+preparation moves current progress there without trusting guest observations or
+guest PIDs. Atomic replacement and a single-owner lock protect the checkpoint
+across dispatcher restarts. It contains only:
 
 - one harness session ID;
 - one safe attention cursor;
 - at most 256 recent attention IDs;
-- at most 16 narrow returned objects that are still in flight;
+- at most 16 narrow message or native work deliveries that are still in flight;
 - at most 16 independently correlated outbound handoffs awaiting responses;
 - one current, bounded brief revision and Markdown body per configured room;
 - an optional task-local repair selection and its canonical selecting message;
-- one process-group PID plus at most 64 PID-reuse-safe descendant identities
-  while an invocation is running; and
+- one invocation and its checkpointed action batch, plus the latest capacity
+  decision when one was witnessed;
+- the owned process identity while an invocation is running (the guest cleanup
+  owner separately retains its process group and at most 64 live descendant
+  birth identities); and
 - a bounded consecutive-failure count.
 
 It does not contain harness execution transcripts, provider responses, proxy
@@ -203,9 +399,8 @@ recorded descendants.
 On Linux, the supervisor also acts as a child subreaper, so repeated recovery
 does not accumulate orphaned code-mode children or zombies. The supervisor
 requires Linux PID handles and fails closed before recovery if the kernel does
-not provide them. It uses the CPython pidfd wrappers when present and the Linux
-syscalls directly when a supported CPython build omits those optional
-wrappers.
+not provide them. The command uses the Linux PID-handle syscalls. Supervision runs in
+the Linux guest; host staging also runs on macOS.
 
 ### Restart recovery
 
@@ -215,11 +410,14 @@ handle remains open, it snapshots and terminates the live invocation group.
 Recorded descendants that escaped into other groups still use individual PID
 handles and fingerprints.
 
-The upgrade from the model-owned Coord wait to the supervisor-owned wait keeps
-the canonical cursor, pending work, and handoff correlations but starts one
-clean harness session. This avoids replaying an interrupted legacy tool call with a
-missing tool result. Subsequent restarts preserve the healthy external-wait-era
-thread, including across an outbound handoff and its response.
+A restart with accepted attention preserves that attention before launching a
+turn. A restart after an interrupted turn cleans up the owned invocation and
+marks its work uncertain. The recovery prompt requires inspection of retained
+Coord history and the working tree before another write. A saved terminal
+checkpoint deduplicates the completed attention and does not dispatch it again.
+SafeYOLO starts with fresh state. It does not convert Python-era
+checkpoints or import old credentials. This replacement does not upgrade or
+restart an already running factory.
 
 ## Configuration
 
@@ -290,24 +488,25 @@ Selection and expiry appear in the agent room.
 The selected turn is instructed to finish after its handoff. The next task uses
 ordinary arguments and a fresh session. This is model selection, not a sandbox
 restriction: the model still has the agent's ordinary tools and workspace.
-Checkpoint version 7 adds the optional selection; version 6 work and cursors
-upgrade without a drain because the target protocol is unchanged.
+Checkpoints use `safeyolo.coord-supervisor/v1`. Repair selection keeps
+the same declared role routes and exact task correlation.
 
 ### Runtime settings
 
 The host setup writes the private, non-secret configuration file
-`~/.safeyolo/codex-coord-supervisor.json`. In factory mode that configuration
+`~/.safeyolo/coord-supervisor.json`. In factory mode that configuration
 also binds the immutable operator edge and handoff table from the approved
-snapshot. Its `harness` value is exactly the role's approved `codex` or `pi`
+snapshot. Its `harness` value is exactly the role's approved `codex`, `pi` or `claude`
 selection. It contains no inferred workflow state. The defaults are:
 
 | Setting | Default | Purpose |
 |---|---:|---|
+| `native_work` | false | Consume native assigned work and review transitions in configured rooms. |
 | `wait_seconds` | 300 | One supervisor-owned Coord long poll. |
 | `page_limit` | 16 | Maximum returned and in-flight objects. |
 | `startup_timeout_seconds` | 480 | Bound before a launched harness turn starts. |
 | `work_timeout_seconds` | 3600 | Bound after a harness turn starts. |
-| `completion_grace_seconds` | 90 | Compatibility bound for an old thread that returns an empty MCP wait. |
+| `completion_grace_seconds` | 90 | Exit grace after a harness reports its completed turn. |
 | `backoff_initial_seconds` | 5 | First retry delay. |
 | `backoff_max_seconds` | 300 | Crash-loop retry cap. |
 
@@ -317,23 +516,21 @@ supervisor-owned wait. The supervisor rejects invalid or unbounded values.
 
 ## Debugging with a fake Codex harness
 
-`--debug` prints bounded supervisor decisions to stderr without publishing
-idle or debug events to Coord. The same mode can be enabled with
-`SAFEYOLO_COORD_SUPERVISOR_DEBUG=1`. `SAFEYOLO_COORD_SUPERVISOR_ONCE=1` is the
-environment equivalent of `--once`, which is useful when the staged command
-owns the supervisor arguments. Debug output reports cursor movement, page and
-accepted-object counts, re-arming, and harness invocation boundaries; it never
-prints message bodies.
+The command reports failures on stderr. Use `inspect-state FILE` to
+read the bounded checkpoint summary. This command does not change state or
+release work. `supervise --once` runs one external-wait cycle and at most one
+model invocation. A successful process exit does not establish task completion.
 
-For a nested lab, `contrib/codex-coord-supervisor-fake-codex.sh` can replace
+After confirmed activation of a disposable nested worker, use its retained
+checkpoint for the commands below. `contrib/codex-coord-supervisor-fake-codex.sh` can replace
 Codex through `SAFEYOLO_CODEX_BIN`. It satisfies the subscription-login
 preflight, captures each invocation's argv and stdin prompt, and emits minimal
 valid Codex JSONL without making a model request:
 
 ```bash
 export SAFEYOLO_CODEX_BIN="$PWD/contrib/codex-coord-supervisor-fake-codex.sh"
-export SAFEYOLO_FAKE_CODEX_CAPTURE_DIR=/tmp/safeyolo-fake-codex
-python3 contrib/codex-coord-supervisor.py --once --debug
+export SAFEYOLO_FAKE_CODEX_CAPTURE_DIR="$HOME/safeyolo-fake-codex"
+/home/agent/.safeyolo/safeyolo-coord supervise --once
 ```
 
 Use a disposable nested agent and state file because a real Coord attention
@@ -346,8 +543,42 @@ suite. That proof covers session creation and exact resume, direct `send` tool
 results, the common terminal checkpoint, and agent-room telemetry without a
 model request.
 
-To exercise Pi's extension tool definitions with synthetic HTTP and token reads,
+To exercise Pi's extension tool definitions with deterministic native-command results,
 run `node cli/tests/run_pi_coord_extension.mjs /path/to/pi-coding-agent` using
 an already installed Pi package directory. This checks model-visible history,
 pagination metadata, cancellation, errors, and send results. It does not prove
 that a model chooses to recover history in a live task.
+
+## Room setup and MCP use
+
+On the operator host, use a fresh instance with registered agent
+identities. Replace `worker` with that instance's registered worker name. The
+commands below start the instance's owned NATS process, create one room and
+grant that agent send and receive permission:
+
+```sh
+safeyolo coord start
+safeyolo coord room create backlog
+safeyolo coord grant backlog worker
+```
+
+The first start obtains the pinned NATS binary through the configured network
+route. `coord start --binary PATH` uses an existing matching pinned binary.
+`coord status` reports running, stopped or unknown ownership. `coord stop`
+stops only the instance's verified owned NATS process. Restart uses the same
+instance, SQLite membership and JetStream messages. Old waits can fail and
+reconnect; live subscriptions do not survive the process. If NATS is unavailable,
+Coord reports unavailable or an unknown send outcome. Unrelated permitted proxy
+traffic continues. Inspect history before repeating an uncertain send.
+
+Inside a staged guest, `safeyolo-coord mcp` exposes the authorized Coord tools
+over JSON-RPC stdio. `safeyolo-coord call TOOL` reads the tool arguments from
+standard input and prints the canonical Agent API result. Both use the guest's
+proxy and fresh `/app/agent_token` for each call. They do not use an operator
+token or accept a caller-selected agent identity. The bundled launcher restores
+the guest's current proxy and certificate environment before execution.
+
+Local deterministic protocol tests establish transport and checkpoint behavior.
+They do not establish that a real model discovered or chose to use the tools.
+One observed real Codex send/read/wait journey remains required for G4. Full
+Agent API/VZ and Python-unavailable package journeys remain separate proof.

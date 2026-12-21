@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% if page.title %}{{ page.title | escape }}{% else %}{{ site.title | escape }}{% endif %}</title>
+<meta name="description" content="{% if page.description %}{{ page.description | escape }}{% else %}{{ site.description | escape }}{% endif %}">
+{% if page.agent_text %}
+{% assign markdown_url = page.url | append: 'index.md' %}
+{% assign section = page.url | split: '/' | slice: 1 | first %}
+{% assign agent_index = '/llms.txt' %}
+{% if section == 'how-it-works' or section == 'journey' %}
+{% assign agent_index = section | prepend: '/' | append: '/llms.txt' %}
+{% endif %}
+<link rel="alternate" type="text/markdown" href="{{ site.url | append: markdown_url | escape }}" data-agent-text>
+<link rel="describedby" href="{{ site.url | append: agent_index | escape }}">
+{% endif %}
+<link rel="icon" type="image/png" href="/assets/img/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/css/site.css">
+<script type="module" src="/assets/js/search.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-inner">
+    <a class="brand" href="/"><img src="/assets/img/safeyolo-mark.svg" alt="" width="40" height="20"><span>{{ site.brand }}</span></a>
+    <button id="open-search" type="button" aria-haspopup="dialog" hidden>
+      <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/></svg>
+      Search <kbd>/</kbd>
+    </button>
+    <nav class="nav" aria-label="Main">
+      <a href="/how-it-works/">How it works</a>
+      <a href="/journey/">Journey</a>
+      <a href="/cli/">CLI reference</a>
+      <a href="/dispatch/">Dispatch</a>
+      <a href="/#install">Install</a>
+      <a href="https://github.com/craigbalding/safeyolo">GitHub</a>
+    </nav>
+  </div>
+</header>
+{% include search.html %}
+{% if page.agent_text %}
+<aside class="wrap agent-text" aria-label="Agent-readable page">
+  <p>Sharing with an agent? <a href="{{ markdown_url | escape }}">Share this page as Markdown</a> or use the <a href="{{ agent_index | escape }}">agent documentation index</a>.</p>
+</aside>
+{% endif %}
+<main id="page-content"{% unless page.url == '/dispatch/' %} data-pagefind-body{% endunless %}>
+{% comment %}Give plain HTML headings links like those Kramdown creates for Markdown.{% endcomment %}
+{% assign sections = content | split: '<h2>' %}
+{% capture linked_content %}
+  {{ sections.first }}
+  {% for section in sections offset:1 %}
+    {% assign heading = section | split: '</h2>' | first %}
+    <h2 id="{{ heading | strip_html | slugify }}">{{ section }}
+  {% endfor %}
+{% endcapture %}
+{% if page.full_width or layout.full_width %}
+{{ linked_content }}
+{% else %}
+<article class="wrap prose{% if page.url == '/dispatch/' or page.dispatch_schema == 'safeyolo.dispatch/v1' %} dispatch-prose{% endif %}">
+{{ linked_content }}
+</article>
+{% endif %}
+</main>
+<footer class="foot">
+  <div class="wrap">
+{% include footer.html %}
+  </div>
+</footer>
+</body>
+</html>

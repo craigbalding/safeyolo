@@ -26,7 +26,8 @@ FULL_LANES = frozenset({"systrap", "kvm", "vz"})
 START_MARKER = "<!-- blackbox-cadence-contract:start -->"
 END_MARKER = "<!-- blackbox-cadence-contract:end -->"
 RUN_LANE_RE = re.compile(
-    r"(?:^|\s)(?:\./)?tests/blackbox/run-lane\.sh\s+"
+    r"(?:^|\s)(?:(?:\./)?tests/blackbox/(?:run-installed|run-lane)\.sh\s+|"
+    r"(?:\./)?\.venv/bin/python\s+tests/blackbox/retained_inputs\.py\s+run\s+--lane\s+)"
     r"(?P<lane>systrap|kvm|vz)(?:\s|$)",
 )
 
@@ -91,20 +92,20 @@ def scheduled_lanes_from_workflow(path: Path = WORKFLOW_PATH) -> dict[str, bool]
                         )
                     )
 
-        if lanes and job.get("if") is not None:
+        # Excluding merge notifications leaves the scheduled installed lane intact.
+        if lanes and job.get("if") not in (None, "github.event_name != 'workflow_run'"):
             raise ValueError(
                 f"{path}: scheduled lane job {job_name!r} has an unsupported "
                 "job-level if condition"
             )
         for lane in lanes:
-            if lane in scheduled:
-                raise ValueError(f"{path}: scheduled lane {lane!r} appears in multiple jobs")
-            scheduled[lane] = any(
+            publishes = any(
                 lane in name
                 and "tests/blackbox/artifacts/" in artifact_path
                 and _condition_is_always(condition)
                 for name, artifact_path, condition in artifact_specs
             )
+            scheduled[lane] = scheduled.get(lane, True) and publishes
 
     return scheduled
 
@@ -190,6 +191,11 @@ def contract_problems(
 
 def main() -> int:
     problems = contract_problems()
+    # Use the same section-to-driver mapping as execution and generation.
+    sys.path.insert(0, str(REPO_ROOT))
+    from tests.blackbox.catalogue import selector_problems
+
+    problems += selector_problems(REPO_ROOT)
     if not problems:
         return 0
     print("check-blackbox-cadence: documentation drifted from automation:", file=sys.stderr)

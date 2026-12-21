@@ -1,13 +1,21 @@
-# SafeYolo repository agents
+# SafeYOLO repository agents
 
-This file governs agents working on the SafeYolo repository. It complements,
-and does not replace, the [sandbox baseline](docs/AGENTS.md) that SafeYolo host
+This file governs agents working on the SafeYOLO repository. It complements,
+and does not replace, the [sandbox baseline](docs/AGENTS.md) that SafeYOLO host
 scripts stage into running agents.
+
+Keep `/tmp` for small, throwaway files; use disk-backed storage for repositories
+and large build or test artifacts, then clean them up.
 
 ## Security boundaries and operator policy
 
+For policy implementation and review, follow the
+[policy lifecycle contract](docs/policy-lifecycle.md). Distinguish durable
+configuration, activated authority, decision-time expiry and live state.
+Distinguish the agreed contract from remaining consumer migrations.
+
 Follow the existing [security model](SECURITY.md#security-model): the host and
-operator are trusted; agent code may be compromised. SafeYolo enforces sandbox
+operator are trusted; agent code may be compromised. SafeYOLO enforces sandbox
 isolation, explicit host mounts, mediated network access, agent identity,
 authorization, and credential protection. Do not weaken those boundaries.
 Within the operator-approved workspace and capabilities, support autonomous
@@ -50,6 +58,13 @@ substantive changes, briefly state the scope and show the proposed user workflow
 or resulting behaviour before implementation. Keep this proportional to the
 change; it is not a mandatory questionnaire or approval step. Match implementation
 and verification to the agreed effort, and flag material expansion early.
+
+For changes to operator journeys, both the implementation owner and independent
+reviewer must use the
+[operator-ux skill](cli/src/safeyolo/agent_context/skills/operator-ux/SKILL.md)
+to apply the [operator interaction contract](docs/operator-interaction-contract.md).
+This applies to native Factory and message assignments. Follow the skill from
+this checkout even if the harness does not select it automatically.
 
 Before committing, apply this necessity checklist to the diff:
 
@@ -117,28 +132,42 @@ work into a naming cleanup.
 
 ## Roles
 
-SafeYolo keeps implementation and independent acceptance separate:
+SafeYOLO keeps implementation and independent acceptance separate:
 
+- For native Factory assignments, follow the selected snapshot's role contract.
+  The maintained software contracts are in
+  [backlog-native](docs/factories/backlog-native-adoption.md). Native actions
+  use their named canonical mutations; do not add the message review loop below.
 - If assigned `You are the issue owner for #123. Work it through to a
   reviewable PR.`, read and follow the
-  [issue-owner contract](docs/agent-roles/issue-owner.md).
+  [message issue-owner contract](docs/agent-roles/issue-owner.md) when that
+  message workflow is selected.
 - If assigned `You are the independent reviewer for #123 / PR #456. Review it
   under the repository reviewer contract.`, read and follow the
-  [independent-reviewer contract](docs/agent-roles/independent-reviewer.md).
+  [message independent-reviewer contract](docs/agent-roles/independent-reviewer.md)
+  when that message workflow is selected.
 
 Do not silently combine these roles for the same change. The GitHub issue and
 its materially relevant discussion define the requested outcome and acceptance
 criteria; the selected role contract defines how the agent works.
 
 Existing repository documentation, [security boundaries](SECURITY.md), operator
-instructions, and SafeYolo sandbox instructions still apply. Identify the exact
+instructions, and SafeYOLO sandbox instructions still apply. Identify the exact
 branch and commit, and the PR when one exists, for work implemented or reviewed.
+
+If a PR changes `docs/assurance-map.toml`, Lens must explain and sign off on
+the map change before Relay may merge it. Follow the
+[assurance map review procedure](docs/assurance.md#review-an-assurance-map-change).
 
 ## Technical writing
 
+For releases and other multi-issue work, follow the
+[issue-planning guide](docs/issue-planning.md). Keep acceptance evidence in
+issues and comments. Use Project fields to show estimates and progress.
+
 For README, quickstart, and onboarding work, use the
 [readme-usability skill](cli/src/safeyolo/agent_context/skills/readme-usability/SKILL.md).
-It includes a reference for SafeYolo owner priorities.
+It includes a reference for SafeYOLO owner priorities.
 
 Apply the project [technical-writing rule and lossless review
 checklist](docs/technical-writing.md) to every authoritative prose change. Treat
@@ -155,18 +184,37 @@ to silence an alert.
 
 ## Acceptance tooling
 
-Use the [SafeYolo acceptance graph](cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.yaml)
+When a change needs a binary, put its source commit, the exact test command,
+the result and where Lens can find the binary in the PR's **Verification**
+section. Use the workers' shared path for a local build or the GitHub Actions
+artifact link for a hosted build. Record the source commit and binary SHA-256
+at build time. Keep that binary available for Lens; do not rebuild merely to
+produce review evidence. For test-only changes, reuse the binary when its build
+inputs still match and record the changed test's result. Follow
+[review evidence](docs/DEVELOPERS.md#review-evidence) for the existing build and
+test commands and the trusted factory check.
+
+Any agent creating or revising an acceptance test that a person will perform
+must use the [human-acceptance skill](cli/src/safeyolo/agent_context/skills/human-acceptance/SKILL.md)
+before drafting the steps and check the finished test against it before handoff.
+
+Use the [SafeYOLO acceptance graph](cli/src/safeyolo/agent_context/skills/safeyolo/references/graph/accept-safeyolo.yaml)
 to select tools and environments for the behavior under review. Its annotations
 explain how to obtain the tools and use them to create and run focused tests.
-Use the [SafeYolo acceptance tooling guidance](docs/DEVELOPERS.md#acceptance-tooling)
+Use the [SafeYOLO acceptance tooling guidance](docs/DEVELOPERS.md#acceptance-tooling)
 for the dependency inventories and focused Python complexity check. Factory
 contracts define the responsibilities; this repository supplies its specific
 tools, and the operator brief can bind their current resource locations.
+SafeYOLO's [review-tool procedures](docs/DEVELOPERS.md#independent-review-tools)
+and [repository publication bindings](docs/DEVELOPERS.md#repository-publication)
+apply to both protocols. Native reusable responsibilities do not embed these
+project-specific procedures.
 
 ## Coordination
 
-Repository agents using coord follow the SafeYolo
-[low-chatter work-coordination protocol](cli/src/safeyolo/agent_context/skills/safeyolo/references/coord.md):
-targeted handoffs are self-contained, and execution is silent between meaningful
-work-state transitions. The role contracts above specialise that generic
-protocol for the issue-owner / independent-reviewer loop.
+Repository agents using Coord first follow their selected native or message
+contract. The SafeYOLO
+[low-chatter work-coordination](cli/src/safeyolo/agent_context/skills/safeyolo/references/coord.md)
+guidance explains both entry points: native assignments use canonical mutations;
+message assignments use only their declared replies. Targeted handoffs are
+self-contained, and execution is silent between meaningful work transitions.

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SafeYolo host setup script for Claude Code.
 #
-# Runs on the host (macOS or Linux), as you, when `safeyolo agent add
-# <name> <folder> --host-script contrib/claude-host-setup.sh` is
+# Runs on the host (macOS or Linux), as you, when native `agent create
+# <name> --workspace <folder> --host-script contrib/claude-host-setup.sh` is
 # invoked. Stages host auth + user extensions into the agent's
 # persistent home, and writes the foreground command that installs claude-code
 # on first boot and runs it nag-free thereafter.
@@ -10,16 +10,26 @@
 # See contrib/HOST_SCRIPT_GUIDE.md for the contract.
 
 set -euo pipefail
+umask 077
+umask 077
 
-: "${SAFEYOLO_AGENT_NAME:?must be run via 'safeyolo agent add/run --host-script'}"
-: "${SAFEYOLO_AGENT_HOME:?must be run via 'safeyolo agent add/run --host-script'}"
+: "${SAFEYOLO_AGENT_NAME:?run via agent create/configure --host-script (see HOST_SCRIPT_GUIDE.md)}"
+: "${SAFEYOLO_AGENT_HOME:?run via agent create/configure --host-script (see HOST_SCRIPT_GUIDE.md)}"
 
 AGENT_HOME="$SAFEYOLO_AGENT_HOME"
-mkdir -p "$AGENT_HOME/.claude"
+mkdir -p "$AGENT_HOME"
 
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 # shellcheck source=lib/stage-safeyolo-context.sh
 . "$SCRIPT_DIR/lib/stage-safeyolo-context.sh"
+# shellcheck source=lib/stage-coord-native.sh
+. "$SCRIPT_DIR/lib/stage-coord-native.sh"
+stage_coord_native "$AGENT_HOME"
+if [ "${SAFEYOLO_CLAUDE_COPY_HOST_STATE:-1}" = 1 ]; then
+    "$coord_host" claude-state "$AGENT_HOME" "$HOME"
+else
+    "$coord_host" claude-state "$AGENT_HOME"
+fi
 
 # --- 1. Stage host Claude state (best-effort) ---------------------------------
 # Credentials + settings are the core "identity + prefs" bucket. User-authored
@@ -29,161 +39,30 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 # backups, session-env, shell-snapshots, statsig, cache, debug) is deliberately
 # NOT staged -- those are session-scope and would leak transcripts cross-agent.
 
-host_claude="$HOME/.claude"
-
-stage_file() {
-    local rel="$1"
-    if [ -f "$host_claude/$rel" ]; then
-        mkdir -p "$(dirname "$AGENT_HOME/.claude/$rel")"
-        cp "$host_claude/$rel" "$AGENT_HOME/.claude/$rel"
-    fi
-}
-
-stage_dir() {
-    local rel="$1"
-    if [ -d "$host_claude/$rel" ]; then
-        mkdir -p "$AGENT_HOME/.claude/$rel"
-        cp -R "$host_claude/$rel/." "$AGENT_HOME/.claude/$rel/" 2>/dev/null || true
-    fi
-}
-
-stage_file .credentials.json  # DOC: README.md, contrib/HOST_SCRIPT_GUIDE.md
-stage_file settings.json
-
-for d in plugins commands agents; do
-    stage_dir "$d"
-done
-
-# SafeYolo owns the `safeyolo` skill name in the sandbox. Copy the operator's
-# other Claude skills individually so a host-side skill with that name cannot
-# overwrite or collide with the managed SafeYolo skill on first or later runs.
-if [ -d "$host_claude/skills" ]; then
-    mkdir -p "$AGENT_HOME/.claude/skills"
-    while IFS= read -r -d '' host_skill; do
-        skill_name="$(basename "$host_skill")"
-        if [ "$skill_name" = "safeyolo" ]; then
-            echo "  Skipped host Claude skill 'safeyolo' (reserved by SafeYolo)" >&2
-            continue
-        fi
-        cp -R "$host_skill" "$AGENT_HOME/.claude/skills/" 2>/dev/null || true
-    done < <(find "$host_claude/skills" -mindepth 1 -maxdepth 1 -print0)
-fi
-
-# --- 2. Seed .claude.json with nag-free defaults ------------------------------
-# Minimum set of top-level keys Claude Code checks on launch. /workspace is a
-# guest-only path -- the user can't pre-trust it from the host because it
-# doesn't exist there -- so we set its entry explicitly.
-
-if command -v python3 >/dev/null 2>&1; then
-    python3 - "$AGENT_HOME/.claude.json" <<'PY'
-import json, os, sys
-path = sys.argv[1]
-data = {}
-# Preserve existing agent-side harness and MCP configuration on reapply.
-if os.path.exists(path):
-    try:
-        with open(path) as f:
-            data = json.load(f)
-    except (OSError, json.JSONDecodeError) as exc:
-        raise SystemExit(f"claude-host-setup: cannot update invalid {path}: {exc}")
-# Preserve identity keys from host's ~/.claude.json if present.
-host_json = os.path.expanduser("~/.claude.json")
-if os.path.exists(host_json):
-    try:
-        with open(host_json) as f:
-            host_data = json.load(f)
-        for k in (
-            "userID", "firstStartTime", "oauthAccount",
-            "migrationVersion",
-            "opusProMigrationComplete", "opus45MigrationComplete",
-            "sonnet45MigrationComplete", "sonnet1m45MigrationComplete",
-            "opusPlanMigrationComplete", "hasCompletedOnboarding",
-        ):
-            if k in host_data:
-                data[k] = host_data[k]
-    except (OSError, json.JSONDecodeError):
-        pass
-
-data["hasCompletedOnboarding"] = True
-projects = data.setdefault("projects", {})
-if not isinstance(projects, dict):
-    raise SystemExit(f"claude-host-setup: projects is not an object in {path}")
-workspace = projects.setdefault("/workspace", {})
-if not isinstance(workspace, dict):
-    raise SystemExit(
-        f"claude-host-setup: projects./workspace is not an object in {path}"
-    )
-workspace.update(
-    {
-        "hasTrustDialogAccepted": True,
-        "hasCompletedProjectOnboarding": True,
-        "hasClaudeMdExternalIncludesApproved": True,
-        "hasClaudeMdExternalIncludesWarningShown": True,
-    }
-)
-with open(path, "w") as f:
-    json.dump(data, f, indent=2)
-PY
-else
-    cat > "$AGENT_HOME/.claude.json" <<'JSON'
-{
-  "hasCompletedOnboarding": true,
-  "projects": {
-    "/workspace": {
-      "hasTrustDialogAccepted": true,
-      "hasCompletedProjectOnboarding": true,
-      "hasClaudeMdExternalIncludesApproved": true,
-      "hasClaudeMdExternalIncludesWarningShown": true
-    }
-  }
-}
-JSON
-fi
-
-# --- 3. Ensure settings.json enables bypass mode ------------------------------
-# --dangerously-skip-permissions alone is no longer sufficient in Claude Code
-# 2.x; the persistent setting is permissions.defaultMode. Merge rather than
-# overwrite so user-staged settings.json keeps its other keys.
-
-if command -v python3 >/dev/null 2>&1; then
-    python3 - "$AGENT_HOME/.claude/settings.json" <<'PY'
-import json, sys, os
-path = sys.argv[1]
-data = {}
-if os.path.exists(path):
-    try:
-        with open(path) as f:
-            data = json.load(f)
-    except (OSError, json.JSONDecodeError):
-        data = {}
-data["skipDangerousModePermissionPrompt"] = True
-perms = data.setdefault("permissions", {})
-perms["defaultMode"] = "bypassPermissions"
-with open(path, "w") as f:
-    json.dump(data, f, indent=2)
-PY
-fi
-
-# --- 4. Stage SafeYolo baseline + shared skill ------------------------------
+# --- 2. Stage SafeYolo baseline + shared skills -----------------------------
 # Keep SafeYolo's always-on baseline outside .claude/ so it cannot shadow the
-# user's CLAUDE.md. Link the shared on-demand skill into Claude's native path.
+# user's CLAUDE.md. Link the shared on-demand skills into Claude's native path.
 stage_safeyolo_context "$AGENT_HOME" claude
 
-# --- 5. Write the foreground command -----------------------------------------
-# Installs claude-code on first run and repairs an incomplete native install on
-# subsequent runs. On Alpine, Node comes from apk because mise may build Node
-# from source against musl; elsewhere we use mise. Appends the SafeYolo agent
+if [ "${SAFEYOLO_CLAUDE_COORD_SUPERVISOR:-0}" = "1" ]; then
+    "$coord_host" factory-stage \
+        "$AGENT_HOME/.safeyolo/coord-supervisor.json" \
+        "$AGENT_HOME/.safeyolo/AGENTS.md" \
+        "$SAFEYOLO_AGENT_NAME" "$SAFEYOLO_FACTORY_SNAPSHOT" "$SAFEYOLO_FACTORY_ROLE" claude
+fi
+
+# --- 3. Write the foreground command -----------------------------------------
+# Installs Claude's native release on first run and repairs an incomplete
+# installation on subsequent runs. Explicit npm selections retain the legacy
+# Node route. Appends the SafeYolo agent
 # baseline as system context. Detailed operations remain in the on-demand
-# safeyolo skill. Any args after `safeyolo agent run <name> -- ...`
+# safeyolo skill. Any args after `safeyolo agent start <name> -- ...`
 # come through as "$@".
 
 cat > "$AGENT_HOME/.safeyolo-command" <<'EOF'
 #!/usr/bin/env bash
 set -e
 
-: "${SAFEYOLO_CLAUDE_NODE_SPEC:=node@22}"
-: "${SAFEYOLO_CLAUDE_NPM_SPEC:=npm:@anthropic-ai/claude-code@latest}"
-: "${SAFEYOLO_CLAUDE_NPM_PACKAGE:=@anthropic-ai/claude-code@latest}"
 # Do not rely on a login shell or BASH_ENV here. Linux launches this file
 # through runsc exec, and /etc/environment may have reset PATH before this
 # child shell starts. Keep mise's persistent per-agent layout explicit so a
@@ -194,6 +73,71 @@ export MISE_CACHE_DIR="${MISE_CACHE_DIR:-$HOME/.mise/cache}"
 export MISE_OVERRIDE_CONFIG_FILENAMES="/etc/safeyolo/mise-project-config-disabled.toml"
 export MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES="none"
 export PATH="$HOME/.local/bin:$MISE_DATA_DIR/shims:${PATH}"
+
+if [ -z "${SAFEYOLO_CLAUDE_NPM_SPEC:-}${SAFEYOLO_CLAUDE_NPM_PACKAGE:-}" ]; then
+    : "${SAFEYOLO_CLAUDE_NATIVE_SPEC:=aqua:anthropics/claude-code@latest}"
+    : "${SAFEYOLO_MIN_RELEASE_AGE:=24h}"
+    if MISE_MINIMUM_RELEASE_AGE="$SAFEYOLO_MIN_RELEASE_AGE" \
+         mise settings get minimum_release_age >/dev/null 2>&1; then
+        export MISE_MINIMUM_RELEASE_AGE="$SAFEYOLO_MIN_RELEASE_AGE"
+    else
+        echo "claude-host-setup: mise cannot apply minimum_release_age=$SAFEYOLO_MIN_RELEASE_AGE; no delayed-deployment protection on this build" >&2
+    fi
+    sy_spec="$SAFEYOLO_CLAUDE_NATIVE_SPEC"
+    sy_tool="${sy_spec%@*}"
+    sy_target=""
+    sy_root="$(mise where "$sy_spec" 2>/dev/null)" || sy_root=""
+    sy_expected="$(mise latest --installed "$sy_spec" 2>/dev/null | tail -1)"
+    sy_running=""
+    if [ -n "$sy_root" ]; then
+        sy_running="$("$sy_root/claude" --version 2>/dev/null)" || sy_running=""
+    fi
+    if [ -z "$sy_root" ] || [ -z "$sy_expected" ] || [ "${sy_running%% *}" != "$sy_expected" ]; then
+        echo "SafeYolo: downloading or repairing native Claude Code." >&2
+        sy_target="$(mise latest "$sy_spec" 2>/dev/null | tail -1)"
+        if [ -n "$sy_target" ]; then
+            sy_spec="${sy_tool}@${sy_target}"
+        else
+            echo "claude-host-setup: could not resolve a remote version for $sy_spec; falling back to $sy_spec" >&2
+        fi
+        # Aqua verifies the upstream release digest before extraction. Force
+        # repair of an installed directory whose executable has gone missing.
+        mise use -g --force "$sy_spec" >&2
+        sy_root="$(mise where "$sy_spec")"
+        sy_expected="$sy_target"
+        if [ -z "$sy_expected" ]; then
+            sy_expected="$(mise latest --installed "$sy_spec" 2>/dev/null | tail -1)"
+        fi
+        sy_repaired="$("$sy_root/claude" --version)" || {
+            echo "claude-host-setup: native Claude Code installation is incomplete" >&2
+            exit 1
+        }
+        if [ -z "$sy_expected" ] || [ "${sy_repaired%% *}" != "$sy_expected" ]; then
+            echo "claude-host-setup: expected Claude $sy_expected after installing $sy_spec, but got $sy_repaired" >&2
+            exit 1
+        fi
+    fi
+    # Select this native executable even when a retained npm shim or unrelated
+    # command is earlier on PATH. Keep the user's other tools and config.
+    export PATH="$sy_root:$PATH"
+    # Keep mise's selected version authoritative unless the operator opts in
+    # to Claude's independent background updater.
+    export DISABLE_AUTOUPDATER="${DISABLE_AUTOUPDATER:-1}"
+    sy_running="$(claude --version)"
+    sy_running="${sy_running%% *}"
+    echo "claude-host-setup: claude $sy_running" >&2
+    sy_available="$sy_target"
+    if [ -z "$sy_available" ]; then
+        sy_available="$(mise latest "$sy_tool" 2>/dev/null | tail -1)"
+    fi
+    if [ -n "$sy_available" ] && [ "$sy_available" != "$sy_running" ]; then
+        echo "claude-host-setup: claude $sy_available is available; not upgrading automatically (run: mise use -g ${sy_tool}@${sy_available})" >&2
+    fi
+else
+# Explicit legacy npm selections keep their existing installation behavior.
+: "${SAFEYOLO_CLAUDE_NODE_SPEC:=node@22}"
+: "${SAFEYOLO_CLAUDE_NPM_SPEC:=npm:@anthropic-ai/claude-code@latest}"
+: "${SAFEYOLO_CLAUDE_NPM_PACKAGE:=@anthropic-ai/claude-code@latest}"
 
 # --- version policy ---------------------------------------------------------
 # Delayed deployment: do not pick up a release published minutes ago. Newer
@@ -215,28 +159,70 @@ fi
 sy_remote_version() { mise latest "$1" 2>/dev/null | tail -1; }
 sy_local_version()  { mise latest --installed "$1" 2>/dev/null | tail -1; }
 
+# Reuse a successful install lookup for this launch's update notice.
+sy_target=""
+
 # First-boot install. Tool installs live under persistent /home/agent. Validate
 # an existing command as well: mise 2026.7.12+ downloads npm optional
 # dependencies but denies lifecycle scripts by default, so Claude's placeholder
 # launcher can exist even though its postinstall did not place the native
 # binary.
 if ! command -v claude >/dev/null 2>&1 || ! claude --version >/dev/null 2>&1; then
+    echo "SafeYolo: downloading or repairing Claude Code and its required tools (first use can take several minutes)." >&2
     if [ -f /etc/alpine-release ]; then
         if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
             sudo -n apk add nodejs npm >&2
         fi
         npm install --global --prefix /home/agent/.local "$SAFEYOLO_CLAUDE_NPM_PACKAGE" >&2
     else
-        mise use -g "$SAFEYOLO_CLAUDE_NODE_SPEC" >&2
+        # A fresh legacy npm install uses mise's embedded npm installer, which
+        # can acquire Claude while Node downloads. Keep configured installs,
+        # overrides and prepared tools in their existing order. A failed
+        # capability lookup also uses that order.
+        sy_node_pid=""
+        if [ "$SAFEYOLO_CLAUDE_NODE_SPEC" = node@22 ] &&
+           [ "$SAFEYOLO_CLAUDE_NPM_SPEC" = npm:@anthropic-ai/claude-code@latest ] &&
+           [ "$SAFEYOLO_CLAUDE_NPM_PACKAGE" = @anthropic-ai/claude-code@latest ] &&
+           sy_configs="$(mise config ls --no-header 2>/dev/null)" &&
+           [ -z "$sy_configs" ] &&
+           sy_installed_node="$(mise ls --installed --no-header node 2>/dev/null)" &&
+           [ -z "$sy_installed_node" ] &&
+           [ "$(mise settings get npm.package_manager 2>/dev/null)" = auto ] &&
+           [ "$(mise settings get npm.shell_out 2>/dev/null)" = false ] &&
+           [ "$(mise settings get raw 2>/dev/null)" = false ]; then
+            mise install "$SAFEYOLO_CLAUDE_NODE_SPEC" >&2 &
+            sy_node_pid=$!
+            # Reap our acquisition on any early exit. Leave mise's verified
+            # downloads and completed installs available to a later retry.
+            trap 'wait "$sy_node_pid" || :' EXIT
+        else
+            mise use -g "$SAFEYOLO_CLAUDE_NODE_SPEC" >&2
+        fi
         sy_tool="${SAFEYOLO_CLAUDE_NPM_SPEC%@*}"
         sy_target="$(sy_remote_version "$sy_tool")"
         if [ -n "$sy_target" ]; then
             sy_spec="${sy_tool}@${sy_target}"
-            mise use -g --force "$sy_spec" >&2
+            if [ -n "$sy_node_pid" ]; then
+                sy_install_status=0
+                mise install --force "$sy_spec" >&2 || sy_install_status=$?
+                wait "$sy_node_pid" || sy_install_status=$?
+                trap - EXIT
+                [ "$sy_install_status" -eq 0 ] || exit "$sy_install_status"
+                # Configure both selected tools only after both acquisitions
+                # finish. Rebuild shared shims before the existing repair.
+                mise use -g "$SAFEYOLO_CLAUDE_NODE_SPEC" "$sy_spec" >&2
+            else
+                mise use -g --force "$sy_spec" >&2
+            fi
         else
             echo "claude-host-setup: could not resolve a remote version for" \
                  "$sy_tool; falling back to $SAFEYOLO_CLAUDE_NPM_SPEC" >&2
             sy_spec="$SAFEYOLO_CLAUDE_NPM_SPEC"
+            if [ -n "$sy_node_pid" ]; then
+                wait "$sy_node_pid"
+                trap - EXIT
+                mise use -g "$SAFEYOLO_CLAUDE_NODE_SPEC" >&2
+            fi
             mise use -g "$sy_spec" >&2
         fi
 
@@ -281,26 +267,40 @@ sy_tool="${SAFEYOLO_CLAUDE_NPM_SPEC%@*}"
 sy_running="$(sy_local_version "$sy_tool")"
 if [ -n "$sy_running" ]; then
     echo "claude-host-setup: claude $sy_running" >&2
-    sy_available="$(sy_remote_version "$sy_tool")"
+    sy_available="$sy_target"
+    if [ -z "$sy_available" ]; then
+        sy_available="$(sy_remote_version "$sy_tool")"
+    fi
     if [ -n "$sy_available" ] && [ "$sy_available" != "$sy_running" ]; then
         echo "claude-host-setup: claude $sy_available is available; not upgrading" \
              "automatically (run: mise use -g ${sy_tool}@${sy_available})" >&2
     fi
 fi
+fi
+
+# Authentication can still require Claude's supported interactive login.
+echo "SafeYolo: Claude Code is installed; opening the session. Sign in if Claude asks." >&2
 
 # Inject SafeYolo agent guide as system context (non-fatal if missing).
 args=(--dangerously-skip-permissions)
-if [ -f "$HOME/.safeyolo/AGENTS.md" ]; then
+if [ -n "${SAFEYOLO_LAB_STARTUP_FILE:-}" ]; then
+    # The Lab runner combines the baseline, startup instructions and objective.
+    args+=(--append-system-prompt-file "$SAFEYOLO_LAB_STARTUP_FILE")
+elif [ -f "$HOME/.safeyolo/AGENTS.md" ]; then
     args+=(--append-system-prompt "$(cat "$HOME/.safeyolo/AGENTS.md")")
 fi
 
-exec claude "${args[@]}" "$@"
+exec "$HOME/.safeyolo/safeyolo-coord" client-exec claude -- claude "${args[@]}" "$@"
 EOF
 chmod +x "$AGENT_HOME/.safeyolo-command"
 
+if [ "${SAFEYOLO_CLAUDE_COORD_SUPERVISOR:-0}" = "1" ]; then
+    install -m 0755 "$AGENT_HOME/.safeyolo-command" "$AGENT_HOME/.safeyolo-interactive-command"
+    "$coord_host" supervised-launcher "$AGENT_HOME/.safeyolo-command" claude
+fi
+
 # --- 6. Stage and register the coord MCP server ------------------------------
-# This runs after the foreground command is written so the shared bootstrap can
-# inject its guarded dependency setup immediately before the harness exec.
-"$SCRIPT_DIR/coord-mcp-bootstrap.sh" --home "$AGENT_HOME" --harness claude
+# Reuse the checked runtime staged before Claude state and shared context.
+stage_coord_mcp "$AGENT_HOME" claude
 
 echo "claude-host-setup: $SAFEYOLO_AGENT_NAME ready at $AGENT_HOME"

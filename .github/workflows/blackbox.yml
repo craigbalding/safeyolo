@@ -1,79 +1,268 @@
-name: Blackbox Tests — systrap
+name: Nightly native blackbox
 
-# The GitHub-hosted lane deliberately proves gVisor's no-KVM fallback.
+# The GitHub-hosted Linux lanes deliberately prove gVisor's no-KVM fallback.
 # Hardware-backed lanes run through the same tests on the KVM VPS and a
 # physical Apple Silicon Mac mini (VZ); see tests/blackbox/README.md.
 #
-# BB is intentionally not a per-PR check. A nightly run coalesces the day's
-# changes on the default branch, and workflow_dispatch permits any trusted ref
-# to be tested before merge or release.
+# Builds run in separate producers. BB is not a per-PR check. Each run tests
+# retained default-branch artifacts and records their age and the controller
+# source separately. Dispatch can pin a production run and a staged index.
 
 on:
+  workflow_run:
+    workflows: [Native proxy contracts]
+    types: [completed]
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
+    inputs:
+      host_run:
+        description: Optional exact default-branch production run
+        type: string
+      guest_index:
+        description: Optional exact completed staged guest index (sha256:DIGEST)
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  group: blackbox-systrap-${{ github.ref }}
+  group: blackbox-native-${{ github.ref }}-${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || 'installed' }}
   cancel-in-progress: false
 
 jobs:
-  systrap:
-    name: Full BB — Linux systrap
+  merge-scope:
+    name: Check native merge smoke scope
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      SAFEYOLO_RUNSC_DEBUG: "1"
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/proxy-rust.yml'
+    outputs:
+      skip_merge_smoke: ${{ steps.scope.outputs.skip_merge_smoke }}
+    steps:
+      - name: Read the completed native push scope
+        id: scope
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PUSH_RUN: ${{ github.event.workflow_run.id }}
+          PUSH_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          if ! skip_merge_smoke=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PUSH_RUN/attempts/$PUSH_ATTEMPT/jobs?per_page=100" \
+            --jq 'def passed_step($name):
+                    [(.steps // [])[] | select(.name == $name)] | length == 1 and .[0].conclusion == "success";
+                  def passed_process($platforms):
+                    [.jobs[] | select(.name | startswith("Native CLI and host process contracts ("))] as $process |
+                    ($process | map(.name) | sort) ==
+                      ($platforms | map("Native CLI and host process contracts (" + . + ")") | sort) and
+                    all($process[]; .conclusion == "success" and
+                        passed_step("Run changed public CLI and host assertions"));
+                  passed_process(["ubuntu-latest"]) as $linux_process |
+                  passed_process(["ubuntu-latest", "macos-latest"]) as $both_process |
+                  [.jobs[] | select(.name == "Select affected native builds and tests")] as $selector |
+                  [.jobs[] | select(.name == "Affected proxy control contracts")] as $policy |
+                  [.jobs[] | select(.name == "Guest archive verifier contracts")] as $verifier |
+                  [.jobs[] | select(.name == "Linux host gateway tests")] as $gateway |
+                  [.jobs[] | select(.name == "Operator CLI component contracts")] as $cli_component |
+                  ["Test budget enforcement and Agent API boundaries", "Test the affected circuit implementation",
+                   "Test circuit enforcement, reload and recovery against the built proxy",
+                   "Test the affected policy implementation",
+                   "Test native policy matching and gateway boundaries"] as $names |
+                  [($policy[0].steps // [])[] | select(.name as $name | $names | index($name))] as $checks |
+                  ($selector | length == 1) and $selector[0].conclusion == "success" and
+                  ($selector[0] | passed_step("Static publication needs no native smoke") or
+                   passed_step("Queued validation workflow changes need no installed merge smoke") or
+                   (passed_step("Operator CLI fixture changes need no installed merge smoke") and
+                    ($cli_component | length == 1) and $cli_component[0].conclusion == "success" and
+                    ($cli_component[0] | passed_step("Test the operator CLI component fixtures"))) or
+                   (passed_step("Gateway fixture changes need no installed merge smoke") and
+                    ($gateway | length == 1) and $gateway[0].conclusion == "success" and
+                    ($gateway[0] | passed_step("Test the Linux host gateway"))) or
+                   (passed_step("Guest verifier changes need no installed merge smoke") and
+                    ($verifier | length == 1) and $verifier[0].conclusion == "success" and
+                    ($verifier[0] | passed_step("Build and test the guest archive verifier") and
+                     passed_step("Check OCI layout verification and extraction"))) or
+                   ($linux_process and passed_step("Linux process tests need no installed merge smoke") and
+                    (passed_step("Linux and macOS process tests need no installed merge smoke") | not)) or
+                   ($both_process and passed_step("Linux and macOS process tests need no installed merge smoke") and
+                    (passed_step("Linux process tests need no installed merge smoke") | not)) or
+                   (($names | length) as $required |
+                    passed_step("Focused policy needs no installed merge smoke") and
+                    ($policy | length == 1) and $policy[0].conclusion == "success" and
+                    ((passed_step("Matching policy requires native boundary proof") | not) or
+                     ($policy[0] | passed_step("Test native policy matching and gateway boundaries"))) and
+                    ($checks | length == $required and (map(.name) | unique | length == $required) and
+                     all(.[]; .conclusion == "success" or .conclusion == "skipped") and
+                     any(.[]; .conclusion == "success"))))'); then
+            echo 'Cannot verify merge scope. Keep native merge smoke.' >&2
+            skip_merge_smoke=false
+          fi
+          printf 'skip_merge_smoke=%s\n' "$skip_merge_smoke" >> "$GITHUB_OUTPUT"
 
+  claude-event:
+    name: Record trusted Claude invocation
+    runs-on: ubuntu-24.04
+    needs: merge-scope
+    if: >-
+      !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name != 'workflow_run' ||
+       (needs.merge-scope.result == 'success' && needs.merge-scope.outputs.skip_merge_smoke != 'true'))
+    steps:
+      - name: Write nonsecret event operands
+        env:
+          HOST_RUN: ${{ inputs.host_run }}
+          GUEST_INDEX: ${{ inputs.guest_index }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          event = json.loads(pathlib.Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+          kind = os.environ['GITHUB_EVENT_NAME']
+          parent = event.get('workflow_run', {})
+          request = {
+              'trigger': {'schedule': 'nightly', 'workflow_dispatch': 'manual', 'workflow_run': 'merge'}[kind],
+              'ref': os.environ['GITHUB_REF'],
+              'source_revision': parent.get('head_sha') if kind == 'workflow_run' else None,
+              'push_run': parent.get('id') if kind == 'workflow_run' else None,
+              'host_run': os.environ.get('HOST_RUN') or None,
+              'guest_index': os.environ.get('GUEST_INDEX') or None,
+              'event_run': int(os.environ['GITHUB_RUN_ID']),
+              'event_attempt': int(os.environ['GITHUB_RUN_ATTEMPT']),
+          }
+          pathlib.Path('claude-event.json').write_text(json.dumps(request) + '\n')
+          PY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: claude-event-${{ github.run_attempt }}
+          path: claude-event.json
+          retention-days: 30
+          if-no-files-found: error
+
+  systrap:
+    if: github.event_name != 'workflow_run'
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    name: Installed guest sections and host continuity — Linux systrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
+        with:
+          persist-credentials: false
       - name: Install uv
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.9.24"
           prune-cache: true
-
-      - name: Set up Python
-        run: uv python install 3.13
-
-      # SafeYolo's rootless mapping deliberately fixes sandbox uid 0 at host
-      # uid 100000 so rootfs ownership, KVM ACLs, and identity evidence agree.
-      # Hosted images may allocate runner's default subordinate range elsewhere;
-      # add the required range explicitly on this ephemeral single-job VM.
-      - name: Provision SafeYolo subordinate IDs
+      - name: Prepare test instruments
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          has_range() {
-            awk -F: -v user="$USER" '
-              $1 == user && $2 <= 100000 && ($2 + $3) >= 165536 { found = 1 }
-              END { exit !found }
-            ' "$1"
-          }
-
-          if ! has_range /etc/subuid; then
-            sudo usermod --add-subuids 100000-165535 "$USER"
+          uv sync --frozen --group dev --python 3.13
+          scripts/install_oras.sh "$RUNNER_TEMP/test-tools"
+          printf '%s\n' "$RUNNER_TEMP/test-tools" >> "$GITHUB_PATH"
+      - name: Prepare the supported systrap host
+        run: |
+          tests/blackbox/prepare-retained-systrap-host.sh
+      - name: Freeze and download retained inputs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOST_RUN: ${{ inputs.host_run }}
+          GUEST_INDEX: ${{ inputs.guest_index }}
+          RETRY_ELIGIBLE: ${{ github.event_name == 'schedule' }}
+        run: |
+          options=()
+          if [[ -n $HOST_RUN ]]; then options+=(--host-run "$HOST_RUN"); fi
+          if [[ -n $GUEST_INDEX ]]; then options+=(--guest-index "$GUEST_INDEX"); fi
+          if [[ $RETRY_ELIGIBLE == true ]]; then options+=(--retry-eligible); fi
+          .venv/bin/python scripts/select_blackbox_artifacts.py --platform linux-amd64 \
+            --output "$RUNNER_TEMP/selection" "${options[@]}"
+      - name: Run retained installed sections
+        env:
+          SAFEYOLO_RUNSC_DEBUG: "1"
+        run: |
+          .venv/bin/python tests/blackbox/retained_inputs.py run --lane systrap --yes \
+            --selection "$RUNNER_TEMP/selection/selection.json" \
+            --artifacts tests/blackbox/artifacts/systrap
+      - name: Retain digest-bound installed guest result
+        if: ${{ always() && !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPORTS: tests/blackbox/artifacts/systrap
+        run: |
+          if [[ -f "$REPORTS/selection.json" ]]; then
+            printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+            .venv/bin/python scripts/guest_release.py record-smoke --reports "$REPORTS" \
+              --gate-url "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
           fi
-          if ! has_range /etc/subgid; then
-            sudo usermod --add-subgids 100000-165535 "$USER"
-          fi
-
-          grep -F "$USER:" /etc/subuid
-          grep -F "$USER:" /etc/subgid
-
-      - name: Install, bootstrap, and run full systrap BB
-        run: ./tests/blackbox/run-lane.sh systrap --verbose
-
-      - name: Upload platform evidence and failure logs
+      - name: Upload reports and failed attempts
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: blackbox-systrap-${{ github.run_id }}
+          name: blackbox-systrap-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
-            tests/blackbox/artifacts/
-            ~/.safeyolo-test/logs/
-            /tmp/runsc-*.log
-          retention-days: 7
+            ${{ runner.temp }}/selection/selection.json
+            tests/blackbox/artifacts/**/*.json
+            tests/blackbox/artifacts/**/*.xml
+          retention-days: 30
+          if-no-files-found: warn
+
+  macos-package:
+    if: github.event_name != 'workflow_run'
+    name: Installed host package — GitHub macOS
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.9.24"
+          prune-cache: true
+      - name: Prepare test instruments
+        run: |
+          uv sync --frozen --group dev --python 3.13
+          brew install oras
+      - name: Prepare macOS loopback test origin
+        run: |
+          sudo -n /sbin/ifconfig lo0 alias 127.0.0.2
+          /sbin/ifconfig lo0 | grep -F '127.0.0.2'
+      - name: Freeze and download retained inputs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOST_RUN: ${{ inputs.host_run }}
+          GUEST_INDEX: ${{ inputs.guest_index }}
+        run: |
+          options=()
+          if [[ -n $HOST_RUN ]]; then options+=(--host-run "$HOST_RUN"); fi
+          if [[ -n $GUEST_INDEX ]]; then options+=(--guest-index "$GUEST_INDEX"); fi
+          .venv/bin/python scripts/select_blackbox_artifacts.py --platform darwin-arm64 \
+            --output "$RUNNER_TEMP/selection" "${options[@]}"
+      - name: Run retained installed sections
+        env:
+          SAFEYOLO_RUNSC_DEBUG: "1"
+        run: |
+          .venv/bin/python tests/blackbox/retained_inputs.py run --lane package \
+            --selection "$RUNNER_TEMP/selection/selection.json" \
+            --artifacts tests/blackbox/artifacts/macos-package
+      - name: Upload reports and failed attempts
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: blackbox-macos-package-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/selection/selection.json
+            tests/blackbox/artifacts/**/*.json
+            tests/blackbox/artifacts/**/*.xml
+          retention-days: 30
           if-no-files-found: warn

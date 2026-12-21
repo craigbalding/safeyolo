@@ -5,6 +5,24 @@ on:
     branches: [master, main]
     paths:
       - "site/**"
+      - "website/**"
+      - "scripts/assemble_site.sh"
+      - "scripts/site_reference.py"
+      - "proxy/operator-cli.json"
+      - "proxy/operator_cli_codegen.rs"
+      - "proxy/src/operator_cli/**"
+      - "!proxy/src/operator_cli/src/operator_output.rs"
+      - "!proxy/src/operator_cli/tests/**"
+      - "proxy/src/dispatch/**"
+      - "proxy/python-json/**"
+      - "proxy/src/inspection/**"
+      - "proxy/data/host_names/**"
+      - "tools/site/Cargo.toml"
+      - "tools/site/Cargo.lock"
+      - "proxy/rust-toolchain.toml"
+      - "scripts/cargo_with_space.sh"
+      - "scripts/rust_cache_command.sh"
+      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
@@ -20,22 +38,85 @@ jobs:
   build:
     name: Validate and build
     runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      SAFEYOLO_CARGO_SPACE_POLL_SECONDS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && 2 || 1 }}
+      - name: Require a complete classified change
+        id: classify-change
+        if: github.event_name == 'push'
+        env:
+          BASE: ${{ github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: |
+          if [[ -n "$BASE" ]] && ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$BASE"
+          fi
+          selection=$(python3 scripts/select_ci_checks.py --event push \
+            --base "$BASE" --head "$HEAD" --output /dev/null)
+          native_workflow_changed=$(python3 -c 'import json,sys; print(str(json.load(sys.stdin)["native_workflow_changed"]).lower())' <<< "$selection")
+          printf 'native_workflow_changed=%s\n' "$native_workflow_changed" >> "$GITHUB_OUTPUT"
+          if [ "$native_workflow_changed" != true ]; then
+            python3 scripts/select_ci_checks.py --event push \
+              --base "$BASE" --head "$HEAD" --output /dev/null --native-paths /dev/null
+          fi
+      - name: Install uv for native workflow classification
+        if: steps.classify-change.outputs.native_workflow_changed == 'true'
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.9.24"
+          enable-cache: false
           prune-cache: true
-      - run: uv python install 3.12
-      - run: uv sync --frozen
+      - name: Classify changed native workflow inputs
+        if: steps.classify-change.outputs.native_workflow_changed == 'true'
+        env:
+          BASE: ${{ github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: >-
+          uv run --frozen --python 3.12 --only-group ci-selection python
+          scripts/select_ci_checks.py --event push --base "$BASE" --head "$HEAD"
+          --output /dev/null --native-paths /dev/null
+      - name: Install the pinned Rust toolchain
+        working-directory: proxy
+        run: |
+          rustup show active-toolchain
+          printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
+          workspaces: tools/site -> target
+          shared-key: development-dispatch
+          cache-bin: false
+      - name: Build the site validation and reference tool
+        env:
+          # rust-cache disables incremental compilation during restore.
+          CARGO_INCREMENTAL: "1"
+          SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
+        run: scripts/cargo_with_space.sh build --profile dev --manifest-path tools/site/Cargo.toml --locked --bin safeyolo-site
       - name: Validate publication tree
-        run: uv run python scripts/check_dispatch_site.py
+        run: tools/site/target/debug/safeyolo-site check-site
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+      - name: Assemble website, Dispatch and CLI reference
+        run: |
+          tools/site/target/debug/safeyolo-site cli-reference > "$RUNNER_TEMP/cli-reference.html"
+          scripts/assemble_site.sh ./_assembled_site "$RUNNER_TEMP/cli-reference.html"
       - uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1.0.13
         with:
-          source: ./site
+          source: ./_assembled_site
           destination: ./_site
           future: true
+      - name: Generate agent-readable page versions
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pandoc
+          # The Jekyll Docker action can create directories owned by root.
+          sudo chown -R "$(id -u):$(id -g)" ./_site
+          python3 scripts/site_reference.py agent-text ./_site
+      - name: Index public pages for search
+        run: npx --yes pagefind@1.6.0 --site ./_site
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: ./_site

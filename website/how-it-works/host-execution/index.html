@@ -1,0 +1,75 @@
+---
+layout: explainer
+full_width: true
+permalink: /how-it-works/host-execution/
+title: Remote machines · How SafeYOLO works
+description: A small standalone executor on the target machine runs only the operations you adopted, signed by your SafeYOLO instance and bound to one agent run and one task.
+part_name: Remote machines
+headline: Run named operations on other machines, without handing out SSH
+lede: A small standalone executor on the target machine runs only the operations you adopted, signed by your SafeYOLO instance and bound to one agent run and one task.
+lit: host-execution checkpoint
+docs:
+- title: Deploy host operations
+  url: https://github.com/craigbalding/safeyolo/blob/master/docs/host-operations.md
+- title: Host execution contract
+  url: https://github.com/craigbalding/safeyolo/blob/master/docs/host-execution-contract.md
+claims:
+- BB-38  # host-operation authority and native execution
+---
+<h2>Follow one operation</h2>
+<figure class="mx-fig">
+<svg viewBox="0 0 400 560" role="img" aria-label="An agent asks to run an adopted operation on a named target. Your SafeYOLO checks the agent's current run, activated task and policy, then signs with a host-held key. The target independently checks issuer trust, adopted operation, authority and budgets. Native execution follows that platform's disclosed limits; Windows Job Objects do not confine files, registry or network. The target retains a lifecycle receipt and output evidence.">
+  <defs><marker id="hea" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a85"/></marker></defs>
+  <rect class="box" x="8" y="8" width="384" height="66" rx="12" stroke-dasharray="6 4"/>
+  <text x="24" y="34" class="b" font-size="15">Agent sandbox</text>
+  <text x="24" y="58" font-size="13.5">"run disk-report on build-01", typed arguments</text>
+  <path class="flow" d="M200 76 L200 100" stroke="#8a8a85" marker-end="url(#hea)"/>
+  <rect class="host" x="8" y="104" width="384" height="170" rx="14"/>
+  <text x="24" y="130" class="b" font-size="15">Your SafeYOLO</text>
+  <rect class="gate" x="24" y="142" width="352" height="74" rx="10"/>
+  <text x="40" y="166" class="gate-t" font-size="14">Checks the agent's current run,</text>
+  <text x="40" y="186" class="gate-s" font-size="13">the task you activated, policy, challenges</text>
+  <text x="40" y="204" class="gate-s" font-size="13">and any independent check</text>
+  <rect class="key" x="24" y="224" width="352" height="40" rx="10"/>
+  <text x="40" y="249" class="key-t" font-size="13.5">Signs it. The signing key never enters a sandbox.</text>
+  <path class="flow" d="M200 276 L200 306" stroke="#8a8a85" marker-end="url(#hea)"/>
+  <text x="210" y="296" font-size="12.5" class="muted">protected transport</text>
+  <rect class="host" x="8" y="310" width="384" height="242" rx="14"/>
+  <text x="24" y="336" class="b" font-size="15">Target: build-01</text>
+  <text x="180" y="336" font-size="12.5" class="muted">Linux, macOS or Windows</text>
+  <rect class="gate" x="24" y="348" width="352" height="94" rx="10"/>
+  <text x="40" y="372" class="gate-t" font-size="14">safeyolo-host-executor checks</text>
+  <text x="40" y="394" class="gate-s" font-size="13">your instance's key is enrolled here</text>
+  <text x="40" y="412" class="gate-s" font-size="13">the operation is adopted, not made up</text>
+  <text x="40" y="430" class="gate-s" font-size="13">within this target's ceilings and budgets</text>
+  <rect class="box" x="24" y="452" width="170" height="88" rx="10"/>
+  <text x="38" y="476" class="b" font-size="14">Native execution</text>
+  <text x="38" y="496" font-size="12.5">bubblewrap, Seatbelt</text>
+  <text x="38" y="514" font-size="12.5">or Job Objects</text>
+  <rect class="box" x="206" y="452" width="170" height="88" rx="10"/>
+  <text x="220" y="476" class="b" font-size="14">Records it</text>
+  <text x="220" y="496" font-size="12.5">ledger of what ran,</text>
+  <text x="220" y="514" font-size="12.5">for whom, and the</text>
+  <text x="220" y="532" font-size="12.5">output's digest</text>
+</svg>
+</figure>
+<ol class="mx-steps">
+<li><h3>Discover</h3><p>The agent lists the target's adopted operations and their current revisions. Seeing an operation is not permission to run it.</p></li>
+<li><h3>Propose</h3><p>It selects one operation, typed arguments and the discovered revisions. The target returns the normalised call, effective budgets, expiry, assessment digest and network disclosure. A proposal reserves no budget and grants no approval. An empty network disclosure leaves native network assessment unknown.</p></li>
+<li><h3>Invoke</h3><p>It invokes with that exact assessment digest and the same validity inputs. The target rechecks authority and budgets at admission; changed relevant inputs require another proposal. The agent retains the original request ID and returned job ID.</p></li>
+<li><h3>Read, or cancel</h3><p>The agent reads the job and a bounded output range. To cancel, it supplies the observed job revision, then inspects the subsequent receipt to see whether execution stopped. After a missing invocation or cancellation reply, it inspects the retained result before retrying an effect whose outcome is uncertain.</p></li>
+</ol>
+<p>The signed request uses authenticated HTTPS or an explicitly adopted protected local transport. The issuer checks the selected endpoint; the target independently enforces its own authority. Native confinement and cleanup limits differ by platform, as described below and in the host-execution contract.</p>
+<h2>A target that knows its limits</h2>
+<p><code>safeyolo-host-executor</code> runs on the target: Linux, macOS or Windows. It needs no full SafeYOLO installation. The target enrols the issuing instance's keys, sets scope ceilings and budgets, and keeps a ledger of what ran.</p>
+<h2>Signed, bound and versioned</h2>
+<p>Under the <code>safeyolo.host-execution/v1</code> contract, your SafeYOLO instance invokes adopted, versioned operations on a named target. Each request is bound to an authenticated agent run and an operator task you activated. The signing keys stay with your instance; the agent never holds them.</p>
+<h2>Bounded on each platform</h2>
+<p>On Linux, operations run under bubblewrap, with selected writable paths and network authority. On macOS, they run under a Seatbelt profile that child processes inherit. On Windows, Job Objects bound memory, processes, output and time.</p>
+<h2>Agents can propose, owners adopt</h2>
+<p>An agent can prepare first trust and propose new task code. The target's owner and your policy qualify and adopt those changes. Discovery and proposals cannot raise a ceiling or enrol an issuer.</p>
+<p>Platform qualification of this integration is tracked in <a href="https://github.com/craigbalding/safeyolo/issues/1669">#1669</a>.</p>
+<div class="guarantees">
+<div><h3>What this gives you</h3><ul><li>Real work on real machines, without SSH keys in a sandbox</li><li>Only the operations you adopted, within ceilings the target sets</li><li>A ledger on the target of what ran and for whom</li></ul></div>
+<div class="no"><h3>What it does not do</h3><ul><li>Run arbitrary commands an agent makes up</li><li>Let a proposal widen its own authority</li><li>Confine files, registry or network on Windows: those come from the workload account's permissions</li></ul></div>
+</div>

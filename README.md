@@ -1,164 +1,145 @@
-# SafeYolo
+# SafeYOLO
 
-SafeYolo runs coding agents in isolated Linux sandboxes with controlled network
-and service access. Give agents guest-local root to install tools, run browsers,
-start services, and debug code within the workspace and permissions you choose.
-They use ordinary command-line tools, libraries, and web services.
+SafeYOLO lets coding agents build, test and debug software with fewer
+interruptions inside isolated Linux sandboxes. Share a project directory and
+let the agent install tools, run commands, start services and use browsers.
+You choose its file, network and service access. Works with Claude Code,
+OpenAI Codex, Pi and other coding agents.
 
-Works with Claude Code, OpenAI Codex, and other coding agents.
+The agent can have root inside its sandbox, without root on your host.
+Writable shared files are real host data: the agent can change or delete them.
+Use the terminal on a workstation or headless server; the Mac GUI is optional.
 
 [![CI](https://github.com/craigbalding/safeyolo/actions/workflows/ci.yml/badge.svg)](https://github.com/craigbalding/safeyolo/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/craigbalding/safeyolo/badge)](https://scorecard.dev/viewer/?uri=github.com/craigbalding/safeyolo)
-[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/11693/badge)](https://www.bestpractices.dev/projects/11693)
 [![CodeQL](https://github.com/craigbalding/safeyolo/actions/workflows/codeql.yml/badge.svg)](https://github.com/craigbalding/safeyolo/actions/workflows/codeql.yml)
 
 ## What you get
 
-- **An isolated workspace:** hardware-backed Linux microVMs on macOS, rootless
-  gVisor on Linux. Each agent has its own sandbox and persistent home.
-- **Controlled network access:** sandboxes have no external network interface.
-  Traffic goes through SafeYolo's host proxy, with per-agent policies for hosts,
-  approvals, rate budgets, and service capabilities.
-- **Protected service credentials:** the service gateway keeps vaulted credentials
-  on the host and injects them into authorized requests. Credential guards
-  control where detected secrets can be sent.
-- **Visible work:** inspect live HTTP(S) traffic, open sandboxed browser and desktop
-  previews, and optionally share these operator views over Tailscale.
-- **Limits and evidence:** rate budgets, circuit breakers, and loop detection
-  contain runaway requests. Audit logs and queryable traffic records preserve
-  request history and test context. Agents can inspect their policy and block
-  reasons to resolve problems.
+- A separate sandbox and persistent home for each agent: hardware-backed Linux
+  microVMs on Apple Silicon macOS, rootless gVisor on Linux. See
+  [storage capacity and use](docs/microvm-architecture.md#persistence) for how
+  root, home and workspace use disk space.
+- Mediated network access with per-agent host policies, approvals, rate budgets
+  and service capabilities. Sandboxes have no external network interface.
+- Host-owned service credentials and scoped credential enforcement. A network
+  permission does not grant permission to send a credential.
+- Operator commands for traffic, approvals, logs and diagnosis, with
+  scoped exports and capture/retention limits. Commander provides the Mac GUI.
+- Tools for experiments and agent coordination.
 
-SafeYolo is **pre-v1** and currently installed from source. It builds on
-[mitmproxy](https://mitmproxy.org/), with microVM patterns informed by
-[Shuru](https://github.com/superhq-ai/shuru/).
+SafeYOLO is pre-v1. Use the installer below; published Python CLI packages
+belong to the earlier product.
 
-## Quick Start
+**Install preview:** Edited Ubuntu 24.04 AMD64 walkthrough with Codex and an
+existing host login.
+Install SafeYOLO and get your first agent running in less than a minute.
 
-### 1. Install on your host
+![SafeYOLO installation preview: download, review access, and open Codex](docs/media/install-preview.gif)
 
-Use your normal account on the Mac or Linux machine that will run SafeYolo.
-Install [uv](https://docs.astral.sh/uv/) first. Its tool directory, normally
-`~/.local/bin`, must be on your `PATH`; the installer selects a supported Python
-interpreter automatically.
+[Terminal walkthrough (.cast)](docs/media/install-preview.cast)
 
-| Host | Requirements |
-| --- | --- |
-| macOS | Apple Silicon (M1+), Command Line Tools, Lima, and tmux. For Homebrew, use `brew install lima tmux`. |
-| Linux | x86_64 or arm64. Bootstrap checks build dependencies and configures the gVisor runtime. |
+## Quick start
 
-The commands below install the CLI, initialize `~/.safeyolo/`, and build the
-platform's guest artifacts. On Linux, missing build packages cause bootstrap
-to print an installation command and stop. Run the printed command, then rerun
-`safeyolo bootstrap`. Runtime setup explains any privileged changes before
-using `sudo`, which may prompt for your password.
+Use Ubuntu 24.04 AMD64 (x86_64), an ordinary sudo-enabled account, Bash, curl,
+tar and an existing Claude Code login. Open a host terminal in your own
+project directory without `install-safeyolo.sh`.
+
+You trust the publisher. Installation downloads prebuilt host and guest
+artifacts; no guest build is needed. After host preparation, guest extraction,
+updates, cleanup and execution need no host sudo. Missing packages, sandbox ID
+delegation and AppArmor authorization can require sudo. Commands and effects
+precede consent. Accessible owned runtime paths avoid privileged ACL changes;
+explicit KVM selection can require device ACL preparation. A writable
+`--command-dir` avoids sudo for command linking. Stop on failure.
 
 ```sh
-git clone https://github.com/craigbalding/safeyolo.git
-cd safeyolo
-./install.sh
-safeyolo bootstrap
+curl -fLO https://github.com/craigbalding/safeyolo/releases/latest/download/install-safeyolo.sh
+bash install-safeyolo.sh --launch
 ```
 
-**On macOS**, also build and install the Swift VM helper from this checkout:
+Sharing and login/settings copying require consent. The sandbox can read copied
+credentials. Declining setup stops launch; copying is optional. You can sign in
+inside Claude. Claude skips tool prompts; read SafeYOLO requests before
+approving. First use can take minutes.
 
-```sh
-make -C vm install
-```
+When Claude opens, send:
 
-For other package managers, individual installation phases, and recovery, see
-[installation details](cli/README.md#installation).
+> Build and test a non-destructive command-line duplicate-file finder in
+> /workspace. Have it scan by content and report duplicate groups and
+> reclaimable space, without changing scanned files. Use installed tools
+> without adding dependencies. Create your own sample files, run the tool
+> on them inside the sandbox, and show the actual terminal results. Include
+> usage instructions.
 
-### 2. Choose your agent and workspace
+### Check the result
 
-Choose an existing project directory that you own. Replace `~/code` below with
-that directory: the agent can read and change its files through `/workspace`.
-The example names the agent `work`.
-
-Choose the host setup before running the command. Host scripts execute with
-your host permissions and can copy files into the agent's readable home.
-
-| Setup | Authentication and result |
-| --- | --- |
-| `@claude` | Copies your Claude Code authentication and selected extensions into the agent, then launches Claude Code. |
-| `@codex` | Launches Codex without copying host credentials. Complete the [first login inside the agent](contrib/HOST_SCRIPT_GUIDE.md#first-codex-login) after its first run installs the CLI. |
-| `@mise-shell` | Opens a shell with mise for installing your tools. |
-
-The example uses Claude Code; substitute another alias if needed:
-
-```sh
-safeyolo agent add work ~/code --host-script @claude
-safeyolo agent run work
-```
-
-After first-run tool installation and any required login, you should reach the
-agent's terminal. Ask it to list `/workspace`; it should see the project you
-selected. Toolchains and agent state in `/home/agent` persist across restarts.
-
-### 3. Handle access requests
-
-When a request needs your approval, open a second terminal **on the host**:
-
-```sh
-safeyolo watch
-```
-
-Review the agent, destination or service capability, and requested credential use.
-You can authorize, deny, or defer the request. See [access configuration](docs/CONFIGURATION.md#policy-cli-commands)
-for host policies and [service access](cli/README.md#service-gateway)
-for binding credentials to specific capabilities.
+> Expected: passing tests and a terminal report of the sample duplicate groups
+> and reclaimable bytes. The tool, tests and sample files remain in your shared
+> project directory.
 
 ## Everyday commands
 
-Run these on the host; `work` is the agent created above.
+Follow the displayed terminal controls to return to your host. From the same
+project directory, run `safeyolo agent launch` to return to the saved Claude
+or Codex agent and its persistent home. If several agents match, select the
+listed name. New agents default to Claude; `--harness codex` selects Codex. Launching
+again does not upgrade it or resubmit a task. If a task fails, inspect its
+effects before submitting it again.
+
+The agent name comes from your project directory. Use `safeyolo status`
+to find it, then replace `NAME` below with the listed name. These commands
+use the default installation. For another instance, use the
+[custom-instance reference](docs/installation.md#other-installation-paths).
 
 | Task | Command |
 | --- | --- |
-| List agents and their state | `safeyolo agent list` |
-| Run an agent | `safeyolo agent run work` |
-| Open a separate shell in a running sandbox | `safeyolo agent shell work` |
-| Stop an agent | `safeyolo agent stop work` |
-| Diagnose a setup or runtime problem | `safeyolo doctor` |
+| Start or return to this project’s agent | `safeyolo agent launch` |
+| Read proxy and agent state | `safeyolo status` |
+| Reconnect to a running agent terminal | `safeyolo agent attach NAME` |
+| Open a separate shell | `safeyolo agent shell NAME` |
+| Open the running desktop | `safeyolo agent present NAME` |
+| Stop the agent | `safeyolo agent stop NAME` |
+| Diagnose this agent’s runtime, control and terminal | `safeyolo agent diagnostics NAME` |
+| Probe host prerequisites and the active policy pipeline | `safeyolo doctor` |
+| Stop the proxy and its Coord runtime | `safeyolo stop` |
 
-To add another agent, choose a different name and an existing workspace:
-
-```sh
-safeyolo agent add side-project ~/side-project --host-script @claude
-safeyolo agent run side-project
-```
-
-For persistent background runs and reconnecting, see [agent launchers](docs/agent-launchers.md).
-For changing a saved folder or memory allocation, see [agent configuration](docs/CONFIGURATION.md#workspace-and-memory).
-The [CLI reference](cli/README.md) covers traffic inspection, previews, logs, and
-other commands. `safeyolo doctor` checks reported prerequisites and runtime state;
-[security verification](docs/security-verification.md) covers isolation testing.
+Stopping the proxy leaves agents running. Stop each disposable agent separately.
+[Agent launchers](docs/agent-launchers.md) describe persistent terminals,
+foreground runs, sandbox-only starts and explicit supervision.
+[Configuration](docs/CONFIGURATION.md) describes workspace, memory, mounts,
+policy, trust and operator listeners. The [CLI guide](cli/README.md) links each
+command family to its current operating instructions.
 
 ## Optional workflows
 
 | Need | Documentation |
 | --- | --- |
-| Guided tour | Run `safeyolo demo` on the host, with `safeyolo watch` in a second host terminal. |
-| Controlled experiments | [The Lab](cli/README.md#lab) and [agent debugging tools](docs/agent-debugging.md) |
-| Coordinating several agents | [Supervised factories](docs/factories.md), [coord operations](docs/coord-operations.md), and the [Mattermost adapter](docs/coord-mattermost.md) |
-| A different agent or setup | [Host scripts](contrib/HOST_SCRIPT_GUIDE.md), including `@codex-coord` |
-| Kali, Alpine, or another guest image | [Custom rootfs guide](contrib/ROOTFS_SCRIPT_GUIDE.md), [Kali example](contrib/kali-pentest/build-kali-rootfs.sh), and [Alpine example](contrib/alpine-minimal/build-alpine-rootfs.sh) |
-| macOS work that needs a physical Mac | [Contained SSH access with Seatbelt](contrib/macos-seatbelt-agent/README.md) |
-| SafeYolo inside an existing Linux agent | [Nested integration lab](docs/nested-linux-lab.md) |
+| Manual installation, custom roots, builds or recovery | [Installation reference](docs/installation.md) |
+| Try a useful task and decide its access | [Demo](docs/demo.md) |
+| Run a non-HTTP client with protocol-specific networking needs | [Client transports, relays and agent runbook](cli/src/safeyolo/agent_context/skills/safeyolo/references/non-http-clients.md) |
+| Controlled experiments | [The Lab](cli/README.md#lab) and [agent debugging](docs/agent-debugging.md) |
+| Claim shared work or coordinate agents | [Work claims](docs/coord-operations.md#claim-durable-work), [Factories](docs/factories.md), [Coord](docs/coord-operations.md), [Mattermost](docs/coord-mattermost.md) |
+| Connect instances and delegate scoped support | [Guided federation and authority setup](docs/federation-setup.md) |
+| A different agent or setup | [Host scripts](contrib/HOST_SCRIPT_GUIDE.md) |
+| Kali, Alpine or another rootfs | [Custom rootfs preparation](contrib/ROOTFS_SCRIPT_GUIDE.md) |
+| Contained physical Mac access | [Seatbelt SSH account](contrib/macos-seatbelt-agent/README.md) |
+| SafeYOLO inside a Linux agent | [Nested integration lab](docs/nested-linux-lab.md) |
+| Publish approved public output | [Dispatch](docs/dispatch-generation.md) |
 
 ## Trust model and reference
 
-The host and operator are trusted. SafeYolo constrains agent actions but does
-not eliminate prompt injection, protect an already compromised host, or replace
-an external service's authentication. The service-vault guarantee is separate
-from authentication that a host script intentionally copies into the agent.
-See the [security model](SECURITY.md) for the boundaries and limitations.
+The host and operator are trusted; agent code may be compromised. SafeYOLO
+constrains agent actions, but cannot eliminate prompt injection, protect an
+already compromised host or replace service authentication. Host scripts that
+intentionally copy authentication into an agent have a different boundary from
+host-vault service credentials. See [the security model](SECURITY.md).
 
-- [Configuration](docs/CONFIGURATION.md)
-- [Architecture and platform runtimes](docs/ARCHITECTURE.md)
-- [Network routing and agent identity](docs/networking-vsock-uds.md)
-- [Architecture and addons](docs/ADDONS.md)
+- [Configuration](docs/CONFIGURATION.md) and [settings](docs/settings.md#runtime-settings)
+- [Proxy architecture](docs/DEVELOPERS.md#architecture-overview) and [platform runtimes](docs/ARCHITECTURE.md#sandbox-runtime-and-networking)
+- [Network routing and identity](docs/networking-vsock-uds.md)
+- [Historical Python addons](docs/ADDONS.md)
 - [Coord completion notes](docs/coord-completion-notes.md) and [factory proposals](docs/factory-proposals.md)
-- [Dispatch generation](docs/dispatch-generation.md)
 - [Contributing](docs/DEVELOPERS.md)
 
 ## License

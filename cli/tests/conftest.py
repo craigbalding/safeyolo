@@ -5,6 +5,7 @@ import os
 import secrets
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from unittest.mock import create_autospec
 
@@ -12,11 +13,28 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
+
+@pytest.fixture
+def socket_dir():
+    """Keep real Unix sockets below macOS's 104-byte sun_path limit."""
+    with tempfile.TemporaryDirectory(prefix="sy-sock-", dir="/tmp") as directory:
+        yield Path(directory)
+
 # Production proxy startup puts the repository root on PYTHONPATH so the
 # package-external ``pdp`` module is available to directly registered addons.
 # Mirror that environment for TrafficMaster composition tests.
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_PROJECT_ROOT))
+sys.path.insert(0, str(_PROJECT_ROOT / "tests/reference"))
+
+
+@pytest.fixture
+def native_proposals(tmp_path, _binary_cache):
+    # Load the native fixture only when requested, after the repository path
+    # above is available. The other CLI consumers need no native binaries.
+    from tests.proxy_contracts.native_proposal_fixture import proposal_instance
+
+    yield from proposal_instance(tmp_path, nats_binary=_binary_cache)
 
 
 # ---------- NATS runtime fixtures ----------
@@ -34,17 +52,16 @@ def isolated_coord(tmp_path, monkeypatch):
 
 @pytest.fixture(scope="session")
 def _binary_cache(tmp_path_factory):
-    """Download the nats-server binary once per session."""
+    """Reuse the explicit pinned input or acquire it once per session."""
+    selected = os.environ.get("SAFEYOLO_COORD_NATS_BINARY")
+    if selected:
+        return Path(selected).resolve()
     from safeyolo.coord import nats_runtime as nr
     cache_dir = tmp_path_factory.mktemp("nats-binary-cache")
     orig_env = os.environ.get("SAFEYOLO_COORD_DATA_DIR")
     os.environ["SAFEYOLO_COORD_DATA_DIR"] = str(cache_dir)
     try:
-        try:
-            binary = nr.ensure_binary()
-        except Exception as e:
-            pytest.skip(f"nats-server binary unavailable: {e!s}")
-        return binary
+        return nr.ensure_binary()
     finally:
         if orig_env is None:
             os.environ.pop("SAFEYOLO_COORD_DATA_DIR", None)
@@ -121,6 +138,20 @@ def tmp_config_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("SAFEYOLO_LOGS_DIR", str(logs_dir))
 
     return config_dir
+
+
+@pytest.fixture
+def native_agent(tmp_path):
+    """Configure demo through the native CLI without booting a sandbox."""
+    artifacts = Path(os.environ.get("SAFEYOLO_NATIVE_ARTIFACTS", _PROJECT_ROOT / "proxy/target/release"))
+    cli = artifacts / "safeyolo"
+    for arguments in (["init"], ["agent", "create", "demo", "--workspace", str(tmp_path)]):
+        result = subprocess.run(
+            [str(cli), "--dangerously-allow-root", "--instance-dir", str(tmp_path), *arguments],
+            capture_output=True, text=True, timeout=5,
+        )
+        assert result.returncode == 0, result.stderr
+    return {"root": tmp_path, "cli": cli}
 
 
 @pytest.fixture
@@ -220,3 +251,7 @@ def write_log_file(tmp_config_dir, sample_log_events):
         for event in sample_log_events:
             f.write(json.dumps(event) + "\n")
     return log_file
+
+# Standalone fixture children use the same explicit test references.
+_reference_path = str(Path(__file__).resolve().parents[2] / "tests/reference")
+os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, (_reference_path, os.environ.get("PYTHONPATH"))))

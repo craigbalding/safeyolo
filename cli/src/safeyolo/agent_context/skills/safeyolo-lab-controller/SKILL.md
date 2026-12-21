@@ -1,47 +1,45 @@
 ---
 name: safeyolo-lab-controller
-description: Run controlled, operator-visible experiments from inside a SafeYolo Codex agent using persistent tmux shell panes, reversible fault injection, UTC evidence capture, baseline restoration, and explicit teardown. Use when the operator asks to set up, drive, observe, or retain evidence from an interactive lab; do not use for ordinary one-command shell work or SafeYolo troubleshooting that does not need a tmux lab.
+description: Run controlled, operator-visible experiments from inside a SafeYOLO agent using persistent tmux shell panes, reversible fault injection, UTC evidence capture, baseline restoration, and explicit teardown. Use when the operator asks to set up, drive, observe, or retain evidence from an interactive lab; do not use for ordinary one-command shell work or SafeYOLO troubleshooting that does not need a tmux lab.
 ---
 
-# SafeYolo lab controller
+# SafeYOLO lab controller
 
-Use tmux as an inspectable Codex lab UI while SafeYolo remains the security boundary.
+Use tmux as an inspectable lab UI while SafeYOLO remains the security boundary.
 Keep the operator able to watch, intervene, authenticate interactively, and
 inspect every transition.
 
-When the work touches SafeYolo health, proxying, TLS, policy, credentials,
+When the work touches SafeYOLO health, proxying, TLS, policy, credentials,
 coord, guest privilege, or agent lifecycle, invoke the installed `safeyolo`
 skill and follow its current guidance. This skill controls the experiment; it
-does not replace SafeYolo's operational rules.
+does not replace SafeYOLO's operational rules.
 
-Lab is independent from the SafeYolo Demo. If an experiment needs a narrative
+Lab is independent from the SafeYOLO Demo. If an experiment needs a narrative
 or source surface, use the generic Lab panes and evidence helpers described
 below; do not invoke a Demo-specific workflow.
 
 ## Respect the controller bootstrap
 
-The ordinary controller startup is operator-owned and ordered:
+For a Codex Lab, the operator runs the installed `safeyolo lab` entry. It asks
+for the objective, provisions or selects the owned guest, checks Codex authentication,
+and enters the viewer. Repeating the command reattaches to the same controller
+and evidence. `--recover` restarts an owned dead controller; `--relaunch`
+explicitly replaces it. No pane discovery or guest-shell bootstrap is required.
 
-1. on the host, attach with `safeyolo agent shell AGENT`;
-2. from `/home/agent` in the guest, run `safeyolo-lab` once.
+For a Claude Lab, prepare an owned agent with the installed instance's executable
+`assets/contrib/claude-host-setup.sh`. Pass its absolute path to
+`agent create --host-script`, or `agent configure --host-script` for a stopped
+agent. See the [host-script guide](https://github.com/craigbalding/safeyolo/blob/master/contrib/HOST_SCRIPT_GUIDE.md)
+for setup and host-state copying.
+Check `claude auth status` in that guest before starting the Lab. From its
+pre-lab shell, run `safeyolo-lab --harness claude --objective "OBJECTIVE"`,
+using the operator's objective. The shared runner uses the staged Claude
+command. The native host `safeyolo lab` command still provisions Codex Labs.
 
-The command creates the guest tmux session, starts its persistent controller
-shell, injects the host-script-provided `.safeyolo-command` through the runner,
-and attaches the operator. With no host-level objective, the first controller
-turn briefly explains the lab, gives a few experiment examples, and invites the
-operator to say what they want to explore. With a recorded host-level
-objective, it acknowledges that objective and does not ask the operator to
-repeat it. Neither first turn changes lab state. Keep the startup briefing and
-objective in developer instructions. Send only the short `Hello.` user message;
-do not display the briefing as operator input. If the session already exists,
-the command only attaches. It must not start another controller or send the
-welcome turn again.
-
-Use `safeyolo-lab --help` as the operator discovery point. During initial skill
-setup, run `scripts/install-operator-entrypoint.sh` if `safeyolo-lab` is not on
-the guest shell path. The installer creates a persistent user command and adds
-the standard user command directory to interactive Bash shells. Do not replace
-the operator's shell startup file or an unrelated command.
+The guest `safeyolo-lab` helper remains internal terminal plumbing. It starts
+one persistent controller shell and injects the recorded objective with the
+base instructions. It does not adopt an unrelated session. A reconnect does
+not start another controller or repeat the initial objective prompt.
 
 Use the same guest tmux profile for a direct terminal and for a guest displayed
 inside host tmux. Its `C-a` prefix avoids the common host `C-b` prefix.
@@ -54,7 +52,7 @@ relaunching a controller.
 - Treat the requested experiment, mutations, and teardown as separate grants.
 - Do not modify product code unless the operator explicitly includes that work.
 - Keep lab configuration changes temporary, narrow, recorded, and reversible.
-- Fault injection never authorizes weakening the outer SafeYolo boundary.
+- Fault injection never authorizes weakening the outer SafeYOLO boundary.
 - Never print, inject, capture, or archive credential values. Record credential
   paths, ownership, mode, existence, provider, and authentication state only.
 - Pause for operator interaction when a subscription login is required. Do not
@@ -85,20 +83,14 @@ styling, capturing, or closing panes.
 ## Run experiments visibly
 
 - Keep the parent shell alive after commands under test finish.
-- Give panes short purpose-based titles. Use a dedicated lesson pane when an
-  ordered explanation is part of the experiment. Keep raw process panes alive
-  and inspectable behind that surface.
-- Keep raw output unchanged. Use the responsive annotation rail for one ad hoc
-  point in raw output. Give an annotation a stable ID, state, short finding,
-  exact evidence fragment, and plain-language explanation. Do not use a series
-  of annotations as the navigation model for a structured lesson.
-- Return focus to the controller after command injection and observation. When
-  a structured lesson is open, the learner can press `F12` to read at their
-  own pace, press `o` to inspect a registered source file, press `q` to choose
-  a question shown on the page, and press `F12` to return to the controller.
-  Do not steal focus while the learner is reading.
-  Set another explicit temporary focus target only for interactive login,
-  prompts, or an operator action.
+- Give panes short purpose-based titles. Keep raw process panes alive and
+  inspectable. Use ordinary shell panes for source, requests, policy and logs
+  only when the objective needs them.
+- Keep raw output unchanged. Use the responsive annotation rail for an ad hoc
+  observation with a stable ID, state, exact evidence fragment and explanation.
+- Return focus to the controller after command injection and observation.
+  Set another explicit temporary focus target for interactive login, prompts,
+  or direct operator intervention. Do not steal focus while the operator uses it.
 - Inject simple commands literally. Put complex or multiline command sequences
   in a reviewed script, then inject only the script path and arguments.
 - Never construct a tmux command containing a credential value. Read secrets at

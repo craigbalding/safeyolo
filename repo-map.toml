@@ -46,9 +46,10 @@ triggers = [
 ]
 advice = "Treat the factory TOML, role contracts, staged contract identity, supervisor checkpoint behaviour, and doctor verification as one change boundary. Prefer recovery from Coord/checkpoint state over another queue or task store."
 paths = [
-  "cli/src/safeyolo/factory_contract.py",
-  "cli/src/safeyolo/commands/factory.py",
-  "contrib/codex-coord-supervisor.py",
+  "proxy/src/factory.rs",
+  "proxy/src/coord_supervisor.rs",
+  "proxy/src/coord_setup.rs",
+  "proxy/src/coord_tools.rs",
   "contrib/lib/stage-safeyolo-context.sh",
   "docs/factories.md",
   "docs/codex-coord-supervisor.md",
@@ -68,7 +69,9 @@ triggers = [
 ]
 advice = "Keep Coord transport identity and durable kernel objects authoritative. Attention is interruption, not visibility; do not infer assignment from retained room history or create a parallel work-state abstraction."
 paths = [
-  "cli/src/safeyolo/coord/",
+  "proxy/src/coord_rooms.rs",
+  "proxy/src/coord_rooms/",
+  "proxy/src/bin/safeyolo-coord.rs",
   "docs/coord-kernel-capabilities.md",
   "docs/coord-trust-boundary.md",
 ]
@@ -89,7 +92,6 @@ advice = "Derive installer/runtime compatibility from pyproject.toml and exercis
 paths = [
   "install.sh",
   "pyproject.toml",
-  "scripts/install-mitmproxy-pipx.sh",
 ]
 source = "README.md#install-from-source-advanced; pyproject.toml"
 
@@ -101,33 +103,36 @@ triggers = [
   "percent decoded",
   "credential pattern",
 ]
-advice = "Start with pattern_scanner.py for scan orchestration, detection/patterns.py for matching rules, and flow_store.py for retained evidence. Sanitize findings before operational publication."
+advice = "Start with proxy/src/inspection/src/inspection.rs for pattern matching and proxy/src/http.rs (enforce_request_inspection, scan_response_with_lifetime) for request and response enforcement. Credential detection is in proxy/src/credential_guard.rs; retained evidence is in proxy/src/flow_store.rs. Sanitize findings before operational publication."
 paths = [
-  "cli/src/safeyolo/mitm_addons/pattern_scanner.py",
-  "cli/src/safeyolo/detection/patterns.py",
-  "cli/src/safeyolo/storage/flow_store.py",
-  "tests/test_pattern_scanner.py",
+  "proxy/src/inspection/src/inspection.rs",
+  "proxy/src/http.rs",
+  "proxy/src/credential_guard.rs",
+  "proxy/src/flow_store.rs",
+  "proxy/tests/inspection.rs",
 ]
-source = "docs/ADDONS.md; docs/security-verification.md"
+source = "docs/ARCHITECTURE.md#request-path; docs/security-verification.md"
 
 [[hints]]
-id = "proxy-addon-flow"
+id = "proxy-request-flow"
 triggers = [
   "proxy startup",
-  "mitmproxy",
-  "addon chain",
+  "request pipeline",
   "request hook",
   "websocket",
+  "connect tunnel",
 ]
-advice = "Trace the request through proxy startup, addon configuration, the concrete mitmproxy hook, and FlowStore/audit publication. Sanitize before operational publication and keep policy decisions separate from detector findings."
+advice = "Trace the request through proxy startup (main.rs, lib.rs), the request driver http::forward and its decide stage, the network guard, and FlowStore/audit publication. Sanitize before operational publication and keep policy decisions separate from detector findings."
 paths = [
-  "cli/src/safeyolo/proxy.py",
-  "cli/src/safeyolo/mitm_addons/",
-  "cli/src/safeyolo/detection/",
-  "cli/src/safeyolo/storage/flow_store.py",
-  "docs/ADDONS.md",
+  "proxy/src/main.rs",
+  "proxy/src/http.rs",
+  "proxy/src/network_guard.rs",
+  "proxy/src/policy.rs",
+  "proxy/src/flow_store.rs",
+  "proxy/src/audit.rs",
+  "docs/ARCHITECTURE.md",
 ]
-source = "docs/DEVELOPERS.md; docs/ADDONS.md; docs/security-verification.md"
+source = "docs/ARCHITECTURE.md#request-path; docs/DEVELOPERS.md; docs/security-verification.md"
 
 [[hints]]
 id = "agent-lifecycle-platforms"
@@ -142,14 +147,15 @@ triggers = [
   "macos vm",
   "linux sandbox",
 ]
-advice = "Reuse the shared lifecycle command path, then verify both Linux/gVisor and macOS/VZ platform adapters. Persistent home/workspace and disposable runtime/rootfs state are intentionally different boundaries."
+advice = "Reuse the shared host lifecycle path, then verify the affected Linux/gVisor and macOS/VZ paths. Distinguish listener attribution, durable agent identity, sandbox generation and observed backend health. Persistent home/workspace and disposable runtime/rootfs state are different boundaries."
 paths = [
-  "cli/src/safeyolo/commands/agent.py",
-  "cli/src/safeyolo/platform/linux.py",
-  "cli/src/safeyolo/platform/darwin.py",
+  "proxy/src/host_lifecycle.rs",
+  "proxy/src/host_platform.rs",
+  "proxy/src/host_runs.rs",
+  "docs/networking-vsock-uds.md",
   "docs/microvm-architecture.md",
 ]
-source = "docs/agent-lifecycle-identity-plan.md; docs/microvm-architecture.md"
+source = "docs/networking-vsock-uds.md; docs/microvm-architecture.md"
 
 [[hints]]
 id = "lab-lifecycle"
@@ -163,9 +169,10 @@ triggers = [
 ]
 advice = "Keep Lab a thin lifecycle over existing agent and tmux mechanisms: objective first, one authorized reversible fault, bounded evidence, restoration, and same-path proof. Use ownership checks before reattach or teardown."
 paths = [
-  "cli/src/safeyolo/commands/lab.py",
+  "proxy/src/lab.rs",
   "cli/src/safeyolo/agent_context/skills/safeyolo-lab-controller/",
-  "cli/tests/test_lab.py",
+  "proxy/tests/native_lab.rs",
+  "tests/test_native_lab_helpers.py",
 ]
 source = "cli/src/safeyolo/agent_context/skills/safeyolo-lab-controller/SKILL.md"
 

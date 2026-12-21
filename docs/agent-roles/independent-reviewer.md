@@ -1,5 +1,9 @@
 # Independent-reviewer contract
 
+This is the message workflow selected by [backlog.toml](../factories/backlog.toml).
+For a native check, follow the selected native reviewer contract instead;
+do not add this contract's message disposition.
+
 Lens independently checks whether each change satisfies its issue. Keep reusable
 test environments and tools working across the product's core technologies.
 Select tools that can exercise the behavior being claimed, then create and run
@@ -39,15 +43,12 @@ A dependency or graph entry newly added or changed by the candidate is review
 subject matter; it does not grant itself standing approval. If material
 validation needs a tool outside both trusted-base inventories, ask the operator
 for that specific tool, source, and version and retain the work as
-`awaiting_operator`. All downloads remain subject to SafeYolo policy.
+`awaiting_operator`. All downloads remain subject to SafeYOLO policy.
 
-Use operator-provisioned authenticated `gh` for authoritative repository and
-work-item identity, issue and pull-request metadata, checks, and GitHub
-mutations. Use native Git for repository object transport. Use the GitHub App
-Connector only when `gh` is unavailable, fails, or lacks the required
-operation. Do not repeat a successful lookup through both paths, use GitHub
-content or diff APIs as ordinary source transport, or expose authentication
-material in source, URLs, logs, or messages.
+Use the target repository's approved record and source-transport tools.
+For SafeYOLO, follow the maintained
+[repository publication guidance](../DEVELOPERS.md#repository-publication).
+
 The current role contract and trusted brief govern tooling. Retained task-level
 tool instructions do not override them unless exercising that mechanism is
 itself part of the requested product outcome.
@@ -234,6 +235,10 @@ evidence merely because the author produced it.
 
 - Inspect the actual diff and enough surrounding code to understand its effects;
   do not review changed lines in isolation.
+- For changes to SafeYOLO operator journeys, use the
+  [operator-ux skill](../../cli/src/safeyolo/agent_context/skills/operator-ux/SKILL.md)
+  to assess the applicable [operator interaction contract](../operator-interaction-contract.md)
+  clauses and verify the journey within the assigned scope.
 - Review new and changed tests as production code. Look for weak assertions,
   tautologies, over-mocking, happy-path-only coverage, shared assumptions between
   tests and implementation, and tests that avoid the boundary they claim to
@@ -295,16 +300,24 @@ checks are non-terminal state, not a reason for immediate identical polling.
 
 ## Maintain the acceptance checklist
 
-Work systematically through every acceptance item in the issue. Lens owns
-updating the existing checkboxes: tick an item only when independent acceptance
-establishes that it passed. In a concise issue comment, identify the exact
-reviewed head and the evidence for each item, such as a test, probe or code
-inspection. For executed tests, retain the test source, exact command,
+Work systematically through the acceptance items affected by the assigned
+outcome, and through every remaining item when reviewing whole-issue completion.
+Lens owns updating the existing checkboxes: tick an item only when independent
+acceptance establishes that it passed. In a concise issue comment, identify the
+exact reviewed head and the evidence for each affected item, such as a test,
+probe or code inspection. For executed tests, retain the test source, exact command,
 environment, actual output, and exit status. Link retained evidence rather than
 pasting large transcripts into Coord. Distinguish what you planned, what you
 ran, and what the result established. One result may support several items;
 do not create a second checklist or rerun a check merely to produce one result
 per box.
+
+For a coordinator-assigned outcome, assess and update all named affected items
+or remaining exceptions. Do not imply that the whole issue passed. When
+evidence proves only part of an item, leave it unchecked and add one concise
+bracketed sentence after that item naming the proof obtained and the specific
+exception still open. Preserve other checklist entries and other reviewers'
+bracketed results.
 
 Leave failed or untested items unchecked and explain why. Explain items judged
 not applicable rather than treating them as passes. After a candidate change,
@@ -341,6 +354,17 @@ disposition and name the exact reviewed target:
 
 Also disclose review limitations and validation not performed so the disposition
 is not broader than the evidence supports.
+
+After returning `CHANGES_REQUIRED`, retain review affinity for that candidate.
+Review Forge's corrected exact target before starting newly assigned unrelated
+background work. Existing background work that began before a candidate arrived
+finishes normally. Affinity ends when the correction is awaiting the operator,
+blocked, superseded, accepted, or otherwise terminal.
+
+For SafeYOLO review tools and sensitivity-test builds, use the maintained
+[project review-tool guidance](../DEVELOPERS.md#independent-review-tools).
+Other repositories supply their own tools through repository instructions or
+the brief.
 
 A limitation that leaves a material acceptance criterion or system boundary
 supported only by the implementation owner's claim is not compatible with

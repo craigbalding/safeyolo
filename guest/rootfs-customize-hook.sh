@@ -1,9 +1,9 @@
 #!/bin/bash
 #
-# mmdebstrap customize-hook -- runs inside the fresh Debian rootfs after
+# Runs against the fresh Debian rootfs after
 # package installation, adds SafeYolo-specific tooling and configuration.
 #
-# Invoked by guest/build-rootfs.sh via --customize-hook=<this-script>.
+# Invoked by guest/build-rootfs.sh with the rootfs path as its argument.
 # $1 is the path to the unpacked rootfs.
 #
 # Environment variables consumed (set by build-rootfs.sh):
@@ -32,6 +32,8 @@ ROOTFS="$1"
 # weird error later.
 : "${DEB_ARCH:?DEB_ARCH not set}"
 : "${MISE_VERSION:?MISE_VERSION not set}"
+: "${MISE_SHA256:?MISE_SHA256 not set}"
+: "${GH_SHA256:?GH_SHA256 not set}"
 : "${GH_VERSION:?GH_VERSION not set}"
 : "${SAFEYOLO_GUEST_SRC_DIR:?SAFEYOLO_GUEST_SRC_DIR not set}"
 
@@ -73,14 +75,11 @@ else
     MISE_URL="https://github.com/jdx/mise/releases/download/v${MISE_VERSION}/mise-v${MISE_VERSION}-linux-${MISE_ARCH}.tar.gz"
     curl -fsSL "$MISE_URL" -o "$ROOTFS/tmp/mise.tar.gz"
 fi
-if [ -n "${MISE_SHA256:-}" ]; then
-    echo "${MISE_SHA256}  $ROOTFS/tmp/mise.tar.gz" | sha256sum -c -
-else
-    echo "WARNING: no pinned SHA256 for mise ${DEB_ARCH} -- proceeding unverified" >&2
-fi
+echo "${MISE_SHA256}  $ROOTFS/tmp/mise.tar.gz" | sha256sum -c -
 tar -xzf "$ROOTFS/tmp/mise.tar.gz" -C "$ROOTFS/tmp"
 cp "$ROOTFS/tmp/mise/bin/mise" "$ROOTFS/usr/local/bin/mise"
 chmod +x "$ROOTFS/usr/local/bin/mise"
+install -D -m 0644 "$ROOTFS/tmp/mise/LICENSE" "$ROOTFS/usr/share/doc/mise/copyright"
 rm -rf "$ROOTFS/tmp/mise.tar.gz" "$ROOTFS/tmp/mise"
 
 cat > "$ROOTFS/etc/profile.d/00-path.sh" <<'PATH_PROFILE'
@@ -115,24 +114,18 @@ else
     GH_URL="https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${DEB_ARCH}.tar.gz"
     curl -fsSL "$GH_URL" -o "$ROOTFS/tmp/gh.tar.gz"
 fi
-if [ -n "${GH_SHA256:-}" ]; then
-    echo "${GH_SHA256}  $ROOTFS/tmp/gh.tar.gz" | sha256sum -c -
-else
-    echo "WARNING: no pinned SHA256 for gh ${DEB_ARCH} -- proceeding unverified" >&2
-fi
+echo "${GH_SHA256}  $ROOTFS/tmp/gh.tar.gz" | sha256sum -c -
 tar -xzf "$ROOTFS/tmp/gh.tar.gz" -C "$ROOTFS/tmp"
 cp "$ROOTFS/tmp/gh_${GH_VERSION}_linux_${DEB_ARCH}/bin/gh" "$ROOTFS/usr/local/bin/gh"
 chmod +x "$ROOTFS/usr/local/bin/gh"
+install -D -m 0644 "$ROOTFS/tmp/gh_${GH_VERSION}_linux_${DEB_ARCH}/LICENSE" \
+    "$ROOTFS/usr/share/doc/gh/copyright"
 rm -rf "$ROOTFS/tmp/gh.tar.gz" "$ROOTFS/tmp/gh_${GH_VERSION}_linux_${DEB_ARCH}"
 
 # ---------------------------------------------------------------------------
 # Users, sshd, init stub, hostname, DNS
 # ---------------------------------------------------------------------------
 chroot "$ROOTFS" useradd -m -s /bin/bash agent 2>/dev/null || true
-
-echo "--- Installing Python test deps ---"
-chroot "$ROOTFS" pip3 install --break-system-packages --quiet \
-    pytest httpx pytest-timeout
 
 # sshd config: pubkey only, no passwords
 sed -i "s/#PubkeyAuthentication yes/PubkeyAuthentication yes/" "$ROOTFS/etc/ssh/sshd_config"
@@ -149,6 +142,25 @@ chmod +x "$ROOTFS/usr/local/bin/safeyolo-guest-init"
 install_safeyolo_runtime_mount_targets "$ROOTFS"
 install_safeyolo_privilege_helper "$ROOTFS"
 
+# Cron/at are started by per-run init, never by package scripts or the static
+# snapshot phase. Keep their native commands and per-agent overlay spools.
+install -D -m 0644 "$SAFEYOLO_GUEST_SRC_DIR/rootfs/safeyolo-scheduling.sh" \
+    "$ROOTFS/usr/local/lib/safeyolo/scheduling.sh"
+install -m 0755 "$SAFEYOLO_GUEST_SRC_DIR/rootfs/safeyolo-job" "$ROOTFS/usr/local/bin/safeyolo-job"
+for command_name in crontab at atq atrm batch; do
+    install -m 0755 "$SAFEYOLO_GUEST_SRC_DIR/rootfs/safeyolo-schedule-command" \
+        "$ROOTFS/usr/local/bin/$command_name"
+done
+
+# Debian's system crontab would enable apt/dpkg maintenance through
+# run-parts. The base enables agent jobs only. Keep those scripts available
+# for deliberate guest administration.
+printf '%s\n' '# No package maintenance is scheduled in the SafeYolo base.' > "$ROOTFS/etc/crontab"
+# PAM's cron stack reads this file even when no locale package is installed.
+if [ ! -f "$ROOTFS/etc/default/locale" ]; then
+    printf 'LANG=C.UTF-8\n' > "$ROOTFS/etc/default/locale"
+fi
+
 # Hostname + DNS defaults (DNS overridden by DHCP at boot)
 echo "safeyolo" > "$ROOTFS/etc/hostname"
 echo "nameserver 8.8.8.8" > "$ROOTFS/etc/resolv.conf"
@@ -158,22 +170,24 @@ for busybox_path in /bin/busybox /usr/bin/busybox; do
     if [ -x "$ROOTFS$busybox_path" ]; then
         ln -sf "$busybox_path" "$ROOTFS/usr/local/bin/hexdump"
         ln -sf "$busybox_path" "$ROOTFS/usr/local/bin/nc"
+        # crontab -e uses sensible-editor, whose fallback includes vi.
+        ln -sf "$busybox_path" "$ROOTFS/usr/local/bin/vi"
         break
     fi
 done
 
 # ---------------------------------------------------------------------------
-# Apt cleanup + sweep any residual docs that escaped the essential-hook's
-# dpkg nodoc rules. Sources of residual docs: tarballs (mise, gh), pip
-# installs, package maintainer scripts that force-create doc dirs.
+# Apt cleanup + sweep any residual docs that escaped the builder's
+# dpkg nodoc rules. Sources of residual docs: tarball installs (mise, gh)
+# and package maintainer scripts that force-create doc directories.
 # ---------------------------------------------------------------------------
 chroot "$ROOTFS" /usr/bin/apt-get clean
 rm -rf "$ROOTFS/var/lib/apt/lists/"*
 rm -rf "$ROOTFS/var/cache/apt/archives/"*.deb 2>/dev/null || true
 
 # Strip everything in /usr/share/doc EXCEPT copyright files (kept for
-# Debian redistribution compliance). The essential-hook's dpkg rules
-# should have prevented most of this at install time, but pip and tarball
+# Debian redistribution compliance). The builder's dpkg rules
+# should have prevented most of this at install time, but tarball
 # installs (mise, gh) don't honor dpkg config.
 find "$ROOTFS/usr/share/doc" -mindepth 2 -type f ! -name 'copyright' -delete 2>/dev/null || true
 find "$ROOTFS/usr/share/doc" -mindepth 1 -type d -empty -delete 2>/dev/null || true
@@ -182,9 +196,6 @@ rm -rf "$ROOTFS/usr/share/man/"*
 rm -rf "$ROOTFS/usr/share/info/"*
 find "$ROOTFS/usr/share/locale" -maxdepth 1 ! -name "en*" -type d -exec rm -rf {} + 2>/dev/null || true
 
-# Python pyc caches -- pip leaves __pycache__ dirs everywhere.
-find "$ROOTFS" -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
-
 # ---------------------------------------------------------------------------
 # Runtime apt support.
 #
@@ -192,7 +203,7 @@ find "$ROOTFS" -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 # error stubs on the premise that "agents install tools via mise, not
 # apt." That was over-restrictive: guest-proxy-forwarder + the
 # per-agent proxy UDS give apt a clear path, and the /var/cache/apt
-# + /var/lib/apt/lists bind mounts (cli/src/safeyolo/platform/linux.py)
+# + /var/lib/apt/lists bind mounts (proxy/src/host_boot.rs)
 # let downloads persist across agent restarts. So apt stays usable —
 # compilers and system libs can be pulled on demand instead of living
 # in the shipped base.
@@ -207,13 +218,11 @@ find "$ROOTFS" -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
 # `safeyolo agent shell NAME --root` remains an operator recovery path, not
 # a requirement for routine package installation.
 #
-# Important caveat: the install itself persists only for the life of
-# the sandbox. The Linux overlay is memory-backed (gVisor silently
-# ignores dir=), so unpacked package files in /usr vanish on agent
-# stop. The per-agent /var/cache/apt bind means the re-download is
-# free on restart, but the dpkg unpack cost recurs. Heavy toolkits
-# (build-essential, pentest tools, etc.) belong in the base image;
-# lightweight one-offs are fine to install ad-hoc.
+# Linux guests discard installed OS package files on stop in both overlay
+# modes. Their package cache remains available, but unpacking must run again.
+# Mise tools live under the persistent
+# agent home. Custom rootfs images can include development packages when
+# repeated unpacking would be costly.
 #
 # apt itself ignores HTTP_PROXY / HTTPS_PROXY — it reads its own
 # Acquire::*::Proxy from /etc/apt/apt.conf.d/. Point it at the in-VM
@@ -237,4 +246,5 @@ Acquire::https::Proxy "http://127.0.0.1:8080";
 APT::Keep-Downloaded-Packages "true";
 APTCONF
 
+install_safeyolo_guest_state "$ROOTFS"
 echo "=== Customize hook completed successfully ==="

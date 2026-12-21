@@ -430,6 +430,10 @@ class TestServiceRegistry:
         reg = ServiceRegistry(tmp_path / "nope")
         reg.load()
         assert {service.name for service in reg.list_services()} == {
+            "claude",
+            "codex",
+            "github",
+            "github-git",
             "gmail",
             "minifuse",
             "slack",

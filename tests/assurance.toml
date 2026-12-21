@@ -11,26 +11,26 @@
 [[factory_acceptance]]
 id = "FACTORY-RUN-STARTS-WORKERS"
 description = "Factory run executes each staged worker command after Coord is ready."
-node = "cli/tests/test_factory_contract.py::test_factory_run_executes_staged_worker_commands"
-sha256 = "ae71341db82fb523ace5ae81e5afc46e0994bd443df8102b78a11c32a68f7712"
+node = "tests/proxy_contracts/test_native_factory_cli.py::test_factory_run_executes_staged_worker_commands"
+sha256 = "98d6b93dd225bec07dba4461eea5d008b53620485b685143eecb7966c7c97103"
 
 [[factory_acceptance]]
 id = "FACTORY-RUN-REQUIRES-COORD"
 description = "Factory run does not start workers when Coord cannot start."
-node = "cli/tests/test_factory_contract.py::test_factory_run_does_not_boot_workers_without_coord"
-sha256 = "d7b44f55b8b4b3c227d479ca5ca637b2b7342cb88b50f29a688df6d987aa6738"
+node = "tests/proxy_contracts/test_native_factory_cli.py::test_factory_run_does_not_boot_workers_without_coord"
+sha256 = "74dd9a978e70d08346597215f4f8c651f804820015cd238ea63b45164a6f7de4"
 
 [[factory_acceptance]]
 id = "FACTORY-RUN-REQUIRES-ROOM-PROVISIONING"
 description = "Factory run does not start workers when shared-room provisioning fails."
-node = "cli/tests/test_factory_contract.py::test_factory_run_does_not_boot_workers_when_room_provisioning_fails"
-sha256 = "11c89a34a5b17a0fb8eab13dbe2b6737ff6c65236c2e3f552c2305ffc523bf05"
+node = "tests/proxy_contracts/test_native_factory_cli.py::test_factory_run_does_not_boot_workers_when_room_provisioning_fails"
+sha256 = "b2a6fab472d8b9afb72e85668f9261188b06219b062fe008335116ce2d95c45f"
 
 [[factory_acceptance]]
 id = "FACTORY-OPERATOR-CONVERSATION"
 description = "Plain operator text reaches the coordinator and its answer wakes no agent."
 node = "cli/tests/test_coord_attention.py::test_nested_factory_conversation_concurrency_and_restart"
-sha256 = "9c7bd81e46077cdda2adef96d3ddabfe72e6f7bdc8f60a78e0ddf80ca1687b2d"
+sha256 = "ef4b0726ced66e41fd4ebf3a9c7e0ec9dd034aea62c84114759a79e9cd7f7913"
 
 [[factory_acceptance]]
 id = "FACTORY-STATUS-LOW-NOISE"
@@ -41,128 +41,74 @@ sha256 = "1fcac6221c87c0a27c9dd288fda60111225aea3b65d0d22a8b56ad8ca023a3ce"
 [[factory_acceptance]]
 id = "FACTORY-CONCURRENT-FORGE-LENS"
 description = "The coordinator can hold one Forge task and one independent Lens task concurrently."
-node = "cli/tests/test_coord_attention.py::test_nested_factory_conversation_concurrency_and_restart"
-sha256 = "9c7bd81e46077cdda2adef96d3ddabfe72e6f7bdc8f60a78e0ddf80ca1687b2d"
+node = "cli/tests/test_codex_coord_supervisor.py::test_factory_concurrent_handoffs_are_checkpointed_together"
+sha256 = "85e777937878bce2a074e70de87c10ef142c3a081387414fdfe25cdd5ede590c"
 
 [[factory_acceptance]]
 id = "FACTORY-RESTART-NO-REPLAY"
 description = "Restart preserves outstanding handoffs and does not recreate completed work."
-node = "cli/tests/test_coord_attention.py::test_nested_factory_conversation_concurrency_and_restart"
-sha256 = "9c7bd81e46077cdda2adef96d3ddabfe72e6f7bdc8f60a78e0ddf80ca1687b2d"
+node = "cli/tests/test_codex_coord_supervisor.py::test_factory_handoff_survives_restart_then_terminal_is_deduplicated"
+sha256 = "e535be5bf6366a5cfa4d784894ab0088468b3c22f5ced9babd4e4d67a02add32"
 
 [[factory_acceptance]]
 id = "FACTORY-AGENT-ROOM-BOUNDARY"
-description = "A retained Relay-to-Forge-to-Lens stream survives restart, accepts new events, and keeps a receive-only observer from sending."
-node = "tests/test_agent_api_coord.py::test_nested_factory_agent_rooms_survive_restart_and_reject_observer_send"
-sha256 = "1644f0d1d69d372bc1470f13262b3fa12f97b53d95a918aee2761a2bcf4672d4"
+description = "A retained Relay-to-Forge-to-Lens Coord stream survives restart, accepts new events, and keeps a receive-only observer from sending."
+node = "cli/tests/test_coord_attention.py::test_factory_agent_rooms_survive_restart_and_reject_observer_send"
+sha256 = "ae27fe011492611dca607b95451682f269359de1cc1d847817b2fc8aa87336a1"
 
 [[factory_acceptance]]
 id = "FACTORY-HANDOFF-AUTHORITY"
 description = "The supervisor rejects unauthorized or malformed work transitions while retaining agent text with a protocol warning."
 node = "cli/tests/test_codex_coord_supervisor.py::test_factory_rejects_unauthorized_or_malformed_objects"
-sha256 = "d11469430f2717b11014d5d7ec9409033e436f3e79948ddec5b96ba81247df83"
+sha256 = "130f9a140bae1605422d8e3b3a83c5fbd9eaf8d131e58406c2b94bc5d36545e8"
 
 [[factory_acceptance]]
 id = "FACTORY-HANDOFF-ROOM"
 description = "The supervisor rejects an exact handoff from the wrong room."
 node = "cli/tests/test_codex_coord_supervisor.py::test_factory_rejects_an_other_room_even_for_an_exact_handoff"
-sha256 = "cae62cd486096c4be3ee2090bd665742a4d100020e83cb559fdce63626082e23"
+sha256 = "5770da6ab22a0c74f891c6169627a1d2366acebea1d1118b7866096d59c79ddc"
 
 [[factory_acceptance]]
 id = "FACTORY-HANDOFF-CORRELATION"
 description = "A response cannot complete a different review object."
 node = "cli/tests/test_codex_coord_supervisor.py::test_factory_rejects_a_response_for_a_different_review_object"
-sha256 = "977a60336c9c3793a87bf2fd6bc50b023a864a360ca69ad5d48ebbc0e1d17eff"
+sha256 = "df5fc8b79f2abcc934e04f4e2d95fc5837a411746e64b28342de9957695dc368"
 
 [[factory_acceptance]]
 id = "FACTORY-REVIEW-CHANGE-RESUMES-OWNER"
 description = "A Lens disposition resumes Forge's existing task without another ACCEPTED."
 node = "cli/tests/test_codex_coord_supervisor.py::test_factory_admits_every_reviewer_to_owner_response"
-sha256 = "80fc82e716550170afd1b45ec9543acfdf6ec95c7e2bd86e9780b0f79eaa4f71"
+sha256 = "de44741fea4cfe3b5ac8d8d2e11e269ea8c019feaaa03cd4b81c476380c7658d"
 
 [[factory_acceptance]]
 id = "FACTORY-CHAT-AFTER-SEND"
 description = "One real chat process receives after a send and preserves the current draft."
-node = "cli/tests/test_coord_chat_live.py::test_real_chat_receives_after_operator_sends"
-sha256 = "baf732f7332fccc5feed915c083f70e5792feec76e30b26e62c2dfe716d86925"
+node = "tests/proxy_contracts/test_native_coord_operator.py::test_pty_draft_receive_unknown_count_and_later_send"
+sha256 = "d48aca6614db166afebe50fbbb23ce647c6bf095dac1ef90aa1f046bbc44ab7d"
 
 [[factory_acceptance]]
 id = "FACTORY-CANDIDATE-PROVENANCE"
 description = "Completion candidate provenance comes only from the canonical Coord envelope."
-node = "cli/tests/test_coord_completion_notes.py::test_provenance_is_only_derived_from_canonical_envelope"
-sha256 = "b74f8f3198b49a5e8bd0e54de5338fc2f6637a65b203fad28467ddb62dcf642a"
+node = "cli/tests/test_coord_completion_notes.py::test_native_provenance_is_only_derived_from_canonical_envelope"
+sha256 = "a6908c8090685c21dce22b09c1ea3644ee079c68002914c1b4a367ac44ade7a2"
 
 [[factory_acceptance]]
 id = "FACTORY-CANDIDATE-REJECTS-AUTHORED-PROVENANCE"
 description = "A completion candidate cannot supply its own provenance fields."
-node = "cli/tests/test_coord_completion_notes.py::test_authored_reserved_provenance_is_rejected"
-sha256 = "452e2e5e9a909fced4a6482f820e0a0903a0b6c429897ea3fc34a0b8af44c424"
+node = "cli/tests/test_coord_completion_notes.py::test_native_authored_reserved_provenance_is_rejected"
+sha256 = "efd668154b906772e6b5bc7be973026f5d1bc2dffd95718a9b25eb671b4905fb"
 
 [[factory_acceptance]]
 id = "FACTORY-PROPOSAL-OPERATOR-DECISION"
 description = "A factory proposal records only a narrow operator decision and applies no change."
-node = "cli/tests/test_coord_factory_proposals.py::test_operator_outcomes_are_narrow_status_only_transitions"
-sha256 = "f37d4aa673ec36513431837011ca551b2d5740e778a7708ec02206c667910557"
+node = "cli/tests/test_coord_factory_proposals.py::test_native_operator_outcomes_are_narrow_status_only_transitions"
+sha256 = "5593f0e94037afb584d9e954d7f3af0a56094f11fca233334ade2de18d56a938"
 
 [[factory_acceptance]]
 id = "FACTORY-PROPOSAL-RESTART"
 description = "Restart does not present the same factory proposal revision again."
-node = "cli/tests/test_coord_factory_proposals.py::test_restart_does_not_represent_same_revision"
-sha256 = "947b089ebe43a3b70174f144fa79a7beab149fa8fdd3a67dab96329973ac8b71"
+node = "cli/tests/test_coord_factory_proposals.py::test_native_restart_does_not_represent_same_revision"
+sha256 = "c4d8dcb74a11dbb8c118358cf7c3dccf1d7f189ec0b0b2f2dc002525277eb26c"
 
-[boundary."tests/test_network_guard.py"]
-subjects = ["NetworkGuard"]
-
-[boundary."tests/test_contract_enforcement.py"]
-subjects = ["ServiceGateway"]
-
-[boundary."tests/test_service_gateway.py"]
-subjects = ["ServiceGateway"]
-
-[boundary."tests/test_admin_shield.py"]
-subjects = ["AdminShield"]
-
-[boundary."tests/test_operator_provenance.py"]
-subjects = ["OperatorProvenance"]
-
-[boundary."tests/test_probe_sink.py"]
-subjects = ["ProbeSink"]
-
-[boundary."tests/test_pattern_scanner.py"]
-subjects = ["PatternScanner"]
-
-[boundary."tests/test_circuit_breaker.py"]
-subjects = ["CircuitBreaker"]
-
-[boundary."tests/test_transport_guard.py"]
-subjects = ["AgentAPIRequestGuard", "TransportGuard"]
-
-[boundary."tests/test_loop_guard.py"]
-subjects = ["LoopGuard"]
-
-[boundary."tests/test_credential_guard.py"]
-subjects = ["CredentialGuard", "guard"]
-
-[boundary."tests/test_service_discovery_file.py"]
-subjects = ["ServiceDiscovery", "d"]
-
-[boundary."tests/test_agent_identity_resolution.py"]
-subjects = ["AgentAPI", "RequestIdGenerator", "ServiceDiscovery", "ServiceGateway"]
-
-[boundary."tests/test_base.py"]
-subjects = ["SecurityAddon"]
-
-[boundary."tests/test_sse_streaming.py"]
-subjects = ["SSEStreaming"]
-
-[boundary."tests/test_request_logger.py"]
-subjects = ["RequestLogger"]
-
-[boundary."tests/test_flow_recorder.py"]
-subjects = ["FlowRecorder"]
-
-[boundary."tests/test_agent_api.py"]
-subjects = ["AgentAPI"]
-
-[boundary."tests/test_admin_api.py"]
-subjects = ["AdminRequestHandler", "AdminAPI"]
+# Python addon boundary declarations were retired with the removed runtime.
+# Native boundary checks live in proxy/tests and the selected blackbox lanes.

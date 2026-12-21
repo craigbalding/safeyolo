@@ -42,15 +42,19 @@ These compact fields are optional when they add useful context:
 
 The supported limits are 8 candidates, 8 evidence references per candidate,
 and 32 KiB for the JSON payload. The implementation also bounds individual
-text fields. Use
-`safeyolo.coord.completion_notes.append_completion_notes` to render a canonical
-suffix; the helper returns the original body byte-for-byte for an empty list.
+text fields. Authors can write the compact JSON line using the wire contract
+above and send the complete body through their ordinary Coord command or
+Model Context Protocol (MCP) tool. If there are no candidates, omit the suffix
+and leave the original body byte-for-byte unchanged. No Python helper import is
+needed to author a note.
 
 ## Trusted ingestion
 
-Relay and other trusted consumers must pass the complete canonical `read_room`
-envelope to `safeyolo.coord.completion_notes.parse_completion_envelope`. The
-parser derives `msg_id`, coord `sequence`, send time, sender identity, and
+On the host, use `safeyolo --instance-dir PATH coord completion-notes ROOM SEQUENCE`.
+In a guest, use `safeyolo-coord completion-notes ROOM SEQUENCE` with the ordinary
+scoped Agent API connection. The commands read exactly the requested retained
+sequence through the existing Coord reader and parse its canonical envelope.
+Neither command accepts an envelope file or authored sender identity. The parser derives `msg_id`, coord `sequence`, send time, sender identity, and
 origin instance from that envelope and attaches them as `provenance` to every
 accepted candidate. Authors must never supply provenance.
 

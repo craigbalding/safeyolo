@@ -9,6 +9,90 @@
 # phrases over generic ones ("2048 MiB" beats "MiB").
 
 [[assertion]]
+name = "hyperlight-template-count"
+source = "jobs/hyperlight-host/src/template.rs"
+pattern = 'MAX_ENTRIES: usize = (?P<count>\d+)'
+docs = ["docs/hyperlight-jobs.md"]
+must_contain = "at most {count}"
+
+[[assertion]]
+name = "hyperlight-template-bytes"
+source = "jobs/hyperlight-host/src/template.rs"
+pattern = 'MAX_BYTES: u64 = (?P<gib>\d+) << 30'
+docs = ["docs/hyperlight-jobs.md"]
+must_contain = "{gib} GiB byte budget"
+
+[[assertion]]
+name = "hyperlight-template-age"
+source = "jobs/hyperlight-host/src/template.rs"
+pattern = 'MAX_AGE: Duration = Duration::from_secs\((?P<minutes>\d+) \* 60\)'
+docs = ["docs/hyperlight-jobs.md"]
+must_contain = "{minutes} minutes"
+
+[[assertion]]
+name = "host-execution-protocol-version"
+source = "host-executor/src/lib.rs"
+pattern = 'VERSION: &str = "(?P<version>[^"]+)"'
+docs = ["docs/host-execution-contract.md"]
+must_contain = "`{version}`"
+
+[[assertion]]
+name = "host-executor-receipt-diagnostic-bytes"
+source = "host-executor/src/ledger.rs"
+pattern = 'DIAGNOSTIC_BYTES: usize = (?P<bytes>\d+)'
+docs = ["docs/host-execution-contract.md"]
+must_contain = "at most {bytes} UTF-8 bytes"
+
+[[assertion]]
+name = "hyperlight-guest-abi"
+source = "jobs/hyperlight-guest/Cargo.toml"
+pattern = 'hyperlight-guest-bin = "=(?P<version>[0-9.]+)"'
+docs = ["docs/hyperlight-jobs.md"]
+must_contain = "Hyperlight {version} guest ABI"
+
+[[assertion]]
+name = "hyperlight-unikraft-release"
+source = "jobs/hyperlight-host/Cargo.toml"
+pattern = 'hyperlight-unikraft = \{ version = "=(?P<version>[0-9.]+)"'
+docs = ["docs/hyperlight-jobs.md"]
+must_contain = "Unikraft integration {version}"
+
+[[assertion]]
+name = "support-authority-owner-budget"
+source = "proxy/src/peer_support/authority.rs"
+pattern = 'MAX_OWNERS: usize = (?P<owners>\d+)'
+docs = ["docs/peer-support.md"]
+must_contain = "at most {owners} selected owners"
+
+[[assertion]]
+name = "support-authority-page-budget"
+source = "proxy/src/peer_support/authority.rs"
+pattern = 'PAGE_FACTS: usize = (?P<facts>\d+)'
+docs = ["docs/peer-support.md"]
+must_contain = "{facts} facts per"
+
+[[assertion]]
+name = "support-authority-report-budget"
+source = "proxy/src/peer_support/authority.rs"
+pattern = 'MAX_REPORT_BYTES: usize = (?P<kib>\d+) \* 1024'
+docs = ["docs/peer-support.md"]
+must_contain = "{kib} KiB report"
+
+[[assertion]]
+name = "docker-engine-api-version"
+source = "proxy/src/services/docker.rs"
+pattern = 'API_PREFIX: &str = "/v(?P<version>[0-9.]+)"'
+docs = ["docs/docker.md"]
+must_contain = "(API) {version}"
+
+[[assertion]]
+name = "connect-route-wait-seconds"
+source = "proxy/src/tunnels.rs"
+pattern = 'ROUTE_WAIT: Duration = Duration::from_secs\((?P<seconds>\d+)\)'
+docs = ["docs/CONFIGURATION.md", "cli/src/safeyolo/agent_context/skills/safeyolo/references/troubleshooting.md"]
+must_contain_any = ["{seconds}-second", "{seconds} seconds"]
+
+[[assertion]]
 name = "vm-proxy-admission"
 source = "cli/src/safeyolo/guest-proxy-forwarder.sh"
 pattern = 'max-children=(?P<maximum>\d+),backlog=(?P<backlog>\d+)'
@@ -31,8 +115,8 @@ must_contain = "{maximum} shell connections"
 
 [[assertion]]
 name = "seatbelt-guide-operator-vm-ssh-key"
-source = "cli/src/safeyolo/config.py"
-pattern = 'return get_data_dir\(\) / "(?P<key_name>vm_ssh_key)"'
+source = "proxy/src/host_platform.rs"
+pattern = 'config_dir\(\)\.join\("data/(?P<key_name>vm_ssh_key)"\)'
 docs = ["contrib/macos-seatbelt-agent/REFERENCE.md"]
 must_contain = "~/.safeyolo/data/{key_name}"
 
@@ -40,21 +124,28 @@ must_contain = "~/.safeyolo/data/{key_name}"
 name = "rootfs-size-mb"
 source = "guest/build-rootfs.sh"
 pattern = 'ROOTFS_SIZE_MB="\$\{ROOTFS_SIZE_MB:-(?P<size_mb>\d+)\}"'
-docs = ["guest/README.md"]
+docs = ["guest/README.md", "docs/microvm-architecture.md"]
 must_contain = "{size_mb} MiB"
 forbidden = ["20% + 50MB headroom", "20%+50MB headroom"]
 
 [[assertion]]
+name = "vz-writable-overlay-gib"
+source = "proxy/src/host_platform.rs"
+pattern = 'file\.set_len\((?P<size_gib>\d+) \* 1024 \* 1024 \* 1024\)'
+docs = ["docs/microvm-architecture.md"]
+must_contain = "{size_gib} GiB sparse file"
+
+[[assertion]]
 name = "default-agent-memory-mib"
-source = "cli/src/safeyolo/agent_configuration.py"
-pattern = 'DEFAULT_AGENT_MEMORY_MB = (?P<memory_mb>\d+)'
+source = "proxy/src/host_lifecycle.rs"
+pattern = 'memory_mb\.unwrap_or\((?P<memory_mb>\d+)\)'
 docs = ["docs/CONFIGURATION.md"]
 must_contain = "defaults to {memory_mb} MiB"
 
 [[assertion]]
 name = "coord-completion-trailer-size-kib"
-source = "cli/src/safeyolo/coord/completion_notes.py"
-pattern = 'MAX_TRAILER_BYTES = (?P<size_kib>\d+) \* 1024'
+source = "proxy/coord-client/src/completion_notes.rs"
+pattern = 'const MAX_TRAILER_BYTES: usize = (?P<size_kib>\d+) \* 1024'
 docs = [
     "docs/coord-completion-notes.md",
     "cli/src/safeyolo/agent_context/skills/safeyolo/references/completion-notes.md",
@@ -63,43 +154,43 @@ must_contain = "{size_kib} KiB"
 
 [[assertion]]
 name = "supervisor-canonical-message-size-kib"
-source = "contrib/codex-coord-supervisor.py"
-pattern = 'MAX_CANONICAL_BODY_BYTES = (?P<size_kib>\d+) \* 1024'
+source = "proxy/coord-client/src/coord_supervisor.rs"
+pattern = 'const MAX_BODY: usize = (?P<size_kib>\d+) \* 1024'
 docs = ["docs/codex-coord-supervisor.md"]
 must_contain = "{size_kib} KiB"
 
 [[assertion]]
 name = "factory-proposal-ledger-size-mib"
-source = "cli/src/safeyolo/coord/factory_proposals.py"
-pattern = 'MAX_LEDGER_BYTES = (?P<size_mib>\d+) \* 1024 \* 1024'
+source = "proxy/coord-client/src/factory_proposals.rs"
+pattern = 'const MAX_LEDGER_BYTES: usize = (?P<size_mib>\d+) \* 1024 \* 1024'
 docs = ["docs/factory-proposals.md"]
 must_contain = "{size_mib} MiB"
 
 [[assertion]]
 name = "factory-proposal-ledger-entry-count"
-source = "cli/src/safeyolo/coord/factory_proposals.py"
-pattern = 'MAX_PROPOSALS = (?P<count>\d+)'
+source = "proxy/coord-client/src/factory_proposals.rs"
+pattern = 'const MAX_PROPOSALS: usize = (?P<count>\d+)'
 docs = ["docs/factory-proposals.md"]
 must_contain = "{count} proposals"
 
 [[assertion]]
 name = "factory-proposal-evidence-count"
-source = "cli/src/safeyolo/coord/factory_proposals.py"
-pattern = 'MAX_EVIDENCE = (?P<count>\d+)'
+source = "proxy/coord-client/src/factory_proposals.rs"
+pattern = 'const MAX_EVIDENCE: usize = (?P<count>\d+)'
 docs = ["docs/factory-proposals.md"]
 must_contain = "{count} evidence"
 
 [[assertion]]
 name = "factory-proposal-fact-count"
-source = "cli/src/safeyolo/coord/factory_proposals.py"
-pattern = 'MAX_FACTS = (?P<count>\d+)'
+source = "proxy/coord-client/src/factory_proposals.rs"
+pattern = 'const MAX_FACTS: usize = (?P<count>\d+)'
 docs = ["docs/factory-proposals.md"]
 must_contain = "{count} facts"
 
 [[assertion]]
 name = "factory-proposal-ledger-name"
-source = "cli/src/safeyolo/coord/factory_proposals.py"
-pattern = 'return coord_data_dir\(\) / "(?P<name>factory-proposals\.json)"'
+source = "proxy/coord-client/src/factory_proposals.rs"
+pattern = 'const LEDGER_NAME: &str = "(?P<name>factory-proposals\.json)"'
 docs = [
     "docs/factory-proposals.md",
     "cli/src/safeyolo/agent_context/skills/safeyolo/references/factory-proposals.md",
@@ -108,8 +199,8 @@ must_contain = "{name}"
 
 [[assertion]]
 name = "coord-completion-candidate-count"
-source = "cli/src/safeyolo/coord/completion_notes.py"
-pattern = 'MAX_CANDIDATES = (?P<count>\d+)'
+source = "proxy/coord-client/src/completion_notes.rs"
+pattern = 'const MAX_CANDIDATES: usize = (?P<count>\d+)'
 docs = [
     "docs/coord-completion-notes.md",
     "cli/src/safeyolo/agent_context/skills/safeyolo/references/completion-notes.md",
@@ -118,8 +209,8 @@ must_contain = "{count} candidates"
 
 [[assertion]]
 name = "coord-completion-evidence-count"
-source = "cli/src/safeyolo/coord/completion_notes.py"
-pattern = 'MAX_EVIDENCE = (?P<count>\d+)'
+source = "proxy/coord-client/src/completion_notes.rs"
+pattern = 'const MAX_EVIDENCE: usize = (?P<count>\d+)'
 docs = [
     "docs/coord-completion-notes.md",
     "cli/src/safeyolo/agent_context/skills/safeyolo/references/completion-notes.md",
@@ -128,8 +219,8 @@ must_contain = "{count} evidence"
 
 [[assertion]]
 name = "coord-completion-trailer-marker"
-source = "cli/src/safeyolo/coord/completion_notes.py"
-pattern = 'TRAILER_START = "(?P<marker><<<SAFEYOLO_COMPLETION_NOTES_V\d+>>>)"'
+source = "proxy/coord-client/src/completion_notes.rs"
+pattern = 'pub const TRAILER_START: &str = "(?P<marker><<<SAFEYOLO_COMPLETION_NOTES_V\d+>>>)"'
 docs = [
     "docs/coord-completion-notes.md",
     "cli/src/safeyolo/agent_context/skills/safeyolo/references/completion-notes.md",
@@ -137,34 +228,30 @@ docs = [
 must_contain = "{marker}"
 
 [[assertion]]
-name = "mise-version-pin"
+name = "mise-stable-resolution"
 source = "guest/build-rootfs.sh"
-pattern = 'MISE_VERSION="\$\{MISE_VERSION:-(?P<mise_version>[0-9.]+)\}"'
+pattern = 'guest_rootfs_inputs "\$DEB_ARCH"'
 docs = ["guest/README.md"]
-# guest/README.md doesn't currently pin the mise version in prose — this
-# assertion only requires the word "mise" appears somewhere. Kept as a
-# sanity check that the tool is still mentioned; upgrade to full-version
-# pinning when the doc quotes a specific version.
 must_contain = "mise"
 
 [[assertion]]
-name = "gh-version-pin"
+name = "gh-stable-resolution"
 source = "guest/build-rootfs.sh"
-pattern = 'GH_VERSION="\$\{GH_VERSION:-(?P<gh_version>[0-9.]+)\}"'
+pattern = 'guest_rootfs_inputs "\$DEB_ARCH"'
 docs = ["guest/README.md"]
 must_contain = "gh"
 
 [[assertion]]
 name = "attribution-cidr-linux"
-source = "cli/src/safeyolo/platform/linux.py"
-pattern = 'attribution_ip = f"10\.200\.'
+source = "proxy/src/host_lifecycle.rs"
+pattern = 'format!\("10\.200\.'
 docs = ["SECURITY.md"]
 must_contain = "synthetic loopback"
 
 [[assertion]]
 name = "admin-api-bind"
-source = "cli/src/safeyolo/mitm_addons/admin_api.py"
-pattern = 'HTTPServer\(\("127\.0\.0\.1", port\)'
+source = "proxy/src/admin_listener.rs"
+pattern = 'TcpListener::bind\(\(Ipv4Addr::LOCALHOST, port\)\)'
 docs = ["SECURITY.md"]
 # Either explicit IP or the equivalent English phrasing is acceptable —
 # avoids spurious failure if a future rewrite prefers "loopback only".
@@ -177,33 +264,38 @@ forbidden = ["binds to 0.0.0.0", "binds on all interfaces"]
 # forbidden-phrase check rather than piggybacking on this file.
 
 [[assertion]]
-name = "credguard-scan-url-option-name"
-source = "cli/src/safeyolo/mitm_addons/credential_guard.py"
-pattern = 'loader\.add_option\("(?P<opt>credguard_scan_urls)"'
-docs = ["SECURITY.md"]
-must_contain = "{opt}"
+name = "approval-audit-write-timeout"
+source = "proxy/src/audit/writer.rs"
+pattern = 'tokio::time::timeout\(Duration::from_secs\((?P<seconds>\d+)\), receipt\)'
+docs = ["docs/proxy-parity.md"]
+must_contain = "{seconds} seconds"
 
 [[assertion]]
-name = "credguard-scan-body-option-name"
-source = "cli/src/safeyolo/mitm_addons/credential_guard.py"
-pattern = 'loader\.add_option\("(?P<opt>credguard_scan_bodies)"'
-docs = ["SECURITY.md"]
-must_contain = "{opt}"
+name = "proxy-migration-dns-fixture-port"
+source = "tests/proxy_contracts/dns_server.py"
+pattern = 'listen-on port (?P<port>\d+) \{\{ 127\.0\.0\.1; \}\}'
+docs = ["docs/proxy-parity.md"]
+must_contain = "port {port}"
+
+[[assertion]]
+name = "approval-audit-http-confirmed"
+source = "proxy/src/http.rs"
+pattern = 'let submission = if audit\.kind == agent_api::AuditKind::FlowReadAll[\s\S]*?is_some_and\(\|approval\| approval\.required\)[\s\S]*?runtime\.audit\.emit_confirmed\(event\)\.await'
+docs = ["docs/proxy-parity.md"]
+must_contain = "Approval-bearing Agent API requests"
 
 [[assertion]]
 name = "block-response-status-code"
-# credential_guard's destination-mismatch response is the canonical
-# example of the 428 "fail closed with actionable feedback" contract
-# advertised in SECURITY.md.
-source = "cli/src/safeyolo/mitm_addons/credential_guard.py"
-pattern = 'Create (?P<code>428) response for destination mismatch'
+# Approval-required credential decisions use 428 in the native guard.
+source = "proxy/src/credential_guard.rs"
+pattern = 'PdpEffect::RequireApproval => (?P<code>428)'
 docs = ["SECURITY.md"]
 must_contain = "HTTP {code}"
 
 [[assertion]]
 name = "rootfs-tree-install-path"
-source = "cli/src/safeyolo/vm.py"
-pattern = 'return get_share_dir\(\) / "(?P<subdir>rootfs-tree)"'
+source = "proxy/src/host_boot.rs"
+pattern = 'guest_inputs\.join\("(?P<subdir>rootfs-tree)"\)'
 docs = ["docs/ARCHITECTURE.md"]
 must_contain = "share/{subdir}"
 
@@ -213,17 +305,24 @@ must_contain = "share/{subdir}"
 # (the pre-PR-#195 name must not).
 [[assertion]]
 name = "linux-rootfs-artifact-in-security-verification"
-source = "cli/src/safeyolo/vm.py"
-pattern = 'return get_share_dir\(\) / "(?P<subdir>rootfs-tree)"'
+source = "proxy/src/host_boot.rs"
+pattern = 'guest_inputs\.join\("(?P<subdir>rootfs-tree)"\)'
 docs = ["docs/security-verification.md"]
 must_contain = "{subdir}"
 forbidden = ["rootfs-base.erofs"]
 
 [[assertion]]
-name = "guest-root-uid-mapping"
-source = "cli/src/safeyolo/platform/linux.py"
-pattern = '"0", "100000", "1000"'
-docs = ["docs/security-verification.md", "docs/ARCHITECTURE.md"]
+name = "nested-docker-default"
+source = "proxy/src/host_agents.rs"
+pattern = 'nested_docker:\s*table\s*\.get\("nested_docker"\)\s*\.and_then\(Item::as_bool\)\s*\.unwrap_or\((?P<disabled>false)\)'
+docs = ["docs/nested-docker.md"]
+must_contain = 'The default setting is `{disabled}`'
+
+[[assertion]]
+name = "guest-archive-uid-base"
+source = "proxy/src/guest_acquisition/mapping.rs"
+pattern = 'pub const ARCHIVE_BASE: u32 = 100000;'
+docs = ["docs/guest-oci.md"]
 must_contain = "100000"
 
 [[assertion]]
@@ -241,8 +340,111 @@ docs = ["contrib/macos-seatbelt-agent/README.md"]
 must_contain = "{entry_root}"
 
 [[assertion]]
-name = "installer-python-requirement"
+name = "test-driver-python-requirement"
 source = "pyproject.toml"
 pattern = 'requires-python = "(?P<requirement>[^"\n]+)"'
 docs = ["cli/README.md"]
 must_contain = "`{requirement}`"
+
+[[assertion]]
+name = "novnc-client-version"
+source = "guest/install-novnc-assets.sh"
+pattern = '(?m)^version=(?P<version>[0-9.]+)$'
+docs = ["contrib/ROOTFS_SCRIPT_GUIDE.md"]
+must_contain = "noVNC {version}"
+
+[[assertion]]
+name = "http2-upstream-idle-timeout"
+source = "proxy/src/http/upstream_h2.rs"
+pattern = 'const IDLE_TIMEOUT: Duration = Duration::from_secs\((?P<seconds>\d+)\);'
+docs = ["docs/TLS_CERTIFICATE.md"]
+must_contain = "after {seconds} seconds"
+
+[[assertion]]
+name = "required-request-body-inspection-buffer"
+source = "proxy/src/inspection/src/http_content.rs"
+pattern = 'pub const BUFFERED_BODY_THRESHOLD: usize = (?P<mebibytes>\d+) \* 1024 \* 1024;'
+docs = ["docs/TLS_CERTIFICATE.md"]
+must_contain = "{mebibytes} MiB"
+
+
+[[assertion]]
+name = "classic-compat-segment-payload"
+source = "proxy/src/packet_capture/compat.rs"
+pattern = 'PAYLOAD_BYTES: usize = (?P<bytes>\d+);'
+docs = ["docs/native-observations.md"]
+must_contain = "at most {bytes}"
+
+[[assertion]]
+name = "classic-compat-metadata-bound"
+source = "proxy/src/packet_capture/compat.rs"
+pattern = 'METADATA_BYTES: usize = (?P<bytes>\d+);'
+docs = ["docs/native-observations.md"]
+must_contain = "at most {bytes} bytes total"
+
+[[assertion]]
+name = "coord-status-brief-excerpt"
+source = "proxy/src/coord_rooms/room_status.rs"
+pattern = 'const BRIEF_BYTES: usize = (?P<bytes>\d+);'
+docs = ["docs/coord-operations.md"]
+must_contain = "first {bytes} UTF-8 bytes"
+
+[[assertion]]
+name = "coord-status-section-count"
+source = "proxy/src/coord_rooms/room_status.rs"
+pattern = 'const MAX_ITEMS: usize = (?P<count>\d+);'
+docs = ["docs/coord-operations.md"]
+must_contain = "at most {count} items"
+
+[[assertion]]
+name = "coord-status-section-bytes"
+source = "proxy/src/coord_rooms/room_status.rs"
+pattern = 'const SECTION_BYTES: usize = (?P<kib>\d+) \* 1024;'
+docs = ["docs/coord-operations.md"]
+must_contain = "{kib} KiB of item JSON"
+
+[[assertion]]
+name = "coord-status-work-excerpt"
+source = "proxy/src/coord_rooms/room_status.rs"
+pattern = 'const WORK_TEXT_BYTES: usize = (?P<bytes>\d+);'
+docs = ["docs/coord-operations.md"]
+must_contain = "at most {bytes} UTF-8 bytes each"
+
+[[assertion]]
+name = "coord-federation-cached-connections"
+source = "proxy/src/agent_api/coord/federation.rs"
+pattern = 'const MAX_CONNECTIONS: usize = (?P<count>\d+);'
+docs = ["docs/coord-reference.md"]
+must_contain = "caches up to {count} connections"
+
+[[assertion]]
+name = "coord-federation-wait-consumers"
+source = "proxy/src/coord_rooms/federation/nats.rs"
+pattern = 'const MAX_WAIT_CONSUMERS: i32 = (?P<count>\d+);'
+docs = ["docs/coord-reference.md"]
+must_contain = "at most {count} wait consumers"
+
+# The website distinguishes the structural boundary (no external network
+# interface) from the default policy. If a new instance's default changes,
+# these website statements must change with it.
+[[assertion]]
+name = "website-default-policy-allows-any-destination"
+source = "proxy/config/native/policy.toml"
+pattern = '"\*" = \{ egress = "(?P<egress>allow)"'
+docs = ["website/index.html", "website/how-it-works/policy-and-approvals/index.html"]
+must_contain = "allows any destination"
+
+[[assertion]]
+name = "website-default-policy-prompts-for-unknown-credentials"
+source = "proxy/config/native/policy.toml"
+pattern = 'unknown_creds = "(?P<mode>prompt)"'
+docs = ["website/how-it-works/policy-and-approvals/index.html"]
+must_contain = "sends unknown credentials for approval"
+
+
+[[assertion]]
+name = "vmcore-reserved-memory-default"
+source = "proxy/src/kernel_vmcore.rs"
+pattern = 'DEFAULT_MEMORY_MB: i64 = (?P<mib>\d+)'
+docs = ["docs/guest-oci.md"]
+must_contain = "Selection reserves {mib} MiB of guest RAM"

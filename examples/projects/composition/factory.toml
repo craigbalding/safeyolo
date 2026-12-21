@@ -1,0 +1,25 @@
+schema = "safeyolo.factory/v1"
+name = "reports"
+room = "reports-work"
+
+[operator_input]
+to = "owner"
+types = ["DIRECTION"]
+
+[roles.owner]
+agent = "worker"
+contract = "owner.md"
+
+[roles.coordinator]
+agent = "reports-coordinator"
+contract = "owner.md"
+
+[roles.reviewer]
+agent = "reports-reviewer"
+contract = "owner.md"
+
+[work]
+creators = ["coordinator"]
+authorities = ["coordinator"]
+deciders = ["reviewer"]
+independent = true

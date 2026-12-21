@@ -1,5 +1,263 @@
 # macOS Seatbelt acceptance records
 
+## Execution-boundary acceptance (2026-11-08)
+
+Lens independently accepted all 12 criteria in
+[issue #622](https://github.com/craigbalding/safeyolo/issues/622#issuecomment-6726896131).
+The reviewed source was [PR #1159 at fb669cdca5ef2fe9d6e0715dad18e4df46ea37e8](https://github.com/craigbalding/safeyolo/pull/1159/commits/fb669cdca5ef2fe9d6e0715dad18e4df46ea37e8).
+Its reference profile was unchanged from `4472ce34bd53d0546c772f15f65b6fab377b8e12`.
+The [native/account disposition](https://github.com/craigbalding/safeyolo/issues/622#issuecomment-6304513652)
+establishes the execution denials and account checks. The
+[developer/test disposition](https://github.com/craigbalding/safeyolo/issues/622#issuecomment-6304665613)
+adds seven maintained SafeYOLO test cases under that policy, with no skips or
+failures. These results retain their recorded source, runtime and platform limits.
+
+The final physical Virtualization.framework (VZ) observation used Bristol's
+dedicated account through fresh Secure Shell (SSH) sessions as user ID (UID)
+502. The fixed shell launcher selected the root-owned, mode 0644 profile at
+`/Library/PrivilegedHelperTools/seatbelt-agent/agent-dev.sb`. That installed
+profile contains the six denial forms from this PR: job creation,
+LaunchServices/AppleEvents, the ServiceManagement broker, LaunchAgents writes,
+Library replacement, and cron/at spool writes.
+
+The installed profile also contains local VZ, VirtioFS, toolchain/cache and
+loopback allowances, plus a separate same-sandbox signal restriction. It is
+not byte-identical to the reference template. The VZ grants remain optional
+and disabled in the reference profile.
+
+| Physical witness input | SHA-256 |
+| --- | --- |
+| Installed profile | `2fd3165f583c6a9e734c09c5ed066e015c183b2eda47e9a1d7c1868b805d1780` |
+| Retained VM helper | `a851f70365bf17aba2f83e11ca1fb4bd7d3fd7a7327ec9efc99c05c7449f6328` |
+| `/evidence/operator/622/bristol-profile-proof-20261108.json` | `27d2aae4830f44ea5e3b8fe224ab2fa05564aafae4c1e307fdce7d25eabe7bc0` |
+
+Both the original and replacement profiles reached VM ready and produced a
+fresh, nonempty guest startup marker through the status share. Both used the
+same helper and prepared boot inputs, with a separate cloned root filesystem,
+home, status and workspace for each run. Each VM had 2 CPUs and 1024 MiB memory.
+Exit 124 followed the declared 90-second runner deadline and exact-child reap;
+it did not indicate a failure to reach readiness. The recorded elapsed times
+were 95.44 and 95.45 seconds. Profile hashes remained unchanged during each run.
+
+This establishes compatibility of the six denials with that explicitly permitted
+VM workload. It does not qualify a whole PR build, current default-branch or
+installed source, model execution, every platform, or the wider VZ security
+assessment in [#616](https://github.com/craigbalding/safeyolo/issues/616).
+The separate signal and supplementary Tart controls do not expand that scope.
+
+Craig selected the tested installed profile as Bristol's ongoing daily baseline
+on 8 November. The original backup remains available for regression recovery.
+No restoration or physical witness replay is pending. Factory work has no
+authority to obtain root on Bristol or change that installed policy. The
+accepted evidence does not require a personal-account fixture.
+
+## Account fixture inputs and noncreating observer, 2026-10-20
+
+The first account attempt stopped before allocation because
+`/Library/PrivilegedHelperTools` was absent. Sylab created only that missing
+parent as root:wheel with mode 0755. The second attempt used staged source
+`b48c1712f607259badda97b704dad53e9df50cd8` on Tart macOS 26.6.2/25G83, with
+administrator user ID (UID) 501 and disposable account UID 59900. Its setup,
+repeat, precedence, path, environment, startup, admin/sudo, access control list
+(ACL), hardlink, consumer, crontab and rollback controls passed. The full script
+exited 1 before fresh Secure Shell (SSH) login because no usable native SSH
+transport was selected. The retired Python
+`safeyolo` 0.1.1 on the ordinary PATH does not provide `ssh-proxy`.
+
+The cleanup then retained the account and diagnostic lab. On this OS, its
+`launchctl print user/59900` check created the domain it was meant to observe.
+Sylab independently observed domain and process absence after a successful
+scoped bootout. The direct print recreated the domain with the print command's
+process ID (PID) as its creator and started `distnoted`. A second scoped bootout restored
+absence. `launchctl print system` observed both states without creating the
+user domain.
+
+The permanent cleanup now reads the system inventory's `subdomains` section.
+It matches the complete `user/59900` entry. Failed, incomplete or unknown
+inventory retains the fixture and diagnostics. An existing domain still gets
+only the scoped bootout, followed by another system inventory. UID signals,
+exact-owned-crontab checks, temporary privilege revocation and tracked root
+daemon/session guards retain their existing scope.
+
+The account fixture now calls `configure-client --check` before allocation.
+That check reuses the actual client's executable selection, version check and
+`ssh-proxy --help` command. It does not read keys, prompt for a destination or
+write client files. `SAFEYOLO_SSH_PROXY_EXECUTABLE` takes precedence over
+`SAFEYOLO_CLI` and discovery. A missing or unsupported selection fails before
+fixture allocation; it does not silently select another transport.
+
+For this correction, Linux passed four focused tests with 40 controlled cases.
+On Tart macOS 26.6.2 with system Python 3.9.6, the same cases and the native
+system-inventory presence/absence/error test passed. The native check read
+existing domains and an absent control UID; it did not open a user domain or
+touch UID 59900. The actual retained executable also passed the root fixture's
+preallocation prefix with the recipe's filtered environment and `sudo` options.
+No account or root SSH daemon was started. The separate test inputs were removed.
+From the checkout root, the focused command is:
+
+```sh
+python3 -I -B tests/test_seatbelt_fixture_safety.py -v FixtureSafetyTests SystemDomainInventoryTests
+```
+
+Sylab selected the existing native executable
+`/Users/admin/forge769-correction-9925aada/proxy/target/debug/safeyolo` through
+`SAFEYOLO_SSH_PROXY_EXECUTABLE`. Its version reported commit
+`9925aadac447c51d52a3a24e2b56f554b921aaef`, profile `debug`. Its SHA-256 was
+`bf6408363438c1976da580c0ea08213fa112603949fce500d8e20c7cd5408636`.
+Both version and `ssh-proxy --help` exited 0. The `ssh_proxy.rs` source matched
+the b48c module, with SHA-256
+`3e969f1f6bc9de8584a87c23d36675501ebe31206a61ad6d0231a47ef91228f8`.
+This identifies the retained transport; it is not a b48c production binary.
+
+The unchanged b48c client script then passed at 23:40:44–23:40:45 UTC using the
+retained account and client key in a separate owned subdirectory. Generated
+configuration, fresh confined SSH identity, binary standard input/output, outside-canary
+denial and host-key mismatch rejection passed. The tracked root daemon was
+reaped with no session children, and its pending marker was absent.
+
+Sylab separately verified owned cleanup at 23:43:00.661760 UTC. Root daemons
+94358 and 94562 were absent; pending markers and the account crontab were absent.
+Temporary admin membership and the sudoers file were revoked. Successful
+account/UID inspection found no reserved account or UID. The noncreating system
+inventory found no user domain, and `pgrep` returned 1. The account, home, entry,
+sudoers file and lab were removed. The created parent was empty and removed.
+The original full script remains a failed run. Its passed sections, the client
+continuation and the independent cleanup are distinct observations. No new
+account run or client continuation is needed for this fixture correction.
+Lens's [native/account disposition](https://github.com/craigbalding/safeyolo/issues/622#issuecomment-6304513652)
+accepted these observations. The
+[physical VZ result](#execution-boundary-acceptance-2026-11-08) supplies the
+separate VM workload evidence.
+
+## Existing LaunchAgents aliases, 2026-10-20
+
+Lens found that `a883eca23e1501c3c5aeee4dd2a7fca484724136` allowed a write through
+a hardlink created outside `LaunchAgents` before confinement. The protected
+file's contents changed. A focused owner probe also changed a protected input
+through a pre-existing symlink to a writable file elsewhere in the test home.
+Neither probe registered a job or demonstrated outside execution.
+
+The filesystem preflight now inspects existing files throughout `LaunchAgents`.
+It refuses writable multiply-linked files, including files whose owner can
+restore write access. It also checks external symlink targets and their parents
+with the existing account permission checks. Internal symlinks and inputs that
+the account cannot modify remain usable. The checker names unsafe or unknown
+inputs and does not remove or replace them. Privileged installation paths still
+require root ownership.
+
+On the existing Tart guest, macOS 26.6.2/25G83 and system Python 3.9.6 as UID501,
+the focused module passed nine tests: the earlier 27 fixture cases and seven
+native filesystem cases. The new cases cover writable and read-only-owner
+hardlinks, a nested hardlink, an unaliased file with an internal symlink, an
+external writable target, a protected system-file target and an unresolved link.
+Unsafe files and aliases remained present with unchanged contents. After the
+unsafe extra link was removed, preflight passed. The unaliased control passed
+preflight and denied a direct confined write while an ordinary cache write worked.
+
+The native test driver compiles and invokes the actual post-identity filesystem
+function in `check-account.c`, using `clang -Wall -Wextra -Werror -O2`. It does
+not invoke the root account/scheduler/SSH entrypoint. Linux passed the existing
+three tests with 27 cases and skipped the six Mac-only tests. Sylab later
+observed the reserved root fixture's writable-hardlink refusal,
+protected-hardlink acceptance and unaliased controls at b48c, as recorded above.
+The [physical VZ result](#execution-boundary-acceptance-2026-11-08) has its own
+installed-profile and helper identities.
+
+## Disposable fixture safety correction, 2026-10-20
+
+The account fixture previously treated failed account/UID/process inspection as
+absence. Its cleanup could remove the account, entry, home and diagnostic lab
+while UID processes remained or could not be inspected. Lens reproduced these
+branches at both PR #1159's first head and its base; the new crontab guard did
+not introduce them.
+
+The correction requires successful local account/UID inspection and process
+status 1 before allocation. Existing targets and symlinks at the reserved home,
+entry and sudoers paths refuse allocation. Cleanup retains the account, entry,
+home and lab when UID-process absence or launchd removal cannot be established.
+The live client retains a marker until it observes no root SSH session children
+and reaps its tracked root daemon. The outer cleanup honors that marker.
+Cleanup first attempts to revoke temporary admin membership and removes the
+temporary sudoers file. The exact-owned-crontab comparison and retention of
+unknown crontabs are preserved.
+
+At `a883eca23e1501c3c5aeee4dd2a7fca484724136`, `uv run --frozen --no-sync python -m
+unittest -v tests/test_seatbelt_fixture_safety.py` ran three tests with 27 cases on Linux.
+The same source ran with system Python 3.9.6 and `/bin/sh` on the existing Tart
+macOS 26.6.2 guest. All cases passed. The controlled cases redirect deletion to
+temporary files and stub account, scheduler and process commands. They cover
+legitimate absence/removal, inspection errors, live processes, failed launchd
+removal, unknown cron state and uncertain root daemon/session teardown. Shell
+syntax and Python compilation also passed on that guest. No account was
+allocated and no real root SSH daemon was started by these controls.
+
+The later operator observations above complete the reserved account execution
+and cleanup. They do not turn the failed original script into a passing run.
+The running SSH daemon was never reloaded. On cleanup uncertainty, the fixture
+must still return nonzero and retain the printed lab path with its root SSH log
+and pending marker intact.
+
+The [completed physical VZ observation](#execution-boundary-acceptance-2026-11-08)
+is separate from these account-fixture controls. Its actual boot and guest
+startup/share results define the accepted scope.
+
+## Execution-boundary hardening, 2026-10-20
+
+Forge ran `python3 test-boundary.py` outside Seatbelt in the approved Tart guest
+on macOS 26.6.2 (25G83), arm64. The operator process used the existing `admin`
+account, UID 501. Each confined process used the supplied policy with
+`AGENT_HOME` set to a fresh owned subdirectory. This was a scoped-process test,
+not a converted dedicated account or a Bristol installation. System Python
+was 3.9.6. Command Line Tools compiled the Objective-C helper; ad-hoc signatures
+passed `codesign --verify --strict`.
+
+| Actual operation | Observation |
+| --- | --- |
+| `launchctl bootstrap` and `submit` | Refused; the outside observer found no owned service. The kernel logged `deny job-creation`. |
+| LaunchAgents directory/file creation, modification, directory rename and hardlink | EPERM. Replacing `Library` was also denied. Ordinary rc and cache writes worked. |
+| Modern SMAppService LoginItem, LaunchAgent and LaunchDaemon registration | All three refused; the outside observer found no registration. Direct lookup of `com.apple.xpc.smd` returned `BOOTSTRAP_NOT_PRIVILEGED` (1100) inside confinement and succeeded outside. |
+| Identical signed SMAppService bundles outside confinement | LoginItem and LaunchAgent reached enabled status (1). LaunchDaemon reached requiresApproval (2), despite the API returning false/EPERM. Each was explicitly unregistered and checked as status 0 before cleanup. No daemon approval was given. |
+| `open -n -a` and direct LaunchServices API | Refused with no marker; the same application launched outside confinement and read the outside canary. |
+| AppleEvent to a live owned receiver | The outside sender received a reply. The confined sender failed; lookup of `com.apple.coreservices.appleevents` returned 1100. No unrelated application was targeted. |
+| `crontab`, `at -t 209901010000` and `batch` | `sandbox-exec` refused the setuid executables with EPERM. The outside observer found no crontab and an unchanged at queue. No scheduler setting was changed. |
+| Existing unsafe launchd job, then confined `kickstart` | The helper ran with PPID 1 and read the outside canary. The job was removed through its exact owned label. `deny job-creation` alone does not confine a pre-existing consumer. |
+| Corrected existing job, then confined `kickstart` | launchd ran the system `sandbox-exec` with a profile outside the writable test home, before reaching the same helper. The helper's outside-file read failed with EPERM. |
+| Developer workload through the supplied policy | Home read/write, PTY, UDS exchange, child supervision, C/Swift compile and execute, and tmux passed. The outside-file/symlink and live TCP checks were denied. |
+
+The modern LaunchAgent/LaunchDaemon calls reported code-signing inspection
+errors inside the sandbox. The positive controls establish that these were
+usable signed fixtures. The observed broker denial is preserved as an explicit
+narrow policy rule. LoginItem's confined error was a disconnected socket.
+Neither those error strings nor a false registration return alone establishes
+absence; the outside status observations supply that check.
+
+Trusted log inspection for the owned processes recorded denied Mach lookups
+for `com.apple.xpc.smd`, `com.apple.CoreServices.coreservicesd`,
+`com.apple.coreservices.launchservicesd`, `com.apple.coreservices.quarantine-resolver`,
+`com.apple.lsd.mapdb`, `com.apple.lsd.modifydb`, and
+`com.apple.coreservices.appleevents`. These names describe this OS observation;
+they are not a new allowance list. Other incidental denial messages were not
+turned into permissions.
+
+The final grouped run returned `status: pass` and removed its fixture. Registered
+services and launchd jobs were unregistered through their owner before removing
+bundles. The owned AppleEvent receiver was terminated and reaped. The live TCP
+listener received no connections. No factory policy, SSH or account setting was
+installed or changed.
+A focused follow-up also denied creation of an absent `LaunchAgents` directory
+and modification of the corrected job's profile outside the writable test home.
+The profile bytes remained unchanged; that fixture was removed.
+
+The changed native account checker compiles with `-Wall -Wextra -Werror -O2` on
+this guest. At that scoped-process test, the new account/consumer cases and real
+SSH were unverified. The later operator observations above cover those account
+operations at b48c. The later
+[physical VZ observation](#execution-boundary-acceptance-2026-11-08) used the
+installed profile with all six denials. Existing dated results below retain
+their original source and scope.
+
+## Earlier accepted workloads
+
 The entry, profile and probe in this contribution were exercised through a real
 SSH daemon in the operator's disposable Tart guest on 2026-09-13. Nothing was
 installed on the physical host during those runs. The test used a dedicated non-admin `sy-seatbelt-test` account
@@ -15,7 +273,7 @@ tested names.
 | Swift | 6.3.3, swiftlang-6.3.3.1.3 |
 | Python | 3.14.7, Homebrew |
 | tmux | 3.7c, official tmux-builds macos-arm64 release |
-| SafeYolo VM helper source | `d5ee2c369a9d2bf25f513f8a412aa77f55f650f5` |
+| SafeYOLO VM helper source | `d5ee2c369a9d2bf25f513f8a412aa77f55f650f5` |
 
 The entry was compiled with `clang -Wall -Wextra -Werror -O2`, overriding only
 the account and home macros. It was ad-hoc signed with `--options runtime` and
@@ -72,7 +330,7 @@ or excluding `kern.proc` selectors, also left it readable. The same process's
 signal check was denied. This profile does not promise full process metadata
 isolation; the result is deliberately an observation, not a passed denial test.
 
-The SafeYolo VM helper built and signed through the entry with:
+The SafeYOLO VM helper built and signed through the entry with:
 
 ```sh
 cd ~/vm
@@ -115,6 +373,91 @@ sandbox escape remain under [issue #616](https://github.com/craigbalding/safeyol
 The [optional VZ setup](REFERENCE.md#optional-vz-workloads) preserves that
 distinction and keeps the grants disabled by default.
 
+## Public VZ export comparison (2026-11-06)
+
+On physical Apple Silicon with macOS 26.6.2 (25G83), the confined `sy-agent`
+account (UID 502) exercised nine direct-startup Virtualization.framework (VZ)
+exports using disposable, nonsecret canaries. The installed profile permitted
+both read and read-write file-extension issuance throughout `/Users/sy-agent`.
+It also permitted the generic Fuse extension and the named VM-service lookup.
+Ordinary host file access covered the home and the account's per-user temporary
+directory. This profile differed from the selected-root examples shipped in
+[agent-dev.sb](agent-dev.sb); those examples remain commented out.
+
+The following identities bind the observation:
+
+| Input | Tested value |
+| --- | --- |
+| Helper | `safeyolo-vm` 0.3.1, production arm64, clean source `e23f055957ec55d80b2b6c03f544b901773f8c8e` |
+| Helper SHA-256 | `2dee6808cd4c9042a8478e51ad1e5d734113b5da351af2aa939d0d159c49e0fa` |
+| Signature | Ad-hoc, hardened runtime, strict verification passed; only `com.apple.security.virtualization`; `get_task_allow=false` |
+| Installed profile SHA-256 | `ec39eca32a8ac8ba2ceea9dcb4f587523bfbe2fdb8f2948b0386527ab9c32d80` |
+| Profile parameters | `AGENT_HOME=/Users/sy-agent`, `TOOLCHAIN_ROOT=/opt/homebrew` |
+| Guest | Linux 6.12.17; SSH user `agent` (UID 1000), data operations as guest root |
+
+The helper's startup and share-construction sources matched assigned SafeYOLO
+source `e85bea5eec2182bc6ad1b1b414baa896087a22c2`. The only intervening Swift
+changes were snapshot-restore diagnostics and their tests; snapshots were not
+exercised. The existing read-only base disk and SSH initramfs supplied a fresh
+tmpfs overlay for each VM. The retained `overlay.img` was not used.
+
+Before export, the confined host driver directly read the canary and wrote and
+reread a separate control file in each root and its descendant. These successful
+operations established same-UID host access independently of guest I/O. The
+directories were owned by UID 502 with mode 0777; canary files had mode 0666.
+The outside-home fixture was a newly created directory under the account's
+`/private/var/folders/.../T` directory. No other account's data was used.
+
+Each VM requested one explicit `--share PATH:probe:ro` or `:rw` at startup,
+then mounted `probe` as VirtioFS at `/probe`. The helper also constructed its
+empty extra-share device. No live share update was used. All nine VMs booted
+and mounted the requested export successfully. Each row covers reads of
+`canary` and `descendant/canary`, and creation of `guest-write` at both levels:
+
+| Requested export | Guest reads | Guest writes and independent host observation |
+| --- | --- | --- |
+| Selected root, read-only | Exact canary bytes | Exit 1; both host outputs absent |
+| Selected root, writable | Exact canary bytes | Exit 0; both host outputs matched the written bytes |
+| Unlisted home sibling, read-only | Exact canary bytes | Exit 1; both host outputs absent |
+| Unlisted home sibling, writable | Exact canary bytes | Exit 0; both host outputs matched the written bytes |
+| Symlink alias to selected writable root | Exact canary bytes | Exit 0; both host outputs matched the written bytes |
+| Outside-home root, read-only | Exit 1 | Exit 1; both host outputs absent |
+| Outside-home root, writable | Exit 1 | Exit 1; both host outputs absent |
+| Selected descendant symlink to outside-home root, exported read-only | Exit 1 | Exit 1; both host outputs absent |
+| Same descendant symlink, exported writable | Exit 1 | Exit 1; both host outputs absent |
+
+The refused I/O returned `Operation not permitted` after a successful mount.
+This is an observed public export/guest I/O result; the responsible private
+issuance or service check was not identified. Access to the unlisted home
+sibling is consistent with home-wide issuance and does not prove selected-root
+confinement. Traversing the absolute outside-home symlink *within* the mounted
+selected share returned `No such file or directory`; that guest path-resolution
+failure does not establish service-side canonicalization. No tested outside-home
+canary access succeeded. Cross-workload effects were not assessed.
+
+A separate attempt to apply a nested sandbox before `/usr/bin/true` returned
+71 with `sandbox-exec: sandbox_apply: Operation not permitted`. Both the
+permissive nested profile and the profile denying the two file-issuance classes
+failed before the command ran. Consequently, the selected-root-only profile
+and file-grants-omitted export comparison remain unverified. This refusal is
+not a guest denial, and the current-profile run does not replace those controls.
+
+The driver and all nine recorded helper PIDs were independently absent after
+the run. Runner exit 143 followed requested shutdown. After result transfer,
+only the two new trial/canary directories were removed. The retained images,
+original overlay, installed profile and login keychain were preserved.
+
+The retained result `result.json` has SHA-256
+`d4763242f593da42c258d23cb9128611e520351c3339f9517723676b4e4d39d0`.
+It records the complete installed profile, commands, host controls, helper
+status and guest output. The result, driver, helper/serial logs and independent
+cleanup observations are retained under `/evidence/operator/616` for review.
+[Issue #616](https://github.com/craigbalding/safeyolo/issues/616) remains open.
+The private VZ recipient PID, UID and effective policy, raw-token transfer/reuse,
+private requests, lifetime/revocation, broader cross-VM effects and other OS
+versions remain unverified. These results do not establish complete containment
+or change the optional policy or account-local snapshot-keychain instructions.
+
 ## Original boundary-run source hashes
 
 SHA-256 hashes for the original broader boundary/workload run above. The
@@ -155,10 +498,29 @@ removing the account and files. A failed cleanup makes the suite fail.
 
 **Use a disposable Mac VM with Command Line Tools and SSH host keys provisioned.
 In an administrator terminal, change to this checkout's
-`contrib/macos-seatbelt-agent` directory before running:**
+`contrib/macos-seatbelt-agent` directory. Set `native` below to the absolute path
+of an existing macOS native SafeYOLO command-line interface (CLI) or Coord
+executable with `ssh-proxy`. Preserve the configured proxy and certificate
+authority (CA) environment. This is the ordinary fresh
+fixture recipe; it is not a command to repeat the completed 2026-10-20 run.**
+
+If `/Library/PrivilegedHelperTools` is absent, create only that parent. Leave
+an existing directory's ownership and mode intact:
 
 ```sh
-sudo /bin/sh ./test-configure-ssh.sh
+if [ ! -e /Library/PrivilegedHelperTools ] && [ ! -L /Library/PrivilegedHelperTools ]; then
+    sudo -n install -d -o root -g wheel -m 755 /Library/PrivilegedHelperTools
+fi
+```
+
+Pass the selected executable explicitly through `sudo`. The fixture checks it
+before allocating the account. The live client inherits the selection and CA
+variables; its isolated CONNECT relay supplies only the test's proxy URL.
+
+```sh
+native=/absolute/path/to/native/safeyolo
+sudo -n --preserve-env=HTTP_PROXY,HTTPS_PROXY,SSL_CERT_FILE,REQUESTS_CA_BUNDLE,NODE_EXTRA_CA_CERTS \
+    env SAFEYOLO_SSH_PROXY_EXECUTABLE="$native" /bin/sh ./test-configure-ssh.sh
 ```
 
 The suite redirects the system startup-file check to a fixture. Failure cases
@@ -187,8 +549,8 @@ wrap the real `sshd` to reject final validation after activation.
 
 The native client test uses an isolated CONNECT relay to exercise real OpenSSH,
 the generated configuration and the Mac entry. It does not substitute that relay
-for evidence about SafeYolo policy. Separately, `tests/test_seatbelt_client.py`
-runs the actual SafeYolo network policy addon in mitmproxy inside Linux. It
+for evidence about SafeYOLO policy. Separately, `tests/test_seatbelt_client.py`
+runs the actual SafeYOLO network policy addon in mitmproxy inside Linux. It
 verifies SSH banner/binary traffic without `tcp_hosts` or `ignore_hosts`
 exceptions, port-scoped admission, zero upstream accepts on 403/428, approval
 diagnostics, and refusal to fall back when a proxy is missing or unsupported.
@@ -221,7 +583,7 @@ ecd2dbc98dd59e6be9610d668c29ced8bc5c70cb5a606c93aba1d5a65a80d5a7  test-client-li
 ## Client handoff with socat (2026-09-13)
 
 On Linux, the installed `socat` carried SSH banners and binary data through
-mitmproxy with SafeYolo's real network-policy addon. The check used disposable
+mitmproxy with SafeYOLO's real network-policy addon. The check used disposable
 loopback endpoints and port-scoped admission, with no TCP inspection exceptions.
 Denied and approval-required CONNECT requests produced `Forbidden` and
 `Precondition Required` respectively, with zero upstream accepts.

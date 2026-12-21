@@ -1,15 +1,58 @@
 # Agent launchers
 
-An agent has two separate states: its sandbox can be ready while its coding
-agent is stopped. `safeyolo agent list`, `agent diag NAME`, and Command Centre
-report both. A successful launch script does not, by itself, prove an agent is
-running.
+The CLI reports runtime liveness, control health, coding-agent state
+and terminal-session state separately. Use `safeyolo status`,
+`agent status NAME`, or `agent diagnostics NAME`. Command Centre reports the
+same observations. A successful launch script does not, by itself, prove the
+coding agent is running. Install the [host commands](installation.md)
+before following this reference.
+
+For ordinary project return, run `safeyolo agent launch` from the saved workspace.
+An omitted harness reuses an unambiguous saved Claude or Codex binding, including
+custom agent names. With `--name NAME` and no workspace argument, launch reuses
+that agent’s saved workspace. When several agents match, an interactive terminal asks for
+a name; a noninteractive call lists the choices and requires `--name NAME`.
+`--harness` selects the matching saved harness explicitly. Conflicting named
+configuration is retained and reported. Only a new agent defaults to Claude.
+Launch still needs an interactive terminal for setup, login and approvals;
+explicit `agent create` and `agent start` remain available for automation.
+
+For native Codex and Claude, launch offers client-held or host-vault
+[authentication](coding-client-gateway.md#choose-authentication-at-launch).
+`--authentication host-vault` selects the guided host import, selected inference
+service grant and native configuration path. It keeps provider credentials on
+the host and obtains a current scoped token at each client launch. For a stopped
+agent, use `agent auth NAME` to change custody or resume setup. Use
+`agent auth NAME --json` to inspect configuration, authorization and vault
+availability without changing them. First-request approvals remain separate.
 
 Recorded launch transitions refresh Command Centre through the existing event
 stream. Opening its menu also requests current status; Refresh Agent Status
 lets the operator recheck after host/session-manager failure, which cannot
 reliably emit its own final event. These are observations, not a heartbeat or
 a new recovery manager.
+
+The macOS Command Centre connects to local SafeYOLO and multiple saved instances
+together, including separate roots on one host. Each instance has its own menu,
+connection status, agents, approvals, support receipts and diagnostics. Approval windows show the instance name and ID.
+Local connections use loopback; adding a remote connection does not publish
+the local instance or change its shell transport. Saved Admin credentials remain
+in Keychain.
+If one instance is unavailable, the other instances remain usable. Failed reads
+retain their last snapshot with an unavailable indication.
+
+In **Connection Settings**, select **Add an instance…** or an existing profile.
+Each saved profile is pinned to the authenticated owner's durable identity.
+Editing an existing profile cannot adopt a recreated same-name instance. Select
+a new profile deliberately for that owner. **Remove Selected Profile** disconnects
+only that instance. It does not revoke its credential, grants or peer trust.
+**Connect Local SafeYOLO** reconnects the default local instance and keeps the
+saved connections. Saved profiles remain usable without a local installation.
+When both `--admin-url` and `--events-url` are passed to the app executable,
+launch connects only to those endpoints.
+
+For connection-file import, ongoing notices and original receipt recovery, use
+[the complete support journey](federation-setup.md#supervise-saved-instances-in-command-centre).
 
 Agent rows keep the status icon on the left and show a harness mark beside the
 name: `>_` for Codex, `π` for Pi, and `✳` for Claude Code. The configured bundled
@@ -29,25 +72,31 @@ does not end the shell. Reopening the action attaches to the same shell.
 
 | Command | Result |
 | --- | --- |
-| `safeyolo agent run NAME` | Run in the current terminal unless a host launcher or manager is configured. No guest tmux is required. |
-| `safeyolo agent run NAME --detach` | Run persistently through the configured launcher or manager. The ordinary default is a host tmux window. |
-| `safeyolo agent run NAME --sandbox-only` | Boot the sandbox without a coding agent, launch script, or launch hooks. |
+| `safeyolo agent start NAME --foreground` | Run in the caller's terminal without host tmux. |
+| `safeyolo agent start NAME` | Run persistently through the configured launcher or manager. The ordinary default is a host tmux window. |
+| `safeyolo agent start NAME --sandbox-only` | Boot the sandbox without a coding agent, launch script, or launch hooks. |
 | `safeyolo agent attach NAME` | Connect to the existing agent session. Never start a new agent. |
 | `safeyolo agent shell NAME` | Open an independent guest shell, not the agent's terminal. |
-| `safeyolo agent shell NAME --persistent` | Open or reattach an independent operator shell protected by host tmux. |
+| `safeyolo agent shell --persistent NAME` | Open or reattach an independent operator shell protected by host tmux. |
 | `safeyolo agent stop NAME` | Stop this agent's manager/session and sandbox. Leave unrelated host panes alone. |
 
-A second run request reuses the current live launch. A ready sandbox with a
-stopped agent can start a new launch without rebooting. The default local
-foreground command retains the existing behavior: a clean exit stops the
-sandbox; an interrupted or failed command leaves it available for diagnosis.
-For persistent launchers, command exit leaves the sandbox ready. Attaching and
-disconnecting never stop the agent.
+A second start request reuses the current live launch. A ready sandbox with a
+stopped coding agent can start a new launch without rebooting. Command exit
+leaves the sandbox available for diagnosis; `agent stop NAME` stops it.
+Attaching and disconnecting never stop the coding agent.
+
+With default tmux bindings, Ctrl-b then d disconnects the SafeYOLO viewer.
+If you attached from an existing tmux session, press Ctrl-b twice then d
+instead. The first two key presses send a prefix to SafeYOLO's inner server;
+the final d detaches that viewer and preserves your outer session. During
+`agent launch`, this returns to the host controls for approvals. If you
+changed tmux bindings, use your outer session's send-prefix binding followed
+by the inner session's detach binding.
 
 Command Centre uses `agent shell --persistent` for both local and remote
 sandbox shells. Host tmux is required; the command reports a missing dependency
 instead of falling back to an unprotected shell. Persistent shells use a
-dedicated tmux server per SafeYolo configuration, with separate sessions for
+dedicated tmux server per SafeYOLO configuration, with separate sessions for
 each agent identity and guest user. They do not use or modify coding-agent
 launcher records. Multiple viewers of the same shell share its input and output.
 Exiting the guest shell ends that shell session; reopening then creates a new
@@ -59,39 +108,35 @@ for lab panes and other guest-side work. The outer host tmux session protects
 the operator connection. With the default tmux prefix on both servers, press
 `Ctrl-b` twice to send a prefix to the inner server.
 
-After the next sandbox boot, manually running `/home/agent/.safeyolo-command`
-reports the agent as running with a `manual` launcher. A second `agent run`
+After staging and booting an agent, manually running `/home/agent/.safeyolo-command`
+reports the agent as running with a `manual` launcher. A second `agent start`
 leaves it running; return to the original guest terminal to interact with it.
-Exiting the command reports it as stopped while the sandbox stays ready.
+After the command exits, the sandbox stays ready for diagnosis or another launch.
 
-When `run` is invoked over SSH outside host tmux, SafeYolo starts a persistent
-host session and then attaches the terminal as a viewer. Inside host tmux, the
-existing host session already owns the terminal. Command Centre always requests
-a persistent launch. Missing host tmux produces an actionable error, not a
-headless fallback for an interactive coding agent.
+Command Centre requests a persistent launch before opening a terminal viewer.
+For a CLI launch, use `agent start NAME`, then `agent attach NAME`. Use
+`--foreground` when the command must use the current terminal, including an
+SSH terminal. Missing host tmux produces an actionable error for a persistent
+launch.
 
 ## Shared defaults and overrides
 
-Run `safeyolo agent config` without a name to see the shared defaults and the
-installed optional launcher template/configuration prompt.
+Set shared defaults in the instance's `config.toml`:
 
-```sh
-safeyolo agent config --default-launcher tmux-window --tmux-session agents
-safeyolo agent config writer --launcher tmux-pane
-safeyolo agent config debugger --launcher interactive
-safeyolo agent config worker --launcher supervisor
-safeyolo agent config writer --launcher ''
+```toml
+[agent_launcher]
+default = "tmux-window"
+tmux_session = "agents"
 ```
 
-The final command removes the per-agent override. An explicit manager or
-per-agent launcher wins over the shared host default. `interactive` overrides
-an inherited script; for a background operation it uses the built-in host
-tmux window. With no configured default, ordinary local foreground runs use
-the caller's terminal and background runs use host tmux.
+Use `agent configure writer --launcher tmux-pane` for a per-agent override.
+Remove `launcher` from the agent's `policy.toml` entry to restore inheritance.
+An explicit manager or per-agent launcher wins over the shared host default.
+With no configured default, background runs use host tmux.
 
 Configuration is stored as `agent_launcher.default` and
-`agent_launcher.tmux_session` in host `config.yaml`, and `launcher` in each
-agent's existing record. Defaults are resolved at launch, not copied into
+`agent_launcher.tmux_session` in host `config.toml`, and `launcher` in each
+agent's `policy.toml` entry. Defaults are resolved at launch, not copied into
 every agent. The current launch remembers its selected script and session:
 changing a default does not redirect attach/stop to another session.
 
@@ -99,7 +144,7 @@ changing a default does not redirect attach/stop to another session.
 a pane. Both create the session if absent. Custom scripts must be executable
 absolute host paths outside every agent-writable share. An external manager
 is selected with `manager:/absolute/host/script.sh`; its management behavior
-belongs in that script, not in a new SafeYolo scheduler.
+belongs in that script, not in a new SafeYOLO scheduler.
 
 The tmux presets retain the server socket as well as the pane ID. An attachment
 from SSH therefore reaches the same server that created the agent session,
@@ -112,12 +157,12 @@ running.
 
 Copy `contrib/agent-launcher-template.sh` outside guest-writable shares and edit
 its optional `pre_launch`, `post_launch`, and `on_exit` functions. Select that
-one script for many agents with `--default-launcher /absolute/host/script.sh`,
-or select it for one agent with `--launcher`. This is a runtime launcher;
+script as `agent_launcher.default` in `config.toml`, or select it for one agent
+with `agent configure NAME --launcher PATH`. This is a runtime launcher;
 `--host-script` remains the separate setup operation that installs the guest
 harness and its configuration.
 
-SafeYolo calls the script with one action: `launch`, `attach`, `status`, `stop`,
+SafeYOLO calls the script with one action: `launch`, `attach`, `status`, `stop`,
 `pre_launch`, `post_launch`, or `on_exit`. The template handles all actions,
 including optional hooks as no-ops. `launch` starts a persistent session and
 returns; it must not wait for a terminal viewer. Use stderr for diagnostics.
@@ -130,7 +175,7 @@ A custom manager's `status` returns a JSON object with `state` equal to
 `starting`, `running`, `exited`, `failed`, `stopped`, or `unknown`. Its `stop`
 must stop only that agent and prevent its manager from relaunching it. A manager
 with no terminal should return a useful explanation from `attach`. The
-SafeYolo supervisor already does this through `agent diag` and Coord output.
+SafeYOLO supervisor already does this through `agent diagnostics` and Coord output.
 
 Context arrives as environment data, not shell source:
 
@@ -140,8 +185,9 @@ Context arrives as environment data, not shell source:
 | `SAFEYOLO_LAUNCH_ID` | Identity of this launch, also available to attach/stop. |
 | `SAFEYOLO_WORKSPACE` | Workspace for this launch. |
 | `SAFEYOLO_LAUNCH_MODE` | `foreground` or `background`. |
-| `SAFEYOLO_CONFIG_DIR` | This host's selected SafeYolo configuration. |
-| `SAFEYOLO_PYTHON` | Interpreter of the running SafeYolo installation. |
+| `SAFEYOLO_CONFIG_DIR` | This host's selected SafeYOLO configuration. |
+| `SAFEYOLO_EXECUTABLE` | Installed host executable. |
+| `SAFEYOLO_NATIVE_CONFIG_PATH` | Selected `config.toml` path. |
 | `SAFEYOLO_LAUNCHER_PRESETS` | Installed directory containing the two tmux presets. |
 | `SAFEYOLO_TMUX_SESSION`, `SAFEYOLO_LAUNCH_PANE` | Selected host session and recorded pane, where applicable. |
 | `SAFEYOLO_TMUX_SOCKET` | Recorded tmux server socket for this launch, where applicable. |
@@ -151,8 +197,8 @@ The host environment, including proxy/CA and terminal-manager settings, is
 preserved. Custom launchers can use this fixed entrypoint inside their terminal:
 
 ```sh
-"$SAFEYOLO_PYTHON" -m safeyolo.cli agent shell "$SAFEYOLO_AGENT_NAME" \
-  --agent-command --launch-id "$SAFEYOLO_LAUNCH_ID"
+"$SAFEYOLO_EXECUTABLE" --config "$SAFEYOLO_NATIVE_CONFIG_PATH" \
+  agent entrypoint "$SAFEYOLO_AGENT_NAME" "$SAFEYOLO_LAUNCH_ID"
 ```
 
 This runs the configured command **inside the ready sandbox**, without
@@ -176,21 +222,9 @@ supervisor → Coord supervisor → harness chain, including intentional-stop
 handling and checkpoints. The bundled `@codex-coord` and `@pi-coord` setups
 also select supervision explicitly.
 
-Those setups retain `.safeyolo-interactive-command` separately from the
-supervised `.safeyolo-command`. To debug a stopped managed agent:
-
-```sh
-safeyolo agent stop worker
-safeyolo agent run worker --interactive --detach
-safeyolo agent attach worker
-# After debugging:
-safeyolo agent stop worker
-safeyolo agent run worker --detach
-```
-
-The temporary override does not rewrite its manager selection, harness
-configuration, credentials, or Coord checkpoints. A live managed agent must
-first be stopped so debugging cannot start a competing harness.
+A live managed agent must first be stopped before replacing its harness.
+Use `agent shell worker` to inspect the guest independently of its command.
+`agent diagnostics worker` reports the recorded supervisor state.
 
 ## Remote connections
 
@@ -202,6 +236,51 @@ hostname; it does not use the Mac's login or the Admin URL's port.
 Standard SSH works over the tailnet, including
 when Tailscale SSH provides authentication on that host.
 
+On an installed SafeYOLO host with Tailscale connected, enable the explicit
+Tailnet share and restart the proxy. Select two free Tailnet HTTPS ports;
+the defaults are 9443 for Admin and 9444 for events.
+
+Set these values in the selected instance's `config.toml` (merge them into
+an existing `command_centre` table rather than creating a duplicate):
+
+```toml
+[command_centre]
+enabled = true
+share = "tailnet"
+tailnet_admin_port = 9443
+tailnet_events_port = 9444
+```
+
+```sh
+safeyolo config check "$SAFEYOLO_CONFIG_DIR/config.toml"
+safeyolo stop
+safeyolo start
+```
+
+The authenticated Admin instance endpoint reports the Admin/events URLs.
+The proxy owns the mappings and removes them when it stops. The
+existing Admin credential authorizes both endpoints. Keep that credential in
+the app's Keychain profile; Tailnet access alone does not authorize Admin
+requests.
+
+If macOS is waiting for Keychain authentication, Commander's menu and
+**Connection Settings…** remain usable. To use the selected instance's private
+file instead, keep that instance's `data/instance_id` and `data/admin_token`
+under the Mac's `SAFEYOLO_CONFIG_DIR` (default `~/.safeyolo`). In Connection
+Settings, select **Use Credential File for INSTANCE_ID**. Commander checks that
+the file's instance ID matches the selected connection. The backend must also
+report that identity. A missing file or a different instance reports an error
+and does not connect.
+
+Commander connects with the file credential before importing it into Keychain.
+The menu reports a pending import or a returned save error. Ordinary interactive
+Keychain access remains available. A saved remote profile reads its own
+instance's Keychain account at startup; it does not automatically use another
+instance's local file. When you enter a remote credential in Connection Settings,
+Commander verifies the backend and connects for the current session before
+saving the credential. The profile is saved only after the Keychain write
+succeeds. No credential is stored in the profile.
+
 For the initial non-Tailscale fallback, set up your own SSH forwards, select
 **SSH tunnel**, and enter their loopback Admin/events URLs. For example, forward
 local ports 19090 and 19091 to the remote host's loopback ports 9090 and 9091.
@@ -212,11 +291,9 @@ forwarded loopback URL cannot identify an SSH destination.
 
 Run Agent uses the named Admin API operation and needs no SSH connection.
 Open Agent Terminal opens Terminal.app and runs `ssh -t TARGET` followed by
-the server's reported `host_python` executable with
-`-m safeyolo.cli agent attach -- NAME` on that host. This uses the running
-instance's SafeYolo installation even when the non-interactive SSH shell has
-no `safeyolo` on its PATH. The interpreter's virtual-environment path is kept
-intact, not resolved to its base Python. An explicit SSH target in local
+the server's reported `host_executable` with its `host_root` and
+`agent attach -- NAME` on that host. This uses the running instance's SafeYOLO installation even when the non-interactive SSH shell has no `safeyolo`
+on its PATH. An explicit SSH target in local
 connection settings overrides discovery, for example to use another login.
 If the host's effective UID has no OS account entry, `host_user` is null and an
 explicit SSH target is needed. No command, script path, or arbitrary argv is accepted by the Admin
@@ -246,30 +323,34 @@ the copy. It reuses the credential already loaded for that connection; it does
 not read Keychain again or put the key in the URL.
 
 Security observations use native macOS notifications. Allow notifications for
-SafeYolo Command Centre in macOS settings to see banners. Permission and
+SafeYOLO Command Centre in macOS settings to see banners. Permission and
 submission failures appear in Error details. The menu retains security events
 even if macOS does not show a banner. Repeated matching events update their
 count rather than send another banner. Long menu summaries end with an
 ellipsis; opening the event retains the complete summary and details.
 
-The macOS app uses SwiftUI and native Keychain support. SafeYolo no longer
+The macOS app uses SwiftUI and native Keychain support. SafeYOLO no longer
 installs the earlier Qt/PySide frontend or a Python Keychain wrapper. Build
 the app with `bash command-centre/macos/build-app.sh` on the Mac, install the
-resulting app in Applications, then open its icon or use
-`safeyolo command-centre run`. Linux hosts provide the Admin API and event
-stream; the graphical app runs on the operator's Mac.
+resulting app in Applications, then open its icon. Linux hosts provide the
+Admin API and event stream; the graphical app runs on the operator's Mac.
+
+### Proxy restart and connection failures
 
 Installing the app does not enable the host's live-event listener. For a local
-connection, enable the listener on the Mac that runs SafeYolo:
+connection, set `enabled = true` under `[command_centre]` in that instance's
+`config.toml`. Its default loopback event port is 9091. From the host operator's
+terminal, restart the installed proxy. Replace `ROOT` with the instance
+directory:
 
 ```sh
-safeyolo command-centre enable
-safeyolo stop
-safeyolo start
+safeyolo --instance-dir PATH stop
+safeyolo --instance-dir PATH start
 ```
 
-The restart briefly interrupts agent networking and Coord. Agents stay running
-unless you add `--all` to the stop command. Local mode loads the existing local
+The restart briefly interrupts agent networking and Coord. Startup
+rebuilds proxy attachments and listeners from current runtime evidence. Agents
+stay running. Local mode loads the existing local
 Admin API credential automatically; it does not require pasting a key.
 
 If the running host reports live events disabled, the app shows **Live events
@@ -287,22 +368,7 @@ duplicates combined. It excludes credentials, headers, URL paths and queries,
 and response bodies. Hostnames remain visible. **Copy Details** continues to
 copy the displayed error text.
 
-## Upgrade and acceptance
-
-Replace old boot-only `--detach` calls with `--sandbox-only`. Supervision is
-no longer inferred from the presence of `.safeyolo-command`: stage the factory
-or explicitly select `--launcher supervisor`. Existing managed setups need
-one reapplication to retain the separate interactive entrypoint; this does not
-require reinstalling or recreating the agent.
-Stop and start existing sandboxes once after upgrading so guest PID 1 receives
-the updated explicit-supervisor selection support.
-
-`tests/nested-linux/launcher_acceptance.py` exercises real terminal I/O,
-concurrent launch reuse, retained attachment, viewer loss, callbacks, relaunch
-in a ready sandbox, and narrow stop. Run it with the candidate Python against
-an operator-approved SafeYolo configuration with guest images installed and
-the proxy already running. It adds a unique 1 GiB disposable agent and retains
-its stopped state/evidence. It does not reinstall SafeYolo or restart existing
-agents or the proxy. Run on both
-Linux/gVisor and a macOS host capable of VZ; a macOS GUI VM without nested
-virtualization cannot substitute for the latter.
+The installation uses fresh TOML configuration. It does not convert an
+existing Python installation. Host acceptance uses installed CLI and
+guest assets on Ubuntu/gVisor and physical macOS/VZ; a graphical macOS VM
+without nested virtualization cannot substitute for the latter.

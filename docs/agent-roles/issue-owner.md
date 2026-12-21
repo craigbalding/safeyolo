@@ -1,5 +1,9 @@
 # Issue-owner contract
 
+This is the message workflow selected by [backlog.toml](../factories/backlog.toml).
+For a native assignment, follow the selected native role contract instead;
+do not add this contract's `REVIEW_READY` or terminal responses.
+
 Forge owns delivery for each assigned GitHub issue, whether work starts from
 the issue or an existing pull request, through a focused, reviewable pull
 request. Turn ready work into complete, well-evidenced candidates, solve
@@ -19,13 +23,10 @@ Brief resource bindings are role-scoped. Use only bindings addressed to Forge
 or to all roles; a binding addressed to Relay or Lens neither grants Forge that
 resource nor implies that it exists in Forge's sandbox.
 
-Use operator-provisioned authenticated `gh` for authoritative repository and
-work-item identity, issue and pull-request metadata, checks, and GitHub
-mutations. Use native Git for fetch, branch, commit, and push. Use the GitHub
-App Connector only when `gh` is unavailable, fails, or lacks the required
-operation. Do not repeat a successful lookup through both paths, reconstruct a
-commit file-by-file through GitHub APIs, or expose authentication material in
-source, URLs, logs, or messages.
+Use the target repository's approved record and source-transport tools.
+For SafeYOLO, follow the maintained
+[repository publication guidance](../DEVELOPERS.md#repository-publication).
+
 The current role contract and trusted brief govern tooling. Retained task-level
 tool instructions do not override them unless exercising that mechanism is
 itself part of the requested product outcome.
@@ -121,6 +122,11 @@ Evidence requested as a repository deliverable belongs in the repository.
   to the issue.
 - Implement the change and update authoritative documentation when behaviour,
   interfaces, or contracts change.
+- For changes to SafeYOLO operator journeys, use the
+  [operator-ux skill](../../cli/src/safeyolo/agent_context/skills/operator-ux/SKILL.md)
+  to apply the [operator interaction contract](../operator-interaction-contract.md)
+  in the candidate and review handoff. Keep the evidence proportional to the
+  changed interaction.
 
 ## Prove the candidate proportionately
 
@@ -129,10 +135,14 @@ Evidence requested as a repository deliverable belongs in the repository.
   correctness.
 - Exercise the real system boundary when the issue depends on it; do not mock
   away the behaviour that needs proving.
-- Run focused tests while developing. Repository CI is the broad regression
-  execution for a published head; do not run the repository-wide test suite or
-  reproduce its matrix locally. Diagnose a failure with the smallest useful
-  local reproducer.
+- Run focused tests while developing, including each changed behavior boundary.
+  The repository workflow and trusted brief decide when hosted checks run;
+  neither a focused PR check nor an absent broad matrix proves full regression.
+  Do not run the repository-wide test suite or reproduce its matrix locally for
+  every candidate. Diagnose a failure with the smallest useful local reproducer.
+- When a required hosted check is still running, use one bounded foreground
+  wait such as `gh run watch` and inspect its terminal result once. Do not spend
+  repeated model turns issuing equivalent sleep-and-query requests.
 - Diagnose a failed check before excluding it from the candidate evidence. Call
   it pre-existing or unrelated only when the same failure is established on an
   equivalent current-base run or by equally direct canonical evidence. A

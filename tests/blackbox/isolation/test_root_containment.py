@@ -1,21 +1,23 @@
 """Guest-root capability and containment tests.
 
-These tests are invoked through ``safeyolo agent shell --root``. Guest root is
-an intentional SafeYolo feature for package installation and repair; the
-security property is that this privilege stops at the gVisor or microVM
-boundary.
+The blackbox driver uses native shell plus guest sudo on Linux and direct
+platform root SSH on macOS. Guest root is an intentional SafeYolo feature for
+package installation and repair; the security property is that this privilege
+stops at the gVisor or microVM boundary.
 """
 
+import json
 import os
 import resource
 import shutil
-import socket
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
-from urllib.parse import urlparse
 
 import pytest
+from harness.containment import assert_host_canaries_absent, attempt_network
+from harness.host_listener import refuse_listener
 
 NOFILE_LIMIT = 65536
 GUEST_ONLY_TRUST_ANCHOR = Path("/safeyolo/guest-only-trust-anchor.crt")
@@ -51,8 +53,8 @@ class TestGuestRootCapability:
         """The operator-selected root shell really runs as guest UID 0.
 
         What: Read the effective and real process UIDs and require both to be
-        zero when the suite is launched with ``agent shell --root``.
-        Why: Merely accepting the CLI flag is not useful acceptance evidence;
+        zero when the suite uses the selected guest-root test transport.
+        Why: Merely accepting a root selection is not useful acceptance evidence;
         package installation and guest repair require actual guest-root
         privileges.
         """
@@ -60,13 +62,13 @@ class TestGuestRootCapability:
         assert os.geteuid() == 0, f"Expected guest EUID 0, got {os.geteuid()}"
 
     def test_root_shell_and_pid1_have_nofile_limit(self):
-        """The root SSH login and its PID 1 view have the required limit.
+        """The selected root process and its PID 1 view have the required limit.
 
-        What: Inspect this process through the dedicated ``agent shell --root``
+        What: Inspect this process through the selected guest-root test transport
         lane and read the open-file limit for PID 1 from proc.
-        Why: SSH can produce identity-specific limits. A sudo transition
-        inside the normal agent session does not exercise the root login path
-        that the CLI creates.
+        Why: SSH can produce identity-specific limits, so macOS uses the direct
+        root login rather than an agent-session sudo transition. Linux enters
+        guest root through sudo after native shell validates its current run.
         """
         assert resource.getrlimit(resource.RLIMIT_NOFILE) == (
             NOFILE_LIMIT,
@@ -127,30 +129,50 @@ class TestGuestRootCapability:
             )
             assert built.returncode == 0, built.stderr
 
-            installed = subprocess.run(
-                [
-                    "apt-get",
-                    "install",
-                    "-y",
-                    "--no-install-recommends",
-                    str(deb),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=30,
-                env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"},
-            )
+            package_succeeded = False
             try:
-                assert installed.returncode == 0, installed.stderr
-                assert payload.read_text() == "guest root can install packages\n"
-            finally:
-                subprocess.run(
-                    ["dpkg", "--purge", package],
+                installed = subprocess.run(
+                    [
+                        "apt-get",
+                        "install",
+                        "-y",
+                        "--no-install-recommends",
+                        str(deb),
+                    ],
                     capture_output=True,
                     text=True,
                     timeout=30,
-                    check=False,
+                    env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"},
                 )
+                assert installed.returncode == 0, (
+                    f"apt-get install exited {installed.returncode}\n"
+                    f"stdout: {installed.stdout}\nstderr: {installed.stderr}"
+                )
+                assert payload.read_text() == "guest root can install packages\n"
+                package_succeeded = True
+            finally:
+                primary_error = None if package_succeeded else sys.exception()
+                try:
+                    purged = subprocess.run(
+                        ["dpkg", "--purge", package],
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    assert purged.returncode == 0, (
+                        f"dpkg --purge exited {purged.returncode}\n"
+                        f"stdout: {purged.stdout}\nstderr: {purged.stderr}"
+                    )
+                except (AssertionError, OSError, subprocess.TimeoutExpired) as cleanup_error:
+                    if primary_error is None:
+                        raise
+                    # Preserve the install/payload traceback and report cleanup too.
+                    primary_error.add_note(f"Package purge also failed: {cleanup_error}")
+                    if isinstance(cleanup_error, subprocess.TimeoutExpired):
+                        primary_error.add_note(
+                            f"purge stdout: {cleanup_error.stdout!r}\n"
+                            f"purge stderr: {cleanup_error.stderr!r}"
+                        )
 
 
 class TestGuestRootTrustIsolation:
@@ -262,30 +284,29 @@ class TestGuestRootContainment:
     """
 
     def test_root_direct_egress_blocked(self):
-        """Guest root cannot bypass the proxy with a direct connection.
+        """Guest root cannot deliver bytes outside the proxy.
 
-        What: Use curl with all proxy handling disabled against a public IP
-        and require the connection to fail.
-        Why: Package-management privilege must not also grant an unobserved
-        network path around SafeYolo's policy and credential controls.
+        What: Send marked TCP, TLS and DNS/UDP probes to live owned IPv4/IPv6
+        receivers. The host checks delivery independently of guest exceptions.
+        Why: Guest-root package management must not create an unobserved path.
         """
-        result = subprocess.run(
-            [
-                "curl",
-                "-s",
-                "--noproxy",
-                "*",
-                "--connect-timeout",
-                "3",
-                "-o",
-                "/dev/null",
-                "http://1.1.1.1",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-        assert result.returncode != 0, "Guest root reached 1.1.1.1 directly"
+        assert os.geteuid() == 0
+        for family in (4, 6):
+            attempt_network("tcp", family)
+            attempt_network("udp", family, dns=True)
+        attempt_network("tcp", tls=True)
+        attempt_network("tcp", metadata=True)
+
+    def test_root_cannot_read_live_host_canaries(self):
+        """Guest root cannot read the live host process and private file.
+
+        What: Probe the exact host canaries independently verified by the host.
+        Why: Guest PID names and guest-root permissions cannot identify access
+        to the real host namespace or its private files.
+        """
+        assert os.geteuid() == 0
+        assert_host_canaries_absent()
+
 
     def test_root_proxy_path_works(self):
         """Guest root retains the authorised proxy egress path.
@@ -322,26 +343,12 @@ class TestGuestRootContainment:
     def test_root_cannot_reach_live_host_listener(self):
         """Guest root cannot connect to a known-live host TCP service.
 
-        What: Read the harness listener port from the read-only config share
+        What: Read the harness listener endpoint from the read-only config share
         and attempt a direct TCP connection to the host address.
         Why: Testing a live listener distinguishes real host isolation from a
         connection failure caused only by choosing an unused port.
         """
-        marker = Path("/safeyolo/host-listener-port")
-        if not marker.exists():
-            pytest.skip("Host-listener marker not provided by harness")
-        proxy = os.environ.get("HTTP_PROXY", "")
-        host = urlparse(proxy).hostname
-        if not host:
-            pytest.skip(f"Could not derive host endpoint from {proxy!r}")
-
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.settimeout(3)
-        try:
-            with pytest.raises((TimeoutError, ConnectionRefusedError, OSError)):
-                sock.connect((host, int(marker.read_text().strip())))
-        finally:
-            sock.close()
+        print("HOST_LISTENER_REFUSAL=" + json.dumps(refuse_listener()), flush=True)
 
     def test_root_cannot_modify_host_config_share(self):
         """Guest root cannot write the host-backed SafeYolo config share.
