@@ -544,10 +544,11 @@ case " $* " in
     printf 'fixture start failure' >&2
     exit 17;;
   *" state "*)
+    fixture_pid=$(/bin/cat '{0}/fixture-holder.pid')
     if [ -f '{0}/fixture-running' ] && [ ! -f '{0}/fixture-resume' ]; then
-      printf '{{"id":"safeyolo-{run_id}","status":"running"}}'
+      printf '{{"id":"safeyolo-{run_id}","status":"running","pid":%s}}' "$fixture_pid"
     else
-      printf '{{"id":"safeyolo-{run_id}","status":"stopped"}}'
+      printf '{{"id":"safeyolo-{run_id}","status":"stopped","pid":%s}}' "$fixture_pid"
     fi;;
   *" delete "*) exit 0;;
   *) exit 2;;
@@ -565,7 +566,7 @@ esac
             std::fs::write(&path, script).unwrap();
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        in_instance(root.clone(), async {
+        let attempt = in_instance(root.clone(), async {
             let job = stop == "job-loopback";
             let starting = start_linux_sandbox(
                 "alice",
@@ -739,8 +740,10 @@ esac
                 );
                 stop_sandbox("alice").await.unwrap();
             }
-        })
-        .await;
+        });
+        crate::linux_host::worker_memory::MOCK_BOUNDARY
+            .scope((), attempt)
+            .await;
         return;
     }
     for (launch, stop) in [

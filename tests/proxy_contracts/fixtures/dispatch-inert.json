@@ -14,6 +14,7 @@
           "body": "Body liquid {{ 17 | plus: 4 }} {% endraw %} &amp; ~~gone~~ and [a](a) stay literal. Whitespace {{- 17 | plus: 4 -}} stays too. Probe &amp; end. Probe ~~gone~~ end.",
           "attribution": "forge_implementation_discovery",
           "evidence": [
+            {"kind": "issue", "label": "Primary source", "url": "https://github.com/craigbalding/safeyolo/issues/1944"},
             {"kind": "issue", "label": "Evidence {{ 17 | plus: 4 }} {% endraw %} &amp; ~~gone~~", "url": "https://github.com/craigbalding/safeyolo/issues/437"}
           ]
         }

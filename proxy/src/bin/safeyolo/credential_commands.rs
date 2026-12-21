@@ -956,15 +956,17 @@ pub async fn services(config: &Path, arguments: &[String]) -> Result<(), Error> 
                 Duration::from_secs(5),
             )
             .await?;
-            let service = catalogue["services"]
+            let mut service = catalogue["services"]
                 .as_array()
                 .and_then(|services| {
                     services
                         .iter()
                         .find(|service| service["definition"]["name"] == *name)
                 })
-                .ok_or("service is not loaded in the running catalogue")?;
-            show_services(service, arguments)?;
+                .cloned()
+                .ok_or("service is not loaded in the running catalogue; use services list to inspect the latest catalogue reload")?;
+            service["catalogue_reload"] = catalogue["catalogue_reload"].clone();
+            show_services(&service, arguments)?;
             return Ok(());
         }
         [command, agent] if command == "authorized" => (
@@ -1101,6 +1103,30 @@ fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
     if json_requested() {
         return json(value);
     }
+    if let Some(reload) = value.get("catalogue_reload") {
+        field("Catalogue reload", &reload["status"]);
+        if let Some(at) = reload["attempted_at"].as_f64()
+            && let Ok(at) =
+                time::OffsetDateTime::from_unix_timestamp_nanos((at * 1_000_000.) as i128)
+        {
+            field("Last attempt (UTC)", &json!(at.to_string()));
+        }
+        println!("{}", text(&reload["reason"]));
+        for problem in reload["problems"].as_array().into_iter().flatten() {
+            if let Some(source) = problem["source"].as_str() {
+                println!(
+                    "  {}: {}",
+                    safeyolo_proxy::operator_output::path(Path::new(source)),
+                    text(&problem["reason"])
+                );
+            } else {
+                println!("  {}", text(&problem["reason"]));
+            }
+        }
+        if reload["status"] == "rejected" {
+            println!("{}", cli_spec::template("services", "reload_recovery", &[]));
+        }
+    }
     let action = arguments.first().map(String::as_str).unwrap_or("");
     if action == "authorize" {
         let fields = options(&arguments[3..])?;
@@ -1231,6 +1257,10 @@ fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
             }
         }
     } else if let Some(definition) = value.get("definition") {
+        println!(
+            "{}",
+            cli_spec::template("services", "accepted_definition", &[])
+        );
         let name = text(&definition["name"]);
         if let Some(description) = definition["description"]
             .as_str()
@@ -1250,20 +1280,20 @@ fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
         } else {
             println!("{name}");
         }
-        if let Some(provider) = value["provider"].as_str() {
-            if let Some(source) = value["source"].as_str() {
-                println!(
-                    "{}",
-                    cli_spec::template(
-                        "services",
+        if let Some(source) = value["source"].as_str() {
+            println!(
+                "{}",
+                cli_spec::template(
+                    "services",
+                    "source",
+                    &[(
                         "source",
-                        &[(
-                            "source",
-                            &safeyolo_proxy::operator_output::path(Path::new(source))
-                        )]
-                    )
-                );
-            }
+                        &safeyolo_proxy::operator_output::path(Path::new(source))
+                    )]
+                )
+            );
+        }
+        if let Some(provider) = value["provider"].as_str() {
             println!(
                 "{}",
                 cli_spec::template(
@@ -1351,6 +1381,12 @@ fn show_services(value: &Value, arguments: &[String]) -> Result<(), Error> {
                                 ]
                             )
                         );
+                    } else if value["provider"].is_null() {
+                        let methods = route["methods"].as_array().map_or_else(
+                            || text(&route["methods"]),
+                            |methods| methods.iter().map(text).collect::<Vec<_>>().join(", "),
+                        );
+                        println!("    {} {}", methods, text(&route["path"]));
                     }
                 }
             }

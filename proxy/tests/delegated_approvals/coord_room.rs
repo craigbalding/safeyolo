@@ -277,18 +277,21 @@ async fn separate_sources_refusal_lifetime_and_run_turnover() {
     assert_eq!(joined(&f).await.json()["permissions"], json!(["receive"]));
     f = f.restart().await;
     assert_eq!(joined(&f).await.status, 200);
-    fs::write(
-        f.root.path().join("other-policy.toml"),
-        "[agents.worker]\nagent_id='ag-11111111111111111111111111111111'\n",
-    )
-    .unwrap();
+    fs::write(f.root.path().join("other-policy.toml"), f.source()).unwrap();
     fs::write(
         f.root.path().join("config.toml"),
         "admin_port=0\npolicy_file='other-policy.toml'\n",
     )
     .unwrap();
+    // Saving another selection does not revoke the running generation.
+    assert_eq!(joined(&f).await.status, 200);
+    let original_policy = f.config.policy_file.clone();
+    f.config.policy_file = Some(f.root.path().join("other-policy.toml"));
+    f.proxy.reload(f.config.clone()).await.unwrap();
     assert_objects_denied(&f).await;
     fs::write(f.root.path().join("config.toml"), "admin_port=0\n").unwrap();
+    f.config.policy_file = original_policy;
+    f.proxy.reload(f.config.clone()).await.unwrap();
     assert_eq!(joined(&f).await.status, 200);
     let path = f.root.path().join("agents/worker/runtime.json");
     let original = fs::read(&path).unwrap();
@@ -378,14 +381,23 @@ async fn canonical_races_and_interrupted_publication_are_recoverable_without_ren
     let canonical =
         rusqlite::Connection::open(f.root.path().join("data/approvals.sqlite3")).unwrap();
     canonical.execute_batch("CREATE TRIGGER fail_canonical_result BEFORE UPDATE ON approvals WHEN json_extract(NEW.record,'$.status')='approved' BEGIN SELECT RAISE(FAIL,'controlled canonical write failure'); END;").unwrap();
-    assert_eq!(
-        decide(&f, "helper", &id, "approve", "run").await.status,
-        409
-    );
+    let interrupted = decide(&f, "helper", &id, "approve", "run").await;
     let view = f
         .admin("GET", &format!("/admin/approvals/{id}"), None)
         .await
         .json();
+    assert_eq!(
+        interrupted.status,
+        503,
+        "reply: {}; canonical: {view}",
+        interrupted.json()
+    );
+    assert!(
+        interrupted.json()["error"]
+            .as_str()
+            .unwrap()
+            .contains("persistence")
+    );
     assert_eq!(view["status"], "approved");
     assert_eq!(view["grant_active"], true);
     assert_eq!(

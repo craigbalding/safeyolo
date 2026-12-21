@@ -219,6 +219,18 @@ def procedure_problems(report: dict, phase: str) -> list[str]:
     return problems
 
 
+def platform_report_required(section: str) -> bool:
+    return section not in ("continuity", "tailnet", *BOUNDARY_SECTIONS)
+
+
+def phase_report(phase: str) -> str:
+    return f"pytest-{phase}.json" if phase in PYTEST_PHASES else "procedure.json"
+
+
+def containment_report(phase: str) -> str | None:
+    return f"containment-{phase}.json" if phase in {"guest-agent", "guest-root"} else None
+
+
 def section_execution(artifacts: Path, section: str, lane: str, run_id: str,
                       *, root: Path = ROOT, listener_restart: bool = False) -> dict:
     """Read each required report and retain explicit missing/partial outcomes."""
@@ -228,7 +240,7 @@ def section_execution(artifacts: Path, section: str, lane: str, run_id: str,
     rows = []
     context = None
     context_problem = None
-    if section not in ("continuity", "tailnet", *BOUNDARY_SECTIONS):
+    if platform_report_required(section):
         try:
             context = guest_context(read_json(artifacts / "platform.json"))
             if context["platform"] != lane:
@@ -236,7 +248,7 @@ def section_execution(artifacts: Path, section: str, lane: str, run_id: str,
         except (OSError, ValueError, KeyError):
             context_problem = "missing observed guest/backend identity"
     for phase in phases:
-        path = artifacts / (f"pytest-{phase}.json" if phase in PYTEST_PHASES else "procedure.json")
+        path = artifacts / phase_report(phase)
         try:
             report = read_json(path)
         except (OSError, ValueError) as exc:
@@ -261,9 +273,9 @@ def section_execution(artifacts: Path, section: str, lane: str, run_id: str,
                 problems.append("controller source is not a clean recorded revision")
         if phase in PYTEST_PHASES:
             problems += pytest_problems(report, phase, lane, root=root)
-            if phase in {"guest-agent", "guest-root"}:
+            if observer_name := containment_report(phase):
                 try:
-                    observer = read_json(artifacts / f"containment-{phase}.json")
+                    observer = read_json(artifacts / observer_name)
                 except (OSError, ValueError):
                     problems.append("missing/unreadable independent containment observer")
                 else:
@@ -467,6 +479,8 @@ def run_native(args, root: Path) -> int:
         if target not in executables:
             command = [str(root / "scripts/cargo_with_space.sh"), "test", "--manifest-path", "proxy/Cargo.toml",
                        "--locked", "--no-run", "--message-format=json"]
+            package = "safeyolo-proxy" if target == "native_policy_feeds" else "safeyolo-proxy-runtime"
+            command += ["-p", package]
             command += ["--lib"] if target == "lib" else ["--test", target]
             if args.cargo_profile == "release":
                 command.append("--release")

@@ -505,7 +505,7 @@ pub(super) fn explain_view(
         "action":scope,"assessment":view["assessment"],"guidance":view["guidance"],
         "assessment_changed":view["assessment_changed"],"created_at":view["created_at"],
         "option":view["option"],"result":outcome,"effect":effect,"expires_at":record.authority.expires_at,
-        "current_policy":"The recorded request still requires a decision under the current saved and active policy. Each option shows its current availability. A later decision checks the policy and credentials again.",
+        "current_policy":"The recorded request requires a decision under the active policy. Each option shows its current availability. A later decision checks active authority and credentials again. Deliberate writes also check the saved document for conflicts. A saved receipt can recover a committed result but grants no current permission.",
         "selected_option":selection,"options":options,"non_grants":non_grants,"unknowns":unknowns,
         "interpretation":"The effects describe the offered approval, not a recommendation to approve. An explanation grants no permission and does not establish the agent's intent.",
         "evidence":{"source":"canonical pending approval recorded at enforcement",

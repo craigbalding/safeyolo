@@ -573,11 +573,14 @@ def test_operator_attachment_opens_independent_shell_before_detach(tmp_path, mon
 import json, os, pathlib, sys, tty
 root = pathlib.Path({str(root)!r})
 assert sys.argv[1:3] == ['--instance-dir', str(root)], 'ambient root selected'
-assert sys.argv[3] == '--json'
-arguments = sys.argv[4:]
+arguments = sys.argv[3:]
 with (root / 'calls').open('a') as output:
     output.write(json.dumps(arguments) + '\\n')
+json_mode = arguments[:1] == ['--json']
+if json_mode:
+    arguments = arguments[1:]
 operation = arguments[1]
+assert json_mode == (operation == 'status'), arguments
 if operation == 'configure':
     (root / 'marker').write_text(arguments[-1].split("'")[1].removesuffix('\\\\n'))
 elif operation == 'status':
@@ -596,15 +599,18 @@ elif operation == 'shell':
     native.chmod(0o755)
     monkeypatch.setenv('SAFEYOLO_CONFIG_DIR', str(tmp_path / 'unrelated root'))
     if wrong_uid:
-        with pytest.raises(AssertionError):
+        with pytest.raises(AssertionError, match=r"\['[0-9]+', '0'\]"):
             installed_access.operator_terminal(str(native), root, 'bbtest', 'r3-marker')
     else:
         result = installed_access.operator_terminal(str(native), root, 'bbtest', 'r3-marker')
         assert result['detached_command_running'] and result['shell_uid'] == 1000
         assert result['agent_id'] == 'ag-owned' and marker.read_text() == 'r3-marker'
     commands = [json.loads(line) for line in calls.read_text().splitlines()]
-    assert [command[1] for command in commands[:5]] == ['configure', 'start', 'status', 'attach', 'shell']
+    assert commands[0][:3] == ['agent', 'configure', 'bbtest']
+    assert commands[1:4] == [['agent', 'start', 'bbtest'], ['--json', 'agent', 'status', 'bbtest'],
+                             ['agent', 'attach', 'bbtest']]
     assert commands[4][:4] == ['agent', 'shell', 'bbtest', '-c']
+    assert commands[5:] == ([] if wrong_uid else [['--json', 'agent', 'status', 'bbtest']])
 
 
 @pytest.mark.parametrize('platform,failure', [
@@ -654,7 +660,7 @@ elif arguments == ['agent', 'attach', 'bbtest']:
     sys.exit(1)
 elif arguments == ['agent', 'start', 'bbtest']:
     (root / 'stopped').unlink()
-elif arguments == ['agent', 'status', 'bbtest']:
+elif arguments == ['--json', 'agent', 'status', 'bbtest']:
     stopped = (root / 'stopped').exists()
     print(json.dumps({{'runtime_state': 'stopped' if stopped else 'running', 'agent_id': 'ag-owned',
                       'run_id': {'"run-before"' if failure == 'same-run' else '"run-after"'}}}))
@@ -676,7 +682,11 @@ else:
     terminal = {'agent_id': 'ag-owned', 'run_id': 'run-before'}
     if failure:
         expected_error = SystemExit if failure == 'prepare-tests' else AssertionError
-        with pytest.raises(expected_error):
+        expected_message = {
+            'prepare-tests': '^2$', 'same-run': 'restart reused the stopped guest run',
+            'lost-origin': 'restart origin delivery mismatch', 'coord-start': 'exited 19:',
+        }[failure]
+        with pytest.raises(expected_error, match=expected_message):
             installed_access.operator_restart(str(native), root, 'bbtest', 'r3', terminal,
                                               sinkhole, platform=platform)
     else:
@@ -688,7 +698,7 @@ else:
         assert result['allowed_origin_deliveries'] == 2
     calls = [json.loads(line) for line in (root / 'calls').read_text().splitlines()]
     lifecycle = [call for call in calls if call[:2] != ['agent', 'shell']]
-    expected = [['agent', 'stop', 'bbtest'], ['agent', 'status', 'bbtest'],
+    expected = [['agent', 'stop', 'bbtest'], ['--json', 'agent', 'status', 'bbtest'],
                 ['agent', 'attach', 'bbtest'], ['stop']]
     if platform == 'vz':
         expected.append(['coord', 'start', '--client-port', '46370', '--monitor-port', '46372'])
@@ -700,7 +710,7 @@ else:
         guest_calls = [call for call in calls if call[:2] == ['agent', 'shell']]
         assert len(guest_calls) == 2  # Before-restart traffic, then the failed preparation.
         return
-    assert lifecycle == [*expected, ['start'], ['agent', 'start', 'bbtest'], ['agent', 'status', 'bbtest']]
+    assert lifecycle == [*expected, ['start'], ['agent', 'start', 'bbtest'], ['--json', 'agent', 'status', 'bbtest']]
 
 
 @pytest.fixture

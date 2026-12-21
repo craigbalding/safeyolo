@@ -209,6 +209,8 @@ fn live_registration_schema_matches_frozen_source() {
     let source: Value = serde_json::from_str(SOURCE).unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .unwrap()
+        .parent()
         .unwrap();
     let comparator = std::path::PathBuf::from(
         std::env::var_os("SAFEYOLO_STATE_PYTHON_SOURCE")

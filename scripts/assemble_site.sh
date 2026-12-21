@@ -24,4 +24,4 @@ while IFS= read -r -d '' file; do
   cp "$file" "$dest/$rel"
 done < <(find . -type f -print0)
 
-python3 "$root/scripts/site_reference.py" reference "$reference" "$dest/cli/index.html"
+python3 "$root/scripts/site_reference.py" assemble "$reference" "$dest"

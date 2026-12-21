@@ -1912,11 +1912,18 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             }
             Some(parameters)
         };
+        if method == Method::POST && task_state.is_none() {
+            return Ok(response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"Active agent registry unavailable"}),
+            ));
+        }
         let publication = async {
             match method {
                 Method::GET => Ok(crate::desktop_present::web::list(agent_id).await),
                 Method::POST => {
                     crate::desktop_present::web::present(
+                        task_state.unwrap(),
                         agent_id,
                         parameters.as_ref().unwrap(),
                         None,
@@ -2001,7 +2008,16 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 ));
             }
         };
-        let presentation = crate::desktop_present::present(agent_id.to_owned(), standalone);
+        let Some(state) = task_state else {
+            return Ok(desktop_failure(
+                agent_id,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "agent_registry_unavailable",
+                "Active agent registry unavailable",
+                approval_request_id.as_deref(),
+            ));
+        };
+        let presentation = crate::desktop_present::present(state, agent_id.to_owned(), standalone);
         let result = match match command_centre {
             Some(host) => host.scope(presentation).await,
             None => presentation.await,
@@ -2824,7 +2840,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         return Ok(outcome);
     }
     if method == Method::GET && path == "/admin/services" {
-        return services::catalogue(policy);
+        return services::catalogue(policy, task_state);
     }
     if method == Method::GET
         && let Some(agent) = services::agent_path(&path)
@@ -2863,7 +2879,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         || path == "/admin/gateway/contract-binding"
         || path.starts_with("/admin/gateway/grants/")
     {
-        return gateway::respond(request, &path, policy, service_audit.as_ref()).await;
+        return gateway::respond(request, &path, policy, service_audit.as_ref(), task_state).await;
     }
     if path.starts_with("/admin/traffic/") {
         let path = path.to_owned();

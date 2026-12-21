@@ -66,7 +66,7 @@ def test_guest_builder_selects_coord_without_building_guest_command(tmp_path, co
 @unittest.skipUnless(shutil.which("rustc"), "Rust compiler is required for build identity checks")
 class RustBuildIdentityTests(unittest.TestCase):
     def test_runtime_sources_do_not_embed_binary_revision(self):
-        revision = re.compile(r'(?:option_)?env!\s*\(\s*"SAFEYOLO_BUILD_REVISION"')
+        revision = re.compile(r'(?:option_)?env!\s*\(\s*"SAFEYOLO_(?:BUILD_REVISION|DEFINITION_VERSION)"')
         sources = [
             *(REPO / "proxy/src").rglob("*.rs"),
             *(REPO / "proxy/component-tests/runtime").rglob("*.rs"),
@@ -80,7 +80,8 @@ class RustBuildIdentityTests(unittest.TestCase):
     def test_build_scripts_keep_binary_revisions_out_of_library_inputs(self):
         for crate, include_revision in ((REPO / "guest/command", True),
                                         (REPO / "proxy/coord", True),
-                                        (REPO / "host-executor", False)):
+                                        (REPO / "host-executor", False),
+                                        (REPO / "proxy/runtime", False)):
             with self.subTest(crate=crate):
                 self.check_build_script(crate, include_revision)
 
@@ -105,13 +106,19 @@ class RustBuildIdentityTests(unittest.TestCase):
                         self.assertIn(f"cargo:rustc-env=SAFEYOLO_BUILD_REVISION={revision}", result.stdout)
                     else:
                         self.assertNotIn("SAFEYOLO_BUILD_REVISION", result.stdout)
-                        self.assertIn("cargo:rustc-env=SAFEYOLO_HOST_EXECUTOR_TARGET=fixture-target", result.stdout)
+                        if crate == REPO / "host-executor":
+                            self.assertIn("cargo:rustc-env=SAFEYOLO_HOST_EXECUTOR_TARGET=fixture-target", result.stdout)
                     self.assertIn(f"cargo:rustc-env=SAFEYOLO_BUILD_PROFILE={expected}", result.stdout)
                     self.assertNotIn("SAFEYOLO_DEFINITION_VERSION", result.stdout)
                     tracked = [line.removeprefix("cargo:rerun-if-changed=")
                                for line in result.stdout.splitlines() if line.startswith("cargo:rerun-if-changed=")]
                     self.assertTrue(tracked)
                     self.assertTrue(all((crate / path).is_file() for path in tracked), tracked)
+                    if crate == REPO / "proxy/runtime":
+                        self.assertEqual(
+                            [(crate / path).resolve() for path in tracked],
+                            [(REPO / "scripts/rust_build_identity.rs").resolve()],
+                        )
             invalid = subprocess.run(
                 [str(executable)], cwd=crate, capture_output=True, text=True,
                 env=dict(os.environ, SAFEYOLO_BUILD_REVISION="short-id", PROFILE="debug", TARGET="fixture-target"),

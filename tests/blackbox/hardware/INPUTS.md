@@ -50,10 +50,14 @@ harness jobs locally in that account.
 | `KVM_ATTEMPTS` | Private attempt parent; default `/var/lib/rundeck/harness/evidence/issue889` |
 | `HARDWARE_PYTHON` | Trusted controller Python with the frozen development dependencies |
 | `KVM_LANE_TIMEOUT` | Optional positive SSH execution deadline; default 7200 seconds |
+| `KVM_PREPARED_GUEST` | Optional existing, exclusively delegated libvirt guest name; omit for a new bare guest |
+| `KVM_PREPARED_GUEST_UUID` | Required UUID when selecting a prepared guest |
+| `KVM_TEST_ENV` | Optional verified frozen development environment inside the acceptance guest; copied into a real `source/.venv` directory |
 
 The harness must supply `_common.sh`, `list_guests.sh`, `provision.sh`,
 `ssh_exec.sh`, `ssh_fetch.sh` and `teardown.sh`, with its existing private SSH
-key and libvirt/pool permissions. The wrapper uses `--flavor bare --reuse`.
+key and libvirt/pool permissions. For a new guest, the wrapper uses
+`--flavor bare --reuse`.
 The harness's `full` flavor builds SafeYOLO and is not a valid retained consumer.
 Bare provisions only the operating system and ordinary tools. The wrapper
 transfers the pinned controller and frozen host/guest bytes, prepares test
@@ -61,9 +65,44 @@ dependencies, then invokes all maintained KVM sections once.
 
 Before deployment, verify that the independently reviewed
 [console-lock correction](https://github.com/craigbalding/safeyolo-harness/pull/6/commits/e9ad4f8fabfa723e388cbfd8f01a8ac54f1046f3)
-is installed. The fresh-guest entry checks for four CPUs, 10 GiB available
-memory and 90 GiB pool space, then requests that allocation. These are entry
-guards, not measured product minima. It also checks actual KVM capability.
+is installed. The entry requires two host CPUs and 7 GiB of physical free
+space on the pool and attempt filesystems at admission. A new guest also
+requires 4 GiB of available host memory. It requests two virtual CPUs, 4 GiB
+of memory and a sparse 90 GiB virtual disk backed by the shared base image.
+Virtual disk capacity is separate from allocated physical space. These values
+are the controlled starting profile, not measured product minima.
+
+If the operator selects a prepared guest, its UUID, running state and existing
+harness lease must match. No other harness guest may be active at the shared
+IP. The entry holds the existing harness provision lock for that attempt.
+Release any earlier reservation before selecting this route. The entry never
+stops, resets or removes the prepared VM or its lease. It uses a unique remote
+attempt directory and a guest lock for the runner. A prepared guest must
+already contain the system test dependencies. Use `KVM_TEST_ENV` to reuse its
+verified Python tools; otherwise the entry runs the frozen development setup.
+
+The entry transfers the frozen selection and both archives as separate files.
+It creates no aggregate input tar on either side. Budget the selector's
+download envelope, archives on both machines, two controller bundles, extracted
+source and tools, installation overlap, guest writes and reports on their
+actual backing filesystems. The existing base image is shared; count only its
+existing allocation and each overlay's writes. Archive sizes alone do not
+establish that the six sections fit.
+
+The entry records pool and attempt free space, plus allocated overlay bytes,
+in `space-private.tsv`. It checks the 5 GiB physical reserve during selection,
+allocation and execution, and between transfers. Guest filesystem observations
+are retained in the private execution receipt. A reserve failure stops the
+owned attempt and retains the first failed measurement. A new owned VM follows
+the existing exact-owner teardown. A forced prepared-guest stop signals only
+the recorded runner session after a process-birth check. It remains a cleanup
+failure and preserves the fixture and lease for inspection. The existing
+attempt lock marker blocks further use of that UUID while its recorded cleanup
+is failed or unverified. The fixture owner must establish cleanup before
+clearing that marker. Missing cleanup reports or occupied fixture ports cannot
+produce a complete result.
+
+The entry also checks actual KVM capability.
 The harness logs in as `agent`; its bare user setup does not add `kvm`
 membership. If that membership is missing, the entry adds only `agent` to
 `kvm`. It starts the probe and runner as `agent` with refreshed groups and
@@ -79,15 +118,18 @@ Accepted Rundeck run 7089 reused a separately prepared host with two CPUs and
 provisioning or installed schedule. Its
 [corrected runnable recipe](https://github.com/craigbalding/safeyolo/issues/1105#issuecomment-6243870729)
 keeps parent/state setup at umask `077`, the private log at mode `0600`, and the
-wrapper child at umask `022` for the Debian workloads fixture. The fresh entry
+wrapper child at umask `022` for the Debian workloads fixture. The entry
 sets `022` inside that remote child, before both the probe and maintained runner.
 
 For reuse of unchanged Python 3.13 tools in that recipe, use
 `cp -a --reflink=auto` into an actual ignored `source/.venv` directory. Do not
 use a `.venv` symlink or change ignore rules. Verify clean source after the
-copy. Successful run 7089 needed no `uv sync` or product build. The current
-fresh-guest entry instead prepares test tools with `uv sync --frozen --group
-dev --python 3.13`; that command does not build product binaries.
+copy. Successful run 7089 needed no `uv sync` or product build. Without
+`KVM_TEST_ENV`, the entry prepares test tools with
+`uv sync --frozen --group dev --python 3.13`. That command does not build product
+binaries. All current KVM sections run through the maintained wrapper and
+trusted publisher; an earlier partial prepared-host result cannot establish a
+complete automatic run.
 
 ### Bristol trusted account and confined execution
 

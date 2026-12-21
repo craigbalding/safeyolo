@@ -6,6 +6,7 @@ rust-version = "1.94"
 publish = false
 license-file = "../LICENSE"
 autolib = false
+autotests = false
 
 [features]
 default = ["operator-output"]
@@ -14,6 +15,13 @@ operator-output = ["dep:safeyolo-operator-output"]
 [workspace]
 members = ["runtime", "operator-output", "coord", "coord-client", "src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
 default-members = ["runtime", "operator-output", "coord", "coord-client", "src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
+
+[profile.dev]
+# Keep workspace panic/test backtraces actionable without emitting full DWARF for third-party dependencies.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
 
 [profile.release.package.safeyolo-proxy-runtime]
 debug = "line-tables-only"
@@ -96,6 +104,9 @@ zstd = { version = "=0.14.3", default-features = false }
 # Observe exit-status, exit-signal and missing status independently over SSH.
 russh = { version = "=0.65.1", default-features = false, features = ["ring"] }
 
+[build-dependencies]
+sha2 = "0.11"
+
 [dev-dependencies]
 rusqlite = { version = "=0.41.0", default-features = false, features = ["trace"] }
 toml = { version = "1.1", features = ["preserve_order"] }
@@ -118,3 +129,86 @@ h2 = { path = "vendor/h2" }
 rustyline = { path = "vendor/rustyline" }
 oci-client = { path = "vendor/oci-client" }
 russh-util = { path = "vendor/russh-util" }
+
+# Executable journeys stay with the application binaries. In-process targets
+# are registered by runtime/Cargo.toml.
+
+[[test]]
+name = "admin_service_shutdown"
+path = "tests/admin_service_shutdown.rs"
+
+[[test]]
+name = "approval_audit_delivery"
+path = "tests/approval_audit_delivery.rs"
+
+[[test]]
+name = "coding_client"
+path = "tests/coding_client.rs"
+
+[[test]]
+name = "coord_wait_shutdown"
+path = "tests/coord_wait_shutdown.rs"
+
+[[test]]
+name = "credential_http"
+path = "tests/credential_http.rs"
+
+[[test]]
+name = "delegated_approvals"
+path = "tests/delegated_approvals.rs"
+
+[[test]]
+name = "diagnostic_disclosure"
+path = "tests/diagnostic_disclosure.rs"
+
+[[test]]
+name = "gateway_workflow"
+path = "tests/gateway_workflow.rs"
+
+[[test]]
+name = "host_root"
+path = "tests/host_root.rs"
+
+[[test]]
+name = "native_coord"
+path = "tests/native_coord.rs"
+
+[[test]]
+name = "native_host_cli"
+path = "tests/native_host_cli.rs"
+
+[[test]]
+name = "native_nsm_logs"
+path = "tests/native_nsm_logs.rs"
+
+[[test]]
+name = "native_operator_cli"
+path = "tests/native_operator_cli.rs"
+
+[[test]]
+name = "native_policy_feeds"
+path = "tests/native_policy_feeds.rs"
+
+[[test]]
+name = "native_signals"
+path = "tests/native_signals.rs"
+
+[[test]]
+name = "policy_adoption"
+path = "tests/policy_adoption.rs"
+
+[[test]]
+name = "policy_assessment"
+path = "tests/policy_assessment.rs"
+
+[[test]]
+name = "policy_capabilities"
+path = "tests/policy_capabilities.rs"
+
+[[test]]
+name = "policy_snapshots"
+path = "tests/policy_snapshots.rs"
+
+[[test]]
+name = "version"
+path = "tests/version.rs"

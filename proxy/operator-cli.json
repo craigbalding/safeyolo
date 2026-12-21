@@ -2018,7 +2018,7 @@
     },
     {
       "path": "services list",
-      "purpose": "List service definitions loaded by the running gateway.",
+      "purpose": "List accepted service definitions and the latest catalogue reload result.",
       "args": "[--json]",
       "options": [],
       "aliases": [],
@@ -2032,7 +2032,7 @@
     },
     {
       "path": "services show",
-      "purpose": "Show a loaded service and its capabilities.",
+      "purpose": "Show an accepted service definition and the latest catalogue reload result.",
       "args": "NAME [--json]",
       "options": [],
       "aliases": [],
@@ -10409,7 +10409,9 @@
       "provider_capability": "  Capability: {capability} - {methods} {path}",
       "capability": "  {capability}  {description}",
       "risky_route": "Risky route: {route} requires its separate route permission.",
-      "projection_mismatch": "Host projections do not match package {package}. Regenerate: {command} services generate {source}"
+      "projection_mismatch": "Host projections do not match package {package}. Regenerate: {command} services generate {source}",
+      "accepted_definition": "Accepted runtime definition:",
+      "reload_recovery": "Correct the listed files. Keep backups outside the service directory or use a non-YAML suffix. The proxy checks again automatically."
     },
     "host": {
       "assessment": "Host authority - {target} / {grant}\n  Source: {source}; offline configuration",

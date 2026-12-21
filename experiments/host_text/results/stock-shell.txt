@@ -1,0 +1,20 @@
+43744 blocks
+crw-------    1 0        0          10, 232 Dec 16 06:53 /dev/kvm
+API 12
+exit 5 expected 5
+result=0
+direct busybox
+timeout=120
+guest exit=0 output="timeout=120\n" stderr=""
+pipeline busybox
+/busybox.sh: line 0: can't fork: Operation not supported
+guest exit=2 output="/busybox.sh: line 0: can't fork: Operation not supported\n" stderr=""
+Error: "unexpected guest result"
+direct toybox
+timeout=120
+guest exit=0 output="timeout=120\n" stderr=""
+pipeline toybox
+/toybox.sh: line 0: can't fork: Operation not supported
+guest exit=2 output="/toybox.sh: line 0: can't fork: Operation not supported\n" stderr=""
+Error: "unexpected guest result"
+[    8.426133] reboot: Power down

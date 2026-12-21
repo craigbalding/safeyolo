@@ -20,6 +20,7 @@ pub(super) fn select(
     reason: String,
     evidence_refs: Vec<String>,
     at: i64,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<(), WorkError> {
     if work.state != "done" || work.challenge.is_some() {
         return Err(conflict(
@@ -57,7 +58,7 @@ pub(super) fn select(
         return Err(WorkError(403, "ordinary continuation requires its creator; required-check continuation requires the root acceptance-amendment authority; advisory continuation requires its requester".into()));
     }
     // Selection grants no room access and cannot replace or bind a participant.
-    participant.validate(conn, &work.room_id)?;
+    participant.validate(conn, &work.room_id, policy)?;
     match participant.kind.as_str() {
         "agent" if work.claim_agent_id.as_deref() == Some(&participant.id) => {}
         "operator" if work.claim_agent_id.is_none() && work.check.is_some() => {}

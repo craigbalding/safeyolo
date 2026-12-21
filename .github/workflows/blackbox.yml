@@ -168,17 +168,20 @@ jobs:
           scripts/install_oras.sh "$RUNNER_TEMP/test-tools"
           printf '%s\n' "$RUNNER_TEMP/test-tools" >> "$GITHUB_PATH"
       - name: Prepare the supported systrap host
-        run: tests/blackbox/prepare-systrap-host.sh
+        run: |
+          tests/blackbox/prepare-retained-systrap-host.sh
       - name: Freeze and download retained inputs
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOST_RUN: ${{ inputs.host_run }}
           GUEST_INDEX: ${{ inputs.guest_index }}
+          RETRY_ELIGIBLE: ${{ github.event_name == 'schedule' }}
         run: |
           options=()
           if [[ -n $HOST_RUN ]]; then options+=(--host-run "$HOST_RUN"); fi
           if [[ -n $GUEST_INDEX ]]; then options+=(--guest-index "$GUEST_INDEX"); fi
+          if [[ $RETRY_ELIGIBLE == true ]]; then options+=(--retry-eligible); fi
           .venv/bin/python scripts/select_blackbox_artifacts.py --platform linux-amd64 \
             --output "$RUNNER_TEMP/selection" "${options[@]}"
       - name: Run retained installed sections

@@ -188,6 +188,12 @@ fn liquid_copy_generates_and_checks_without_restricting_authored_examples() {
     );
     assert!(generated[0].content.contains(" &amp; ~~gone~~\n"));
     assert!(generated[0].content.contains("after [example](missing)"));
+    assert!(
+        generated[0]
+            .content
+            .contains("### [Fence safely](https://github.com/craigbalding/safeyolo/issues/437)")
+    );
+    assert!(!generated[0].content.contains("**Evidence:**"));
 }
 
 #[test]
