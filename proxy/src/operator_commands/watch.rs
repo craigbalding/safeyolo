@@ -196,7 +196,8 @@ fn scope_label(view: &Value, id: &str) -> String {
                 .flatten()
                 .find(|option| option["id"] == id)
                 .map(|option| host_approval::option_effect(option, compact))
-                .unwrap_or_else(|| "Permission unavailable".into());
+                .unwrap_or("Permission unavailable")
+                .to_owned();
         }
     };
     message(state, &[("agent", &agent)])
