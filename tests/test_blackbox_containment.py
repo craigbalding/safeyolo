@@ -20,7 +20,7 @@ from tests.blackbox.harness import containment
 from tests.blackbox.isolation import installed_ingress
 
 
-@pytest.mark.parametrize("workflow_name,job_name", [("blackbox.yml", "systrap"), ("installed-arm64.yml", "retained")])
+@pytest.mark.parametrize("workflow_name,job_name", [("blackbox.yml", "guest-smoke"), ("blackbox.yml", "systrap"), ("installed-arm64.yml", "retained")])
 @pytest.mark.parametrize("port_start,failure", [(1024, ""), (53, ""), (0, ""), (1024, "address"), (1024, "sysctl-read"), (1024, "sysctl-write"), (1024, "prepare")])
 def test_hosted_setup_prepares_the_host_containment_receivers(tmp_path, workflow_name, job_name, port_start, failure):
     """Execute the hosted Bash step with controlled host administration commands."""
