@@ -110,8 +110,13 @@ async fn check_active_schedule_and_adopted_spec() {
             .await
             .unwrap();
         assert_eq!(retained()["last_skipped"]["reason"], "paused");
-        crate::apply_native_policy(&runtime, &source.replace("paused=true", "paused=false"))
-            .unwrap();
+        crate::apply_native_policy(
+            &runtime,
+            &source.replace("paused=true", "paused=false"),
+            None,
+            None,
+        )
+        .unwrap();
         execute(root.path(), &runtime, "report", occurrence(3))
             .await
             .unwrap();
@@ -505,7 +510,7 @@ async fn native_broker_adopts_occurrences_timezone_pause_resume_and_exhaustion()
                 assert_eq!(stream.get_last_raw_message_by_subject(&subject("report")).await.unwrap().sequence, armed_job.sequence);
                 assert_eq!(stream.get_last_raw_message_by_subject(worker_subject).await.unwrap().sequence, armed_worker.sequence);
             }
-            crate::apply_native_policy(&runtime, &paused).unwrap();
+            crate::apply_native_policy(&runtime, &paused, None, None).unwrap();
             std::fs::remove_file(&path).unwrap();
             jobs.poll(runtime.clone()).await.unwrap();
             lifecycle.poll(runtime).await.unwrap();
