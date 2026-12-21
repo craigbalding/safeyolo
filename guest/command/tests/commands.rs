@@ -27,7 +27,7 @@ struct Guest {
 fn investigation_entry_launches_with_an_empty_path() {
     let share = tempfile::tempdir().unwrap();
     let entry = share.path().join("investigate");
-    let script = include_str!("../investigate").replace(
+    let script = include_str!("../src/investigate").replace(
         "/safeyolo/.investigator",
         env!("CARGO_BIN_EXE_safeyolo-guest"),
     );
