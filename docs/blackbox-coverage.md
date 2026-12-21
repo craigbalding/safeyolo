@@ -1551,6 +1551,7 @@ Selection: [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
 Selection: ignored by default.
 
 - [`cargo test --manifest-path host-executor/Cargo.toml --test unix_native installed_enrolment_runs_inspection_and_staging_and_recovers_preparation -- --exact --ignored`](../host-executor/tests/unix_native.rs) — `#![cfg(unix)]`; `#[ignore = "requires a native host; Linux needs bubblewrap and an owned memory/pids delegation"]`
+- [`cargo test --manifest-path host-executor/Cargo.toml --test unix_native installed_diagnostic_grants_expire_and_standing_grants_follow_the_agent -- --exact --ignored`](../host-executor/tests/unix_native.rs) — `#![cfg(unix)]`; `#[cfg(target_os = "linux")]`; `#[ignore = "requires the native Linux fixture with bubblewrap and delegated cgroup v2"]`
 Selection: manual `native-authority --suite host-execution` (prepared installed executor, probe and owned service); ignored by default.
 
 - [`cargo test --manifest-path host-executor/Cargo.toml --test unix_native installed_catalogue_adoption_persists_and_stale_preparation_cannot_launch -- --exact --ignored`](../host-executor/tests/unix_native.rs) — `#![cfg(unix)]`; `#[ignore = "requires the existing native Unix fixture and prepared probe or C compiler"]`
@@ -1663,6 +1664,11 @@ Selection: manual native phase `host-execution` (named execution receipt; ignore
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::task_action_check_binds_canonical_task_and_bounds_unavailable_reconsideration -- --exact`](../proxy/src/host_execution/gateway/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::https_target_identity_precedes_signed_dispatch_and_keeps_native_receipts -- --exact`](../proxy/src/host_execution/gateway/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::shared_review_assesses_unannotated_native_authority_without_dispatch -- --exact`](../proxy/src/host_execution/gateway/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::protocol_receipt_delivery_recovers_after_claim_completion_and_read_only_access -- --exact`](../proxy/src/host_execution/gateway/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::protocol_receipt_preserves_target_when_claim_ends_before_delivery -- --exact`](../proxy/src/host_execution/gateway/tests.rs)
+Selection: manual native phase `host-execution` (named execution receipt; ignored cases remain incomplete); ignored by default.
+
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::host_receipts_deliver_to_optional_work_without_relinking -- --exact --ignored`](../proxy/src/host_execution/gateway/tests.rs) — `#[ignore = "requires the disposable Linux VM host executor and a delegated cgroup"]`
 
 <a id="witness-proxy-src-host-execution-gateway-task-action-tests-rs"></a>
 ### [`proxy/src/host_execution/gateway/task_action_tests.rs`](../proxy/src/host_execution/gateway/task_action_tests.rs)

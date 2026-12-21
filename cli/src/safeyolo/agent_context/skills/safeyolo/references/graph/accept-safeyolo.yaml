@@ -770,7 +770,7 @@ nodes:
         - path: proxy/src/coord_rooms/work/attestation_tests.rs
           sha256: 4b8d33df9784a52df351592276e464387a1fa11ac91f189f13fd1b61968e8c27
         - path: proxy/src/coord_rooms/work.rs
-          sha256: f510db3175bfdf93581f560fac21e772523636571b02d33ac558d7a729798484
+          sha256: 565c5c23b14f1ce6a2f83a630ca307cc314b9ea9fe0728cbdeeba1118cd673e7
         - path: proxy/src/factory/work.rs
           sha256: ed4132f956f44316bc8d32648ecdf182f9ac6c9c598777f74e43eb15eb281f87
         - path: proxy/src/coord_rooms/work/factory_policy.rs
@@ -888,9 +888,9 @@ nodes:
         - path: proxy/tests/native_coord/signals.rs
           sha256: 78c892655051c014643212eb07fb3d9fcee9d33ff68453d91ddca0099758d335
         - path: proxy/src/coord_rooms/signals.rs
-          sha256: 759d2d12d39b31ec1e8a39eb107b2f2eadbda1bcbb145b041ef464ef3f0e5870
+          sha256: aff7b584a88a62505ff0274a215c0face3f419561ddea9b9db198387db391b75
         - path: proxy/src/coord_rooms/signals/tests.rs
-          sha256: 137a6754e5f92722d5ec70fb6e57b5a6eb85bc207e501fb1b3a7c87c3c9eefe3
+          sha256: 8c6f494ac3a7921995dd885c1f166c2d3993e1043700db6121de4aaa1af45444
         - path: proxy/src/coord_rooms/signals_cli.rs
           sha256: f7376448fda1967c79f4afb4f49b7105450502dbf1edd5d09132c5ccb2ed7baf
         - path: proxy/src/coord_signal_schema.sql

@@ -70,6 +70,7 @@ impl Fixture {
                         .unwrap(),
                 ),
                 action,
+                work_link_sha256: None,
                 untrusted_rationale: "a".repeat(rationale),
             },
             "key".into(),
