@@ -384,7 +384,7 @@ fn divide(numerator: C, denominator: &BigInt) -> Result<C> {
     numerator
         .divide(&C::Integer(denominator.clone()))
         .map_err(|error| {
-            Error(match error.kind() {
+            Error(match crate::circuits::ErrorKind::from(error.kind()) {
                 NumericError::Type => ErrorKind::Type,
                 NumericError::Overflow => ErrorKind::Overflow,
                 _ => ErrorKind::Compatibility,

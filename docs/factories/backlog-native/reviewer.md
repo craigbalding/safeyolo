@@ -124,6 +124,22 @@ Review in this order:
    code or requirement makes them relevant. Check speed; slow behavior needs a
    concrete reason. Do not just replay the owner's test list or run a broad suite
    because one exists.
+
+   Investigate a read when the assignment reports a slowdown or timeout, or
+   when a change to a join, lookup, or its caller could materially slow an
+   ordinary workflow. Trace what the caller reads and what repeats as data
+   grows. If source inspection or existing measurements settle the concern,
+   stop there. Otherwise, use the smallest representative probe. For a scaling
+   concern, hold the requested result fixed and grow the data that drives the
+   cost. Record the work or elapsed time. If the caller has a deadline,
+   measure the whole operation against it. Reject a change that introduces
+   or worsens a cost enough to impair the intended workflow.
+
+   When a change introduces a user-visible deadline, changes how expiry is
+   handled, or addresses a reported timeout, exercise the expiry path. Check
+   that the message names the operation that timed out, explains what remains
+   unknown, and gives a supported recovery action when one exists.
+
 4. **Implementation quality.** Look for brittle assumptions, magic numbers,
    arbitrary limits that will impede the operator, and hardcoded sleeps where
    an event can drive the behavior. Tiny sleeps or an unavoidable polling

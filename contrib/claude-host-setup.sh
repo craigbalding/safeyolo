@@ -300,8 +300,7 @@ if [ "${SAFEYOLO_CLAUDE_COORD_SUPERVISOR:-0}" = "1" ]; then
 fi
 
 # --- 6. Stage and register the coord MCP server ------------------------------
-# This runs after the foreground command is written so the shared bootstrap can
-# inject its guarded dependency setup immediately before the harness exec.
-"$SCRIPT_DIR/coord-mcp-bootstrap.sh" --home "$AGENT_HOME" --harness claude
+# Reuse the checked runtime staged before Claude state and shared context.
+stage_coord_mcp "$AGENT_HOME" claude
 
 echo "claude-host-setup: $SAFEYOLO_AGENT_NAME ready at $AGENT_HOME"

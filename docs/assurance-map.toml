@@ -1,7 +1,7 @@
-# One maintained source map for the first Rust proxy release. The source
+# One maintained source map for the Rust proxy release. The source
 # identifiers below are checked against parsed definitions on every run.
 # Paths are relative to the repository root; symbol names follow "::".
-baseline = "8ba22365616d83b8b8b18b87781f0e9b9ad1e439"
+baseline = "0fdd45e6d0b016921f8bb6a134a9b90d11a7a440"
 initial_review = "https://github.com/craigbalding/safeyolo/issues/838#issuecomment-5876216643"
 native_inventory = "https://github.com/craigbalding/safeyolo/issues/621#issuecomment-5801132524"
 patch_review = "https://github.com/craigbalding/safeyolo/issues/636#issuecomment-5736479281"
@@ -333,7 +333,7 @@ version = "0.40.2"
 features = ["bundled"]
 handoff = "Stored flow bodies and indexed evidence reads."
 default_features = false
-apis = "Connection, OpenFlags, OptionalExtension, params!, transactions, prepare/query/execute in flow_store.rs, coord_rooms.rs and host state."
+apis = "Connection, OpenFlags, OptionalExtension, params!, transactions, prepare/query/execute in flow storage, Coord rooms and host state."
 feature_use = "Defaults disabled; bundled selects a reproducible SQLite build and modern_sqlite APIs."
 exposure = "Unsafe SQLite FFI; libsqlite3-sys compiles bundled C using cc and checked-in bindings; pkg-config/vcpkg/build boundary."
 decision = "Retain. Database locking, transactions and SQL parsing remain upstream; switching to system SQLite changes installation/build contracts."
@@ -570,7 +570,7 @@ authority = "The host CLI creates and mounts the per-agent UDS path. The Rust li
 checks = "Network guard, credential guard and scoped API routes consume the accepted listener owner. Request claims and retired map files cannot select it. The proxy does not use SO_PEERCRED; socket provisioning is the ingress boundary."
 effects = "UDS accept, attributed request routing and per-agent evidence ownership."
 failure = "Agent-scoped routes reject missing identity. Global network policy still applies to ownerless traffic, which cannot create an agent-owned flow row. Readiness is withheld on invalid startup configuration."
-tests = ["proxy/tests/transport.rs", "proxy/src/http/agent_audit_tests.rs", "proxy/tests/agent_api_agents.rs", "proxy/tests/native_host_cli.rs", "tests/blackbox/installed_ingress.py", "tests/blackbox/installed_lifecycle.py"]
+tests = ["proxy/tests/transport.rs", "proxy/src/http/agent_audit_tests.rs", "proxy/component-tests/runtime/agent_api/agent_api_agents.rs", "tests/proxy_contracts/test_native_host_cli.py", "tests/blackbox/installed_ingress.py", "tests/blackbox/installed_lifecycle.py"]
 symbols = [
   "proxy/src/host_commands.rs::restore_attachments",
   "proxy/src/host_lifecycle.rs::sync_agent_listeners",
@@ -606,9 +606,9 @@ authority = "The host CLI selects the existing mitmproxy CA file. The admitted C
 checks = "CA import checks certificate authority status, signing use and key match. Leaf issuance checks the destination and CA validity, bounds leaf validity, and rejects a different client SNI."
 effects = "Read existing CA material, sign a destination leaf, construct a rustls server configuration and accept an intercepted TLS connection."
 failure = "Missing or invalid CA fails startup. Invalid destination, expired CA or mismatched SNI fails the intercepted connection without creating a replacement root."
-tests = ["proxy/tests/tls.rs", "proxy/tests/transport.rs", "cli/tests/test_rust_proxy.py", "tests/proxy_contracts/test_https_contract.py", "tests/proxy_contracts/test_https_trust_continuity.py", "tests/blackbox/installed_lifecycle.py", "tests/blackbox/installed_state_transition.py"]
+tests = ["proxy/component-tests/runtime/tls.rs", "proxy/tests/transport.rs", "cli/tests/test_rust_proxy.py", "tests/proxy_contracts/test_https_contract.py", "tests/proxy_contracts/test_https_trust_continuity.py", "tests/blackbox/installed_lifecycle.py", "tests/blackbox/installed_state_transition.py"]
 symbols = [
-  "cli/src/safeyolo/rust_proxy.py::_default_native_config",
+  "proxy/src/native_config.rs::read",
   "proxy/src/lib.rs::Runtime::load",
   "proxy/src/tls.rs::CertificateAuthority::load",
   "proxy/src/tls.rs::CertificateAuthority::from_pem",
@@ -624,10 +624,10 @@ authority = "Gateway token binding and route/contract/risk checks select a servi
 checks = "The guard fingerprints detected incoming credentials. An authenticated service replaces one authorized header and checks the outbound header again. A service without auth still needs gateway selection and does not read the vault. OAuth refresh uses its stored endpoint and a separate guarded outbound path."
 effects = "Vault file reads/writes for authenticated services, authorized header injection, OAuth refresh POST and admitted request delivery."
 failure = "Missing required binding, denied risk grant or failed injection stops delivery. An unavailable vault stops authenticated delivery. Routine audit uses fingerprints; stored raw HTTP flow bodies and headers remain operator-accessible evidence."
-tests = ["proxy/tests/credential_guard.rs", "proxy/tests/gateway_workflow.rs", "tests/proxy_contracts/test_gateway_scope.py", "tests/proxy_contracts/test_guard_approval_audit.py", "tests/blackbox/installed_access.py", "tests/blackbox/installed_state_transition.py"]
+tests = ["proxy/tests/credential_guard.rs", "proxy/tests/gateway_workflow.rs", "tests/proxy_contracts/test_native_oauth_refresh.py", "tests/proxy_contracts/test_gateway_scope.py", "tests/proxy_contracts/test_guard_approval_audit.py", "tests/blackbox/installed_access.py", "tests/blackbox/installed_state_transition.py"]
 symbols = [
   "proxy/src/credentials.rs::unlock",
-  "proxy/src/credentials.rs::expose_secret",
+  "proxy/src/inspection/src/secret.rs::Secret::expose_secret",
   "proxy/src/credential_injection.rs::prepare",
   "proxy/src/credential_injection.rs::apply",
   "proxy/src/credential_guard.rs::enforce_ordered",
@@ -646,15 +646,16 @@ effects = "An authorized provider request starts the platform transport command 
 failure = "A denied gateway request, missing configured ID, unavailable platform transport, stopped sandbox or closed guest port fails locally. A provider route does not fall back to origin DNS or an existing outbound tunnel."
 tests = ["tests/proxy_contracts/test_gateway_provider.py", "proxy/tests/gateway_workflow.rs"]
 symbols = [
-  "cli/src/safeyolo/commands/agent.py::authorize",
-  "cli/src/safeyolo/rust_proxy.py::start",
+  "proxy/src/host_commands.rs::start_proxy",
   "proxy/src/admin_api/services.rs::authorize",
   "proxy/src/admin_api/services.rs::persist",
   "proxy/src/services.rs::GatewaySnapshot::provider_for_host",
   "proxy/src/services.rs::GatewaySnapshot::configured_agent_id",
   "proxy/src/provider_stream.rs::open",
-  "proxy/src/host_platform.rs::open_guest_port",
-  "proxy/src/host_platform.rs::is_sandbox_running",
+  "proxy/src/host_runs.rs::observe",
+  "proxy/src/host_platform.rs::runsc_command",
+  "proxy/src/host_platform.rs::macos_guest_command",
+  "proxy/src/host_platform.rs::port_forward_failure",
 ]
 
 [[decisions]]
@@ -664,13 +665,13 @@ authority = "Operator token controls Admin routes. Agent token plus trusted list
 checks = "Admin binds 127.0.0.1 and compares bearer bytes in constant time. Agent API remains local for the reserved host; direct flow reads enforce evidence owner."
 effects = "Policy and mode mutation, audit JSONL, SQLite flow storage, authorized raw body reads, terminal export and event stream."
 failure = "Failed authentication and cross-owner flow access return local errors. Raw flow evidence can contain credentials; it is intentionally distinct from routine redacted audit events."
-tests = ["proxy/tests/operator_controls.rs", "proxy/tests/agent_api_flows.rs", "proxy/tests/flow_store_details.rs", "tests/proxy_contracts/test_http_contract.py", "tests/blackbox/installed_access.py", "tests/blackbox/isolation/installed_access.py", "tests/blackbox/installed_state_transition.py"]
+tests = ["proxy/tests/operator_controls.rs", "proxy/component-tests/runtime/agent_api/agent_api_flows.rs", "proxy/component-tests/flow-store/flow_store_details.rs", "tests/proxy_contracts/test_native_flow_lookup.py", "tests/proxy_contracts/test_http_contract.py", "tests/blackbox/installed_access.py", "tests/blackbox/isolation/installed_access.py", "tests/blackbox/installed_state_transition.py"]
 symbols = [
   "proxy/src/admin_api.rs::authenticate",
   "proxy/src/admin_api.rs::respond_with_context",
   "proxy/src/agent_api.rs::authenticate",
   "proxy/src/http.rs::local_agent_api",
-  "proxy/src/flow_store.rs::record",
+  "proxy/src/flow_store/lib.rs::record",
   "proxy/src/agent_api/flows.rs::execute",
   "proxy/src/agent_api/flows.rs::owned",
   "proxy/src/traffic_view.rs::export",
@@ -719,13 +720,13 @@ authority = "CLI selects the native binary and verifies its process/instance rea
 checks = "Startup has no silent Python fallback. Listener reload requires acknowledgement. Desktop presentation validates agent identity and the configured platform commands."
 effects = "Proxy process spawn, NATS client connection, guest desktop command, native desktop preview listener and readiness publication."
 failure = "A missing binary or readiness mismatch fails startup; unavailable NATS or presenter fails its own request without becoming arbitrary proxy egress."
-tests = ["cli/tests/test_rust_proxy.py", "proxy/tests/desktop_native.rs", "proxy/tests/native_runtime_dependency.rs", "cli/tests/test_command_centre.py", "proxy/tests/coord_fixture.py", "tests/blackbox/installed_state_transition.py"]
+tests = ["cli/tests/test_rust_proxy.py", "tests/proxy_contracts/test_native_desktop.py", "tests/proxy_contracts/test_native_desktop_delegation.py", "tests/proxy_contracts/test_native_web_publication.py", "tests/proxy_contracts/test_native_agent_lifecycle.py", "tests/test_native_runtime_dependency.py", "cli/tests/test_command_centre.py", "proxy/tests/coord_fixture.py", "tests/blackbox/installed_state_transition.py"]
 symbols = [
-  "cli/src/safeyolo/rust_proxy.py::_binary",
-  "cli/src/safeyolo/rust_proxy.py::prepare",
-  "cli/src/safeyolo/rust_proxy.py::_wait_ready",
-  "cli/src/safeyolo/proxy.py::selected_backend",
-  "proxy/src/lib.rs::load_gateway_vault",
+  "proxy/src/host_commands.rs::prepare_proxy",
+  "proxy/src/host_commands.rs::start_proxy_process",
+  "proxy/src/host_commands.rs::proxy_live",
+  "proxy/src/lib.rs::gateway_vault_material",
+  "proxy/src/lib.rs::GatewayVault::load",
   "proxy/src/desktop_present.rs::present",
   "proxy/src/desktop_preview.rs::Preview::start",
 ]
@@ -744,7 +745,7 @@ symbols = [
   "proxy/src/lib.rs::monitor_agent_disconnect",
   "proxy/src/credential_hmac.rs::close",
   "proxy/src/audit/writer.rs::close",
-  "proxy/src/circuits.rs::close_snapshot",
+  "proxy/src/circuits/lib.rs::close_snapshot",
   "proxy/src/websocket.rs::StoredBytes::with_bytes",
   "proxy/src/websocket.rs::MessageContent::with_bytes",
   "proxy/src/websocket.rs::with_text",

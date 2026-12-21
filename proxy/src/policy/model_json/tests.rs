@@ -202,6 +202,8 @@ fn live_loaded_models_and_float_bytes_match_pinned_source() {
     let numbers: Value = serde_json::from_str(NUMBERS).unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .unwrap()
+        .parent()
         .unwrap();
     let request = serde_json::json!({
         "rows": fixture["rows"],

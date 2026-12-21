@@ -385,7 +385,7 @@ This `sudo` is guest-only. On rootless Linux, SafeYOLO's compatibility helper
 uses `setpriv` to reach namespace uid 0, which maps to a subordinate host uid;
 on hardware microVMs it delegates to ordinary distro sudo. Host scripts should
 use `sudo -n` for noninteractive guest package setup and must not instruct the
-operator to run `safeyolo agent shell --instance-dir` for routine installs.
+operator to run `safeyolo --instance-dir PATH agent shell NAME` for routine installs.
 
 ## Idempotency
 

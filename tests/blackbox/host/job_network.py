@@ -322,7 +322,7 @@ def lifecycle_job(args, mode, observations):
                     # it does not supply an observed guest outcome or streams.
                     assert (args.scratch / f"{mode}.stdout").read_bytes() == b""
                     error = (args.scratch / f"{mode}.stderr").read_text().strip()
-                    assert error == "safeyolo: job policy changed or delegation revoked", error
+                    assert error == "job policy changed or delegation revoked", error
                     result = {"run_id": paths[0].parents[1].name,
                               "caller_exit_code": child.returncode, "cli_error": error}
                 else:

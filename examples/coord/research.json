@@ -1,0 +1,41 @@
+{
+  "title": "Assess the evidence for a research question",
+  "execution_outcome": "succeeded",
+  "summary": "The conflicting evidence supports an inconclusive delivery; the material sampling question remains open.",
+  "record_set": {
+    "schema": "safeyolo.record-set/v1",
+    "records": [
+      {"id": "intent", "type": "safeyolo.work-context/v1", "data": {
+        "outcome": "Assess whether the available reports establish the treatment effect",
+        "criteria": [{"id": "answer", "requirement": "Explain the conflicting evidence and unresolved sampling premise"}],
+        "profile": {"local": "review"}, "inputs": [{"local": "positive"}, {"local": "contrary"}]
+      }},
+      {"id": "review", "type": "safeyolo.criterion-profile/v1", "data": {
+        "rules": {"answer": {"rule": "Report the evidence", "accepted": ["unverified"], "require_support": true}},
+        "premises": [{"local": "sampling"}], "require_consequences": true,
+        "require_resolution": true, "require_proceed_decision": true, "independent_acceptance": true
+      }},
+      {"id": "positive", "type": "safeyolo.source/v1", "data": {
+        "text": "Synthetic report A describes a positive effect in its sample.",
+        "reported_author": "Example study A", "basis_kind": "reported"
+      }},
+      {"id": "contrary", "type": "safeyolo.source/v1", "data": {
+        "text": "Synthetic report B finds no effect in a different sample.",
+        "reported_author": "Example study B", "basis_kind": "reported"
+      }},
+      {"id": "sampling", "type": "safeyolo.question/v1", "data": {
+        "text": "Are the two sample populations comparable?", "material": true,
+        "consequences": "Without comparability the reports cannot establish a common treatment effect.",
+        "resolution_condition": "Obtain the sampling protocols and assess comparability.",
+        "proceed_decision": {"local": "proceed"}, "used_by": [{"local": "intent"}]
+      }},
+      {"id": "proceed", "type": "safeyolo.decision/v1", "data": {
+        "text": "Deliver the bounded inconclusive finding and preserve the unanswered sampling question.",
+        "reported_author": "Example requester", "basis_kind": "reported"
+      }}
+    ]
+  },
+  "criteria": [{"id": "answer", "rule": "Report the evidence", "disposition": "unverified",
+    "rationale": "Conflicting reports and unknown sample comparability leave the treatment effect unresolved.",
+    "support": ["positive", "sampling"], "challenges": ["contrary"]}]
+}

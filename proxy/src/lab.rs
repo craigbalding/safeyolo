@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-pub const HELP: &str = "safeyolo [--instance-dir PATH | --config FILE] lab [--objective TEXT] [--workspace PATH] [--agent NAME] [--nested-assets PATH] [--dangerously-allow-unowned] [--yes]\nsafeyolo [--instance-dir PATH | --config FILE] lab [--agent NAME] --status [--json]\nsafeyolo [--instance-dir PATH | --config FILE] lab [--agent NAME] --recover|--relaunch|--teardown [--keep-agent]\n\nStart from an experiment objective, or reattach to the same owned Lab. The installed instance needs its prepared guest runtime and Lab assets. Codex tools are prepared in the Lab's own guest home; normal authentication remains an operator choice.\nExiting the viewer retains the controller, workspace and evidence. --recover restarts an owned dead controller. --relaunch explicitly replaces it. --teardown captures redacted evidence and removes the owned session, then stops its guest unless --keep-agent is selected. Workspace, authentication and evidence files remain for inspection.\nOn Linux, Lab reuses this instance's installed CLI and proxy as inner inputs when available. --nested-assets selects another prepared SafeYolo Linux installation. Only its CLI and proxy are copied into the guest read-only share at /safeyolo/lab-native; instance credentials and policy are not copied. The controller proposes the experiment before changing its inner instance. Outer policy is unchanged. Use --agent to choose among multiple Labs. Other agents and sessions are not adopted.";
+pub const HELP: &str = crate::cli_spec::usage::LAB;
 
 #[derive(Default)]
 struct Options {
@@ -56,6 +56,7 @@ impl Options {
                 _ => return Err(format!("unknown Lab option: {flag}; use lab --help").into()),
             }
         }
+        options.json |= crate::operator_output::json_requested();
         if options.json && options.action.as_deref() != Some("--status") {
             return Err("--json requires --status".into());
         }
@@ -115,10 +116,12 @@ fn compatible(lab: &Lab, agent: &host_agents::Agent) -> bool {
         && !lab.objective.trim().is_empty()
 }
 fn prompt(text: &str) -> Result<String, Error> {
-    print!("{text}");
-    io::stdout().flush()?;
     let mut value = String::new();
-    if crate::terminal_input::read_line(&mut value)? == 0 {
+    if crate::terminal_input::read_line(&mut value, || {
+        print!("{text}");
+        io::stdout().flush()
+    })? == 0
+    {
         return Err("Lab input ended; retained state is unchanged".into());
     }
     Ok(value.trim().to_owned())
@@ -252,7 +255,12 @@ fn stage(agent: &host_agents::Agent, lab: &Lab) -> Result<(), Error> {
             0o755,
         )?;
     }
-    crate::coord_setup::stage_runtime(&home, &root.join("assets/guest/safeyolo-coord"))?;
+    crate::coord_setup::stage_runtime(
+        &home,
+        &root.join("assets/guest/safeyolo-coord"),
+        crate::build_revision(),
+        env!("SAFEYOLO_BUILD_PROFILE"),
+    )?;
     stage_file(
         &managed.join("safeyolo-coord-mcp-launcher"),
         include_bytes!("../../contrib/safeyolo-coord-mcp-launcher.sh"),

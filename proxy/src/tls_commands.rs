@@ -6,21 +6,7 @@ use rustls::pki_types::pem::PemObject;
 use serde_json::json;
 use std::{fs, io::Write, path::Path};
 
-pub const HELP: &str = "safeyolo tls ca [--pem] [--json]\nsafeyolo tls upstream [FILE | --clear] [--json]\nsafeyolo tls passthrough list|add|remove [HOST] [--json]\n\nTLS trust and passthrough
-
-  tls ca [--pem]                    Inspect this instance's public CA
-  tls upstream                     Show the additional upstream CA selection
-  tls upstream FILE                Trust a PEM CA bundle after proxy restart
-  tls upstream --clear             Return to packaged public roots
-  tls passthrough list              List saved TLS passthrough destinations
-  tls passthrough add HOST[:PORT]    Save an exact passthrough destination
-  tls passthrough remove HOST[:PORT] Remove a saved destination
-
-Passthrough leaves TLS encrypted end to end. SafeYolo cannot inspect its HTTP
-content or enforce HTTP credential/route rules there; network controls remain.
-Changes are saved for the next proxy start; existing connections are unchanged.
-Use --json for complete settings. --pem emits the requested public certificate.
-Examples: safeyolo tls ca; safeyolo tls upstream ./company-ca.pem";
+pub const HELP: &str = crate::cli_spec::usage::TLS;
 
 pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
     if arguments.is_empty() || arguments.iter().any(|arg| arg == "--help") {
@@ -62,7 +48,7 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
                 }
                 writeln!(output, "-----END CERTIFICATE-----")?;
             } else if arguments.len() != 1 {
-                return Err("use tls ca or tls ca --pem".into());
+                return Err(crate::cli_spec::usage::TLS_CA.into());
             } else {
                 let sha = ring::digest::digest(&ring::digest::SHA256, bytes);
                 let sha: String = sha
@@ -165,7 +151,7 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             }
             document["ignore_hosts"] = toml_edit::value(array);
         }
-        _ => return Err("use tls --help to select a supported trust or passthrough action".into()),
+        _ => return Err(crate::cli_spec::usage::TLS.into()),
     }
     let parent = config.parent().ok_or("configuration has no directory")?;
     let mut temporary = tempfile::Builder::new()

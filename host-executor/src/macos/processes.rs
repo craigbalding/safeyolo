@@ -53,7 +53,7 @@ fn group_pids(group: u32) -> Result<Vec<u32>, Refusal> {
     pids(PROC_PGRP_ONLY, group)
 }
 
-pub(super) fn group_quiescent(group: u32) -> Result<bool, Refusal> {
+pub fn group_quiescent(group: u32) -> Result<bool, Refusal> {
     let mut pids = group_pids(group)?;
     pids.sort_unstable();
     let mut zombies = Vec::new();

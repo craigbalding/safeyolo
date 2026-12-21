@@ -34,6 +34,16 @@ pub(super) struct SemanticRequest {
     pub details: Vec<String>,
     pub allowed_actions: Vec<String>,
 }
+impl SemanticRequest {
+    pub fn needs_notification(&self) -> bool {
+        matches!(self.kind.as_str(), "question" | "high-priority")
+            || (self.kind == "decision"
+                && self
+                    .allowed_actions
+                    .iter()
+                    .any(|action| action == "approve"))
+    }
+}
 fn bounded(value: &str, maximum: usize) -> bool {
     !value.trim().is_empty()
         && value.trim().len() <= maximum
@@ -58,7 +68,7 @@ pub(super) fn semantic(envelope: &Value, trusted: &[String]) -> Option<SemanticR
     // types rather than accepting Value's last-key-wins representation.
     let request: SemanticRequest = serde_json::from_str(body).ok()?;
     let vocabulary: &[&str] = match request.kind.as_str() {
-        "status" => &[],
+        "status" | "question" | "high-priority" => &[],
         "decision" => &["acknowledge", "approve", "reject", "defer", "revise"],
         "factory-proposal" => &["open-issue", "revise", "defer", "reject"],
         "dispatch-publication" => &["publish", "revise", "defer"],
@@ -370,7 +380,7 @@ pub(super) fn attachment(
     request: &SemanticRequest,
     envelope: &Value,
     room: &str,
-    actions: &Actions,
+    actions: Option<&Actions>,
     capability: Option<&str>,
     adapter: &str,
     key: &str,
@@ -386,7 +396,7 @@ pub(super) fn attachment(
         line(request.reference.trim(), 256)
     );
     let mut buttons = Vec::new();
-    if let Some(capability) = capability {
+    if let Some((capability, actions)) = capability.zip(actions) {
         for action in &request.allowed_actions {
             let mut button = json!({"id":action,"type":"button","name":action.replace('-'," "),"integration":{"url":actions.callback_url(),"context":{"adapter_id":adapter,"projection_key":key,"capability":capability,"action":action}}});
             if ["acknowledge", "approve", "publish", "open-issue"].contains(&action.as_str()) {
@@ -401,6 +411,8 @@ pub(super) fn attachment(
         "status" => "SafeYolo status",
         "decision" => "SafeYolo decision",
         "factory-proposal" => "Factory improvement proposal",
+        "question" => "SafeYolo question",
+        "high-priority" => "SafeYolo high priority",
         _ => "Dispatch publication candidate",
     };
     let detail = request
@@ -409,13 +421,13 @@ pub(super) fn attachment(
         .map(|v| format!("• {}", line(v.trim(), 512)))
         .collect::<Vec<_>>()
         .join("\n");
-    let footer = if buttons.is_empty() {
-        format!("{sender} ({agent}) · canonical provenance · {room} · no interactive actions")
-    } else {
+    let footer = if let Some(actions) = actions.filter(|_| !buttons.is_empty()) {
         format!(
             "{sender} ({agent}) · canonical trusted agent · {room} · actions expire in {} minutes",
             actions.ttl / 60
         )
+    } else {
+        format!("{sender} ({agent}) · canonical provenance · {room} · no interactive actions")
     };
     (
         message,

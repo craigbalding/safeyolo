@@ -295,6 +295,8 @@ pub struct Check {
     /// Agents permitted to request this adopted definition with a subject.
     #[serde(default)]
     pub invokers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication: Option<execution::publication::Publication>,
     pub source: EvidenceSource,
 }
 impl Check {
@@ -679,6 +681,9 @@ impl Checks {
                 }
             }
             execution::validate_source(&mut check.source)?;
+            if let Some(publication) = &mut check.publication {
+                publication.validate(check.subject, check.result_type, &check.source, base)?;
+            }
             if let EvidenceSource::Recorded { path } | EvidenceSource::Job { spec: path, .. } =
                 &mut check.source
                 && path.is_relative()
@@ -2161,8 +2166,10 @@ mod fixture_tests {
     use super::*;
     #[tokio::test]
     async fn reusable_fixture_preserves_allow_deny_unknown_and_expiry() {
-        let file =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/named_checks/policy.toml");
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("tests/fixtures/named_checks/policy.toml");
         let policy = Policy::from_native_path(&file).unwrap();
         let mut candidate: Candidate = serde_json::from_str(include_str!(
             "../../tests/fixtures/named_checks/request.json"

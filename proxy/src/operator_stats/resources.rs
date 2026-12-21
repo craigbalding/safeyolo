@@ -5,31 +5,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
 const HISTORY_SAMPLES: usize = 120;
 const SAMPLE_SECONDS: u64 = 5;
 
-pub(crate) fn json_owned_bytes(value: &Value) -> usize {
-    use std::mem::size_of;
-    match value {
-        Value::String(text) => text.capacity(),
-        Value::Array(values) => {
-            values.capacity() * size_of::<Value>()
-                + values.iter().map(json_owned_bytes).sum::<usize>()
-        }
-        Value::Object(values) => {
-            values.len() * size_of::<(String, Value)>()
-                + values
-                    .iter()
-                    .map(|(key, value)| key.capacity() + json_owned_bytes(value))
-                    .sum::<usize>()
-        }
-        _ => 0,
-    }
-}
+pub(crate) use safeyolo_audit_log::json_owned_bytes;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -60,68 +43,8 @@ impl Default for Settings {
     }
 }
 
-/// Process-wide temporary work counters, not a payload archive. Returned buffers
-/// stop belonging to the decoder when ownership transfers to its caller.
-#[derive(Default)]
-pub(crate) struct Temporary {
-    current: AtomicU64,
-    peak: AtomicU64,
-    active: AtomicU64,
-    completed: AtomicU64,
-}
-pub(crate) static DECODE: Temporary = Temporary::new();
+pub(crate) use safeyolo_inspection::resources::{DECODE, HTTP_BUFFER, Temporary, Work};
 pub(crate) static EXPORT: Temporary = Temporary::new();
-pub(crate) static HTTP_BUFFER: Temporary = Temporary::new();
-impl Temporary {
-    const fn new() -> Self {
-        Self {
-            current: AtomicU64::new(0),
-            peak: AtomicU64::new(0),
-            active: AtomicU64::new(0),
-            completed: AtomicU64::new(0),
-        }
-    }
-    pub(crate) fn begin(&'static self) -> Work {
-        self.active.fetch_add(1, Ordering::Relaxed);
-        Work {
-            owner: self,
-            bytes: 0,
-        }
-    }
-    fn report(&self) -> Value {
-        json!({"active":self.active.load(Ordering::Relaxed),"owned_capacity_bytes":self.current.load(Ordering::Relaxed),"observed_peak_capacity_bytes":self.peak.load(Ordering::Relaxed),"completed":self.completed.load(Ordering::Relaxed)})
-    }
-}
-pub(crate) struct Work {
-    owner: &'static Temporary,
-    bytes: u64,
-}
-impl Work {
-    pub(crate) fn capacity(&mut self, bytes: usize) {
-        let bytes = bytes as u64;
-        let current = if bytes >= self.bytes {
-            self.owner
-                .current
-                .fetch_add(bytes - self.bytes, Ordering::Relaxed)
-                + bytes
-                - self.bytes
-        } else {
-            self.owner
-                .current
-                .fetch_sub(self.bytes - bytes, Ordering::Relaxed)
-                - (self.bytes - bytes)
-        };
-        self.bytes = bytes;
-        self.owner.peak.fetch_max(current, Ordering::Relaxed);
-    }
-}
-impl Drop for Work {
-    fn drop(&mut self) {
-        self.owner.current.fetch_sub(self.bytes, Ordering::Relaxed);
-        self.owner.active.fetch_sub(1, Ordering::Relaxed);
-        self.owner.completed.fetch_add(1, Ordering::Relaxed);
-    }
-}
 
 #[derive(Default)]
 pub(crate) struct History {
@@ -291,7 +214,7 @@ fn current(
     let process = super::process::sample(std::process::id());
     let instance = root(runtime).and_then(|root| crate::peer_support::events::instance(&root).ok());
     json!({"instance_id":instance,"runtime_id":runtime.instance_id,"sampled_at":crate::circuit_runtime::now(),"ts":timestamp(),
-        "build_revision":env!("SAFEYOLO_BUILD_REVISION"),"build_profile":env!("SAFEYOLO_BUILD_PROFILE"),
+        "build_revision":crate::build_revision(),"build_profile":env!("SAFEYOLO_BUILD_PROFILE"),
         "proxy_process":process,"host_context":super::process::context(),"retained_traffic":traffic,
         "storage":runtime.config.data_dir.as_deref().or(runtime.config.native_config_dir.as_deref()).map(super::process::storage),
         "capture_writer":runtime.flow_recorder.resources(),"audit_queue":runtime.audit.resources(),"connection_records":runtime.memory_monitor.resource_counts(),"coord_queues":runtime.coord.resource_queues(),

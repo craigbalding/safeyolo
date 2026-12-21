@@ -110,8 +110,8 @@ jobs:
           git rev-parse HEAD
           df -Pk "$RUNSC_WORK"
           test "$(df -Pk "$RUNSC_WORK" | awk 'NR == 2 {print $4}')" -ge 10485760
-          sha256sum scripts/build_runsc.sh scripts/native_package.sh scripts/gvisor/portforward.patch scripts/gvisor/host-uds-paths.patch scripts/probe_runsc_nofollow.py scripts/qualify_runsc_nofollow.sh
-          cp scripts/build_runsc.sh scripts/native_package.sh scripts/gvisor/portforward.patch scripts/gvisor/host-uds-paths.patch scripts/probe_runsc_nofollow.py scripts/qualify_runsc_nofollow.sh "$RUNSC_WORK/reports/"
+          sha256sum scripts/build_runsc.sh scripts/native_package.sh scripts/gvisor/portforward.patch scripts/gvisor/host-uds-paths.patch scripts/probe_runsc_nofollow.py scripts/qualify_runsc_nofollow.sh scripts/check_runsc_sentry.py
+          cp scripts/build_runsc.sh scripts/native_package.sh scripts/gvisor/portforward.patch scripts/gvisor/host-uds-paths.patch scripts/probe_runsc_nofollow.py scripts/qualify_runsc_nofollow.sh scripts/check_runsc_sentry.py "$RUNSC_WORK/reports/"
       - name: Acquire the pinned upstream source and compiler
         if: inputs.runsc_build_run == ''
         shell: bash
@@ -206,7 +206,9 @@ jobs:
           build_attempt=$(jq -r .run_attempt "$RUNSC_WORK/reports/reused-run.json")
           gh run download "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" \
             --name "runsc-$RUNSC_ARCHITECTURE-$build_head-$BUILD_RUN-$build_attempt" --dir "$RUNSC_WORK/reused"
-          for source in build_runsc.sh native_package.sh portforward.patch host-uds-paths.patch probe_runsc_nofollow.py qualify_runsc_nofollow.sh; do
+          # Qualification-only edits use this checkout's probes and hooks without
+          # rebuilding identical runtime inputs. Compare the actual build inputs.
+          for source in build_runsc.sh native_package.sh portforward.patch host-uds-paths.patch; do
             cmp "$RUNSC_WORK/reports/$source" "$RUNSC_WORK/reused/reports/$source"
           done
           grep -F 'Build exit: 0;' "$RUNSC_WORK/reused/reports/build.log"
@@ -347,14 +349,15 @@ jobs:
         with:
           version: "0.9.24"
           prune-cache: true
-      - name: Prepare test instruments and the supported host
+      - name: Prepare test instruments
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           uv sync --frozen --group dev --python 3.13
           scripts/install_oras.sh "$RUNNER_TEMP/test-tools"
           printf '%s\n' "$RUNNER_TEMP/test-tools" >> "$GITHUB_PATH"
-          tests/blackbox/prepare-systrap-host.sh
+      - name: Prepare the supported systrap host
+        run: tests/blackbox/prepare-retained-systrap-host.sh
       - name: Freeze and download retained inputs
         shell: bash
         env:
@@ -575,14 +578,14 @@ jobs:
           mkdir -p "$CARGO_TARGET_DIR"
           df -h "$CARGO_TARGET_DIR"
           du -sh "$CARGO_TARGET_DIR"
-          scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --example verify_guest_oci
+          scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --package safeyolo-guest-archive --example verify_guest_oci_archive
       - name: Verify the selected index and extract Linux ARM64 assets
         shell: bash
         run: |
           layout="$RUNNER_TEMP/retained-guest-oci"
           index="$layout/blobs/sha256/${GUEST_INDEX#sha256:}"
           # index.json is ORAS's catalogue; GUEST_INDEX names the logical release.
-          proxy/target/release/examples/verify_guest_oci "$layout" "$GUEST_INDEX" "$GUEST_COMPATIBILITY" 2>&1 \
+          proxy/target/release/examples/verify_guest_oci_archive "$layout" "$GUEST_INDEX" "$GUEST_COMPATIBILITY" 2>&1 \
             | tee "$SAFEYOLO_BLACKBOX_ARTIFACTS_DIR/guest-verification.txt"
           jq -e --arg source "$GUEST_REVISION" --arg version "$GUEST_VERSION" '
             .annotations["org.opencontainers.image.revision"] == $source and

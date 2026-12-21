@@ -85,9 +85,11 @@ def test_discovery_and_rpc_errors(adapter):
         "list_approvals", "read_approval", "resolve_approval",
         "create_work", "list_work", "read_work", "claim_work", "release_work", "complete_work", "continue_work",
         "create_signal", "read_signal", "list_signals",
-        "publish_work_output", "list_work_outputs", "cancel_work", "attest_work", "list_work_attestations",
+        "publish_work_output", "read_work_applicability", "list_work_outputs", "cancel_work", "attest_work", "list_work_attestations", "read_work_timeline",
         "request_check", "answer_check", "raise_challenge", "respond_challenge", "resolve_challenge", "list_work_reviews",
-        "set_work_requirements", "select_work_review", "decide_work_acceptance", "read_work_actions", "receive_work_action",
+        "retain_record_set", "import_records", "read_record_set", "read_record",
+        "read_record_receipt", "read_record_operation", "query_records", "export_records",
+        "set_work_requirements", "select_work_review", "select_work_context", "decide_work_acceptance", "read_work_actions", "receive_work_action",
         "import_github_work", "read_github_work",
         "support_grants", "support_operation", "read_support_operation",
         "diagnostic_evidence", "request_diagnostic_access", "query_diagnostic_evidence",
@@ -132,6 +134,31 @@ def test_discovery_and_rpc_errors(adapter):
     assert results[None]["error"]["code"] == -32600
     assert results[3]["error"]["code"] == -32601
     assert calls == []
+
+
+def test_selected_context_and_generation_reach_the_canonical_work_api(adapter):
+    call, _rpc, calls, _replies, _env = adapter
+    expected = {"room_name": "backlog", "work_id": "work-selected", "expected_version": 3,
+                "expected_generation": 1, "expected_context_generation": 2}
+    context = {"reference": {"owner": "planning", "set": "sha256:" + "a" * 64, "id": "intent"},
+               "record_set_base64": "e30="}
+    for selected in (context, None):
+        result = call("select_work_context", {**expected, "context": selected, "reason": "Amend selected date", "operation_id": f"select-{selected is None}"})
+        assert not result.get("isError", False), result
+        assert calls[-1][2] == {**{k: v for k, v in expected.items() if k != "room_name"},
+                                "action": "select_context", "context": selected, "reason": "Amend selected date", "operation_id": f"select-{selected is None}"}
+    for name, extra in (
+        ("complete_work", {"short_result": "Result reconciled"}),
+        ("publish_work_output", {"expected_target_generation": 0, "target_ref": "artifact:result", "execution_outcome": "succeeded", "summary": "Reconciled result"}),
+        ("decide_work_acceptance", {"expected_target_generation": 1, "expected_requirements_version": 1, "verdict": "approve", "summary": "Required review satisfied"}),
+    ):
+        result = call(name, {**expected, **extra})
+        assert not result.get("isError", False), result
+        assert calls[-1][2]["expected_context_generation"] == 2
+    before = len(calls)
+    result = call("select_work_context", {**expected, "reason": "Missing operand", "operation_id": "missing"})
+    assert result["isError"]
+    assert len(calls) == before
 
 
 def test_native_exact_work_target_requests(adapter):

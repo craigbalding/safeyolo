@@ -171,6 +171,8 @@ fn live_python_declaration_clock_oracle() {
         Command::new(std::env::var("SAFEYOLO_POLICY_PYTHON").expect("source Python path"))
             .arg(
                 std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .parent()
+                    .unwrap()
                     .join("tests/test_context_declaration_oracle.py"),
             )
             .stdin(Stdio::piped())
@@ -196,4 +198,37 @@ fn live_python_declaration_clock_oracle() {
     for row in actual["rows"].as_array().unwrap() {
         assert_eq!(json!(observe(row)), row["observations"], "{}", row["case"]);
     }
+}
+
+#[test]
+fn operator_extends_only_the_reviewed_active_declaration() {
+    let owner = TestContext::default();
+    let identity = TrustedIdentity::new("owned-source", "alice").unwrap();
+    let context = Context::parse("run=hold;agent=alice").unwrap();
+    let declare = |now| {
+        owner
+            .set_declaration(&identity, context.clone(), Some(&json!(60)), now)
+            .unwrap();
+        owner.lock().unwrap().declarations[identity.source()].id
+    };
+    let id = declare(10.);
+    let reviewed = owner.expiring_declarations(20., 1000).unwrap();
+    assert_eq!(reviewed.len(), 1);
+    assert_eq!(reviewed[0].expires_at, Some(1050));
+    let extension = owner.extend_declaration(id, 1, 120, 20., 1000).unwrap();
+    assert_eq!(extension.previous.expires_at, Some(1050));
+    assert_eq!(extension.current.expires_at, Some(1170));
+    assert_eq!(
+        owner
+            .get_declaration(&identity, 80.)
+            .unwrap()
+            .unwrap()
+            .context,
+        context
+    );
+    assert!(owner.extend_declaration(id, 1, 120, 20., 1000).is_err());
+    assert!(owner.extend_declaration(id, 2, 900, 20., 1000).is_err());
+    assert!(owner.extend_declaration(id, 2, 20, 190., 1170).is_err());
+    assert_ne!(declare(190.), id);
+    assert!(owner.extend_declaration(id, 2, 20, 190., 1170).is_err());
 }

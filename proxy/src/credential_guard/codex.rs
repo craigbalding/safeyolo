@@ -144,9 +144,53 @@ fn access_path(method: &str, path: &str) -> bool {
                 | "/backend-api/codex/responses"
         ) | (
             "POST",
-            "/backend-api/codex/responses" | "/backend-api/codex/responses/compact"
+            "/backend-api/codex/responses"
+                | "/backend-api/codex/responses/compact"
+                | "/backend-api/codex/analytics-events/events"
         )
     )
+}
+
+pub(crate) fn mcp_endpoint(scheme: &str, host: &str, port: u16, method: &str, path: &str) -> bool {
+    scheme == "https"
+        && host == "chatgpt.com"
+        && port == 443
+        && method == "POST"
+        && path.split('?').next() == Some("/backend-api/ps/mcp")
+}
+
+/// Recognize only MCP startup and tool discovery, never application tool calls.
+/// A batch, duplicate field, encoded body or incomplete body retains ordinary
+/// credential handling. Borrow parameters so their contents are not copied.
+pub(crate) fn mcp_bootstrap(headers: &HeaderMap, body: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Message<'a> {
+        jsonrpc: &'a str,
+        method: &'a str,
+        #[serde(borrow)]
+        id: Option<&'a serde_json::value::RawValue>,
+        #[serde(borrow)]
+        params: Option<&'a serde_json::value::RawValue>,
+    }
+    if body.len() > RESPONSE_LIMIT || !Refresh::json_headers(headers) {
+        return false;
+    }
+    let Ok(message) = serde_json::from_slice::<Message<'_>>(body) else {
+        return false;
+    };
+    message.jsonrpc == "2.0"
+        && message
+            .params
+            .is_none_or(|params| params.get().starts_with('{'))
+        && match message.method {
+            "initialize" | "tools/list" => message.id.is_some_and(|id| {
+                let id = id.get();
+                id.starts_with('"') || id.parse::<i64>().is_ok() || id.parse::<u64>().is_ok()
+            }),
+            "notifications/initialized" => message.id.is_none(),
+            _ => false,
+        }
 }
 
 pub(crate) struct Exchange {
@@ -157,6 +201,11 @@ pub(crate) struct Exchange {
 impl CredentialGuard {
     pub(crate) fn with_codex_vault(mut self, vault: Option<Vault>) -> Self {
         self.codex_vault = vault;
+        self
+    }
+
+    pub(crate) fn with_codex_mcp_bootstrap(mut self, mcp_bootstrap: bool) -> Self {
+        self.codex_mcp_bootstrap = mcp_bootstrap;
         self
     }
 
@@ -226,7 +275,15 @@ impl CredentialGuard {
             || request.host != "chatgpt.com"
             || request.port != 443
             || !header.eq_ignore_ascii_case("authorization")
-            || !access_path(request.method, request.path)
+            || !(access_path(request.method, request.path)
+                || (self.codex_mcp_bootstrap
+                    && mcp_endpoint(
+                        request.scheme,
+                        request.host,
+                        request.port,
+                        request.method,
+                        request.path,
+                    )))
         {
             return Ok(false);
         }
@@ -304,15 +361,7 @@ impl CredentialGuard {
             matches!(
                 name,
                 "authorization" | "proxy-authorization" | "cookie" | "cookie2" | "trailer"
-            ) || snapshot
-                .auth_headers
-                .iter()
-                .any(|auth| auth.eq_ignore_ascii_case(name))
-                || snapshot.rules.iter().any(|rule| {
-                    rule.headers
-                        .iter()
-                        .any(|auth| auth.eq_ignore_ascii_case(name))
-                })
+            ) || snapshot.is_credential_header(name)
         }) {
             return Ok(None);
         }
@@ -414,7 +463,47 @@ impl Drop for Replacements {
 
 #[cfg(test)]
 mod tests {
-    use super::access_path;
+    use super::{access_path, mcp_endpoint};
+
+    #[test]
+    fn provider_posts_require_exact_routes_and_mcp_requires_body_recognition() {
+        let analytics = "/backend-api/codex/analytics-events/events";
+        let mcp = "/backend-api/ps/mcp";
+        assert!(access_path("POST", analytics));
+        assert!(access_path("POST", &format!("{analytics}?batch=1")));
+        for method in ["GET", "PUT", "DELETE", "HEAD", "post"] {
+            assert!(!access_path(method, analytics));
+            assert!(!mcp_endpoint("https", "chatgpt.com", 443, method, mcp));
+        }
+        for suffix in ["/", "/extra", "-extra", "/../unrelated"] {
+            assert!(!access_path("POST", &format!("{analytics}{suffix}")));
+            assert!(!mcp_endpoint(
+                "https",
+                "chatgpt.com",
+                443,
+                "POST",
+                &format!("{mcp}{suffix}")
+            ));
+        }
+        assert!(!access_path("POST", mcp));
+        assert!(mcp_endpoint("https", "chatgpt.com", 443, "POST", mcp));
+        assert!(mcp_endpoint(
+            "https",
+            "chatgpt.com",
+            443,
+            "POST",
+            &format!("{mcp}?session=owned")
+        ));
+        for (scheme, host, port) in [
+            ("http", "chatgpt.com", 443),
+            ("https", "chatgpt.com", 80),
+            ("https", "chatgpt.com", 444),
+            ("https", "other.test", 443),
+            ("https", "chatgpt.com.other.test", 443),
+        ] {
+            assert!(!mcp_endpoint(scheme, host, port, "POST", mcp));
+        }
+    }
 
     #[test]
     fn native_discovery_paths_require_exact_get_routes() {

@@ -1,4 +1,4 @@
-//! One strict catalog attempt and its pre-read metadata, without publication.
+//! Strict catalog loading and operator readback for the latest activation attempt.
 use std::{
     collections::BTreeMap,
     fmt, io,
@@ -6,7 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde_json::Value;
+use serde::Serialize;
+use serde_json::{Value, json};
 
 use super::{Registry, ServiceDefinition};
 
@@ -15,6 +16,67 @@ pub(crate) type CatalogMetadata = BTreeMap<PathBuf, (i128, u64)>;
 pub(crate) struct CatalogLoad {
     pub metadata: CatalogMetadata,
     pub result: Result<Registry, ServiceLoadError>,
+}
+
+/// Latest activation attempt, separate from the last accepted registry.
+/// Only this operator-facing projection may include loader diagnostics.
+#[derive(Serialize)]
+pub(crate) struct CatalogReload {
+    status: &'static str,
+    attempted_at: Option<f64>,
+    accepted_at: Option<f64>,
+    reason: &'static str,
+    problems: Vec<Value>,
+}
+
+impl Default for CatalogReload {
+    fn default() -> Self {
+        Self {
+            status: "unavailable",
+            attempted_at: None,
+            accepted_at: None,
+            reason: "Catalogue reload evidence is unavailable.",
+            problems: Vec::new(),
+        }
+    }
+}
+
+impl CatalogReload {
+    pub(crate) fn record(&mut self, error: Option<&crate::Error>) {
+        let now = crate::policy::current_time_ms();
+        self.attempted_at = Some(now);
+        self.problems.clear();
+        if let Some(error) = error {
+            self.status = "rejected";
+            self.reason =
+                "Saved changes were not activated. The last accepted catalogue remains active.";
+            if let Some(error) = error.downcast_ref::<ServiceLoadError>() {
+                self.problems = error.problems.iter().map(|problem| {
+                    // Parser/schema errors can quote source values. Expose a
+                    // safe action instead of copying those values to readback.
+                    let reason = match problem.kind {
+                        ProblemKind::Duplicate => crate::network_guard::sanitize(&problem.message),
+                        ProblemKind::MissingBuiltin => "Restore the configured builtin service directory.".into(),
+                        ProblemKind::NotDirectory => "The configured service source must be a directory.".into(),
+                        ProblemKind::Io(_) => "Cannot read this service file. Check its type and permissions.".into(),
+                        ProblemKind::UnicodeDecode => "Save this service file as UTF-8.".into(),
+                        ProblemKind::Empty => "The service definition is empty.".into(),
+                        ProblemKind::NotMapping => "The service definition must be a YAML mapping.".into(),
+                        ProblemKind::NativeYaml => "Correct the YAML syntax in this service file.".into(),
+                        ProblemKind::NativeSchema => "Correct this service definition to match the service YAML schema.".into(),
+                        ProblemKind::NativePath => "Use a UTF-8 service filename.".into(),
+                    };
+                    json!({"source":problem.path.to_string_lossy(), "error_type":problem.kind.error_type(), "reason":reason})
+                }).collect();
+            } else {
+                self.problems.push(json!({"reason":"The candidate configuration could not be activated. Check the instance policy and proxy log."}));
+            }
+        } else {
+            self.status = "accepted";
+            self.accepted_at = Some(now);
+            self.reason = "The catalogue from this attempt is active.";
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

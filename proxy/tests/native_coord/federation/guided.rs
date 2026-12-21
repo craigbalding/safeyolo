@@ -239,7 +239,7 @@ async fn guided_support_and_approval_selection_keep_distinct_authority() {
     assert!(grant.get("factory_directions").is_none());
     #[cfg(target_os = "linux")]
     {
-        let inspected = client(&root, "bob", false).call("support_operation", &json!({"operation_id":"guided-inspection","grant":"incident","target_id":ALICE,"expected_run":null,"operation":{"action":"inspect"}})).await.unwrap();
+        let inspected = client(&root, "bob", false).call("support_operation", &json!({"purpose":"Inspect target support state","operation_id":"guided-inspection","grant":"incident","target_id":ALICE,"expected_run":null,"operation":{"action":"inspect"}})).await.unwrap();
         assert_eq!(inspected["operation_id"], "guided-inspection");
         assert_eq!(inspected["grant_expires_at"], grant["expires_at"]);
     }
@@ -477,6 +477,8 @@ async fn guided_verification_recovers_original_receipts_without_repeating_operat
     ];
     let inspected = host_json(&a, &verify).await;
     assert_eq!(inspected["verified"], true, "{inspected}");
+    let purpose = json!("Inspect target support state");
+    assert_eq!(inspected["receipt"]["agent_stated_purpose"], purpose);
     assert_eq!(
         inspected["connection"]["broker_authentication"],
         "authenticated"
@@ -486,6 +488,7 @@ async fn guided_verification_recovers_original_receipts_without_repeating_operat
     let id = inspected["operation_id"].as_str().unwrap();
     let listed = host_json(&b, &["support", "receipts", "--json"]).await;
     assert_eq!(listed["receipts"][0]["operation_id"], id);
+    assert_eq!(listed["receipts"][0]["agent_stated_purpose"], purpose);
     assert_eq!(
         listed["receipts"][0]["initiator"]["remote"]["instance_id"],
         a_id
@@ -499,12 +502,15 @@ async fn guided_verification_recovers_original_receipts_without_repeating_operat
     )
     .await;
     assert_eq!(result["receipt"]["operation_id"], id);
+    assert_eq!(result["receipt"]["agent_stated_purpose"], purpose);
     assert!(result.get("recorded_result").is_none());
     let detail = host_json(&b, &["support", "receipt", id, "--output", "--json"]).await;
+    assert_eq!(detail["receipt"]["agent_stated_purpose"], purpose);
     assert_eq!(detail["recorded_result"]["agent_id"], ALICE);
     let recovered = host_json(&b, &["support", "recover", id, "--json"]).await;
     assert_eq!(recovered["current_target"]["availability"], "observed");
     assert_eq!(recovered["receipt"]["target_id"], ALICE);
+    assert_eq!(recovered["receipt"]["agent_stated_purpose"], purpose);
     assert_eq!(
         host_json(&c, &["support", "receipts", "--json"]).await["total"],
         0
@@ -605,7 +611,7 @@ async fn guided_verification_recovers_original_receipts_without_repeating_operat
     assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
     let remote = client(&a, "bob", true);
     let lost = tokio::spawn(async move {
-        remote.call("support_operation",&json!({"operation_id":"lost-original","grant":"incident","instance_id":b_id,"target_id":ALICE,"expected_run":null,"operation":{"action":"inspect"}})).await
+        remote.call("support_operation",&json!({"purpose":"Inspect target support state","operation_id":"lost-original","grant":"incident","instance_id":b_id,"target_id":ALICE,"expected_run":null,"operation":{"action":"inspect"}})).await
     });
     stage0::until(|| {
         fs::read_dir(b.join("data/support-operations"))
@@ -654,6 +660,7 @@ async fn guided_verification_recovers_original_receipts_without_repeating_operat
         .unwrap();
     let session = success(&session);
     assert!(session.contains("Original operation ID: lost-original"));
+    assert!(session.contains("Agent-stated purpose: Inspect target support state"));
     assert!(session.contains("Agent: alice"));
     // The original receipt survives an actually unavailable current-policy read.
     let saved_policy = fs::read(b.join("policy.toml")).unwrap();

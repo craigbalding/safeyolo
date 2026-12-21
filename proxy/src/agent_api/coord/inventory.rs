@@ -267,72 +267,32 @@ pub(crate) struct ConfiguredAgent {
 }
 
 pub(crate) fn configured_agents(
-    policy: Option<&Path>,
+    policy: Option<&crate::policy::Policy>,
     ids: &[String],
 ) -> HashMap<String, ConfiguredAgent> {
     let Some(policy) = policy else {
         return HashMap::new();
     };
-    let Ok(source) = std::fs::read_to_string(policy).map(zeroize::Zeroizing::new) else {
-        return HashMap::new();
-    };
-    let Ok(document) = source.parse::<toml_edit::DocumentMut>() else {
-        return HashMap::new();
-    };
-    let Some(agents) = document
-        .get("agents")
-        .and_then(toml_edit::Item::as_table_like)
-    else {
-        return HashMap::new();
-    };
     let mut configured = HashMap::new();
-    let mut duplicates = HashSet::new();
-    for (name, item) in agents.iter() {
-        let Some(id) = item
-            .get("agent_id")
-            .and_then(toml_edit::Item::as_str)
-            .filter(|id| valid_agent_id(id))
-        else {
+    for id in ids {
+        if !valid_agent_id(id) {
+            continue;
+        }
+        let Some(name) = policy.agent_name(id) else {
             continue;
         };
-        if !ids.iter().any(|requested| requested == id) {
-            continue;
-        }
-        let mut grants = BTreeSet::new();
-        if let Some(services) = item
-            .get("services")
-            .and_then(toml_edit::Item::as_table_like)
-        {
-            for (provider, grant) in services.iter() {
-                let capability = grant.as_str().or_else(|| {
-                    grant
-                        .get("capability")
-                        .or_else(|| grant.get("role"))
-                        .and_then(toml_edit::Item::as_str)
-                });
-                if let Some(capability) = capability {
-                    let label = format!("{provider}:{capability}");
-                    if valid_capability(&label) {
-                        grants.insert(label);
-                    }
-                }
-            }
-        }
-        if configured
-            .insert(
-                id.to_owned(),
-                ConfiguredAgent {
-                    name: name.into(),
-                    grants,
-                },
-            )
-            .is_some()
-        {
-            duplicates.insert(id.to_owned());
-        }
-    }
-    for id in duplicates {
-        configured.remove(&id);
+        let grants = policy
+            .room_capabilities(name)
+            .into_iter()
+            .filter(|label| valid_capability(label))
+            .collect();
+        configured.insert(
+            id.to_owned(),
+            ConfiguredAgent {
+                name: name.into(),
+                grants,
+            },
+        );
     }
     configured
 }
@@ -360,10 +320,22 @@ fn read_inventory(
     principal: &str,
     active_policy: Option<&crate::policy::Policy>,
 ) -> Result<Inventory, CoordError> {
+    let saved;
+    let active_policy = match active_policy {
+        Some(policy) => Some(policy),
+        None => {
+            // Explicit offline inventory has no activated runtime.
+            saved = policy
+                .map(crate::policy::Policy::from_native_path)
+                .transpose()
+                .map_err(|_| CoordError::Unavailable)?;
+            saved.as_ref()
+        }
+    };
     let conn = open_db(db, false)?;
     conn.execute_batch("BEGIN")
         .map_err(|_| CoordError::Unavailable)?;
-    let access = super::read_access_from(&conn, room, kind, principal)?;
+    let access = super::read_access_from(&conn, room, kind, principal, active_policy)?;
     if !access
         .permissions
         .iter()
@@ -377,7 +349,7 @@ fn read_inventory(
         .filter(|m| m.principal_kind == "agent")
         .map(|m| m.principal_id.clone())
         .collect::<Vec<_>>();
-    let mut configured = configured_agents(policy, &ids);
+    let mut configured = configured_agents(active_policy, &ids);
     let mut remote_agents = HashMap::new();
     for (id, name, instance, agent) in
         crate::coord_rooms::federation::names(&conn).map_err(|_| CoordError::Data)?
@@ -425,7 +397,7 @@ fn read_inventory(
         50,
         Some("current"),
         false,
-        false,
+        crate::coord_rooms::signals::PageView::Full,
     )
     .map_err(|_| CoordError::Data)?;
     let needs_operator = crate::coord_rooms::signals::page(
@@ -435,7 +407,7 @@ fn read_inventory(
         50,
         Some("current"),
         true,
-        false,
+        crate::coord_rooms::signals::PageView::Full,
     )
     .map_err(|_| CoordError::Data)?;
     let active_work = room_status::work_page(&conn, &access.room_id, None, active_policy)
@@ -473,7 +445,9 @@ async fn read_current(
     principal: &str,
     runtime: Option<&crate::RuntimeState>,
 ) -> Result<Inventory, CoordError> {
-    let active_policy = runtime.and_then(|state| state.read().ok().and_then(|r| r.policy.clone()));
+    let client = client.with_runtime(runtime);
+    client.bound_current()?;
+    let active_policy = client.current_policy()?;
     let (db, policy, room, kind, principal) = (
         client.owner.data_dir.join("v0.db"),
         client.policy_file.clone(),

@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::{Error, host_platform, native_client, native_config, network_guard};
 
 mod configure;
+mod follow;
 mod observations;
 mod resources;
 mod support;
@@ -21,55 +22,8 @@ mod watch;
 pub(crate) use watch::run as watch_approvals;
 
 /// Each command family owns its syntax and relevant evidence limits.
-pub fn help(group: &str) -> &'static str {
-    match group {
-        "resources" => {
-            "safeyolo [--instance-dir PATH] resources [stream NAME] [--offset NUMBER] [--deep] [--json]\nRead ranked retained-data owners, capture backlog, temporary work, separate proxy/NATS process evidence and recent observations for this instance. --deep explicitly compares at most 64 MiB/4096 retained HTTP body references and reads bounded NATS detail. Use stream NAME for its paged consumer detail; --offset continues the selected stream or broker page. No payload content or repair is returned. Allocator walks remain a separate explicit stats?allocator=true read."
-        }
-        "inspect" => {
-            "safeyolo [--instance-dir PATH] inspect [--factory NAME] [--agent NAME]\ninspect keeps selection only in this session; it never changes a script's target.\nFactory roles come from the existing selected snapshot; live state supplies readiness.\nSharing permits selected diagnostic/approval reads only. A named approval delegation separately permits bounded Helper decisions. Other Helper work prepares a human decision.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        "traffic" => {
-            "safeyolo [--instance-dir PATH] traffic list [--agent NAME] [--filter EXPRESSION] [--json]\nsafeyolo [--instance-dir PATH] traffic show ID|body ID request|response|websocket ID|message ID NUMBER [--offset BYTES] [--agent NAME] [--json]\nsafeyolo [--instance-dir PATH] traffic export ID FORMAT FILE [--agent NAME]\nExports: raw, raw_request, raw_response, curl, httpie, har, zhar.\nGenerated commands are saved or displayed as evidence, never executed.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        "approvals" => {
-            "safeyolo [--instance-dir PATH] approvals list [--agent NAME] [--json]\nsafeyolo [--instance-dir PATH] approvals show|explain|approve|reject ID [--option ID] [--agent NAME] [--json]\nsafeyolo [--instance-dir PATH] approvals narrow-diagnostics ID --file SELECTION.json [--json]\nsafeyolo [--instance-dir PATH] approvals ask|context ID [--agent NAME] [--json]\nsafeyolo [--instance-dir PATH] approvals delegations [--json]\nsafeyolo [--instance-dir PATH] approvals delegation check|preview|apply|revoke NAME --file PROPOSAL.json [--json]\nsafeyolo [--instance-dir PATH] approvals review --agent NAME\nsafeyolo [--instance-dir PATH] approvals share ID --helper NAME [--agent NAME]\nSharing permits selected diagnostic/approval reads only. A named approval delegation separately permits bounded Helper decisions. Other Helper work prepares a human decision.\nEach approval shows its fixed permission and options. Inspect leaves it pending.\nExplain shows SafeYolo facts, the selected option's effect, non-grants and unknown scope. It records an audit event and leaves the approval unchanged.\nAsk sends a fixed context question to the requesting agent's existing Coord room. Context reads its untrusted reply separately. Neither changes approval authority. Delivery failure or the 120-second reply deadline leaves approve/reject usable. Repeating ask reads the same exchange while it is open; ask again after a timeout to send a new question.\nPersistent network approval is reusable for the selected agent and host/port. Persistent credential approval changes shared policy. The run option instead binds supported access to the current worker run.\nGateway risk approval defaults to once; --option selects an offered lifetime. A missing-route challenge offers a finite run-bound exception only after explicit escalation. Service access can require an offered credential option.\nReject records a refusal without adding a policy deny rule. Terminal decisions cannot grant again.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        "support" => {
-            "safeyolo [--instance-dir PATH] support grants [--json]\nsafeyolo [--instance-dir PATH] support verify GRANT TARGET --agent SUPPORT [--home HOME] [--json]\nsafeyolo [--instance-dir PATH] support notices --agent SUPPORT [--home HOME] [--since CURSOR] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] support result OPERATION_ID --agent SUPPORT [--home HOME] [--output] [--json]\nsafeyolo [--instance-dir PATH] support receipts [--agent TARGET] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] support receipt|recover OPERATION_ID [--initiator PRINCIPAL] [--output] [--json]\nsafeyolo [--instance-dir PATH] support preview|apply|revoke|report NAME --file PROPOSAL.json [--json]\nSharing permits selected diagnostic/approval reads only. A named approval delegation separately permits bounded Helper decisions. Other Helper work prepares a human decision.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        "logs" => {
-            "safeyolo [--instance-dir PATH] logs [--file PATH ...] [--agent NAME] [--tail NUMBER] [--event PREFIX] [--request-id ID] [--severity LEVEL] [--raw|--json]\nsafeyolo [--instance-dir PATH] logs list [--instance ID] [--runtime ID] [--sandbox-run ID] [--file PATH ...] [--agent NAME] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] logs connection ID --instance ID --runtime ID [--sandbox-run ID] [--file PATH ...] [--capture FILE] [--agent NAME] [--lines NUMBER] [--json]\nsafeyolo [--instance-dir PATH] logs request ID --instance ID --runtime ID [--sandbox-run ID] [--file PATH ...] [--capture FILE] [--agent NAME] [--lines NUMBER] [--json]\nOrdinary log views summarize retained evidence. Guard evaluation is stage evidence, not final authorization or a granted permission. Select --json on ordinary logs or pivots for complete original records, attribution, links and capture metadata. Logs list --json provides complete listing metadata and navigation references. Logs connection/request accept --capture FILE to read existing current pcap:compat metadata. Matches require the selected audit namespace, connection and recorded agent attribution; request observations require the selected request ID. Lower-layer ancestry can be shared input, not exclusive request bytes. Results include audit lines, one-based packet numbers and PCAP packet-header byte offsets. --lines also bounds retained matching connection observations and runtime loss records separately. Missing/unsupported captures remain unavailable; malformed/truncated input and omissions can leave partial evidence. Loss is runtime-wide with unknown connection/request attribution. Synthetic headers are representation, not measured wire behaviour. No payload is returned or capture enabled. EOF does not prove complete evidence.\nWith --capture, prompt-exposure source/model transports also show retained stream chunk counts, observed-byte sums, size ranges and monotonic intervals, grouped by connection/point/layer/direction. Chunk references preserve observation IDs, packet/byte offsets and audit lines. The same observation limit covers selected and correlated connections together. These are connection-wide retained measurements, not exclusive request bytes, anomaly scores or complete coverage. Layers must not be added as application bytes.\nLogs use the configured local audit file unless --file PATH is supplied. Repeat --file for explicitly selected offline inputs; no installed config or API is needed. Each file is validated to EOF and retains the last --lines selected-agent rows (default 100 per file), so total retention is at most input count times --lines. Selected-file pivots identify every input/physical line and duplicate copy, and refuse conflicting event copies or transport owners as join evidence. Input order is not chronological order. Selection and schema validation do not authenticate the producer. Use logs list to discover retained namespaces, agent context, and connection/request/indicator references; --instance and --runtime optionally narrow that listing. It is not live inventory. Unknown attribution and conflicting copies stay distinct from recorded resolved agent context. Pivots require instance and runtime; only validated NSM records can join. Results report the searched line range and available/unavailable recorded links. Prompt exposure correlations explain exact source and source/model transport novelty support, including partial or unavailable evidence. These are connection-wide relationships, not proof of malicious intent or model receipt. Rotation, drops, queued writes and the window can omit evidence. Supporting links are followed once; no bodies are fetched.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        "observations" => {
-            "safeyolo [--instance-dir PATH] observations [--instance ID] [--runtime ID] [--details] [--json]\nObservations summarizes current runtime aggregates. Use --details for all counters and histograms, or --json for complete structured records. --instance and --runtime check a retained namespace; they do not retrieve historical or per-agent measurements. Reload preserves counters; restart changes the runtime. Reading observations does not enable payload capture or content storage."
-        }
-        "diagnose" => {
-            "safeyolo [--instance-dir PATH] diagnose [--agent NAME] [--json]\nDiagnostics: diagnose reads saved/current policy and audit availability without test traffic.\nagent diagnostics NAME probes the selected runtime/control and reports its next_action.\ndoctor probes host prerequisites and each configured policy pipeline; it does not prove coding-agent readiness.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        "helper" => {
-            "safeyolo helper show ID|diagnostic ID|prepare ID --reason TEXT [--socket PATH] [--token-file FILE]\nsafeyolo helper list\nsafeyolo helper approve|reject|defer ID --delegation NAME --option ID\nsafeyolo helper context|respond ID [--reason TEXT] [--socket PATH] [--token-file FILE]\nSharing permits selected diagnostic/approval reads only. A named approval delegation separately permits bounded Helper decisions. Other Helper work prepares a human decision.\nEach approval shows its fixed permission and options. Inspect leaves it pending.\nExplain shows SafeYolo facts, the selected option's effect, non-grants and unknown scope. It records an audit event and leaves the approval unchanged.\nAsk sends a fixed context question to the requesting agent's existing Coord room. Context reads its untrusted reply separately. Neither changes approval authority. Delivery failure or the 120-second reply deadline leaves approve/reject usable. Repeating ask reads the same exchange while it is open; ask again after a timeout to send a new question.\nPersistent network approval is reusable for the selected agent and host/port. Persistent credential approval changes shared policy. The run option instead binds supported access to the current worker run.\nGateway risk approval defaults to once; --option selects an offered lifetime. A missing-route challenge offers a finite run-bound exception only after explicit escalation. Service access can require an offered credential option.\nReject records a refusal without adding a policy deny rule. Terminal decisions cannot grant again.\nHelper uses its Agent API token (default /app/agent_token) and the existing guest proxy route.\nIf evidence or the model is unavailable, direct policy controls and local logs/diagnose remain usable."
-        }
-        _ => "Use COMMAND --help to choose an operator action.",
-    }
-}
-
-pub fn handles(args: &[String]) -> bool {
-    args.first().is_some_and(|arg| {
-        matches!(
-            arg.as_str(),
-            "inspect"
-                | "resources"
-                | "traffic"
-                | "approvals"
-                | "helper"
-                | "logs"
-                | "diagnose"
-                | "observations"
-                | "support"
-                | "configure"
-        )
-    })
+pub fn help(group: &str) -> String {
+    crate::cli_spec::help_for_path(group).unwrap_or_else(|| crate::cli_spec::usage::ROOT.into())
 }
 
 fn encoded(value: &str) -> String {
@@ -227,6 +181,8 @@ fn body_text(body: &mut Value) -> Result<(), Error> {
 
 #[derive(Default)]
 struct Options {
+    headers: bool,
+    body: bool,
     agent: Option<String>,
     factory: Option<String>,
     helper: Option<String>,
@@ -264,6 +220,8 @@ impl Options {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--json" => options.json = true,
+                "--headers" => options.headers = true,
+                "--body" => options.body = true,
                 "--raw" => options.raw_log = true,
                 "--deep" => options.deep = true,
                 "--output" => options.output = true,
@@ -500,7 +458,7 @@ fn show_context(view: &Value) -> Result<(), Error> {
 
 // Render canonical decision facts as readable fields, including nested effects,
 // alternatives and uncertainty. Requester prose is rendered separately below.
-fn show_evidence_fields(value: &Value, indent: usize) {
+pub(crate) fn show_evidence_fields(value: &Value, indent: usize) {
     let prefix = " ".repeat(indent);
     match value {
         Value::Object(fields) => {
@@ -1325,7 +1283,10 @@ pub fn show_policy_assessment(view: &Value) {
         "base",
         "current_state",
         "consequences",
+        "effective",
         "configured_agents",
+        "deployment",
+        "service_changes",
         "authority",
         "services",
         "host_operations",
@@ -1795,7 +1756,7 @@ fn same_approval_review(current: &Value, reviewed: &Value) -> bool {
             .all(|field| current["result"][*field] == reviewed["result"][*field])
 }
 
-async fn resolve_preview(
+pub(crate) async fn resolve_preview(
     root: &Path,
     inspected: &Value,
     decision: &str,
@@ -1901,7 +1862,7 @@ async fn share(root: &Path, id: &str, helper: &str, agent: Option<&str>) -> Resu
 }
 
 pub(crate) async fn pending(root: &Path, agent: Option<&str>) -> Result<Value, Error> {
-    let mut value = admin(root, "/admin/approvals", Method::GET, Value::Null).await?;
+    let mut value = native_client::pending_approvals(&host_platform::config_path()).await?;
     let approvals = value["approvals"]
         .as_array_mut()
         .ok_or("pending approvals unavailable")?;
@@ -2047,7 +2008,7 @@ async fn traffic(root: &Path, options: &Options) -> Result<Value, Error> {
             body_text(&mut body)?;
             Ok(body)
         }
-        _ => Err("usage: safeyolo traffic --help".into()),
+        _ => Err(crate::cli_spec::usage::TRAFFIC.into()),
     }
 }
 
@@ -2167,7 +2128,7 @@ fn logs(_root: &Path, options: &Options) -> Result<Value, Error> {
             }
             Ok(result)
         }
-        _ => Err("usage: safeyolo logs --help".into()),
+        _ => Err(crate::cli_spec::usage::LOGS.into()),
     }
 }
 
@@ -2236,9 +2197,7 @@ fn show_log_listing(value: &Value) -> Result<(), Error> {
             }
         }
     }
-    println!(
-        "\nUse logs connection ID or logs request ID with the listed --instance ID --runtime ID, optional --agent NAME --sandbox-run RUN_ID, and the same --file/--lines selection. IDs above use JSON escaping; decode escapes when supplying an argument. Select --json for complete listing metadata. Pivots include complete original records and evidence with --json."
-    );
+    println!("{}", crate::cli_spec::template("logs", "pivots", &[]));
     Ok(())
 }
 
@@ -2284,6 +2243,32 @@ fn log_record_locations(locations: &Value) -> String {
         .join(", ")
 }
 
+/// Values come only from the typed diagnostic projection.
+pub(crate) fn publication_summary(item: &Value) -> String {
+    let mut label = format!(
+        "Coord {} after {} ms",
+        text(&item["stage"]),
+        item["elapsed_ms"]
+    );
+    if item["cancelled"] == true {
+        label.push_str(" (interrupted)");
+    }
+    if let Some(id) = item["attempt_id"].as_str() {
+        label.push_str(&format!(" | Attempt {id}"));
+    }
+    if let Some(id) = item["message_id"].as_str() {
+        label.push_str(&format!(" | Message {id}"));
+    }
+    if let Some(sequence) = item["sequence"].as_u64() {
+        label.push_str(&format!(" | Broker acknowledged sequence {sequence}"));
+    }
+    if let Some(state) = item["attention"].as_str() {
+        label.push_str(&format!(" | Attention {state}"));
+    }
+    label.push_str(" | Sender receipt and peer visibility unknown");
+    label
+}
+
 fn show_log_record(record: &Value) -> Result<(), Error> {
     print!(
         "  {}  {} - {}",
@@ -2299,6 +2284,32 @@ fn show_log_record(record: &Value) -> Result<(), Error> {
     }
     let details = &record["details"];
     match record["event"].as_str() {
+        Some("traffic.flow") => {
+            print!(
+                " | Request: {} | Prepared HTTP: {} | Next hop HTTP: {}",
+                escaped_log_text(text(&record["request_id"]))?,
+                details["prepared_status"],
+                details["upstream_status"],
+            );
+            for (label, key) in [("Route", "route"), ("CONNECT", "connect_request_id")] {
+                if let Some(value) = details[key].as_str() {
+                    print!(" | {label}: {}", escaped_log_text(value)?);
+                }
+            }
+            if let Some(failure) = details
+                .get("first_failure")
+                .filter(|value| value.is_object())
+            {
+                print!(
+                    "\n    First setup/header failure: {} / {} / {} | Hop HTTP: {} | Elapsed: {} ms",
+                    escaped_log_text(text(&failure["component"]))?,
+                    escaped_log_text(text(&failure["stage"]))?,
+                    escaped_log_text(text(&failure["category"]))?,
+                    failure["hop_status"],
+                    failure["elapsed_ms"],
+                );
+            }
+        }
         Some("network.connection") => {
             for (label, key) in [
                 ("State", "state"),
@@ -2309,6 +2320,46 @@ fn show_log_record(record: &Value) -> Result<(), Error> {
                     print!(" | {label}: {}", escaped_log_text(value)?);
                 }
             }
+            if let Some(progress) = details.get("socket_progress") {
+                print!(
+                    "\n    Socket totals: read {} B, wrote {} B | Last read/write: {}/{} ms | Read EOF: {} ms | Write shutdown: {} ms | Observed for: {} ms",
+                    progress["read_bytes"],
+                    progress["written_bytes"],
+                    progress["last_read_ms"],
+                    progress["last_write_ms"],
+                    progress["read_eof_ms"],
+                    progress["write_shutdown_ms"],
+                    progress["elapsed_ms"],
+                );
+            }
+        }
+        Some("coord.send_received") => {
+            print!(
+                " | Attempt {}",
+                escaped_log_text(text(&details["attempt_id"]))?
+            );
+        }
+        Some("coord.publish_progress") => {
+            if let Some(item) = safeyolo_audit_log::diagnostic::project(record) {
+                print!("\n    {}", publication_summary(&item));
+            }
+        }
+        Some("traffic.response_progress") => {
+            print!(
+                " | {} | Upstream HTTP: {} | Prepared HTTP: {}\n    Upstream body: {} B, {} | Downstream body: {} B, {} | Client receipt: {}\n    Headers: {} Unix ms | First/last data: {}/{} ms after headers | Last progress age: {} ms at observation",
+                escaped_log_text(text(&details["phase"]))?,
+                details["upstream_status"],
+                details["prepared_status"],
+                details["upstream_body_bytes"],
+                escaped_log_text(text(&details["upstream_protocol"]))?,
+                details["downstream_body_bytes"],
+                escaped_log_text(text(&details["downstream_body"]))?,
+                escaped_log_text(text(&details["client_receipt"]))?,
+                details["headers_unix_ms"],
+                details["first_data_ms"],
+                details["last_data_ms"],
+                details["last_progress_age_ms"],
+            );
         }
         Some("security.network_guard.evaluated" | "security.credential_guard.evaluated") => {
             if let Some(outcome) = details["outcome"].as_str() {
@@ -2382,6 +2433,21 @@ fn show_log_pivot(value: &Value) -> Result<(), Error> {
             search["omitted_rows"],
             search["line_limit"],
             search["lines_read"]
+        );
+    }
+    if let Some(notice) = search["notice"].as_str() {
+        println!("{notice}");
+    }
+    for item in value["diagnoses"].as_array().into_iter().flatten() {
+        let run = item["sandbox_run_id"]
+            .as_str()
+            .map_or_else(String::new, |id| format!(" (sandbox run {id})"));
+        println!(
+            "Recorded at {} for {}{run}\n  {}\n  {}",
+            escaped_log_text(text(&item["ts"]))?,
+            escaped_log_text(text(&item["agent"]))?,
+            text(&item["conclusion"]),
+            text(&item["next"])
         );
     }
     println!("{}", text(&search["limits"]));
@@ -2559,7 +2625,7 @@ async fn helper(options: &Options) -> Result<Value, Error> {
         .await;
     }
     let [operation, id] = parts.as_slice() else {
-        return Err("usage: safeyolo helper --help".into());
+        return Err(crate::cli_spec::usage::HELPER.into());
     };
     if !crate::approvals::pending::valid_id(id) {
         return Err("invalid request ID".into());
@@ -2682,7 +2748,7 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
     loop {
         let mut retry = false;
         let mut observed = Value::Null;
-        if let Some(name) = selected.as_deref() {
+        let prompt = if let Some(name) = selected.as_deref() {
             let agent = crate::host_agents::list()?
                 .into_iter()
                 .find(|agent| agent.name == name)
@@ -2724,17 +2790,20 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
             if retry {
                 println!("{}", crate::cli_spec::template("inspect", "retry", &[]));
             }
-            print!("{}", crate::cli_spec::template("inspect", "prompt", &[]));
+            crate::cli_spec::template("inspect", "prompt", &[])
         } else {
             println!("{}", crate::cli_spec::template("inspect", "choose", &[]));
             for (index, agent) in agents.iter().enumerate() {
                 println!("  {}  {}", index + 1, safe(text(&agent["name"])));
             }
-            print!("{}", crate::cli_spec::template("inspect", "selection", &[]));
-        }
-        std::io::stdout().flush()?;
+            crate::cli_spec::template("inspect", "selection", &[])
+        };
         let mut input = String::new();
-        if crate::terminal_input::read_line(&mut input)? == 0 {
+        if crate::terminal_input::read_line(&mut input, || {
+            print!("{prompt}");
+            std::io::stdout().flush()
+        })? == 0
+        {
             break;
         }
         let (command, rest) = input
@@ -2898,6 +2967,9 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
     {
         return Err("These event filters apply to logs.".into());
     }
+    if args[0] == "traffic" && options.positional == ["follow"] {
+        return follow::run(&options).await;
+    }
     if args[0] == "resources" {
         let stream = match options
             .positional
@@ -2909,9 +2981,7 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
             [] => None,
             ["stream", name] => Some((*name).to_owned()),
             _ => {
-                return Err(
-                    "use resources [stream NAME] [--offset NUMBER] [--deep] [--json]".into(),
-                );
+                return Err(crate::cli_spec::usage::RESOURCES.into());
             }
         };
         let mut path = format!(
@@ -2967,10 +3037,7 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
                 .await?
             }
             _ => {
-                return Err(
-                    "use support grants or support preview|apply|revoke|report NAME --file PROPOSAL.json"
-                        .into(),
-                );
+                return Err(crate::cli_spec::usage::SUPPORT.into());
             }
         },
         "helper" => helper(&options).await?,
@@ -3074,10 +3141,10 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
                     )
                     .await?
                 }
-                _ => return Err("usage: safeyolo approvals --help".into()),
+                _ => return Err(crate::cli_spec::usage::APPROVALS.into()),
             }
         }
-        _ => return Err("usage: safeyolo inspect --help".into()),
+        _ => return Err(crate::cli_spec::usage::INSPECT.into()),
     };
     if args[0] == "logs" && options.raw_log && !options.json {
         if let Some(events) = value["events"].as_array() {

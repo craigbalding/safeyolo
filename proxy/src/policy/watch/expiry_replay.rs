@@ -1,6 +1,6 @@
 //! Finite replay of ordinary source disk effects; injected failures stay separate.
 use super::*;
-use crate::policy::{Action, PolicyLoadStage, RuleEffect, parse_expiry};
+use crate::policy::{PolicyLoadStage, parse_expiry};
 use serde_json::json;
 use std::{collections::BTreeMap, os::unix::fs::PermissionsExt, time::UNIX_EPOCH};
 
@@ -18,28 +18,6 @@ fn touch(path: &Path, nanoseconds: u64) {
 
 fn nanoseconds(metadata: &fs::Metadata) -> i128 {
     i128::from(metadata.mtime()) * 1_000_000_000 + i128::from(metadata.mtime_nsec())
-}
-
-fn simple(policy: &Policy) -> BTreeMap<String, Vec<String>> {
-    let mut groups = BTreeMap::<String, Vec<String>>::new();
-    for rule in policy.rules.iter().filter(|rule| rule.simple()) {
-        assert_eq!(rule.action, Action::Network);
-        let effect = match rule.effect {
-            RuleEffect::Allow => "allow",
-            RuleEffect::Deny => "deny",
-            RuleEffect::Prompt => "prompt",
-            RuleEffect::Budget(_) => unreachable!("simple rule cannot have a budget"),
-        };
-        groups
-            .entry(effect.into())
-            .or_default()
-            .push(rule.resource.clone());
-    }
-    for values in groups.values_mut() {
-        values.sort();
-        values.dedup();
-    }
-    groups
 }
 
 #[test]
@@ -129,7 +107,13 @@ fn seven_source_workflows_match_disk_effects_loads_and_accepted_policy() {
                 let label = disk["mtime_ns"].as_str().unwrap();
                 assert!(
                     saved_times
-                        .insert(label.into(), (after_ns, mtime(&after)))
+                        .insert(
+                            label.into(),
+                            (
+                                after_ns,
+                                after.mtime() as f64 + after.mtime_nsec() as f64 * 1e-9
+                            )
+                        )
                         .is_none()
                 );
             }
@@ -194,10 +178,11 @@ fn seven_source_workflows_match_disk_effects_loads_and_accepted_policy() {
             assert_eq!(&json!(remaining), expected_files, "{name}");
             let policy = policy.as_ref().unwrap();
             let observed = &expected["policy"];
-            let times = policy.file_times.unwrap();
+            let times = policy.file_times.as_ref().unwrap();
             let baseline_time = &observed["watermarks"]["baseline"];
             assert_eq!(
-                times.baseline,
+                times.baseline.unwrap().modified.0 as f64
+                    + times.baseline.unwrap().modified.1 as f64 * 1e-9,
                 baseline_time.as_str().map_or_else(
                     || baseline_time.as_f64().unwrap(),
                     |label| saved_times[label].1
@@ -205,11 +190,18 @@ fn seven_source_workflows_match_disk_effects_loads_and_accepted_policy() {
                 "{name}"
             );
             assert_eq!(
-                times.addons,
+                times.addons.map_or(0.0, |time| time.modified.0 as f64
+                    + time.modified.1 as f64 * 1e-9),
                 observed["watermarks"]["addons"].as_f64().unwrap()
             );
             assert_eq!(
-                times.lists,
+                times
+                    .lists
+                    .files
+                    .iter()
+                    .filter_map(|(_, time)| time.as_ref())
+                    .map(|time| time.modified.0 as f64 + time.modified.1 as f64 * 1e-9)
+                    .fold(0.0, f64::max),
                 observed["watermarks"]["lists"].as_f64().unwrap()
             );
             assert_eq!(
@@ -239,7 +231,44 @@ fn seven_source_workflows_match_disk_effects_loads_and_accepted_policy() {
                     )
                 })
                 .collect();
-            assert_eq!(simple(policy), source_simple, "{name}");
+            let expected_counts: serde_json::Map<String, Value> = source_simple
+                .iter()
+                .map(|(effect, resources)| {
+                    (format!("network:request:{effect}"), json!(resources.len()))
+                })
+                .collect();
+            assert_eq!(
+                policy.baseline().unwrap().unwrap()["simple_permissions"],
+                Value::Object(expected_counts),
+                "{name}"
+            );
+            for (effect, resources) in source_simple {
+                for resource in resources {
+                    let host = resource.strip_suffix("/*").unwrap();
+                    let decision = policy
+                        .evaluate(
+                            crate::policy::NetworkRequest {
+                                agent: None,
+                                host,
+                                port: None,
+                                method: "GET",
+                                path: "/",
+                            },
+                            0.,
+                            false,
+                        )
+                        .unwrap();
+                    assert_eq!(
+                        serde_json::to_value(decision.effect).unwrap(),
+                        effect,
+                        "{name}: {host}"
+                    );
+                    assert_eq!(
+                        decision.matched_resource.as_deref(),
+                        Some(resource.as_str())
+                    );
+                }
+            }
         }
     }
     assert_eq!(counts, (7, 12));

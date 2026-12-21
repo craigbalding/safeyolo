@@ -18,7 +18,7 @@ import pytest
 from safeyolo.api import AdminAPI
 from tests.proxy_contracts.harness import read_events
 from tests.proxy_contracts.harness import request as send_request
-from tests.proxy_contracts.scenarios import Origin, OriginHandler
+from tests.proxy_contracts.scenarios import Origin, OriginHandler, wait_for_reserved_audit
 from tests.proxy_contracts.test_agent_api_contract import api_request, assert_api_response
 from tests.proxy_contracts.test_native_network_policy import ALLOW, DENY, assert_rejection, policy_proxy
 from tests.proxy_contracts.test_operator_budgets import TOKEN, operator_wire
@@ -136,6 +136,14 @@ def circuit_proxy(backend, tmp_path, monkeypatch, *, enabled=True, policy=ALLOW)
             )
 
 
+def wait_for_request_outcome(proxy, headers):
+    # The response can arrive before the writer publishes this request's audit rows.
+    request_id = next(value for name, value in headers.items() if name.lower() == "x-safeyolo-request-id")
+    assert request_id.startswith("req-")
+    wait_for_reserved_audit(proxy.audit_log, 0, "traffic.request_outcome", request_id=request_id)
+    return request_id
+
+
 def hit(proxy, origin, agent, path, expected):
     before = origin.accepts, len(proxy.events("traffic.egress"))
     result = send_request(proxy.paths[agent], f"http://{HOST}:{origin.server_address[1]}{path}")
@@ -144,6 +152,7 @@ def hit(proxy, origin, agent, path, expected):
     if expected in (200, 500):
         assert body == b"hello"
     contacted = int(expected in (200, 500))
+    wait_for_request_outcome(proxy, headers)
     assert (origin.accepts, len(proxy.events("traffic.egress"))) == (before[0] + contacted, before[1] + contacted)
     with (proxy.audit_log.parent / "circuit-wire.jsonl").open("a") as output:
         output.write(

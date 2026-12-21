@@ -1,6 +1,6 @@
 //! Reached circuit transition submission, borrowing the process audit writer.
 
-use crate::audit::{Event, Kind, Severity, Writer};
+use safeyolo_audit_log::{Event, Kind, Severity, Writer};
 
 use super::{CircuitValue, ErrorKind, Result, Transition, failure_kind};
 
@@ -45,7 +45,7 @@ impl Transition {
             Severity::Medium,
             format!(
                 "Circuit {name} for {}",
-                crate::network_guard::sanitize(&self.domain)
+                safeyolo_audit_log::sanitize(&self.domain)
             ),
         );
         event.host = Some(self.domain.clone());
@@ -62,4 +62,5 @@ impl Transition {
 }
 
 #[cfg(test)]
+#[path = "../../component-tests/circuits/audit.rs"]
 mod tests;

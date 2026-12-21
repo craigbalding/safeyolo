@@ -32,7 +32,8 @@ pub(super) fn prepared(
             .args
             .as_ref()
             .is_none_or(|args| args == &agent.user_default_args)
-        && staged(root, snapshot, name, role).is_ok())
+        && staged(root, snapshot, name, role).is_ok()
+        && host_supervisor_config(root, &role.agent).is_ok_and(|config| config.is_some()))
 }
 
 fn command(root: &Path, args: &[&str]) -> String {
@@ -364,10 +365,11 @@ pub(super) async fn run(root: &Path, file: &Path, options: &[String]) -> Result<
                     )?,
                 );
             } else if interactive {
-                print!("Workspace for role {name} (agent {}): ", role.agent);
-                std::io::stdout().flush()?;
                 let mut input = String::new();
-                crate::terminal_input::read_line(&mut input)?;
+                crate::terminal_input::read_line(&mut input, || {
+                    print!("Workspace for role {name} (agent {}): ", role.agent);
+                    std::io::stdout().flush()
+                })?;
                 choices.workspaces.insert(
                     name.clone(),
                     host_boot::workspace(Path::new(input.trim()), choices.allow_unowned)?,
@@ -490,7 +492,7 @@ pub(super) async fn run(root: &Path, file: &Path, options: &[String]) -> Result<
             );
         }
         // The retained start guard owns checkpoint validity and freshness.
-        let state = home(root, role).join(".safeyolo/coord-supervisor-state.json");
+        let state = coord_supervisor::host::state_path(root, &role.agent);
         if let Err(error) = coord_supervisor::State::load_for_start(&state, fresh) {
             if interactive && !state.try_exists()? {
                 println!(
@@ -520,10 +522,11 @@ pub(super) async fn run(root: &Path, file: &Path, options: &[String]) -> Result<
             println!(
                 "Use role {name}'s own login, or return and configure its supported external provider. Host and peer logins are not copied."
             );
-            print!("Enter login to authenticate this role, or press Enter to return: ");
-            std::io::stdout().flush()?;
             let mut choice = String::new();
-            crate::terminal_input::read_line(&mut choice)?;
+            crate::terminal_input::read_line(&mut choice, || {
+                print!("Enter login to authenticate this role, or press Enter to return: ");
+                std::io::stdout().flush()
+            })?;
             if choice.trim() == "login" {
                 checked = match login(&snapshot, name).await {
                     Ok(()) => authentication(root, role).await,
@@ -566,7 +569,7 @@ pub(super) async fn run(root: &Path, file: &Path, options: &[String]) -> Result<
             "approved snapshot changed during setup; repeat setup before starting roles".into(),
         );
     }
-    match start_roles(root, &snapshot, fresh).await {
+    match start_roles(root, &snapshot, fresh, false).await {
         Ok(observed) => {
             refresh(root, &snapshot, &choices, &mut value).await?;
             value["status"] = json!("running");

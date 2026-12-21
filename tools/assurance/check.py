@@ -40,6 +40,12 @@ INPUT_FILES = (
     "proxy/Cargo.toml",
     "proxy/Cargo.lock",
     "proxy/build.rs",
+    "proxy/runtime/Cargo.toml",
+    "proxy/runtime/build.rs",
+    "proxy/operator-output/Cargo.toml",
+    "proxy/python-json/Cargo.toml",
+    "proxy/records/Cargo.toml",
+    "proxy/guest-oci/Cargo.toml",
     "proxy/rust-toolchain.toml",
     "pyproject.toml",
     "uv.lock",
@@ -50,7 +56,8 @@ INPUT_FILES = (
     "cli/src/safeyolo/guest-proxy-forwarder.sh",
 )
 INPUT_DIRS = ("proxy/vendor", "proxy/data", "proxy/.cargo", "vm/Sources")
-SOURCE_DIRS = ("proxy/src", "cli/src/safeyolo", "pdp")
+RUST_SOURCE_DIRS = ("proxy/src", "proxy/operator-output/src", "proxy/python-json/src", "proxy/records/src", "proxy/guest-oci")
+SOURCE_DIRS = (*RUST_SOURCE_DIRS, "cli/src/safeyolo", "pdp")
 
 
 class AnalysisError(Exception):
@@ -91,7 +98,7 @@ def source_paths(root: Path) -> set[str]:
     selected = set()
     for path in paths:
         parts = Path(path).parts
-        if path.startswith("proxy/src/"):
+        if any(path.startswith(f"{directory}/") for directory in RUST_SOURCE_DIRS):
             if (not path.endswith(".rs") or any(part == "tests" or part.endswith("_tests") for part in parts)
                     or path.endswith(("tests.rs", "_tests.rs", "test_owned_endpoint.rs"))):
                 continue

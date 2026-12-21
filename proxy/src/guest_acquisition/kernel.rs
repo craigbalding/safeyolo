@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, process::Command};
 
 use super::*;
 
-pub(super) const HELP: &str = "safeyolo guest kernel-assets (--image-sha256 sha256:DIGEST | --snapshot-metadata FILE) [--store DIRECTORY] [--assets DIRECTORY] [--json] [--address 0xADDRESS --kaslr-offset 0xOFFSET] [--addr2line PROGRAM]\nObtain verified ARM64 kernel analysis files for a recorded boot Image.\nThe optional analysis archive comes from the existing guest OCI repository. Ordinary installation does not download it.\n--snapshot-metadata reads kernelSHA256 from the recorded VZ snapshot fingerprint.\n--assets uses an already obtained kernel-analysis directory without network access.\n--store uses the existing persistent guest cache; the default is HOME/.local/share/safeyolo/guests.\nCustom or older Images without retained assets report unavailable; today's installed Image is never a fallback.\n\nAdd --address 0xADDRESS --kaslr-offset 0xOFFSET to resolve a recorded kernel address.\nThe offset must come from the subject boot; use 0x0 only for a known unrelocated address.\n--addr2line PROGRAM selects an ARM64-capable GNU or LLVM addr2line (default: llvm-addr2line, then aarch64-linux-gnu-addr2line).\nMissing relocation information or unresolved addresses remain explicit limits. This command does not change a running kernel or enable crash capture.";
+pub(super) const HELP: &str = crate::cli_spec::usage::GUEST_KERNEL_ASSETS;
 
 const FILES: [&str; 9] = [
     "Image",
@@ -335,7 +335,7 @@ pub(super) async fn run(arguments: &[OsString]) -> Result<(), Error> {
             )
         })
         .transpose()?;
-    if json {
+    if json || crate::operator_output::json_requested() {
         println!(
             "{}",
             serde_json::json!({"image_sha256":subject,"assets":assets,

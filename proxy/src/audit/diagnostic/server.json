@@ -1,0 +1,158 @@
+{
+  "upstream.502": {
+    "conclusion": "SafeYOLO received HTTP 502 upstream. An intermediary may have sent it.",
+    "next": "Check the upstream gateway's connection to its next hop. Verify the operation's outcome before repeating a write."
+  },
+  "upstream.503": {
+    "conclusion": "SafeYOLO received HTTP 503 upstream. An intermediary may have sent it.",
+    "next": "Check upstream availability and any Retry-After header. Verify the operation's outcome before repeating a write."
+  },
+  "upstream.504": {
+    "conclusion": "SafeYOLO received HTTP 504 upstream. An intermediary may have sent it.",
+    "next": "Compare the upstream gateway's timeout with the operation's duration. Verify the outcome before repeating a write."
+  },
+  "circuit.open": {
+    "conclusion": "SafeYOLO's circuit breaker blocked this request while the circuit was open.",
+    "next": "Check the destination's current circuit state and the failures that preceded this request."
+  },
+  "circuit.half_open": {
+    "conclusion": "SafeYOLO's circuit breaker blocked this request while the circuit was half-open.",
+    "next": "Check the destination's current circuit state and its limit on half-open requests."
+  },
+  "agent_api.unavailable": {
+    "conclusion": "SafeYOLO's local Agent API returned an error for this operation.",
+    "next": "Check the Agent API configuration and the proxy diagnostics for this instance."
+  },
+  "coord.unavailable": {
+    "conclusion": "The local Agent API reported that Coord was unavailable for this request.",
+    "next": "Check the selected instance with safeyolo coord status and safeyolo doctor."
+  },
+  "coord.publish_conflict": {
+    "conclusion": "The recorded send and request evidence disagree. A final HTTP error cannot rule out an earlier publication.",
+    "next": "Compare the scoped publication records with retained room history. Do not resend automatically."
+  },
+  "coord.publish_interrupted": {
+    "conclusion": "The local send was interrupted before the proxy started publishing.",
+    "next": "Check the sender for separate attempts before deciding whether to send again."
+  },
+  "coord.acknowledged": {
+    "conclusion": "JetStream acknowledged the message before processing was interrupted.",
+    "next": "Check retained room history by sequence and message ID. Confirm peer visibility separately. Do not resend automatically."
+  },
+  "coord.attention_incomplete": {
+    "conclusion": "JetStream acknowledged the message but attention processing was incomplete.",
+    "next": "Check the retained message and attention state separately. Do not resend the message to repair attention."
+  },
+  "coord.publish_unknown": {
+    "conclusion": "The local Agent API could not confirm whether Coord accepted the message.",
+    "next": "Check the room's retained history for the message and its sender. Do not resend automatically."
+  },
+  "proxy.response_failed": {
+    "conclusion": "SafeYOLO received upstream response headers, then prepared a local HTTP 502 error.",
+    "next": "Check response progress and verify the operation's outcome before repeating a write."
+  },
+  "gateway.configuration": {
+    "conclusion": "SafeYOLO's service gateway reported a configuration error.",
+    "next": "Check the service definition and the catalog loaded by this proxy."
+  },
+  "gateway.compatibility": {
+    "conclusion": "SafeYOLO's service gateway reported a compatibility error.",
+    "next": "Compare the request's method and path with the active service contract."
+  },
+  "gateway.identity_unavailable": {
+    "conclusion": "SafeYOLO's service gateway could not establish the caller's identity.",
+    "next": "Check the caller's agent identity in the active service configuration."
+  },
+  "gateway.approval_identity": {
+    "conclusion": "SafeYOLO could not establish the identity needed for gateway approval.",
+    "next": "Check this agent's identity and the approval records for this request."
+  },
+  "gateway.body_unavailable": {
+    "conclusion": "SafeYOLO's service gateway lacked the complete body required by the service contract.",
+    "next": "Check how the client sends the request body and which body fields the contract requires."
+  },
+  "gateway.docker_reconciliation": {
+    "conclusion": "SafeYOLO's service gateway found a pending Docker project operation.",
+    "next": "Compare the pending operation with the project's Docker resources before making another change."
+  },
+  "gateway.docker_outcome_unknown": {
+    "conclusion": "SafeYOLO's service gateway could not confirm the Docker operation's outcome.",
+    "next": "Inspect the affected Docker resources and reconcile the original operation before repeating it."
+  },
+  "policy.unresolved": {
+    "conclusion": "SafeYOLO could not resolve a named policy check.",
+    "next": "Compare the named check's evidence with the active policy and this agent's current authorization."
+  },
+  "parent.http_refusal": {
+    "conclusion": "The parent proxy refused the CONNECT request.",
+    "next": "Check the parent's recorded HTTP status and its CONNECT policy for this destination and port."
+  },
+  "transport.timeout": {
+    "conclusion": "SafeYOLO recorded a transport timeout.",
+    "next": "Check reachability and elapsed time at the recorded failure stage. Verify the outcome before repeating a write."
+  },
+  "transport.refused": {
+    "conclusion": "SafeYOLO recorded a refused connection.",
+    "next": "Check the address, port and listening service at the recorded hop."
+  },
+  "transport.unreachable": {
+    "conclusion": "The proxy host reported an unreachable host or network during TCP connection setup.",
+    "next": "Check the route from the proxy host to the recorded hop. For a parent connection, check the parent proxy address."
+  },
+  "transport.reset": {
+    "conclusion": "SafeYOLO recorded a connection reset.",
+    "next": "Check the peer's connection records at the failure stage. Verify the outcome before repeating a write."
+  },
+  "transport.dns": {
+    "conclusion": "SafeYOLO recorded a failure during name resolution.",
+    "next": "Check the configured route and whether the proxy host can resolve the next hop's name."
+  },
+  "transport.parent": {
+    "conclusion": "SafeYOLO recorded a failure connecting to the parent proxy.",
+    "next": "Check the configured parent proxy address and port from the proxy host."
+  },
+  "transport.connect": {
+    "conclusion": "SafeYOLO recorded a failure opening a direct connection.",
+    "next": "Check the destination address and port from the proxy host."
+  },
+  "transport.certificate": {
+    "conclusion": "SafeYOLO could not validate the upstream TLS certificate.",
+    "next": "Compare the certificate name and chain at the recorded hop with the name and trusted issuers used by the proxy."
+  },
+  "transport.client_trust": {
+    "conclusion": "The client sent an unknown certificate authority alert during TLS negotiation with SafeYOLO.",
+    "next": "Compare the trust store used by this client with the public CA certificate for this SafeYOLO instance."
+  },
+  "transport.proxy_ca": {
+    "conclusion": "SafeYOLO could not use its certificate authority (CA) to prepare the client connection.",
+    "next": "Check this instance's configured CA and compare its validity dates with the proxy host clock."
+  },
+  "transport.certificate_setup": {
+    "conclusion": "SafeYOLO could not prepare the TLS certificate or server settings for the client.",
+    "next": "Check the requested hostname and the proxy's certificate issuance errors for this CONNECT request."
+  },
+  "transport.client_tls": {
+    "conclusion": "TLS negotiation between the client and SafeYOLO failed. The cause is uncertain.",
+    "next": "Compare the client's TLS error and requested hostname with the proxy records for this CONNECT request."
+  },
+  "transport.tls": {
+    "conclusion": "SafeYOLO recorded a failure during TLS negotiation.",
+    "next": "Check the TLS settings and handshake records for the affected hop."
+  },
+  "transport.http": {
+    "conclusion": "SafeYOLO recorded an HTTP transport error.",
+    "next": "Compare the protocol and connection records at the failure stage. Verify the operation's outcome before repeating a write."
+  },
+  "transport.provider": {
+    "conclusion": "SafeYOLO recorded a failure connecting to the service provider.",
+    "next": "Check the configured provider endpoint and the provider's availability."
+  },
+  "unresolved.server": {
+    "conclusion": "The recorded evidence is insufficient to identify the cause.",
+    "next": "Check the upstream status, first failure and local decisions for this request. Verify the outcome before repeating a write."
+  },
+  "conflict.server": {
+    "conclusion": "The request records conflict. The cause is uncertain.",
+    "next": "Compare the flow, decisions and first failure for this request. Verify the outcome before repeating a write."
+  }
+}

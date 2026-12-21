@@ -9,17 +9,7 @@ use super::{Policy, Result, delegation::Agent, invalid};
 
 pub(crate) mod diagnostics;
 
-#[derive(
-    schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Lifecycle {
-    StartSandbox,
-    StartHarness,
-    RestartHarness,
-    StopSandbox,
-    RestartSandbox,
-}
+pub(crate) use safeyolo_coord_client::capability_inputs::Lifecycle;
 
 #[derive(
     schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,

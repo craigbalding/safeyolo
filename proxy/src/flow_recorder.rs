@@ -170,7 +170,7 @@ fn queue_capacity(value: Option<&str>) -> usize {
         return 500;
     };
     let value = CircuitValue::Other(Value::String(value.into()));
-    let Some(size) = crate::flow_store::integer(&value) else {
+    let Some(size) = safeyolo_python_json::circuit_value::integer(&value) else {
         return 500;
     };
     if size.sign() == num_bigint::Sign::Plus {

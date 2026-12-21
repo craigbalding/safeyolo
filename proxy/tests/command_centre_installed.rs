@@ -280,6 +280,10 @@ fi
         404
     );
 
+    let follow = "/admin/traffic/follow?headers=true&body=true";
+    assert_eq!(admin(port, "wrong", "GET", follow, b"").await.0, 401);
+    assert_eq!(admin(events_port, TOKEN, "GET", follow, b"").await.0, 404);
+
     proxy.shutdown().await;
     let restarted = Proxy::start(config.clone()).await.unwrap();
     let restarted_port = admin_port(&config);
@@ -314,25 +318,52 @@ fi
         status["events_url"],
         "wss://host.test.ts.net:10444/admin/events"
     );
-    let published_port = admin_port(&config);
     assert_eq!(
         std::fs::read_to_string(root.join("tailnet/10443.target")).unwrap(),
-        format!("http://127.0.0.1:{published_port}")
+        format!("http://127.0.0.1:{events_port}")
     );
     assert_eq!(
         std::fs::read_to_string(root.join("tailnet/10444.target")).unwrap(),
         format!("http://127.0.0.1:{events_port}")
     );
+    assert_eq!(
+        admin(events_port, TOKEN, "GET", "/admin/instance", b"")
+            .await
+            .0,
+        401
+    );
+    assert_agent_cannot_reach_events(&config, events_port).await;
     published.shutdown().await;
     assert!(!tailnet_state.exists());
     assert!(!root.join("tailnet/10443.target").exists());
     assert!(!root.join("tailnet/10444.target").exists());
+    unsafe {
+        std::env::set_var("SAFEYOLO_COMMAND_CENTRE_ALLOW_REMOTE_ADMIN_TOKEN", "1");
+    }
     let republished = Proxy::start(config.clone()).await.unwrap();
     assert_eq!(
         serde_json::from_slice::<Value>(&std::fs::read(&tailnet_state).unwrap()).unwrap()["state"],
         "healthy"
     );
+    let republished_port = admin_port(&config);
+    assert_eq!(
+        std::fs::read_to_string(root.join("tailnet/10443.target")).unwrap(),
+        format!("http://127.0.0.1:{republished_port}")
+    );
+    assert_eq!(
+        admin(republished_port, TOKEN, "GET", "/admin/instance", b"")
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("tailnet/10444.target")).unwrap(),
+        format!("http://127.0.0.1:{events_port}")
+    );
     republished.shutdown().await;
+    unsafe {
+        std::env::remove_var("SAFEYOLO_COMMAND_CENTRE_ALLOW_REMOTE_ADMIN_TOKEN");
+    }
     assert!(!root.join("tailnet/10443.target").exists());
     assert!(!root.join("tailnet/10444.target").exists());
     std::fs::write(root.join("tailnet/10443.target"), "http://127.0.0.1:9999").unwrap();

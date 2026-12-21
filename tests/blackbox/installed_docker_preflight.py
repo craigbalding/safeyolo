@@ -1137,7 +1137,7 @@ def run(args, receipt=None):
     original_policy = None
 
     def native(*arguments, timeout=90, instance=root):
-        return checked([cli, "--instance-dir", str(instance), *arguments], env=env, timeout=timeout,
+        return checked([cli, "--instance-dir", str(instance), "--json", *arguments], env=env, timeout=timeout,
                        diagnostics=output / "native.log")
 
     def guest(command, label, *, timeout=90, agent="notes"):

@@ -14,6 +14,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
     path: &str,
     policy: Option<&crate::policy::Policy>,
     audit: Option<&ServiceAudit<'_>>,
+    state: Option<&crate::RuntimeState>,
 ) -> Result<Outcome, Error> {
     let Some(audit) = audit else {
         return Ok(response(
@@ -27,6 +28,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
             json!({"error":"Service gateway not available"}),
         ));
     };
+    let state = state.cloned();
     let method = request.method().clone();
     if method == Method::GET && path == "/admin/gateway/grants" {
         let grants = store
@@ -54,7 +56,11 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         let owner = audit.mutation_owner.clone();
         return run_mutation(owner, move || {
             let revoked = store
-                .revoke_grant_by_id(&grant_id, time::OffsetDateTime::now_utc(), |_| Ok(()))
+                .revoke_grant_by_id(
+                    &grant_id,
+                    time::OffsetDateTime::now_utc(),
+                    activation(state.as_ref(), store.policy_path()),
+                )
                 .map_err(|_| Error::ServiceMutation)?;
             if !revoked {
                 return Ok(response(
@@ -137,7 +143,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
                         scope,
                     },
                     time::OffsetDateTime::now_utc(),
-                    |_| Ok(()),
+                    activation(state.as_ref(), store.policy_path()),
                 )
                 .map_err(|_| Error::ServiceMutation)?;
             let grant_id = addition.grant.grant_id.clone();
@@ -252,9 +258,12 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         let store = store.clone();
         return run_mutation(owner, move || {
             let addition = store
-                .approve_binding(binding, &contract, time::OffsetDateTime::now_utc(), |_| {
-                    Ok(())
-                })
+                .approve_binding(
+                    binding,
+                    &contract,
+                    time::OffsetDateTime::now_utc(),
+                    activation(state.as_ref(), store.policy_path()),
+                )
                 .map_err(|_| Error::ServiceMutation)?;
             let binding_id = addition.binding.binding.binding_id.clone();
             emit_writer(
@@ -284,6 +293,22 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         StatusCode::NOT_FOUND,
         json!({"error":"not found"}),
     ))
+}
+
+fn activation<'a>(
+    state: Option<&'a crate::RuntimeState>,
+    path: &std::path::Path,
+) -> impl FnMut(
+    &str,
+    crate::approvals::PolicyActivation,
+    Option<crate::grants::PublishedGrants>,
+) -> Result<(), String>
++ 'a {
+    let mut activate = state.map(|state| crate::native_policy_activation(state, path.to_owned()));
+    move |source, activation, view| match activate.as_mut() {
+        Some(activate) => activate(source, activation, view),
+        None => Ok(()),
+    }
 }
 
 fn missing(field: &str) -> Result<Outcome, Error> {
@@ -376,7 +401,7 @@ mod tests {
             .header("Content-Length", body.len())
             .body(Full::new(Bytes::copy_from_slice(body.as_bytes())))
             .unwrap();
-        let outcome = respond(request, path, Some(&binding_policy()), Some(&audit))
+        let outcome = respond(request, path, Some(&binding_policy()), Some(&audit), None)
             .await
             .unwrap();
         let status = outcome.status();
@@ -456,7 +481,7 @@ mod tests {
         // Exercise the retained operator consumer's durable save and reload
         // path, preserving typed scalar and structured binding values exactly.
         store
-            .reload(time::OffsetDateTime::now_utc(), |_| Ok(()))
+            .reload(time::OffsetDateTime::now_utc(), |_, _, _| Ok(()))
             .unwrap();
         assert!(
             store
@@ -595,6 +620,7 @@ mod tests {
                 "/admin/gateway/contract-binding",
                 Some(&binding_policy()),
                 Some(&audit),
+                None,
             )
             .await
         };
@@ -620,7 +646,7 @@ mod tests {
         // Reopen the persisted document through the same Store consumer. This
         // proves the exact authored integer survives the real reload path.
         store
-            .reload(time::OffsetDateTime::now_utc(), |_| Ok(()))
+            .reload(time::OffsetDateTime::now_utc(), |_, _, _| Ok(()))
             .unwrap();
         assert_eq!(
             store
@@ -652,6 +678,7 @@ mod tests {
                 "/admin/gateway/contract-binding",
                 Some(&binding_policy()),
                 Some(&audit),
+                None,
             )
             .await
         };
@@ -716,7 +743,7 @@ mod tests {
                 mutation_owner: &request_owner,
                 gateway_store: Some(request_store.as_ref()),
             };
-            respond(request, "/admin/gateway/grant", None, Some(&audit)).await
+            respond(request, "/admin/gateway/grant", None, Some(&audit), None).await
         });
         tokio::time::timeout(std::time::Duration::from_secs(3), async {
             while Arc::strong_count(&writer) < 3 {
@@ -770,7 +797,7 @@ mod tests {
                 mutation_owner: &owner,
                 gateway_store: Some(&store),
             };
-            respond(request, "/admin/gateway/grant", None, Some(&audit)).await
+            respond(request, "/admin/gateway/grant", None, Some(&audit), None).await
         };
         assert!(matches!(outcome, Err(Error::ServiceMutation)));
         assert!(
@@ -795,7 +822,7 @@ mod tests {
                 mutation_owner: &owner,
                 gateway_store: Some(&store),
             };
-            respond(request, "/admin/gateway/grant", None, Some(&audit)).await
+            respond(request, "/admin/gateway/grant", None, Some(&audit), None).await
         };
         assert!(matches!(outcome, Err(Error::Audit(_))));
         assert_eq!(

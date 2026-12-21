@@ -15,6 +15,12 @@ continues to govern any existing message assignment.
 
 ## Instance bindings
 
+The optional [GitHub service walkthrough](backlog-native/github-access.md) and
+[policy fragment](backlog-native/github-policy.example.toml) bind external
+effects separately from this native contract. They cover a repository-scoped
+Actions analyst, owner publication, reviewer evidence and coordinator
+integration. Adopting this Factory does not activate those service grants.
+
 For SafeYOLO work, a brief can bind the target checkout's `AGENTS.md`,
 [review tools](../DEVELOPERS.md#independent-review-tools),
 [publication guidance](../DEVELOPERS.md#repository-publication) and its
@@ -45,7 +51,7 @@ Native assignment, publication, Factory-generated review, acceptance and
 recovery are implemented in [Factory work policy](../../proxy/src/factory/work.rs),
 [publication and generated requirements](../../proxy/src/coord_rooms/work/factory_policy.rs),
 [participant actions](../../proxy/src/coord_rooms/work/actions.rs),
-[native supervisor recovery](../../proxy/src/coord_supervisor/native.rs),
+[native supervisor recovery](../../proxy/coord-client/src/coord_supervisor/native.rs),
 [acceptance authority](../../proxy/src/coord_rooms/work/acceptance.rs) and
 [output ownership](../../proxy/src/coord_rooms/work/outputs.rs).
 Explicit further attempts use

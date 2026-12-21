@@ -165,7 +165,8 @@ def monitor_cli(tmp_path):
         command = [sys.executable, str(subject / "scripts/check_gvisor_pin.py")]
         if job is not None:
             workflow = yaml.safe_load((ROOT / ".github/workflows/gvisor-pin.yml").read_text())
-            step, = [step for step in workflow["jobs"][job]["steps"] if "run" in step]
+            step, = [step for step in workflow["jobs"][job]["steps"]
+                     if "scripts/check_gvisor_pin.py" in step.get("run", "")]
             command = ["bash", "-e", "-c", step["run"]]
         result = subprocess.run(command, cwd=subject, env=environment, capture_output=True, text=True, timeout=20)
         return result, [json.loads(line) for line in calls.read_text().splitlines()]

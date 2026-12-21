@@ -15,6 +15,25 @@ use tokio::{
 const ALICE: &str = "ag-alice";
 const BOB: &str = "ag-bob";
 
+fn run_with_coord_fixture_stack<F: std::future::Future<Output = ()>>(
+    test: impl FnOnce() -> F + Send + 'static,
+) {
+    // Keep the private unoptimized Coord fixture's stack local to its test.
+    // Construct and pin the future here, away from the default test stack.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(Box::pin(test()))
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 struct Provider {
     port: u16,
     github_ca: String,
@@ -765,8 +784,12 @@ async fn prerequisite_changed_selector_cannot_escape_retained_operation_identity
     proxy.shutdown().await;
 }
 
-#[tokio::test]
-async fn prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry() {
+#[test]
+fn prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry() {
+    run_with_coord_fixture_stack(check_prerequisite_lost_reply);
+}
+
+async fn check_prerequisite_lost_reply() {
     for complete_retry in [false, true] {
         let provider = Provider::start().await;
         let (root, proxy, _) = fixture_proxy(&provider).await;
@@ -794,6 +817,51 @@ async fn prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempote
                 403
             );
         }
+        let proxy = if !complete_retry {
+            proxy.shutdown().await;
+            let cli = &super::super::super::work_cli::run;
+            let id = invocation["id"].as_str().unwrap();
+            assert_eq!(
+                cli(
+                    root.path(),
+                    &["prerequisite".into(), "owned".into(), id.into()]
+                )
+                .await
+                .unwrap(),
+                invocation
+            );
+            // Saved adoption permits recovery, but only the running owner can
+            // authorize and commit it. Offline inspection cannot select an effect.
+            for action in ["resolve-prerequisite", "retry-prerequisite"] {
+                let mut args = vec![
+                    action.into(),
+                    "owned".into(),
+                    id.into(),
+                    "--expected-version".into(),
+                    invocation["version"].to_string(),
+                    "--summary".into(),
+                    "Retained external observation".into(),
+                    "--evidence-refs".into(),
+                    json!(["fixture://external-observation"]).to_string(),
+                    "--operation-id".into(),
+                    format!("offline-{action}"),
+                ];
+                if action == "resolve-prerequisite" {
+                    args.extend(["--outcome".into(), "completed".into()]);
+                }
+                assert!(cli(root.path(), &args).await.is_err());
+                assert_eq!(prerequisite_value(root.path()), invocation);
+                assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+                assert_eq!(provider.effects.load(Ordering::SeqCst), 1);
+            }
+            crate::Proxy::start(
+                crate::native_config::read(&root.path().join("config.toml")).unwrap(),
+            )
+            .await
+            .unwrap()
+        } else {
+            proxy
+        };
         let retry = recovery_request(&invocation, "retry_prerequisite");
         let selected = submit(
             &proxy,
@@ -874,8 +942,12 @@ async fn prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempote
     }
 }
 
-#[tokio::test]
-async fn prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress() {
+#[test]
+fn prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress() {
+    run_with_coord_fixture_stack(check_prerequisite_revoked_recovery);
+}
+
+async fn check_prerequisite_revoked_recovery() {
     let provider = Provider::start().await;
     let (root, proxy, _) = fixture_proxy(&provider).await;
     adopt_prerequisite(root.path(), &proxy, &provider, false);
@@ -916,8 +988,12 @@ async fn prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot
     proxy.shutdown().await;
 }
 
-#[tokio::test]
-async fn prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit() {
+#[test]
+fn prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit() {
+    run_with_coord_fixture_stack(check_prerequisite_pending_revocation);
+}
+
+async fn check_prerequisite_pending_revocation() {
     let provider = Provider::start().await;
     let (root, proxy, _) = fixture_proxy(&provider).await;
     adopt_prerequisite(root.path(), &proxy, &provider, true);
@@ -990,8 +1066,12 @@ async fn prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit
     proxy.shutdown().await;
 }
 
-#[tokio::test]
-async fn prerequisite_completed_effect_does_not_restore_revoked_requester_membership() {
+#[test]
+fn prerequisite_completed_effect_does_not_restore_revoked_requester_membership() {
+    run_with_coord_fixture_stack(check_prerequisite_completed_requester_revocation);
+}
+
+async fn check_prerequisite_completed_requester_revocation() {
     let provider = Provider::start().await;
     let (root, proxy, _) = fixture_proxy(&provider).await;
     adopt_prerequisite(root.path(), &proxy, &provider, false);
@@ -1719,6 +1799,65 @@ async fn automatic_pending_admission_revalidates_revocation_without_holding_coor
         assert_eq!(provider.effects.load(Ordering::SeqCst), 0);
         proxy.shutdown().await;
     }
+}
+
+#[test]
+fn automatic_adopted_job_change_while_pending_prevents_work_commit() {
+    run_with_coord_fixture_stack(check_pending_adopted_job_change);
+}
+
+async fn check_pending_adopted_job_change() {
+    let provider = Provider::start().await;
+    let (root, mut proxy, _) = fixture_proxy(&provider).await;
+    adopt_counted_jobs(root.path(), &mut proxy, &provider).await;
+    provider.mode.store(4, Ordering::SeqCst);
+    let state = proxy.runtime.clone();
+    let path = root.path().to_owned();
+    let pending = tokio::spawn(async move {
+        automatic::mutate(
+            &state,
+            &path,
+            "owned",
+            Actor::Agent(ALICE),
+            serde_json::from_value(
+                json!({"action":"create","title":"Changed adopted job","external_ref":"https://github.com/owner/repo/issues/1"}),
+            )
+            .unwrap(),
+            Some("changed-adopted-job"),
+            None,
+        )
+        .await
+    });
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        provider.reached.notified(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(counts(root.path(), &provider), (1, 1));
+    // The first adopted job finished; the second provider is still pending.
+    // A changed source file must invalidate the first finding before commit,
+    // even when its JSON meaning and active policy generation are unchanged.
+    let spec = root.path().join("counted-job.json");
+    let original = fs::read_to_string(&spec).unwrap();
+    fs::write(&spec, format!("{original}\n")).unwrap();
+    provider.release.notify_one();
+    let error = pending.await.unwrap().unwrap_err();
+    assert_eq!(error.0, 409);
+    assert!(
+        error.1.contains("adopted job definition changed"),
+        "{error}"
+    );
+    let conn = super::super::super::open(root.path()).unwrap();
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM coord_work", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(counts(root.path(), &provider), (1, 1));
+    assert_eq!(provider.effects.load(Ordering::SeqCst), 0);
+    proxy.shutdown().await;
 }
 
 #[tokio::test]

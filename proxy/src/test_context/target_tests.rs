@@ -173,6 +173,8 @@ fn live_python_target_configuration_oracle() {
     let rows = fixture["rows"].as_array().unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .unwrap()
+        .parent()
         .unwrap();
     let mut child =
         Command::new(std::env::var("SAFEYOLO_POLICY_PYTHON").expect("source Python path"))

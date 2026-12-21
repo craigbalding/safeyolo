@@ -71,7 +71,8 @@ where
             Err(error) => return Ok(super::declarations::content_error(error)),
         };
         crate::host_platform::in_config(config, async {
-            let policy = crate::peer_support::authority::read_policy(state)?;
+            let runtime = state.read().map_err(|_| "runtime unavailable")?.clone();
+            let policy = runtime.policy.clone().ok_or("active policy unavailable")?;
             if !run.current(&policy) {
                 return Err(crate::peer_support::refuse(
                     403,
@@ -88,12 +89,16 @@ where
                     )
                 })?;
             let result = crate::peer_support::authority::metadata(
-                state,
+                &runtime,
                 &policy,
                 Some(&disclosure),
                 serde_json::from_slice(&content)?,
             )?;
-            let current = crate::peer_support::authority::read_policy(state)?;
+            let current_runtime = state.read().map_err(|_| "runtime unavailable")?.clone();
+            let current = current_runtime
+                .policy
+                .clone()
+                .ok_or("active policy unavailable")?;
             let reader = current
                 .authority_disclosure(&instance, Some(&run.agent_id), None)
                 .map_err(|_| {
@@ -105,7 +110,8 @@ where
                     "authority metadata reader changed",
                 ));
             }
-            if crate::peer_support::authority::snapshot(state, &current, Some(&reader))?.revision
+            if crate::peer_support::authority::snapshot(&current_runtime, &current, Some(&reader))?
+                .revision
                 != result["snapshot"]["revision"]
             {
                 return Err(crate::peer_support::refuse(
@@ -142,7 +148,7 @@ where
             Err(_) => {
                 return Ok(response(
                     400,
-                    json!({"error":"supply operation_id, grant, target_id, optional instance_id, expected_run and a typed operation only; caller identity is transport-bound"}),
+                    json!({"error":"supply operation_id, grant, target_id, optional instance_id, expected_run, purpose and a typed operation only; caller identity is transport-bound"}),
                 ));
             }
         };

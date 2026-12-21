@@ -9,6 +9,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod expiry;
+
 #[derive(Default)]
 struct PendingRequests {
     agent: Option<String>,
@@ -123,6 +125,15 @@ impl PendingRequests {
                     .map(|view| text(&view["agent"]).chars().count())
                     .max()
                     .unwrap_or(0);
+                if crate::operator_actions::diagnostic_action(&view["action"]["action_id"]) {
+                    writeln!(
+                        output,
+                        "  {number}  {agent:<width$}  {}",
+                        safe(text(&view["summary"]))
+                    )
+                    .unwrap();
+                    continue;
+                }
                 writeln!(
                     output,
                     "  {number}  {agent:<width$}  {} -> {}",
@@ -736,7 +747,11 @@ pub(super) async fn run_scoped(
 ) -> Result<(), Error> {
     let snapshot = loop {
         match approval_snapshot(config).await {
-            Ok(snapshot) => break snapshot,
+            Ok(snapshot) => break Some(snapshot),
+            Err(error) if !once => {
+                eprintln!("{}", safe(&error.to_string()));
+                break None;
+            }
             Err(error) => {
                 eprintln!(
                     "{}",
@@ -777,7 +792,7 @@ pub(super) async fn run_scoped(
                 agent,
                 ..PendingRequests::default()
             }));
-            {
+            if let Some(snapshot) = snapshot {
                 let mut pending = requests.lock().map_err(|_| "pending view unavailable")?;
                 pending.replace(snapshot, true);
                 let output = pending.draw();
@@ -787,11 +802,30 @@ pub(super) async fn run_scoped(
                 print!("{output}");
                 std::io::stdout().flush()?;
             }
+            let expiry_notices = if !once {
+                let printer = editor.create_external_printer()?;
+                println!("Type expiry to see and extend expiring access.");
+                Some(
+                    handle.spawn(expiry::notify(
+                        config.clone(),
+                        requests
+                            .lock()
+                            .map_err(|_| "pending view unavailable")?
+                            .agent
+                            .clone(),
+                        printer,
+                    )),
+                )
+            } else {
+                None
+            };
             let receiver = if !once {
                 let mut printer = editor.create_external_printer()?;
                 let received = requests.clone();
                 let source = config.clone();
                 Some(handle.spawn(async move {
+                    // Approval and stream recovery can follow the same fresh snapshot.
+                    let mut empty_announced = false;
                     follow(&source, false, |update| {
                         let output = {
                             let mut pending =
@@ -799,22 +833,37 @@ pub(super) async fn run_scoped(
                             match update {
                                 WatchUpdate::Approvals { current, .. } => {
                                     pending.replace(current, true);
+                                    if !pending.numbered.is_empty() {
+                                        empty_announced = false;
+                                    }
                                     pending.draw()
                                 }
                                 WatchUpdate::Display(output) => output,
                                 WatchUpdate::StreamUnavailable(notice) => {
                                     pending.current = false;
+                                    // A short-lived reconnect can fail after a fresh
+                                    // approval snapshot. Invalidate it on every failure,
+                                    // but reset the announcement only for a new outage.
+                                    if notice.is_some() {
+                                        empty_announced = false;
+                                    }
                                     notice
                                         .map(|notice| format!("{notice}\n"))
                                         .unwrap_or_default()
                                 }
                                 WatchUpdate::ApprovalsUnavailable(notice) => {
                                     pending.current = false;
+                                    empty_announced = false;
                                     format!("{notice}\nPending requests are unknown.\n")
                                 }
-                                WatchUpdate::StreamRecovered(_) => {
-                                    pending.current = true;
-                                    pending.draw()
+                                WatchUpdate::StreamRecovered(notice) |
+                                WatchUpdate::ApprovalsRecovered(notice) => {
+                                    let mut output = format!("{notice}\n");
+                                    if pending.current && pending.numbered.is_empty() && !empty_announced {
+                                        empty_announced = true;
+                                        writeln!(output, "{}", message("empty", &[]))?;
+                                    }
+                                    output
                                 }
                                 WatchUpdate::Notice(notice) => format!("{notice}\n"),
                             }
@@ -844,9 +893,22 @@ pub(super) async fn run_scoped(
                     let Some(answer) = line(&mut editor, "")? else {
                         break;
                     };
+                    if !once && answer == "expiry" {
+                        let agent = requests
+                            .lock()
+                            .map_err(|_| "pending view unavailable")?
+                            .agent
+                            .clone();
+                        expiry::review(&config, agent.as_deref(), &mut editor, &handle)?;
+                        continue;
+                    }
                     let selected = {
                         let mut pending =
                             requests.lock().map_err(|_| "pending view unavailable")?;
+                        if !pending.current && answer != "q" {
+                            eprintln!("Pending requests are unknown. Wait for refresh or press q to leave.");
+                            continue;
+                        }
                         if let Some((number, view)) = pending.presented.clone() {
                             Some((number, view, Some(answer.clone())))
                         } else if answer == "l" || answer.is_empty() {
@@ -892,7 +954,11 @@ pub(super) async fn run_scoped(
                         pending.replace(snapshot, true);
                         print!("{}", pending.draw());
                     } else {
-                        eprintln!("Choose a displayed request number, l or q.");
+                        if once {
+                            eprintln!("Choose a displayed request number, l or q.");
+                        } else {
+                            eprintln!("Choose a displayed request number, expiry, l or q.");
+                        }
                     }
                     std::io::stdout().flush()?;
                     if once {
@@ -908,6 +974,9 @@ pub(super) async fn run_scoped(
                 }
                 Ok(())
             })();
+            if let Some(notices) = expiry_notices {
+                notices.abort();
+            }
             if let Some(receiver) = receiver {
                 receiver.abort();
                 drop(editor);

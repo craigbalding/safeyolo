@@ -37,9 +37,13 @@ async fn native_correlation(supervised: bool) {
     for name in ["data", "builtin", "services"] {
         fs::create_dir(root.path().join(name)).unwrap();
     }
+    let (origin, address) = test_owned_endpoint::bind().await;
     fs::write(
         root.path().join("builtin/claude.yaml"),
-        include_str!("../../../cli/src/safeyolo/services/claude.yaml"),
+        include_str!("../../../cli/src/safeyolo/services/claude.yaml").replace(
+            "origin: https://api.anthropic.com",
+            &format!("origin: https://api.anthropic.com:{}", address.port()),
+        ),
     )
     .unwrap();
     // Ephemeral credentials exist only in this owned fixture's temporary vault.
@@ -109,7 +113,6 @@ async fn native_correlation(supervised: bool) {
         rustls::pki_types::PrivatePkcs8KeyDer::from(signing_key.serialize_der()).into(),
     )
     .unwrap();
-    let (origin, address) = test_owned_endpoint::bind().await;
     let mut config: Config = serde_json::from_value(json!({
         "listeners":[{"agent_id":"alice","socket_path":root.path().join("alice.sock")}],
         "policy_file":policy,"data_dir":root.path().join("data"),"readiness_file":root.path().join("ready"),

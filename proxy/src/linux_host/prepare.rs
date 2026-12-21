@@ -862,7 +862,7 @@ fn probe_namespace(root: &Path) -> Result<(), Error> {
         let mut diagnosis = format!(
             "namespace probe pid={pid} status={} started={started} finished={finished}\nsource={} command={command:?}\n",
             output.status,
-            env!("SAFEYOLO_BUILD_REVISION"),
+            crate::build_revision(),
         );
         for name in [
             "apparmor_restrict_unprivileged_userns",
@@ -1401,6 +1401,9 @@ fn prepare(root: &Path, args: &[String], applied: &mut Vec<String>) -> Result<Se
         runsc: destination,
         runsc_origin: origin.into(),
         apparmor_profile: apparmor.then_some(name),
+        worker_cgroup: crate::native_config::host_settings()?
+            .linux
+            .and_then(|s| s.worker_cgroup),
     })
 }
 
@@ -1465,6 +1468,10 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<(), Error> {
                 if let Some(profile) = &settings.apparmor_profile {
                     document["linux"]["apparmor_profile"] = toml_edit::value(profile);
                 }
+                if let Some(path) = &settings.worker_cgroup {
+                    document["linux"]["worker_cgroup"] =
+                        toml_edit::value(path.to_str().ok_or("worker cgroup path is not UTF-8")?);
+                }
                 let output = rest
                     .windows(2)
                     .find(|args| args[0] == "--write-settings")
@@ -1515,7 +1522,7 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<(), Error> {
                 result => result.map_err(|error|format!("{error}\nHost changes and attempted operations: {}. Completed changes remain; retry reuses valid prerequisites",if applied.is_empty(){"none".into()}else{applied.join("; ")}).into()),
             }
         }
-        _ => Err(format!("use host prepare\n{}", linux_host::HELP).into()),
+        _ => Err(linux_host::HELP.into()),
     }
 }
 

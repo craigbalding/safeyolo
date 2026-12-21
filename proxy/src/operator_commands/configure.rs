@@ -5,26 +5,7 @@ use std::{fs, os::unix::fs::OpenOptionsExt};
 
 mod connection;
 
-pub(super) const HELP: &str = "safeyolo [--instance-dir PATH] configure identity FILE
-safeyolo [--instance-dir PATH] configure command-centre [FILE]
-safeyolo [--instance-dir PATH] configure connection
-safeyolo [--instance-dir PATH] configure support NAME
-safeyolo [--instance-dir PATH] configure approvals NAME
-safeyolo [--instance-dir PATH] configure revoke-support NAME
-safeyolo [--instance-dir PATH] configure revoke-approvals NAME
-
-Run on the selected instance's operator host. Guided edits carry the prepared
-proposal, acknowledgment, revision and approved factory binding internally.
-Each preview needs an explicit apply decision. A stale preview is presented again.
-EOF cancels without applying the pending edit. Existing explicit/file commands remain available.
-identity exports public durable identities. Transfer handoffs only through an
-authenticated administrative channel you already trust. Connection handoffs also
-contain a scoped broker credential; keep them private. Broker private keys stay
-on their owning host. Connection setup reports saved and active steps separately.
-command-centre reads the running owner's endpoints and identity. FILE exports a
-private connection handoff containing its full operator Admin credential. Keep
-that file private; import it in Command Centre only through your authenticated
-administrative channel. Export changes no listener, sharing or agent authority.";
+pub(super) const HELP: &str = crate::cli_spec::usage::CONFIGURE;
 
 fn label(key: &str) -> &'static str {
     crate::cli_spec::output("configure")[key]
@@ -1682,6 +1663,42 @@ async fn command_centre(root: &Path, destination: Option<&Path>) -> Result<(), E
     Ok(())
 }
 
+async fn commander_qr(root: &Path, pair: bool) -> Result<(), Error> {
+    let owner = super::admin(root, "/admin/instance", Method::GET, Value::Null).await?;
+    let config = native_config::read(&host_platform::config_path())?;
+    let mut profile = crate::command_centre::Host::from_config(&config)?
+        .ok_or("Installed instance identity unavailable.")?
+        .tailnet_profile()?;
+    if owner["safeyolo_instance_id"] != profile["instance_id"] {
+        return Err("The running instance differs from the selected Commander profile.".into());
+    }
+    if pair {
+        // Device sessions use the Commander listener, separate from host Admin.
+        let events = text(&profile["events_url"]);
+        let endpoint = events
+            .strip_prefix("wss://")
+            .and_then(|host| host.strip_suffix("/admin/events"))
+            .ok_or("Published Commander listener URL unavailable.")?;
+        profile["admin_url"] = json!(format!("https://{endpoint}/"));
+        let invite = crate::command_centre::devices::invite(&config.data_dir())?;
+        profile["pairing_invite"] = json!(invite.as_str());
+    }
+    let qr = qrcode::QrCode::new(serde_json::to_vec(&profile)?)?;
+    println!(
+        "Scan in Android Commander for {} at {}.",
+        safe(text(&profile["instance_id"])),
+        safe(text(&profile["admin_url"]))
+    );
+    let rendered = qr
+        .render::<qrcode::render::unicode::Dense1x2>()
+        .quiet_zone(true)
+        .build();
+    for row in rendered.lines() {
+        println!("\x1b[30;107m{row}\x1b[0m");
+    }
+    Ok(())
+}
+
 async fn run_inner(root: &Path, arguments: &[String]) -> Result<(), Error> {
     match arguments
         .iter()
@@ -1706,6 +1723,26 @@ async fn run_inner(root: &Path, arguments: &[String]) -> Result<(), Error> {
         }
         ["command-centre"] => command_centre(root, None).await,
         ["command-centre", file] => command_centre(root, Some(Path::new(file))).await,
+        ["commander-qr"] => commander_qr(root, false).await,
+        ["commander-pair"] => commander_qr(root, true).await,
+        ["commander-devices"] => {
+            let config = native_config::read(&host_platform::config_path())?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&crate::command_centre::devices::list(
+                    &config.data_dir()
+                )?)?
+            );
+            Ok(())
+        }
+        ["commander-revoke", id] => {
+            let config = native_config::read(&host_platform::config_path())?;
+            if !crate::command_centre::devices::revoke(&config.data_dir(), id)? {
+                return Err("Commander device not found.".into());
+            }
+            println!("Commander device revoked.");
+            Ok(())
+        }
         ["connection"] => connection::run(root).await,
         ["support", name] => {
             validate_name(name)?;

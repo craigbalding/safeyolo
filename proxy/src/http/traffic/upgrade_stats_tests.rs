@@ -401,14 +401,17 @@ async fn authenticated_operator_stats_exposes_shared_counters_without_public_lea
             .is_err()
     );
     let rows = records(directory.path());
-    assert_eq!(rows.len(), 6);
+    assert_eq!(rows.len(), 7);
     assert_eq!(rows[0]["event"], "ops.policy_reload");
     assert_eq!(rows[0]["details"]["permissions_count"], 1);
     assert_eq!(rows[1]["event"], "admin.auth_failure");
     assert_eq!(rows[2]["event"], "admin.auth_failure");
     assert_eq!(rows[3]["event"], "traffic.request");
     assert_eq!(rows[4]["event"], "traffic.response");
-    assert_eq!(rows[5]["event"], "admin.auth_failure");
+    assert_eq!(rows[5]["event"], "traffic.response_progress");
+    assert_eq!(rows[5]["request_id"], rows[4]["request_id"]);
+    assert_eq!(rows[5]["details"]["phase"], "terminal");
+    assert_eq!(rows[6]["event"], "admin.auth_failure");
     let events = diagnostic_events(directory.path());
     let egress: Vec<_> = events
         .iter()

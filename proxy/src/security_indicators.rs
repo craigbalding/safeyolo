@@ -1,6 +1,5 @@
 //! Shared indicator submission through the transport-owned NSM namespace.
 
-use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{ConnectionIdentity, audit, connection_events::ConnectionEvents};
@@ -26,16 +25,7 @@ pub(crate) struct ContentMetadata {
     pub(crate) prefix_truncated: bool,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SourceEvidence {
-    pub(crate) request_id: String,
-    pub(crate) connection_id: String,
-    pub(crate) host: String,
-    pub(crate) evidence_hash: String,
-    pub(crate) matched_fingerprints: usize,
-    pub(crate) source_fingerprints: usize,
-}
+pub(crate) use safeyolo_audit_log::schemas::indicator::SourceEvidence;
 
 /// Sensors supply observations, never an enforcement decision or attribution.
 pub(crate) struct Indicator<'a> {

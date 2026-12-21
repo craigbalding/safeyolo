@@ -251,10 +251,10 @@ impl HeaderReplacement {
                 .map(|_| HeaderName::from_static("chatgpt-account-id")),
         )
     }
-    /// Both name and value were validated before this point. Missing selected
-    /// header mirrors Python's KeyError and preserves every input header.
+    /// Replacing a credential requires the selected input header. Removing
+    /// credentials from an explicitly credential-free request is idempotent.
     pub fn apply(self, headers: &mut HeaderMap) -> Result<Evidence> {
-        if !headers.contains_key(&self.name) {
+        if self.value.is_some() && !headers.contains_key(&self.name) {
             return Err(error(
                 ErrorKind::MissingHeader,
                 self.evidence.stats.refreshed,
@@ -490,6 +490,31 @@ pub fn prepare(
     };
     let credential = snapshot.credential();
     context.check_authorization(&snapshot)?;
+    if (credential.credential_type == "github_app") != credential.github_app.is_some()
+        || credential.github_app.is_some() && credential.reference.is_some()
+    {
+        return Err(error(ErrorKind::Superseded, 0));
+    }
+    if let Some(app) = &credential.github_app {
+        if context.scheme != "https"
+            || context.host != "api.github.com"
+            || !context
+                .path
+                .starts_with(&format!("/repos/{}/", app.repository))
+        {
+            return Err(error(ErrorKind::Superseded, 0));
+        }
+        if credential
+            .is_expired(now)
+            .map_err(|e| error(ErrorKind::Expiry(e), 0))?
+        {
+            return Ok(Start::Refresh(Box::new(PendingInjection {
+                context,
+                vault: vault.clone(),
+                snapshot,
+            })));
+        }
+    }
     if credential.reference.is_some() {
         // Redirects do not need a provider read. No resolved value is cached in
         // the snapshot or the store, including after successful delivery.

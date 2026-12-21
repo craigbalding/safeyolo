@@ -22,8 +22,8 @@ SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 # fetched by exact package/version, checked against the published integrity,
 # and only then installed with lifecycle scripts disabled.
 PI_PACKAGE="@earendil-works/pi-coding-agent"
-PI_VERSION="0.85.0"
-PI_INTEGRITY="sha512-INxVkLAVfAMju5MojJpmyu/0bMP+r+ffZuS7UqVv32E2JwHBRbcHfELDfmFNvapEbgYfKN2r9OYO1p3TqDBR+g=="
+PI_VERSION="1.10.0"
+PI_INTEGRITY="sha512-9300XHCA+1ZeRH8QeDhA2JVKhDhRAtyUZ5/goIzDMy0dfmNH+K4/wtLZczrSy10KyULW3c2a6E8XLmHqr6rArg=="
 
 # The script never reads any host Pi path. The only host-side filesystem work
 # is SafeYolo's own baseline and the native read-only skill link.
@@ -79,9 +79,7 @@ pi_validate_launcher_destination ||
 if [ "${SAFEYOLO_PI_COORD_SUPERVISOR:-0}" = "1" ]; then
     : "${SAFEYOLO_FACTORY_SNAPSHOT:?set the approved factory snapshot}"
     : "${SAFEYOLO_FACTORY_ROLE:?set the role bound by the factory snapshot}"
-    # shellcheck source=lib/stage-coord-native.sh
-    . "$SCRIPT_DIR/lib/stage-coord-native.sh"
-    stage_coord_native "$AGENT_HOME"
+    # Shared context has already staged the checked runtime and set coord_host.
     extension_src="$SCRIPT_DIR/pi-coord-extension.ts"
     [ -f "$extension_src" ] || pi_fail "Pi Coord extension source is missing"
     "$coord_host" factory-stage \
@@ -104,8 +102,8 @@ set -euo pipefail
 : "${SAFEYOLO_PI_NODE_SPEC:=node@22.19.0}"
 : "${SAFEYOLO_PI_PREFIX:=$HOME/.local}"
 PI_PACKAGE="@earendil-works/pi-coding-agent"
-PI_VERSION="0.85.0"
-PI_INTEGRITY="sha512-INxVkLAVfAMju5MojJpmyu/0bMP+r+ffZuS7UqVv32E2JwHBRbcHfELDfmFNvapEbgYfKN2r9OYO1p3TqDBR+g=="
+PI_VERSION="1.10.0"
+PI_INTEGRITY="sha512-9300XHCA+1ZeRH8QeDhA2JVKhDhRAtyUZ5/goIzDMy0dfmNH+K4/wtLZczrSy10KyULW3c2a6E8XLmHqr6rArg=="
 PI_MIN_NODE="22.19.0"
 
 export MISE_DATA_DIR="${MISE_DATA_DIR:-$HOME/.mise}"

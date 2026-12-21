@@ -123,6 +123,48 @@ pub(crate) fn revision(
     Ok(json!({"signal":serde_json::from_str::<Value>(&document)?,"content_hash":content_hash}))
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RevisionKey {
+    room_id: String,
+    signal_id: String,
+    revision: i64,
+}
+
+/// Exact keys are captured by the watch metadata page. A new current revision
+/// cannot replace a requested immutable revision, including during reconnect.
+pub(crate) fn revisions(conn: &Connection, keys: &[RevisionKey]) -> Result<Value, SignalError> {
+    if keys.is_empty()
+        || keys.len() > MAX_PAGE
+        || keys
+            .iter()
+            .any(|key| key.revision <= 0 || key.room_id.is_empty() || key.signal_id.is_empty())
+    {
+        return Err(invalid(
+            "expected 1..100 exact room, signal and revision keys",
+        ));
+    }
+    let mut statement = conn.prepare(
+        "SELECT r.document_json,r.content_hash FROM json_each(?1) k CROSS JOIN coord_signal_revisions r
+         WHERE r.signal_id=json_extract(k.value,'$.signal_id') AND r.revision=json_extract(k.value,'$.revision')
+         AND r.room_id=json_extract(k.value,'$.room_id') ORDER BY CAST(k.key AS INTEGER)"
+    )?;
+    let encoded = serde_json::to_string(keys)?;
+    let mut rows = statement.query([encoded])?;
+    let mut values = Vec::with_capacity(keys.len());
+    while let Some(row) = rows.next()? {
+        let doc = row.get::<_, String>(0)?;
+        values.push(json!({"signal": serde_json::from_str::<Value>(&doc)?, "content_hash":row.get::<_, String>(1)?}));
+    }
+    if values.len() != keys.len() {
+        return Err(SignalError(
+            404,
+            "signal revision not found or not accessible".into(),
+        ));
+    }
+    Ok(Value::Array(values))
+}
+
 pub(crate) fn read(
     conn: &mut Connection,
     room: &str,
@@ -130,8 +172,19 @@ pub(crate) fn read(
     id: &str,
     rev: Option<i64>,
 ) -> Result<Value, SignalError> {
+    read_with_policy(conn, room, actor, id, rev, None)
+}
+
+pub(crate) fn read_with_policy(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    id: &str,
+    rev: Option<i64>,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, SignalError> {
     let tx = conn.transaction()?;
-    let room_id = work::authorize(&tx, room, actor, false)?;
+    let room_id = work::authorize_with_policy(&tx, room, actor, false, policy)?;
     let rev = match rev {
         Some(rev) => rev,
         None => current(&tx, Some(&room_id), id)?.revision,
@@ -148,8 +201,22 @@ pub(crate) fn list(
     state: Option<&str>,
     needs_operator: bool,
 ) -> Result<Value, SignalError> {
+    list_with_policy(conn, room, actor, after, limit, state, needs_operator, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn list_with_policy(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    after: &str,
+    limit: usize,
+    state: Option<&str>,
+    needs_operator: bool,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, SignalError> {
     let tx = conn.transaction()?;
-    let room_id = work::authorize(&tx, room, actor, false)?;
+    let room_id = work::authorize_with_policy(&tx, room, actor, false, policy)?;
     page(
         &tx,
         Some(&room_id),
@@ -157,8 +224,13 @@ pub(crate) fn list(
         limit,
         state,
         needs_operator,
-        false,
+        PageView::Full,
     )
+}
+
+pub(crate) enum PageView {
+    Full,
+    Metadata { include_total: bool },
 }
 
 // The same bounded selection feeds Agent API, room_state and operator reads.
@@ -170,7 +242,7 @@ pub(crate) fn page(
     limit: usize,
     state: Option<&str>,
     needs_operator: bool,
-    metadata: bool,
+    view: PageView,
 ) -> Result<Value, SignalError> {
     if !(1..=MAX_PAGE).contains(&limit)
         || state.is_some_and(|s| !["current", "resolved", "superseded", "all"].contains(&s))
@@ -179,13 +251,26 @@ pub(crate) fn page(
             "limit must be 1..100; state must be current, resolved, superseded or all",
         ));
     }
+    let metadata = matches!(view, PageView::Metadata { .. });
     let state = state.unwrap_or("current");
-    let sql = "FROM coord_signals s JOIN coord_signal_revisions r ON s.signal_id=r.signal_id AND s.revision=r.revision WHERE (?1 IS NULL OR s.room_id=?1) AND (?2='all' OR s.state=?2) AND (NOT ?3 OR s.needs_operator=1)";
-    let total: i64 = conn.query_row(
-        &format!("SELECT count(*) {sql}"),
-        params![room_id, state, needs_operator],
-        |r| r.get(0),
-    )?;
+    let room_filter = if room_id.is_some() {
+        "s.room_id=?1"
+    } else {
+        "?1 IS NULL"
+    };
+    let state_filter = if state == "all" {
+        "?2='all'"
+    } else {
+        "s.state=?2"
+    };
+    let operator_filter = if needs_operator {
+        "s.needs_operator=?3"
+    } else {
+        "NOT ?3"
+    };
+    let sql = format!(
+        "FROM coord_signals s JOIN coord_signal_revisions r ON s.signal_id=r.signal_id AND s.revision=r.revision WHERE {room_filter} AND {state_filter} AND {operator_filter}"
+    );
     let mut query=conn.prepare(&format!("SELECT s.document_json,r.content_hash {sql} AND s.signal_id>?4 ORDER BY s.signal_id LIMIT ?5"))?;
     let mut rows = query.query(params![
         room_id,
@@ -206,7 +291,21 @@ pub(crate) fn page(
     } else {
         None
     };
-    Ok(json!({"room_id":room_id,"items":items,"total":total,"next_after":next,"truncated":more}))
+    let mut page = json!({"room_id":room_id,"items":items,"next_after":next,"truncated":more});
+    if !matches!(
+        view,
+        PageView::Metadata {
+            include_total: false
+        }
+    ) {
+        let total: i64 = conn.query_row(
+            &format!("SELECT count(*) {sql}"),
+            params![room_id, state, needs_operator],
+            |r| r.get(0),
+        )?;
+        page["total"] = total.into();
+    }
+    Ok(page)
 }
 
 pub(crate) fn latest_results(conn: &Connection, room: &str) -> Result<Value, SignalError> {
@@ -260,9 +359,20 @@ pub(crate) fn mutate(
     mutation: Mutation,
     operation: Option<&str>,
 ) -> Result<Value, SignalError> {
+    mutate_with_policy(conn, room, actor, mutation, operation, None)
+}
+
+pub(crate) fn mutate_with_policy(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    mutation: Mutation,
+    operation: Option<&str>,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, SignalError> {
     conn.busy_timeout(std::time::Duration::from_secs(30))?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let room_id = work::authorize(&tx, room, actor, true)?;
+    let room_id = work::authorize_with_policy(&tx, room, actor, true, policy)?;
     let generated = uuid::Uuid::new_v4().simple().to_string();
     let operation = operation.unwrap_or(&generated);
     let input = serde_json::to_value(&mutation)?;
@@ -370,7 +480,7 @@ pub(crate) fn mutate(
             }
             let page_status = if !matches!(kind, Kind::Blocker | Kind::Decision) {
                 "not_requested"
-            } else if !can_page(&tx, &room_id, actor)? {
+            } else if !can_page(&tx, &room_id, actor, policy)? {
                 "permission_denied"
             } else if page_limited(&tx, &room_id, actor, changed_at)? {
                 "rate_limited"
@@ -447,12 +557,17 @@ pub(crate) fn mutate(
     Ok(result)
 }
 
-fn can_page(conn: &Connection, room: &str, actor: Actor<'_>) -> Result<bool, SignalError> {
+fn can_page(
+    conn: &Connection,
+    room: &str,
+    actor: Actor<'_>,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<bool, SignalError> {
     if matches!(actor, Actor::Operator) {
         return Ok(true);
     }
-    Ok(super::membership::effective(conn, room)
-        .map_err(|e| SignalError(503, e.to_string()))?
+    Ok(work::members(conn, room, policy)
+        .map_err(|e| SignalError(e.0, e.1))?
         .iter()
         .any(|m| {
             m.participant.principal_kind == "agent"

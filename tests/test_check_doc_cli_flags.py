@@ -102,7 +102,9 @@ def test_native_usage_adds_real_host_commands_and_rejects_invented_flags():
         "safeyolo factory history NAME --since 42",
     ):
         assert mod._validate_line(invocation, surface) is None
-    assert "--instance-dir" in surface[""]
+    assert "--instance-dir" in surface[""]["global_options"]
+    assert mod._validate_line("safeyolo approvals show ID --option ID", surface)
+    assert mod._validate_line("safeyolo traffic message ID 0 --offset 65536", surface) is None
     assert mod._validate_line("safeyolo agent start marker --invented", surface)
     assert mod._validate_line("safeyolo agent launch --invented", surface)
     assert mod._validate_line("safeyolo agent up marker", surface)
@@ -124,7 +126,7 @@ class TestExtractInvocations:
             "```bash\nsafeyolo start\n```\n",
         )
         invocations = mod._extract_safeyolo_invocations(doc)
-        assert invocations == [(1, "safeyolo start"), (3, "safeyolo start")]
+        assert invocations == [(1, "safeyolo start", False), (3, "safeyolo start", True)]
 
     def test_ignores_inline_code_that_is_not_an_invocation(self, tmp_path: Path):
         doc = tmp_path / "d.md"
@@ -137,19 +139,39 @@ class TestExtractInvocations:
             "```\nsafeyolo doctor\nsafeyolo agent list\n```\n",
         )
         invocations = mod._extract_safeyolo_invocations(doc)
-        assert invocations == [(2, "safeyolo doctor"), (3, "safeyolo agent list")]
+        assert invocations == [(2, "safeyolo doctor", True), (3, "safeyolo agent list", True)]
 
     def test_strips_shell_continuations(self, tmp_path: Path):
         doc = tmp_path / "d.md"
         doc.write_text("```\nsafeyolo start --dev \\\n```\n")
         invocations = mod._extract_safeyolo_invocations(doc)
-        assert invocations == [(2, "safeyolo start --dev")]
+        assert invocations == [(2, "safeyolo start --dev", True)]
+
+    def test_joins_required_options_on_continued_lines(self, tmp_path: Path):
+        doc = tmp_path / "d.md"
+        doc.write_text("```sh\nsafeyolo agent publish work \\\n  --port 8080 \\\n  --audience local\n```\n")
+        invocations = mod._extract_safeyolo_invocations(doc)
+        assert invocations == [(2, "safeyolo agent publish work --port 8080 --audience local", True)]
+        assert mod._validate_line(invocations[0][1], mod._native_cli_surface()) is None
 
     def test_skips_non_safeyolo_lines(self, tmp_path: Path):
         doc = tmp_path / "d.md"
         doc.write_text("```\nls -la\necho safeyolo\nsafeyolo status\n```\n")
         invocations = mod._extract_safeyolo_invocations(doc)
-        assert invocations == [(4, "safeyolo status")]
+        assert invocations == [(4, "safeyolo status", True)]
+
+    def test_bare_inline_references_and_complete_fenced_commands(self, tmp_path, monkeypatch, capsys):
+        (tmp_path / "README.md").write_text((REPO_ROOT / "README.md").read_text())
+        doc = tmp_path / "guide.md"
+        doc.write_text("The `safeyolo configure identity` command saves an identity.\n")
+        surface = mod._load_cli_surface()
+        monkeypatch.setattr(mod, "REPO_ROOT", tmp_path)
+        monkeypatch.setattr(mod, "ALL_SHIPPED_DOCS", {"guide.md"})
+        monkeypatch.setattr(mod, "_load_cli_surface", lambda: surface)
+        assert mod.main() == 0
+        doc.write_text("```sh\nsafeyolo configure identity\n```\n")
+        assert mod.main() == 1
+        assert "wrong number of operands" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------
@@ -158,7 +180,7 @@ class TestExtractInvocations:
 
 # Minimal fake CLI surface used by validation tests.
 FAKE_SURFACE = {
-    "": {"--version"},
+    "": {"global_options": {"--version": None}},
     "start": {"--dev", "--test", "--wait", "--no-wait"},
     "stop": {"--all"},
     "setup": set(),
@@ -170,6 +192,13 @@ FAKE_SURFACE = {
     "proxy web": set(),
     "proxy web share": {"--tailnet", "--port"},
 }
+FAKE_SURFACE.update({
+    path: {"path": path, "options": [
+        [[flag], "FILE" if flag == "--host-script" else None, "Test option"]
+        for flag in flags
+    ]} if flags else {}
+    for path, flags in FAKE_SURFACE.copy().items() if path
+})
 
 
 class TestValidateLine:
@@ -185,6 +214,17 @@ class TestValidateLine:
         assert mod._validate_line("safeyolo --instance-dir root coord dispatch-trigger backlog --invented", surface)
         assert mod._validate_line("safeyolo --instance-dir", surface)
 
+    def test_output_options_and_instance_selection_belong_to_their_command(self):
+        surface = mod._load_cli_surface()
+        for invocation in (
+            "safeyolo --json agent watch work",
+            "safeyolo agent watch work --json",
+            "safeyolo coord mattermost check --once",
+            "safeyolo agent shell --instance-dir PATH work",
+        ):
+            assert mod._validate_line(invocation, surface)
+        assert mod._validate_line("safeyolo --json --instance-dir PATH approvals list", surface) is None
+
     def test_builtin_help_is_valid_for_groups_and_commands(self):
         for invocation in (
             "safeyolo --help",
@@ -192,6 +232,15 @@ class TestValidateLine:
             "safeyolo proxy web share --help",
         ):
             assert mod._validate_line(invocation, FAKE_SURFACE) is None
+
+    @pytest.mark.parametrize("invocation", [
+        "safeyolo help configure identity",
+        "safeyolo configure identity --help",
+        "safeyolo configure identity -h",
+        "safeyolo --json --help agent watch",
+    ])
+    def test_native_help_precedes_argument_validation(self, invocation):
+        assert mod._validate_line(invocation, mod._native_cli_surface()) is None
 
     def test_valid_flag_passes(self):
         assert mod._validate_line("safeyolo start --dev", FAKE_SURFACE) is None
@@ -247,10 +296,37 @@ class TestValidateLine:
         )
 
     def test_valued_flag_with_equals(self):
-        # --flag=value form must strip the value before lookup
-        assert (
-            mod._validate_line("safeyolo start --dev=false", FAKE_SURFACE) is None
-        )
+        assert mod._validate_line("safeyolo start --dev=false", FAKE_SURFACE)
+        assert mod._validate_line("safeyolo agent add x y --host-script=setup.sh", FAKE_SURFACE) is None
+
+    @pytest.mark.parametrize("invocation", [
+        "safeyolo agent publish work --port 8080",
+        "safeyolo agent watch work --since 1 --since 2",
+        "safeyolo agent watch work --plain --no-color",
+        "safeyolo agent watch work --max-text",
+        "safeyolo agent watch work --plain=true",
+        "safeyolo traffic list --unattributed --agent work",
+        "safeyolo lab --keep-agent",
+        "safeyolo guest kernel-assets --image-sha256 digest --snapshot-metadata file",
+        "safeyolo agent diagnostics work dump",
+        "safeyolo agent mounts work remove /data",
+    ])
+    def test_native_option_operands_and_constraints(self, invocation):
+        assert mod._validate_line(invocation, mod._native_cli_surface())
+
+    @pytest.mark.parametrize("invocation", [
+        "safeyolo agent publish work --port=8080 --audience local",
+        "safeyolo agent watch work --since 1 --max-text 10 --plain",
+        "safeyolo agent start work -- --help --json --invented",
+        "safeyolo traffic list -a work --test smoke --intent read --role worker --expect allow",
+        "safeyolo lab --keep-agent --teardown",
+        "safeyolo guest kernel-assets --image-sha256 digest",
+        "safeyolo coord send room text --to forge --to lens",
+        "safeyolo factory prepare backlog",
+        "safeyolo agent diagnostics dump work",
+    ])
+    def test_native_valid_options_and_forwarded_arguments(self, invocation):
+        assert mod._validate_line(invocation, mod._native_cli_surface()) is None
 
     def test_greedy_command_resolution(self):
         # `proxy web share` should be recognized as a 3-token command

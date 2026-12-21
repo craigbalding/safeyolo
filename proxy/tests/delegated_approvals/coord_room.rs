@@ -277,18 +277,21 @@ async fn separate_sources_refusal_lifetime_and_run_turnover() {
     assert_eq!(joined(&f).await.json()["permissions"], json!(["receive"]));
     f = f.restart().await;
     assert_eq!(joined(&f).await.status, 200);
-    fs::write(
-        f.root.path().join("other-policy.toml"),
-        "[agents.worker]\nagent_id='ag-11111111111111111111111111111111'\n",
-    )
-    .unwrap();
+    fs::write(f.root.path().join("other-policy.toml"), f.source()).unwrap();
     fs::write(
         f.root.path().join("config.toml"),
         "admin_port=0\npolicy_file='other-policy.toml'\n",
     )
     .unwrap();
+    // Saving another selection does not revoke the running generation.
+    assert_eq!(joined(&f).await.status, 200);
+    let original_policy = f.config.policy_file.clone();
+    f.config.policy_file = Some(f.root.path().join("other-policy.toml"));
+    f.proxy.reload(f.config.clone()).await.unwrap();
     assert_objects_denied(&f).await;
     fs::write(f.root.path().join("config.toml"), "admin_port=0\n").unwrap();
+    f.config.policy_file = original_policy;
+    f.proxy.reload(f.config.clone()).await.unwrap();
     assert_eq!(joined(&f).await.status, 200);
     let path = f.root.path().join("agents/worker/runtime.json");
     let original = fs::read(&path).unwrap();
@@ -378,14 +381,23 @@ async fn canonical_races_and_interrupted_publication_are_recoverable_without_ren
     let canonical =
         rusqlite::Connection::open(f.root.path().join("data/approvals.sqlite3")).unwrap();
     canonical.execute_batch("CREATE TRIGGER fail_canonical_result BEFORE UPDATE ON approvals WHEN json_extract(NEW.record,'$.status')='approved' BEGIN SELECT RAISE(FAIL,'controlled canonical write failure'); END;").unwrap();
-    assert_eq!(
-        decide(&f, "helper", &id, "approve", "run").await.status,
-        409
-    );
+    let interrupted = decide(&f, "helper", &id, "approve", "run").await;
     let view = f
         .admin("GET", &format!("/admin/approvals/{id}"), None)
         .await
         .json();
+    assert_eq!(
+        interrupted.status,
+        503,
+        "reply: {}; canonical: {view}",
+        interrupted.json()
+    );
+    assert!(
+        interrupted.json()["error"]
+            .as_str()
+            .unwrap()
+            .contains("persistence")
+    );
     assert_eq!(view["status"], "approved");
     assert_eq!(view["grant_active"], true);
     assert_eq!(
@@ -1143,4 +1155,72 @@ async fn room_grant_revoke_preserves_independent_rights_and_original_receipt() {
     assert_eq!(joined.status, 200, "{}", joined.json());
     assert_eq!(joined.json()["permissions"], json!(["send"]));
     f.proxy.shutdown().await;
+}
+
+#[tokio::test]
+async fn renewed_room_access_keeps_original_membership_and_delegation_revocation() {
+    let f = Fixture::new().await;
+    let _backend = Backend(runs(&f));
+    rooms(&f);
+    let mut input = envelope();
+    input["delegation"]["grant_seconds"] = json!(60);
+    let (_, revision) = delegate(&f, input).await;
+    let renewable = approve(&f, &["receive"], "renew-room").await;
+    approve(&f, &["send"], "additional-send-source").await;
+    approve(&f, &["page_operator"], "additional-page-source").await;
+    let observed_at = std::time::Instant::now();
+    let listed = f.admin("GET", "/admin/expiring-access", None).await.json();
+    for name in ["worker", "helper", "absent"] {
+        let scoped = f
+            .admin("GET", &format!("/admin/expiring-access?agent={name}"), None)
+            .await
+            .json();
+        let expected = listed["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["agent"] == name)
+            .cloned()
+            .collect::<Vec<_>>();
+        let observed = scoped["items"].as_array().unwrap();
+        assert_eq!(observed.len(), expected.len());
+        for (actual, mut baseline) in observed.iter().zip(expected) {
+            // A rolling grant can be extended a second further as time passes.
+            let before = baseline["max_add_seconds"].as_u64().unwrap();
+            let after = actual["max_add_seconds"].as_u64().unwrap();
+            assert!((before..=before + observed_at.elapsed().as_secs() + 1).contains(&after));
+            baseline["max_add_seconds"] = json!(after);
+            assert_eq!(actual, &baseline);
+        }
+    }
+    let item = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == format!("policy-grant:{renewable}"))
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let extended = f
+        .admin(
+            "POST",
+            "/admin/expiring-access",
+            Some(json!({
+                "id":item["id"],"revision":item["revision"],"add_seconds":1
+            })),
+        )
+        .await;
+    assert_eq!(extended.status, 200, "{}", extended.json());
+    assert_eq!(joined(&f).await.status, 200);
+    assert_eq!(
+        f.admin(
+            "POST",
+            "/admin/approval-delegations/local/revoke",
+            Some(json!({"expected_revision":revision}))
+        )
+        .await
+        .status,
+        200
+    );
+    assert_objects_denied(&f).await;
+    f.stop().await;
 }

@@ -79,9 +79,8 @@ The obsolete wheel publication path is removed: `host-packages.yml`,
 `scripts/publish_host_packages.py`, the wheel installer verifier and their
 publication-only tests. Those consumers still requested the retired Python
 build/uv-wheel layout and did not provide native packages. The CI-only
-`build_host_packages.py save-debug` retains its platform and digest helpers
-locally; the maintained native contract workflow still retains verified debug
-runtimes. The shell package producer and installer are unchanged. Public
+`build_host_packages.py save-debug` retains verified development runtimes from
+a full manual native contract run when `debug_runtimes` is selected. The shell package producer and installer are unchanged. Public
 release publication remains stopped; this removal adds no replacement publisher.
 The obsolete Python software bill of materials (SBOM) workflow `release.yml`
 and the root `sbom` dependency group are retired. A unified SBOM does not yet

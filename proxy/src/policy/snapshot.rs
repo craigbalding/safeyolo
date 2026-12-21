@@ -96,12 +96,11 @@ impl Policy {
             "/".to_owned(),
         )]);
         for rule in self
-            .rules
-            .iter()
-            .chain(&after.rules)
-            .filter(|rule| matches!(rule.action, super::Action::Network))
+            .evaluation
+            .network_conditions()
+            .chain(after.evaluation.network_conditions())
         {
-            let host = rule.resource.strip_suffix("/*").unwrap_or(&rule.resource);
+            let host = rule.resource.strip_suffix("/*").unwrap_or(rule.resource);
             let host = if host.contains(['*', '?', '[']) {
                 host.replace('*', "safeyolo-assessment")
                     .replace('?', "x")
@@ -109,11 +108,10 @@ impl Policy {
             } else {
                 host.to_owned()
             };
-            let ports = rule.condition.ports.clone().unwrap_or_else(|| vec![443]);
+            let ports = rule.ports.map(<[_]>::to_vec).unwrap_or_else(|| vec![443]);
             let methods = rule
-                .condition
                 .methods
-                .clone()
+                .map(<[_]>::to_vec)
                 .unwrap_or_else(|| vec!["GET".into()]);
             for port in ports {
                 for method in &methods {
@@ -124,9 +122,8 @@ impl Policy {
                         host.clone(),
                         port,
                         method.clone(),
-                        rule.condition
-                            .path_prefix
-                            .clone()
+                        rule.path_prefix
+                            .map(str::to_owned)
                             .unwrap_or_else(|| "/".into()),
                     ));
                 }
@@ -465,118 +462,61 @@ impl RetainedPolicySnapshot {
         registry: Option<std::sync::Arc<crate::services::Registry>>,
         now_ms: f64,
     ) -> super::Result<(Option<Policy>, Vec<Value>)> {
-        let (mut document, context) = super::parse_toml_for_edit(source)?;
+        let (values, _) = super::parse_toml_with_timestamps(source)?;
         let mut dependencies = Vec::new();
-        let mut resolved_lists: std::collections::BTreeMap<String, (Value, Option<Vec<String>>)> =
-            Default::default();
-        let mut references: Vec<_> = document
-            .get("hosts")
-            .and_then(toml_edit::Item::as_table_like)
-            .into_iter()
-            .flat_map(|hosts| hosts.iter())
-            .filter_map(|(host, config)| {
-                host.strip_prefix('$')
-                    .map(|name| (None, host.to_owned(), name.to_owned(), config.clone()))
-            })
-            .collect();
-        for (agent, settings) in document
-            .get("agents")
-            .and_then(toml_edit::Item::as_table_like)
-            .into_iter()
-            .flat_map(|agents| agents.iter())
-        {
-            if let Some(hosts) = settings
-                .get("hosts")
-                .and_then(toml_edit::Item::as_table_like)
-            {
-                references.extend(hosts.iter().filter_map(|(host, config)| {
-                    host.strip_prefix('$').map(|name| {
-                        (
-                            Some(agent.to_owned()),
-                            host.to_owned(),
-                            name.to_owned(),
-                            config.clone(),
-                        )
-                    })
-                }));
-            }
-        }
+        let mut captured_lists = indexmap::IndexMap::new();
+        let hosts = std::iter::once((None, values.get("hosts"))).chain(
+            values
+                .get("agents")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .map(|(agent, settings)| (Some(agent.as_str()), settings.get("hosts"))),
+        );
         let mut missing = false;
-        for (agent, host, name, config) in references {
-            let reference = document
-                .get("lists")
-                .and_then(|lists| lists.get(&name))
-                .map(|item| item.to_string());
-            // Parse the selected value through the ordinary TOML owner. Its
-            // string is data, never a filename supplied to std::fs.
-            let value = reference
-                .as_ref()
-                .and_then(|entry| super::parse_toml_with_timestamps(&format!("value={entry}")).ok())
-                .and_then(|(value, _)| value.get("value").cloned());
-            let accepted = self
-                .assessment_inputs
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|input| Some(&input["reference"]) == value.as_ref());
-            dependencies.push(json!({"kind":"host_list","name":name,"agent":agent,"reference":value,
-                "status":if accepted.is_some(){"captured_adopted_input"}else{"trusted_adoption_required"},
-                "content_revision":accepted.map(|input| assessment_inputs_revision(&json!([input])))}));
-            let Some(accepted) = accepted else {
-                missing = true;
-                continue;
-            };
-            resolved_lists
-                .entry(name.clone())
-                .and_modify(|(_, scopes)| {
-                    if let (Some(scopes), Some(agent)) = (scopes.as_mut(), agent.as_ref()) {
-                        if !scopes.contains(agent) {
-                            scopes.push(agent.clone());
-                        }
-                    } else if agent.is_none() {
-                        *scopes = None;
-                    }
-                })
-                .or_insert_with(|| {
-                    (
-                        accepted.clone(),
-                        agent.as_ref().map(|agent| vec![agent.clone()]),
-                    )
-                });
-            let hosts = if let Some(agent) = &agent {
-                &mut document["agents"][agent]["hosts"]
-            } else {
-                &mut document["hosts"]
-            };
-            let hosts = hosts.as_table_like_mut().expect("referenced hosts");
-            hosts.remove(&host);
-            for entry in accepted["entries"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-            {
-                for member in [
-                    Some(entry),
-                    accepted["include_apex"]
-                        .as_bool()
-                        .unwrap_or(false)
-                        .then(|| entry.strip_prefix("*."))
-                        .flatten(),
-                ]
-                .into_iter()
-                .flatten()
-                {
-                    if !hosts.contains_key(member) {
-                        hosts.insert(member, config.clone());
-                    }
+        for (agent, hosts) in hosts {
+            for (host, config) in hosts.and_then(Value::as_object).into_iter().flatten() {
+                let Some(name) = host.strip_prefix('$') else {
+                    continue;
+                };
+                if super::host_expiry_ms(config).is_some_and(|deadline| now_ms >= deadline) {
+                    continue;
                 }
+                // A captured reference remains data. The shared list compiler
+                // uses these members without opening the reference as a file.
+                let value = values.get("lists").and_then(|lists| lists.get(name));
+                let accepted = self
+                    .assessment_inputs
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|input| Some(&input["reference"]) == value);
+                dependencies.push(json!({"kind":"host_list","name":name,"agent":agent,"reference":value,
+                    "status":if accepted.is_some(){"captured_adopted_input"}else{"trusted_adoption_required"},
+                    "content_revision":accepted.map(|input| assessment_inputs_revision(&json!([input])))}));
+                let Some(input) = accepted else {
+                    missing = true;
+                    continue;
+                };
+                let managed = serde_json::from_value(input["managed"].clone())
+                    .map_err(|_| invalid("captured managed list unavailable"))?;
+                let hosts = serde_json::from_value(input["entries"].clone())
+                    .map_err(|_| invalid("captured list entries unavailable"))?;
+                captured_lists.insert(
+                    name.to_owned(),
+                    super::HostList {
+                        path: std::path::PathBuf::from("/__safeyolo_assessment__/captured-list"),
+                        source: zeroize::Zeroizing::new(String::new()),
+                        hosts,
+                        managed,
+                        agents: None,
+                        references: Vec::new(),
+                    },
+                );
             }
         }
-        document.remove("lists");
-        let (authored, _) = super::parse_toml_with_timestamps(source)?;
         let (base, _) = super::parse_toml_with_timestamps(&self.disclosed_source)?;
-        for (name, check) in authored
+        for (name, check) in values
             .get("checks")
             .and_then(Value::as_object)
             .into_iter()
@@ -589,38 +529,15 @@ impl RetainedPolicySnapshot {
         if missing {
             return Ok((None, dependencies));
         }
-        let compiled_source = zeroize::Zeroizing::new(super::restore_large_toml_integers(
-            &document.to_string(),
-            &context,
-        ));
-        let (mut policy, _) = Policy::native_source_inputs(
-            &compiled_source,
+        let (policy, _) = Policy::native_source_inputs(
+            source,
             std::path::Path::new("/__safeyolo_assessment__/policy.toml"),
             registry,
             now_ms,
             None,
             false,
+            Some(&captured_lists),
         )?;
-        // Keep authored scope for authority and structural projections. Network
-        // rules retain the captured expansion compiled above.
-        let native = policy.native.as_mut().expect("native assessment");
-        native.authored = authored;
-        for (name, (input, agents)) in resolved_lists {
-            let managed = serde_json::from_value(input["managed"].clone())
-                .map_err(|_| invalid("captured managed list unavailable"))?;
-            let hosts = serde_json::from_value(input["entries"].clone())
-                .map_err(|_| invalid("captured list entries unavailable"))?;
-            policy.list_files.insert(
-                name,
-                super::HostList {
-                    path: std::path::PathBuf::from("/__safeyolo_assessment__/captured-list"),
-                    source: zeroize::Zeroizing::new(String::new()),
-                    hosts,
-                    managed,
-                    agents,
-                },
-            );
-        }
         Ok((Some(policy), dependencies))
     }
 

@@ -43,6 +43,32 @@ fn unavailable(error: impl std::fmt::Display) -> Refusal {
     }
 }
 
+#[cfg(unix)]
+pub(crate) fn protected_path_metadata(path: &Path) -> Result<fs::Metadata, Refusal> {
+    #[cfg(target_os = "linux")]
+    {
+        // virtiofs path attributes can disagree with an opened descriptor. Use
+        // the descriptor for access checks and the path only for identity.
+        // O_PATH observes metadata without requiring directory read access or
+        // opening a device/FIFO for I/O. O_NOFOLLOW pins a symlink itself.
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(path)
+            .map_err(unavailable)?;
+        let metadata = file.metadata().map_err(unavailable)?;
+        let observed = fs::symlink_metadata(path).map_err(unavailable)?;
+        require(
+            (metadata.dev(), metadata.ino()) == (observed.dev(), observed.ino()),
+            RefusalCode::Unavailable,
+            "protected path changed while opening it",
+        )?;
+        Ok(metadata)
+    }
+    #[cfg(not(target_os = "linux"))]
+    fs::symlink_metadata(path).map_err(unavailable)
+}
+
 /// Protect the path and its parents. A workload cannot replace target inputs by
 /// renaming a file in a writable parent, following a symlink or adding an alias.
 #[cfg(unix)]
@@ -55,7 +81,7 @@ pub(crate) fn protected(path: &Path, directory: bool) -> Result<PathBuf, Refusal
     )?;
     let uid = unsafe { libc::geteuid() };
     for parent in canonical.ancestors() {
-        let meta = fs::symlink_metadata(parent).map_err(unavailable)?;
+        let meta = protected_path_metadata(parent)?;
         require(
             (meta.uid() == 0 || meta.uid() == uid)
                 && (meta.mode() & 0o022 == 0 || meta.is_dir() && meta.mode() & 0o1000 != 0),
@@ -63,7 +89,7 @@ pub(crate) fn protected(path: &Path, directory: bool) -> Result<PathBuf, Refusal
             "configuration/state parents must prevent replacement by another account; writable shared parents require the sticky bit",
         )?;
     }
-    let meta = fs::symlink_metadata(path).map_err(unavailable)?;
+    let meta = protected_path_metadata(path)?;
     require(
         if directory {
             meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0
@@ -168,6 +194,10 @@ pub fn load(config: &Path, state: &Path) -> Result<Configuration, Refusal> {
 }
 
 pub fn command(args: Vec<String>) -> Result<(), Refusal> {
+    #[cfg(target_os = "linux")]
+    if crate::linux::rust_build::select_command(&args)? {
+        return Ok(());
+    }
     #[cfg(unix)]
     if crate::enrolment::command(&args)? {
         return Ok(());
@@ -178,16 +208,6 @@ pub fn command(args: Vec<String>) -> Result<(), Refusal> {
     if crate::https::command(&args)? {
         return Ok(());
     }
-    if args.as_slice() == ["--version"] {
-        println!(
-            "safeyolo-host-executor {} commit={} profile={} target={}",
-            env!("CARGO_PKG_VERSION"),
-            env!("SAFEYOLO_BUILD_REVISION"),
-            env!("SAFEYOLO_BUILD_PROFILE"),
-            env!("SAFEYOLO_HOST_EXECUTOR_TARGET"),
-        );
-        return Ok(());
-    }
     if args.as_slice() == ["--help"] || args.is_empty() {
         println!(
             "Usage: safeyolo-host-executor <check|serve|status> --config ABSOLUTE_JSON --state ABSOLUTE_DIRECTORY\nsafeyolo-host-executor enrol --request-base64 PREPARED_PUBLIC_REQUEST --directory PRIVATE_CONTROL_DIRECTORY [--serve] (Unix)\nsafeyolo-host-executor tls-create --name DNS_NAME --directory PRIVATE_DIRECTORY\nsafeyolo-host-executor key-create --directory PRIVATE_DIRECTORY\nsafeyolo-host-executor starter --root ABSOLUTE_DIRECTORY --service FIXED_SERVICE --output NEW_PACKAGE_JSON [--credential WINDOWS_WORKLOAD_CREDENTIAL]\nsafeyolo-host-executor scopes --package JSON --selection JSON --output NEW_SCOPES_JSON\nsafeyolo-host-executor prepare-issuer --settings JSON --output NEW_ISSUERS_JSON\nsafeyolo-host-executor prepare --settings JSON --output NEW_CONFIG_JSON\nsafeyolo-host-executor demo --directory NEW_SYNTHETIC_DIRECTORY\nsafeyolo-host-executor inspect --root ABSOLUTE_PATH --kind directory|content --limit COUNT_OR_BYTES\n\ncheck validates the complete adopted target without running its programs.\nThe selected state directory must exist, be private and owned by this account.\nRequired enforcement that the selected backend cannot apply is refused.\nAn adopted https listener serves the same signed protocol on Linux, macOS and Windows. tls-create writes target.pem and target-key.pem without granting any issuer access.\nstarter binds shipped examples to actual executable hashes, account and selected paths. prepare combines that package with explicit target settings; absent issuers and ceilings grant no access. Neither executes a package program."
@@ -195,6 +215,10 @@ pub fn command(args: Vec<String>) -> Result<(), Refusal> {
         #[cfg(unix)]
         println!(
             "serve uses STATE/control.sock for the shared signed HTTP routes.\nLinux requires pinned bubblewrap and delegated cgroup v2 memory/pids controls, with permission to place jobs from the executor's current cgroup.\nmacOS requires Seatbelt and explicit broader memory and executor_restart authority; a controller crash can leave work running until recovery. Multi-process operations also require broader processes authority, launchd and macOS 14.4 or later. Their kernel coalition retains descendants across fork/exec, posix_spawn and group/session changes. Process count and memory are polled. Cancellation and restart use generation-bound signals and release concurrency after coalition quiescence; prior effects remain uncertain."
+        );
+        #[cfg(target_os = "linux")]
+        println!(
+            "artifact-select --root ADOPTED_ARTIFACT_ROOT --key SHA256 --index NUMBER --output FIXED_TEST_PATH copies verified bytes for a separately bounded test operation. Gateway callers need the adopted artifact-selection and test code classes; this helper grants no path authority."
         );
         #[cfg(windows)]
         println!(
@@ -412,30 +436,18 @@ pub(crate) fn connection(
             std::thread::spawn(move || {
                 #[cfg(windows)]
                 let _executing = executing;
-                // Admission does not freeze an issuer's authority for a later
-                // dispatch. Reload the protected owners immediately before
-                // begin reauthenticates the retained original request.
-                match load_selected(&config, &state, &original) {
-                    Ok(current) => {
-                        let mut protected = vec![config, state];
-                        if let Some(https) = &current.https {
-                            protected
-                                .extend([https.certificate.clone(), https.private_key.clone()]);
-                        }
-                        if let Err(error) =
-                            current
-                                .native
-                                .execute(&current.target, ledger, &job_id, &protected)
-                        {
-                            eprintln!("{job_id}: {error}");
-                        }
-                    }
-                    Err(error) => {
-                        match ledger.lock() {
-                            Ok(mut ledger) => {
+                if let Err(error) = dispatch(&config, &state, &original, ledger.clone(), &job_id) {
+                    if let Ok(mut ledger) = ledger.lock() {
+                        if let Ok(receipt) = ledger.observe(&job_id) {
+                            if matches!(receipt.state, JobState::Admitted | JobState::Queued) {
+                                let next = if receipt.cancellation_requested {
+                                    JobState::Cancelled
+                                } else {
+                                    JobState::Failed
+                                };
                                 if let Err(record_error) = ledger.finish(
                                     &job_id,
-                                    JobState::Failed,
+                                    next,
                                     true,
                                     now(),
                                     format!("no process launched: {error}"),
@@ -443,10 +455,9 @@ pub(crate) fn connection(
                                     eprintln!("{job_id}: {record_error}");
                                 }
                             }
-                            Err(lock_error) => eprintln!("{job_id}: {lock_error}"),
                         }
-                        eprintln!("{job_id}: {error}");
                     }
+                    eprintln!("{job_id}: {error}");
                 }
             });
         }
@@ -463,6 +474,91 @@ pub(crate) fn connection(
     write!(output, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).map_err(unavailable)?;
     output.write_all(&body).map_err(unavailable)?;
     output.flush().map_err(unavailable)
+}
+
+fn dispatch(
+    config: &Path,
+    state: &Path,
+    original: &Configuration,
+    ledger: Arc<Mutex<Ledger>>,
+    job_id: &str,
+) -> Result<(), Refusal> {
+    #[cfg(target_os = "linux")]
+    let mut staged = None;
+    loop {
+        // Refresh protected policy at every pending check and immediately before
+        // begin reauthenticates the original signed request. A lost connection
+        // never releases the process owner's reservation.
+        let current = load_selected(config, state, original)?;
+        let mut protected = vec![config.to_owned(), state.to_owned()];
+        if let Some(https) = &current.https {
+            protected.extend([https.certificate.clone(), https.private_key.clone()]);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let NativeRuntime::Linux(runtime) = &current.native;
+            if let Some(build) = &runtime.rust_build {
+                let receipt = ledger.lock().map_err(unavailable)?.observe(job_id)?;
+                if receipt.prepared.invocation.operation_id == build.operation_id {
+                    ledger.lock().map_err(unavailable)?.queued_authorized(
+                        &current.target,
+                        job_id,
+                        now(),
+                    )?;
+                    if staged.is_none() {
+                        staged = Some(build.stage(
+                            &current.target.package.operations[&build.operation_id],
+                            &receipt,
+                        )?);
+                        continue;
+                    }
+                    let staged = staged.as_ref().expect("staged build");
+                    if let Some(cached) = build.cached(staged)? {
+                        ledger.lock().map_err(unavailable)?.complete_cached(
+                            &current.target,
+                            job_id,
+                            cached,
+                            now(),
+                        )?;
+                        build.discard_snapshot(staged)?;
+                        return Ok(());
+                    }
+                    let started = ledger.lock().map_err(unavailable)?.begin_queued(
+                        &current.target,
+                        job_id,
+                        now(),
+                    )?;
+                    if let Some(receipt) = started {
+                        protected.extend([build.snapshots.clone(), build.artifacts.clone()]);
+                        let result = build.execute(
+                            runtime,
+                            &current.target,
+                            ledger.clone(),
+                            receipt,
+                            staged,
+                            &protected,
+                        );
+                        if ledger
+                            .lock()
+                            .map_err(unavailable)?
+                            .observe(job_id)?
+                            .native
+                            .as_ref()
+                            .is_some_and(|n| n.processes_stopped)
+                        {
+                            build.discard_snapshot(staged)?;
+                        }
+                        return result;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+            }
+        }
+        return current
+            .native
+            .execute(&current.target, ledger, job_id, &protected);
+    }
 }
 
 fn load_selected(
@@ -739,6 +835,147 @@ fn request(stream: &mut impl Read, max: u64) -> Result<(String, Vec<u8>), Refusa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    fn protected_root() -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!(
+            "host-protected-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        root.canonicalize().unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn protected_paths_preserve_private_modes_links_and_types() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let root = protected_root();
+        let state = root.join("state");
+        fs::create_dir(&state).unwrap();
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+        let config = root.join("config.json");
+        fs::write(&config, b"{}").unwrap();
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(protected(&state, true).unwrap(), state);
+        assert_eq!(protected(&config, false).unwrap(), config);
+        assert!(protected(&state, false).is_err());
+        assert!(protected(&config, true).is_err());
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o710)).unwrap();
+        assert!(protected(&state, true).is_err());
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(protected(&state, true).is_err());
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o1777)).unwrap();
+        assert!(protected(&state, true).is_ok());
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::hard_link(&config, root.join("config-alias.json")).unwrap();
+        assert!(protected(&config, false).is_err());
+        fs::remove_file(root.join("config-alias.json")).unwrap();
+        symlink(&state, root.join("state-link")).unwrap();
+        assert!(protected(&root.join("state-link"), true).is_err());
+        symlink(&root, root.join("parent-link")).unwrap();
+        assert!(protected(&root.join("parent-link/state"), true).is_err());
+        assert!(protected(&config, false).is_ok());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a C compiler for controlled path-versus-descriptor metadata"]
+    fn protected_paths_use_descriptor_attributes_when_path_owner_differs() {
+        // Opening a directory can refresh virtiofs path attributes. Keep path
+        // ownership stale through both real callers without changing the filesystem.
+        if let Some(path) = std::env::var_os("SAFEYOLO_TEST_PATH_METADATA") {
+            let path = PathBuf::from(path);
+            let observed = fs::symlink_metadata(&path).unwrap();
+            let opened = fs::File::open(&path).unwrap().metadata().unwrap();
+            assert_ne!(observed.uid(), opened.uid());
+            if std::env::var_os("SAFEYOLO_TEST_PATH_INODE_MISMATCH").is_some() {
+                assert_ne!(observed.ino(), opened.ino());
+                assert!(
+                    protected(&path, true)
+                        .unwrap_err()
+                        .message
+                        .contains("protected path changed while opening it")
+                );
+            } else {
+                assert_eq!(observed.ino(), opened.ino());
+                assert_eq!(observed.dev(), opened.dev());
+                protected(&path, true).unwrap();
+                let ledger = Ledger::open(
+                    &path,
+                    "fixture",
+                    LedgerLimits {
+                        jobs: 1,
+                        mutation_records: 2,
+                        output_bytes: 4096,
+                        database_bytes: 128 * 1024,
+                        request_bytes: 4096,
+                    },
+                )
+                .unwrap();
+                drop(ledger);
+                // Every path observation remains stale. No lookup refresh is
+                // needed for either the path guard or the ledger to validate.
+                assert_ne!(fs::symlink_metadata(&path).unwrap().uid(), opened.uid());
+            }
+            return;
+        }
+        use std::{os::unix::fs::PermissionsExt, process::Command};
+        let root = protected_root();
+        let state = root.join("state");
+        fs::create_dir(&state).unwrap();
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+        let library = root.join("path-metadata.so");
+        let compilation = Command::new("cc")
+            .args(["-shared", "-fPIC", "-Wall", "-Wextra", "-Werror"])
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/path_metadata.c"
+            ))
+            .arg("-o")
+            .arg(&library)
+            .arg("-ldl")
+            .output()
+            .unwrap();
+        assert!(
+            compilation.status.success(),
+            "{}",
+            String::from_utf8_lossy(&compilation.stderr)
+        );
+        for mismatch in [false, true] {
+            let mut child = Command::new(std::env::current_exe().unwrap());
+            child
+                .args([
+                    "--exact",
+                    "server::tests::protected_paths_use_descriptor_attributes_when_path_owner_differs",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env("LD_PRELOAD", &library)
+                .env("SAFEYOLO_TEST_PATH_METADATA", &state)
+                .env_remove("SAFEYOLO_TEST_PATH_INODE_MISMATCH");
+            if mismatch {
+                child.env("SAFEYOLO_TEST_PATH_INODE_MISMATCH", "1");
+            }
+            let output = child.output().unwrap();
+            assert!(
+                output.status.success(),
+                "inode mismatch={mismatch}: {}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn bounded_http_framing_preserves_signed_bytes_and_rejects_ambiguous_lengths() {
         let data = b"POST /v1/host-execution/job HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}";

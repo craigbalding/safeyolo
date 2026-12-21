@@ -141,6 +141,8 @@ pub struct PdpDecision {
     pub reason_codes: Vec<&'static str>,
     pub required_checks: Vec<&'static str>,
     pub budget_remaining: Option<u64>,
+    #[serde(skip)]
+    pub exhausted_budget: Option<safeyolo_policy::ExhaustedBudget>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -585,6 +587,10 @@ impl NetworkGuard {
                 )
             }
         };
+        let mut details = details;
+        if let Some(budget) = output.pdp.as_ref().and_then(|pdp| pdp.exhausted_budget) {
+            details["budget"] = json!(budget);
+        }
         let intent = audit(
             request,
             if block { decision } else { AuditDecision::Warn },
@@ -680,6 +686,7 @@ fn evaluate_policy(
             reason_codes: vec!["INTERNAL_PIPELINE_PROBE"],
             required_checks: vec![],
             budget_remaining: None,
+            exhausted_budget: None,
         };
     }
     let decision = match policy.evaluate_for_run(
@@ -727,6 +734,7 @@ fn evaluate_policy(
         reason_codes: codes,
         required_checks: vec!["rate_limit"],
         budget_remaining: decision.budget_remaining,
+        exhausted_budget: decision.exhausted_budget,
     }
 }
 fn pdp_error(reason: String) -> PdpDecision {
@@ -736,6 +744,7 @@ fn pdp_error(reason: String) -> PdpDecision {
         reason_codes: vec!["PDP_ERROR", "INTERNAL_ERROR"],
         required_checks: vec![],
         budget_remaining: None,
+        exhausted_budget: None,
     }
 }
 
@@ -771,7 +780,6 @@ struct UnicodeData {
     unknown: u16,
     scripts: Vec<(u32, u32, u16)>,
     confusables: Vec<(u32, u32)>,
-    safe: Vec<(u32, u32)>,
 }
 fn unicode() -> &'static UnicodeData {
     static DATA: OnceLock<UnicodeData> = OnceLock::new();
@@ -780,11 +788,7 @@ fn unicode() -> &'static UnicodeData {
             .expect("validated generated Unicode tables")
     })
 }
-fn contains(ranges: &[(u32, u32)], character: char) -> bool {
-    let point = character as u32;
-    let index = ranges.partition_point(|(low, _)| *low <= point);
-    index > 0 && point <= ranges[index - 1].1
-}
+use safeyolo_audit_log::unicode_range_contains as contains;
 fn alias(character: char) -> u16 {
     let data = unicode();
     let point = character as u32;
@@ -817,38 +821,8 @@ pub fn dangerous_domain(domain: &str) -> bool {
     mixed && confusable
 }
 
-/// Shipped audit_schema.sanitize_for_log for string inputs and max_len=200.
-pub fn sanitize(value: &str) -> String {
-    sanitize_with_limit(value, 200)
-}
-
-/// Reuse the source sanitizer for report fields with explicit display lengths.
-pub(crate) fn sanitize_with_limit(value: &str, max_len: usize) -> String {
-    static ANSI: OnceLock<regex::Regex> = OnceLock::new();
-    let ansi = ANSI.get_or_init(|| regex::Regex::new(r"\x1b\[[0-9;]*[a-zA-Z]").unwrap());
-    let value = ansi.replace_all(value, "?");
-    let mut output = String::new();
-    let mut count = 0;
-    let mut previous = None;
-    for character in value.chars() {
-        let safe = if contains(&unicode().safe, character) {
-            character
-        } else {
-            '?'
-        };
-        if safe == '?' && previous == Some('?') {
-            continue;
-        }
-        if count == max_len {
-            output.push_str("...");
-            break;
-        }
-        output.push(safe);
-        count += 1;
-        previous = Some(safe);
-    }
-    output
-}
+pub use safeyolo_audit_log::sanitize;
+pub(crate) use safeyolo_audit_log::sanitize_with_limit;
 
 #[cfg(test)]
 mod tests {
@@ -858,6 +832,8 @@ mod tests {
     #[ignore = "requires existing Python production environment; set SAFEYOLO_POLICY_PYTHON"]
     fn unicode_tables_match_every_python_scalar() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
             .parent()
             .unwrap();
         let python =
@@ -896,7 +872,7 @@ print(json.dumps({'sha256':hashlib.sha256(payload).hexdigest(),'count':count}))
         for character in (0..=0x10ffff).filter_map(char::from_u32) {
             payload.extend_from_slice(&alias(character).to_le_bytes());
             payload.push(u8::from(contains(&unicode().confusables, character)));
-            payload.push(u8::from(contains(&unicode().safe, character)));
+            payload.push(u8::from(safeyolo_audit_log::unicode_safe(character)));
             count += 1;
         }
         let digest = ring::digest::digest(&ring::digest::SHA256, &payload)
@@ -910,3 +886,7 @@ print(json.dumps({'sha256':hashlib.sha256(payload).hexdigest(),'count':count}))
         );
     }
 }
+
+#[cfg(test)]
+#[path = "../component-tests/runtime/network_trace.rs"]
+mod trace_tests;

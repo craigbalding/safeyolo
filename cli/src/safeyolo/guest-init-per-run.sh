@@ -146,13 +146,16 @@ echo 'export HOME=/home/agent' >> /etc/profile.d/safeyolo-proxy.sh
 # UDS on Linux/gVisor (directory-mounted /safeyolo/proxy/proxy.sock, via
 # gVisor --host-uds=open) or vsock on macOS (port 1080 on the VM helper).
 #
-# Runs unconditionally: if neither transport is available, the forwarder
-# logs the reason and exits -- harmless on agents still using the legacy
-# veth/feth path. Runs as daemon; stderr lands on console for diagnostics.
-# Not blocking: guest-init continues even if the forwarder fails to start.
+# Linux relay observations go to the host-mounted status directory. Init
+# continues while the forwarder binds and accepts connections.
 # --------------------------------------------------------------------------
 if [ -x /safeyolo/guest-proxy-forwarder ]; then
-    setsid nohup /safeyolo/guest-proxy-forwarder >/dev/console 2>&1 </dev/null &
+    if [ -n "${SAFEYOLO_RELAY_RUN_ID:-}" ]; then
+        # Inherit the Linux boot log opened by PID 1 before dropping privileges.
+        setsid nohup /safeyolo/guest-proxy-forwarder </dev/null &
+    else
+        setsid nohup /safeyolo/guest-proxy-forwarder >/dev/console 2>&1 </dev/null &
+    fi
     echo "[per-run] started guest-proxy-forwarder (pid=$!)" > /dev/console 2>/dev/null || true
 fi
 

@@ -24,6 +24,7 @@ Include command output or behavior deltas only when the diff can't convey them.
 
 <!--
 How this was tested. Commands run, checks that passed, manual steps. If verification is impossible or wasn't done, say so plainly.
+For a change that needs a binary, follow docs/DEVELOPERS.md#review-evidence.
 -->
 
 ## Related

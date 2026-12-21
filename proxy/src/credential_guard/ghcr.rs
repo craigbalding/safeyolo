@@ -68,15 +68,7 @@ impl CredentialGuard {
             matches!(
                 name,
                 "authorization" | "proxy-authorization" | "cookie" | "cookie2" | "trailer"
-            ) || snapshot
-                .auth_headers
-                .iter()
-                .any(|auth| auth.eq_ignore_ascii_case(name))
-                || snapshot.rules.iter().any(|rule| {
-                    rule.headers
-                        .iter()
-                        .any(|auth| auth.eq_ignore_ascii_case(name))
-                })
+            ) || snapshot.is_credential_header(name)
         }) {
             return Ok(None);
         }

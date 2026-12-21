@@ -106,7 +106,7 @@ pub(crate) fn assess_current(
     grants: &[Grant],
     current: Option<&Policy>,
 ) -> Result<Value, Error> {
-    if candidate.definition_version != env!("SAFEYOLO_DEFINITION_VERSION") {
+    if candidate.definition_version != crate::definition_version() {
         return Err("definition version changed; discover installed definitions again".into());
     }
     if candidate.source.len() > MAX_SOURCE_BYTES {
@@ -120,6 +120,7 @@ pub(crate) fn assess_current(
         grants,
         current,
         &materialized,
+        None,
     )
 }
 
@@ -132,6 +133,7 @@ pub(crate) fn assess_materialized(
     grants: &[Grant],
     current: Option<&Policy>,
     materialized: &str,
+    proposed_registry: Option<Arc<crate::services::Registry>>,
 ) -> Result<Value, Error> {
     // The guest boundary preserved host-held values, or the human explicitly
     // selected prior source. Keep literals out of compiler/projection inputs.
@@ -148,9 +150,9 @@ pub(crate) fn assess_materialized(
     let now = crate::policy::current_time_ms();
     let (before,base_dependencies) = snapshot.compile_assessment(base,registry.clone(),now)
         .map_err(|_| "approved base could not be compiled with the retained inputs; no additional input was loaded")?;
-    let (after,dependencies) = snapshot.compile_assessment(&source,registry.clone(),now)
+    let (after,dependencies) = snapshot.compile_assessment(&source,proposed_registry.clone().or_else(||registry.clone()),now)
         .map_err(|_| "candidate rejected by the installed native policy compiler; no additional input was loaded")?;
-    let mut result = json!({"revision":env!("SAFEYOLO_DEFINITION_VERSION"),
+    let mut result = json!({"revision":crate::definition_version(),
         "candidate_revision":crate::policy::snapshot::source_revision(&candidate.source),
         "base":snapshot.reference(),"dependencies":dependencies,"base_dependencies":base_dependencies,
         "structural_changes":structural,"configured_agents":configured_agents,"exact_diff":{"before":snapshot.disclosed_source,"after":source,
@@ -244,11 +246,25 @@ pub(crate) fn assess_materialized(
             .map(|(name, definition)| (name, crate::approvals::pending::digest(&definition.raw)))
             .collect::<std::collections::BTreeMap<_, _>>()
     });
+    if let Some(proposed) = proposed_registry {
+        result["proposed_service_definitions"] = json!(
+            proposed
+                .services
+                .iter()
+                .filter(|(name, _)| pairs.iter().any(|(_, service)| service == *name))
+                .map(|(name, definition)| (
+                    name,
+                    crate::approvals::pending::digest(&definition.raw)
+                ))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        );
+        result["limitations"].as_array_mut().expect("assessment limits").push(json!("The after view includes proposed service definitions. Their annotations and effects remain candidate data until the service owner adopts them. No definition, policy or access was activated."));
+    }
     result["input_identity"] = json!({"candidate":result["candidate_revision"],
         "base":snapshot.metadata["saved_source_revision"],"captured_inputs":crate::policy::snapshot::assessment_inputs_revision(&snapshot.assessment_inputs),
         "temporary_grants":crate::approvals::pending::digest(&json!(relevant_grants)),"adopted_definitions":definitions,
         "analysis":crate::approvals::pending::digest(&json!([result["effective"],result["network"],result["authority"],result["services"],result["host_operations"],result["dependencies"],result["configured_agents"]])),
-        "definition_version":env!("SAFEYOLO_DEFINITION_VERSION")});
+        "definition_version":crate::definition_version()});
     result["assessment_id"] = json!(crate::approvals::pending::digest(&result["input_identity"]));
     result["summary"] = json!(format!(
         "{} authored changes; inspect the effective authority, affected identities, lifetime, persistent effects and unknowns before a decision. No approval was submitted.",
