@@ -1175,7 +1175,7 @@ settings. The test creates owned loopback endpoints and a temporary isolated
 SafeYOLO proxy. It starts no native operation or virtual machine:
 
 ```sh
-scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml --test host_execution -- --nocapture
+scripts/cargo_with_space.sh test -p safeyolo-proxy-runtime --locked --manifest-path proxy/Cargo.toml --test host_execution -- --nocapture
 ```
 
 The same signed client discovers, proposes, invokes, recovers a simulated lost

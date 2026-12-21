@@ -23,6 +23,8 @@ REPOSITORY = "craigbalding/safeyolo"
 GUEST_REPOSITORY = "ghcr.io/craigbalding/safeyolo-guest"
 HOST_WORKFLOW = ".github/workflows/proxy-rust.yml"
 GUEST_WORKFLOW = ".github/workflows/guest-oci.yml"
+QUARANTINE_SECONDS = 172800
+SMOKE_TYPE = "application/vnd.safeyolo.guest.smoke.v1+json"
 STAGING_TYPE = "application/vnd.safeyolo.guest.staging.v1+json"
 PLATFORMS = ("linux-amd64", "linux-arm64", "darwin-arm64")
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +34,9 @@ INPUT_PRODUCER_JOB_NAMES = {
     HOST_WORKFLOW: {
         "storage-components": ("Flow store and request trace contracts",),
         "focused-pr": ("Native platform validation (Ubuntu)",),
+        "focused-pr-build": ("Build native Linux inputs (Ubuntu)",),
         "macos-pr": ("Relevant macOS platform checks",),
+        "macos-pr-build": ("Native macOS host and Coord contracts",),
         "policy-control": ("Affected proxy control contracts",),
         "project-contracts": ("Project contracts",),
         "coord-client": ("Coord client contracts (ubuntu-24.04)", "Coord client contracts (macos-latest)"),
@@ -572,7 +576,12 @@ def verify_producer(producer: dict, source: str, workflow: str, branch: str,
     if "job_id" in producer:
         selected = [job for job in jobs if job["id"] == producer["job_id"]]
     elif "job_name" in producer:
-        selected = [job for job in jobs if job["name"] == producer["job_name"]]
+        names = (producer["job_name"],) if isinstance(producer["job_name"], str) else tuple(producer["job_name"])
+        selected = []
+        for candidate in names:
+            selected = [job for job in jobs if job["name"] == candidate]
+            if selected:
+                break
     else:
         # GITHUB_JOB records the YAML key. The Actions jobs response reports
         # the display name for producers that set one explicitly.
@@ -695,7 +704,7 @@ def reuse_runsc(directory: Path, branch: str) -> bool:
             job_name = "guest-inputs (amd64) / build"
             expected.add("Prepare the complete patched gVisor runtime")
         elif run["event"] == "push" and run["conclusion"] == "success":
-            job_name = "Native platform validation (Ubuntu)"
+            job_name = ("Build native Linux inputs (Ubuntu)", "Native platform validation (Ubuntu)")
             expected.add("Qualify the packaged patched gVisor runtime")
         else:
             continue
@@ -898,7 +907,7 @@ def reuse_native_input(directory: Path, identity: dict, branch: str, *, require_
         if not runtime_only:
             producer = {"repository": REPOSITORY, "workflow": run["path"], "run_id": run["id"],
                         "run_attempt": run["run_attempt"],
-                        "job_name": ("Native platform validation (Ubuntu)" if run["event"] == "push" else
+                        "job_name": (("Build native Linux inputs (Ubuntu)", "Native platform validation (Ubuntu)") if run["event"] == "push" else
                                      f"guest-inputs ({platform.rsplit('-', 1)[1]}) / "
                                      + ("macos-host" if platform == "darwin-arm64" else "build"))}
             artifact_job = successful_input_producer(producer, source, branch,
@@ -1022,6 +1031,54 @@ def staging_receipt(index: dict, source: str) -> dict | None:
             "receipt_manifest": descriptor, "receipt_blob": public_descriptor(layers[0])}
 
 
+def document(index: dict, kind: str, attachment: dict, *, include_attachment: bool = False) -> dict:
+    descriptor, value = manifest(f"{GUEST_REPOSITORY}@{digest(attachment['digest'])}")
+    if value["artifactType"] != kind or any(value["subject"].get(key) != index[key] for key in ("digest", "size", "mediaType")):
+        raise ValueError("receipt is not bound to the selected index")
+    layers = [row for row in value["layers"] if row["mediaType"] == kind]
+    if len(layers) != 1:
+        raise ValueError("attachment must contain one receipt")
+    raw = capture("oras", "blob", "fetch", "--output", "-",
+                            f"{GUEST_REPOSITORY}@{digest(layers[0]['digest'])}")
+    verify_bytes(raw, layers[0])
+    if include_attachment:
+        return {"attachment": descriptor, "manifest": value, "receipt": json.loads(raw), "receipt_text": raw.decode("utf-8")}
+    return json.loads(raw)
+
+
+def referrers(index: dict, kind: str) -> list[dict]:
+    result = json.loads(capture("oras", "discover", "--format", "json", "--depth", "1", "--artifact-type", kind,
+                                f"{GUEST_REPOSITORY}@{index['digest']}"))
+    return result["referrers"]
+
+
+def records(index: dict, kind: str, *, include_attachment: bool = False) -> list[dict]:
+    return [document(index, kind, row, include_attachment=include_attachment) for row in referrers(index, kind)]
+
+
+def validate_stage(candidate: dict, default_branch: str, now: datetime) -> datetime:
+    staged = utc(candidate["staged_at"])
+    if staged > now:
+        raise ValueError("verified staging time is in the future")
+    job = verify_producer(candidate["producer"], candidate["source_revision"], GUEST_WORKFLOW, default_branch)
+    if not utc(job["started_at"]) <= staged <= utc(job["completed_at"]):
+        raise ValueError("staging time is outside its successful producer job")
+    return staged
+
+
+def newest_eligible(candidates: list[tuple[dict, dict]], default_branch: str, now: datetime) -> dict | None:
+    # Newer quarantined candidates never reset an earlier candidate's clock.
+    for candidate, _ in sorted(candidates, key=lambda row: (utc(row[0]["staged_at"]), row[0]["index"]["digest"]), reverse=True):
+        staged = utc(candidate["staged_at"])
+        if staged > now:
+            raise ValueError("verified staging time is in the future")
+        if (now - staged).total_seconds() < QUARANTINE_SECONDS:
+            continue
+        validate_stage(candidate, default_branch, now)
+        return candidate
+    return None
+
+
 def staged_guest_candidates(compatibility: str, explicit: str | None) -> tuple[list[tuple[dict, dict]], list[str]]:
     """Discover immutable receipt identities and times before looking up producers."""
     references = [f"{GUEST_REPOSITORY}@{digest(explicit)}"] if explicit else [
@@ -1055,8 +1112,37 @@ def staged_guest_candidates(compatibility: str, explicit: str | None) -> tuple[l
     return candidates, unstaged
 
 
-def select_guest(compatibility: str, platform: str, branch: str, explicit: str | None) -> dict:
+def smoke_retry(candidates: list[tuple[dict, dict]], platform: str, branch: str,
+                controller: str, host_revision: str) -> dict | None:
+    """Bound eligible retries by controller and host source revisions on this platform."""
+    candidate = newest_eligible(candidates, branch, datetime.now(UTC))
+    if candidate is None:
+        return None
+    evidence = records(candidate["index"], SMOKE_TYPE)
+    if any(row["schema"] != "safeyolo.guest-smoke/v1"
+           or row["index_digest"] != candidate["index"]["digest"] for row in evidence):
+        raise ValueError("smoke receipt identity differs")
+    evidence = [row for row in evidence if row["platform"] == platform]
+    if not evidence:
+        return candidate
+    latest = max(evidence, key=lambda row: utc(row["finished_at"]))
+    if latest["result"] == "passed":
+        return None
+    if latest["result"] != "failed":
+        raise ValueError("smoke receipt result is invalid")
+    if any(row.get("controller_revision") == controller
+           and row.get("host", {}).get("source_revision") == host_revision
+           and row.get("host", {}).get("platform") == platform for row in evidence):
+        return None
+    return candidate
+
+
+def select_guest(compatibility: str, platform: str, branch: str, explicit: str | None,
+                 *, retry_inputs: tuple[str, str] | None = None) -> dict:
     candidates, unstaged = staged_guest_candidates(compatibility, explicit)
+    retry = smoke_retry(candidates, platform, branch, *retry_inputs) if retry_inputs and not explicit else None
+    if retry:
+        candidates = [row for row in candidates if row[0]["index"] == retry["index"]]
     for selected, value in sorted(candidates, key=lambda item: (utc(item[0]["staged_at"]), item[0]["index"]["digest"]), reverse=True):
         try:
             job = verify_producer(selected["producer"], selected["source_revision"], GUEST_WORKFLOW, branch,
@@ -1074,7 +1160,8 @@ def select_guest(compatibility: str, platform: str, branch: str, explicit: str |
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
             reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
             raise ValueError(f"selected guest {selected['index']['digest']}: {reason}") from exc
-        return {**selected, **child, "uncompleted_indexes": unstaged}
+        return {**selected, **child, "uncompleted_indexes": unstaged,
+                "selection_reason": "eligible-retry" if retry else "explicit" if explicit else "newest-staged"}
     raise ValueError("no compatible guest has a trusted completed-staging receipt; #1104 staging input is required")
 
 
@@ -1136,7 +1223,7 @@ def download_guest_archive(selection: dict, directory: Path) -> None:
 
 
 def select(directory: Path, platform: str, host_run: int | None = None, guest_index: str | None = None,
-           *, download_guest: bool = False) -> dict:
+           *, download_guest: bool = False, retry_eligible: bool = False) -> dict:
     directory.mkdir(parents=True, exist_ok=False)
     report = {"schema": "safeyolo.blackbox-inputs/v1", "status": "selecting", "platform": platform,
               "selected_at": datetime.now(UTC).isoformat(), "stage": "default-branch"}
@@ -1167,7 +1254,12 @@ def select(directory: Path, platform: str, host_run: int | None = None, guest_in
             raise ValueError("host build timestamp is in the future")
         report["stage"] = "guest-selection"
         save()
-        report["guest"] = select_guest(host["compatibility"], platform, branch, guest_index)
+        retry = {}
+        if retry_eligible and not guest_index:
+            if not report["controller_revision"]:
+                raise ValueError("eligible smoke retry requires a clean controller revision")
+            retry["retry_inputs"] = (report["controller_revision"], host["source_revision"])
+        report["guest"] = select_guest(host["compatibility"], platform, branch, guest_index, **retry)
         if utc(report["guest"]["staged_at"]) > datetime.now(UTC):
             raise ValueError("guest staging timestamp is in the future")
         if download_guest:
@@ -1192,6 +1284,7 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True, help="New blackbox selection directory, or CI executable directory")
     parser.add_argument("--host-run", type=int, help="Exact trusted default-branch producer run, instead of newest build")
     parser.add_argument("--guest-index", help="Exact staged index, instead of newest completed compatible staging")
+    parser.add_argument("--retry-eligible", action="store_true", help="Use the daily slot once per controller and host source revision on this platform for missing or failed eligible smoke")
     parser.add_argument("--download-guest-archive", action="store_true", help="Also retain the exact platform archive for offline hardware execution")
     parser.add_argument("--native-input", choices=("host", "guest", "guest-oci-verifier", "coord", "coord-pair", "proxy", "policy-proxy"), help="Reuse exact-source CI executables instead of selecting installed blackbox inputs")
     parser.add_argument("--reuse-runsc", action="store_true", help="Reuse a matching Linux AMD64 test runtime")
@@ -1225,7 +1318,7 @@ def main() -> int:
                     output.write(f"reused={str(reused).lower()}\n")
             return 0
         report = select(args.output.resolve(), args.platform, args.host_run, args.guest_index,
-                        download_guest=args.download_guest_archive)
+                        download_guest=args.download_guest_archive, retry_eligible=args.retry_eligible)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, zipfile.BadZipFile, tarfile.TarError) as exc:
         parser.exit(2, f"Artifact selection failed: {exc if isinstance(exc, ValueError) else type(exc).__name__}\n")
     print(json.dumps(report, indent=2))

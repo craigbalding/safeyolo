@@ -11,7 +11,9 @@ proxy does not refresh sources. Restart resumes the saved retry deadlines and
 accepted data.
 
 Sources supply membership evidence. Rules in `policy.toml` assign the effect.
-No source is enabled by default. In particular, ad and tracker blocking is an
+`init` enables no source. The recommended first-use choice in
+[policy setup](policy-setup.md) selects the existing HaGeZi threat feed.
+In particular, ad and tracker blocking is an
 optional workload choice. Absence from a list does not establish that a host is
 safe. Accepted snapshots support both local-list host rules and the shared
 [named-check evaluator](policy-checks.md). The downloader assigns no rule

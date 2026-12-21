@@ -1401,6 +1401,9 @@ fn prepare(root: &Path, args: &[String], applied: &mut Vec<String>) -> Result<Se
         runsc: destination,
         runsc_origin: origin.into(),
         apparmor_profile: apparmor.then_some(name),
+        worker_cgroup: crate::native_config::host_settings()?
+            .linux
+            .and_then(|s| s.worker_cgroup),
     })
 }
 
@@ -1464,6 +1467,10 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<(), Error> {
                 document["linux"]["runsc_origin"] = toml_edit::value(&settings.runsc_origin);
                 if let Some(profile) = &settings.apparmor_profile {
                     document["linux"]["apparmor_profile"] = toml_edit::value(profile);
+                }
+                if let Some(path) = &settings.worker_cgroup {
+                    document["linux"]["worker_cgroup"] =
+                        toml_edit::value(path.to_str().ok_or("worker cgroup path is not UTF-8")?);
                 }
                 let output = rest
                     .windows(2)

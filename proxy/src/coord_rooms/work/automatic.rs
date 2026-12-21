@@ -106,7 +106,11 @@ pub(crate) fn configuration(
         prepared.runtime.policy.clone()
     } else {
         files
-            .map(|(_, path)| Policy::from_native_path(path).map(Arc::new))
+            .map(|(root, path)| {
+                let mut policy = Policy::from_native_path(path)?;
+                policy.set_identity_root(root.to_owned());
+                Ok::<_, crate::Error>(Arc::new(policy))
+            })
             .transpose()
             .map_err(|e| WorkError(503, format!("work binding policy unavailable: {e}")))?
     };
@@ -847,9 +851,8 @@ pub(crate) async fn mutate(
     drop(prepared.current()?);
     for binding in required {
         if binding.boundary == Boundary::AdmitIssue {
-            let policy_file = runtime
-                .config
-                .policy_file
+            let policy = runtime
+                .policy
                 .clone()
                 .ok_or_else(|| invalid("admission requires configured identity policy"))?;
             let factory_root = root.to_owned();
@@ -857,9 +860,8 @@ pub(crate) async fn mutate(
             let (reference, selected) = tokio::task::spawn_blocking(move || {
                 let reference = crate::factory::work::current_reference(&factory_root, &factory)
                     .map_err(|e| conflict(&e.to_string()))?;
-                let selected =
-                    crate::factory::work::resolve(&factory_root, &policy_file, &reference)
-                        .map_err(|e| conflict(&e.to_string()))?;
+                let selected = crate::factory::work::resolve(&factory_root, &policy, &reference)
+                    .map_err(|e| conflict(&e.to_string()))?;
                 Ok::<_, WorkError>((reference, selected))
             })
             .await
@@ -980,6 +982,7 @@ pub(crate) async fn mutate(
                         }
                         let work = work.as_ref().unwrap();
                         update(
+                            state,
                             root,
                             &work.room_id,
                             &work.work_id,
@@ -1050,6 +1053,7 @@ async fn run_retained_obligations(state: &RuntimeState, root: &Path, mut result:
 }
 
 fn update(
+    state: &RuntimeState,
     root: &Path,
     room_id: &str,
     work_id: &str,
@@ -1072,6 +1076,7 @@ fn update(
         .checked_add(1)
         .ok_or_else(|| conflict("work version cannot advance"))?;
     work.updated_at = now();
+    let policy = crate::active_policy(state).map_err(|e| WorkError(503, e.to_string()))?;
     record_change(
         &tx,
         &work,
@@ -1079,6 +1084,7 @@ fn update(
         &record.id,
         "automatic_result",
         None,
+        Some(&policy),
     )?;
     let active = authority
         .map(|(state, expected)| {
@@ -1141,6 +1147,7 @@ pub(crate) async fn drain(
                 };
                 record.detail = "selected requirement or job authority changed before dispatch; inspect current policy".into();
                 update(
+                    state,
                     root,
                     &work.room_id,
                     &work.work_id,
@@ -1154,6 +1161,7 @@ pub(crate) async fn drain(
             record.detail = "dispatch retained; completion has not been established".into();
             record.updated_at = now();
             if !update(
+                state,
                 root,
                 &work.room_id,
                 &work.work_id,
@@ -1177,6 +1185,7 @@ pub(crate) async fn drain(
                 result.detail = "authority changed during execution; the result cannot authorize progression; inspect any external effect".into();
             }
             update(
+                state,
                 root,
                 &work.room_id,
                 &work.work_id,
@@ -1221,6 +1230,7 @@ pub(crate) fn recover(state: &RuntimeState) {
                 }
                 record.updated_at = now();
                 update(
+                    state,
                     &root,
                     &work.room_id,
                     &work.work_id,

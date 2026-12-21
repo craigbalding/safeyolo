@@ -29,6 +29,43 @@ fn errors(path: &Path) -> Vec<Value> {
         .collect()
 }
 
+#[test]
+fn reload_readback_does_not_quote_invalid_source_or_policy_values() {
+    let directory = tempfile::tempdir().unwrap();
+    let settings = invalid_catalog(directory.path());
+    let user = settings.gateway_services_dir.as_ref().unwrap();
+    let secret = "private-synthetic-value-that-must-not-reach-readback";
+    std::fs::write(
+        user.join("03-schema.yaml"),
+        format!("schema_version: {secret}\n"),
+    )
+    .unwrap();
+    std::fs::write(user.join("04-syntax.yaml"), format!("name: [{secret}\n")).unwrap();
+    let load = services::Registry::load_directories(
+        settings.gateway_builtin_services_dir.as_ref().unwrap(),
+        user,
+        &mut |_| {},
+    )
+    .unwrap();
+    let error: Error = load.result.err().unwrap().into();
+    let mut reload = services::CatalogReload::default();
+    reload.record(Some(&error));
+    let value = serde_json::to_value(&reload).unwrap();
+    assert_eq!(value["status"], "rejected");
+    assert_eq!(value["problems"].as_array().unwrap().len(), 4);
+    assert!(!value.to_string().contains(secret));
+    let policy_error: Error = format!("invalid policy: {secret}").into();
+    reload.record(Some(&policy_error));
+    let value = serde_json::to_value(&reload).unwrap();
+    assert!(!value.to_string().contains(secret));
+    assert!(
+        value["problems"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("policy")
+    );
+}
+
 #[tokio::test]
 async fn startup_catalog_rejection_drains_ordered_file_diagnostics() {
     let directory = tempfile::tempdir().unwrap();

@@ -30,8 +30,18 @@ WITNESSES = {
             "Test native desktop and approval process contracts",
             "Test the retained-flow process contract after a shared build",
             "Test native OAuth refresh process contracts",
+            "Test delegated credential expiry without application binaries",
+            "Test retained delegated approval cases",
+            "Test federated approval activation",
+            "Count approval authorization reads and compilations",
+            "Test support authority across four owners",
+            "Count support authorization reads and compilations",
+            "Test imported Codex credentials and scoped provider operations",
         ),
+        "delegated_expiry_tests": ("Check Rust formatting and lint", "Test delegated credential expiry without application binaries"),
         "runtime_private_tests": ("Check Rust formatting and lint", "Test focused runtime logic"),
+        "runtime_integration_tests": ("Check Rust formatting and lint", "Test focused runtime logic"),
+        "scheduler_accounting": ("Count scheduler policy reads and compilations",),
         "component_tests": ("Check Rust formatting and lint",),
         "inspection_tests": ("Test the affected inspection component",),
         "audit_tests": ("Test the affected audit component",),
@@ -52,9 +62,14 @@ WITNESSES = {
         ),
         "rust project_launch_tests": ("Test affected project launch contracts after a shared build",),
         "rust policy_unit_tests": ("Test the affected policy implementation after a shared build",),
-        "rust policy_tests": ("Test affected budget API and CONNECT contracts with the built proxy",),
+        "rust policy_tests": (
+            "Test affected budget API and CONNECT contracts with the built proxy",
+            "Test gateway grant activation and lifecycle",
+            "Count gateway authorization reads and compilations",
+        ),
         "rust policy_matching_tests": ("Test native policy matching and gateway boundaries after a shared build",),
         "rust circuit_tests": ("Test circuit enforcement, reload and recovery after a shared build",),
+        "rust coord_policy_tests": ("Count Coord authorization reads and compilations",),
         "rust coord_tests": ("Test affected Coord implementation and direct MCP contracts",),
         "rust coord": (
             "Test affected Coord implementation and direct MCP contracts",
@@ -106,6 +121,25 @@ JOB_NAMES = {
     "process_macos": "Native CLI and host process contracts (macos-latest)",
     "general": "Test Addons (Python 3.12)",
 }
+LINUX_LANE_JOBS = (
+    "Build native Linux inputs (Ubuntu)",
+    "Native Rust tests (Ubuntu)",
+    "Native runtime tests (Ubuntu)",
+    "Native component tests (Ubuntu)",
+    "Native CLI and host contracts (Ubuntu)",
+    "Installed native contracts (Ubuntu)",
+    "Native desktop and feature contracts (Ubuntu)",
+    "Build native authorization accounting (Ubuntu)",
+    "Native authorization accounting (Ubuntu)",
+)
+MACOS_LANE_JOBS = (
+    "Native macOS host and Coord contracts",
+    "Native macOS runtime library tests",
+)
+PLATFORM_LANE_JOBS = {
+    "linux": LINUX_LANE_JOBS,
+    "macos": MACOS_LANE_JOBS,
+}
 PENDING_OUTPUTS = {key: f"pending_{'ubuntu' if key == 'linux' else key}" for key in JOB_NAMES}
 GENERAL_WORKFLOW = ".github/workflows/ci.yml"
 HYPERLIGHT_JOBS = (
@@ -119,6 +153,10 @@ def required_witnesses(selection: dict, platform: str) -> set[str]:
     witnesses = {name for flags, names in WITNESSES[platform].items()
                  if all(selection.get(flag) == "true" for flag in flags.split()) for name in names}
     if platform == "linux":
+        targets = json.loads(selection.get("runtime_test_targets") or "[]")
+        if "peer_support" not in targets:
+            witnesses.discard("Test support authority across four owners")
+            witnesses.discard("Count support authorization reads and compilations")
         if not any(selection.get(flag) == "true" for flag in ("rust", "guest", "linux")):
             witnesses.discard("Test workflow, fixture, deletion, and blackbox runner boundaries")
         if selection.get("coord_tests") == "true":
@@ -154,6 +192,31 @@ def successful_job(jobs: list[dict], name: str, witnesses: set[str], merged_at: 
 
 def successful_validation_jobs(jobs: list[dict], platform: str, witnesses: set[str],
                                cutoff: str, *, attempt: int) -> bool:
+    if platform in PLATFORM_LANE_JOBS:
+        if not successful_job(jobs, JOB_NAMES[platform], set(), cutoff, attempt=attempt):
+            return False
+        lane_jobs = [job for job in jobs if job["name"] in PLATFORM_LANE_JOBS[platform]]
+        if not lane_jobs:
+            return successful_job(jobs, JOB_NAMES[platform], witnesses, cutoff, attempt=attempt)
+        seen_names: set[str] = set()
+        executed_lanes: list[dict] = []
+        for job in lane_jobs:
+            if job["name"] in seen_names:
+                return False
+            seen_names.add(job["name"])
+            if job.get("run_attempt") != attempt or job["status"] != "completed":
+                return False
+            if job["conclusion"] == "skipped":
+                continue
+            if job["conclusion"] != "success" or utc(job["completed_at"]) > utc(cutoff):
+                return False
+            executed_lanes.append(job)
+        for witness in witnesses:
+            steps = [step for job in executed_lanes for step in job["steps"] if step["name"] == witness]
+            if (len(steps) != 1 or steps[0]["conclusion"] != "success"
+                    or utc(steps[0]["completed_at"]) > utc(cutoff)):
+                return False
+        return True
     if platform == "general":
         native = witnesses.intersection(WITNESSES["general"]["native_input_tests"])
         if native and not successful_job(jobs, "Lint", native, cutoff, attempt=attempt):
@@ -239,7 +302,7 @@ def same_proof_inputs(context: dict, run: dict, platform: str) -> bool:
         # General CI runs these selector and proof tests. Keep all native test
         # inputs and every currently selected native witness in the comparison.
         excluded = {"tools/reuse_native_validation.py", "tests/test_native_validation_reuse.py",
-                    "tests/test_ci_selection.py"}
+                    "tests/test_ci_selection.py", "tests/test_proxy_rust_ci_events.py"}
     changed = capture("git", "diff", "--name-only", "--no-renames", "-z", run["head_sha"], context["head"])
     return all(path.decode() in excluded for path in changed.split(b"\0") if path)
 
@@ -255,7 +318,7 @@ def job_started_before(jobs: list[dict], platform: str, merged_at: str, attempt:
 def selected_checks(selection: dict) -> set[str]:
     if selection.get("general") == "true":
         return {"general"} if any(selection.get(flag) == "true" for flag in WITNESSES["general"]) else set()
-    flags_by_platform = {"linux": ("rust", "guest", "linux", "runtime_private_tests", "component_tests"), "macos": ("macos",), "hyperlight": ("hyperlight",)}
+    flags_by_platform = {"linux": ("rust", "guest", "linux", "delegated_expiry_tests", "runtime_private_tests", "runtime_integration_tests", "component_tests"), "macos": ("macos",), "hyperlight": ("hyperlight",)}
     selected = {platform for platform, flags in flags_by_platform.items()
                 if any(selection.get(flag) == "true" and not (flag == "component_tests" and
                        selection.get("storage_components_only") == "true") for flag in flags)}
@@ -323,7 +386,8 @@ def reused_platform_proof(platform: str, jobs: list[dict], selection: dict, run:
     if (platform != "macos" or run["status"] != "completed" or run["conclusion"] != "success"
             or not all(selection.get(flag) == "true" for flag in ("rust", "macos", "coord", "coord_tests"))):
         return proof
-    records = [step for job in jobs if job["name"] == JOB_NAMES["macos"]
+    macos_names = (JOB_NAMES["macos"], *MACOS_LANE_JOBS)
+    records = [step for job in jobs if job["name"] in macos_names
                for step in job["steps"] if step["name"] == "Record the shared macOS Coord proof"]
     fallback = [job for job in jobs if job["name"] == "Coord client contracts (macos-latest)"]
     # The caller verified the successful primary and all selected witnesses.

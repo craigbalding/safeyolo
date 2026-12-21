@@ -126,6 +126,9 @@ paths = ["proxy/src/jobs/mediated/tests.rs"]
     success = defect in {None, "include-ignored"}
     assert (result.returncode == 0) == (not problems) == report["complete"] == success, result.stdout + result.stderr
     assert report["boundary"] == "native-process" and report["run_id"] == "owned"
+    for group in report["groups"]:
+        command = group["build_command"]
+        assert command[command.index("-p") + 1] == "safeyolo-proxy-runtime"
     if defect in {"observer", "source"}:
         assert report["observer_error"]
     if defect not in {"build", "observer", "source"}:

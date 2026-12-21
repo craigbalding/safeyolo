@@ -189,6 +189,7 @@ pub struct CredentialGuard {
     stats: Arc<Mutex<Stats>>,
     ghcr_tokens: Arc<Mutex<ghcr::Tokens>>,
     codex_vault: Option<crate::credentials::Vault>,
+    codex_mcp_bootstrap: bool,
 }
 impl CredentialGuard {
     /// The root owns loading/generating the existing HMAC key file. Its bytes
@@ -200,6 +201,7 @@ impl CredentialGuard {
             stats: Arc::new(Mutex::new(Stats::default())),
             ghcr_tokens: Arc::new(Mutex::new(ghcr::Tokens::default())),
             codex_vault: None,
+            codex_mcp_bootstrap: false,
         }
     }
     pub fn stats(&self) -> Result<Stats> {
@@ -249,6 +251,7 @@ impl CredentialGuard {
                     self.ghcr_tokens.clone()
                 },
                 codex_vault: self.codex_vault.clone(),
+                codex_mcp_bootstrap: self.codex_mcp_bootstrap,
             },
             report,
         ))

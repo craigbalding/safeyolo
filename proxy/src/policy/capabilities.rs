@@ -106,7 +106,7 @@ impl DefinitionRuntime for Definition {
 }
 
 pub fn discover() -> Value {
-    json!({"definition_version":env!("SAFEYOLO_DEFINITION_VERSION"),
+    json!({"definition_version":crate::definition_version(),
         "build_revision":crate::build_revision(),"build_profile":env!("SAFEYOLO_BUILD_PROFILE"),
         "observation":"installed_definitions","definitions":Definition::ALL.map(Definition::description),
         "operation_definitions":crate::coord_tools::tools(),
@@ -126,7 +126,7 @@ pub struct Candidate {
 }
 
 pub fn validate(input: Candidate) -> Result<Value, Error> {
-    if input.definition_version != env!("SAFEYOLO_DEFINITION_VERSION") {
+    if input.definition_version != crate::definition_version() {
         return Err("definition version changed; discover current installed definitions".into());
     }
     let mut effects = Value::Null;
@@ -170,7 +170,7 @@ pub fn validate(input: Candidate) -> Result<Value, Error> {
     }
     Ok(
         json!({"valid":true,"definition":input.definition,"owner":input.definition.owner(),
-        "definition_version":env!("SAFEYOLO_DEFINITION_VERSION"),"declared_effects":effects,
+        "definition_version":crate::definition_version(),"declared_effects":effects,
         "assessment":"not_performed","authorized":false,"activated":false,
         "limits":"Accepted component form only. Full policy compilation, identity/reference checks, candidate assessment, operator selection and current execution checks remain with the existing owners."}),
     )

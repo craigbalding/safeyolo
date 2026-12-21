@@ -69,9 +69,13 @@ jobs:
       version: ${{ steps.inputs.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: |
-          sudo apt-get -o APT::Update::Error-Mode=any update -qq
-          sudo apt-get install -y -qq skopeo gnupg dirmngr
+      - name: Install input resolver tools from Ubuntu
+        run: |
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$ubuntu_sources"
+          apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_sources[@]}" -o APT::Update::Error-Mode=any update -qq
+          sudo apt-get "${apt_sources[@]}" install -y -qq skopeo gnupg dirmngr
       - id: inputs
         name: Freeze common stable inputs for both architectures
         env:
@@ -103,12 +107,18 @@ jobs:
           path: ${{ runner.temp }}/resolved
       - name: Install maintained builder and archive prerequisites
         run: |
-          sudo apt-get -o APT::Update::Error-Mode=any update -qq
-          sudo apt-get install -y -qq --no-install-recommends skopeo umoci e2fsprogs rsync curl jq zstd
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$ubuntu_sources"
+          apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_sources[@]}" -o APT::Update::Error-Mode=any update -qq
+          sudo apt-get "${apt_sources[@]}" install -y -qq --no-install-recommends skopeo umoci e2fsprogs rsync curl jq zstd
       - name: Install ARM kernel and initramfs prerequisites
         if: matrix.architecture == 'arm64'
         run: |
-          sudo apt-get install -y -qq --no-install-recommends \
+          ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+          test -s "$ubuntu_sources"
+          apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${apt_sources[@]}" install -y -qq --no-install-recommends \
             build-essential bc flex bison libelf-dev libssl-dev gnupg dirmngr \
             gcc-aarch64-linux-gnu busybox-static pax-utils cpio pkg-config
       - name: Install the pinned Rust toolchain

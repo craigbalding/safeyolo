@@ -436,6 +436,8 @@ fn source_engine_matches_numeric_conversion_and_destination_rematching() {
         .collect::<Vec<_>>();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .unwrap()
+        .parent()
         .unwrap();
     let mut child =
         Command::new(std::env::var_os("SAFEYOLO_POLICY_PYTHON").expect("set source Python path"))

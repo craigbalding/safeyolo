@@ -22,7 +22,7 @@ Use a disk-backed output path for large specifications.
 cargo build --manifest-path proxy/Cargo.toml --locked --release --bin safeyolo
 proxy/target/release/safeyolo services generate proxy/tests/fixtures/service-authoring/job.openapi.json > /tmp/job-proposal.yaml
 proxy/target/release/safeyolo services check /tmp/job-proposal.yaml
-cargo test --manifest-path proxy/Cargo.toml --locked --release --test service_authoring --test service_effects
+cargo test -p safeyolo-proxy-runtime --manifest-path proxy/Cargo.toml --locked --release --test runtime_services -- service_authoring:: service_effects::
 ```
 
 Generation prints JavaScript Object Notation (JSON), which is also valid YAML.

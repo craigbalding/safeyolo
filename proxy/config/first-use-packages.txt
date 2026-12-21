@@ -1,0 +1,28 @@
+# SafeYOLO development starter, version 2026-12-01.
+# Maintained here from the named services' public endpoints; exact hostnames.
+# This is a SafeYOLO example, not an imported OpenAI preset or a trust verdict.
+api.openai.com
+auth.openai.com
+chatgpt.com
+api.anthropic.com
+claude.ai
+console.anthropic.com
+registry.npmjs.org
+pypi.org
+files.pythonhosted.org
+crates.io
+index.crates.io
+static.crates.io
+proxy.golang.org
+sum.golang.org
+github.com
+codeload.github.com
+raw.githubusercontent.com
+objects.githubusercontent.com
+release-assets.githubusercontent.com
+ghcr.io
+pkg-containers.githubusercontent.com
+deb.debian.org
+security.debian.org
+archive.ubuntu.com
+security.ubuntu.com

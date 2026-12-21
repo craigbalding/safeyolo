@@ -194,17 +194,17 @@ def test_input_rows_keep_private_files_and_records(inputs, input_template):
     assert "changed row member" not in input_template["payload"]
 
 
-@pytest.mark.parametrize("case", ["match", "missing", "expired", "failed-run", "unfinished-run", "source",
+@pytest.mark.parametrize("case", ["match", "missing", "expired", "failed-run", "unfinished-run", "source", "source-setup",
                                   "branch", "pr", "toolchain", "flags", "legacy", "digest", "file",
                                   "receipt-source", "receipt-profile", "receipt-platform", "receipt-kind",
                                   "attempt", "failed-job", "upload-time", "build-time", "missing-file", "api",
                                   "features", "output-kind", "reuploaded", "failed-origin", "newest-failed",
                                   "match-package", "failed-run-package", "unfinished-run-package", "failed-origin-package",
                                   "newest-failed-package"])
-def test_native_input_selection_and_actions_caller(inputs, case):
+def test_native_input_selection_and_actions_caller(inputs, case, monkeypatch):
     data = inputs
     receipt, artifact, producer = data["receipt"], data["artifact"], data["producer"]
-    missing = {"missing", "expired", "source", "branch", "pr", "toolchain", "flags", "legacy", "failed-job",
+    missing = {"missing", "expired", "source", "source-setup", "branch", "pr", "toolchain", "flags", "legacy", "failed-job",
                "features", "output-kind", "failed-run-package", "unfinished-run-package", "failed-origin-package", "newest-failed-package"}
     if case.endswith("-package"):
         data["environment"]["REQUIRE_SUCCESSFUL_RUN"] = "true"
@@ -219,6 +219,24 @@ def test_native_input_selection_and_actions_caller(inputs, case):
         producer.update(status="in_progress", conclusion=None)
     elif case in {"source", "branch"}:
         artifact["workflow_run"]["head_sha" if case == "source" else "head_branch"] = "b" * 40
+    elif case == "source-setup":
+        source = data["source"]
+        workflow = source / select_ci_checks.GUEST_INPUT_WORKFLOW
+        command = workflow.read_text()
+        command = command.replace(' "${apt_sources[@]}"', "").replace(" -o APT::Update::Error-Mode=any", "")
+        command = "\n".join(line for line in command.splitlines()
+                            if not line.lstrip().startswith(("ubuntu_sources=", "test -s ", "apt_sources="))) + "\n"
+        workflow.write_text(command)
+        assert run("git", "add", ".", cwd=source).returncode == 0
+        assert run("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+                   "commit", "-qm", "package-source setup", cwd=source).returncode == 0
+        candidate = run("git", "rev-parse", "HEAD", cwd=source).stdout.strip()
+        data["environment"]["SAFEYOLO_BUILD_REVISION"] = candidate
+        monkeypatch.chdir(source)
+        monkeypatch.setattr(selection, "ROOT", source)
+        previous = receipt["source_revision"]
+        assert selection.same_runtime_source(previous, candidate, data["kind"])
+        assert not selection.same_producer_recipe(previous, candidate, receipt["producer"])
     elif case == "pr":
         producer["event"] = "pull_request"
     elif case == "toolchain":
@@ -1228,7 +1246,7 @@ def test_runsc_reuse_reads_only_unchanged_trusted_default_branch_outputs(inputs,
     })
     Path(environment["API_ROUTES"]).write_text(json.dumps(data["routes"]))
     environment["ARTIFACT_ZIP"] = str(archive)
-    native = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["focused-pr"]
+    native = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["focused-pr-build"]
     step = next(step for step in native["steps"] if step.get("id") == "runsc_retained")
     assert step["continue-on-error"] is True
     output = Path(environment["RUNNER_TEMP"]) / "retained-gvisor"

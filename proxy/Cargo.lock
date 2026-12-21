@@ -2758,6 +2758,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "zeroize",
+ "zstd",
 ]
 
 [[package]]
@@ -2942,6 +2943,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "shlex",
  "subtle",
  "tempfile",
@@ -3017,7 +3019,6 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
- "sha2 0.11.0",
  "shlex",
  "socket2",
  "subtle",

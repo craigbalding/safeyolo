@@ -6,6 +6,7 @@ use tokio::signal::unix::{SignalKind, signal};
 #[tokio::main]
 async fn main() -> Result<(), Error> {
     safeyolo_proxy::set_build_revision(env!("SAFEYOLO_BUILD_REVISION"));
+    safeyolo_proxy::set_definition_version(env!("SAFEYOLO_DEFINITION_VERSION"));
     let mut startup = safeyolo_proxy::startup_timings::StartupTimings::new("process");
     let mut arguments = std::env::args().skip(1);
     match arguments.next().as_deref() {

@@ -1,0 +1,28 @@
+Smoke host profile release
+d80f3ec672c606fa5abb058f1d9b9a665a2cccba2e6448488c5802e218f18cd5
+ea5265d4e3d2e9556ba11db5ffc66d42b5f3e449651934de3c4f82a55ac8a643
+1700 blocks
+Inner initrd bytes 870400
+26327 blocks
+crw-------    1 0        0          10, 232 Dec 16 07:23 /dev/kvm
+snippet: starting
+snippet: status=0 files=1 console=0 stderr=0
+snippet: verified
+edit: starting
+edit: status=0 files=2 console=0 stderr=0
+edit: verified
+readonly: starting
+readonly: status=1 files=0 console=55 stderr=55
+readonly: discarded
+partial: starting
+partial: status=2 files=1 console=48 stderr=48
+partial: discarded
+fresh: starting
+fresh: status=0 files=0 console=0 stderr=0
+fresh: verified
+stream: starting
+stream: status=0 files=1 console=0 stderr=0
+verified 71303168 input and 71320576 output bytes
+stream: verified
+smoke_failed=0
+[   82.504950] reboot: Power down

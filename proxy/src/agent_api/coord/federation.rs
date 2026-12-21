@@ -371,7 +371,7 @@ impl Drop for ActiveReadWait {
 fn local_run_current(context: &CoordContext<'_>, run: &crate::host_runs::AgentRun) -> bool {
     context
         .runtime
-        .and_then(|runtime| crate::peer_support::current_policy(runtime).ok())
+        .and_then(|runtime| crate::active_policy(runtime).ok())
         .is_some_and(|policy| run.current(&policy))
 }
 
@@ -1121,7 +1121,7 @@ async fn receive(
         )
         .await;
     }
-    let mut scoped = client.clone();
+    let mut scoped = client.with_runtime(Some(runtime));
     scoped.remote = Some(remote.clone());
     scoped.request_run = Some(Arc::new(SourceRun::Remote { run: run.clone() }));
     if scoped.bound_current().is_err() {
@@ -1382,7 +1382,7 @@ async fn serve(root: &Path, runtime: &crate::RuntimeState) -> Result<(), Error> 
         .read()
         .map_err(|_| "runtime unavailable")?
         .coord
-        .clone();
+        .with_runtime(Some(runtime));
     let broker: Value = serde_json::from_slice(&std::fs::read(
         client.owner.data_dir.join("nats/process.json"),
     )?)?;

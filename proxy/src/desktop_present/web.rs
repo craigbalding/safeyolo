@@ -127,23 +127,20 @@ pub(crate) async fn prerequisites(
 }
 
 pub(crate) async fn present(
+    state: &crate::RuntimeState,
     agent_id: &str,
     parameters: &Parameters,
     authority: Option<PreviewAuthority>,
 ) -> Result<Value, Diagnostic> {
-    let agents = host_agents::list().map_err(|_| {
+    let policy = crate::active_policy(state).map_err(|_| {
         diagnostic(
             "agent_registry_unavailable",
             "Cannot inspect the selected instance's agents.",
         )
     })?;
-    let agent = host_agents::by_id(&agents, agent_id)
-        .map_err(|_| {
-            diagnostic(
-                "agent_identity_ambiguous",
-                "The selected agent's identity is ambiguous.",
-            )
-        })?
+    let agent = policy
+        .agent_name(agent_id)
+        .and_then(|name| policy.agent_metadata(name).ok().flatten())
         .ok_or_else(|| {
             diagnostic(
                 "agent_not_found",
@@ -179,7 +176,7 @@ pub(crate) async fn present(
         } else {
             None
         };
-        let preview = Preview::start_web(&agent.name, agent_id, parameters.guest_port, tailnet_port, authority).await
+        let preview = Preview::start_web(state, &agent, parameters.guest_port, tailnet_port, authority).await
             .map_err(|error| Diagnostic { code:"web_publication_failed", message:"The selected web publication could not start. Inspect the reported transport or Serve error; existing mappings were preserved.",operator_details:Some(json!({"error":error.to_string(),"agent":agent.name,"parameters":parameters})) })?;
         presentations.insert(key.clone(), Presentation { preview });
     }

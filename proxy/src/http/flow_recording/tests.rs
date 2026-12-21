@@ -259,6 +259,72 @@ fn record_builder_matches_fourteen_actual_source_projections() {
     }
 }
 
+#[test]
+fn producer_attribution_requires_a_matching_trusted_run() {
+    for (run_agent, delegated, success, expected) in [
+        (None, false, true, false),
+        (Some("alice"), false, true, true),
+        (Some("alice"), false, false, true),
+        (Some("other"), false, true, false),
+        (Some("alice"), true, true, false),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let recorder = Arc::new(FlowRecorder::start(
+            true,
+            &directory.path().join("flows"),
+            None,
+            None,
+        ));
+        let mut connection = identity("alice");
+        connection.run = run_agent.map(|agent| crate::host_runs::AgentRun {
+            agent: agent.into(),
+            agent_id: "ag-11111111111111111111111111111111".into(),
+            run_id: "22222222222222222222222222222222".into(),
+        });
+        connection.authorization_principal = delegated.then(|| "job-principal".into());
+        let recording = Recording::new(recorder.clone(), connection, ID.into(), true);
+        let request = Request::builder()
+            .method("POST")
+            .uri("http://synthetic.invalid/")
+            .body(())
+            .unwrap();
+        recording.request(
+            &request,
+            &destination("/", 80),
+            request_pairs().into_iter(),
+            false,
+            None,
+        );
+        recording.applied(&context(), Some(b"synthetic request"), Ok(b""), 1000.0);
+        let record = recording.state.lock().unwrap().record.take().unwrap();
+        let built = recording
+            .build(
+                record,
+                recorder.store().unwrap(),
+                success,
+                None,
+                false,
+                1001.0,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(built.metadata["evidence_owner"], "alice");
+        assert_eq!(built.metadata.contains_key("producer_id"), expected);
+        assert_eq!(built.metadata.contains_key("producer_run_id"), expected);
+        if expected {
+            assert_eq!(
+                built.metadata["producer_id"],
+                "ag-11111111111111111111111111111111"
+            );
+            assert_eq!(
+                built.metadata["producer_run_id"],
+                "22222222222222222222222222222222"
+            );
+        }
+        assert!(recorder.shutdown());
+    }
+}
+
 fn config(directory: &Path, target_host: &str) -> Config {
     let policy = directory.join("policy.json");
     std::fs::write(&policy,json!({"permissions":[{"action":"network:request","resource":"*","effect":"allow"}],"addons":{"test_context":{"target_hosts":[target_host]},"flow_store":{"max_request_body_bytes":5,"max_response_body_bytes":6,"compress_bodies":false}}}).to_string()).unwrap();

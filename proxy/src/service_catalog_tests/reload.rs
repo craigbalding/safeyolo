@@ -29,6 +29,75 @@ fn write_extra(path: &Path, description: &str) {
 }
 
 #[test]
+fn hidden_backup_rejection_keeps_reload_evidence_until_corrected_adoption() {
+    owned_child(
+        "service_catalog_tests::reload::hidden_backup_rejection_keeps_reload_evidence_until_corrected_adoption",
+        hidden_backup_workflow(),
+    );
+}
+
+async fn hidden_backup_workflow() {
+    let directory = tempfile::tempdir().unwrap();
+    let settings = catalog_settings(directory.path());
+    let user = settings.gateway_services_dir.as_ref().unwrap();
+    let primary = user.join("sample-api.yaml");
+    let backup = user.join(".sample-api.backup.yaml");
+    write_extra(&primary, "Accepted definition");
+    let mut fixture = Fixture::start(directory, settings.clone()).await;
+    let accepted = fixture.runtime();
+    let reload =
+        |runtime: &Runtime| serde_json::to_value(&*runtime.service_reload.read().unwrap()).unwrap();
+    let initial = reload(&accepted);
+    assert_eq!(initial["status"], "accepted");
+    std::fs::copy(&primary, &backup).unwrap();
+    write_extra(&primary, "Saved definition which is not yet active");
+    assert!(fixture.proxy.reload_services_if_changed().await.is_err());
+    assert!(Arc::ptr_eq(&accepted, &fixture.runtime()));
+    let rejected = reload(&fixture.runtime());
+    assert_eq!(rejected["status"], "rejected");
+    assert_eq!(rejected["accepted_at"], initial["accepted_at"]);
+    let reason = rejected["problems"][0]["reason"].as_str().unwrap();
+    assert!(reason.contains(".sample-api.backup.yaml"));
+    assert!(reason.contains("sample-api.yaml"));
+    // Unchanged checks and a failed explicit reload must not erase the rejection.
+    assert!(!fixture.proxy.reload_services_if_changed().await.unwrap());
+    assert_eq!(reload(&fixture.runtime()), rejected);
+    assert!(fixture.proxy.reload(settings.clone()).await.is_err());
+    assert_eq!(reload(&fixture.runtime())["status"], "rejected");
+    std::fs::rename(&backup, backup.with_extension("bak")).unwrap();
+    assert!(fixture.proxy.reload_services_if_changed().await.unwrap());
+    let adopted = reload(&fixture.runtime());
+    assert_eq!(adopted["status"], "accepted");
+    assert_eq!(adopted["attempted_at"], adopted["accepted_at"]);
+    assert_eq!(adopted["problems"], json!([]));
+
+    // A later failure in policy compilation also retains the last accepted time.
+    write_extra(&primary, "Another candidate");
+    std::fs::write(settings.policy_file.as_ref().unwrap(), b"{ invalid policy").unwrap();
+    assert!(fixture.proxy.reload_services_if_changed().await.is_err());
+    let rejected = reload(&fixture.runtime());
+    assert_eq!(rejected["status"], "rejected");
+    assert_eq!(rejected["accepted_at"], adopted["accepted_at"]);
+    assert!(
+        rejected["problems"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("policy")
+    );
+    write_json(
+        settings.policy_file.as_ref().unwrap(),
+        &policy_document(false),
+    );
+    fixture.proxy.reload(settings.clone()).await.unwrap();
+    assert_eq!(reload(&fixture.runtime())["status"], "accepted");
+    let mut unconfirmed = settings;
+    unconfirmed.readiness_file = fixture.directory.path().join("missing-parent/ready.json");
+    assert!(fixture.proxy.reload(unconfirmed).await.is_err());
+    assert_eq!(reload(&fixture.runtime())["status"], "accepted");
+    fixture.stop().await;
+}
+
+#[test]
 fn automatic_checks_keep_h1_catalog_and_policy_publication_coherent() {
     owned_child(
         "service_catalog_tests::reload::automatic_checks_keep_h1_catalog_and_policy_publication_coherent",

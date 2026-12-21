@@ -153,14 +153,12 @@ pub(crate) fn list(
     reviewer: &crate::peer_support::Caller,
 ) -> Result<Value> {
     let mut views = vec![];
-    let mut saved = None;
     writer.approvals().for_each_stored_pending(|record| {
         let choices = eligible(policy, record, reviewer);
         if choices.is_empty() {
             return Ok(());
         }
-        let current =
-            super::current_view_with_saved(writer, policy, record, Some(state), &mut saved)?;
+        let current = super::current_view(writer, policy, record, Some(state))?;
         if current["status"] == "pending" {
             views.push(reviewer_view(
                 writer,

@@ -258,7 +258,10 @@ async fn unavailable_and_generic_no_engine_remain_distinct() {
 async fn live_python_authenticated_status_oracle() {
     let python = std::env::var_os("SAFEYOLO_POLICY_PYTHON").expect("set SAFEYOLO_POLICY_PYTHON");
     let output = Command::new(python)
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/agent_status_oracle.py"))
+        .arg(
+            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
+                .join("tests/agent_status_oracle.py"),
+        )
         .arg("--emit")
         .output()
         .unwrap();

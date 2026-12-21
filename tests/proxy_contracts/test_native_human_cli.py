@@ -223,7 +223,11 @@ def test_first_use_terminal_launch_uses_readable_names_preserves_explicit_names_
     script.parent.mkdir(parents=True)
     script.write_text("#!/bin/sh\nexit 99\n")
     script.chmod(0o755)
-    saved = (root / "policy.toml").read_bytes()
+    # This control selects an existing operator policy. The fresh policy
+    # choices are exercised separately, without changing approved text.
+    policy = root / "policy.toml"
+    policy.write_text(f"{policy.read_text()}\n# Explicit operator policy for workspace selection.\n")
+    saved = policy.read_bytes()
     instance = SimpleNamespace(root=root, environment=dict(os.environ, SAFEYOLO_DANGEROUSLY_ALLOW_ROOT="1"))
     for name, options in (("demo", ()), ("chosen", ("--name", "chosen"))):
         args = ["agent", "launch", str(project), *options, "--harness", "claude", "--auth", "client"]
@@ -242,6 +246,47 @@ def test_first_use_terminal_launch_uses_readable_names_preserves_explicit_names_
     refused = discovery_command(root, "agent", "launch", str(project), "--harness", "claude", "--auth", "client")
     assert refused.returncode and "--name demo-review" in refused.stderr
     assert (root / "policy.toml").read_bytes() == saved
+
+
+def test_fresh_policy_choices_precede_agent_creation_and_resume_without_repeating_choices(tmp_path):
+    from tests.proxy_contracts.test_native_coord_operator import terminal
+
+    root, project = tmp_path / "instance", tmp_path / "project"
+    project.mkdir()
+    discovery_cli(root, "init")
+    script = root / "assets/contrib/claude-host-setup.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text("#!/bin/sh\nexit 99\n")
+    script.chmod(0o755)
+    args = ["agent", "launch", str(project), "--name", "preview", "--harness", "claude", "--auth", "client"]
+    command = [str(selected_cli()), "--instance-dir", str(root), *args]
+    instance = SimpleNamespace(root=root, environment=dict(os.environ, SAFEYOLO_DANGEROUSLY_ALLOW_ROOT="1"))
+    saved = (root / "policy.toml").read_bytes()
+    with terminal(instance, command=command) as (process, descriptor, until):
+        until(b"Network choice")
+        os.write(descriptor, b"q\r")
+        assert process.wait(timeout=5) == 0
+    assert (root / "policy.toml").read_bytes() == saved
+    assert not (root / "agents/preview").exists()
+    with terminal(instance, command=command) as (process, descriptor, until):
+        until(b"Network choice")
+        os.write(descriptor, b"3\r")
+        until(b"Content choice")
+        os.write(descriptor, b"1\r")
+        until(b"Apply these choices")
+        os.write(descriptor, b"a\r")
+        until(b"Create agent and share workspace? [y/N]:")
+        os.write(descriptor, b"n\r")
+        assert process.wait(timeout=5) == 0
+    selected = (root / "policy.toml").read_bytes()
+    assert selected != saved
+    assert not (root / "agents/preview").exists()
+    with terminal(instance, command=command) as (process, descriptor, until):
+        shown = until(b"Create agent and share workspace? [y/N]:")
+        assert b"Network choice" not in shown
+        os.write(descriptor, b"n\r")
+        assert process.wait(timeout=5) == 0
+    assert (root / "policy.toml").read_bytes() == selected
 
 
 def test_json_mode_precedes_or_follows_its_owner(tmp_path):

@@ -142,3 +142,5 @@ jobs:
           # The Jekyll Docker action can create directories owned by root.
           sudo chown -R "$(id -u):$(id -g)" ./_site
           python3 scripts/site_reference.py agent-text ./_site
+      - name: Index public pages for search
+        run: npx --yes pagefind@1.6.0 --site ./_site

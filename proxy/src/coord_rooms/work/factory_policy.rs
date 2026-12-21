@@ -2,8 +2,10 @@
 use super::*;
 use crate::factory::work::Reference;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn select(
     files: Option<(&std::path::Path, &std::path::Path)>,
+    policy: Option<&crate::policy::Policy>,
     conn: &Connection,
     room: &str,
     actor: Actor<'_>,
@@ -11,10 +13,11 @@ pub(super) fn select(
     reference: Reference,
     at: i64,
 ) -> Result<(), WorkError> {
-    let (root, policy_file) = files.ok_or_else(|| {
+    let (root, _) = files.ok_or_else(|| {
         invalid("Factory work requires its configured instance and identity policy")
     })?;
-    let selected = crate::factory::work::resolve(root, policy_file, &reference)
+    let policy = policy.ok_or_else(|| invalid("Factory identity policy unavailable"))?;
+    let selected = crate::factory::work::resolve(root, policy, &reference)
         .map_err(|e| conflict(&e.to_string()))?;
     if selected.room != room {
         return Err(WorkError(
@@ -34,7 +37,7 @@ pub(super) fn select(
         .chain(&selected.deciders)
         .chain(selected.selection.checks.iter().map(|c| &c.reviewer))
     {
-        participant.validate(conn, &work.room_id)?;
+        participant.validate(conn, &work.room_id, Some(policy))?;
     }
     subjects::record_bound(&selected.selection)?;
     work.acceptance_requirements = Some(acceptance::Requirements {
@@ -62,6 +65,7 @@ pub(super) fn publication(
     actor: Actor<'_>,
     operation: &str,
     at: i64,
+    policy: Option<&crate::policy::Policy>,
 ) -> Result<(), WorkError> {
     let Some(factory) = work.factory.as_ref() else {
         return Ok(());
@@ -104,7 +108,7 @@ pub(super) fn publication(
             answer: None,
         });
         let op = format!("{operation}/factory-check/{index}");
-        record_change(conn, &check, actor, &op, "factory_check", None)?;
+        record_change(conn, &check, actor, &op, "factory_check", None, policy)?;
         current_checks.push(check.work_id.clone());
         required.push(acceptance::ReviewReference {
             work_id: check.work_id,

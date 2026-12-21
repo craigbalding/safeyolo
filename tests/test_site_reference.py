@@ -1,10 +1,49 @@
 """Website documentation keeps the compiled CLI help and page content."""
 
+import hashlib
 import shutil
 
 import pytest
 
-from scripts.site_reference import page_text, reference_page, write_agent_text
+from scripts.site_reference import page_text, reference_page, version_assets, write_agent_text
+
+
+@pytest.mark.parametrize("changed_asset", ("site.css", "search.js"))
+def test_asset_versions_follow_only_the_referenced_file(tmp_path, changed_asset):
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    css = assets / "site.css"
+    css.write_bytes(b"body {}")
+    script = assets / "search.js"
+    script.write_bytes(b"search()")
+    layout = tmp_path / "_layouts" / "default.html"
+    layout.parent.mkdir()
+    source = (
+        '<link rel="stylesheet" href="/assets/site.css">'
+        "<script src='/assets/search.js'></script>"
+        '<script src="https://example.org/assets/search.js"></script>'
+    )
+
+    def build():
+        layout.write_text(source)
+        version_assets(tmp_path)
+        return layout.read_text()
+
+    first = build()
+    css_hash = hashlib.sha256(css.read_bytes()).hexdigest()[:12]
+    js_hash = hashlib.sha256(script.read_bytes()).hexdigest()[:12]
+    assert f'"/assets/site.css?v={css_hash}"' in first
+    assert f"'/assets/search.js?v={js_hash}'" in first
+    assert '"https://example.org/assets/search.js"' in first
+
+    assert build() == first
+    (tmp_path / "dispatch.md").write_text("New edition")
+    assert build() == first
+    asset = assets / changed_asset
+    original = hashlib.sha256(asset.read_bytes()).hexdigest()[:12]
+    asset.write_bytes(asset.read_bytes() + b"\n/* changed */")
+    updated = hashlib.sha256(asset.read_bytes()).hexdigest()[:12]
+    assert build() == first.replace(original, updated)
 
 
 def test_cli_page_keeps_native_anchors_and_help(tmp_path):
@@ -19,7 +58,8 @@ def test_cli_page_keeps_native_anchors_and_help(tmp_path):
 
     result = page.read_text()
     assert "layout: default" in result
-    assert 'href="#logs"' in result and 'id="logs"' in result
+    assert 'href="#logs"' in result and '<h2 id="logs">logs</h2>' in result
+    assert '<nav data-pagefind-ignore' in result
     assert "<pre><code>  safeyolo logs [--file FILE]</code></pre>" in result
     assert "<p>An event can contain &lt;escaped&gt; text and {{ braces }}.</p>" in result
     assert "{% raw %}" in result
@@ -40,7 +80,7 @@ def test_agent_versions_keep_text_commands_links_and_diagram_labels(tmp_path):
             f'<title>Example</title><meta name="description" content="Current summary">'
             f'<link rel="alternate" type="text/markdown" href="{url}index.md" data-agent-text>'
             f'<link rel="describedby" href="https://safeyolo.com/{index}">'
-            '<aside>Share this page</aside><main id="page-content"><h1>Example</h1>'
+            '<aside>Share this page</aside><main id="page-content" data-pagefind-body><h1>Example</h1>'
             '<nav>Command index</nav><div><a href="/cli/">CLI</a>'
             '<svg aria-label="Show the request path"><text>Decoration</text></svg>'
             '<pre><code>safeyolo logs list</code></pre></div></main>',

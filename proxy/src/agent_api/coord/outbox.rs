@@ -22,6 +22,7 @@ impl Delivery {
         if !client.owner.explicit_directory {
             return None;
         }
+        let client = Arc::new(client.with_runtime(Some(&runtime)));
         let (stop, mut stopped) = watch::channel(false);
         let task = tokio::spawn(async move {
             let mut workers = tokio::task::JoinSet::new();
@@ -42,7 +43,7 @@ impl Delivery {
                     loop {
                         let failed = recovery.reconcile(&audit).await.is_err();
                         if failed != unavailable {
-                            eprintln!("Support canonical audit delivery {}. Saved policy and operation receipts remain authoritative; recovery never replays an operation.", if failed {"unavailable"} else {"recovered"});
+                            eprintln!("Support canonical audit delivery {}. Canonical operation receipts remain authoritative; recovery never replays an operation.", if failed {"unavailable"} else {"recovered"});
                         }
                         unavailable = failed;
                         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -334,7 +335,8 @@ fn remote_hint_allowed(
     if !trusted {
         return Ok(false);
     }
-    let page = super::read_attention_feed(&db, principal, sequence - 1, 1)
+    let policy = client.current_policy().map_err(|_| "policy unavailable")?;
+    let page = super::read_attention_feed(&db, principal, sequence - 1, 1, policy.as_deref())
         .map_err(|_| "canonical attention unavailable")?;
     let Some(edge) = page
         .edges
@@ -346,12 +348,7 @@ fn remote_hint_allowed(
     if edge.kind != "operational_event" {
         return Ok(true);
     }
-    let mut policy = crate::policy::Policy::from_native_path(
-        client.policy_file.as_deref().ok_or("policy unavailable")?,
-    )?;
-    if let Some(root) = &client.instance_root {
-        policy.set_identity_root(root.clone());
-    }
+    let policy = policy.ok_or("policy unavailable")?;
     let reference = super::operational::retained(&db, &edge.object_id)
         .map_err(|_| "canonical operational reference unavailable")?;
     let instance = std::fs::read_to_string(client.owner.data_dir.join("instance_id"))?;
@@ -417,6 +414,97 @@ mod tests {
             .query_row("SELECT event_id FROM coord_outbox", [], |row| row.get(0))
             .unwrap();
         (root, CoordClient::new(None, Some(data)), id)
+    }
+
+    #[tokio::test]
+    async fn pending_remote_hint_uses_activation_and_live_peer_trust() {
+        let (root, client, _) = fixture();
+        let target = "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let support = "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let peer = "sy-peer";
+        let principal = crate::coord_rooms::federation::principal(peer, support);
+        let attention = "attn-cccccccccccccccccccccccccccccccc";
+        let event = "evt-dddddddddddddddddddddddddddddddd";
+        let conn = open_db(&client.owner.data_dir.join("v0.db"), true).unwrap();
+        conn.execute(
+            "INSERT INTO coord_federation_peers VALUES(?1,'fixture',1,1)",
+            [peer],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO coord_federation_agents VALUES(?1,?2,?3,'peer/support')",
+            params![principal, peer, support],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO coord_attention_feeds VALUES(?1,1)",
+            [&principal],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO coord_attention_edges VALUES(?1,1,?2,NULL,'operational_event',?3,1,0,0)",
+            params![principal, attention, event],
+        )
+        .unwrap();
+        let reference = json!({"event_id":event,"instance_id":"si-owned",
+            "target":{"name":"alice","agent_id":target},"kind":"command_exit",
+            "source":"guest_command_supervisor","source_id":"fixture","sequence":1,
+            "run_id":null,"launch_id":null,"signal_id":null,"source_time":0,"observed_at":0,
+            "expected_stop":false,"state":{}});
+        conn.execute(
+            "INSERT INTO coord_operational_references VALUES(?1,?2,0)",
+            params![event, reference.to_string()],
+        )
+        .unwrap();
+        let mut grant: crate::policy::support::Grant = serde_json::from_value(json!({
+            "instance_id":"si-owned","support":{"name":"support","agent_id":support},
+            "support_instance_id":peer,"support_peer_epoch":1,
+            "targets":[{"name":"alice","agent_id":target}],"guest_admin":false,
+            "guest_logs":[],"lifecycle":[],"notifications":["command_exit"],
+            "expires_at":null,"acknowledgment":null
+        }))
+        .unwrap();
+        grant.acknowledgment = Some(grant.revision());
+        let revoked = format!("[agents.alice]\nagent_id='{target}'\n");
+        let mut document = revoked.parse::<toml_edit::DocumentMut>().unwrap();
+        document["support_grants"]["peer"] =
+            toml_edit::value(serde_json::to_string(&grant).unwrap());
+        let source = document.to_string();
+        let path = root.path().join("policy.toml");
+        fs::write(&path, &source).unwrap();
+        let mut config: crate::Config = serde_json::from_value(json!({
+            "native_product":true,"policy_file":path,"data_dir":root.path().join("data"),
+            "listeners":[],"admin_port":0,"audit_log_path":root.path().join("audit.jsonl"),
+            "readiness_file":root.path().join("ready.json"),
+            "flow_store_enabled":false,"circuit_breaker_enabled":false
+        }))
+        .unwrap();
+        config.native_config_dir = Some(root.path().to_owned());
+        let mut proxy = crate::Proxy::start(config).await.unwrap();
+        let client = proxy
+            .runtime
+            .read()
+            .unwrap()
+            .coord
+            .with_runtime(Some(&proxy.runtime));
+        assert!(remote_hint_allowed(&client, peer, &principal, attention, 1).unwrap());
+        fs::write(&path, "{").unwrap();
+        assert!(proxy.reload_policy_if_changed().await.is_err());
+        assert!(remote_hint_allowed(&client, peer, &principal, attention, 1).unwrap());
+        fs::write(&path, &revoked).unwrap();
+        assert!(remote_hint_allowed(&client, peer, &principal, attention, 1).unwrap());
+        assert!(proxy.reload_policy_if_changed().await.unwrap());
+        assert!(!remote_hint_allowed(&client, peer, &principal, attention, 1).unwrap());
+        fs::write(&path, &source).unwrap();
+        assert!(proxy.reload_policy_if_changed().await.unwrap());
+        assert!(remote_hint_allowed(&client, peer, &principal, attention, 1).unwrap());
+        conn.execute(
+            "UPDATE coord_federation_peers SET enabled=0 WHERE instance_id=?1",
+            [peer],
+        )
+        .unwrap();
+        assert!(!remote_hint_allowed(&client, peer, &principal, attention, 1).unwrap());
+        proxy.shutdown().await;
     }
 
     #[test]
