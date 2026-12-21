@@ -888,7 +888,7 @@ nodes:
         - path: proxy/tests/native_coord/signals.rs
           sha256: 78c892655051c014643212eb07fb3d9fcee9d33ff68453d91ddca0099758d335
         - path: proxy/src/coord_rooms/signals.rs
-          sha256: 6e28709eb2a2e88013a63e038de2ea22c265ca8e7431e75adc3fb9972e87d81d
+          sha256: aff7b584a88a62505ff0274a215c0face3f419561ddea9b9db198387db391b75
         - path: proxy/src/coord_rooms/signals/tests.rs
           sha256: 8c6f494ac3a7921995dd885c1f166c2d3993e1043700db6121de4aaa1af45444
         - path: proxy/src/coord_rooms/signals_cli.rs

@@ -2468,6 +2468,7 @@ async fn host_receipts_deliver_to_optional_work_without_relinking() {
                 bubblewrap,
                 cgroup,
                 executable_bytes: 32 * 1048576,
+                rust_build: None,
             }),
             connections: 4,
             connection_timeout_seconds: 10,
