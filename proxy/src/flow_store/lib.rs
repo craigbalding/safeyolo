@@ -12,6 +12,9 @@ mod query;
 pub use query::{QueryError, QueryOperation, query_contract};
 mod gzip;
 mod sql;
+pub mod websocket;
+#[cfg(test)]
+mod websocket_tests;
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
@@ -45,6 +48,7 @@ pub enum ErrorKind {
     Attribute,
     Overflow,
     Compression,
+    WebSocketBudget,
     BadGzip,
     UnexpectedEof,
     Deflate,
@@ -72,6 +76,7 @@ impl fmt::Display for Error {
             ErrorKind::Attribute => "flow operation unavailable for consumed value",
             ErrorKind::Overflow => "flow integer exceeds SQLite range",
             ErrorKind::Compression => "flow body compression operation failed",
+            ErrorKind::WebSocketBudget => "WebSocket block storage limit exceeded",
             ErrorKind::BadGzip => "invalid stored gzip member",
             ErrorKind::UnexpectedEof => "incomplete stored gzip member",
             ErrorKind::Deflate => "invalid stored deflate data",
@@ -109,6 +114,7 @@ pub struct Settings {
     pub max_response_body_bytes: CircuitValue,
     pub preview_text_chars: CircuitValue,
     pub compress_bodies: CircuitValue,
+    pub max_websocket_store_bytes: Option<u64>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -117,6 +123,7 @@ impl Default for Settings {
             max_response_body_bytes: 4_194_304.into(),
             preview_text_chars: 8192.into(),
             compress_bodies: CircuitValue::Bool(true),
+            max_websocket_store_bytes: None,
         }
     }
 }
@@ -309,6 +316,7 @@ impl FlowStore {
             sql::FTS_TABLE,
             sql::REQUEST_FTS_TABLE,
             sql::FLOW_TAGS_TABLE,
+            websocket::SCHEMA,
             sql::INDEXES,
             "CREATE INDEX IF NOT EXISTS idx_flow_tags_flow_id ON flow_tags (flow_id); CREATE INDEX IF NOT EXISTS idx_flow_tags_tag ON flow_tags (tag, value);",
         ] {

@@ -698,7 +698,9 @@ fn failed(request: Request<'_>, failure: FlowFailure) -> Outcome<'static> {
         FlowFailure::Store(ErrorKind::Deflate) => "error",
         FlowFailure::Store(ErrorKind::Database) => "DatabaseError",
         FlowFailure::Store(ErrorKind::Integrity) => "IntegrityError",
-        FlowFailure::Store(ErrorKind::Operational) => "OperationalError",
+        FlowFailure::Store(ErrorKind::Operational | ErrorKind::WebSocketBudget) => {
+            "OperationalError"
+        }
         FlowFailure::Store(ErrorKind::Programming) => "ProgrammingError",
         FlowFailure::Store(ErrorKind::Poisoned) => "RuntimeError",
         FlowFailure::Store(
