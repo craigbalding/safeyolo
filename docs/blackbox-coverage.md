@@ -2005,6 +2005,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_github_factory_access.py::test_github_binding_denies_unselected_operations`](../tests/proxy_contracts/test_github_factory_access.py#L145)
 - [`tests/proxy_contracts/test_github_factory_access.py::test_github_repository_read_write_and_redirect_scope`](../tests/proxy_contracts/test_github_factory_access.py#L174)
 - [`tests/proxy_contracts/test_github_factory_access.py::test_github_issue_management_scope`](../tests/proxy_contracts/test_github_factory_access.py#L285)
+- [`tests/proxy_contracts/test_github_factory_access.py::test_github_rerun_failed_actions_scope`](../tests/proxy_contracts/test_github_factory_access.py#L385)
 
 <a id="witness-tests-proxy-contracts-test-media-recipe-gateway-py"></a>
 ### [`tests/proxy_contracts/test_media_recipe_gateway.py`](../tests/proxy_contracts/test_media_recipe_gateway.py)
