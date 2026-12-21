@@ -88,7 +88,7 @@ def test_native_ci_records_a_fresh_build_after_restoring_cached_records(built, m
         step["name"]: step
         for step in yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())[
             "jobs"
-        ]["focused-pr"]["steps"]
+        ]["focused-pr-build"]["steps"]
         if "name" in step
     }
     repository = built.repository

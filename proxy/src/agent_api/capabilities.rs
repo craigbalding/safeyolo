@@ -119,7 +119,7 @@ where
             ));
         }
     };
-    if input.definition_version != env!("SAFEYOLO_DEFINITION_VERSION") {
+    if input.definition_version != crate::definition_version() {
         return Ok(response(
             400,
             json!({"error":"definition version changed; discover again"}),

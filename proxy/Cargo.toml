@@ -16,6 +16,13 @@ operator-output = ["dep:safeyolo-operator-output"]
 members = ["runtime", "operator-output", "coord", "coord-client", "src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
 default-members = ["runtime", "operator-output", "coord", "coord-client", "src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
 
+[profile.dev]
+# Keep workspace panic/test backtraces actionable without emitting full DWARF for third-party dependencies.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
 [profile.release.package.safeyolo-proxy-runtime]
 debug = "line-tables-only"
 
@@ -96,6 +103,9 @@ zstd = { version = "=0.14.3", default-features = false }
 [target.'cfg(target_os = "macos")'.dependencies]
 # Observe exit-status, exit-signal and missing status independently over SSH.
 russh = { version = "=0.65.1", default-features = false, features = ["ring"] }
+
+[build-dependencies]
+sha2 = "0.11"
 
 [dev-dependencies]
 rusqlite = { version = "=0.41.0", default-features = false, features = ["trace"] }
