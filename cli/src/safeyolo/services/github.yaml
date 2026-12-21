@@ -607,3 +607,48 @@ capabilities:
       enforcement:
         request_shape: enforced
         transport_hygiene: enforced
+
+  rerun_failed_actions:
+    description: Rerun only failed jobs of an existing Actions workflow run in one approved repository
+    routes:
+    - endpoint: api
+      methods:
+      - POST
+      path: /repos/*/*/actions/runs/*/rerun-failed-jobs
+    contract:
+      template: github.rerun_failed_actions.v1
+      bindings:
+        owner:
+          source: operator
+          type: string
+        repository:
+          source: operator
+          type: string
+      operations:
+      - name: rerun_failed_jobs
+        request:
+          method: POST
+          path: /repos/{owner}/{repository}/actions/runs/{run_id}/rerun-failed-jobs
+          transport:
+            require_no_body: false
+            allow_headers:
+            - Accept
+            - User-Agent
+            - X-GitHub-Api-Version
+            deny_ambiguous_encoding: true
+          path_params:
+            owner:
+              equals_var: owner
+            repository:
+              equals_var: repository
+          query:
+            allow: {}
+            deny_unknown: true
+          body:
+            allow:
+              enable_debug_logging:
+                type: boolean
+            deny_unknown: true
+      enforcement:
+        request_shape: enforced
+        transport_hygiene: enforced

@@ -380,3 +380,69 @@ def test_github_issue_management_scope(proxy_backend, tmp_path):
                 )
                 assert status == 403, (method, path, status, result)
                 assert len(origin.requests) == before
+
+
+def test_github_rerun_failed_actions_scope(proxy_backend, tmp_path):
+    """Rerun-failed-jobs stays bound to one repository and refuses broader Actions writes."""
+    with _origin("127.0.0.1") as origin:
+        port = origin.server_address[1]
+        _prepare(tmp_path, yaml.safe_load(GITHUB.read_text()), port)
+        policy = tomlkit.parse(_policy(port, port))
+        policy["agents"]["ci-retrier"] = {
+            "services": {"github": {"capability": "rerun_failed_actions", "token": VAULT_NAME}},
+            "contract_bindings": [{
+                "service": "github", "capability": "rerun_failed_actions",
+                "template": "github.rerun_failed_actions.v1",
+                "bound_values": {"owner": "selected", "repository": "project"},
+                "grantable_operations": ["rerun_failed_jobs"],
+            }],
+        }
+        with launch_proxy(
+            proxy_backend, tmp_path, tomlkit.dumps(policy), native_policy=True, agent_api=True,
+            gateway_services_dir=tmp_path / "services",
+            gateway_builtin_services_dir=tmp_path / "builtin",
+            network_guard_enabled=True, network_guard_block=True,
+            agents=("ci-retrier",),
+        ) as proxy:
+            token = _token(proxy, "ci-retrier", "github", "rerun_failed_actions")
+            headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+            url = f"http://127.0.0.1:{port}"
+            for suffix, body in (
+                ("/actions/runs/42/rerun-failed-jobs", None),
+                ("/actions/runs/42/rerun-failed-jobs", {}),
+                ("/actions/runs/42/rerun-failed-jobs", {"enable_debug_logging": False}),
+                ("/actions/runs/99/rerun-failed-jobs", {"enable_debug_logging": True}),
+            ):
+                path = PREFIX + suffix
+                before = len(origin.requests)
+                status, _, result = request(
+                    proxy.paths["ci-retrier"], url + path, method="POST", headers=headers,
+                    body=None if body is None else json.dumps(body),
+                )
+                assert status == 200, (path, body, status, result)
+                assert len(origin.requests) == before + 1
+                wire = _wire(origin.requests[-1])
+                assert wire.startswith(f"POST {path} HTTP/1.1".encode())
+                assert _authorization(wire) == [f"Bearer {VAULT_CREDENTIAL}".encode()]
+                assert token.encode() not in wire
+
+            refused = [
+                ("POST", PREFIX + "/actions/runs/42/rerun-failed-jobs?unknown=1", {}),
+                ("POST", PREFIX + "/actions/runs/42/rerun-failed-jobs", {"enable_debug_logging": "yes"}),
+                ("POST", PREFIX + "/actions/runs/42/rerun-failed-jobs", {"extra": True}),
+                ("POST", PREFIX + "/actions/runs/42/rerun", {}),
+                ("POST", PREFIX + "/actions/runs/42/cancel", {}),
+                ("POST", PREFIX + "/actions/workflows/ci.yml/dispatches", {"ref": "master"}),
+                ("GET", PREFIX + "/actions/runs/42", None),
+                ("DELETE", PREFIX + "/actions/runs/42", None),
+                ("POST", "/repos/other/project/actions/runs/42/rerun-failed-jobs", {}),
+                ("POST", "/repos/selected/other/actions/runs/42/rerun-failed-jobs", {}),
+            ]
+            before = len(origin.requests)
+            for method, path, body in refused:
+                status, _, result = request(
+                    proxy.paths["ci-retrier"], url + path, method=method, headers=headers,
+                    body=None if body is None else json.dumps(body),
+                )
+                assert status == 403, (method, path, status, result)
+                assert len(origin.requests) == before

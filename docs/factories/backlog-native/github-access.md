@@ -32,6 +32,7 @@ outside the three supervised backlog roles.
 | Reviewer `lens` records evidence | `record_evidence` | Issues write or pull requests write, according to the comment target. POST an issue or PR comment. This does not answer a native check or decide acceptance. Comment event workflows may run. |
 | A separately selected caller manages issues | `manage_issues` | Fine-grained **Issues: Read and write** for one approved repository. List, read, comment on, create, update and close issues through the six REST operations below. GitHub's shared issue/PR namespace also permits issue-field edits and closure of PRs, subject to provider permissions. |
 | Coordinator `relay` integrates | `integrate_candidate` | Contents write. PUT a PR merge with the accepted head SHA in `sha`. Branch rules and required checks still apply. A merge can trigger configured workflows and deployments. |
+| A separately selected caller retries failed CI jobs | `rerun_failed_actions` | Fine-grained **Actions: Read and write** for one approved repository. POST `actions/runs/{run_id}/rerun-failed-jobs` only (optional `enable_debug_logging`). No full-run rerun, workflow dispatch, cancellation or artifact deletion. |
 
 Use the provider's [Actions run](https://docs.github.com/en/rest/actions/workflow-runs),
 [job](https://docs.github.com/en/rest/actions/workflow-jobs),
@@ -41,9 +42,10 @@ Use the provider's [Actions run](https://docs.github.com/en/rest/actions/workflo
 the actual credential's permissions and repository selection. Organization
 approval, token expiry, SSO requirements, rate limits and artifact retention can
 still prevent access. A missing or expired log/artifact is unavailable evidence.
-Do not dispatch or rerun a workflow to make historical reads work. This example
-offers neither effect. It also offers no release publication. The issue
-capability's PR effects are described below.
+Do not dispatch or rerun a workflow to make historical reads work. The default
+factory roles above offer neither effect; retrying failed CI jobs requires
+selecting `rerun_failed_actions` separately. This definition also offers no
+release publication. The issue capability's PR effects are described below.
 
 Keep credentials in the selected host's existing credential owner. The example's
 four credential names are references, not supplied secrets. Provider scopes can
