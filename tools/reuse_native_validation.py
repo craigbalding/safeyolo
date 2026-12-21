@@ -129,6 +129,14 @@ LINUX_LANE_JOBS = (
     "Native desktop and feature contracts (Ubuntu)",
     "Native authorization accounting (Ubuntu)",
 )
+MACOS_LANE_JOBS = (
+    "Native macOS host and Coord contracts",
+    "Native macOS runtime library tests",
+)
+PLATFORM_LANE_JOBS = {
+    "linux": LINUX_LANE_JOBS,
+    "macos": MACOS_LANE_JOBS,
+}
 PENDING_OUTPUTS = {key: f"pending_{'ubuntu' if key == 'linux' else key}" for key in JOB_NAMES}
 GENERAL_WORKFLOW = ".github/workflows/ci.yml"
 HYPERLIGHT_JOBS = (
@@ -181,12 +189,12 @@ def successful_job(jobs: list[dict], name: str, witnesses: set[str], merged_at: 
 
 def successful_validation_jobs(jobs: list[dict], platform: str, witnesses: set[str],
                                cutoff: str, *, attempt: int) -> bool:
-    if platform == "linux":
-        if not successful_job(jobs, JOB_NAMES["linux"], set(), cutoff, attempt=attempt):
+    if platform in PLATFORM_LANE_JOBS:
+        if not successful_job(jobs, JOB_NAMES[platform], set(), cutoff, attempt=attempt):
             return False
-        lane_jobs = [job for job in jobs if job["name"] in LINUX_LANE_JOBS]
+        lane_jobs = [job for job in jobs if job["name"] in PLATFORM_LANE_JOBS[platform]]
         if not lane_jobs:
-            return successful_job(jobs, JOB_NAMES["linux"], witnesses, cutoff, attempt=attempt)
+            return successful_job(jobs, JOB_NAMES[platform], witnesses, cutoff, attempt=attempt)
         seen_names: set[str] = set()
         executed_lanes: list[dict] = []
         for job in lane_jobs:
@@ -375,7 +383,8 @@ def reused_platform_proof(platform: str, jobs: list[dict], selection: dict, run:
     if (platform != "macos" or run["status"] != "completed" or run["conclusion"] != "success"
             or not all(selection.get(flag) == "true" for flag in ("rust", "macos", "coord", "coord_tests"))):
         return proof
-    records = [step for job in jobs if job["name"] == JOB_NAMES["macos"]
+    macos_names = (JOB_NAMES["macos"], *MACOS_LANE_JOBS)
+    records = [step for job in jobs if job["name"] in macos_names
                for step in job["steps"] if step["name"] == "Record the shared macOS Coord proof"]
     fallback = [job for job in jobs if job["name"] == "Coord client contracts (macos-latest)"]
     # The caller verified the successful primary and all selected witnesses.

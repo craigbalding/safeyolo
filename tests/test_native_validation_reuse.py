@@ -133,7 +133,7 @@ def push(tmp_path):
         "head": {"sha": pr_head, "ref": "feature/proof", "repo": repository},
     }
     jobs = []
-    for index, key in enumerate(("native-changes", "focused-pr", "macos-pr", *select_ci_checks.LINUX_VALIDATION_LANE_JOBS), start=40):
+    for index, key in enumerate(("native-changes", "focused-pr", "macos-pr", *select_ci_checks.LINUX_VALIDATION_LANE_JOBS, *select_ci_checks.MACOS_VALIDATION_LANE_JOBS), start=40):
         steps = [
             {"name": step["name"], "conclusion": "success", "completed_at": "2026-12-11T00:01:00Z"}
             for step in WORKFLOW["jobs"][key]["steps"]
@@ -234,6 +234,7 @@ print(value if isinstance(value, str) else json.dumps(value))
 @pytest.mark.parametrize("deferred", [False, True])
 def test_shared_macos_reuse_needs_completed_bootstrap_proof(push, changed, deferred):
     job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["macos"])
+    build_lane = next(job for job in push["jobs"] if job["name"] == "Native macOS host and Coord contracts")
     push["jobs"].append({
         "name": "Coord client contracts (macos-latest)", "run_attempt": push["prior"]["run_attempt"],
         "status": "completed", "conclusion": "cancelled" if changed == "fallback" else "skipped",
@@ -241,7 +242,7 @@ def test_shared_macos_reuse_needs_completed_bootstrap_proof(push, changed, defer
     if changed in {"bootstrap", "marker"}:
         name = ("Test current native Coord bootstrap and refusal boundaries on macOS" if changed == "bootstrap"
                 else "Record the shared macOS Coord proof")
-        next(step for step in job["steps"] if step["name"] == name)["conclusion"] = "skipped"
+        next(step for step in build_lane["steps"] if step["name"] == name)["conclusion"] = "skipped"
     if changed == "run":
         push["prior"]["conclusion"] = "cancelled"
     if deferred:
@@ -332,8 +333,7 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
 
 
 def platform_jobs(jobs: list[dict], platform: str) -> list[dict]:
-    names = ({reuse.JOB_NAMES["linux"], *reuse.LINUX_LANE_JOBS}
-             if platform == "linux" else {reuse.JOB_NAMES[platform]})
+    names = {reuse.JOB_NAMES[platform], *reuse.PLATFORM_LANE_JOBS.get(platform, ())}
     return [job for job in jobs if job["name"] in names]
 
 
@@ -544,7 +544,7 @@ def test_reuse_wiring_keeps_producers_and_unknown_diff_refusal():
         "package-inputs",
     ):
         assert "reuse_" not in jobs[key]["if"]
-    for platform, keys in (("linux", select_ci_checks.LINUX_VALIDATION_LANE_JOBS), ("macos", ("macos-pr",))):
+    for platform, keys in (("linux", select_ci_checks.LINUX_VALIDATION_LANE_JOBS), ("macos", select_ci_checks.MACOS_VALIDATION_LANE_JOBS)):
         actual = {
             step["name"]
             for key in keys
