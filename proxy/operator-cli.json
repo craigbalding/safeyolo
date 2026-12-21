@@ -68,7 +68,7 @@
           [
             "--harness"
           ],
-          "claude|codex",
+          "claude|codex|pi",
           "Use the setup that ships with this coding tool."
         ],
         [
@@ -669,7 +669,7 @@
           [
             "--harness"
           ],
-          "claude|codex",
+          "claude|codex|pi",
           "Choose the coding tool."
         ],
         [
@@ -10251,10 +10251,10 @@
       "credential_detection_unknown": "Credential: {detection}; account, type and origin unknown"
     },
     "launch": {
-      "harness": "Choose a coding agent\n  1  Claude Code\n  2  Codex\n  q  Cancel",
-      "harness_prompt": "Harness [1/2/q]: ",
-      "harness_invalid": "Choose 1, 2 or q.",
-      "harness_nonterminal": "Choose a harness in a terminal, or select --harness claude or --harness codex.\nNo agent was created.",
+      "harness": "Choose a coding agent\n  1  Claude Code\n  2  Codex\n  3  Pi\n  q  Cancel",
+      "harness_prompt": "Harness [1/2/3/q]: ",
+      "harness_invalid": "Choose 1, 2, 3 or q.",
+      "harness_nonterminal": "Choose a harness in a terminal, or select --harness claude, --harness codex or --harness pi.\nNo agent was created.",
       "consent": "Agent: {name} ({harness})\n  Host: SafeYOLO prepares agent files and settings as your account.\n  Sandbox: {harness} runs in YOLO mode.\n  Shared read/write: {workspace} -> /workspace",
       "consent_prompt": "Create agent and share workspace? [y/N]: ",
       "cancelled_new": "Launch cancelled. No agent was created.",
@@ -10931,10 +10931,11 @@
         "prompt": "harness_prompt",
         "keys": [
           "1",
-          "2"
+          "2",
+          "3"
         ],
         "default": null,
-        "invalid": "Choose 1, 2 or q."
+        "invalid": "Choose 1, 2, 3 or q."
       },
       "authentication": {
         "prompt": "authentication_prompt",

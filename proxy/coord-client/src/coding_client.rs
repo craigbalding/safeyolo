@@ -241,6 +241,7 @@ pub async fn exec(client: &str, command: &[OsString]) -> Result<(), Error> {
     }
     process.args(&command[1..]);
     authenticate(&mut process, client, &mut trace).await?;
+    crate::client_setup::run(client, "ready", &[]).await?;
     let error = process.exec();
     trace.event(Stage::ExecFailed, None);
     Err(error.into())
@@ -311,7 +312,13 @@ pub(crate) async fn authenticate(
         }
         let mut services = crate::coord_tools::Client::default().request(
             hyper::Method::GET, "/gateway/services", Value::Null, Duration::from_secs(15),
-        ).await.inspect_err(|_|trace.event(Stage::TokenUnavailable,None)).map_err(|_| "gateway token unavailable; inspect agent auth NAME --json and pending approvals on the host, then relaunch; no client request was sent")?;
+        ).await.inspect_err(|error| {
+            trace.event(Stage::TokenUnavailable, None);
+            if error.downcast_ref::<crate::agent_http::ApiError>().is_some_and(|error| error.status == 428) {
+                trace.event(Stage::ApprovalRequired, None);
+                eprintln!("SafeYolo {client}: the gateway returned an approval requirement. Review it in the host approval controls. No permission was granted and no request is replayed.");
+            }
+        }).map_err(|_| "gateway token unavailable; inspect agent auth NAME --json and pending approvals on the host, then relaunch; no client request was sent")?;
         let token = services["authorized"][client]["token"]
             .as_str()
             .filter(|token| token.starts_with("sgw_") && !token.chars().any(char::is_whitespace))

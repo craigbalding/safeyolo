@@ -11,7 +11,12 @@ use std::{
 };
 
 pub(crate) fn workspace(path: &Path, allow_unowned: bool) -> Result<PathBuf, Error> {
-    let path = path.canonicalize()?;
+    let path = path.canonicalize().map_err(|error| {
+        format!(
+            "workspace is missing or unreadable: {} ({error})",
+            crate::operator_output::path(path)
+        )
+    })?;
     crate::instance::check_writable_asset(&path)?;
     let metadata = path.metadata()?;
     if !metadata.is_dir() {
@@ -167,7 +172,12 @@ pub(crate) fn validate_script_for_agent(
     script: &str,
     source: crate::host_lifecycle::PolicySource<'_>,
 ) -> Result<(), Error> {
-    let path = Path::new(script).canonicalize()?;
+    let path = Path::new(script).canonicalize().map_err(|error| {
+        format!(
+            "host setup script is missing or unreadable: {} ({error})",
+            crate::operator_output::path(Path::new(script))
+        )
+    })?;
     source.validate_script(&path)?;
     let mut writable = vec![workspace(
         Path::new(agent.folder.as_deref().ok_or("missing workspace")?),
@@ -248,14 +258,7 @@ pub(crate) async fn setup(
                 if preparing { "1" } else { "0" },
             );
     }
-    let shipped = ["claude-host-setup.sh", "codex-host-setup.sh"]
-        .iter()
-        .any(|name| {
-            root.join("assets/contrib")
-                .join(name)
-                .canonicalize()
-                .is_ok_and(|candidate| candidate == script)
-        });
+    let shipped = crate::host_harness::installed(&root, &script).is_some();
     let result = if shipped {
         // The parent already presented host setup and workspace consent.
         // Retain failed helper diagnostics; successful plumbing is not a screen.
