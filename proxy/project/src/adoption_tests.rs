@@ -45,6 +45,44 @@ fn parse(source: &str) -> toml::Value {
 }
 
 #[test]
+fn shared_fields_use_retained_requests_without_requiring_a_live_peer_agent() {
+    let first = candidate(
+        "[hosts]\n'shared.test'={egress='allow'}\n'first.test'={egress='allow'}\n",
+        "",
+        BTreeMap::new(),
+    );
+    let adopted = compose(&first, BASE, &selected(Scope::Instance)).unwrap();
+    let owned = crate::reconciliation::changes(BASE, &adopted).unwrap();
+    let peer = candidate(
+        "[hosts]\n'shared.test'={egress='allow'}\n",
+        "",
+        BTreeMap::new(),
+    );
+    let mut deployment = selected(Scope::Instance);
+    deployment.agents.insert("worker".into(), "bob".into());
+    let mut current = parse(&adopted);
+    current["agents"].as_table_mut().unwrap().remove("bob");
+    let current = toml::to_string(&current).unwrap();
+    assert!(compose(&peer, &current, &deployment).is_err());
+    let shared = crate::reconciliation::shared_paths(&owned, &peer, &deployment).unwrap();
+    assert_eq!(
+        shared,
+        std::collections::BTreeSet::from([vec![
+            "hosts".into(),
+            "shared.test".into(),
+            "egress".into()
+        ]])
+    );
+    let retired = parse(&crate::reconciliation::withdraw(&current, &owned, &shared).unwrap());
+    assert_eq!(
+        retired["hosts"]["shared.test"]["egress"].as_str(),
+        Some("allow")
+    );
+    assert!(retired["hosts"].get("first.test").is_none());
+    assert!(retired["agents"].get("bob").is_none());
+}
+
+#[test]
 fn scoped_composition_preserves_inherited_authority_identities_and_unrelated_source() {
     let input = candidate(
         "[hosts]\n'project.test'={egress='allow'}\n[agents.worker]\nmemory_mb=1024\n",

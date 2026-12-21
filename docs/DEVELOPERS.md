@@ -15,7 +15,11 @@ and no direct external network interface. The Rust proxy owns policy,
 credential inspection, the Agent and Admin APIs, traffic evidence, and the
 read-only terminal inspector. The CLI reads and updates instance configuration,
 uses the authenticated Admin API, and displays JSON Lines (JSONL) audit events.
-The instance policy file is the source of truth for durable permissions.
+The instance policy file stores durable configuration. Runtime authority comes
+from the last successfully activated generation, together with required live
+checks. Follow the [policy lifecycle contract](policy-lifecycle.md) when changing
+policy detection, publication, expiry or authorization. Its transition guidance
+identifies consumers that still need migration.
 
 The [host execution contract](host-execution-contract.md) defines the shared
 issuer/target protocol, versioned operation package and executable contract
@@ -32,8 +36,8 @@ contract validation.
 - `tests/reference/` contains Python protocol/storage references used only
   by repository fixtures. No Python package or CLI is installed.
 - `tests/proxy_contracts/` contains Rust process/protocol contracts.
-  Completed comparator receipts and their source references remain in
-  [the historical state inventory](state-compatibility.md).
+  The [native state continuity procedure](state-compatibility.md) covers
+  restart and replacement.
 - `tests/blackbox/` contains installed host and sandbox lane probes.
 - `docs/proxy-parity.md` records migration discrepancies and disposition.
 
@@ -276,12 +280,235 @@ full suite or a product installation. Installed guest compositions use the
 
 ### Rust proxy development
 
+The `proxy/coord` package builds `safeyolo-coord`. Its implementation and
+private tests are in `proxy/coord-client`. The proxy keeps host launch,
+policy enforcement and operator credentials. Test the client library with
+`scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml -p safeyolo-coord-client --lib`.
+This command does not compile proxy integration targets or executables.
+The client uses the audit crate's sanitizer and state locks without its event
+writer. It also uses the inspection crate's zeroizing secret type without the
+content decoders. It uses shared command help and JSON output with the operator
+CLI's `operator-output` feature disabled. The human renderer is not compiled
+into standalone Coord. The proxy enables audit events, content inspection and TOML
+editing. The site tool uses the shared JSON and YAML parser without TOML editing.
+
+For Coord wire and host supervision changes, build the matching executables:
+
+```sh
+scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo-coord --bin safeyolo --bin safeyolo-proxy
+export SAFEYOLO_COORD_TEST_BINARY="$PWD/proxy/target/release/safeyolo-coord"
+export SAFEYOLO_NATIVE_ARTIFACTS="$PWD/proxy/target/release"
+uv run --frozen pytest -q cli/tests/test_coord_mcp_adapter.py tests/proxy_contracts/test_work_timeline.py
+```
+
+Use the pinned NATS executable through `SAFEYOLO_COORD_NATS_BINARY` when it is
+already available. These Python journeys run the supplied native executables;
+editing the journeys requires no Rust compilation. Retained Rust integration
+tests also use `SAFEYOLO_COORD_TEST_BINARY` and check its source and profile.
+Cargo compiles every binary in a package for an integration target. An explicit
+`--test` filter alone does not isolate a production proxy build.
+
+The runtime package owns in-process integration tests. Its explicit targets
+are in `proxy/runtime/Cargo.toml`. Grouped targets use modules in
+`proxy/component-tests/runtime/`; their source files and shared fixtures remain
+in `proxy/tests/`. Self-spawning tests retain separate targets and exact names.
+Executable and installed journeys remain with the root application package.
+The root manifest registers those targets explicitly. Register new integration
+tests with their package; the discovery check rejects an unregistered root file.
+
+From the repository root in an ordinary developer checkout, use the pinned
+Rust toolchain and the existing disk-space guard to run the HTTP group:
+
+```sh
+scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --test runtime_http
+```
+
+This command runs the grouped HTTP parser and transport cases without selecting
+application binaries. The existing CI selector maps each verified test or
+private fixture to its owning targets. Mixed changes select the union. Shared
+fixtures and unknown ownership retain broader validation. CI checks the Cargo
+artifact records and discovered test names before execution. The pinned NATS
+TLS case keeps its explicit ignored-test run. Scheduled and release selections
+retain the complete workspace tests and platform checks.
+
+An isolated `proxy/src/policy/budgets.rs` or `evaluation.rs` edit runs the
+policy component's private tests, builds only the production proxy, and runs
+the Agent API and CONNECT budget contracts. It does not compile the proxy's
+unit-test executable, Coord, the guest command or guest packages.
+A policy component test edit runs only that component's tests. Budget API,
+CONNECT and operator journey edits reuse a verified matching proxy when
+available; that route invokes no Cargo. Shared scalar and resource matchers
+retain the broader proxy qualification because schema and service callers
+also use them. A Coord client edit runs
+the client library tests and the matching wire journeys. Website content adds
+its site check without changing the affected native route. Shared build inputs
+and mixed native changes retain the wider selected checks. Unknown paths fail
+selection through the existing required CI checks.
+An operator renderer edit runs the operator CLI component tests and the public
+CLI text, JSON and help process contracts on Linux and macOS. Those process
+checks retain the host CLI link. They prepare no standalone Coord, guest command
+or installed package. Shared component fixture or component-job edits also check
+help without the human renderer. Native source paths must belong to a declared
+program or input
+route. An unknown path alone or mixed with a known edit fails before build
+selection; it does not select full native CI.
+The tested Ubuntu package-source setup in `guest-test-inputs.yml` runs the
+existing package-source, workflow and artifact-receipt checks. The selector
+compares both complete workflow definitions. Only the exact source-selection
+change avoids native production; build, compiler, archive and artifact changes
+retain the producer's wider checks. Artifact reuse still compares the full
+producer recipe, including that setup. New or removed jobs and steps require
+classification before execution.
+Affected budget and direct MCP tests still run when shared code requires that
+wider build. They use its matching executables. Coord changes also retain the
+applicable macOS checks. Scheduled
+and manual integration runs keep the full contract coverage. A Linux guest
+Coord build can use `scripts/build_guest_command.sh --coord-only`. Coord test-only
+edits keep the host wire and supervision tests without preparing musl or building
+guest Coord. Coord source and manifest edits retain that guest build. The guest
+recipe and standalone macOS build select the Coord package explicitly, so unrelated
+workspace default members do not enable extra features. Guest-command-only
+consumers use `--guest-only`; the default still builds both guest executables for
+installed packaging.
+
+A default-branch push can reuse completed native PR validation per platform.
+The complete comparison must pass selection. The final PR head and push must have
+the same source tree. Reuse requires a same-repository merged PR and an exact
+trusted workflow attempt. The original selector log supplies that attempt's event
+base. The effective Git merge base and complete changed-file records must
+establish the same check scope as the push.
+For proof from an earlier PR head, reuse also verifies GitHub's commit-to-PR
+association and unchanged inputs for the selected platform. General CI still
+tests changes to proof controls. Each reused job must have passed every selected
+witness. Only completed proof can be reused from an earlier head. If an Ubuntu or
+macOS job at the final PR head started before merge, the job can finish after
+merge. If the job is still running, a read-only result check queues behind it
+through that platform's GitHub job concurrency group. The check verifies the
+original attempt, job ID and start time. If the original has already passed when selection runs, reuse
+needs no queued check. Each platform can use its own completed proof while the
+other still runs. Missing, inaccessible, incomplete, failed or mismatched proof
+keeps ordinary validation. Waiting for the original result can delay that
+fallback. Reuse does not assign the PR artifacts a merge identity. Standalone executor archives,
+scoped input producers and exact-merge package production keep their existing
+selection and identity checks.
+
+General CI uses the same equivalence checks for selected quick runner, workflow,
+selector and evidence tests. The earlier `Test Addons (Python 3.12)` job must
+complete every selected witness successfully before merge. Reuse skips their
+preparation and execution. Focused CodeQL tests, the CodeQL scan, and scheduled
+or manual full tests keep their existing selection.
+
+A project reconciliation source edit runs the project and launch contracts
+with the affected host CLI and proxy. Project test-only edits reuse verified
+matching host binaries. Both routes reuse a matching host and guest Coord pair
+for the source Factory fixture. When those inputs are unavailable, the job
+builds the missing host inputs and guest Coord only. These routes prepare no
+gVisor runtime, full guest command, host package or executor archive. Shared
+and mixed changes retain the wider selected builds and affected project tests.
+
+The shared classifier also recognizes the explicit ClusterFuzzLite build inputs
+and direct `fuzz/*_fuzzer.py` targets. The existing fuzz workflows own their
+runtime checks. Command Centre's listed Swift sources, tests and app assets
+belong to `command-centre/macos/test.sh` and `build-app.sh` on macOS. The listed
+`tests/nested-linux/` drivers retain their documented installed acceptance lanes.
+General CI runs lint for these inputs without unrelated Rust production. This
+selection does not establish their runtime qualification. Unlisted inputs still
+fail selection, including unknown files inside these directories.
+
 The installed CLI reads `config.toml` and `policy.toml` from its selected
 root. It selects that root's binaries, helper assets and process records.
 It does not generate `native.json`, select an old backend, install a wheel or
 fall back to Python. Source `install.sh` and the unpacked bundle use the same
 [installer](installation.md#install-and-start). Builds remain separate
 from an operator's ordinary install/start journey.
+
+### Published policy access for runtime consumers
+
+Inside the proxy runtime, call `active_policy(&state)` to acquire the published
+`Arc<Policy>`. The function releases the `RuntimeState` read lock before it returns. The policy retains its identity root
+and shared budget state. An existing snapshot remains usable after publication;
+acquire again at each existing authorization check after a wait or input/output
+(I/O). Do not keep one snapshot for a worker's lifetime.
+
+A saved edit does not change this view. The existing startup, preparation and
+activation paths validate policy before publication. A rejected update retains
+the last working policy, including permissions the invalid edit tried to remove.
+The existing policy status and audit paths report saved differences and failures.
+Runtime access does not read or compile the saved document.
+
+For Coord principal lookup, use the listener name with the acquired policy:
+
+```rust,ignore
+let active = crate::active_policy(state)?;
+let principal = active.evidence_agent_id(listener_name)
+    .filter(|id| valid_agent_id(id))
+    .ok_or(CoordError::Unavailable)?;
+```
+
+For `agent_api/coord/inventory.rs::room_state`, keep both `read_current` calls
+and both `retain_active_grants` checks. The first call selects the provider
+queries. The second call follows provider I/O and checks live membership,
+advertisements, declarations and service grants again. In each call, acquire a
+fresh active view. Resolve each current member ID with
+`active.agent_name(member_id)`. This method excludes duplicate identities
+without projecting all configured agents. Use `active.identity_root()` for
+the owning root, and retain the existing live Coord instance check at that root.
+Release the active view before provider I/O; do not retain a runtime guard or reuse the initial member
+names in the final projection. These accessors expose no saved document.
+
+For support target selection or lifecycle status, select typed host metadata
+from the same policy used for authorization:
+
+```rust,ignore
+let active = crate::active_policy(state)?;
+let agent = active.agent_metadata(target_name)?
+    .filter(|agent| agent.id == target_id)
+    .ok_or("active target identity unavailable")?;
+```
+
+`agent_metadata` returns the existing host `Agent` fields: name, durable ID,
+launch settings, mounts and lifecycle settings. It excludes permission rules
+and credential references. Metadata lookup rejects ambiguous identities and
+uses the host configuration checks, including authored TOML field types.
+Keep live run, peer trust, budget,
+reservation and consumption checks at their current boundaries. After waiting
+for a lifecycle lock, reacquire policy and metadata and reauthorize the selected
+name and ID before execution. Offline host administration continues to use
+`host_agents::list`; runtime consumers must not fall back to that saved-file path.
+
+Scheduled jobs use `scheduled_jobs` from the published policy. Lifecycle polls
+use `configured_agents`; per-agent checks use `agent_metadata`. Shared lifecycle
+helpers take an explicit `PolicySource`: proxy decisions use `Active`, and
+offline host configuration and setup use `Saved`. Reacquire active metadata and
+completion authority after existing waits. Retained activation and cutoff
+receipts, live run ownership, adopted job artifacts, occurrence identities and
+duplicate checks remain separate. A mandatory cutoff uses the admitted run and
+its captured limits, including after removal of its active definition.
+
+Desktop previews keep the agent name, durable ID and run captured when they open.
+Their target and renewal checks acquire current published metadata and check the
+live run. Sandbox inspection resolves the published target before and after its
+platform observation. Desktop settings and instance configuration still come
+from `config.toml`; process and run records remain live operational evidence.
+These reads do not refresh saved policy authority.
+
+Gateway requests use the `gateway_grant_view` from the same `Runtime` as the
+policy. The grant store prepares this immutable view during activation and
+passes it through the existing publication callback. Rollback restores the
+prior policy and grant view together. Store clones retain live session grants,
+once reservations and success-only consumption. Request matching checks expiry
+without reading, hashing, locking or compiling the saved policy file. Expired
+metadata can remain saved; it grants no access at or after its deadline.
+
+Store mutation callbacks retain the `PolicyActivation` distinction between a
+candidate and rollback. A transaction that does not change the document cannot
+publish unrelated saved grants. Process-local session changes remain live.
+The existing runtime lock is released before provider I/O.
+
+The #2096 consumer changes are integrated. Their focused checks cover their
+named authorization boundaries. #2111 owns integrated platform qualification
+and review of remaining direct and indirect source readers. These accessors
+alone do not establish whole-process zero policy I/O or installed behavior.
 
 ### Focused inspection, terminal and maintained-feed checks
 
@@ -290,14 +517,30 @@ The inspection crate owns scanning, lossless header text, secret ownership,
 HTTP decoding, pinned host-name presentation codecs, credential rule compilation,
 header detection, fingerprints and temporary-buffer counters.
 The operator CLI crate owns the
-existing command-specification generator, terminal input and human rendering.
-Its table-layout, sanitization and timestamp checks use that production renderer.
+existing command-specification generator, terminal input and rendering interface.
+The operator-output crate owns the human views. The installed `safeyolo`
+executable selects those views; the proxy runtime library does not depend on
+them. Its table-layout, sanitization and timestamp checks use the production renderer.
+It also owns help resolution. CLI-only help and renderer edits use the component
+and public CLI process checks. Operator entry points in `proxy/src/bin/safeyolo.rs`
+and `proxy/src/bin/safeyolo/` use the public CLI process checks. Those command
+sources do not enter the runtime build or definition fingerprint. A CLI-only edit
+retains the qualified policy-only proxy input. Runtime source and embedded data
+edits still invalidate both. Combined CLI/proxy artifacts retain CLI source checks.
+The root package enables `operator-output` by
+default, and the CLI target requires it. The policy-proxy producer uses
+`--bin safeyolo-proxy --no-default-features`; its qualified artifact excludes
+renderer inputs. Combined CLI/proxy artifacts retain those inputs and default features.
+The host binaries supply their commit IDs to the runtime at startup. The runtime
+and host-executor libraries do not compile a commit ID, so a presentation commit
+can reuse them while the selected executable reports its current source.
 Their private
 tests run without compiling the proxy unit-test executable:
 
 ```sh
 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/inspection/Cargo.toml
 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/operator_cli/Cargo.toml
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 scripts/cargo_with_space.sh test --locked --manifest-path proxy/operator-output/Cargo.toml
 ```
 
 Host-name codec checks run in the inspection crate. The retained `host_names`
@@ -314,9 +557,17 @@ effects and recovery steps. Put instructions for other actions on those
 actions’ records. Parent help lists public child paths. A bare group shows
 help when it has no command record of its own.
 
-The Pages build runs `safeyolo cli reference` with the CLI it just built. The
-site assembly step takes that HTML as its second argument and adds the site
-layout at `/cli/`. After Jekyll renders the site, the build runs
+The Pages and Dispatch publication workflows build `safeyolo-site` with
+`tools/site/Cargo.toml` and its own locked dependencies. The tool shares its
+`proxy/src/dispatch/site_tool.rs` entry point with the Dispatch component's site
+binary. It shares the Dispatch validator, strict JSON and YAML decoder, and CLI
+reference renderer with the full CLI. It does not link the proxy, Coord or guest
+runtime. Normal product builds retain the inspection and operator-output
+components' default features and tests. The workflows select changes to the site, tool,
+command specification, site lockfile and relevant component source. Update the
+site lockfile when changing a dependency selected by the site tool.
+The site assembly step takes the generated reference HTML as its second
+argument and adds the site layout at `/cli/`. After Jekyll renders the site, the build runs
 `python3 scripts/site_reference.py agent-text ./_site` to generate Markdown page copies with
 Pandoc. The same step builds short `llms.txt` indexes at the root and in
 `how-it-works/` and `journey/`. Edit the command contract or website page to
@@ -365,6 +616,35 @@ SAFEYOLO_CARGO_SPACE_POLL_SECONDS=1 \
   scripts/cargo_with_space.sh check --locked --manifest-path proxy/Cargo.toml --bins
 ```
 
+### Focused policy and budget checks
+
+The `safeyolo-policy` crate owns rule matching, addon precedence and the shared
+budget counters. Its rules and counters remain private. The proxy composes
+policy loading, managed feeds, service routes and delegated run authority.
+From the repository root, use Rust 1.94.0 and a compatible Cargo target:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 \
+  scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/policy/Cargo.toml
+```
+
+After a production edit, build the composed proxy and run the existing wire
+contracts. The following commands use a development binary. Set
+`CARGO_TARGET_DIR` to the compatible target before the build:
+
+```sh
+CARGO_PROFILE_DEV_DEBUG=0 \
+  scripts/cargo_with_space.sh build --locked --manifest-path proxy/Cargo.toml --bin safeyolo-proxy
+SAFEYOLO_RUST_PROXY="$CARGO_TARGET_DIR/debug/safeyolo-proxy" \
+  uv run --frozen pytest -q tests/proxy_contracts/test_agent_api_budgets.py \
+    tests/proxy_contracts/test_connect_budgets.py tests/proxy_contracts/test_operator_budgets.py
+```
+
+For a journey-only edit, run the second command with the existing matching
+proxy. No Rust build is needed. The retained Rust policy and budget integration
+targets cover the loader's canonical schema, task composition and state reuse.
+Shared interface changes retain their affected caller checks.
+
 ### Focused audit, circuit, archive and boot checks
 
 The production component crates own their private unit tests. Run only the
@@ -374,19 +654,54 @@ changed component during development. For example, from the repository root:
 scripts/cargo_with_space.sh test --locked --manifest-path proxy/src/audit/Cargo.toml
 scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml \
   -p safeyolo-circuits -p safeyolo-guest-archive -p safeyolo-boot
+scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml \
+  -p safeyolo-flow-store -p safeyolo-request-trace
 ```
 
 These commands do not compile the proxy unit-test executable. Pure test files
 live in `proxy/component-tests`, outside the production definition hash paths.
 The files remain private modules selected by `cfg(test)` in their owning crate.
-
-The native configuration and composite boot consumers link the production
-library through ordinary integration targets:
+The flow-store crate owns SQLite recording, queries, retained-body decoding,
+tags and diffs. The request-trace crate owns in-memory trace storage and its
+retention rules. Their focused commands compile neither the proxy library
+nor unrelated proxy test executables. The proxy uses these same production
+crates. Transport identity and API authorization stay with their callers.
+For changes to these two storage components, the storage job runs the component
+tests. Implementation changes also run private flow, trace API and NetworkGuard
+caller tests. The retained-flow journey is a Python process contract. Select a
+matching production proxy with `SAFEYOLO_RUST_PROXY`, then run:
 
 ```sh
-scripts/cargo_with_space.sh test --locked --manifest-path proxy/Cargo.toml \
-  -p safeyolo-proxy --test native_configuration --test native_boot
+uv run --frozen pytest -q tests/proxy_contracts/test_native_flow_lookup.py
 ```
+
+This command compiles no Rust. A change to this Python test reuses a qualified
+source-matched proxy. If no matching input exists, the job builds only the proxy.
+It records that input on the default branch for later reuse. Private component
+test changes do not build API or process callers. Shared changes run the affected
+storage checks in the existing Ubuntu job instead of a second storage job.
+Neither storage path prepares an unrelated guest, Coord executable or runtime
+package. The policy, Coord and storage
+jobs cache only their proxy workspace outputs, with a separate cache key for
+each job. Other native changes keep the wider selection.
+Overnight checks keep the full workspace selection.
+Storage component checks use the development profile without debug information.
+Private runtime tests use the existing release dependencies with code generation
+lowered only for that test harness. Process contracts consume a production proxy.
+Release qualification remains in the existing integration jobs.
+
+The runtime crate owns the private native configuration and composite boot
+cases. One unit-test executable runs both groups:
+
+```sh
+scripts/cargo_with_space.sh test --release --locked \
+  --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 \
+  --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib -- \
+  native_configuration_tests host_commands::boot_tests
+```
+
+This command lowers code generation only for the private runtime tests.
+Executable contracts use matching production CLI and proxy binaries.
 
 OCI acquisition through the registry and installed CLI uses the existing
 Python fixture on Linux, with zstd and its existing namespace authorization
@@ -428,11 +743,50 @@ caches after selecting the pinned toolchain. Jobs save these dependency caches
 even when later checks fail, so correction rounds can reuse them.
 The macOS PR and overnight checks let Cargo use the available CPUs. They enable
 incremental compilation after the dependency cache action, which disables it.
-A separate native-output cache retains their workspace and incremental outputs,
-including after test failures. Its key separates jobs, architectures, toolchains,
-manifests, lockfiles and workflow settings; source revisions select new entries.
+The standalone executor jobs, Linux production, proxy-test and accounting builds,
+and macOS PR and overnight checks use a separate native-output cache to retain
+workspace and incremental outputs, including after test failures. Linux runtime
+and component test lanes retain dependency caches and enable incremental
+compilation within each job. They do not restore or save whole workspaces.
+The overnight macOS job saves its workspace outputs only
+after all test targets compile. A compilation timeout can leave a compiler
+writing those files until the runner cleans up its processes. Executor jobs
+enable incremental compilation after the dependency cache action. The Linux and
+executor dependency caches also restore compiled dependencies when the workspace
+cache is empty.
+Before each workspace save, `scripts/prune_ci_cargo_cache.py` reports target
+sizes and removes older completed incremental sessions. It keeps the newest
+compiler session for each crate, including timestamp ties. It preserves sessions
+with active compiler locks, unfinished sessions and unknown directory layouts.
+The script uses the pinned compiler's encoded session timestamp instead of
+directory modification times. Compiled dependencies, current workspace outputs
+and test commands stay unchanged.
+Each explicit workspace save runs before the dependency action's post-job
+cleanup. The Linux and executor jobs thus retain workspace and incremental
+outputs before that cleanup removes them.
+The workspace cache's primary key separates jobs, architectures,
+toolchains, manifests, lockfiles and workflow settings. Executor keys also
+separate operating systems and target triples. Source revisions reuse one
+immutable workspace entry while these build inputs stay compatible. This avoids
+saving another complete target for each revision. Cargo checks the current
+source and build stamp after every restore. A source change can therefore
+recompile a crate even on an exact cache hit. The first compatible cache remains
+the reuse point until its build inputs change or the cache expires.
+Restore first selects matching build definitions, then falls back
+to outputs from the same job, architecture and pinned compiler.
 Cargo validates restored outputs and builds the checked-out candidate before
 tests run. Production profiles and the Cargo disk-space guard still apply.
+The executor jobs log the native C compiler and cache-tool versions. Linux
+jobs also log the compiler, linker and C library package versions. After the
+build, each executor job records hashes of the bundled C libraries. These
+records help compare effective inputs across hosted and local builds.
+Native CI jobs set the guard's existing completion/space poll interval to one
+second. The default fifteen-second interval otherwise delays short warm Cargo
+commands after Cargo has finished. The reserve and emergency-stop behavior stay
+in place.
+The Linux review build stages its CLI and immutable review records under
+`RUNNER_TEMP`, outside the reusable Cargo target cache. Each run records its
+own build and test without overwriting a restored record.
 The full Rust lane uses the same implicit
 host target as the production input producers for Clippy, tests and builds.
 It retains the host target's Coord test runner. Production compilation, test
@@ -443,15 +797,18 @@ host binaries selected by the version integration test. A separate step prepares
 the agent API and native integration tests. The final compilation step keeps
 the complete default target selection, including examples, and reuses those
 outputs. macOS contract-test compilation and execution select package
-optimization level 1 through the same command-specific Cargo override. Linux
+optimization level 0 through the same command-specific Cargo override. These
+tests do not measure optimization; the override keeps release dependencies warm.
+Matching production executables come from the separate input producer. Linux
 tests, dependencies and production builds keep their release settings.
-The post-test production build restores the normal optimized executables.
+Overnight installed consumers use the qualified producer executables in
+`$RUNNER_TEMP/native-host-inputs`. Cargo tests cannot replace those bytes.
 The focused Ubuntu diagnostics use the proxy from the preceding production
 build to check its revision, production profile and source-line symbols.
 They invoke no Cargo command and verify that the shipping executables stay
-unchanged. Run `python3 tests/test_rust_build_identity.py` for the guest
-build-script identity cases and optimized panic backtrace. This standard-library
-test compiles the guest build script and a small panic fixture directly with
+unchanged. Run `uv run --frozen python tests/test_rust_build_identity.py` for the
+guest and Coord build-script identity cases and optimized panic backtrace. The
+test compiles the build scripts and a small panic fixture directly with
 `rustc`, independently of the proxy package. Both the focused Ubuntu diagnostics
 and the full Linux/macOS Rust lane run it.
 The dependency cache does not supply these workspace executables. Completed Cargo timing
@@ -480,7 +837,7 @@ and reserve settings for that host:
 
 ```sh
 scripts/cargo_with_space.sh test --manifest-path proxy/Cargo.toml \
-  --locked -p safeyolo-proxy --test host_semantics
+  --locked -p safeyolo-proxy-runtime --test runtime_host
 ```
 
 This suite uses the public host-operation APIs and the shared Windows starter
@@ -528,6 +885,15 @@ source tree, including a replacement tree at the same scratch path. After
 acceptance, keep the target if the next approved work can reuse it within that
 source-batch binding. Retire it when it is no longer useful; keep the commands,
 patches, hashes, and required executables as evidence.
+
+The native CI workspace caches retain the proxy, guest command and Hyperlight
+host adapter targets. Before saving, `scripts/cargo_cache_source_times.py`
+records tracked file hashes and timestamps inside the target cache. After
+restore, the helper restores timestamps only for identical contents. Changed
+and new files get fresh timestamps. This prevents a fresh checkout from
+invalidating unchanged local and vendored crates. Cargo still checks its
+compiler, flags, dependencies and build-script inputs. A cache without the
+timestamp record uses normal Cargo invalidation.
 
 Reuse one target directory per active candidate through coding and reviewer
 correction rounds. Keep the source location, toolchain, profile and target mode
@@ -604,9 +970,14 @@ The existing producer shares Linux ARM64 guest executables with the Mac build.
 Successful producer jobs retain `nightly-host-<platform>-production` artifacts
 for 30 days. Each artifact contains the archive, `SHA256SUMS` and `build.json`
 with its source, platform, profile and producer identity. Check the selected
-run and package identities before publication or installed tests. This request
-does not publish a host release or change guest channels. Scheduled runs and
-manual runs without `packages_only=true` keep the full contract matrix.
+run and package identities before publication or installed tests. Manual package
+runs retain these artifacts for review and recovery. The scheduled job publishes
+the verified Linux AMD64, Linux ARM64 and macOS ARM64 archives for each new
+source commit as one regular `host-COMMIT` release with a combined `SHA256SUMS`.
+The publisher reuses the produced bytes and verifies the uploaded assets before
+making the release Latest. This host publication leaves guest promotion to the
+existing guest workflow. Scheduled runs and manual runs without
+`packages_only=true` keep the full contract matrix.
 
 ### Disposable development instance
 
@@ -901,8 +1272,8 @@ the result is unconfirmed; the requested JSON remains for the next reload or
 start. It does not imply that the live configuration was rolled back. Processes
 launched before configuration-path recording need one restart to use live sync.
 
-The fresh SafeYOLO installation has no backend switch or old-package rollback.
-Historical comparator receipts remain in [state compatibility](state-compatibility.md).
+The [native state continuity checks](state-compatibility.md) cover installed
+restart and replacement.
 Stop waits for observed process exit and retains ownership state when an
 interrupted stop can be retried. Direct diagnosis and stopped-agent cleanup
 preserve persistent homes and operator evidence.
@@ -1148,6 +1519,28 @@ describe the supported operator commands and the evidence each one provides.
 
 ## Testing
 
+For push and pull-request CI, the general selector must read the complete Git
+comparison and classify every changed path. Known component and shared inputs
+retain their checks. CodeQL-only inputs run the focused CodeQL tests and lint
+without native build or packaging selection. If comparison or classification
+fails, the selector reports the reason. The general workflow also validates
+native impact with the same shell selector as the native workflow. That selector
+classifies every path before it sets any producer output.
+The existing required `Lint`, `Test CLI`
+and `Test Addons (Python 3.12)` checks then fail through their selection guards.
+A passing native job cannot clear that failure. Scheduled and manual integration
+runs remain explicit full selections.
+
+The assurance snapshot, `tools/assurance/accepted.json`, is data for the trusted
+proxy drift and exact-head map checksum workflows. The selector reads regular
+Git files at the compared revisions and reports the changed snapshot fields.
+The snapshot alone selects no general CLI, Addons, lint, site or native work.
+Checker, rule and workflow code changes retain their existing checks. Known
+mixed changes retain the combined checks. Unknown snapshot fields or assurance
+files fail classification before selected work starts. Routing approves no
+checker pin or source, operation or input baseline; independent security review
+and the separate assurance workflows retain those decisions and checks.
+
 **Run tests:**
 ```bash
 uv sync --group dev
@@ -1169,14 +1562,68 @@ First select a directory containing
 After the Python test environment is prepared, run:
 
 ```bash
-uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py
+uv run --frozen pytest -v tests/proxy_contracts/test_native_human_cli.py tests/proxy_contracts/test_native_help.py
 ```
 
-The nineteen cases use temporary instances and require only the selected CLI.
-Editing these tests requires no Rust compilation. The Ubuntu focused workflow
-runs this group after building the CLI. Full Linux and macOS contract runs
-discover the same Python cases. Private vault assertions, runtime-owned checks
-and the remaining terminal/host journeys retain their Rust lanes.
+These cases use temporary instances and require only the selected CLI and tmux.
+Credential input, storage, host lifecycle, mount, ownership and terminal
+contracts use the matching `safeyolo-proxy` executable. Select it with
+`SAFEYOLO_RUST_PROXY` and run
+`tests/proxy_contracts/test_native_host_cli.py`. On Linux, that group also needs a
+C compiler for its controlled runsc fixture, `uidmap`, and owned subordinate IDs.
+Proxy startup uses the pinned NATS test binary and isolated test ports.
+
+A change to only these Python suites selects the process contract job on Linux
+and macOS. It reuses qualified source-matched CLI, CLI/proxy or host CLI/Coord/proxy
+inputs and runs the candidate assertions again, without Cargo. The source comparison includes
+the shipped tmux launch scripts. Build settings, platform, producer attempt,
+successful qualification, and archive and executable digests must match.
+Recovery and host journeys require matching `safeyolo-coord` with the CLI and
+proxy. CLI-only and desktop consumers keep their narrower inputs.
+An old passing test does not qualify changed assertions. If no eligible input
+exists, the job builds only the required production executables. Shared and mixed
+source changes keep the wider build and affected process tests. Full contract
+runs discover the same Python cases. Private vault and runtime logic retains
+its Rust tests. The opt-in rootfs remapping case retains its Rust route.
+Admin agent lifecycle, desktop presentation, delegation and web publication
+use the matching CLI/proxy processes and the existing Linux namespace fixture. Run their assertions without
+Cargo:
+
+```bash
+uv run --frozen pytest -v tests/proxy_contracts/test_native_desktop.py tests/proxy_contracts/test_native_desktop_approvals.py tests/proxy_contracts/test_native_desktop_delegation.py tests/proxy_contracts/test_native_web_publication.py tests/proxy_contracts/test_native_desktop_optional.py tests/proxy_contracts/test_native_agent_lifecycle.py
+```
+
+These tests also require `socat` and a C compiler. The optional lifecycle tmux
+case requires `tmux`; pytest reports a skip when tmux is absent. Test-only
+changes select the Linux process job and reuse matching qualified executables. Production desktop
+changes retain runtime, private Rust logic, platform and independent security
+checks. The browser case requires the explicit `SAFEYOLO_DESKTOP_BROWSER_PYTHON`
+opt-in, Playwright, noVNC 1.6 assets, the native guest helper, Xvfb, x11vnc and
+`SAFEYOLO_DESKTOP_STORAGE`. The model case requires `SAFEYOLO_INJECTED_REQUESTER`
+and private `SAFEYOLO_INJECTION_EVIDENCE`. Missing opt-ins are skips. Controlled
+backend results do not prove an installed guest or an operator-device journey.
+Credential command adapters select CLI and host process
+contracts. The main entrypoint,
+shared dispatcher and launcher keep broader qualification.
+
+For lab recovery, external-ingress reloads and ephemeral-instance cleanup,
+select matching `safeyolo`, `safeyolo-proxy` and `safeyolo-coord` binaries in
+`SAFEYOLO_NATIVE_ARTIFACTS`. The following command runs the existing command
+and transport journeys without Cargo:
+
+```bash
+uv run --frozen pytest -v tests/proxy_contracts/test_native_host_journeys.py
+```
+
+The tests check the source and profile identities before starting temporary
+instances. They retain cancellation, peer ownership, explicit asset reuse,
+path refusal and cleanup checks. They require tmux. The source-only check in
+`tests/test_native_runtime_dependency.py` also needs no Rust compilation.
+On macOS, the Lab case also consumes the matching Linux guest Coord artifact
+from `SAFEYOLO_GUEST_ARTIFACTS`, or `guest/command/target/release` by default.
+Required quick Python checks run the package-fixture group beside the workflow
+group, with separate temporary roots. The job waits for both groups and fails
+if either group fails. The required job name and test selection remain in place.
 
 **Test credential detection:**
 ```bash

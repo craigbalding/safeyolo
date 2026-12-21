@@ -359,7 +359,9 @@ pub(super) async fn reconcile(
             return Ok(());
         }
         crate::coord_rooms::bootstrap(&root).map_err(|_| CoordError::Unavailable)?;
-        let agents = crate::host_agents::list().map_err(|_| CoordError::Unavailable)?;
+        let agents = policy
+            .configured_agents()
+            .map_err(|_| CoordError::Unavailable)?;
         let agents: Vec<_> = agents
             .iter()
             .filter(|agent| targets.contains(&agent.id))
@@ -421,8 +423,8 @@ pub(super) async fn reconcile(
                 }
             }
             for reference in refs {
-                // Reload the saved policy after observation. A revoke while a
-                // backend probe was in flight must prevent new delivery.
+                // Recheck activated authority after observation. A revoke while
+                // a backend probe was in flight must prevent new delivery.
                 let policy =
                     peer_support::current_policy(runtime).map_err(|_| CoordError::Unavailable)?;
                 let mut recipients = std::collections::BTreeSet::new();

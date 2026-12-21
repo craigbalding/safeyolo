@@ -9,17 +9,7 @@ use super::{Policy, Result, delegation::Agent, invalid};
 
 pub(crate) mod diagnostics;
 
-#[derive(
-    schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Lifecycle {
-    StartSandbox,
-    StartHarness,
-    RestartHarness,
-    StopSandbox,
-    RestartSandbox,
-}
+pub(crate) use safeyolo_coord_client::capability_inputs::Lifecycle;
 
 #[derive(
     schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
@@ -119,6 +109,9 @@ impl Grant {
         }
         if let Some(scope) = &self.diagnostics {
             scope.validate()?;
+            if scope.traffic.is_some() && self.targets.is_empty() {
+                return Err(invalid("Traffic access needs explicit producer agents"));
+            }
             if self.support_instance_id.is_some()
                 || self.guest_admin
                 || !self.guest_logs.is_empty()

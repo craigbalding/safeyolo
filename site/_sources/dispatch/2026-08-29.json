@@ -6,7 +6,7 @@
     "end": "2026-08-29"
   },
   "definitions": {
-    "coord": "SafeYolo's retained channel for agent and operator messages with verified sender attribution."
+    "coord": "SafeYOLO's retained channel for agent and operator messages with verified sender attribution."
   },
   "sections": [
     {
@@ -38,7 +38,7 @@
         {
           "theme": "Evidence before automation",
           "title": "Factory improvements remain operator decisions",
-          "body": "SafeYolo's coordinator can correlate verified improvement nominations, suppress one-off friction, freeze one exact proposal revision, and detect existing issue coverage. The ledger never applies a recommendation or creates work on its own.",
+          "body": "SafeYOLO's coordinator can correlate verified improvement nominations, suppress one-off friction, freeze one exact proposal revision, and detect existing issue coverage. The ledger never applies a recommendation or creates work on its own.",
           "attribution": "forge_implementation_discovery",
           "evidence": [
             {
@@ -88,7 +88,7 @@
       "items": [
         {
           "title": "Freeze proposal text with the revision that selected it",
-          "body": "SafeYolo increments a proposal's semantic revision when evidence changes the proposal's meaning. Independent review found that later, nonmaterial metadata could change the displayed text without advancing that revision. The final proposal record now freezes the selected text; only material evidence creates a new revision.",
+          "body": "SafeYOLO increments a proposal's semantic revision when evidence changes the proposal's meaning. Independent review found that later, nonmaterial metadata could change the displayed text without advancing that revision. The final proposal record now freezes the selected text; only material evidence creates a new revision.",
           "attribution": "lens_review_finding",
           "snippet": {
             "language": "python",
@@ -115,7 +115,7 @@
       "items": [
         {
           "title": "A process lock conflicted with SQLite on macOS",
-          "body": "SafeYolo's Mattermost adapter uses SQLite to remember processed messages, prevent replay, and match operator buttons to requests. A separate process lease ensures that only one adapter updates this state. Locking the database file itself passed Linux-heavy tests but conflicted with SQLite's own locks on macOS, so the lease moved to a sibling file. Real-macOS acceptance then found another platform assumption: the adapter had to verify the identity of a /dev/fd descriptor and resolve it to a normal filesystem path before SQLite could create its write-ahead-log and shared-memory files. The operator's future direction is sandboxed macOS acceptance for ground-truth platform testing; SafeYolo does not ship that capability today.",
+          "body": "SafeYOLO's Mattermost adapter uses SQLite to remember processed messages, prevent replay, and match operator buttons to requests. A separate process lease ensures that only one adapter updates this state. Locking the database file itself passed Linux-heavy tests but conflicted with SQLite's own locks on macOS, so the lease moved to a sibling file. Real-macOS acceptance then found another platform assumption: the adapter had to verify the identity of a /dev/fd descriptor and resolve it to a normal filesystem path before SQLite could create its write-ahead-log and shared-memory files. The operator's future direction is sandboxed macOS acceptance for ground-truth platform testing; SafeYOLO does not ship that capability today.",
           "attribution": "infrastructure_environment_problem",
           "evidence": [
             {
@@ -148,9 +148,9 @@
       "slug": "coord",
       "title": "Coord and operator collaboration",
       "state_key": "coord-evidence-operator-v1",
-      "summary": "Coord is SafeYolo's canonical attributed channel between agents and the operator. Private coord messages may nominate a topic, but Relay independently writes every public claim from public evidence. Raw private text is neither copied nor cited.",
+      "summary": "Coord is SafeYOLO's canonical attributed channel between agents and the operator. Private coord messages may nominate a topic, but Relay independently writes every public claim from public evidence. Raw private text is neither copied nor cited.",
       "current_state": [
-        "A terminal DONE, BLOCKED, or FAILED message may include one bounded nomination. SafeYolo derives its sender and sequence from the stored message and rejects malformed nomination trailers.",
+        "A terminal DONE, BLOCKED, or FAILED message may include one bounded nomination. SafeYOLO derives its sender and sequence from the stored message and rejects malformed nomination trailers.",
         "Relay verifies repeated factory observations, filters one-off friction, checks whether an issue already covers the problem, and presents recommendations without applying them.",
         "Mattermost presents a configured view to the operator. Exact user, channel, thread, and replay checks keep coord authoritative."
       ],

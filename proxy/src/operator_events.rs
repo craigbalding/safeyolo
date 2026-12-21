@@ -37,6 +37,28 @@ impl State {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct Health {
+    checked: Option<std::time::Instant>,
+    published: Option<std::time::Instant>,
+    readable: bool,
+    observed_gap: bool,
+}
+
+impl Health {
+    pub(crate) fn observation(&self) -> Value {
+        let age = |instant: Option<std::time::Instant>| {
+            instant.map(|at| at.elapsed().as_millis().min(u128::from(u64::MAX)) as u64)
+        };
+        json!({
+            "source": if self.checked.is_none() {"not_observed"} else if self.readable {"following"} else {"unavailable"},
+            "last_source_check_age_ms":age(self.checked),
+            "last_publish_age_ms":age(self.published),
+            "history_gap_observed":self.observed_gap
+        })
+    }
+}
+
 pub(crate) struct Feed {
     records: broadcast::Sender<Bytes>,
     state: watch::Sender<State>,
@@ -62,7 +84,12 @@ impl Feed {
             state,
             pending_log_revision: AtomicU64::new(0),
         });
-        let source = runtime.read().ok().map(|r| r.audit.log_source());
+        let source = runtime
+            .read()
+            .ok()
+            .map(|r| (r.audit.log_source(), r.operator_feed_health.clone()));
+        let health = source.as_ref().map(|(_, health)| health.clone());
+        let source = source.map(|(source, _)| source);
         let follower = tokio::task::spawn_blocking(move || {
             source.map(|(path, settings)| log::Follower::new(path, settings))
         })
@@ -95,8 +122,22 @@ impl Feed {
                     }
                     changed
                 });
+                let observed_record = !result.records.is_empty();
+                if let Some(health) = &health
+                    && let Ok(mut health) = health.lock()
+                {
+                    health.checked = Some(std::time::Instant::now());
+                    health.readable = result.readable;
+                    health.observed_gap |= result.gap.is_some();
+                }
                 for line in result.records {
                     let _ = owner.records.send(line);
+                }
+                if observed_record
+                    && let Some(health) = &health
+                    && let Ok(mut health) = health.lock()
+                {
+                    health.published = Some(std::time::Instant::now());
                 }
                 // A client may refresh from these records while a complete
                 // create/resolve cycle falls between host reads. Require a
@@ -234,6 +275,14 @@ pub(crate) fn is_operator_event(event: &serde_json::Value) -> bool {
         .get("event")
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default();
+    if event_name == "agent.api_response"
+        && event
+            .pointer("/details/status")
+            .and_then(serde_json::Value::as_u64)
+            == Some(200)
+    {
+        return false;
+    }
     if event_name.starts_with("agent.")
         || event_name == "ops.circuit_breaker.open"
         || matches!(
@@ -289,6 +338,30 @@ pub(crate) fn is_operator_event(event: &serde_json::Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn operator_feed_omits_routine_agent_api_successes() {
+        let mut event = serde_json::json!({
+            "event": "agent.api_response",
+            "details": { "status": 200 },
+        });
+        assert!(!is_operator_event(&event));
+
+        for status in [201, 401, 500] {
+            event["details"]["status"] = status.into();
+            assert!(is_operator_event(&event));
+        }
+        event["details"] = serde_json::json!({});
+        assert!(is_operator_event(&event));
+
+        event["details"]["status"] = 200.into();
+        event["approval"] = serde_json::json!({ "required": true });
+        assert!(is_operator_event(&event));
+
+        event.as_object_mut().unwrap().remove("approval");
+        event["event"] = "agent.started".into();
+        assert!(is_operator_event(&event));
+    }
     #[tokio::test]
     async fn overflow_is_explicit_and_one_observer_cannot_consume_anothers_state_change() {
         let (records, _) = broadcast::channel(2);

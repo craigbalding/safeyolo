@@ -150,18 +150,7 @@ where
                     if !state.read().is_ok_and(|active|std::sync::Arc::ptr_eq(&runtime, &active)) {
                         return Err(crate::approvals::invalid("policy changed during challenge assessment"));
                     }
-                    if !pending::check_saved(
-                        &state,
-                        &std::fs::read_to_string(
-                            runtime
-                                .config
-                                .policy_file
-                                .as_ref()
-                                .ok_or_else(|| crate::approvals::invalid("policy unavailable"))?,
-                        )
-                        .map_err(|_| crate::approvals::invalid("saved policy unavailable"))?,
-                        current,
-                    )? {
+                    if !pending::check_active(&state, current)? {
                         current.status = "superseded".into();
                         return Ok(());
                     }

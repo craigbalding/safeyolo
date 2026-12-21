@@ -13,6 +13,9 @@ impl std::fmt::Display for Denied {
     }
 }
 impl std::error::Error for Denied {}
+#[derive(Clone, Copy)]
+pub(super) struct Unresolved;
+
 impl Denied {
     pub(super) fn response(&self) -> Response<Body> {
         let status = match self.action {
@@ -20,14 +23,18 @@ impl Denied {
             Action::Unresolved => 503,
             _ => 403,
         };
-        Response::builder()
+        let mut reply = Response::builder()
             .status(status)
             .header("content-type", "application/json")
             .header("x-blocked-by", "policy-checks")
             .body(full(
                 json!({"action":self.action,"checks":self.explanation,"next_action":if self.action==Action::Approval {Some("review the named rule and apply an explicit scoped exception or revised policy")}else{None}}).to_string(),
             ))
-            .unwrap()
+            .unwrap();
+        if self.action == Action::Unresolved {
+            reply.extensions_mut().insert(Unresolved);
+        }
+        reply
     }
 }
 

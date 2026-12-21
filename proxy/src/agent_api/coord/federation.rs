@@ -371,7 +371,7 @@ impl Drop for ActiveReadWait {
 fn local_run_current(context: &CoordContext<'_>, run: &crate::host_runs::AgentRun) -> bool {
     context
         .runtime
-        .and_then(|runtime| crate::peer_support::current_policy(runtime).ok())
+        .and_then(|runtime| crate::active_policy(runtime).ok())
         .is_some_and(|policy| run.current(&policy))
 }
 
@@ -870,6 +870,8 @@ pub(crate) async fn forward_support(
     forward(
         request,
         &CoordContext {
+            source: None,
+            attempt_id: None,
             client: &client,
             cancellation,
             runtime: Some(state),
@@ -1119,7 +1121,7 @@ async fn receive(
         )
         .await;
     }
-    let mut scoped = client.clone();
+    let mut scoped = client.with_runtime(Some(runtime));
     scoped.remote = Some(remote.clone());
     scoped.request_run = Some(Arc::new(SourceRun::Remote { run: run.clone() }));
     if scoped.bound_current().is_err() {
@@ -1148,6 +1150,7 @@ async fn receive(
         match route_parts(request).map(|(_, op)| op) {
             Some("send") => MAX_COORD_REQUEST_BYTES,
             Some("work") => crate::coord_rooms::work::MAX_REQUEST_BYTES,
+            Some("records") => crate::coord_rooms::records::MAX_REQUEST_BYTES,
             Some("signals") => crate::coord_rooms::signals::MAX_REQUEST_BYTES,
             _ => MAX_DECLARATION_REQUEST_BYTES,
         }
@@ -1212,6 +1215,8 @@ async fn receive(
         Box::pin(respond_as(
             request,
             CoordContext {
+                source: None,
+                attempt_id: None,
                 client: &scoped,
                 cancellation,
                 runtime: Some(runtime),
@@ -1219,6 +1224,7 @@ async fn receive(
             payload.as_deref(),
             &remote.principal_id,
             &remote.display_name,
+            &mut super::publication::Progress::unobserved(),
         ))
         .await
     };
@@ -1376,7 +1382,7 @@ async fn serve(root: &Path, runtime: &crate::RuntimeState) -> Result<(), Error> 
         .read()
         .map_err(|_| "runtime unavailable")?
         .coord
-        .clone();
+        .with_runtime(Some(runtime));
     let broker: Value = serde_json::from_slice(&std::fs::read(
         client.owner.data_dir.join("nats/process.json"),
     )?)?;

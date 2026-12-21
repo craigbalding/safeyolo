@@ -125,6 +125,15 @@ impl PendingRequests {
                     .map(|view| text(&view["agent"]).chars().count())
                     .max()
                     .unwrap_or(0);
+                if crate::operator_actions::diagnostic_action(&view["action"]["action_id"]) {
+                    writeln!(
+                        output,
+                        "  {number}  {agent:<width$}  {}",
+                        safe(text(&view["summary"]))
+                    )
+                    .unwrap();
+                    continue;
+                }
                 writeln!(
                     output,
                     "  {number}  {agent:<width$}  {} -> {}",
@@ -208,6 +217,7 @@ fn display_value(value: &Value) -> String {
 fn disclosure(view: &Value) -> String {
     let grant = view["result"]
         .get("diagnostic_selection")
+        .or_else(|| view["result"].get("disclosure"))
         .unwrap_or(&view["action"]["grant"]);
     let scope = grant.get("diagnostics").unwrap_or(grant);
     let subjects = grant["targets"]
@@ -227,6 +237,28 @@ fn disclosure(view: &Value) -> String {
     if scope["runtime"] == true {
         sources.push("current runtime observations".to_owned());
     }
+    let traffic = &scope["traffic"];
+    let mut traffic_permissions = Vec::new();
+    if traffic["metadata"] == true {
+        traffic_permissions.push("enumerate retained HTTP metadata".to_owned());
+    }
+    if traffic["websocket"] == true {
+        traffic_permissions.push(
+            "WebSocket metadata and raw payloads in both directions (retained until eviction or proxy restart)"
+                .to_owned(),
+        );
+    }
+    if traffic["headers"] == true {
+        traffic_permissions
+            .push("read selected request and response headers by explicit request ID".to_owned());
+    }
+    if traffic["request_body"] == true {
+        traffic_permissions.push("read selected request bodies by explicit request ID".to_owned());
+    }
+    if traffic["response_body"] == true {
+        traffic_permissions.push("read selected response bodies by explicit request ID".to_owned());
+    }
+    sources.extend(traffic_permissions);
     for category in scope["system_categories"]
         .as_array()
         .into_iter()
@@ -815,6 +847,8 @@ pub(super) async fn run_scoped(
                 let received = requests.clone();
                 let source = config.clone();
                 Some(handle.spawn(async move {
+                    // Approval and stream recovery can follow the same fresh snapshot.
+                    let mut empty_announced = false;
                     follow(&source, false, |update| {
                         let output = {
                             let mut pending =
@@ -822,23 +856,34 @@ pub(super) async fn run_scoped(
                             match update {
                                 WatchUpdate::Approvals { current, .. } => {
                                     pending.replace(current, true);
+                                    if !pending.numbered.is_empty() {
+                                        empty_announced = false;
+                                    }
                                     pending.draw()
                                 }
                                 WatchUpdate::Display(output) => output,
                                 WatchUpdate::StreamUnavailable(notice) => {
                                     pending.current = false;
+                                    // A short-lived reconnect can fail after a fresh
+                                    // approval snapshot. Invalidate it on every failure,
+                                    // but reset the announcement only for a new outage.
+                                    if notice.is_some() {
+                                        empty_announced = false;
+                                    }
                                     notice
                                         .map(|notice| format!("{notice}\n"))
                                         .unwrap_or_default()
                                 }
                                 WatchUpdate::ApprovalsUnavailable(notice) => {
                                     pending.current = false;
+                                    empty_announced = false;
                                     format!("{notice}\nPending requests are unknown.\n")
                                 }
-                                WatchUpdate::StreamRecovered(notice)
-                                | WatchUpdate::ApprovalsRecovered(notice) => {
+                                WatchUpdate::StreamRecovered(notice) |
+                                WatchUpdate::ApprovalsRecovered(notice) => {
                                     let mut output = format!("{notice}\n");
-                                    if pending.numbered.is_empty() {
+                                    if pending.current && pending.numbered.is_empty() && !empty_announced {
+                                        empty_announced = true;
                                         writeln!(output, "{}", message("empty", &[]))?;
                                     }
                                     output
@@ -883,6 +928,10 @@ pub(super) async fn run_scoped(
                     let selected = {
                         let mut pending =
                             requests.lock().map_err(|_| "pending view unavailable")?;
+                        if !pending.current && answer != "q" {
+                            eprintln!("Pending requests are unknown. Wait for refresh or press q to leave.");
+                            continue;
+                        }
                         if let Some((number, view)) = pending.presented.clone() {
                             Some((number, view, Some(answer.clone())))
                         } else if answer == "l" || answer.is_empty() {
@@ -964,4 +1013,67 @@ pub(super) async fn run_scoped(
         })
     })
     .await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(grant: Value) -> Value {
+        json!({"agent":"agent-a","approval":{"target":"local"},
+            "action":{"kind":"diagnostic_disclosure","grant":grant},
+            "options":[], "result":{}})
+    }
+
+    #[test]
+    fn review_displays_the_exact_selected_diagnostic_permissions() {
+        let view = view(
+            json!({"targets":[{"name":"agent-a"}],"expires_at":"2027-01-01T00:00:00Z",
+            "diagnostics":{"audit":true,"runtime":false,"traffic":{"websocket":true,"request_body":true},
+                "system_categories":["coord_health"],"rooms":[],"history":{"since":null,"until":null,"future":true},"snapshot":false}}),
+        );
+        let shown = disclosure(&view);
+        assert!(shown.contains("agent-a"));
+        assert!(shown.contains("retained audit events"));
+        assert!(shown.contains("WebSocket metadata and raw payloads"));
+        assert!(shown.contains("read selected request bodies"));
+        assert!(shown.contains("Coord health"));
+        assert!(shown.contains("2027-01-01T00:00:00Z"));
+        assert!(!shown.contains("current runtime observations"));
+        assert!(!shown.contains("enumerate retained HTTP metadata"));
+        assert!(!shown.contains("read selected response bodies"));
+    }
+
+    #[test]
+    fn review_uses_the_narrowed_selection() {
+        let mut approval = view(
+            json!({"diagnostics":{"traffic":{"websocket":true,"request_body":true,"metadata":true,"headers":true,"response_body":true}}}),
+        );
+        approval["result"]["diagnostic_selection"] = json!({
+            "targets":[{"name":"producer"}],
+            "diagnostics":{"audit":false,"runtime":false,"rooms":[],"system_categories":[],
+               "traffic":{"metadata":true,"headers":true,"response_body":true},
+               "history":{"since":null,"until":null,"future":true},"snapshot":false}
+        });
+        let shown = disclosure(&approval);
+        assert!(shown.contains("enumerate retained HTTP metadata"));
+        assert!(shown.contains("selected request and response headers"));
+        assert!(shown.contains("selected response bodies"));
+        assert!(!shown.contains("WebSocket metadata"));
+        assert!(!shown.contains("selected request bodies"));
+    }
+
+    #[test]
+    fn review_of_legacy_scope_does_not_invent_traffic_permissions() {
+        let view = view(json!({"targets":[{"name":"agent-a"}],"expires_at":null,
+            "diagnostics":{"audit":true,"runtime":false,"system_categories":[],"rooms":[],
+                "history":{"since":null,"until":null,"future":false},"snapshot":false}}));
+        let shown = disclosure(&view);
+        assert!(shown.contains("retained audit events"));
+        assert!(!shown.contains("enumerate retained HTTP metadata"));
+        assert!(!shown.contains("WebSocket metadata"));
+        assert!(!shown.contains("selected request and response headers"));
+        assert!(!shown.contains("selected request bodies"));
+        assert!(!shown.contains("selected response bodies"));
+    }
 }

@@ -1262,15 +1262,22 @@
     },
     {
       "path": "stop",
-      "purpose": "Stop the proxy. Running agent sandboxes continue.",
-      "args": "",
+      "purpose": "Stop the proxy and managed NATS. Running agent sandboxes continue.",
+      "args": "[--all] [--force]",
       "options": [
         [
           [
             "--all"
           ],
           null,
-          "Also stop the instance’s agent sandboxes."
+          "Also stop the instance’s agent sandboxes first."
+        ],
+        [
+          [
+            "--force"
+          ],
+          null,
+          "Immediately kill the verified proxy and managed NATS for this instance. In-flight requests and unsaved messages can be lost. Does not force-stop sandboxes."
         ]
       ],
       "aliases": [],
@@ -1298,16 +1305,45 @@
     },
     {
       "path": "doctor",
-      "purpose": "Check whether this host and proxy are ready to run agents.",
-      "args": "",
-      "options": [],
+      "purpose": "Check host and proxy health, save evidence or review a recovery.",
+      "args": "[OPTIONS]",
+      "options": [
+        [
+          [
+            "--recover"
+          ],
+          null,
+          "In a terminal, review recovery, save evidence and recheck. If graceful shutdown times out, Doctor asks separately before forcing a proxy restart. Press Enter to decline."
+        ],
+        [
+          [
+            "--capture"
+          ],
+          "DIRECTORY",
+          "Save checks and recent traffic failure and progress metadata in a new private directory. Review instance paths and agent names before sharing."
+        ],
+        [
+          [
+            "--symptom"
+          ],
+          "TEXT",
+          "Describe the symptom without secrets. The built-in CPU classifier selects a fixed inspection tip. It is non-generative and cannot run commands or authorize recovery."
+        ]
+      ],
       "aliases": [],
-      "example": "doctor",
+      "example": "doctor --recover",
       "json": true,
       "handler": "Doctor",
       "positionals": [
         0,
         0
+      ],
+      "effects": "Checks run without remote inference. Plain doctor is read-only. Recovery can start or gracefully restart the proxy and start managed NATS. A forced restart kills only the verified proxy and leaves NATS running. It leaves sandboxes running. Without --capture, recovery saves evidence under the instance logs directory. Use logs --help for offline jq examples.",
+      "conflicts": [
+        [
+          "--recover",
+          "--json"
+        ]
       ]
     },
     {
@@ -1392,7 +1428,7 @@
             "-e"
           ],
           "PREFIX",
-          "Filter by event type prefix."
+          "Match a case-sensitive event prefix. Families are admin., agent., coord., gateway., network., ops., security. and traffic. Full names such as traffic.flow also work."
         ],
         [
           [
@@ -1429,7 +1465,7 @@
         ]
       ],
       "aliases": [],
-      "effects": "Read the selected instance’s local audit file or supply --file for offline input. Use logs list to find recorded instance, runtime, connection and request IDs. Select --json for original records. A guard evaluation describes one stage of a decision. See the Operator Guide, Follow local NSM evidence, for retention and attribution limits. With --raw and --json together, --json selects the complete structured result.",
+      "effects": "Read the selected instance’s local audit file or supply --file for offline input. Use logs list to find recorded instance, runtime, connection and request IDs. Select --json for original records. A guard evaluation describes one stage of a decision. See the Operator Guide, Follow local NSM evidence, for retention and attribution limits. With --raw and --json together, --json selects the complete structured result.\n\nFilters apply to the selected tail. Increase --tail to look further back. With jq installed, run these offline queries to count event names, find setup failures or follow reply progress.\n\nsafeyolo logs --raw --tail 500 | jq -s 'group_by(.event)[] | [.[0].event,length]'\n\nsafeyolo logs --raw -e traffic.flow | jq '.details.first_failure // empty'\n\nsafeyolo logs --raw -e traffic.response_progress | jq '[.request_id,.details.phase]'",
       "example": "logs --tail 20",
       "json": true,
       "handler": "Logs",
@@ -1982,7 +2018,7 @@
     },
     {
       "path": "services list",
-      "purpose": "List service definitions loaded by the running gateway.",
+      "purpose": "List accepted service definitions and the latest catalogue reload result.",
       "args": "[--json]",
       "options": [],
       "aliases": [],
@@ -1996,7 +2032,7 @@
     },
     {
       "path": "services show",
-      "purpose": "Show a loaded service and its capabilities.",
+      "purpose": "Show an accepted service definition and the latest catalogue reload result.",
       "args": "NAME [--json]",
       "options": [],
       "aliases": [],
@@ -2011,7 +2047,7 @@
     {
       "path": "services authorize",
       "purpose": "Grant an agent one service capability through the running gateway.",
-      "args": "AGENT SERVICE --capability NAME [--credential NAME] [--account NAME] [--host HOST] [--allow-host-network] [--json]",
+      "args": "AGENT SERVICE --capability NAME [--credential NAME] [--account NAME] [--host HOST] [--allow-agent-egress] [--json]",
       "options": [
         [
           [
@@ -2043,14 +2079,14 @@
             "--host"
           ],
           "HOST",
-          "Use this destination host. The default comes from the service definition."
+          "Set the destination when the service uses default_host. Explicit endpoints come from the selected capability."
         ],
         [
           [
-            "--allow-host-network"
+            "--allow-agent-egress"
           ],
           null,
-          "Also allow host-wide network access for this destination."
+          "Also allow this agent network access to the selected destinations."
         ]
       ],
       "aliases": [],
@@ -4919,6 +4955,13 @@
       "options": [
         [
           [
+            "--applicability"
+          ],
+          "true",
+          "Evaluate selected criteria and the exact published assessment against current authorized inputs. Performs no effects. Excludes saved revisions."
+        ],
+        [
+          [
             "--version"
           ],
           "N",
@@ -4927,7 +4970,7 @@
       ],
       "aliases": [],
       "alternatives": [
-        "ROOM WORK_ID [--version N]"
+        "ROOM WORK_ID [--version N] [--applicability true]"
       ],
       "example": "coord work show team WORK_ID",
       "json": true,
@@ -5021,7 +5064,7 @@
     },
     {
       "path": "coord work complete",
-      "args": "ROOM WORK_ID --expected-version N --expected-generation N [--short-result TEXT] [--operation-id ID]",
+      "args": "ROOM WORK_ID --expected-version N --expected-generation N [--short-result TEXT] [--operation-id ID] [--expected-context-generation N]",
       "purpose": "Mark a work item’s execution complete.",
       "options": [
         [
@@ -5059,6 +5102,13 @@
           ],
           "ID",
           "If you lose the reply, retry with this ID and the original inputs."
+        ],
+        [
+          [
+            "--expected-context-generation"
+          ],
+          "N",
+          "After context selection, use context_generation from coord work show. Reconcile retained results if it changed."
         ]
       ],
       "aliases": [],
@@ -6174,8 +6224,139 @@
       ]
     },
     {
+      "path": "coord work select-context",
+      "args": "ROOM WORK_ID --expected-version N --expected-generation N --expected-context-generation N ((--record-set FILE | --set-digest DIGEST) --owner NAME --record-id ID | --clear true) --reason TEXT --operation-id ID",
+      "purpose": "Select or amend the exact outcome, criteria, profile and inputs for a work item.",
+      "options": [
+        [
+          [
+            "--expected-version"
+          ],
+          "N",
+          "Use the current version shown by coord work show.",
+          {
+            "required": true,
+            "repeatable": false
+          }
+        ],
+        [
+          [
+            "--expected-generation"
+          ],
+          "N",
+          "Use the current claim generation shown by coord work show.",
+          {
+            "required": true,
+            "repeatable": false
+          }
+        ],
+        [
+          [
+            "--reason"
+          ],
+          "TEXT",
+          "Explain the reason for this change.",
+          {
+            "required": true,
+            "repeatable": false
+          }
+        ],
+        [
+          [
+            "--operation-id"
+          ],
+          "ID",
+          "If you lose the reply, retry with this ID and the original inputs.",
+          {
+            "required": true,
+            "repeatable": false
+          }
+        ],
+        [
+          [
+            "--expected-context-generation"
+          ],
+          "N",
+          "Use context_generation from coord work show; 0 means no selection yet.",
+          {
+            "required": true,
+            "repeatable": false
+          }
+        ],
+        [
+          [
+            "--record-set"
+          ],
+          "FILE",
+          "Read exact UTF-8 safeyolo.record-set/v1 bytes. The command computes their digest and encodes them."
+        ],
+        [
+          [
+            "--owner"
+          ],
+          "NAME",
+          "Name the retention/security namespace. A name grants no access."
+        ],
+        [
+          [
+            "--record-id"
+          ],
+          "ID",
+          "Select a safeyolo.work-context/v1 record in the exact set."
+        ],
+        [
+          [
+            "--clear"
+          ],
+          "true",
+          "Explicitly clear the selection while retaining its amendment history."
+        ],
+        [
+          [
+            "--set-digest"
+          ],
+          "DIGEST",
+          "Resolve a previously retained set under --owner; current receive access is required."
+        ]
+      ],
+      "aliases": [],
+      "effects": "Changes the selected context and current satisfaction. Does not start execution, reopen completed work, transfer approval or grant access.",
+      "example": "coord work select-context backlog WORK_ID --expected-version 2 --expected-generation 1 --expected-context-generation 0 --record-set context.json --owner planning --record-id intent --reason 'Select the agreed outcome' --operation-id select-context-1",
+      "json": true,
+      "handler": "CoordWorkSelectContext",
+      "positionals": [
+        2,
+        2
+      ],
+      "one_of": [
+        [
+          "--record-set",
+          "--set-digest",
+          "--clear"
+        ]
+      ],
+      "requires": [
+        [
+          "--record-set",
+          "--owner"
+        ],
+        [
+          "--record-set",
+          "--record-id"
+        ],
+        [
+          "--set-digest",
+          "--owner"
+        ],
+        [
+          "--set-digest",
+          "--record-id"
+        ]
+      ]
+    },
+    {
       "path": "coord work decide-acceptance",
-      "args": "ROOM WORK_ID --expected-version N --expected-generation N --expected-requirements-version N --expected-target-generation N --verdict approve|reject|abstain --summary TEXT [--evidence-refs JSON_ARRAY] [--operation-id ID]",
+      "args": "ROOM WORK_ID --expected-version N --expected-generation N --expected-requirements-version N --expected-target-generation N --verdict approve|reject|abstain --summary TEXT [--evidence-refs JSON_ARRAY] [--operation-id ID] [--expected-context-generation N]",
       "purpose": "Record a decision on whether to accept the current output.",
       "options": [
         [
@@ -6257,6 +6438,13 @@
           ],
           "ID",
           "If you lose the reply, retry with this ID and the original inputs."
+        ],
+        [
+          [
+            "--expected-context-generation"
+          ],
+          "N",
+          "After context selection, use context_generation from coord work show. Reconcile retained results if it changed."
         ]
       ],
       "aliases": [],
@@ -6335,9 +6523,28 @@
       "args": "[--agent NAME] [--headers] [--body] [--json]",
       "purpose": "Show HTTP requests and responses as they arrive.",
       "options": [
-        [["--agent", "-a"], "NAME", "Follow the selected agent. The default includes all agents."],
-        [["--headers"], null, "Include request and response headers in their original order."],
-        [["--body"], null, "Include chunks of the request and response bodies as they arrive."]
+        [
+          [
+            "--agent",
+            "-a"
+          ],
+          "NAME",
+          "Follow the selected agent. The default includes all agents."
+        ],
+        [
+          [
+            "--headers"
+          ],
+          null,
+          "Include request and response headers in their original order."
+        ],
+        [
+          [
+            "--body"
+          ],
+          null,
+          "Include chunks of the request and response bodies as they arrive."
+        ]
       ],
       "aliases": [],
       "example": "traffic follow --agent work --headers",
@@ -8059,6 +8266,64 @@
       ]
     },
     {
+      "path": "policy setup",
+      "args": "",
+      "purpose": "Choose or revisit network and content policy.",
+      "aliases": [],
+      "options": [
+        [
+          [
+            "--network"
+          ],
+          "recommended|allowlist|unrestricted|keep",
+          "Select destination policy."
+        ],
+        [
+          [
+            "--content"
+          ],
+          "none|secrets|secrets-pii|custom|keep",
+          "Select additional content checks."
+        ],
+        [
+          [
+            "--feed"
+          ],
+          "NAME",
+          "Use HaGeZi, StevenBlack, or an already configured source."
+        ],
+        [
+          [
+            "--patterns"
+          ],
+          "FILE",
+          "Review native scan_patterns or literal keywords from a private TOML file."
+        ],
+        [
+          [
+            "--preview"
+          ],
+          null,
+          "Show the proposed policy without saving or acquiring a list."
+        ],
+        [
+          [
+            "--apply"
+          ],
+          null,
+          "Apply explicit choices without prompting."
+        ]
+      ],
+      "example": "policy setup",
+      "effects": "Choices affect this instance. Existing custom rules, credentials and budgets remain. Interactive use shows a review before applying. Automation supplies both choices and --apply or --preview. Recommended access uses the maintained HaGeZi threat list; --feed stevenblack selects its adware/malware list. Custom sources use policy feeds configure FILE, then --feed NAME. DNS remains unchanged. Use policy show to verify running activation.",
+      "json": true,
+      "handler": "PolicySetup",
+      "positionals": [
+        0,
+        0
+      ]
+    },
+    {
       "path": "project check",
       "purpose": "Check a project’s definitions and local settings before deployment.",
       "args": "[MANIFEST]",
@@ -8195,6 +8460,82 @@
       "positionals": [
         1,
         1
+      ]
+    },
+    {
+      "path": "project status",
+      "purpose": "Compare declared, adopted and observed project state.",
+      "args": "NAME [--manifest FILE] [--bindings FILE]",
+      "aliases": [],
+      "options": [
+        [
+          [
+            "--manifest"
+          ],
+          "FILE",
+          "Inspect this checkout instead of the recorded source."
+        ],
+        [
+          [
+            "--bindings"
+          ],
+          "FILE",
+          "Inspect these local selections without applying them."
+        ]
+      ],
+      "example": "project status example",
+      "effects": "Read-only. Reports definition and binding drift, unavailable observations and current runtime state. Does not readopt, prepare or start anything.",
+      "json": true,
+      "handler": "ProjectStatus",
+      "positionals": [
+        1,
+        1
+      ]
+    },
+    {
+      "path": "project retire",
+      "purpose": "Review retirement of one selected local deployment.",
+      "args": "NAME [--operation-id req-ID]",
+      "aliases": [],
+      "options": [
+        [
+          [
+            "--operation-id"
+          ],
+          "req-ID",
+          "Read the original retirement review after an interrupted reply."
+        ]
+      ],
+      "example": "project retire example",
+      "effects": "Proposes withdrawing only still-owned policy contributions. Shared values, referenced agents and services, credentials, rooms, work history and workspace data are retained. The existing approval owner applies the reviewed change.",
+      "json": true,
+      "handler": "ProjectRetire",
+      "positionals": [
+        1,
+        1
+      ]
+    },
+    {
+      "path": "project rollback",
+      "purpose": "Review a prior project definition under current authority.",
+      "args": "NAME PRIOR_APPROVAL_ID [--operation-id req-ID]",
+      "aliases": [],
+      "options": [
+        [
+          [
+            "--operation-id"
+          ],
+          "req-ID",
+          "Read the original rollback review after an interrupted reply."
+        ]
+      ],
+      "example": "project rollback example APPROVAL_ID",
+      "effects": "Prepares a current policy review of prior retained controls. Does not replay an old approval, overwrite intervening owner edits or undo external effects.",
+      "json": true,
+      "handler": "ProjectRollback",
+      "positionals": [
+        2,
+        2
       ]
     },
     {
@@ -8342,6 +8683,62 @@
       "handler": "ConfigureCommandCentre",
       "positionals": [
         0,
+        1
+      ]
+    },
+    {
+      "path": "configure commander-qr",
+      "args": "",
+      "purpose": "Display a token-free Android Commander setup QR for the selected Tailnet instance.",
+      "options": [],
+      "aliases": [],
+      "example": "configure commander-qr",
+      "json": false,
+      "handler": "ConfigureCommanderQr",
+      "positionals": [
+        0,
+        0
+      ]
+    },
+    {
+      "path": "configure commander-pair",
+      "args": "",
+      "purpose": "Show a one-use QR to pair Android Commander with this instance.",
+      "options": [],
+      "aliases": [],
+      "example": "configure commander-pair",
+      "json": false,
+      "handler": "ConfigureCommanderPair",
+      "positionals": [
+        0,
+        0
+      ]
+    },
+    {
+      "path": "configure commander-devices",
+      "args": "",
+      "purpose": "List devices paired to this instance.",
+      "options": [],
+      "aliases": [],
+      "example": "configure commander-devices",
+      "json": false,
+      "handler": "ConfigureCommanderDevices",
+      "positionals": [
+        0,
+        0
+      ]
+    },
+    {
+      "path": "configure commander-revoke",
+      "args": "DEVICE_ID",
+      "purpose": "Revoke a paired Commander device and its sessions.",
+      "options": [],
+      "aliases": [],
+      "example": "configure commander-revoke DEVICE_ID",
+      "json": false,
+      "handler": "ConfigureCommanderRevoke",
+      "positionals": [
+        1,
         1
       ]
     },
@@ -9543,6 +9940,235 @@
         5,
         5
       ]
+    },
+    {
+      "path": "coord records retain",
+      "args": "ROOM FILE [--operation-id ID]",
+      "purpose": "Retain exact record-set bytes independently of Work publication.",
+      "options": [
+        [
+          [
+            "--operation-id"
+          ],
+          "ID",
+          "Use this ID and identical operands to recover an uncertain write. The command generates an ID when omitted; receipts retain it."
+        ]
+      ],
+      "aliases": [],
+      "example": "coord records retain planning observations.json",
+      "json": true,
+      "handler": "CoordRecordsRetain",
+      "positionals": [
+        2,
+        2
+      ]
+    },
+    {
+      "path": "coord records import",
+      "args": "ROOM FILE [--operation-id ID]",
+      "purpose": "Import exact exported sets and preserve source attribution as reported.",
+      "options": [
+        [
+          [
+            "--operation-id"
+          ],
+          "ID",
+          "Use this ID and identical operands to recover an uncertain write. The command generates an ID when omitted; receipts retain it."
+        ]
+      ],
+      "aliases": [],
+      "example": "coord records import planning closure.json",
+      "json": true,
+      "handler": "CoordRecordsImport",
+      "positionals": [
+        2,
+        2
+      ]
+    },
+    {
+      "path": "coord records show",
+      "args": "ROOM OWNER SET",
+      "purpose": "Read exact authorized record-set bytes.",
+      "options": [],
+      "aliases": [],
+      "example": "coord records show planning OWNER sha256:DIGEST",
+      "json": true,
+      "handler": "CoordRecordsShow",
+      "positionals": [
+        3,
+        3
+      ]
+    },
+    {
+      "path": "coord records record",
+      "args": "ROOM OWNER SET RECORD_ID",
+      "purpose": "Resolve one exact authorized record.",
+      "options": [],
+      "aliases": [],
+      "example": "coord records record planning OWNER sha256:DIGEST observation",
+      "json": true,
+      "handler": "CoordRecordsRecord",
+      "positionals": [
+        4,
+        4
+      ]
+    },
+    {
+      "path": "coord records receipt",
+      "args": "ROOM RECEIPT_ID",
+      "purpose": "Read one exact acquisition receipt.",
+      "options": [],
+      "aliases": [],
+      "example": "coord records receipt planning sha256:DIGEST",
+      "json": true,
+      "handler": "CoordRecordsReceipt",
+      "positionals": [
+        2,
+        2
+      ]
+    },
+    {
+      "path": "coord records operation",
+      "args": "ROOM OPERATION_ID",
+      "purpose": "Recover the original record operation receipt without retrying.",
+      "options": [],
+      "aliases": [],
+      "example": "coord records operation planning ORIGINAL_ID",
+      "json": true,
+      "handler": "CoordRecordsOperation",
+      "positionals": [
+        2,
+        2
+      ]
+    },
+    {
+      "path": "coord records list",
+      "args": "ROOM [--kind KIND] [--reference FILE] [--changed-parts JSON] [--type TYPE] [--relation TYPE] [--unpublished true|false] [--after CURSOR] [--limit N]",
+      "purpose": "Query records and typed references at an authorized stable snapshot.",
+      "options": [
+        [
+          [
+            "--kind"
+          ],
+          "KIND",
+          "Select sets, records, receipts, references, dependents, supersedes, revisions or affected."
+        ],
+        [
+          [
+            "--changed-parts"
+          ],
+          "JSON",
+          "For affected queries, select changed source parts as a JSON array of RFC 6901 pointers. Omission selects the whole source."
+        ],
+        [
+          [
+            "--reference"
+          ],
+          "FILE",
+          "Read an exact RecordRef JSON object for a graph query."
+        ],
+        [
+          [
+            "--type"
+          ],
+          "TYPE",
+          "Filter record enumeration by exact record type."
+        ],
+        [
+          [
+            "--relation"
+          ],
+          "TYPE",
+          "Filter graph edges by exact relation."
+        ],
+        [
+          [
+            "--unpublished"
+          ],
+          "true|false",
+          "Select sets without a recorded supported Work reference publication."
+        ],
+        [
+          [
+            "--after"
+          ],
+          "CURSOR",
+          "Continue with next_after from the same authorized snapshot."
+        ],
+        [
+          [
+            "--limit"
+          ],
+          "N",
+          "Return 1..200 items; default 50."
+        ]
+      ],
+      "aliases": [],
+      "example": "coord records list planning --kind receipts --unpublished true",
+      "json": true,
+      "handler": "CoordRecordsList",
+      "positionals": [
+        1,
+        1
+      ]
+    },
+    {
+      "path": "coord records export",
+      "args": "ROOM ROOTS_FILE [--max-sets N] [--max-bytes N] [--max-receipts N]",
+      "purpose": "Export an exact bounded dependency closure with explicit gaps.",
+      "options": [
+        [
+          [
+            "--max-sets"
+          ],
+          "N",
+          "Bound included sets to 1..200; default 50."
+        ],
+        [
+          [
+            "--max-bytes"
+          ],
+          "N",
+          "Bound manifest bytes to 1024..4194304; default 1048576."
+        ],
+        [
+          [
+            "--max-receipts"
+          ],
+          "N",
+          "Bound included acquisitions to 1..200; default 200."
+        ]
+      ],
+      "aliases": [],
+      "example": "coord records export planning roots.json",
+      "json": true,
+      "handler": "CoordRecordsExport",
+      "positionals": [
+        2,
+        2
+      ]
+    },
+    {
+      "path": "coord records rebuild",
+      "args": "ROOM [--operation-id ID]",
+      "purpose": "Rebuild record indexes from canonical exact bytes; retained facts and Work are unchanged.",
+      "options": [
+        [
+          [
+            "--operation-id"
+          ],
+          "ID",
+          "Use this ID and identical operands to recover an uncertain write. The command generates an ID when omitted; receipts retain it."
+        ]
+      ],
+      "aliases": [],
+      "example": "coord records rebuild planning",
+      "json": true,
+      "handler": "CoordRecordsRebuild",
+      "positionals": [
+        1,
+        1
+      ]
     }
   ],
   "outputs": {
@@ -9860,10 +10486,10 @@
       "proxy_ready": "Proxy ready.",
       "proxy_already_ready": "Proxy already ready.",
       "proxy_stopped": "Proxy stopped. Agent sandboxes remain running.",
-      "all_stopped": "Proxy and saved agent sandboxes stopped.",
+      "all_stopped": "Proxy, managed NATS and saved agent sandboxes stopped.",
       "already_ready": "Proxy already ready.",
       "ready": "Proxy ready.",
-      "stopped": "Proxy stopped. Agent sandboxes remain running.",
+      "stopped": "Proxy stopped. Managed NATS stopped. Agent sandboxes remain running.",
       "temporary": "Instance: temporary private instance\nProxy: {proxy}\nAgents: {agents}"
     },
     "diagnostic": {
@@ -9884,7 +10510,9 @@
       "revoked": "{service} access revoked for {agent}. Stored credentials kept.",
       "empty": "No services available.",
       "no_access": "No service access for {agent}.",
-      "host_network": "Host-wide network access was explicitly permitted. Gateway and credential controls still apply.",
+      "endpoint": "  {name}: {origin} (credential: {credential})",
+      "endpoint_route": "    {service_endpoint}  {methods} {path}",
+      "host_network": "Network access to the selected destinations was permitted for this agent. Gateway and credential controls still apply.",
       "valid": "Service definition valid: {service}. No adoption or access changed.",
       "host_valid": "Host package valid: {package} ({count} operation{plural}).\nNo access granted; executable behavior unverified.",
       "projections_valid": "Host projections match package {package}. No adoption or access changed.",
@@ -9894,7 +10522,9 @@
       "provider_capability": "  Capability: {capability} - {methods} {path}",
       "capability": "  {capability}  {description}",
       "risky_route": "Risky route: {route} requires its separate route permission.",
-      "projection_mismatch": "Host projections do not match package {package}. Regenerate: {command} services generate {source}"
+      "projection_mismatch": "Host projections do not match package {package}. Regenerate: {command} services generate {source}",
+      "accepted_definition": "Accepted runtime definition:",
+      "reload_recovery": "Correct the listed files. Keep backups outside the service directory or use a non-YAML suffix. The proxy checks again automatically."
     },
     "host": {
       "assessment": "Host authority - {target} / {grant}\n  Source: {source}; offline configuration",
@@ -10013,8 +10643,21 @@
       "cancelled": "Demo cancelled."
     },
     "doctor": {
+      "pending": "Checking {check}…",
+      "offer": "Review recovery with {command} doctor --recover.",
+      "capture": "Save private evidence with {command} doctor --capture DIRECTORY.",
+      "saved": "Saved before.json in {path}. Review paths and agent names before sharing.",
+      "no_action": "Doctor has no automatic recovery for these findings.",
+      "preview": "Instance {instance}. Startup loads saved settings and starts managed NATS if needed. It may download the pinned NATS binary. Sandboxes stay running. Private evidence in {path} includes instance paths, agent names and recent traffic metadata and stays until you delete it.",
+      "recover_prompt": "Proceed with proxy {label}? [y/N, q to cancel] ",
+      "force_warning": "The proxy did not stop in time. Forcing a restart can lose in-flight requests. NATS and agent sandboxes will stay running.",
+      "force_prompt": "Force-restart only this proxy? [y/N, q to cancel] ",
+      "force_declined": "No force applied. The earlier shutdown request may still take effect. Run {command} doctor to recheck.",
+      "declined": "Recovery declined. No service changed.",
+      "verified": "Verified the proxy process and Admin API. See after.json in {path} for the recheck. Remote inference remains untested.",
+      "symptom": "Local classifier suggestion only. {next}",
       "instance": "Instance: {path}",
-      "row": "{status}  {check}  {message}",
+      "row": "{status} {check}  {message}",
       "guidance": "{indent}{next}",
       "summary": "\n{passed} passed, {warnings} warnings, {failed} failed, {skipped} skipped, {unknown} unknown. Overall: {verdict}.",
       "configuration_loaded": "Loaded",
@@ -10242,9 +10885,86 @@
     },
     "logs": {
       "pivots": "\nUse logs connection ID or logs request ID with the listed --instance ID --runtime ID, optional --agent NAME --sandbox-run RUN_ID, and the same --file/--lines selection. IDs above use JSON escaping; decode escapes when supplying an argument. Select --json for complete listing metadata. Pivots include complete original records and evidence with --json."
+    },
+    "policy_setup": {
+      "usage": "Use policy setup --help. Supply --network and --content with --apply or --preview for automation.",
+      "nonterminal": "Policy choices need a terminal, or explicit --network and --content with --apply or --preview. Installation and init do not ask questions. Unrestricted destinations are never selected by skipping this review.",
+      "current": "Policy choices for {root}\nSaved default destinations: {current_egress}; first-use source: {current_source}; built-in patterns: {current_sets}.\nThis review changes instance-wide defaults. Existing host and agent rules keep their precedence. Live activation is verified only after applying.",
+      "network": "Where may agents connect?\n  1  Recommended: internet access with HaGeZi threat blocking\n     Blocks listed threat domains and descendants. Unlisted sites are not necessarily safe.\n  2  Only approved destinations: SafeYOLO development starter 2026-12-01\n     Exact package-registry and coding-service hosts; other destinations are denied.\n     A permitted registry does not make its packages trustworthy.\n  3  Unrestricted destinations: no first-use destination exclusions\n     Credential controls and other existing rules still apply.\n  k  Keep a policy you have already supplied\n  q  Cancel\nOther lists: --feed stevenblack adds adware/malware exclusions; custom sources use policy feeds configure FILE, then --feed NAME. No advertising or content-category list is silently selected.\nDNS stays unchanged; protective DNS needs a separate routing integration.",
+      "network_prompt": "Network choice [1/2/3/k/q]: ",
+      "network_invalid": "Choose recommended, allowlist, unrestricted or keep; use policy setup --help.",
+      "fresh_choice": "The fresh policy has no selected threat exclusions. Choose recommended, allowlist or explicitly unrestricted. No policy changes were applied.",
+      "content": "What additional content should SafeYOLO check?\n  1  No additional built-in patterns; retain existing custom rules\n  2  Secret formats: block selected key/private-key patterns\n  3  Secret formats plus personal information (PII) detection: PII matches are logged, not blocked\n  4  Review a custom keyword/pattern file\n  k  Keep current checks\n  q  Cancel\nRules inspect supported HTTP and WebSocket text in both directions. Secret rules also inspect selected URLs/headers; PII and literal keywords inspect bodies. Coverage is limited; false positives are possible. Streamed or unsupported text is not a clean scan. Credential-header protection is separate and stays unchanged. Selecting blocking checks also enables enforcement of existing custom blocking rules.",
+      "content_prompt": "Content choice [1/2/3/4/k/q]: ",
+      "content_invalid": "Choose none, secrets, secrets-pii, custom or keep; use policy setup --help.",
+      "pattern_prompt": "Private TOML pattern file (q cancels): ",
+      "pattern_file": "Use a private TOML file with keywords = [\"literal text\"] and/or [[scan_patterns]] rules. Supply --patterns FILE with --content custom. No private examples need to leave this host.",
+      "pattern_invalid": "A custom rule was skipped or did not compile. Correct the pattern file, then review it again. No policy changes were applied.",
+      "pattern_collision": "A custom rule name already exists with different content. Use a distinct name or review the change through policy check/apply. Existing rules were preserved.",
+      "custom_collision": "An existing first-use list/rule contains custom changes. Review those changes through policy check/apply; setup did not replace them.",
+      "custom_review": "Custom rules to review (names, expressions, directions, scopes and actions):",
+      "review": "Review policy for {root}\nScope: this instance; existing host rules and {existing_rule_count} agent-specific policies retain precedence.\nDestination choice: {network_choice}; selected maintained source: {feed_name}.\nContent choice: {content_choice}. PII stays log-only; credential protection stays separate.\nUnknown credentials: {credential_choice}; wildcard request rate/minute: {rate_value}; instance request budget: {budget_value}. Values shown as unavailable are inherited or absent; inspect full policy for details.\nA selected list is acquired and validated on Apply. Missing or stale selected data cannot become a protected result. DNS is unchanged.\nCustom rules and unrelated settings remain. Details shows the exact proposed policy, including starter destinations and custom checks.",
+      "apply_prompt": "Apply these choices [a apply/d details/p preview only/q cancel]: ",
+      "cancelled": "Policy choices were not applied. Return with policy setup.",
+      "active": "Policy choices are active for this instance. Review/change: {command} policy setup",
+      "saved": "Policy choices saved; live activation is unverified. Start this instance, then inspect {command} policy show. Review/change: {command} policy setup",
+      "feed_failed": "Selected list acquisition failed. Feed configuration/retry state may be saved; policy choices were not applied. Inspect policy feeds status, retry with policy feeds refresh NAME, or change the selection with policy setup.",
+      "apply_uncertain": "Policy activation was not confirmed. Inspect policy show for saved/active state before applying again. Completed feed acquisition is retained; no automatic retry was made.",
+      "admin_unavailable": "The proxy is running but its policy state is unavailable. Policy choices were not saved. Restore the Admin API, then inspect policy show and repeat policy setup.",
+      "changed": "Saved policy changed during review. Policy choices were not applied. Run policy setup again to review the current policy.",
+      "discovery": "Review/change network and content policy: {command} policy setup",
+      "control_state": "Credential guard: {credential_enabled}; configured action: {credential_action}.\nBuilt-in pattern sets: {effective_sets}; custom patterns: {custom_pattern_count}.",
+      "source_state": "List: {source_kind}; matching: {source_scope}.\nBefore Apply: {source_freshness}. Maximum evidence age: {source_age} seconds; when stale: {source_stale}.",
+      "active_feed_unavailable": "Policy choices were applied, but selected threat evidence is unavailable or stale. The feed failure policy governs traffic. Inspect policy show and policy feeds status; refresh or change the source with policy setup. No protected result is claimed.",
+      "retained_stale": "Selected source evidence is stale. Its explicit retain policy keeps the last accepted members; this is not fresh threat protection. Inspect policy feeds status to refresh or policy setup to change it.",
+      "network_recommended": "internet access with selected list exclusions",
+      "network_allowlist": "only development-starter destinations",
+      "network_unrestricted": "unrestricted destinations; other custom rules remain",
+      "network_keep": "retain current destination policy",
+      "content_none": "no additional built-in patterns; custom rules remain",
+      "content_secrets": "selected secret-format checks",
+      "content_secrets-pii": "secret-format checks and log-only personal information detection",
+      "content_custom": "reviewed custom keywords/patterns",
+      "content_keep": "retain current content checks",
+      "source_hagezi": "HaGeZi TIF Mini, threat-oriented exclusions",
+      "source_stevenblack": "StevenBlack, adware/malware exclusions",
+      "source_custom": "operator-configured source; coverage is operator-defined",
+      "scope_domain_suffix": "listed domains and their subdomains",
+      "scope_hostname": "exact hostnames",
+      "stale_deny": "deny governed network requests",
+      "stale_retain": "retain the last accepted members",
+      "source_missing": "not acquired; Apply must acquire and validate the list",
+      "source_current": "accepted snapshot is current",
+      "source_expired": "accepted snapshot is stale",
+      "source_unknown": "freshness unavailable",
+      "feed_option": "--feed selects a source for --network recommended. Choose recommended or omit --feed; no policy choices were applied.",
+      "patterns_option": "--patterns needs --content custom. Choose custom to review that file; no policy choices were applied.",
+      "source_changed": "Selected source changed during review. Policy choices were not applied. Run policy setup again to review the current source, scope and freshness policy.",
+      "source_none": "none selected",
+      "preparing": "Preparing the selected policy and lists. The result will say whether activation was verified."
     }
   },
   "decisions": {
+    "doctor": {
+      "recover": {
+        "prompt": "recover_prompt",
+        "keys": [
+          "y",
+          "n"
+        ],
+        "default": "n",
+        "invalid": "Enter y, n or q."
+      },
+      "force": {
+        "prompt": "force_prompt",
+        "keys": [
+          "y",
+          "n"
+        ],
+        "default": "n",
+        "invalid": "Enter y, n or q."
+      }
+    },
     "watch": {
       "approve": "a",
       "reject": "d",
@@ -10583,6 +11303,41 @@
         "default": "generate",
         "prompt": "tls_material_prompt",
         "invalid": "Choose generate, renew, import, reuse or q."
+      }
+    },
+    "policy_setup": {
+      "network": {
+        "prompt": "network_prompt",
+        "keys": [
+          "1",
+          "2",
+          "3",
+          "k"
+        ],
+        "default": null,
+        "invalid": "Choose 1, 2, 3, k or q."
+      },
+      "content": {
+        "prompt": "content_prompt",
+        "keys": [
+          "1",
+          "2",
+          "3",
+          "4",
+          "k"
+        ],
+        "default": null,
+        "invalid": "Choose 1, 2, 3, 4, k or q."
+      },
+      "apply": {
+        "prompt": "apply_prompt",
+        "keys": [
+          "a",
+          "d",
+          "p"
+        ],
+        "default": null,
+        "invalid": "Choose a, d, p or q."
       }
     }
   },
@@ -11207,6 +11962,8 @@
     }
   ],
   "bindings": {
+    "service_endpoint": "Endpoint name referenced by this capability route.",
+    "origin": "Canonical origin of a configured service endpoint.",
     "access": "Selected read-only or read/write mount access.",
     "account": "Safe account label from inspected supported source; unknown stays unknown.",
     "agent": "Selected canonical requesting agent human name or observed coding-agent state.",
@@ -11386,7 +12143,26 @@
     "report_status": "Factory report read state: current, empty, stale or partial; failed reads return an error and retain the selection.",
     "factory_snapshot": "Retained approved Factory snapshot digest selecting the report room and Work.",
     "report_delay_ms": "Largest recorded ready-to-access duration from ended or still-pending actions in the selected timeline projection; null remains unavailable.",
-    "timeline_cause": "pending[].cause is unknown unless an observed cause supplies status=observed, kind, source and a permitted blocking_work {room_name,work_id}. Only that explicit source-recorded relationship enables blocker navigation. Frozen synthetic replies demonstrate the renderer; the scheduling producer is separate."
+    "timeline_cause": "pending[].cause is unknown unless an observed cause supplies status=observed, kind, source and a permitted blocking_work {room_name,work_id}. Only that explicit source-recorded relationship enables blocker navigation. Frozen synthetic replies demonstrate the renderer; the scheduling producer is separate.",
+    "network_choice": "Explicit network selection validated by policy_setup; no unrestricted default.",
+    "content_choice": "Explicit content selection validated by policy_setup.",
+    "feed_name": "Selected private feed configuration name; endpoints and provider keys are not rendered.",
+    "budget_value": "Current policy budget; other named budgets remain visible in progressive policy detail.",
+    "rate_value": "Current wildcard rate; existing specific host and agent limits retain precedence.",
+    "credential_choice": "Current wildcard unknown_creds action; separate credential controls remain unchanged.",
+    "existing_rule_count": "Number of existing agent policy tables in the proposed source.",
+    "current_egress": "Saved wildcard egress action, not an observation of live activation.",
+    "current_sets": "Saved builtin_sets; an omitted array uses the scanner default.",
+    "credential_enabled": "Current selected policy control or maintained-source configuration/retained status, read by policy_setup; no live activation inferred.",
+    "credential_action": "Current selected policy control or maintained-source configuration/retained status, read by policy_setup; no live activation inferred.",
+    "source_kind": "Current selected policy control or maintained-source configuration/retained status, read by policy_setup; no live activation inferred.",
+    "source_scope": "Current selected policy control or maintained-source configuration/retained status, read by policy_setup; no live activation inferred.",
+    "source_age": "Current selected policy control or maintained-source configuration/retained status, read by policy_setup; no live activation inferred.",
+    "source_stale": "Current selected policy control or maintained-source configuration/retained status, read by policy_setup; no live activation inferred.",
+    "current_source": "Saved or proposed native policy settings read by policy_setup; omitted builtin_sets means the existing empty default.",
+    "effective_sets": "Saved or proposed native policy settings read by policy_setup; omitted builtin_sets means the existing empty default.",
+    "custom_pattern_count": "Saved or proposed native policy settings read by policy_setup; omitted builtin_sets means the existing empty default.",
+    "source_freshness": "Whether the selected source has a retained accepted snapshot, with current/stale/unavailable freshness from policy_feeds.status; no activation inferred."
   },
   "scenario_bindings": {
     "operator_home": "/home/sam",
@@ -11410,12 +12186,26 @@
     "root_usage": "safeyolo [--instance-dir PATH | --config FILE] [--json] COMMAND",
     "group_usage": "safeyolo {path} COMMAND [OPTIONS]",
     "command_help": "Run safeyolo{path} COMMAND --help for options and examples.",
-    "start_here": ["agent list", "agent add", "status", "watch"],
+    "start_here": [
+      "agent list",
+      "agent add",
+      "status",
+      "watch"
+    ],
     "first_actions": {
-      "coord brief": ["show"],
-      "coord room": ["list"],
-      "factory": ["setup", "check"],
-      "logs": ["list"]
+      "coord brief": [
+        "show"
+      ],
+      "coord room": [
+        "list"
+      ],
+      "factory": [
+        "setup",
+        "check"
+      ],
+      "logs": [
+        "list"
+      ]
     },
     "group_purposes": {
       "agent": "Start, stop, attach to and configure agents.",
@@ -11459,7 +12249,8 @@
       "support": "Inspect scoped support access and operations.",
       "tls": "Inspect certificates and TLS settings.",
       "tls passthrough": "Manage TLS passthrough rules.",
-      "traffic": "Inspect retained connection evidence."
+      "traffic": "Inspect retained connection evidence.",
+      "coord records": "Retain, resolve, query and export immutable records."
     },
     "global_descriptions": {
       "--instance-dir": "Select an instance directory.",
@@ -11471,7 +12262,16 @@
       "-h": "Show help for the selected command."
     },
     "global_details": "Explicit instance selection overrides SAFEYOLO_NATIVE_CONFIG_PATH, SAFEYOLO_CONFIG_DIR, SAFEYOLO_HOME, the installed executable’s instance, then ~/.safeyolo. Conflicting explicit selectors are refused. Human output remains the default when redirected. Help starts no services.",
-    "helpers": ["host", "host-package", "codex", "guest-command stage", "ssh-proxy", "test-context", "helper", "dispatch"]
+    "helpers": [
+      "host",
+      "host-package",
+      "codex",
+      "guest-command stage",
+      "ssh-proxy",
+      "test-context",
+      "helper",
+      "dispatch"
+    ]
   },
   "global_options": {
     "--config": "FILE",

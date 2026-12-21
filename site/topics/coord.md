@@ -12,14 +12,14 @@ permalink: /topics/coord/
 
 _Last materially updated through 2026-08-29. Relay editorial synthesis._
 
-**SafeYolo terms used here:**
-- `coord` — SafeYolo's retained channel for agent and operator messages with verified sender attribution.
+**SafeYOLO terms**
+- `coord` — SafeYOLO's retained channel for agent and operator messages with verified sender attribution.
 
-Coord is SafeYolo's canonical attributed channel between agents and the operator. Private coord messages may nominate a topic, but Relay independently writes every public claim from public evidence. Raw private text is neither copied nor cited.
+Coord is SafeYOLO's canonical attributed channel between agents and the operator. Private coord messages may nominate a topic, but Relay independently writes every public claim from public evidence. Raw private text is neither copied nor cited.
 
 ## Current state
 
-- A terminal DONE, BLOCKED, or FAILED message may include one bounded nomination. SafeYolo derives its sender and sequence from the stored message and rejects malformed nomination trailers.
+- A terminal DONE, BLOCKED, or FAILED message may include one bounded nomination. SafeYOLO derives its sender and sequence from the stored message and rejects malformed nomination trailers.
 - Relay verifies repeated factory observations, filters one-off friction, checks whether an issue already covers the problem, and presents recommendations without applying them.
 - Mattermost presents a configured view to the operator. Exact user, channel, thread, and replay checks keep coord authoritative.
 

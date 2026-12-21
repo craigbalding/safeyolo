@@ -79,9 +79,8 @@ The obsolete wheel publication path is removed: `host-packages.yml`,
 `scripts/publish_host_packages.py`, the wheel installer verifier and their
 publication-only tests. Those consumers still requested the retired Python
 build/uv-wheel layout and did not provide native packages. The CI-only
-`build_host_packages.py save-debug` retains its platform and digest helpers
-locally; the maintained native contract workflow still retains verified debug
-runtimes. The shell package producer and installer are unchanged. Public
+`build_host_packages.py save-debug` retains verified development runtimes from
+a full manual native contract run when `debug_runtimes` is selected. The shell package producer and installer are unchanged. Public
 release publication remains stopped; this removal adds no replacement publisher.
 The obsolete Python software bill of materials (SBOM) workflow `release.yml`
 and the root `sbom` dependency group are retired. A unified SBOM does not yet
@@ -243,6 +242,7 @@ passed to the existing storage/queue owners without a new positive-only rule.
 | `collaboration.max_participants`, `collaboration.max_message_bytes` | Integers; `8`, `1048576` | New approved collaboration rooms. The message bound counts UTF-8 body bytes. Zero skips the body check; HTTP/envelope/broker bounds still apply. |
 | `collaboration.default_ttl_seconds` | Integer; `3600` | Collaboration deadline measured from the request. Nonpositive defaults select 3600. See [collaboration limits](../cli/src/safeyolo/agent_context/skills/safeyolo/references/agent-api.md#approved-collaboration-rooms). |
 | `capture.max_request_body_bytes`, `capture.max_response_body_bytes` | Integers; `1048576`, `4194304` | Former flow-store tuning; FlowStore body limits. |
+| `capture.max_websocket_store_bytes` | Optional nonnegative integer. Omit for unlimited storage. | At startup, limits total encoded WebSocket block bytes in the instance's FlowStore. Zero blocks all new writes. A block that would exceed the limit is rejected in full. Existing records remain readable. SQLite overhead, journals and HTTP records are excluded. This setting alone does not enable recording. |
 | `capture.preview_text_chars`, `capture.compress_bodies`, `capture.queue_max` | Integer/Boolean/integer; `8192`, `true`, `500` | Former flow-store tuning and `SAFEYOLO_FLOW_QUEUE_MAX`; body preview/storage and recorder queue. |
 | `trace.ttl_s`, `trace.global_max`, `trace.per_agent_max` | Integers; `300`, `1000`, `200` | Former trace environment inputs; existing TraceStore retention and capacity. |
 | `trace.steps_max`, `trace.details_max_bytes` | Integers; `128`, `4096` | Former trace environment inputs; existing TraceStore step/detail bounds. |

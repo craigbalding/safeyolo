@@ -144,7 +144,7 @@ must_contain = "defaults to {memory_mb} MiB"
 
 [[assertion]]
 name = "coord-completion-trailer-size-kib"
-source = "proxy/src/completion_notes.rs"
+source = "proxy/coord-client/src/completion_notes.rs"
 pattern = 'const MAX_TRAILER_BYTES: usize = (?P<size_kib>\d+) \* 1024'
 docs = [
     "docs/coord-completion-notes.md",
@@ -154,42 +154,42 @@ must_contain = "{size_kib} KiB"
 
 [[assertion]]
 name = "supervisor-canonical-message-size-kib"
-source = "proxy/src/coord_supervisor.rs"
+source = "proxy/coord-client/src/coord_supervisor.rs"
 pattern = 'const MAX_BODY: usize = (?P<size_kib>\d+) \* 1024'
 docs = ["docs/codex-coord-supervisor.md"]
 must_contain = "{size_kib} KiB"
 
 [[assertion]]
 name = "factory-proposal-ledger-size-mib"
-source = "proxy/src/factory_proposals.rs"
+source = "proxy/coord-client/src/factory_proposals.rs"
 pattern = 'const MAX_LEDGER_BYTES: usize = (?P<size_mib>\d+) \* 1024 \* 1024'
 docs = ["docs/factory-proposals.md"]
 must_contain = "{size_mib} MiB"
 
 [[assertion]]
 name = "factory-proposal-ledger-entry-count"
-source = "proxy/src/factory_proposals.rs"
+source = "proxy/coord-client/src/factory_proposals.rs"
 pattern = 'const MAX_PROPOSALS: usize = (?P<count>\d+)'
 docs = ["docs/factory-proposals.md"]
 must_contain = "{count} proposals"
 
 [[assertion]]
 name = "factory-proposal-evidence-count"
-source = "proxy/src/factory_proposals.rs"
+source = "proxy/coord-client/src/factory_proposals.rs"
 pattern = 'const MAX_EVIDENCE: usize = (?P<count>\d+)'
 docs = ["docs/factory-proposals.md"]
 must_contain = "{count} evidence"
 
 [[assertion]]
 name = "factory-proposal-fact-count"
-source = "proxy/src/factory_proposals.rs"
+source = "proxy/coord-client/src/factory_proposals.rs"
 pattern = 'const MAX_FACTS: usize = (?P<count>\d+)'
 docs = ["docs/factory-proposals.md"]
 must_contain = "{count} facts"
 
 [[assertion]]
 name = "factory-proposal-ledger-name"
-source = "proxy/src/factory_proposals.rs"
+source = "proxy/coord-client/src/factory_proposals.rs"
 pattern = 'const LEDGER_NAME: &str = "(?P<name>factory-proposals\.json)"'
 docs = [
     "docs/factory-proposals.md",
@@ -199,7 +199,7 @@ must_contain = "{name}"
 
 [[assertion]]
 name = "coord-completion-candidate-count"
-source = "proxy/src/completion_notes.rs"
+source = "proxy/coord-client/src/completion_notes.rs"
 pattern = 'const MAX_CANDIDATES: usize = (?P<count>\d+)'
 docs = [
     "docs/coord-completion-notes.md",
@@ -209,7 +209,7 @@ must_contain = "{count} candidates"
 
 [[assertion]]
 name = "coord-completion-evidence-count"
-source = "proxy/src/completion_notes.rs"
+source = "proxy/coord-client/src/completion_notes.rs"
 pattern = 'const MAX_EVIDENCE: usize = (?P<count>\d+)'
 docs = [
     "docs/coord-completion-notes.md",
@@ -219,7 +219,7 @@ must_contain = "{count} evidence"
 
 [[assertion]]
 name = "coord-completion-trailer-marker"
-source = "proxy/src/completion_notes.rs"
+source = "proxy/coord-client/src/completion_notes.rs"
 pattern = 'pub const TRAILER_START: &str = "(?P<marker><<<SAFEYOLO_COMPLETION_NOTES_V\d+>>>)"'
 docs = [
     "docs/coord-completion-notes.md",

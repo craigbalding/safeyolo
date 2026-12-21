@@ -40,6 +40,29 @@ pub(crate) struct Scope {
     #[serde(default)]
     pub runs: BTreeMap<String, Vec<String>>,
     pub snapshot: bool,
+    /// Explicitly selected retained traffic evidence. Omitted on older grants.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub traffic: Option<Traffic>,
+}
+
+/// Traffic evidence dimensions are independent; false fields grant no access.
+#[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Traffic {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub metadata: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub websocket: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub headers: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub request_body: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub response_body: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 impl Scope {
@@ -48,7 +71,12 @@ impl Scope {
             && !self.runtime
             && !self.incidents
             && self.rooms.is_empty()
-            && self.system_categories.is_empty())
+            && self.system_categories.is_empty()
+            && !self.traffic.as_ref().is_some_and(Traffic::any))
+            || self
+                .traffic
+                .as_ref()
+                .is_some_and(|t| (!t.any()) || self.snapshot)
             || self
                 .history
                 .since
@@ -114,5 +142,11 @@ impl Scope {
                     .and_then(timestamp)
                     .is_none_or(|until| time <= until)
         })
+    }
+}
+
+impl Traffic {
+    pub(crate) fn any(&self) -> bool {
+        self.metadata || self.websocket || self.headers || self.request_body || self.response_body
     }
 }

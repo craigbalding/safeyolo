@@ -53,8 +53,8 @@ Human output is the default, including when redirected. Select `--json` for
 complete structured records. `safeyolo` and bare command groups show navigable
 help before any instance lookup. `doctor` orders prerequisites before dependent
 probes and reports pass, warning, failure, skip and unknown counts. Its exit
-status is 1 for a failed or unknown required check, and 0 otherwise. It does not
-start or repair services. A skipped check is not a pass.
+status is 1 for a failed or unknown required check, and 0 otherwise. Plain `doctor`
+leaves services unchanged. A skipped check is not a pass.
 
 The [operator CLI specification](../proxy/operator-cli.json) drives native
 command discovery, aliases, output, prompts and input choices. Run
@@ -75,6 +75,323 @@ Keep the operator credential in the instance's `data/admin_token` on the host.
 For connections between instances and separately scoped support, notices,
 approval reviewers and factory directions, follow [guided federation and
 authority setup](federation-setup.md). It includes editing and named revocation.
+
+## Recover when an agent cannot reach its model
+
+Use a terminal on the host that owns the instance. Run the following command
+as the operator. It needs no remote inference. For a different instance, put
+`--instance-dir PATH` before the command name throughout this procedure.
+
+```sh
+safeyolo doctor --recover
+```
+
+Doctor prints its build and each finding as the checks run. It checks the
+saved policy, trust and local token files before offering a service change.
+If the proxy is absent and Admin refuses the connection or lacks dynamic
+readiness information, Doctor can offer to start the proxy. A stopped
+instance with running sandboxes makes Doctor exit 1. An idle instance
+can warn about the stopped proxy without failing.
+
+If an owned proxy stops answering Admin, Doctor checks the configured
+agent sockets separately. **Any HTTP reply rules out a complete stall.**
+Doctor withholds restart on an inconclusive check, including a missing
+socket. If every listener times out, Doctor can offer a graceful restart.
+A restart interrupts active requests and loads the saved settings.
+**Running agent sandboxes stay up.** Startup reuses healthy managed NATS
+and can download its pinned binary if missing.
+
+Press Enter or `q` to decline. If you enter `y`, Doctor saves local evidence
+before it acts. It checks the selected process and Admin again and repeats
+the listener check for a restart. If the saved configuration or policy
+changes during diagnosis or review, run Doctor again.
+
+If the proxy does not stop within five seconds, Doctor asks whether to
+**force-restart only that proxy**. Press Enter to decline. The earlier
+shutdown request can still take effect. Enter `y` only if you can accept
+losing in-flight requests. Doctor repeats the checks and verifies that the
+same process still belongs to this instance before it kills the proxy.
+It leaves managed NATS and agent sandboxes alone.
+
+Doctor rechecks local health after the attempt. Send a short test message
+to check remote inference before repeating interrupted work.
+
+If you also need to stop managed NATS, the following commands kill both
+verified services and start them again. In-flight requests and unsaved
+messages can be lost. Add `--all` to the stop command only if you also
+intend to stop the sandboxes.
+
+```sh
+safeyolo stop --force
+safeyolo start
+safeyolo doctor
+```
+
+If ownership is uncertain, inspect the reported instance with `status` and
+`coord status`. Force still requires local ownership evidence.
+
+If the problem affects room messages, check `safeyolo coord status`.
+Doctor asks a connected broker for JetStream account information. A
+timeout fails the check. A disconnected client leaves delivery unverified.
+If the managed broker is stopped, use `safeyolo coord start`. Check with
+the recipient before resending a message that lacked an acknowledgement.
+Also check `safeyolo policy show` for a failed activation. The running proxy
+uses the last successfully activated policy for room access. An invalid saved
+edit does not change that authority. Correct the saved policy and check that
+activation succeeds before relying on changed permissions.
+
+### Support note for a disconnected turn on gVisor
+
+If the interrupted turn reports a disconnected stream, keep the current
+session open. After Doctor verifies the proxy, send a short, harmless
+message in the same conversation. Check that the agent receives a new
+reply. Before repeating work, check whether the interrupted turn already
+made changes.
+
+In a Linux test with gVisor `systrap`, a running Codex client completed a
+turn before the proxy stalled. During the stall, the endpoint still
+answered on the host. The stalled turn never reached the endpoint.
+
+| Proxy behavior | Recovery and observed result |
+|---|---|
+| The proxy stayed frozen through Doctor's five-second shutdown deadline. | The operator accepted the separate force prompt. Doctor replaced only the proxy and verified Admin. The interrupted turn failed. A fresh turn succeeded in the same conversation. |
+| The test released a second freeze when the termination signal was pending. | Doctor restarted only the proxy. The same NATS process kept running. A fresh turn succeeded. |
+
+The sandbox kept the same run identifier, gVisor process and guest relay
+through both recoveries. The same managed NATS process kept running.
+Codex kept the same process identifier, start time
+and conversation identifier. The proxy logged distinct successful requests
+to `/v1/responses` for the baseline and both fresh turns.
+
+The test used Codex 0.115.0 and a controlled streaming endpoint on a
+Debian virtual machine. External provider access, message durability and
+other sandbox backends were outside the test.
+
+### Save evidence for later analysis
+
+On the owning host, choose a **new** directory outside shared workspaces.
+For example, if the path below is unused, run the following command to save
+a summary without starting or stopping anything.
+
+```sh
+safeyolo doctor --capture "$HOME/safeyolo-incident"
+```
+
+The private directory contains `before.json`. With `--recover`, an attempted
+action adds `after.json`. If you omit `--capture`, accepted recovery creates
+a directory under the instance's `logs` directory. If capture fails, Doctor
+does not attempt recovery. Files stay on the host until you remove them.
+
+In `after.json`, check `recovery.failure_reason` for the cause of an
+unsuccessful recovery, such as `shutdown_timeout`, `ownership_changed` or
+`configuration_changed`. A successful forced restart has a null failure
+reason. The fields `graceful_shutdown_timed_out` and `force_confirmed`
+preserve the earlier timeout and the operator's decision.
+
+Review paths, agent names and request identifiers before sharing the files.
+They include build information, check results, storage counts, probe
+observations and selected failure and reply metadata from the last 256 KiB
+of the current audit file. When you capture evidence or review recovery,
+Doctor also looks for recorded request diagnoses in the last 4 MiB of that file.
+It keeps the scoped facts for those earlier attempts. Check the audit state,
+omitted prefix and invalid row count. The byte limits are in `recent_bytes`
+and `diagnosis_search_bytes`. Rotated files are outside this sample. The summary omits
+raw logs, requests, responses, token values and command lines. The full
+`doctor --json` report can contain sensitive live details.
+
+In `before.json`, use `build.definition_version` to identify the installed
+definitions. Match `audit.traffic` observations by instance, runtime and
+request ID, then check agent and sandbox run where available. Each
+observation includes its event time and source.
+
+If a local Coord sender lost the response, ask for its `attempt_id`.
+On the host with jq installed, run this read-only lookup in the capture
+directory. Replace `ID` with the sender's 32 lowercase hexadecimal digits.
+
+```sh
+jq --arg id 'ID' '
+  .audit.traffic[]? | select(.attempt_id == $id) |
+  {agent, sandbox_run_id, instance_id, runtime_id, request_id,
+   source, stage, cancelled, message_id, sequence}
+' before.json
+```
+
+Check the sender and sandbox run before using the returned request ID.
+`coord.send_received` records authenticated arrival before the proxy reads
+the body. `coord.publish_progress` shows how far the send got. If more
+than one request matches, keep the sends separate. The agent can also
+query `/explain?attempt_id=ID` from the same run. A local write can
+finish before the proxy sees any headers. A missing match leaves
+arrival unknown.
+
+If a search misses an attempt, check `audit.notice` or the scoped log
+lookup's `search.notice`. A bounded search can exclude a request still on
+disk. Repeat the same lookup with a larger `--lines` value when rows were
+omitted. For a conflict, compare the runtime, agent, sandbox run and
+connection IDs before combining evidence. After a watch feed recovers,
+check retained history separately for the interval you missed.
+
+### Locate a stalled or unfinished request
+
+Run `safeyolo doctor` while the client is waiting. Check pending approvals
+and the live traffic view. Doctor prints a scoped command for the first
+pending request it can identify. Use `doctor --json` for the other visible
+requests under the `traffic` check's `details.pending`. The capture stores
+these under `pending`. The agent can check the same request through
+`/explain` when it has the request ID.
+
+- `pending.connection` means connection setup was observed before HTTP
+  sending began. `pending.headers` includes the upload and the wait for
+  headers. `pending.body` means headers arrived. `pending.request` leaves
+  the stage open. Check the approval queue before assuming a network fault.
+- `waiting.body` and `waiting.stream` describe a recorded pause before
+  the first body bytes or between chunks. Check for a later terminal record.
+- For an empty 200, an interrupted body or an early downstream release,
+  compare the recorded byte counts and protocol state with the client's
+  last event. HTTP completion alone cannot prove the model finished a turn.
+  Reconcile any work already performed before retrying.
+
+### Interpret the host checks
+
+- If a listener update times out, run `safeyolo doctor` again after the
+  reload. The Admin check compares the saved listener update ID with
+  readiness. An unconfirmed update can coexist with responsive sockets.
+- Compare Admin readiness and runtime identity with each agent socket
+  probe. A responsive listener rules out a completely frozen proxy. A
+  guest relay record belongs to a specific sandbox run. Confirm the
+  current route from inside that sandbox.
+- A recorded NATS process, matching endpoint and connected client each
+  answer a different question. Check the JetStream response and, for an
+  uncertain publish, check the room's retained history before resending.
+  After a failed query, Doctor checks the matching managed broker's
+  monitor. Only an explicit disabled response confirms disabled JetStream.
+- Compare saved and active policy even if a reload failed. Check feed
+  availability and freshness separately. `audit.recorded_conditions`
+  contains the last sampled event for each reported condition, with its
+  runtime and timestamp. A later successful reload can supersede an error.
+- Check storage space, memory and open descriptors. A truncated descriptor
+  count is a lower bound. Use `safeyolo resources` for current measurements
+  if Admin is available. Preserve evidence before clearing any data.
+
+### Identify the source of a request failure
+
+Doctor shows the latest recorded diagnosis with its timestamp, agent, request ID and next
+check when one is available. Match the attempt before acting. In
+`doctor --json` and `before.json`, read `audit.diagnoses`. For an older
+attempt, use the scoped `logs request` lookup with a large
+enough `--lines` window. The same results appear under `diagnoses` in
+`logs request` and the agent's `/explain` response.
+
+- For 428, distinguish `context.missing` and `context.malformed` from network,
+  credential or service gateway approval. Check current approvals separately.
+- For 403, check the named guard, scanner, gateway or protected local port.
+  A gateway route challenge can exist before anyone requests approval.
+- For 401, distinguish a missing or rejected Agent API authorization from
+  `upstream.401`. A parent proxy can refuse CONNECT with 407 even when the
+  client sees 502. Look for `parent.407` on the CONNECT request.
+- A response scanner block can replace an upstream response with 502.
+  Verify the outcome before repeating a write. Credential injection can
+  fail locally with 503 before the service receives the request.
+- `upstream.*` identifies the next hop. For `unresolved.access` or
+  `conflict.access`, check the [evidence and next steps](diagnostics/graph.md#access-decisions).
+  A status code alone cannot establish the cause.
+
+For DNS, TCP and TLS, check the recorded route and first failure stage.
+A CONNECT 200 can precede a failed TLS exchange. Distinguish a client
+trust alert from an invalid local signing CA and from upstream certificate
+validation. Check the affected trust store and certificate dates. A generic
+handshake error alone cannot identify a certificate fault.
+
+### Distinguish a local failure from an upstream 502, 503 or 504
+
+Read the diagnosis for the exact attempt. Check `stage`, `category` and
+`hop_status` when present. A client timeout by itself cannot establish
+that any server returned HTTP 504.
+
+- `upstream.502`, `upstream.503` and `upstream.504` mean the proxy received
+  that status from its next hop. The origin may be behind another gateway.
+- `circuit.open` or `circuit.half_open` identifies local admission control.
+  Check the current circuit and the requests that preceded the block.
+  `retry_after_seconds` was recorded at the time of the request.
+- `parent.http_refusal` reports a parent CONNECT response. For example, a
+  parent 503 can produce a client 502. `transport.*` names the first
+  observed failure. A header error alone cannot prove a timeout.
+- `proxy.response_failed` means the proxy received headers before returning
+  a local error. Check whether a write completed before repeating it.
+- `coord.unavailable` means an operation could not use coordination.
+  Check `safeyolo coord status`. A healthy broker cannot confirm a specific send.
+- For a local agent send, look for `coord.publish_progress` in the scoped
+  request log or the Doctor capture. Compare `message_id` and `sequence`
+  with `safeyolo coord history ROOM --json`. Ask the peer to check the
+  same message. A broker acknowledgement proves neither peer visibility
+  nor receipt of the HTTP response by the sender.
+- `coord.publish_interrupted` means this handler stopped before publication.
+  With `coord.publish_unknown` or `coord.publish_conflict`, keep the outcome
+  open. A missing record or an empty history page cannot prove failure.
+  Do not resend automatically.
+- `coord.acknowledged` and `coord.attention_incomplete` mean the broker
+  accepted the message. Investigate attention processing separately.
+  Repeating the send could duplicate the message.
+- For `gateway.approval_identity`, check the agent identity in the active
+  policy. A 502 during binding does not establish a pending approval.
+
+The [reference](diagnostics/graph.md#server-and-transport-failures) includes
+gateway, policy and local API failures. Keep `unresolved.server` and
+`conflict.server` open until you have more evidence.
+
+### Identify the source of HTTP 429
+
+- `network.budget` and `credential.budget` name the guard that blocked the
+  request. Read `budget_kind` and `budget_scope` to identify the exhausted
+  limit. The credential guard also checks the network budget.
+- `upstream.429` means an upstream hop returned 429. That hop could be an
+  intermediary. Check the outcome before repeating a write.
+- `unresolved.429` means evidence is missing. `conflict.429` means the records
+  disagree. A Retry-After header alone cannot identify the cause.
+
+A diagnosis describes a recorded attempt. It cannot authorize service
+recovery or establish that a client received a response.
+
+The [generated reference](diagnostics/graph.md) lists the check IDs,
+request findings and service offers. The [JSON inventory](diagnostics/facts.json)
+uses the same IDs. The audit sample records past observations. Doctor
+bases service offers on current checks.
+
+### Find the next check
+
+For the example agent `work`, inspect client and relay observations on the
+host. Use the log help for copyable `jq` queries. Install `jq` on the host
+to run those queries. A larger `--tail` includes more records before event
+filtering.
+
+```sh
+safeyolo agent diagnostics work
+safeyolo logs --help
+safeyolo logs --agent work --event traffic.flow --tail 500
+safeyolo logs --agent work --event traffic.response_progress --tail 500
+```
+
+In `safeyolo doctor --json`, find **Request pipeline and egress controls**.
+Each listener with a trace has a `triage` array under `details.agents`.
+Its node IDs match the agent troubleshooting graphs. For example,
+`cls.trace_bypassed_prior_response` means an earlier control responded.
+Use the zero-based `step` index to find the affected control in `steps`
+and inspect the preceding decisions. A local probe cannot establish
+whether the agent's inference request reached its provider.
+
+To get a suggestion from a short English symptom, omit secrets and work
+content. Shell history can retain your input.
+
+```sh
+safeyolo doctor --symptom 'TLS handshake failed with 502'
+```
+
+The built-in CPU classifier compares words with six labelled examples.
+It selects a fixed inspection command or reports no clear match. It has no
+generative or coding capability. It requires no download. The classifier
+can miss negation. For example, “no pending approval” can still suggest
+checking approvals. Only measured checks determine which recovery Doctor
+offers.
 
 ## Diagnose resource use
 
@@ -315,6 +632,17 @@ Opening a presentation does not start the agent.
 safeyolo agent present work
 ```
 
+Run the same command to repair a failed VNC server or preview bridge. Recovery
+reuses a healthy X display and does not reopen or verify its applications.
+Restarting the host proxy closes its previews and leaves the guest display
+running. A failed preview setup also preserves a pre-existing display.
+
+TigerVNC owns both the X display and its VNC server. If that process exits,
+the old application session is lost. Presentation starts a new display and
+reports that earlier applications are not restored. With Xvfb and x11vnc,
+replacing only x11vnc preserves the X display. An explicit guest-side
+`/safeyolo/guest-desktop stop` stops the display and closes its applications.
+
 The command returns a `url` and an `unlock_code`. Open that URL in your browser
 and enter the code. Command Centre copies the unlock code and reports whether
 macOS accepted the browser open request. Paste the code into the unlock page.
@@ -324,15 +652,31 @@ agent from host metadata. Keep the code private. The existing five-minute,
 single-use unlock rules still apply.
 
 The desktop appears inside this page. Use the page's full-screen, keyboard,
-clipboard and view controls. The page stays open if the desktop disconnects.
-Its status explains what SafeYOLO observed. **Show diagnostics** opens a live,
-timestamped history; checks also run while that panel is closed. **Copy
+clipboard and view controls. With **Resize desktop** enabled, a TigerVNC
+guest adjusts its resolution to the viewing pane. A guest using Xvfb and
+x11vnc scales its existing resolution to fit. The page stays open if the
+desktop disconnects.
+
+With the desktop focused, use **Ctrl+Shift+V** to paste host text into the
+guest terminal. To copy from the terminal, select the text and press
+**Ctrl+Alt+C**. For manual transfer, open **Keyboard and clipboard** and use
+**Send to desktop** or **Copy to host**. Once the VNC connection negotiates
+UTF-8 clipboard support, both directions preserve Unicode. The preview
+waits briefly for that negotiation before pasting Unicode. If support is
+still unavailable, the panel keeps the original text. Incoming legacy
+clipboard text is flagged before you copy it to the host.
+
+In the guest’s xterm window, press **Ctrl+Shift+↑** to make the text larger or
+**Ctrl+Shift+↓** to make it smaller. **Ctrl+right-click** opens xterm’s font menu.
+The preview status explains what SafeYOLO observed. **Session and diagnostics**
+opens a live, timestamped history; checks also run while that panel is closed. **Copy
 diagnostics** copies up to 120 observations. That copy excludes credentials,
 unlock codes, cookies, URLs, clipboard text and screen content.
 
 If the desktop service accepts connections but sends no VNC greeting on two
 fresh guest-local checks, the page reports a suspected stuck service. Ask your
-agent to restart x11vnc. A failed guest or runtime inspection remains unknown.
+agent to repair the desktop transport, or run the presentation command again.
+A failed guest or runtime inspection remains unknown.
 The page does not restart a service or agent, or repair saved agent state.
 When the service recovers, the page reconnects without a reload and retains
 its diagnostic history. Browser network events and a return to a visible page
@@ -1213,6 +1557,16 @@ session option expires when the proxy restarts. Other pending authority can
 survive restart while its bound inputs remain valid. Known credential expiry
 also expires a request bound to that credential. Ordinary network and inline
 credential approvals have no added pending timeout.
+
+Policy activation is the boundary specified by the
+[policy lifecycle contract](policy-lifecycle.md). Approval views, decisions,
+challenges and operator actions use activated authority. An unactivated saved
+edit does not change approval eligibility. Deliberate writes still check the
+saved document for conflicts and retain receipt recovery. Gateway grant
+lookups use the published policy generation and its grant view, with live
+reservation and consumption checks. A rejected edit leaves the last working
+generation in force. Declared expiry applies at decision time without another
+reload. Saving an edit alone does not change approval or gateway authority.
 
 Terminal decisions remain inspectable. Repeating a decision returns its saved
 result; it cannot create another grant or change the chosen lifetime. A

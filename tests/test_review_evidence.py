@@ -13,6 +13,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools/review_evidence.py"
@@ -80,6 +81,62 @@ def test_local_binary_is_opened_hashed_and_left_on_the_share(built):
     assert built.head in summary and hashlib.sha256(original).hexdigest() in summary
     assert built.binary.read_bytes() == original
     assert "exact-binary" in subprocess.check_output([built.binary], text=True)
+
+
+def test_native_ci_records_a_fresh_build_after_restoring_cached_records(built, monkeypatch, tmp_path):
+    steps = {
+        step["name"]: step
+        for step in yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())[
+            "jobs"
+        ]["focused-pr-build"]["steps"]
+        if "name" in step
+    }
+    repository = built.repository
+    (repository / "tools").mkdir()
+    shutil.copyfile(SCRIPT, repository / "tools/review_evidence.py")
+    (repository / "scripts").mkdir()
+    build_command = repository / "scripts/cargo_with_space.sh"
+    build_command.write_text(
+        '#!/bin/sh\nset -eu\nmkdir -p proxy/target/release\n'
+        'exec cc native.c -o proxy/target/release/safeyolo\n'
+    )
+    build_command.chmod(0o755)
+    (repository / ".gitignore").write_text("proxy/target/\n")
+    built.git("add", ".")
+    built.git("commit", "-qm", "native CI build fixture")
+    head = built.git("rev-parse", "HEAD")
+    target = repository / "proxy/target/release"
+    target.mkdir(parents=True)
+    cached = {
+        target / "review-build.json": built.build.read_bytes(),
+        target / "review-evidence.json": built.evidence.read_bytes(),
+        target / "review-evidence.log": built.evidence.with_suffix(".log").read_bytes(),
+    }
+    for path, content in cached.items():
+        path.write_bytes(content)
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    rustc = commands / "rustc"
+    rustc.write_text("#!/bin/sh\nprintf 'rustc fixture\\nhost: fixture-native\\n'\n")
+    rustc.chmod(0o755)
+    (commands / "python3").symlink_to(sys.executable)
+    monkeypatch.setenv("PATH", str(commands) + ":" + str(Path(shutil.which("cc")).parent) + ":/usr/bin:/bin")
+    monkeypatch.setenv("RUNNER_TEMP", str(built.share))
+    for name in (
+        "Build Linux production inputs",
+        "Record the native CLI contract witness",
+    ):
+        result = subprocess.run(["bash", "-e", "-c", steps[name]["run"]], cwd=repository,
+                                capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, result.stdout + result.stderr
+    output = built.share / "review-evidence"
+    record = json.loads((output / review.RECORD).read_text())
+    assert record["build"]["source_commit"] == head
+    assert record["build"]["binary"]["path"] == "safeyolo"
+    assert "exact-binary" in (output / "review-evidence.log").read_text()
+    assert head in review.verify_local(repository, head, str(output / review.RECORD), output)
+    for path, content in cached.items():
+        assert path.read_bytes() == content
 
 
 def test_printing_a_binary_path_cannot_stand_in_for_running_it(built):
@@ -221,7 +278,7 @@ def test_candidate_links_cannot_make_the_publisher_read_outside_the_share(built,
         verify(built)
 
 
-def hosted(built, monkeypatch, tmp_path, *, damage=None):
+def hosted(built, monkeypatch, tmp_path, *, damage=None, producer_complete=False):
     archive = tmp_path / "artifact.zip"
     record = json.loads(built.evidence.read_text())
     if damage == "wrong-producer":
@@ -235,7 +292,7 @@ def hosted(built, monkeypatch, tmp_path, *, damage=None):
         # would fail this control before any successful verdict.
         package.writestr("tools/review_evidence.py", "raise RuntimeError('candidate code ran')")
     metadata = {"expired": damage == "expired", "digest": "sha256:" + review.checksum(archive),
-                "workflow_run": {"id": 91, "head_sha": built.head}}
+                "workflow_run": {"id": 91, "head_sha": built.head}, "created_at": record["finished_at"]}
     if damage == "changed-archive":
         metadata["digest"] = "sha256:" + "0" * 64
 
@@ -245,9 +302,13 @@ def hosted(built, monkeypatch, tmp_path, *, damage=None):
         if endpoint == "actions/runs/91/attempts/2":
             return {"head_sha": built.head, "status": "in_progress", "conclusion": None}
         assert endpoint == "actions/runs/91/attempts/2/jobs?per_page=100&page=1"
-        return {"jobs": [{"name": "Focused test", "status": "in_progress", "steps": [
-            {"name": "Run the test", "conclusion": "failure" if damage == "failed-actions-step" else "success"},
-        ]}]}
+        return {"jobs": [{
+            "name": "Focused test",
+            "status": "completed" if producer_complete else "in_progress",
+            "conclusion": "success" if producer_complete else None,
+            "started_at": record["build"]["built_at"], "completed_at": record["finished_at"],
+            "steps": [{"name": "Run the test", "conclusion": "failure" if damage == "failed-actions-step" else "success"}],
+        }]}
 
     original = subprocess.run
 
@@ -260,12 +321,104 @@ def hosted(built, monkeypatch, tmp_path, *, damage=None):
 
     monkeypatch.setattr(review, "gh", api)
     monkeypatch.setattr(review.subprocess, "run", download)
+    return metadata
 
 
 def test_hosted_verifies_existing_bytes_before_unrelated_jobs_finish(built, monkeypatch, tmp_path):
     hosted(built, monkeypatch, tmp_path)
     assert built.head in review.verify_hosted(built.repository, built.head, 91, 77, tmp_path)
     assert not list(tmp_path.glob("review-evidence-*"))
+
+
+def test_hosted_can_stage_only_the_executable_after_successful_production(built, monkeypatch, tmp_path):
+    hosted(built, monkeypatch, tmp_path, producer_complete=True)
+    staged = tmp_path / "staged-executable"
+    assert built.head in review.verify_hosted(built.repository, built.head, 91, 77, tmp_path, stage_binary=staged)
+    assert staged.read_bytes() == built.binary.read_bytes()
+    assert staged.stat().st_mode & 0o777 == 0o700
+    assert not list(tmp_path.glob("review-evidence-*"))
+    with pytest.raises(FileExistsError):
+        review.verify_hosted(built.repository, built.head, 91, 77, tmp_path, stage_binary=staged)
+    assert staged.read_bytes() == built.binary.read_bytes()
+
+
+def test_hosted_does_not_stage_a_binary_from_an_incomplete_job(built, monkeypatch, tmp_path):
+    hosted(built, monkeypatch, tmp_path)
+    staged = tmp_path / "staged-executable"
+    with pytest.raises(ValueError, match="producer job has no successful result"):
+        review.verify_hosted(built.repository, built.head, 91, 77, tmp_path, stage_binary=staged)
+    assert not staged.exists()
+
+
+def test_staging_reuses_only_build_inputs_and_requires_changed_tests_to_run(built, monkeypatch, tmp_path):
+    hosted(built, monkeypatch, tmp_path, producer_complete=True)
+    (built.repository / "tests/test_contract.py").write_text("changed assertion\n")
+    built.git("add", ".")
+    built.git("commit", "-qm", "change the process assertion")
+    candidate = built.git("rev-parse", "HEAD")
+    with pytest.raises(ValueError, match="test result is stale"):
+        review.verify_hosted(built.repository, candidate, 91, 77, tmp_path)
+    staged = tmp_path / "staged-cli"
+    summary = review.verify_hosted(built.repository, candidate, 91, 77, tmp_path, stage_binary=staged)
+    assert candidate in summary and "Candidate tests must run again" in summary
+    # The old qualified executable runs the changed assertion, which can fail.
+    changed = subprocess.run([sys.executable, "-c",
+                              "import subprocess,sys; assert subprocess.check_output([sys.argv[1]]) == b'changed expectation\\n'",
+                              str(staged)], capture_output=True, text=True)
+    assert changed.returncode and "AssertionError" in changed.stderr
+
+
+@pytest.mark.parametrize("change,keyword", [
+    ("source", "build inputs"), ("profile", "profile or target"),
+    ("target", "profile or target"), ("test-binary", "compiled test executable"),
+    ("attempt", "producer attempt/job"),
+])
+def test_staging_rejects_nonmatching_builds(built, monkeypatch, tmp_path, change, keyword):
+    if change == "test-binary":
+        record = json.loads(built.evidence.read_text())
+        record["build"]["test_binary"] = True
+        record["build"]["inputs_sha256"] = review.source_tree(built.repository, built.head, tests=True)
+        built.evidence.write_text(json.dumps(record))
+    metadata = hosted(built, monkeypatch, tmp_path, producer_complete=True)
+    head = built.head
+    if change == "source":
+        (built.repository / "native.c").write_text("changed production input\n")
+        built.git("add", ".")
+        built.git("commit", "-qm", "change production")
+        head = built.git("rev-parse", "HEAD")
+    if change == "attempt":
+        metadata["created_at"] = "2000-01-01T00:00:00+00:00"
+    staged = tmp_path / "refused-cli"
+    with pytest.raises(ValueError, match=keyword):
+        review.verify_hosted(built.repository, head, 91, 77, tmp_path, stage_binary=staged,
+                             profile="wrong" if change == "profile" else "debug",
+                             target="wrong" if change == "target" else sys.platform)
+    assert not staged.exists()
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_cli_selection_connects_hosted_qualification_and_build_fallback(built, monkeypatch, tmp_path, complete):
+    record = json.loads(built.evidence.read_text())
+    record["build"].update(profile="production", target="x86_64-unknown-linux-gnu")
+    built.evidence.write_text(json.dumps(record))
+    artifact = hosted(built, monkeypatch, tmp_path, producer_complete=complete)
+    artifact.update(id=77, name="review-evidence-linux-amd64")
+    qualified_api = review.gh
+
+    def api(endpoint):
+        if endpoint.startswith("actions/artifacts?"):
+            return {"artifacts": [artifact]}
+        if endpoint == "actions/runs/91":
+            return {"path": ".github/workflows/proxy-rust.yml", "head_repository": {"full_name": review.REPO},
+                    "head_sha": built.head}
+        return qualified_api(endpoint)
+
+    monkeypatch.setattr(review, "gh", api)
+    output = tmp_path / "selected-cli"
+    args = argparse.Namespace(repository=built.repository, head=built.head, platform="linux-amd64",
+                              profile="production", scratch=tmp_path, output=output)
+    assert review.stage_cli(args) == complete
+    assert (output / "safeyolo").exists() == complete
 
 
 @pytest.mark.parametrize("damage", ["changed-archive", "expired", "wrong-producer", "missing-test-result", "failed-actions-step"])

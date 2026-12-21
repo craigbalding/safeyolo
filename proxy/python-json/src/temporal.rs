@@ -34,6 +34,7 @@ impl TemporalValue {
         }
     }
 
+    #[cfg(feature = "toml")]
     pub fn from_toml(value: &toml_edit::Datetime) -> Result<Self> {
         let text = value.to_string();
         let (kind, parse_text) = if value.date.is_some() && value.time.is_none() {

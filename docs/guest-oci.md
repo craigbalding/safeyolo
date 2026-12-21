@@ -415,10 +415,18 @@ candidate. Publication dates and legacy version dates do not supply staging
 completion evidence. The current historical publications lack this new receipt;
 they are not silently substituted into the nightly candidate path.
 
-The newest completed compatible staging time determines nightly selection.
-Uncompleted indexes remain visible in the selection report. Promotion age and
-earlier blackbox outcomes do not determine test input. The selector checks all
-three child/config identities and archive availability, then freezes this
+The selector normally uses the newest completed compatible staging time.
+Scheduled Linux systrap tests also use `--retry-eligible`. If the newest
+promotion-eligible candidate lacks Linux AMD64 smoke, or its latest result
+failed, the daily slot tests that exact candidate. A failed receipt permits one
+automatic retry for each new controller revision and host archive pair. A newer
+quarantined candidate does not remove that recovery opportunity. After a pass,
+or a recorded attempt with the same inputs, selection returns to newest staging.
+Explicit `--guest-index` dispatches keep their exact selection. This adds no
+second daily smoke lane and changes no promotion gate.
+
+Uncompleted indexes remain visible in the selection report. The selector checks
+all three child/config identities and archive availability, then freezes this
 platform's exact index, child and archive descriptors. Native acquisition or
 offline verified archive extraction consumes those identities. A missing or
 invalid selected input fails; execution never resolves a guest tag again.
@@ -650,6 +658,10 @@ Package-only hosted macOS checks do not qualify as VZ guest proof. A qualifying
 result is reused; the same test need not run at both ends of quarantine.
 A missing or failed latest platform result holds promotion with a visible reason.
 No product rebuild, repackaging or OCI metadata rewrite occurs during promotion.
+The workflow checks current eligibility before building the native verifier.
+Held and unchanged selections skip that build. The check writes no receipt or
+channel tag. The promotion command rechecks live state and records its decision.
+The verifier build runs before registry login and without package-write credentials.
 
 Before moving `compat-v1`, the guard verifies every staged archive again,
 rechecks the current channel and pause state, rejects replacement of a newer
@@ -1041,14 +1053,15 @@ reads the index and every referenced child, config and archive from the layout;
 it writes no tags or installed state.
 
 ```sh
-cargo run --locked --manifest-path proxy/Cargo.toml --example verify_guest_oci -- \
+cargo run --locked --manifest-path proxy/Cargo.toml --package safeyolo-guest-archive \
+  --example verify_guest_oci_archive -- \
   /path/to/oci-layout sha256:<release-index-digest> v1
 ```
 
 Success prints each verified consumer platform, child digest, archive digest
 and size, then the index digest, guest version and compatibility. Invalid
 content produces a nonzero exit. Focused unit checks run with
-`cargo test --locked --manifest-path proxy/Cargo.toml --lib guest_oci::tests`.
+`cargo test --locked --manifest-path proxy/Cargo.toml --package safeyolo-guest-archive --lib guest_oci::tests`.
 These checks establish the source contract, not public GHCR transfer, archive
 extraction, installed startup or an unchanged-host G1/G2 update journey.
 

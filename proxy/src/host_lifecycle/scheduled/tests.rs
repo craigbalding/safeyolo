@@ -1,5 +1,200 @@
 use super::*;
 
+fn runtime(root: &Path) -> RuntimeState {
+    std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
+        crate::Runtime::new(
+            crate::native_config::read(&root.join("config.toml")).unwrap(),
+            "lifecycle-test",
+            None,
+            None,
+        )
+        .unwrap(),
+    )))
+}
+
+#[tokio::test]
+async fn active_and_offline_configuration_stay_distinct_and_waits_recheck_identity() {
+    let root = work_fixture();
+    host_platform::in_instance(root.path().to_owned(), async {
+        let source = "[agents.worker]\nagent_id='worker'\n[agents.worker.lifecycle]\nmode='on_demand'\nstop_after_seconds=30\n";
+        let path = root.path().join("policy.toml");
+        std::fs::write(&path, source).unwrap();
+        let runtime = runtime(root.path());
+        let active = PolicySource::Active(&runtime);
+        let selected = active.policy().unwrap().agent_metadata("worker").unwrap().unwrap();
+        std::fs::write(&path, source.replace("seconds=30", "seconds=60")).unwrap();
+        assert_eq!(active.agent(&selected).unwrap().lifecycle.unwrap().stop_after_seconds, Some(30));
+        assert_eq!(PolicySource::Saved.agent(&selected).unwrap().lifecycle.unwrap().stop_after_seconds, Some(60));
+        std::fs::write(&path, "[controls.network]\naction='invalid'\n").unwrap();
+        assert!(crate::reload_native_policy(&runtime, None).is_err());
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(active.agent(&selected).unwrap().lifecycle.unwrap().stop_after_seconds, Some(30));
+        // The script guard uses active metadata and still protects writable homes,
+        // including when reached through a symlinked ancestor (such as /var -> /private/var on macOS).
+        let symlink_root = tempfile::tempdir().unwrap();
+        let aliased = symlink_root.path().join("alias");
+        std::os::unix::fs::symlink(root.path(), &aliased).unwrap();
+        for (directory, allowed) in [("scripts", true), ("agents/worker/home", false)] {
+            use std::os::unix::fs::PermissionsExt;
+            let directory_path = root.path().join(directory);
+            std::fs::create_dir_all(&directory_path).unwrap();
+            let script = directory_path.join("launch");
+            std::fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+            for candidate in [script, aliased.join(directory).join("launch")] {
+                let result = active.validate_script(&candidate);
+                if allowed {
+                    result.unwrap();
+                } else {
+                    assert!(result.unwrap_err().to_string().contains("agent-writable mount"));
+                }
+            }
+        }
+        let lock = SetupLock::acquire_in_async(&root.path().join("agents/worker")).await.unwrap();
+        let state = runtime.clone();
+        let task_root = root.path().to_owned();
+        let mut waiting = tokio::spawn(host_platform::in_instance(task_root, async move {
+            activate(&selected, "start", None, None, false, &|| Ok(()), None, PolicySource::Active(&state)).await
+        }));
+        assert!(tokio::time::timeout(Duration::from_millis(30), &mut waiting).await.is_err());
+        std::fs::write(&path, source).unwrap();
+        crate::apply_native_policy(
+            &runtime,
+            &source.replace("agent_id='worker'", "agent_id='replacement'"),
+            None,
+            None,
+        )
+        .unwrap();
+        drop(lock);
+        let error = waiting.await.unwrap().unwrap_err().to_string();
+        assert!(error.contains("active worker identity changed"), "{error}");
+        assert!(retained(root.path(), "worker").unwrap().is_none());
+    }).await;
+}
+
+#[tokio::test]
+async fn admitted_cutoff_survives_policy_removal_but_cannot_stop_a_replacement_run() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let root = work_fixture();
+    std::fs::create_dir_all(root.path().join("agents/worker")).unwrap();
+    host_platform::in_instance(root.path().to_owned(), async {
+        let source = "[agents.worker]\nagent_id='worker'\n[agents.worker.lifecycle]\nmode='on_demand'\nstop_after_seconds=30\n";
+        let path = root.path().join("policy.toml");
+        std::fs::write(&path, source).unwrap();
+        let runtime = runtime(root.path());
+        let agent = PolicySource::Active(&runtime).policy().unwrap().agent_metadata("worker").unwrap().unwrap();
+        let serialized = serde_json::to_value(&agent).unwrap();
+        assert_eq!(serialized["id"], "worker");
+        assert!(serialized.get("agent_id").is_none());
+        let explicit_socket = root.path().join("operator.sock");
+        let managed = host_platform::agent_proxy_listener("worker", "10.0.0.2");
+        let retained_listener = host_platform::agent_proxy_listener("retained", "10.0.0.3");
+        let listeners = format!(
+            "[[listeners]]\nagent_id='operator'\nsocket_path='{}'\n[[listeners]]\nagent_id='worker'\nsocket_path='{}'\n[[listeners]]\nagent_id='retained'\nsocket_path='{}'\n",
+            explicit_socket.display(), managed.socket_path.display(), retained_listener.socket_path.display()
+        );
+        std::fs::create_dir_all(root.path().join("agents/retained/config-share")).unwrap();
+        let retained_run = json!({"name":"retained","agent_id":"retained","run_id":"11112222333344445555666677778888","state":"running"});
+        let retained_context = json!({"agent_id":"retained","generation":"11112222333344445555666677778888","ip":"10.0.0.3"});
+        let context_path = root.path().join("agents/retained/config-share/host-launch-context.json");
+        // Retain a verified dead backend while exercising the live host command.
+        let mut backend = tokio::process::Command::new("/bin/sleep")
+            .arg("30").kill_on_drop(true).spawn().unwrap();
+        let backend_pid = backend.id().unwrap();
+        let backend_token = super::super::process_token(i64::from(backend_pid)).unwrap();
+        backend.kill().await.unwrap();
+        backend.wait().await.unwrap();
+        let run_id = "0123456789abcdef0123456789abcdef";
+        for (index, (captured, replacement)) in [
+            (None, false), (None, true), (Some(&serialized), false), (Some(&serialized), true),
+        ].into_iter().enumerate() {
+            // Alternate retained run and launch evidence across the existing cases.
+            if captured.is_some() {
+                let path = crate::host_runs::path("retained");
+                if path.try_exists().unwrap() {
+                    std::fs::remove_file(path).unwrap();
+                }
+                crate::guest_commands::write_json(&context_path, &retained_context).unwrap();
+            } else {
+                crate::host_runs::save("retained", &retained_run).unwrap();
+            }
+            std::fs::write(root.path().join("config.toml"), &listeners).unwrap();
+            std::fs::write(&path, source).unwrap();
+            crate::apply_native_policy(&runtime, source, None, None).unwrap();
+            let event = json!({"agent_id":"worker","activation_id":format!("activation-{index}-{replacement}"),"run_id":run_id,
+                "configuration_revision":revision(&agent).unwrap(),"stop_by":now()});
+            let mut receipt = event.clone();
+            receipt["name"] = json!("worker");
+            receipt["phase"] = json!("active");
+            receipt["configuration"] = serde_json::to_value(&agent.lifecycle).unwrap();
+            if let Some(captured) = captured {
+                receipt["agent_configuration"] = captured.clone();
+            }
+            save(&coord_rooms::open(root.path()).unwrap(), "worker", &receipt).unwrap();
+            let mut command = tokio::process::Command::new("/bin/sleep")
+                .arg("30").kill_on_drop(true).spawn().unwrap();
+            let pid = command.id().unwrap();
+            crate::guest_commands::write_json(&super::super::launch_path("worker"),
+                &json!({"agent_id":"worker","name":"worker","launch_id":"cutoff-command","state":"running",
+                    "launcher":{"kind":"foreground"},"pid":pid,
+                    "process_token":super::super::process_token(i64::from(pid)).unwrap()})).unwrap();
+            let mut current_run = json!({"agent_id":"worker","run_id":run_id,
+                "state":"running","backend_pid":backend_pid,"backend_token":backend_token});
+            crate::host_runs::save("worker", &current_run).unwrap();
+            let lock = SetupLock::acquire_in_async(&root.path().join("agents/worker")).await.unwrap();
+            let state = runtime.clone();
+            let task_root = root.path().to_owned();
+            let mut waiting = tokio::spawn(host_platform::in_instance(task_root.clone(), async move {
+                // Use the same retained-receipt consumer as broker delivery.
+                let selected = broker::cutoff_agent(&task_root, "worker").unwrap().unwrap();
+                mandatory_stop(selected, &event, PolicySource::Active(&state)).await
+            }));
+            assert!(tokio::time::timeout(Duration::from_millis(30), &mut waiting).await.is_err());
+            crate::apply_native_policy(&runtime, "", None, None).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            if replacement {
+                current_run["run_id"] = json!("fedcba9876543210fedcba9876543210");
+                crate::host_runs::save("worker", &current_run).unwrap();
+            }
+            drop(lock);
+            let result = waiting.await.unwrap();
+            let listeners = crate::native_config::read(&root.path().join("config.toml")).unwrap().listeners;
+            assert!(listeners.iter().any(|entry| entry.agent_id == "operator" && entry.socket_path == explicit_socket));
+            assert!(listeners.iter().any(|entry| entry.agent_id == "retained" && entry.socket_path == retained_listener.socket_path));
+            if captured.is_some() {
+                assert_eq!(crate::guest_commands::read_state(&context_path).unwrap().unwrap(), retained_context);
+            } else {
+                assert_eq!(crate::host_runs::read("retained").unwrap().unwrap(), retained_run);
+            }
+            let retained = retained(root.path(), "worker").unwrap().unwrap();
+            assert!(retained["cutoff_attempted_at"].is_number());
+            if replacement {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains("cutoff does not identify the current sandbox run"), "{error}");
+                assert_eq!(crate::host_runs::read("worker").unwrap().unwrap(), current_run);
+                assert!(listeners.iter().any(|entry| entry.agent_id == "worker"));
+                assert!(command.try_wait().unwrap().is_none());
+                command.kill().await.unwrap();
+                command.wait().await.unwrap();
+            } else {
+                let result = result.unwrap();
+                assert_eq!(result["runtime_state"], "stopped");
+                assert_eq!(retained["phase"], "stopped");
+                assert_eq!(retained["stop_reason"], "mandatory_cutoff");
+                assert_eq!(retained["resources_released"], true);
+                assert_eq!(listeners.len(), 2, "cutoff removes only the owned listener");
+                let run = crate::host_runs::read("worker").unwrap().unwrap();
+                assert_eq!(run["run_id"], run_id);
+                assert_eq!(run["state"], "stopped");
+                let status = tokio::time::timeout(Duration::from_secs(5), command.wait())
+                    .await.unwrap().unwrap();
+                assert_eq!(status.signal(), Some(libc::SIGTERM));
+            }
+        }
+    }).await;
+}
+
 #[test]
 fn configured_limits_do_not_become_continuous_defaults() {
     let continuous = configuration(&json!({"mode":"continuous"})).unwrap();
@@ -48,6 +243,7 @@ fn cutoff_is_exact_and_never_replays_an_uncertain_effect() {
 pub(super) fn work_fixture() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir(root.path().join("data")).unwrap();
+    std::fs::create_dir(root.path().join("builtin-services")).unwrap();
     std::fs::write(root.path().join("config.toml"), "").unwrap();
     std::fs::write(root.path().join("data/instance_id"), "sy-lifecycle-proof").unwrap();
     coord_rooms::bootstrap(root.path()).unwrap();

@@ -168,7 +168,7 @@ pub(super) fn request_access(
                     path.as_str()
                         .is_none_or(|path| !crate::policy::delegation::valid_resource(path))
                 })
-        }) || service.auth.is_some() == credential.is_empty()
+        }) || service.requires_credential(capability) == credential.is_empty()
         {
             return response(
                 400,
@@ -204,6 +204,9 @@ pub(super) fn request_access(
         "reason":reason,
         "proposed_lifetime":"session",
     });
+    if !service.endpoints.is_empty() {
+        scope_hint["endpoints"] = json!(service.endpoints_for(capability));
+    }
     if let Some(scope) = requested_scope {
         scope_hint
             .as_object_mut()

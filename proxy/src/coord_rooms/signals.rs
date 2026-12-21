@@ -172,8 +172,19 @@ pub(crate) fn read(
     id: &str,
     rev: Option<i64>,
 ) -> Result<Value, SignalError> {
+    read_with_policy(conn, room, actor, id, rev, None)
+}
+
+pub(crate) fn read_with_policy(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    id: &str,
+    rev: Option<i64>,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, SignalError> {
     let tx = conn.transaction()?;
-    let room_id = work::authorize(&tx, room, actor, false)?;
+    let room_id = work::authorize_with_policy(&tx, room, actor, false, policy)?;
     let rev = match rev {
         Some(rev) => rev,
         None => current(&tx, Some(&room_id), id)?.revision,
@@ -190,8 +201,22 @@ pub(crate) fn list(
     state: Option<&str>,
     needs_operator: bool,
 ) -> Result<Value, SignalError> {
+    list_with_policy(conn, room, actor, after, limit, state, needs_operator, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn list_with_policy(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    after: &str,
+    limit: usize,
+    state: Option<&str>,
+    needs_operator: bool,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, SignalError> {
     let tx = conn.transaction()?;
-    let room_id = work::authorize(&tx, room, actor, false)?;
+    let room_id = work::authorize_with_policy(&tx, room, actor, false, policy)?;
     page(
         &tx,
         Some(&room_id),
@@ -334,9 +359,20 @@ pub(crate) fn mutate(
     mutation: Mutation,
     operation: Option<&str>,
 ) -> Result<Value, SignalError> {
+    mutate_with_policy(conn, room, actor, mutation, operation, None)
+}
+
+pub(crate) fn mutate_with_policy(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    mutation: Mutation,
+    operation: Option<&str>,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, SignalError> {
     conn.busy_timeout(std::time::Duration::from_secs(30))?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    let room_id = work::authorize(&tx, room, actor, true)?;
+    let room_id = work::authorize_with_policy(&tx, room, actor, true, policy)?;
     let generated = uuid::Uuid::new_v4().simple().to_string();
     let operation = operation.unwrap_or(&generated);
     let input = serde_json::to_value(&mutation)?;
@@ -444,7 +480,7 @@ pub(crate) fn mutate(
             }
             let page_status = if !matches!(kind, Kind::Blocker | Kind::Decision) {
                 "not_requested"
-            } else if !can_page(&tx, &room_id, actor)? {
+            } else if !can_page(&tx, &room_id, actor, policy)? {
                 "permission_denied"
             } else if page_limited(&tx, &room_id, actor, changed_at)? {
                 "rate_limited"
@@ -521,12 +557,17 @@ pub(crate) fn mutate(
     Ok(result)
 }
 
-fn can_page(conn: &Connection, room: &str, actor: Actor<'_>) -> Result<bool, SignalError> {
+fn can_page(
+    conn: &Connection,
+    room: &str,
+    actor: Actor<'_>,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<bool, SignalError> {
     if matches!(actor, Actor::Operator) {
         return Ok(true);
     }
-    Ok(super::membership::effective(conn, room)
-        .map_err(|e| SignalError(503, e.to_string()))?
+    Ok(work::members(conn, room, policy)
+        .map_err(|e| SignalError(e.0, e.1))?
         .iter()
         .any(|m| {
             m.participant.principal_kind == "agent"

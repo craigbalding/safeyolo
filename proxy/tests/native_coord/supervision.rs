@@ -58,7 +58,7 @@ impl ReviewRun {
         let configuration = self.retained.join("supervisor.json");
         fs::write(&configuration,json!({"agent_name":"bob","rooms":["shared"],"coordinators":[],"native_work":true,
             "workspace":self.retained,"wait_seconds":1,"startup_timeout_seconds":90,"work_timeout_seconds":300}).to_string()).unwrap();
-        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_safeyolo-coord"));
+        let mut command = tokio::process::Command::new(coord_binary());
         command
             .args([
                 "supervise",
@@ -92,10 +92,7 @@ impl ReviewRun {
             // owned fixture's nonsecret socket/token paths explicitly, without
             // altering the selected provider or private login configuration.
             for (key, value) in [
-                (
-                    "command",
-                    json!(env!("CARGO_BIN_EXE_safeyolo-coord")).to_string(),
-                ),
+                ("command", json!(coord_binary()).to_string()),
                 ("args", "[\"mcp\"]".into()),
                 (
                     "env.SAFEYOLO_COORD_SOCKET",
@@ -189,7 +186,7 @@ async fn native_delivery_is_not_completed_by_narration_and_restart_uses_current_
     let run = ReviewRun::start().await;
     let role_home = run.retained.join("seam-home");
     fs::create_dir_all(role_home.join(".codex")).unwrap();
-    fs::write(role_home.join(".codex/config.toml"),format!("forced_chatgpt_auth=false\nmodel_provider='fixture'\nmodel='fixture-model'\n[mcp_servers.safeyolo-coord]\ncommand={:?}\n[model_providers.fixture.auth]\ncommand='/usr/bin/true'\nargs=[]\n",env!("CARGO_BIN_EXE_safeyolo-coord"))).unwrap();
+    fs::write(role_home.join(".codex/config.toml"),format!("forced_chatgpt_auth=false\nmodel_provider='fixture'\nmodel='fixture-model'\n[mcp_servers.safeyolo-coord]\ncommand={:?}\n[model_providers.fixture.auth]\ncommand='/usr/bin/true'\nargs=[]\n",coord_binary())).unwrap();
     let seam = run.retained.join("completed-without-work");
     let marker = run.retained.join("model-invocations");
     fs::write(&seam,format!("#!/bin/sh\nif [ \"$1\" = '--version' ]; then exit 0; fi\ncat >/dev/null\nprintf 'invoked\\n' >> '{}'\nprintf '%s\\n' '{{\"type\":\"turn.started\"}}' '{{\"type\":\"turn.completed\"}}'\n",marker.display())).unwrap();

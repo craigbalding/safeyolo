@@ -20,7 +20,14 @@ pub(super) fn is_event(name: &str) -> bool {
 pub fn is_request_decision(name: &str) -> bool {
     matches!(
         name,
-        "security.network_guard"
+        "security.test_context"
+            | "security.pattern_scanner"
+            | "security.circuit_breaker"
+            | "agent.api_response"
+            | "coord.send_received"
+            | "coord.publish_progress"
+            | "traffic.request_outcome"
+            | "security.network_guard"
             | "security.network_guard.evaluated"
             | "security.credential_guard"
             | "security.credential_guard.evaluated"
@@ -38,6 +45,23 @@ pub fn is_scoped(record: &Value) -> bool {
     let name = record["event"].as_str().unwrap_or_default();
     is_event(name)
         || (is_request_decision(name)
+            && match name {
+                "traffic.request_outcome" => {
+                    record["details"].get("gateway_code").is_some()
+                        || (record["details"]["status"] == 502
+                            && record["details"]["decision"] == "error")
+                        || record["details"]["policy_unresolved"] == true
+                        || record["details"]["coverage"] == "admin_shield_only"
+                        || record["details"]["decision"] == "route_challenge"
+                }
+                "agent.api_response" => {
+                    matches!(
+                        record["details"]["status"].as_u64(),
+                        Some(401 | 403 | 502 | 503)
+                    )
+                }
+                _ => true,
+            }
             && [
                 "instance_id",
                 "runtime_id",
@@ -51,7 +75,36 @@ pub fn is_scoped(record: &Value) -> bool {
 fn request_decision_valid(record: &Value) -> bool {
     let details = &record["details"];
     let name = record["event"].as_str().unwrap_or_default();
+    let bound = ["instance_id", "runtime_id", "client_connection_id"]
+        .iter()
+        .all(|key| details[key].as_str().is_some_and(|id| required(&[id])))
+        && ["request_id", "event_id"]
+            .iter()
+            .all(|key| record[key].as_str().is_some_and(|id| required(&[id])));
+    if name == "coord.send_received" {
+        return bound
+            && details["connection_id"] == details["client_connection_id"]
+            && details["attempt_id"]
+                .as_str()
+                .is_some_and(crate::diagnostic::valid_attempt_id);
+    }
+    if name == "coord.publish_progress" {
+        return bound
+            && details["connection_id"] == details["client_connection_id"]
+            && crate::diagnostic::publication(details).is_some();
+    }
+    if matches!(name, "agent.api_response" | "traffic.request_outcome") {
+        return bound
+            && details["connection_id"] == details["client_connection_id"]
+            && matches!(
+                details["status"].as_u64(),
+                Some(401 | 403 | 428 | 502 | 503)
+            );
+    }
     let addon = match name {
+        "security.circuit_breaker" => "circuit-breaker",
+        "security.pattern_scanner" => "pattern-scanner",
+        "security.test_context" => "test-context",
         "security.network_guard" | "security.network_guard.evaluated" => "network-guard",
         "security.credential_guard"
         | "security.credential_guard.evaluated"
@@ -59,12 +112,8 @@ fn request_decision_valid(record: &Value) -> bool {
         _ => "service-gateway",
     };
     let evaluated = name.ends_with(".evaluated");
-    ["instance_id", "runtime_id", "client_connection_id"]
-        .iter()
-        .all(|key| details[key].as_str().is_some_and(|id| required(&[id])))
-        && ["request_id", "event_id", "host"]
-            .iter()
-            .all(|key| record[key].as_str().is_some_and(|id| required(&[id])))
+    bound
+        && record["host"].as_str().is_some_and(|id| required(&[id]))
         && ((evaluated && record.get("addon").is_none() && record.get("control").is_none())
             || (record["addon"] == addon && record.get("control").is_none())
             || (record["control"] == crate::control_label(addon) && record.get("addon").is_none()))
@@ -347,6 +396,9 @@ pub(super) fn validate(record: &Value) -> Result<()> {
         "network.connection" => "network",
         "traffic.flow" | "traffic.response_progress" => "traffic",
         "security.indicator" => "security",
+        "agent.api_response" => "agent",
+        "coord.send_received" | "coord.publish_progress" => "coord",
+        "traffic.request_outcome" => "traffic",
         name if is_request_decision(name) => {
             if name.starts_with("gateway.") {
                 "gateway"
@@ -367,7 +419,7 @@ pub(super) fn validate(record: &Value) -> Result<()> {
         return Err(invalid());
     }
     if let Some(run) = details.remove("sandbox_run").filter(|run| !run.is_null()) {
-        let run: safeyolo_host_executor::AgentRun = decode(run)?;
+        let run: safeyolo_agent_run::AgentRun = decode(run)?;
         if !required(&[&run.agent, &run.agent_id])
             || record["agent"] != run.agent
             || run.run_id.len() != 32
@@ -416,19 +468,27 @@ pub(super) fn validate(record: &Value) -> Result<()> {
                                 | "http_send_or_headers"
                                 | "http_handshake"
                                 | "provider_connect"
+                                | "gateway_approval"
                         )
                         && matches!(
                             failure.category.as_str(),
                             "unknown_issuer"
+                                | "unknown_ca_alert"
+                                | "proxy_ca_unavailable"
+                                | "proxy_ca_invalid_time"
+                                | "certificate_setup_failed"
                                 | "certificate_name_mismatch"
                                 | "invalid_certificate"
                                 | "connection_refused"
+                                | "host_unreachable"
+                                | "network_unreachable"
                                 | "connection_reset"
                                 | "timed_out"
                                 | "transport_error"
                                 | "http_error"
                                 | "http_refusal"
                                 | "denied"
+                                | "identity_unavailable"
                         )
                 })
                 && record["request_id"]

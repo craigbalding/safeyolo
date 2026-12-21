@@ -221,6 +221,7 @@ async fn authorize(
     let decision = gateway.select(crate::services::GatewayRequest {
         identity: crate::services::TrustedIdentity::Agent(&format!("gate:{gate}")),
         host: "api.github.com",
+        origin: Some("https://api.github.com:443"),
         request: crate::contracts::ContractRequest {
             method,
             target: path,

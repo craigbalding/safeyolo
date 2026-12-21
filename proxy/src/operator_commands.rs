@@ -1523,6 +1523,7 @@ fn show_approval_details(view: &Value) -> Result<(), Error> {
         println!("Local read-only diagnostic disclosure:");
         let selected = view["result"]
             .get("diagnostic_selection")
+            .or_else(|| view["result"].get("disclosure"))
             .unwrap_or(&view["action"]["grant"]);
         show_evidence_fields(selected, 2);
         resources::show_disclosure_categories(selected);
@@ -2243,6 +2244,32 @@ fn log_record_locations(locations: &Value) -> String {
         .join(", ")
 }
 
+/// Values come only from the typed diagnostic projection.
+pub(crate) fn publication_summary(item: &Value) -> String {
+    let mut label = format!(
+        "Coord {} after {} ms",
+        text(&item["stage"]),
+        item["elapsed_ms"]
+    );
+    if item["cancelled"] == true {
+        label.push_str(" (interrupted)");
+    }
+    if let Some(id) = item["attempt_id"].as_str() {
+        label.push_str(&format!(" | Attempt {id}"));
+    }
+    if let Some(id) = item["message_id"].as_str() {
+        label.push_str(&format!(" | Message {id}"));
+    }
+    if let Some(sequence) = item["sequence"].as_u64() {
+        label.push_str(&format!(" | Broker acknowledged sequence {sequence}"));
+    }
+    if let Some(state) = item["attention"].as_str() {
+        label.push_str(&format!(" | Attention {state}"));
+    }
+    label.push_str(" | Sender receipt and peer visibility unknown");
+    label
+}
+
 fn show_log_record(record: &Value) -> Result<(), Error> {
     print!(
         "  {}  {} - {}",
@@ -2305,6 +2332,17 @@ fn show_log_record(record: &Value) -> Result<(), Error> {
                     progress["write_shutdown_ms"],
                     progress["elapsed_ms"],
                 );
+            }
+        }
+        Some("coord.send_received") => {
+            print!(
+                " | Attempt {}",
+                escaped_log_text(text(&details["attempt_id"]))?
+            );
+        }
+        Some("coord.publish_progress") => {
+            if let Some(item) = safeyolo_audit_log::diagnostic::project(record) {
+                print!("\n    {}", publication_summary(&item));
             }
         }
         Some("traffic.response_progress") => {
@@ -2396,6 +2434,21 @@ fn show_log_pivot(value: &Value) -> Result<(), Error> {
             search["omitted_rows"],
             search["line_limit"],
             search["lines_read"]
+        );
+    }
+    if let Some(notice) = search["notice"].as_str() {
+        println!("{notice}");
+    }
+    for item in value["diagnoses"].as_array().into_iter().flatten() {
+        let run = item["sandbox_run_id"]
+            .as_str()
+            .map_or_else(String::new, |id| format!(" (sandbox run {id})"));
+        println!(
+            "Recorded at {} for {}{run}\n  {}\n  {}",
+            escaped_log_text(text(&item["ts"]))?,
+            escaped_log_text(text(&item["agent"]))?,
+            text(&item["conclusion"]),
+            text(&item["next"])
         );
     }
     println!("{}", text(&search["limits"]));

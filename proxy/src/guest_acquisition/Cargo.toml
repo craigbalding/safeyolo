@@ -8,6 +8,11 @@ license-file = "../../../LICENSE"
 [lib]
 path = "lib.rs"
 
+# Build the shared verifier without linking the proxy runtime.
+[[example]]
+name = "verify_guest_oci_archive"
+path = "../../examples/verify_guest_oci.rs"
+
 [dependencies]
 regex = "1"
 time = { version = "0.3", features = ["parsing", "formatting"] }

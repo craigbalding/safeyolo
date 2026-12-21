@@ -98,13 +98,17 @@ pub(crate) fn stage_startup(root: &Path, agent: &str, run: &str) -> Result<(), E
     )
 }
 
-pub(crate) async fn before_work(root: &Path, agent: &str) -> Result<(), Error> {
+pub(crate) async fn before_work(
+    root: &Path,
+    agent: &str,
+    source: crate::host_lifecycle::PolicySource<'_>,
+) -> Result<(), Error> {
     let run = crate::host_runs::read(agent)?.ok_or("startup guest record missing")?;
     let run_id = run["run_id"]
         .as_str()
         .ok_or("startup guest generation missing")?;
     stage_startup(root, agent, run_id)?;
-    responses::before_work(root, agent).await?;
+    responses::before_work(root, agent, source).await?;
     save(
         &root
             .join("agents")

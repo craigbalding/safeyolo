@@ -47,6 +47,7 @@ pub(crate) fn summary(receipt: &Value) -> Value {
         "grant_expires_at",
         "action",
         "recorded_action",
+        "agent_stated_purpose",
         "lifecycle_operation",
         "state",
         "requested_at",
@@ -139,12 +140,13 @@ pub(crate) async fn detail(
                 return Ok(view);
             }
         };
-        let target = crate::host_agents::list().map(|agents| {
-            agents.into_iter().find(|agent| {
-                receipt["target_id"] == agent.id
-                    && policy.evidence_agent_id(&agent.name) == Some(agent.id.as_str())
-            })
-        });
+        let target = match receipt["target_id"]
+            .as_str()
+            .and_then(|id| policy.agent_name(id))
+        {
+            Some(name) => policy.agent_metadata(name),
+            None => Ok(None),
+        };
         view["current_target"] = match target {
             Ok(Some(target)) => {
                 let observed = crate::host_commands::diagnostics(&target).await;

@@ -216,7 +216,7 @@ mod tests {
             task.circuit_settings().values().unwrap(),
             baseline.circuit_settings().values().unwrap()
         ));
-        assert!(Arc::ptr_eq(&task.budgets, &baseline.budgets));
+
         let source_reload = find("valid_reload_retains_budget_and_raw_value");
         let reload = baseline
             .reload_from_source_at(source_reload["source"].as_str().unwrap(), Format::Json, 0.)
@@ -238,10 +238,15 @@ mod tests {
         for current in [&baseline, &task, &reload] {
             assert_eq!(current.budget_stats(1_000_000.).unwrap(), budgets);
             assert_eq!(current.engine_stats().unwrap()["evaluations"], evaluations);
-            assert!(Arc::ptr_eq(&current.budgets, &baseline.budgets));
-            assert!(Arc::ptr_eq(&current.evaluations, &baseline.evaluations));
         }
+        task.reset_budgets(None).unwrap();
+        assert_eq!(
+            baseline.engine_stats().unwrap()["budget_stats"]["tracked_keys"],
+            0
+        );
+        assert_eq!(
+            reload.engine_stats().unwrap()["budget_stats"]["tracked_keys"],
+            0
+        );
     }
-
-    use std::sync::Arc;
 }

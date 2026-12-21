@@ -12,7 +12,8 @@ use serde_json::{Map, Value, json};
 use zeroize::Zeroize;
 
 use super::{Error, ErrorKind, FlowStore, SqlParams, row_map, sql_value};
-use crate::{circuits::CircuitValue, policy::python_whitespace, python_text::uppercase};
+use safeyolo_inspection::text::python_whitespace;
+use safeyolo_python_json::{circuit_value::CircuitValue, text::uppercase};
 
 /// Validation text is available only for the caller's source-compatible 400.
 /// Diagnostics never display filters, SQL parameters, or stored flow content.
@@ -337,7 +338,7 @@ fn wipe(value: &mut CircuitValue) {
     let mut pending = vec![std::mem::replace(value, CircuitValue::Other(Value::Null))];
     while let Some(mut value) = pending.pop() {
         match &mut value {
-            CircuitValue::Other(value) => crate::credentials::wipe_json(value),
+            CircuitValue::Other(value) => safeyolo_python_json::wipe_json(value),
             CircuitValue::Array(values) => pending.append(values),
             CircuitValue::Object(values) => {
                 for (mut key, value) in std::mem::take(values) {

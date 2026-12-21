@@ -15,6 +15,25 @@ use tokio::{
 const ALICE: &str = "ag-alice";
 const BOB: &str = "ag-bob";
 
+fn run_with_coord_fixture_stack<F: std::future::Future<Output = ()>>(
+    test: impl FnOnce() -> F + Send + 'static,
+) {
+    // Keep the private unoptimized Coord fixture's stack local to its test.
+    // Construct and pin the future here, away from the default test stack.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(Box::pin(test()))
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 struct Provider {
     port: u16,
     github_ca: String,
@@ -471,7 +490,7 @@ fn refresh_checks(root: &Path, proxy: &crate::Proxy) {
     let changed = source.replace("adopted-1", "adopted-2");
     assert_ne!(source, changed);
     fs::write(root.join("policy.toml"), &changed).unwrap();
-    crate::apply_native_policy(&proxy.runtime, &changed).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &changed, None, None).unwrap();
 }
 
 fn adopt_prerequisite(root: &Path, proxy: &crate::Proxy, provider: &Provider, retry: bool) {
@@ -491,7 +510,7 @@ fn adopt_prerequisite(root: &Path, proxy: &crate::Proxy, provider: &Provider, re
     );
     assert_ne!(changed, source);
     fs::write(root.join("policy.toml"), &changed).unwrap();
-    crate::apply_native_policy(&proxy.runtime, &changed).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &changed, None, None).unwrap();
 }
 
 fn prerequisite_value(root: &Path) -> Value {
@@ -765,8 +784,12 @@ async fn prerequisite_changed_selector_cannot_escape_retained_operation_identity
     proxy.shutdown().await;
 }
 
-#[tokio::test]
-async fn prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry() {
+#[test]
+fn prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry() {
+    run_with_coord_fixture_stack(check_prerequisite_lost_reply);
+}
+
+async fn check_prerequisite_lost_reply() {
     for complete_retry in [false, true] {
         let provider = Provider::start().await;
         let (root, proxy, _) = fixture_proxy(&provider).await;
@@ -794,6 +817,51 @@ async fn prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempote
                 403
             );
         }
+        let proxy = if !complete_retry {
+            proxy.shutdown().await;
+            let cli = &super::super::super::work_cli::run;
+            let id = invocation["id"].as_str().unwrap();
+            assert_eq!(
+                cli(
+                    root.path(),
+                    &["prerequisite".into(), "owned".into(), id.into()]
+                )
+                .await
+                .unwrap(),
+                invocation
+            );
+            // Saved adoption permits recovery, but only the running owner can
+            // authorize and commit it. Offline inspection cannot select an effect.
+            for action in ["resolve-prerequisite", "retry-prerequisite"] {
+                let mut args = vec![
+                    action.into(),
+                    "owned".into(),
+                    id.into(),
+                    "--expected-version".into(),
+                    invocation["version"].to_string(),
+                    "--summary".into(),
+                    "Retained external observation".into(),
+                    "--evidence-refs".into(),
+                    json!(["fixture://external-observation"]).to_string(),
+                    "--operation-id".into(),
+                    format!("offline-{action}"),
+                ];
+                if action == "resolve-prerequisite" {
+                    args.extend(["--outcome".into(), "completed".into()]);
+                }
+                assert!(cli(root.path(), &args).await.is_err());
+                assert_eq!(prerequisite_value(root.path()), invocation);
+                assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+                assert_eq!(provider.effects.load(Ordering::SeqCst), 1);
+            }
+            crate::Proxy::start(
+                crate::native_config::read(&root.path().join("config.toml")).unwrap(),
+            )
+            .await
+            .unwrap()
+        } else {
+            proxy
+        };
         let retry = recovery_request(&invocation, "retry_prerequisite");
         let selected = submit(
             &proxy,
@@ -874,8 +942,12 @@ async fn prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempote
     }
 }
 
-#[tokio::test]
-async fn prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress() {
+#[test]
+fn prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress() {
+    run_with_coord_fixture_stack(check_prerequisite_revoked_recovery);
+}
+
+async fn check_prerequisite_revoked_recovery() {
     let provider = Provider::start().await;
     let (root, proxy, _) = fixture_proxy(&provider).await;
     adopt_prerequisite(root.path(), &proxy, &provider, false);
@@ -916,8 +988,12 @@ async fn prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot
     proxy.shutdown().await;
 }
 
-#[tokio::test]
-async fn prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit() {
+#[test]
+fn prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit() {
+    run_with_coord_fixture_stack(check_prerequisite_pending_revocation);
+}
+
+async fn check_prerequisite_pending_revocation() {
     let provider = Provider::start().await;
     let (root, proxy, _) = fixture_proxy(&provider).await;
     adopt_prerequisite(root.path(), &proxy, &provider, true);
@@ -990,8 +1066,12 @@ async fn prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit
     proxy.shutdown().await;
 }
 
-#[tokio::test]
-async fn prerequisite_completed_effect_does_not_restore_revoked_requester_membership() {
+#[test]
+fn prerequisite_completed_effect_does_not_restore_revoked_requester_membership() {
+    run_with_coord_fixture_stack(check_prerequisite_completed_requester_revocation);
+}
+
+async fn check_prerequisite_completed_requester_revocation() {
     let provider = Provider::start().await;
     let (root, proxy, _) = fixture_proxy(&provider).await;
     adopt_prerequisite(root.path(), &proxy, &provider, false);
@@ -1706,7 +1786,7 @@ async fn automatic_pending_admission_revalidates_revocation_without_holding_coor
         );
         assert_ne!(source, revoked);
         if revoke_policy {
-            crate::apply_native_policy(&proxy.runtime, &revoked).unwrap();
+            crate::apply_native_policy(&proxy.runtime, &revoked, None, None).unwrap();
         }
         provider.release.notify_one();
         assert!(pending.await.unwrap().is_err());
@@ -1719,6 +1799,65 @@ async fn automatic_pending_admission_revalidates_revocation_without_holding_coor
         assert_eq!(provider.effects.load(Ordering::SeqCst), 0);
         proxy.shutdown().await;
     }
+}
+
+#[test]
+fn automatic_adopted_job_change_while_pending_prevents_work_commit() {
+    run_with_coord_fixture_stack(check_pending_adopted_job_change);
+}
+
+async fn check_pending_adopted_job_change() {
+    let provider = Provider::start().await;
+    let (root, mut proxy, _) = fixture_proxy(&provider).await;
+    adopt_counted_jobs(root.path(), &mut proxy, &provider).await;
+    provider.mode.store(4, Ordering::SeqCst);
+    let state = proxy.runtime.clone();
+    let path = root.path().to_owned();
+    let pending = tokio::spawn(async move {
+        automatic::mutate(
+            &state,
+            &path,
+            "owned",
+            Actor::Agent(ALICE),
+            serde_json::from_value(
+                json!({"action":"create","title":"Changed adopted job","external_ref":"https://github.com/owner/repo/issues/1"}),
+            )
+            .unwrap(),
+            Some("changed-adopted-job"),
+            None,
+        )
+        .await
+    });
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        provider.reached.notified(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(counts(root.path(), &provider), (1, 1));
+    // The first adopted job finished; the second provider is still pending.
+    // A changed source file must invalidate the first finding before commit,
+    // even when its JSON meaning and active policy generation are unchanged.
+    let spec = root.path().join("counted-job.json");
+    let original = fs::read_to_string(&spec).unwrap();
+    fs::write(&spec, format!("{original}\n")).unwrap();
+    provider.release.notify_one();
+    let error = pending.await.unwrap().unwrap_err();
+    assert_eq!(error.0, 409);
+    assert!(
+        error.1.contains("adopted job definition changed"),
+        "{error}"
+    );
+    let conn = super::super::super::open(root.path()).unwrap();
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM coord_work", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(counts(root.path(), &provider), (1, 1));
+    assert_eq!(provider.effects.load(Ordering::SeqCst), 0);
+    proxy.shutdown().await;
 }
 
 #[tokio::test]
@@ -2008,7 +2147,7 @@ async fn automatic_action_failure_is_uncertain_and_cannot_undo_the_completed_tra
     bindings.push(reused);
     let selected: checks::Checks = serde_json::from_value(selected).unwrap();
     let changed = format!("{}\n{base}", toml::to_string(&selected).unwrap());
-    crate::apply_native_policy(&proxy.runtime, &changed).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &changed, None, None).unwrap();
     let mut continuation = input(&work, "continue");
     continuation["reason"] =
         json!("Current admission selection changed; retain earlier action uncertainty");
@@ -2198,7 +2337,7 @@ async fn automatic_service_request_rule_prevents_the_authorized_effect() {
         "{}\n{base}\n[agents.alice.services.fixture]\ncapability='invoke'\n",
         toml::to_string(&named).unwrap()
     );
-    crate::apply_native_policy(&proxy.runtime, &source).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &source, None, None).unwrap();
     let token = proxy
         .runtime
         .read()
@@ -2226,7 +2365,7 @@ async fn automatic_service_request_rule_prevents_the_authorized_effect() {
         "{}\n{base}\n[agents.alice.services.fixture]\ncapability='invoke'\n",
         toml::to_string(&named).unwrap()
     );
-    crate::apply_native_policy(&proxy.runtime, &source).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &source, None, None).unwrap();
     let (status, reply) = post(
         root.path(),
         &format!("http://127.0.0.1:{port}/effect"),
@@ -2247,7 +2386,7 @@ async fn automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_statu
     let source = fs::read_to_string(root.path().join("policy.toml")).unwrap();
     let mut without_bindings: toml_edit::DocumentMut = source.parse().unwrap();
     without_bindings.as_table_mut().remove("work_bindings");
-    crate::apply_native_policy(&proxy.runtime, &without_bindings.to_string()).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &without_bindings.to_string(), None, None).unwrap();
     let work = submit(
         &proxy,
         root.path(),
@@ -2314,7 +2453,7 @@ async fn automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_statu
         "accepted"
     );
 
-    crate::apply_native_policy(&proxy.runtime, &source).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &source, None, None).unwrap();
     let live = crate::native_client::admin(
         &root.path().join("config.toml"),
         &format!("/admin/coord/rooms/owned/work?work_id={id}"),
@@ -2467,7 +2606,7 @@ async fn automatic_current_authority_read_invalidates_a_previously_accepted_find
     let source = fs::read_to_string(root.path().join("policy.toml")).unwrap();
     let changed = source.replace("adopted-1", "adopted-2");
     assert_ne!(source, changed);
-    crate::apply_native_policy(&proxy.runtime, &changed).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &changed, None, None).unwrap();
     let work = crate::native_client::admin(
         &root.path().join("config.toml"),
         &url,
@@ -2489,7 +2628,7 @@ async fn automatic_current_authority_read_invalidates_a_previously_accepted_find
     let mut removed: toml_edit::DocumentMut = changed.parse().unwrap();
     removed.as_table_mut().remove("work_bindings");
     let removed = removed.to_string();
-    crate::apply_native_policy(&proxy.runtime, &removed).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &removed, None, None).unwrap();
     // Current operator selection controls enforcement; an old binding is not permanent policy.
     // Its cancellation still needs the live authority, not merely a changed saved file.
     let before = current_value(root.path(), id);
@@ -2527,7 +2666,7 @@ async fn automatic_current_authority_read_invalidates_a_previously_accepted_find
     assert_eq!(work["acceptance_status"]["state"], "accepted");
     assert_eq!(work["automatic"][0]["state"], "cancelled");
     // Adding a selected verifier later must also make current acceptance pending.
-    crate::apply_native_policy(&proxy.runtime, &source).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &source, None, None).unwrap();
     let work = crate::native_client::admin(
         &root.path().join("config.toml"),
         &url,

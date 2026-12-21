@@ -446,6 +446,84 @@ Resource and live-brief references are retained local selections for their
 lifecycle consumers; project adoption does not acquire a lease or replace a
 live brief.
 
+## Compare, update and retire a deployment
+
+The private local binding retains a deployment ID across deliberate definition
+updates. Coord records whether project preparation created or referenced each
+brief room, atomically with room registration. Status reports that origin and
+the current room identity. Repeated preparation preserves the original fact;
+retiring and readopting the same name creates a new deployment binding. Missing
+origin observations are reported as unavailable.
+
+On the owning host, select the same instance and local deployment name used
+for adoption. For the `project` deployment in `/operator/instance`, run:
+
+```sh
+safeyolo --instance-dir /operator/instance project status project
+safeyolo --instance-dir /operator/instance project status project --json
+```
+
+Status compares the recorded source manifest with the retained portable
+definition and resolved candidate. It also reports current saved/active policy,
+changed contributed fields, durable agent bindings, running configuration and
+pending restarts. Service versions, Factory observations and live brief
+revisions come from their existing owners. Failed or unresolved source reads
+are unavailable observations, not evidence that the definition is unchanged.
+Use `--manifest FILE` or `--bindings FILE` to inspect another checkout or local
+selection without applying it.
+
+An application-code edit does not change the control identity. Current list
+data and live briefs can change through their owners without project
+readoption. Status reports those observations separately. Changes to a fixed
+definition or an authorised local binding still need a deliberate review.
+
+To update controls, edit the source and use the existing review/adopt or
+interactive launch workflow. Select the local deployment explicitly when
+reviewing controls from another checkout. For an existing `project` deployment
+and its `worker` role bound to `alice`, select the manifest to review:
+
+```sh
+safeyolo --instance-dir /operator/instance project review /path/to/checkout/.safeyolo/project.toml --name project --agent worker=alice
+```
+
+Review reads the selected deployment's current revision and retains that base
+with the proposed controls. A copied directory name cannot select another
+deployment implicitly. Removed declarations are proposed policy changes;
+checkout and pull never apply them. Review preserves unrelated policy and
+later owner edits. A conflicting replacement names the changed field and
+requires reconciliation through the policy owner. Shared contributions remain
+when a deployment withdraws them. A deliberate shared change identifies its
+affected adopted consumers before the decision.
+
+To retire the selected deployment, use:
+
+```sh
+safeyolo --instance-dir /operator/instance project retire project
+```
+
+In a terminal, retirement shows the policy change, shared consumers and retained
+state, then offers approval, refusal or deferral. In noninteractive mode it
+prepares a review; `project adopt APPROVAL_ID` applies that exact proposal.
+Retirement withdraws still-owned policy contributions and removes the selected
+local project binding. Changed or shared fields remain with their current
+owners. Existing agents and services are references; their running processes,
+credentials and workspace data remain. Coord retains rooms, briefs and work
+history. Retirement does not undo external effects or delete another owner's
+state.
+
+Retirement prints its operation ID before submitting. If the reply is lost,
+inspect that original review with `approvals show`, or use
+`project retire project --operation-id req-ID` in the same instance. A completed
+retirement can be read through the original operation after its project binding
+has been removed. An uncertain result requires inspection before another
+effect.
+
+`project rollback NAME PRIOR_APPROVAL_ID` prepares a new review of a prior
+project definition. Current dependencies, policy and concurrency checks still
+apply. It does not replay the old decision, overwrite an intervening edit or
+renew an expired grant. Use its original operation ID after an interrupted
+reply, just as for retirement.
+
 ## Prepare and run an adopted deployment
 
 On the owning host, keep the same instance and adopted project name. The

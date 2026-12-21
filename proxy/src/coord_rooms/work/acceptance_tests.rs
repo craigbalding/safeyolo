@@ -6,6 +6,9 @@ mod selection_tests;
 #[path = "continuation_tests.rs"]
 mod continuation_tests;
 
+#[path = "context_tests.rs"]
+mod context_tests;
+
 fn principal(id: &str) -> Value {
     json!({"kind":"agent","id":id})
 }

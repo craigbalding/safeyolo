@@ -188,6 +188,20 @@ where
         return Ok(memory::respond(request, controls.memory).await);
     }
     if route(request) == "/explain" {
+        if super::query(request).contains_key("attempt_id") {
+            let scope =
+                controls
+                    .coord
+                    .as_ref()
+                    .and_then(|c| c.source)
+                    .and_then(|(runtime, identity)| {
+                        runtime
+                            .connection_events
+                            .as_ref()
+                            .map(|events| events.request_scope(identity))
+                    });
+            return Ok(explain::respond(request, controls.audit, state, scope).await);
+        }
         if let PolicyState::Ready(policy) = &policy
             && let Some(Decoded::Scalar(id)) = super::query(request).get("request_id")
             && let Some(caller) = agent(request.identity)
@@ -205,7 +219,7 @@ where
             )
             .await);
         }
-        return Ok(explain::respond(request, controls.audit).await);
+        return Ok(explain::respond(request, controls.audit, state, None).await);
     }
     if route(request) == "/approvals" || route(request).starts_with("/approvals/") {
         let PolicyState::Ready(policy) = &policy else {

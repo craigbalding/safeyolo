@@ -281,6 +281,8 @@ fn frozen_reset_rows_match_actual_local_policy_client() {
     };
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .unwrap()
+        .parent()
         .unwrap();
     let mut child =
         Command::new(std::env::var_os("SAFEYOLO_POLICY_PYTHON").expect("set source Python path"))

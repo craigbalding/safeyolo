@@ -880,7 +880,7 @@ def _seed_pi_install(agent_home: Path, *, pi_script: str | None = None) -> Path:
     prefix = agent_home / ".local"
     package_dir = prefix / "lib/node_modules/@earendil-works/pi-coding-agent"
     package_dir.mkdir(parents=True)
-    (package_dir / "package.json").write_text('{"name":"@earendil-works/pi-coding-agent","version":"0.85.0"}\n')
+    (package_dir / "package.json").write_text('{"name":"@earendil-works/pi-coding-agent","version":"1.10.0"}\n')
     pi = prefix / "bin/pi"
     pi.parent.mkdir(parents=True, exist_ok=True)
     pi.write_text(
@@ -933,7 +933,7 @@ def test_pi_setup_is_agent_local_and_launches_with_reviewed_flags(tmp_path: Path
         "#!/bin/sh\n"
         'if [ "$1" = --version ]; then echo v22.19.0; exit 0; fi\n'
         "if [ \"$1\" = -e ]; then printf '%s\\t%s' "
-        "'@earendil-works/pi-coding-agent' '0.85.0'; exit 0; fi\n"
+        "'@earendil-works/pi-coding-agent' '1.10.0'; exit 0; fi\n"
         "exit 1\n"
     )
     fake_node.chmod(0o755)
@@ -1240,7 +1240,7 @@ def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> No
         "#!/bin/sh\n"
         'if [ "$1" = --version ]; then echo v22.19.0; exit 0; fi\n'
         "if [ \"$1\" = -e ]; then printf '%s\\t%s' "
-        "'@earendil-works/pi-coding-agent' '0.85.0'; exit 0; fi\n"
+        "'@earendil-works/pi-coding-agent' '1.10.0'; exit 0; fi\n"
     )
     node.chmod(0o755)
     npm = fake_bin / "npm"
@@ -1253,8 +1253,8 @@ def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> No
         '    if [ "$prev" = --pack-destination ]; then dest="$arg"; fi\n'
         '    prev="$arg"\n'
         "  done\n"
-        '  : > "$dest/pi-coding-agent-0.85.0.tgz"\n'
-        "  echo pi-coding-agent-0.85.0.tgz\n"
+        '  : > "$dest/pi-coding-agent-1.10.0.tgz"\n'
+        "  echo pi-coding-agent-1.10.0.tgz\n"
         "  exit 0\n"
         "fi\n"
         'prefix=""; prev=""\n'
@@ -1265,7 +1265,7 @@ def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> No
         'pkg="$prefix/lib/node_modules/@earendil-works/pi-coding-agent"\n'
         'mkdir -p "$pkg" "$prefix/bin"\n'
         "printf '%s\\n' "
-        '\'{"name":"@earendil-works/pi-coding-agent","version":"0.85.0"}\' '
+        '\'{"name":"@earendil-works/pi-coding-agent","version":"1.10.0"}\' '
         '> "$pkg/package.json"\n'
         "printf '%s\\n' '#!/bin/sh' "
         "'if [ \"$1\" = --version ]; then exit 0; fi' "
@@ -1279,7 +1279,7 @@ def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> No
         'if [ "$1" = dgst ]; then printf x; exit 0; fi\n'
         'if [ "$1" != base64 ] || [ "$2" != -A ] || [ "$3" != -in ]; then exit 1; fi\n'
         "printf '%s' "
-        "'INxVkLAVfAMju5MojJpmyu/0bMP+r+ffZuS7UqVv32E2JwHBRbcHfELDfmFNvapEbgYfKN2r9OYO1p3TqDBR+g=='\n"
+        "'9300XHCA+1ZeRH8QeDhA2JVKhDhRAtyUZ5/goIzDMy0dfmNH+K4/wtLZczrSy10KyULW3c2a6E8XLmHqr6rArg=='\n"
     )
     openssl.chmod(0o755)
     env = _pi_command_env(agent_home, fake_bin, tmp_path)
@@ -1295,7 +1295,7 @@ def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> No
     assert result.returncode == 0, result.stderr
     npm_args = [arg.decode() for arg in Path(env["TEST_NPM_LOG"]).read_bytes().split(b"\0") if arg]
     assert npm_args[:3] == ["pack", "--ignore-scripts", "--pack-destination"]
-    assert "@earendil-works/pi-coding-agent@0.85.0" in npm_args
+    assert "@earendil-works/pi-coding-agent@1.10.0" in npm_args
     assert "--ignore-scripts" in npm_args
     assert "--global" in npm_args
     assert "--prefix" in npm_args
@@ -1314,7 +1314,7 @@ def test_pi_repair_fails_closed_on_checksum_mismatch(tmp_path: Path) -> None:
         "#!/bin/sh\n"
         'if [ "$1" = --version ]; then echo v22.19.0; exit 0; fi\n'
         "if [ \"$1\" = -e ]; then printf '%s\\t%s' "
-        "'@earendil-works/pi-coding-agent' '0.85.0'; exit 0; fi\n"
+        "'@earendil-works/pi-coding-agent' '1.10.0'; exit 0; fi\n"
     )
     node.chmod(0o755)
     npm = fake_bin / "npm"
@@ -1326,8 +1326,8 @@ def test_pi_repair_fails_closed_on_checksum_mismatch(tmp_path: Path) -> None:
         '  if [ "$prev" = --pack-destination ]; then dest="$arg"; fi\n'
         '  prev="$arg"\n'
         "done\n"
-        ': > "$dest/pi-coding-agent-0.85.0.tgz"\n'
-        "echo pi-coding-agent-0.85.0.tgz\n"
+        ': > "$dest/pi-coding-agent-1.10.0.tgz"\n'
+        "echo pi-coding-agent-1.10.0.tgz\n"
     )
     npm.chmod(0o755)
     openssl = fake_bin / "openssl"
@@ -4165,10 +4165,10 @@ def test_ordinary_native_setup_and_reapply_do_not_invoke_python(tmp_path, script
         assert wrapper.read_text() == REPO_MAP_COMMAND
         assert wrapper.stat().st_mode & 0o111
         command = [str(_host_command(wrapper))]
-        result = subprocess.run([*command, str(REPO_ROOT / "proxy/src/repo_map.rs")],
+        result = subprocess.run([*command, str(REPO_ROOT / "proxy/coord-client/src/repo_map.rs")],
                                 env={**os.environ, **env, "HOME": str(agent_home)}, capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
-        assert "scope=proxy/src/repo_map.rs mode=detail" in result.stdout
+        assert "scope=proxy/coord-client/src/repo_map.rs mode=detail" in result.stdout
         assert "function run()" in result.stdout
     else:
         settings = json.loads((agent_home / ".claude/settings.json").read_text())

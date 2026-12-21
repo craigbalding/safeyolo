@@ -82,6 +82,186 @@ fn publication(work: &Value) -> Value {
     v["summary"] = json!("Retained artifact before publishing");
     v
 }
+
+#[tokio::test]
+async fn online_factory_selection_keeps_active_identities_until_activation() {
+    let (root, conn, reference) = approved().await;
+    let path = root.path().join("policy.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    let mut config: crate::Config = serde_json::from_value(json!({
+        "native_product":true, "policy_file":path, "data_dir":root.path().join("data"),
+        "listeners":[], "admin_port":0, "audit_log_path":root.path().join("audit.jsonl"),
+        "readiness_file":root.path().join("ready.json"),
+        "flow_store_enabled":false, "circuit_breaker_enabled":false
+    }))
+    .unwrap();
+    config.native_config_dir = Some(root.path().to_owned());
+    let mut proxy = crate::Proxy::start(config).await.unwrap();
+
+    // Saving an invalid document cannot change the approved role identities.
+    fs::write(&path, "[invalid").unwrap();
+    assert!(proxy.reload_policy_if_changed().await.is_err());
+    let created = automatic::mutate(
+        &proxy.runtime,
+        root.path(),
+        "owned",
+        Actor::Operator,
+        serde_json::from_value(
+            json!({"action":"create","title":"Active factory identities","factory":reference}),
+        )
+        .unwrap(),
+        Some("active-factory-identities"),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        created["work"]["factory"]["checks"][0]["reviewer"]["id"],
+        "bob"
+    );
+
+    // A successful activation changes the same role's configured durable ID.
+    conn.execute("INSERT INTO memberships(room_id,principal_kind,principal_id,permissions,granted_at) VALUES('rm-owned','agent','new-reviewer','send,receive',2)", []).unwrap();
+    fs::write(
+        &path,
+        original.replace("agent_id='bob'", "agent_id='new-reviewer'"),
+    )
+    .unwrap();
+    assert!(proxy.reload_policy_if_changed().await.unwrap());
+    let created = automatic::mutate(
+        &proxy.runtime,
+        root.path(),
+        "owned",
+        Actor::Operator,
+        serde_json::from_value(
+            json!({"action":"create","title":"Activated factory identities","factory":reference}),
+        )
+        .unwrap(),
+        Some("activated-factory-identities"),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        created["work"]["factory"]["checks"][0]["reviewer"]["id"],
+        "new-reviewer"
+    );
+    // Offline administration still deliberately loads the selected saved policy.
+    assert_eq!(
+        automatic::configuration(Some((root.path(), &path)), None)
+            .unwrap()
+            .policy
+            .unwrap()
+            .evidence_agent_id("bob"),
+        Some("new-reviewer")
+    );
+    proxy.shutdown().await;
+}
+
+#[tokio::test]
+async fn selected_context_preserves_factory_check_regeneration_and_authority() {
+    let (root, mut conn, reference) = approved().await;
+    let work = submit(
+        root.path(),
+        &mut conn,
+        Actor::Agent("alice"),
+        json!({"action":"create","title":"Assess a room","factory":reference}),
+        "context-factory",
+    )
+    .unwrap()["work"]
+        .clone();
+    let bytes = br#"{"schema":"safeyolo.record-set/v1","records":[{"id":"intent","type":"safeyolo.work-context/v1","data":{"outcome":"Assess a room","criteria":[{"id":"available","requirement":"Assess availability"}],"profile":null}}]}"#;
+    let mut selection = input(&work, "select_context");
+    selection["context"] = json!(context::Input::from_bytes(
+        "planning".into(),
+        "intent".into(),
+        bytes
+    ));
+    selection["expected_context_generation"] = json!(0);
+    selection["reason"] = json!("Select the agreed request");
+    assert_eq!(
+        submit(
+            root.path(),
+            &mut conn,
+            Actor::Agent("alice"),
+            selection.clone(),
+            "producer-select"
+        )
+        .unwrap_err()
+        .0,
+        403
+    );
+    let work = submit(
+        root.path(),
+        &mut conn,
+        Actor::Agent("bob"),
+        selection,
+        "select-context",
+    )
+    .unwrap()["work"]
+        .clone();
+    let work = submit(
+        root.path(),
+        &mut conn,
+        Actor::Agent("alice"),
+        input(&work, "claim"),
+        "claim-context",
+    )
+    .unwrap()["work"]
+        .clone();
+    let mut output = publication(&work);
+    output["expected_context_generation"] = json!(1);
+    let saved = submit(
+        root.path(),
+        &mut conn,
+        Actor::Agent("alice"),
+        output.clone(),
+        "publish-context",
+    )
+    .unwrap();
+    assert_eq!(
+        submit(
+            root.path(),
+            &mut conn,
+            Actor::Agent("alice"),
+            output,
+            "publish-context"
+        )
+        .unwrap(),
+        saved
+    );
+    let check = required_check(&mut conn, &saved["work"]);
+    assert_eq!(
+        check["check"]["subject"]["context"],
+        saved["work"]["output"]["context"]
+    );
+    assert_eq!(
+        saved["work"]["factory"]["current_checks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let mut output = publication(&saved["work"]);
+    output["expected_context_generation"] = json!(1);
+    let corrected = submit(
+        root.path(),
+        &mut conn,
+        Actor::Agent("alice"),
+        output,
+        "correct-context",
+    )
+    .unwrap()["work"]
+        .clone();
+    assert_ne!(
+        corrected["factory"]["current_checks"],
+        saved["work"]["factory"]["current_checks"]
+    );
+    assert_eq!(
+        required_check(&mut conn, &corrected)["check"]["subject"]["context"]["generation"],
+        1
+    );
+}
 fn required_check(conn: &mut Connection, work: &Value) -> Value {
     read(
         conn,

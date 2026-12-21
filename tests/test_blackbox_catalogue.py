@@ -54,11 +54,34 @@ def test_component_private_tests_resolve_from_the_declared_library_path(tmp_path
         "nsm::tests::strict_envelope"]
 
 
+def test_workspace_library_keeps_private_tests_with_the_selected_package(tmp_path):
+    proxy = tmp_path / "proxy"
+    (proxy / "runtime").mkdir(parents=True)
+    (proxy / "src").mkdir()
+    (proxy / "Cargo.toml").write_text('[workspace]\nmembers=["runtime"]\n')
+    (proxy / "runtime/Cargo.toml").write_text(
+        '[package]\nname="safeyolo-proxy-runtime"\n[lib]\npath="../src/lib.rs"\n')
+    (proxy / "src/lib.rs").write_text("mod authority;\n")
+    source = proxy / "src/authority.rs"
+    source.write_text("#[cfg(test)]\nmod tests {\n#[test]\nfn refuses_untrusted_input() {}\n}\n")
+    witness = {"kind": "cargo", "target": "lib", "module": "authority::tests",
+               "package": "safeyolo-proxy-runtime", "owner": "proxy/src/authority.rs",
+               "paths": ["proxy/src/authority.rs"]}
+    catalogue.validate_cargo_source(witness, tmp_path)
+    node, = catalogue.resolve(witness, witness["paths"][0], tmp_path)
+    for package, selected in [("safeyolo-proxy-runtime", True), ("safeyolo-policy", False)]:
+        command = {"tokens": ["scripts/cargo_with_space.sh", "test", "--manifest-path",
+                              "proxy/Cargo.toml", "-p", package, "--lib"]}
+        assert catalogue.cargo_selected(witness, node, command) is selected
+
+
 @pytest.fixture
 def catalogue_root(tmp_path, monkeypatch):
     for path in ("tests/blackbox/host/identity", "docs", ".github/workflows"):
         (tmp_path / path).mkdir(parents=True)
     shutil.copyfile(ROOT / "docs/assurance-map.toml", tmp_path / "docs/assurance-map.toml")
+    (tmp_path / "proxy").mkdir()
+    (tmp_path / "proxy/Cargo.toml").write_text('[package]\nname="fixture"\nversion="0.1.0"\n')
     metadata = ""
     for number in range(1, 44):
         metadata += "[[controls]]\n"
@@ -154,7 +177,7 @@ def test_cargo_commands_use_the_witness_manifest_and_proxy_default():
         "installed_api_authentication_and_cross_principal_reads_cannot_change_authority -- --exact --ignored"
     ) in rendered
     assert (
-        "cargo test --manifest-path proxy/Cargo.toml --test host_execution "
+        "cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --test host_execution "
         "same_authenticated_http_protocol_on_standalone_and_safeyolo_targets -- --exact"
     ) in rendered
 
@@ -369,3 +392,43 @@ def test_native_case_requires_one_executed_test_instead_of_target_pass_text():
     assert not rust_case_passed(0, "target says PASS\n")
     assert not rust_case_passed(0, "test result: ok. 0 passed; 0 failed; 0 ignored;\n")
     assert not rust_case_passed(0, "test result: ok. 0 passed; 0 failed; 1 ignored;\n")
+
+
+@pytest.mark.parametrize("registered", [True, False])
+def test_runtime_integration_witness_uses_explicit_package_target(tmp_path, registered):
+    proxy = tmp_path / "proxy"
+    (proxy / "runtime").mkdir(parents=True)
+    (proxy / "tests").mkdir()
+    (proxy / "component-tests").mkdir()
+    (proxy / "Cargo.toml").write_text('[workspace]\nmembers=["runtime"]\n')
+    (proxy / "runtime/Cargo.toml").write_text(
+        '[package]\nname="safeyolo-proxy-runtime"\nautotests=false\n'
+        + ('[[test]]\nname="runtime_http"\npath="../component-tests/http.rs"\n' if registered else ''))
+    (proxy / "component-tests/http.rs").write_text('#[path="../tests/http.rs"]\nmod h1;\n')
+    (proxy / "tests/http.rs").write_text('#[test]\nfn retains_body() {}\n')
+    witness = {"kind": "cargo", "target": "runtime_http", "module": "h1",
+               "package": "safeyolo-proxy-runtime", "owner": "proxy/component-tests/http.rs",
+               "paths": ["proxy/tests/http.rs"]}
+    if registered:
+        catalogue.validate_cargo_source(witness, tmp_path)
+        assert [node["node"] for node in catalogue.resolve(witness, witness["paths"][0], tmp_path)] == [
+            "h1::retains_body"]
+    else:
+        with pytest.raises(ValueError, match="unregistered Cargo target"):
+            catalogue.validate_cargo_source(witness, tmp_path)
+
+
+def test_rendered_catalogue_omits_volatile_line_numbers_and_workflow_conditions(catalogue_root):
+    root = catalogue_root
+    first = catalogue.render(root)
+    assert "#L" not in first
+    assert "; condition `" not in first
+    # Shifting a test's line number or changing a workflow `if:` expression must
+    # not churn the generated coverage catalogue when test identities are unchanged.
+    target = root / "tests/blackbox/host/identity/test_named.py"
+    target.write_text("\n\n\n" + target.read_text())
+    workflow = root / ".github/workflows/test.yml"
+    workflow.write_text(
+        workflow.read_text().replace("  fixture:\n", "  fixture:\n    if: github.event_name == 'pull_request'\n")
+    )
+    assert catalogue.render(root) == first

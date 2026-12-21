@@ -470,6 +470,7 @@ fn completion_retains_one_result_without_manufacturing_a_signal() {
     )
     .unwrap();
     let complete = || work::Mutation::Complete {
+        expected_context_generation: None,
         work_id: id.clone(),
         expected_version: 2,
         expected_generation: 1,

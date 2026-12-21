@@ -18,6 +18,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import tomllib
@@ -398,7 +399,8 @@ class NativeInstance:
 @contextmanager
 def native_instance(directory, source=DENY, *, services=False, parent_proxy=None, agent_api=False,
                     capture=False, extra_config="", platform_assets=None, agent_addresses=None, service_sources=None,
-                    source_fixture=False, link_binaries=False, guest_assets=True):
+                    source_fixture=False, link_binaries=False, guest_assets=True, guest_binaries=GUEST_BINARIES,
+                    admin_port=0):
     artifacts, guest_artifacts, profile = native_inputs()
     root = directory / "installed"
     installation_started = time.monotonic()
@@ -423,10 +425,14 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
                 # Read-only fixture binaries can share disk blocks with their
                 # matching producer. Keep ordinary copies for fixtures that
                 # mutate executables, and for inputs on another filesystem.
-                if link_binaries and source.stat().st_dev == destination.parent.stat().st_dev:
+                if link_binaries and sys.platform != "darwin" and source.stat().st_dev == destination.parent.stat().st_dev:
                     os.link(source, destination)
                 else:
                     shutil.copy2(source, destination)
+                    if link_binaries and sys.platform == "darwin":
+                        # Darwin has no /proc/PID/exe running-image handle.
+                        # Keep a private, read-only copy for path/digest checks.
+                        destination.chmod(destination.stat().st_mode & ~0o222)
 
             # A controlled guest transport needs native commands and source
             # assets, but consumes neither an installed package nor runsc.
@@ -444,7 +450,7 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
             shutil.copy2(REPO / "repo-map.toml", assets / "repo-map.toml")
             if guest_assets:
                 (assets / "guest").mkdir()
-                for binary in GUEST_BINARIES:
+                for binary in guest_binaries:
                     for suffix in ("", ".version", ".sha256"):
                         stage_binary(guest_artifacts / (binary + suffix), assets / "guest" / (binary + suffix))
                 for asset in ("guest-init", "guest-init-static", "guest-init-per-run",
@@ -477,7 +483,7 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
             paths = {name: str(Path(sockets) / f"{name}.sock") for name in ("alice", "bob")}
             if agent_addresses is not None:
                 paths = {name: str(Path(sockets) / f"{name}.sock") for name in agent_addresses}
-            configuration = (f'admin_port = 0\nflow_store_enabled = {str(capture).lower()}\n'
+            configuration = (f'admin_port = {admin_port}\nflow_store_enabled = {str(capture).lower()}\n'
                              f'agent_api_enabled = {str(services or agent_api).lower()}\n')
             if parent_proxy:
                 configuration += f'parent_proxy = {json.dumps(parent_proxy)}\n'
@@ -501,6 +507,9 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
                                SAFEYOLO_NATIVE_CONFIG_PATH=str(root / "config.toml"),
                                SAFEYOLO_NATIVE_WORKING_DIRECTORY=str(root),
                                SAFEYOLO_DATA_DIR=str(root / "unused-legacy-data"))
+            if platform_assets is not None:
+                # Installed guest journeys also use host account/namespace tools.
+                environment["PATH"] += os.pathsep + os.defpath
             # Retain proxy and CA variables. This fixture needs no installed host
             # identity, extra events listener, Python launcher or external parent.
             for key in ("PYTHONPATH", "SAFEYOLO_CLI_PYTHON", "SAFEYOLO_OPERATOR_INSTANCE_ID_FILE",
@@ -537,9 +546,10 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
         # The process fixture stops the proxy before these owned copies are
         # removed. Cover installation/startup failures too; retain diagnostics
         # and artifact identity sidecars, not repeated executable copies.
-        for binary in (*HOST_BINARIES, "tmux", "watch-backlog-factory"):
-            (root / "bin" / binary).unlink(missing_ok=True)
-        (root / "libexec/tmux").unlink(missing_ok=True)
+        if platform_assets is None:
+            for binary in (*HOST_BINARIES, "tmux", "watch-backlog-factory"):
+                (root / "bin" / binary).unlink(missing_ok=True)
+            (root / "libexec/tmux").unlink(missing_ok=True)
         # Proxy-only fixtures have no guest that could still use these bytes.
         # Retain runtime payloads for guest-bearing fixtures and their cleanup.
         if not (root / "agents").exists():
@@ -547,8 +557,9 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
                 (root / "libexec" / binary).unlink(missing_ok=True)
             shutil.rmtree(root / "libexec/gvisor-bin", ignore_errors=True)
             shutil.rmtree(root / "lib", ignore_errors=True)
-        for binary in GUEST_BINARIES:
-            (root / "assets/guest" / binary).unlink(missing_ok=True)
+        if platform_assets is None:
+            for binary in GUEST_BINARIES:
+                (root / "assets/guest" / binary).unlink(missing_ok=True)
         # Pytest retains these phase observations in the existing JUnit output.
         # A failed startup has no measured normal teardown boundary.
         print("native-instance-timing " + json.dumps({
@@ -706,8 +717,10 @@ def test_installed_lab_stages_skills_without_the_optional_python_checker(tmp_pat
         assert (staged / "safeyolo/SKILL.md").is_file(), (result.stdout, result.stderr)
         assert (staged / "safeyolo/SKILL.md").read_bytes() == instructions
         host_client = Path("safeyolo/scripts/host-operation.py")
-        assert {path.relative_to(staged) for path in staged.rglob("*.py")} == {host_client}
+        cargo_client = Path("safeyolo/scripts/cargo-managed.py")
+        assert {path.relative_to(staged) for path in staged.rglob("*.py")} == {host_client, cargo_client}
         assert (staged / host_client).read_bytes() == (skill / "scripts/host-operation.py").read_bytes()
+        assert (staged / cargo_client).read_bytes() == (skill / "scripts/cargo-managed.py").read_bytes()
         assert not (staged / "safeyolo/references/github-checks.md").exists()
         assert (staged / "safeyolo-lab-controller/scripts/safeyolo-lab").is_file()
         assert (home / ".agents/skills/safeyolo").readlink() == Path("/safeyolo/skills/safeyolo")
@@ -1278,7 +1291,7 @@ token="synthetic-vault-reference"
         assert authorization.returncode == 0, authorization.stderr
         assert json.loads(authorization.stdout)["services"]["github"]["routes"] == []
 
-        routes = [{"methods": ["GET"], "path": "/repos/owner/repository/issues/*"}]
+        routes = [{"endpoint": "api", "methods": ["GET"], "path": "/repos/owner/repository/issues/*"}]
         service["capabilities"]["read_example_issues"] = {"routes": routes}
         (user / "github.yaml").write_text(json.dumps(service))
         deadline = time.monotonic() + 4
@@ -1298,7 +1311,8 @@ token="synthetic-vault-reference"
         github = json.loads(authorization.stdout)["services"]["github"]
         assert {key: github[key] for key in ("host", "capability", "credential", "routes")} == {
             "host": "api.github.com", "capability": "read_example_issues",
-            "credential": "synthetic-vault-reference", "routes": routes,
+            "credential": "synthetic-vault-reference",
+            "routes": [{"methods": ["GET"], "path": "/repos/owner/repository/issues/*"}],
         }
 
 
