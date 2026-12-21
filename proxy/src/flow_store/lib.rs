@@ -808,7 +808,7 @@ fn slice_length(length: usize, limit: &CircuitValue) -> Result<(usize, bool)> {
 
 /// Retained correlation and capture sizes only. Leave raw request, headers
 /// and body columns in the store, including when reading an older schema.
-pub(crate) fn recorded_metadata(
+pub fn recorded_metadata(
     path: &Path,
     request: Option<&str>,
     after: i64,
@@ -835,7 +835,14 @@ pub(crate) fn recorded_metadata(
         }
         last = row.get(0)?;
         let request: String = row.get(1)?;
-        let id = (crate::agent_api::valid_request_id(&request) && !request.ends_with('\n'))
+        let id = request
+            .strip_prefix("req-")
+            .is_some_and(|digits| {
+                digits.len() == 32
+                    && digits
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            })
             .then_some(request.as_str());
         let request_stored: bool = row.get(7)?;
         let response_stored: bool = row.get(8)?;
