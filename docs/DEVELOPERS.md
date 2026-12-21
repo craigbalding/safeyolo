@@ -743,9 +743,12 @@ caches after selecting the pinned toolchain. Jobs save these dependency caches
 even when later checks fail, so correction rounds can reuse them.
 The macOS PR and overnight checks let Cargo use the available CPUs. They enable
 incremental compilation after the dependency cache action, which disables it.
-The standalone executor jobs, Linux PR checks and macOS PR and overnight checks
-use a separate native-output cache to retain workspace and incremental outputs,
-including after test failures. The overnight macOS job saves these outputs only
+The standalone executor jobs, Linux production, proxy-test and accounting builds,
+and macOS PR and overnight checks use a separate native-output cache to retain
+workspace and incremental outputs, including after test failures. Linux runtime
+and component test lanes retain dependency caches and enable incremental
+compilation within each job. They do not restore or save whole workspaces.
+The overnight macOS job saves its workspace outputs only
 after all test targets compile. A compilation timeout can leave a compiler
 writing those files until the runner cleans up its processes. Executor jobs
 enable incremental compilation after the dependency cache action. The Linux and

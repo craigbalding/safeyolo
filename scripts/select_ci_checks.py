@@ -771,6 +771,8 @@ def agent_lifecycle_process_step_moved(old: dict, new: dict) -> bool:
 LINUX_VALIDATION_LANE_JOBS = (
     "focused-pr-build",
     "focused-pr-rust-tests",
+    "focused-pr-runtime-tests",
+    "focused-pr-component-tests",
     "focused-pr-cli-contracts",
     "focused-pr-installed-contracts",
     "focused-pr-feature-contracts",
@@ -920,7 +922,7 @@ def proxy_dependency_workflow_checks(key: str, old: dict, new: dict) -> dict[str
                     return ({"coord": True, "coord_tests": True, "proxy_dependency_tests": True}
                             if key == "coord-client" else {"gateway_tests": True})
         return None
-    if key not in {"focused-pr", "focused-pr-rust-tests", "macos-pr", "macos-pr-runtime-tests"}:
+    if key not in {"focused-pr", "focused-pr-rust-tests", "focused-pr-runtime-tests", "macos-pr", "macos-pr-runtime-tests"}:
         return None
     expected = proxy_library_check(key)
     name = expected["name"]
@@ -1128,7 +1130,7 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
     desktop_checks = desktop_process_workflow_checks(key, old, new)
     if desktop_checks is not None:
         return desktop_checks
-    if key in {"focused-pr", "focused-pr-rust-tests", "focused-pr-accounting-build", "focused-pr-accounting"}:
+    if key in {"focused-pr", "focused-pr-rust-tests", "focused-pr-runtime-tests", "focused-pr-accounting-build", "focused-pr-accounting"}:
         accounting = coord_policy_accounting_checks(old, new)
         if accounting is not None:
             return accounting
@@ -1199,14 +1201,14 @@ def native_consumer_checks(key: str, old: dict, new: dict, changed_recipe: bool)
         return selected
     if key == "coord-client" and changed_recipe:
         return dict.fromkeys(("coord", "coord_tests", "coord_source"), True)
-    if key in {"focused-pr", "focused-pr-rust-tests", "focused-pr-feature-contracts", "coord-client"} and not changed_recipe:
+    if key in {"focused-pr", "focused-pr-rust-tests", "focused-pr-component-tests", "focused-pr-feature-contracts", "coord-client"} and not changed_recipe:
         if key in {"focused-pr", "focused-pr-rust-tests"}:
             codex = next(step for step in focused_runtime_steps()
                          if step.get("name") == "Test imported Codex credentials and scoped provider operations")
             retained = [step for step in new["steps"] if step != codex]
             if new["steps"].count(codex) == 1 and old == new | {"steps": retained}:
                 return {"rust": True}
-        if key in {"focused-pr", "focused-pr-rust-tests"} and (components := added_component_test_checks(old, new)) is not None:
+        if key in {"focused-pr", "focused-pr-rust-tests", "focused-pr-component-tests"} and (components := added_component_test_checks(old, new)) is not None:
             return components
         old_steps = {step.get("name"): step for step in old["steps"]}
         new_steps = {step.get("name"): step for step in new["steps"]}
@@ -1515,7 +1517,7 @@ def delegated_expiry_steps() -> list[dict]:
                 'print("Selected target:", hits[0]["package_id"], hits[0]["target"]["name"], "; application binaries: 0")\n'
                 '\'"\'"\'\'\n'
                 'python3 tools/review_evidence.py test --build "$output/build.json" --output "$output/review-evidence.json" \\\n'
-                "  --actions-job 'Native Rust tests (Ubuntu)' \\\n"
+                "  --actions-job 'Native runtime tests (Ubuntu)' \\\n"
                 "  --actions-test-step 'Test delegated credential expiry without application binaries' \\\n"
                 "  -- '{binary}' delegation_expiry_bounds_a_credential_grant_without_policy_reload --exact --nocapture\n"
                 'grep -Eq \'^test result: ok[.] 1 passed; 0 failed;\' "$output/review-evidence.log"\n'
@@ -1547,6 +1549,8 @@ def support_policy_proof_steps() -> list[dict]:
   'run': 'set -euo pipefail\n'
          'output="$RUNNER_TEMP/support-authority"\n'
          'mkdir -p "$output"\n'
+         'scripts/cargo_with_space.sh build --release --locked \\\n'
+         '  --manifest-path proxy/Cargo.toml -p safeyolo-coord --bin safeyolo-coord\n'
          'scripts/cargo_with_space.sh test --release --locked \\\n'
          '  --manifest-path proxy/Cargo.toml \\\n'
          '  -p safeyolo-proxy --test native_coord --no-run --message-format=json > '
@@ -1930,7 +1934,7 @@ def validate_added_native_steps(key: str, old: dict, new: dict, macos_steps: lis
             "Record the new storage proxy", "Retain the verified storage proxy",
         }
         allowed.extend(step for step in new.get("steps", []) if step.get("name") in names)
-    if key in {"focused-pr", "focused-pr-rust-tests", "macos-pr", "macos-pr-runtime-tests", "coord-client", "policy-control"}:
+    if key in {"focused-pr", "focused-pr-rust-tests", "focused-pr-runtime-tests", "macos-pr", "macos-pr-runtime-tests", "coord-client", "policy-control"}:
         allowed.append(proxy_library_check(key))
     if key == "project-contracts":
         allowed.append({
@@ -1966,8 +1970,11 @@ def validate_added_native_steps(key: str, old: dict, new: dict, macos_steps: lis
 
 def linux_job_without_shared_coord(before: dict, after: dict) -> dict[str, dict] | None:
     """Remove a verified Coord transfer so other changed inputs keep their checks."""
+    sharded_keys = ("focused-pr-build", "focused-pr-component-tests", "focused-pr-feature-contracts")
     split_keys = ("focused-pr-build", "focused-pr-rust-tests", "focused-pr-feature-contracts")
-    target_keys = split_keys if all(k in before and k in after for k in split_keys) else ("focused-pr",)
+    target_keys = (sharded_keys if all(k in before and k in after for k in sharded_keys)
+                   else split_keys if all(k in before and k in after for k in split_keys)
+                   else ("focused-pr",))
     if not all(isinstance(before.get(k), dict) and isinstance(after.get(k), dict) for k in target_keys):
         return None
     sharing = "needs.native-changes.outputs.shared_linux_coord == 'true'"
