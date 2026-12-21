@@ -323,7 +323,7 @@ pub(crate) fn submit_host_setup(
     let candidate = Candidate {
         snapshot_request_id: operation_id.to_owned(),
         source: build(&snapshot.disclosed_source).map_err(unavailable)?,
-        definition_version: env!("SAFEYOLO_DEFINITION_VERSION").into(),
+        definition_version: crate::definition_version().into(),
     };
     let materialized = snapshot
         .materialize(&candidate.source)
@@ -730,7 +730,7 @@ pub(crate) fn prepare_project(
     let candidate = Candidate {
         snapshot_request_id: input.operation_id.clone(),
         source,
-        definition_version: env!("SAFEYOLO_DEFINITION_VERSION").into(),
+        definition_version: crate::definition_version().into(),
     };
     let materialized = snapshot
         .materialize(&candidate.source)
@@ -1080,7 +1080,7 @@ pub(crate) fn resolve(
                 .as_deref()
                 .ok_or_else(|| invalid("policy unavailable"))?;
             if original.expired()
-                || data.candidate.definition_version != env!("SAFEYOLO_DEFINITION_VERSION")
+                || data.candidate.definition_version != crate::definition_version()
                 || !base_current(runtime, saved, &original)?
             {
                 stale.set(true);
@@ -1255,7 +1255,7 @@ pub(crate) fn restore(
     let candidate = Candidate {
         snapshot_request_id: input.approval_id.clone(),
         source: source.to_string(),
-        definition_version: env!("SAFEYOLO_DEFINITION_VERSION").into(),
+        definition_version: crate::definition_version().into(),
     };
     let grants = runtime
         .gateway_grants
