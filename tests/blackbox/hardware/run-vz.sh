@@ -95,7 +95,7 @@ collect_reports() {
         printf -v command '%q ' "$VZ_PYTHON" -I -B -c \
             'import os,stat,sys; fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK); info=os.fstat(fd); assert stat.S_ISREG(info.st_mode) and info.st_size<=8388608; data=os.fdopen(fd,"rb").read(8388609); assert len(data)<=8388608; sys.stdout.buffer.write(data)' \
             "$work/reports/$name"
-        if "${ssh_command[@]}" "$command" > "$destination/$name.tmp" 2>> "$log"; then
+        if "${ssh_command[@]}" "$command" < /dev/null > "$destination/$name.tmp" 2>> "$log"; then
             mv "$destination/$name.tmp" "$destination/$name" || return
         else
             rm -f "$destination/$name.tmp" || return

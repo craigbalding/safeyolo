@@ -480,7 +480,7 @@ def fixture_python(env: dict, code: str, *args: str):
 
 def ensure_nats(cli: Path, env: dict, client_port: int | None = None,
                 monitor_port: int | None = None) -> dict:
-    command = [str(cli), "coord", "start"]
+    command = [str(cli), "coord", "start", "--json"]
     for option, port in (("--client-port", client_port), ("--monitor-port", monitor_port)):
         if port is not None:
             command += [option, str(port)]

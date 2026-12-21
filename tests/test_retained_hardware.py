@@ -389,7 +389,7 @@ VZ_CA_BUNDLE=/owned/ca.pem
 
 
 @pytest.mark.parametrize("finished,code", [(False, 2), (True, 2), (True, 0)])
-@pytest.mark.parametrize("unreadable", ["missing", "symlink", "fifo", "oversized"])
+@pytest.mark.parametrize("unreadable", [None, "missing", "symlink", "fifo", "oversized"])
 def test_vz_collection_keeps_later_reports_and_finished_attempts(tmp_path, finished, code, unreadable):
     run_id = "a" * 32
     work = tmp_path / "remote runs" / run_id[:8]
@@ -411,7 +411,8 @@ def test_vz_collection_keeps_later_reports_and_finished_attempts(tmp_path, finis
               "input_selection_sha256": hashlib.sha256((attempt / "inputs/selection.json").read_bytes()).hexdigest(),
               "state": "failed", "exit": 2, "cleanup": "failed"}
     refused = reports / "selection.json"  # An early absence must not hide later sidecars.
-    refused.unlink()
+    if unreadable:
+        refused.unlink()
     if unreadable == "symlink":
         refused.symlink_to(attempt / "inputs/selection.json")
     elif unreadable == "fifo":
@@ -448,6 +449,7 @@ else:
     ssh.write_text(f'''#!{sys.executable}
 import os, sys
 command = sys.argv[-1]
+sys.stdin.buffer.read()  # OpenSSH can consume the report loop's remaining input.
 if 'host=$(hostname -s)' in command:
     print('recorded-target')
 else:
@@ -463,8 +465,8 @@ else:
     }.items()) + "\n")
     run = subprocess.run(["bash", str(ROOT / "tests/blackbox/hardware/run-vz.sh"), "collect", str(attempt)],
                          env=dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", VZ_DEPLOYMENT_ENV=str(deployment)),
-                         capture_output=True, text=True, timeout=15, check=False)
-    assert run.returncode == 2, run.stdout + run.stderr
+                         stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15, check=False)
+    assert run.returncode == (code if finished and not unreadable else 2), run.stdout + run.stderr
     if finished:
         collection, = attempt.glob("collection.*")
         assert not finalization.exists()
@@ -476,11 +478,11 @@ else:
         arguments = json.loads(finalization.read_bytes())
         assert arguments[arguments.index("--exit") + 1] == "2"
         assert arguments[arguments.index("--cleanup") + 1] == "failed"
-        assert arguments[arguments.index("--stage") + 1] == "report"
+        assert arguments[arguments.index("--stage") + 1] == ("report" if unreadable else "complete")
     assert (attempt / "attempt.json").read_bytes() == original
     for name in data:
         target = collection / "reports" / name
-        if name == "selection.json":
+        if name == "selection.json" and unreadable:
             assert not target.exists()
         else:
             assert target.read_bytes() == (reports / name).read_bytes()
