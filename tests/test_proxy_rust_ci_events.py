@@ -249,8 +249,10 @@ def test_quick_acquisition_finishes_before_any_cargo_compilation():
     jobs = rust_workflow()["jobs"]
     build_job = jobs["focused-pr-build"]
     rust_tests_job = jobs["focused-pr-rust-tests"]
-    assert build_job["env"]["SAFEYOLO_CARGO_SPACE_POLL_SECONDS"] == "1"
-    assert rust_tests_job["env"]["SAFEYOLO_CARGO_SPACE_POLL_SECONDS"] == "1"
+    runtime_tests_job = jobs["focused-pr-runtime-tests"]
+    component_tests_job = jobs["focused-pr-component-tests"]
+    for lane in (build_job, rust_tests_job, runtime_tests_job, component_tests_job):
+        assert lane["env"]["SAFEYOLO_CARGO_SPACE_POLL_SECONDS"] == "1"
     build_steps = build_job["steps"]
     first_build_compile = next(index for index, step in enumerate(build_steps)
                                if "cargo_with_space.sh" in step.get("run", "") or "build_guest_command.sh" in step.get("run", ""))
@@ -272,7 +274,17 @@ def test_quick_acquisition_finishes_before_any_cargo_compilation():
         step = next(step for step in test_steps if step.get("name") == name)
         assert test_steps.index(step) < first_test_compile, name
         assert not step.get("continue-on-error")
-    nats = next(step for step in test_steps if step.get("name") == "Prepare the pinned NATS test binary")
+    runtime_steps = runtime_tests_job["steps"]
+    first_runtime_compile = next(index for index, step in enumerate(runtime_steps)
+                                 if "cargo_with_space.sh" in step.get("run", ""))
+    for name in (
+        "Install uv", "Install the native CLI test environment", "Install preview test system dependency",
+        "Prepare the pinned NATS test binary",
+    ):
+        step = next(step for step in runtime_steps if step.get("name") == name)
+        assert runtime_steps.index(step) < first_runtime_compile, name
+        assert not step.get("continue-on-error")
+    nats = next(step for step in runtime_steps if step.get("name") == "Prepare the pinned NATS test binary")
     consumer = next(step for step in jobs["focused-pr-cli-contracts"]["steps"]
                     if step.get("name") == "Test current native Coord fixture boundaries")
     assert nats["if"] == (
@@ -503,6 +515,8 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     job = jobs["focused-pr"]
     build_job = jobs["focused-pr-build"]
     rust_tests_job = jobs["focused-pr-rust-tests"]
+    runtime_tests_job = jobs["focused-pr-runtime-tests"]
+    component_tests_job = jobs["focused-pr-component-tests"]
     cli_job = jobs["focused-pr-cli-contracts"]
     installed_job = jobs["focused-pr-installed-contracts"]
     feature_job = jobs["focused-pr-feature-contracts"]
@@ -511,14 +525,15 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     assert "github.event.action != 'ready_for_review'" in job["if"]
     for changed in ("rust", "guest", "linux"):
         assert f"needs.native-changes.outputs.{changed} == 'true'" in job["if"]
-    for lane in (build_job, rust_tests_job, accounting_job):
+    for lane in (build_job, rust_tests_job, runtime_tests_job, component_tests_job, accounting_job):
         assert "CARGO_BUILD_JOBS" not in lane["env"]
     assert job["needs"] == [
         "native-changes", "recheck-ubuntu", "focused-pr-build", "focused-pr-rust-tests",
+        "focused-pr-runtime-tests", "focused-pr-component-tests",
         "focused-pr-cli-contracts", "focused-pr-installed-contracts",
         "focused-pr-feature-contracts", "focused-pr-accounting",
     ]
-    for lane in (build_job, rust_tests_job, cli_job, installed_job, feature_job, accounting_job):
+    for lane in (build_job, rust_tests_job, runtime_tests_job, component_tests_job, cli_job, installed_job, feature_job, accounting_job):
         checkout = lane["steps"][0]
         assert checkout["with"]["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
     classification = jobs["native-changes"]
@@ -534,14 +549,15 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     assert feature_step_names.index("Install preview test system dependency") < feature_step_names.index(
         "Test native desktop and approval process contracts"
     )
-    rust_steps = {step["name"]: step for step in rust_tests_job["steps"] if "name" in step}
-    native = rust_steps["Test focused runtime logic"]
+    runtime_steps = {step["name"]: step for step in runtime_tests_job["steps"] if "name" in step}
+    component_steps = {step["name"]: step for step in component_tests_job["steps"] if "name" in step}
+    native = runtime_steps["Test focused runtime logic"]
     assert native["if"] == ("needs.native-changes.outputs.runtime_private_tests == 'true' || "
                             "needs.native-changes.outputs.runtime_integration_tests == 'true'")
-    assert rust_steps["Check Rust formatting and lint"]["if"] == (
+    assert component_steps["Check Rust formatting and lint"]["if"] == (
         "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || "
         "needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'")
-    assert rust_steps["Install the pinned Rust toolchain"]["if"] == (
+    assert component_steps["Install the pinned Rust toolchain"]["if"] == (
         "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest_command_tests == 'true' || "
         "needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'"
     )
@@ -712,7 +728,8 @@ def test_production_diagnostics_check_the_retained_executable_and_panic(tmp_path
 @pytest.mark.parametrize("failure", [False, True])
 def test_focused_native_boundaries_preserve_component_and_caller_failures(tmp_path, name, target, failure):
     jobs = rust_workflow()["jobs"]
-    steps = jobs["focused-pr-rust-tests"]["steps"]
+    steps = [step for key in ("focused-pr-rust-tests", "focused-pr-runtime-tests", "focused-pr-component-tests")
+             for step in jobs[key]["steps"]]
     focused = next(step for step in steps if step.get("name") == name)
     assert not any("--test agent_api_audit" in step.get("run", "") or
                    "--test native_configuration" in step.get("run", "") or
@@ -750,7 +767,7 @@ def test_private_runtime_selection_does_not_prepare_nats():
     assert remaining == []
     assert checks.get("runtime_private_tests") is True
     assert not checks.get("rust") and not checks.get("runtime_integration_tests")
-    preparation = next(step for step in rust_workflow()["jobs"]["focused-pr-rust-tests"]["steps"]
+    preparation = next(step for step in rust_workflow()["jobs"]["focused-pr-runtime-tests"]["steps"]
                        if step.get("name") == "Prepare the pinned NATS test binary")
     condition = preparation["if"]
     for key in ("rust", "runtime_integration_tests"):
@@ -763,7 +780,7 @@ def test_private_runtime_selection_does_not_prepare_nats():
     *WORK_POLICY_WITNESSES, "summary", "scheduled_broker",
 ])
 def test_private_runtime_step_refuses_missing_test_witnesses(tmp_path, missing):
-    step = next(step for step in rust_workflow()["jobs"]["focused-pr-rust-tests"]["steps"]
+    step = next(step for step in rust_workflow()["jobs"]["focused-pr-runtime-tests"]["steps"]
                 if step.get("name") == "Test focused runtime logic")
     output = [f"test {module}::case ... ok" for module in (
         "agent_api::audit_tests", "agent_api::read_tests", "agent_api::agents_tests", "agent_api::declarations_tests", "agent_api::explain_tests", "agent_api::flow_details_tests", "agent_api::flows_tests", "agent_api::memory_tests", "agent_api::trace_tests", "tls::tests", "native_configuration_tests", "host_commands::boot_tests", "host_lifecycle::service_process::tests", "network_guard::trace_tests", "policy::watch", "service_catalog_tests::policy_watch", "policy_adoption_tests",
@@ -1390,7 +1407,7 @@ def test_existing_graph_integrity_check_runs_for_quick_cli_and_before_guest_comp
 @pytest.mark.parametrize("failure", [None, "cleanup", "space", "df"])
 def test_quick_native_runner_preparation_preserves_cargo_admission(tmp_path, failure):
     """Execute the hosted Bash steps with controlled SDK and disk capacity."""
-    job = rust_workflow()["jobs"]["focused-pr-rust-tests"]
+    job = rust_workflow()["jobs"]["focused-pr-component-tests"]
     steps = job["steps"]
     prepare = next(step for step in steps if step.get("name") == "Free unused Android SDK space for native checks")
     cache = next(step for step in steps if step.get("name") == "Restore Rust dependency cache")
@@ -1494,7 +1511,7 @@ def test_native_producers_and_consumers_share_the_existing_compatible_dependency
                 assert options["shared-key"] == expected
                 assert "key" not in options  # The pinned action ignores key when shared-key is set.
                 workspaces = ["proxy -> target"]
-                if not focused and job_id not in {"native-process-contracts", "focused-pr-accounting"}:
+                if not focused and job_id not in {"native-process-contracts", "focused-pr-accounting", "focused-pr-rust-tests", "focused-pr-runtime-tests"}:
                     workspaces += ["guest/command -> target"]
                 if workflow is shared:
                     workspaces += ["jobs/hyperlight-host -> target", "jobs/hyperlight-guest -> target"]
@@ -1595,7 +1612,7 @@ def test_hyperlight_adapter_proof_preserves_both_platforms_without_other_builds(
 def test_guest_operations_use_the_separate_cargo_project_inputs():
     root = WORKFLOW.parents[2]
     jobs = rust_workflow()["jobs"]
-    operations = next(step for step in jobs["focused-pr-rust-tests"]["steps"]
+    operations = next(step for step in jobs["focused-pr-component-tests"]["steps"]
                       if step.get("name") == "Check native guest command operations")
     artifact = next(step for step in jobs["focused-pr-build"]["steps"] if step.get("id") == "linux_guest_inputs")
     assert operations["if"] == "needs.native-changes.outputs.guest_command_tests == 'true'"
@@ -1664,7 +1681,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert "install.sh" not in runs and "bootstrap" not in runs
 
 
-@pytest.mark.parametrize("job_name", ["macos-pr", "contracts", "focused-pr-build", "focused-pr-rust-tests", "focused-pr-accounting", "host-executor"])
+@pytest.mark.parametrize("job_name", ["macos-pr", "contracts", "focused-pr-build", "focused-pr-rust-tests", "focused-pr-runtime-tests", "focused-pr-component-tests", "focused-pr-accounting", "host-executor"])
 def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, job_name):
     executor = job_name == "host-executor"
     workflow = executor_workflow() if executor else rust_workflow()
@@ -1687,7 +1704,8 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
     assert prune["if"] == save["if"]
     target = '"$CARGO_TARGET_DIR"' if executor else "proxy/target"
     host_adapter_target = ["jobs/hyperlight-host/target"] if job_name == "contracts" else []
-    shared_targets = ["proxy/target"] if job_name == "focused-pr-accounting" else ["proxy/target", "guest/command/target", *host_adapter_target]
+    shared_targets = (["proxy/target"] if job_name in {"focused-pr-accounting", "focused-pr-rust-tests", "focused-pr-runtime-tests"}
+                      else ["proxy/target", "guest/command/target", *host_adapter_target])
     assert prune["run"].splitlines() == [
         "python3 scripts/prune_ci_cargo_cache.py " + (
             target if executor else " ".join(shared_targets)
@@ -1760,7 +1778,8 @@ def test_native_build_jobs_use_available_cpus():
     jobs = rust_workflow()["jobs"]
     shared = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
     for job in [executor_workflow()["jobs"]["host-executor"], jobs["focused-pr-build"],
-                jobs["focused-pr-rust-tests"], jobs["focused-pr-accounting"], jobs["macos-pr"],
+                jobs["focused-pr-rust-tests"], jobs["focused-pr-runtime-tests"],
+                jobs["focused-pr-component-tests"], jobs["focused-pr-accounting"], jobs["macos-pr"],
                 jobs["contracts"], shared["jobs"]["macos-host"]]:
         assert "CARGO_BUILD_JOBS" not in job["env"]
         assert all("CARGO_BUILD_JOBS" not in step.get("env", {}) for step in job["steps"])
@@ -2922,22 +2941,29 @@ def test_publish_verifies_all_assets_before_making_release_latest(tmp_path, monk
 
 
 @pytest.mark.parametrize("selection,results,expected_exit", [
-    ("full", dict.fromkeys(("BUILD", "RUST_TESTS", "CLI_CONTRACTS", "INSTALLED_CONTRACTS", "FEATURE_CONTRACTS", "ACCOUNTING"), "success"), 0),
-    ("full", {"BUILD": "success", "RUST_TESTS": "failure", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING": "success"}, 1),
-    ("full", {"BUILD": "success", "RUST_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "cancelled", "FEATURE_CONTRACTS": "success", "ACCOUNTING": "success"}, 1),
-    ("full", {"BUILD": "success", "RUST_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING": "skipped"}, 1),
-    ("linux_only", {"BUILD": "skipped", "RUST_TESTS": "skipped", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING": "skipped"}, 0),
-    ("linux_only", {"BUILD": "skipped", "RUST_TESTS": "failure", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING": "skipped"}, 1),
-    ("private_only", {"BUILD": "skipped", "RUST_TESTS": "success", "CLI_CONTRACTS": "skipped", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING": "skipped"}, 0),
+    ("full", dict.fromkeys(("BUILD", "RUST_TESTS", "RUNTIME_TESTS", "COMPONENT_TESTS", "CLI_CONTRACTS", "INSTALLED_CONTRACTS", "FEATURE_CONTRACTS", "ACCOUNTING"), "success"), 0),
+    ("full", {"BUILD": "success", "RUST_TESTS": "failure", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING": "success"}, 1),
+    ("full", {"BUILD": "success", "RUST_TESTS": "success", "RUNTIME_TESTS": "failure", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING": "success"}, 1),
+    ("full", {"BUILD": "success", "RUST_TESTS": "success", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "failure", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING": "success"}, 1),
+    ("full", {"BUILD": "success", "RUST_TESTS": "success", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "cancelled", "FEATURE_CONTRACTS": "success", "ACCOUNTING": "success"}, 1),
+    ("full", {"BUILD": "success", "RUST_TESTS": "success", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING": "skipped"}, 1),
+    ("linux_only", {"BUILD": "skipped", "RUST_TESTS": "skipped", "RUNTIME_TESTS": "skipped", "COMPONENT_TESTS": "skipped", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING": "skipped"}, 0),
+    ("linux_only", {"BUILD": "skipped", "RUST_TESTS": "failure", "RUNTIME_TESTS": "skipped", "COMPONENT_TESTS": "skipped", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING": "skipped"}, 1),
+    ("private_only", {"BUILD": "skipped", "RUST_TESTS": "skipped", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "skipped", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING": "skipped"}, 0),
+    ("private_only", {"BUILD": "skipped", "RUST_TESTS": "skipped", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "failure", "CLI_CONTRACTS": "skipped", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING": "skipped"}, 1),
+    ("component_only", {"BUILD": "skipped", "RUST_TESTS": "skipped", "RUNTIME_TESTS": "skipped", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "skipped", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING": "skipped"}, 0),
 ])
 def test_ubuntu_parallel_dag_eliminates_duplicate_release_compile_and_gates_required_check(selection, results, expected_exit):
     jobs = rust_workflow()["jobs"]
     build_job = jobs["focused-pr-build"]
     rust_tests_job = jobs["focused-pr-rust-tests"]
+    runtime_tests_job = jobs["focused-pr-runtime-tests"]
+    component_tests_job = jobs["focused-pr-component-tests"]
     accounting_job = jobs["focused-pr-accounting"]
     gate_job = jobs["focused-pr"]
     assert gate_job["name"] == "Native platform validation (Ubuntu)"
-    assert rust_tests_job["needs"] == ["native-changes", "recheck-ubuntu"]
+    for lane in (rust_tests_job, runtime_tests_job, component_tests_job):
+        assert lane["needs"] == ["native-changes", "recheck-ubuntu"]
     # Production build lane never runs cargo test so safeyolo-proxy-runtime compiles once in --release.
     assert not any("cargo_with_space.sh test" in step.get("run", "") for step in build_job["steps"])
     # Accounting builds the instrumented proxy in --release (avoiding opt-level=0 Tokio stack bloat),
@@ -2950,13 +2976,14 @@ def test_ubuntu_parallel_dag_eliminates_duplicate_release_compile_and_gates_requ
         "Test delegated credential expiry without application binaries",
         "Test focused runtime logic",
     ):
-        step = next(step for step in rust_tests_job["steps"] if step.get("name") == step_name)
+        step = next(step for step in runtime_tests_job["steps"] if step.get("name") == step_name)
         assert "profile.release.package.safeyolo-proxy-runtime.opt-level=0" in step["run"]
 
     expected_flags = {
-        "full": dict.fromkeys(("BUILD", "RUST_TESTS", "CLI_CONTRACTS", "INSTALLED_CONTRACTS", "FEATURE_CONTRACTS", "ACCOUNTING"), "true"),
-        "linux_only": {"BUILD": "false", "RUST_TESTS": "false", "CLI_CONTRACTS": "true", "INSTALLED_CONTRACTS": "false", "FEATURE_CONTRACTS": "false", "ACCOUNTING": "false"},
-        "private_only": {"BUILD": "false", "RUST_TESTS": "true", "CLI_CONTRACTS": "false", "INSTALLED_CONTRACTS": "false", "FEATURE_CONTRACTS": "false", "ACCOUNTING": "false"},
+        "full": dict.fromkeys(("BUILD", "RUST_TESTS", "RUNTIME_TESTS", "COMPONENT_TESTS", "CLI_CONTRACTS", "INSTALLED_CONTRACTS", "FEATURE_CONTRACTS", "ACCOUNTING"), "true"),
+        "linux_only": {"BUILD": "false", "RUST_TESTS": "false", "RUNTIME_TESTS": "false", "COMPONENT_TESTS": "false", "CLI_CONTRACTS": "true", "INSTALLED_CONTRACTS": "false", "FEATURE_CONTRACTS": "false", "ACCOUNTING": "false"},
+        "private_only": {"BUILD": "false", "RUST_TESTS": "false", "RUNTIME_TESTS": "true", "COMPONENT_TESTS": "true", "CLI_CONTRACTS": "false", "INSTALLED_CONTRACTS": "false", "FEATURE_CONTRACTS": "false", "ACCOUNTING": "false"},
+        "component_only": {"BUILD": "false", "RUST_TESTS": "false", "RUNTIME_TESTS": "false", "COMPONENT_TESTS": "true", "CLI_CONTRACTS": "false", "INSTALLED_CONTRACTS": "false", "FEATURE_CONTRACTS": "false", "ACCOUNTING": "false"},
     }[selection]
     env = dict(os.environ, BASH_ENV=os.devnull)
     for key, value in expected_flags.items():

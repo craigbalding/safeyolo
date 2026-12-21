@@ -124,6 +124,8 @@ JOB_NAMES = {
 LINUX_LANE_JOBS = (
     "Build native Linux inputs (Ubuntu)",
     "Native Rust tests (Ubuntu)",
+    "Native runtime tests (Ubuntu)",
+    "Native component tests (Ubuntu)",
     "Native CLI and host contracts (Ubuntu)",
     "Installed native contracts (Ubuntu)",
     "Native desktop and feature contracts (Ubuntu)",
