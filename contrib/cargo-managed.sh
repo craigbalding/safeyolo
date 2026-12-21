@@ -1,6 +1,15 @@
 #!/bin/sh
-# Install as cargo only after adopting the selected managed-build binding.
+# Install worker entry points only after adopting the managed-build binding.
 set -eu
+case ${0##*/} in
+    rustc|rustdoc|rust-lld)  # DOC: docs/host-operations.md
+        printf '%s\n' \
+            'Rust builds in this worker use the managed build service.' \
+            'Use cargo build, cargo check or cargo test with the assigned package and scope.' \
+            'For other Rust build commands, use the assigned isolated CI workflow.' >&2
+        exit 69
+        ;;
+esac
 case ${1-} in +*) action=${2-} ;; *) action=${1-} ;; esac
 inspection=false
 case $action in -V|--version|--list|-h|--help|help|fmt|metadata|tree|locate-project) inspection=true ;; esac

@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
+import time
 import tomllib
 import xml.etree.ElementTree as ET
+from functools import lru_cache
 from pathlib import Path
 
 import pytest
@@ -41,8 +45,31 @@ WORK_POLICY_WITNESSES = (
 MAC_TEST_CONFIG = "${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0' || '' }}"
 
 
+@lru_cache(maxsize=16)
+def _parsed_rust_workflow(source: bytes) -> dict:
+    return select_ci_checks.parse_workflow_yaml(source)
+
+
 def rust_workflow() -> dict:
-    return select_ci_checks.parse_workflow_yaml(WORKFLOW.read_text(encoding="utf-8"))
+    return copy.deepcopy(_parsed_rust_workflow(WORKFLOW.read_bytes()))
+
+
+def test_rust_workflow_returns_private_copies():
+    expected = select_ci_checks.parse_workflow_yaml(WORKFLOW.read_bytes())
+    first = rust_workflow()
+    assert first == expected
+    job = next(job for job in first["jobs"].values() if "steps" in job)
+    job["steps"][0]["run"] = "private case"
+    assert rust_workflow() == expected
+
+
+def test_rust_workflow_reads_current_source(tmp_path, monkeypatch):
+    path = tmp_path / "workflow.yml"
+    monkeypatch.setattr(sys.modules[__name__], "WORKFLOW", path)
+    path.write_text("jobs: {first: {}}\n")
+    assert rust_workflow() == {"jobs": {"first": {}}}
+    path.write_text("jobs: {fresh: {}}\n")
+    assert rust_workflow() == {"jobs": {"fresh": {}}}
 
 
 def test_native_workflow_contracts_use_required_general_ci_without_a_native_duplicate():
@@ -1445,7 +1472,7 @@ def test_quick_native_runner_preparation_preserves_cargo_admission(tmp_path, fai
     env.pop("SAFEYOLO_CARGO_RESERVE_GIB", None)
     # Unspecified Linux Actions steps run Bash -e, without pipefail or nounset.
     preparation = subprocess.run(["bash", "-e", "-c", prepare["run"]], cwd=tmp_path,
-                                 capture_output=True, text=True, env=env, check=False)
+                                 capture_output=True, text=True, env=env, check=False, timeout=10)
     if failure == "df":
         assert preparation.returncode == 27
         assert sdk.is_dir()
@@ -1454,7 +1481,7 @@ def test_quick_native_runner_preparation_preserves_cargo_admission(tmp_path, fai
         assert preparation.returncode == 0, preparation.stderr
         assert "15868284" in preparation.stdout
         waited = subprocess.run(["bash", "-e", "-c", wait["run"]], cwd=tmp_path,
-                                capture_output=True, text=True, env=env, check=False)
+                                capture_output=True, text=True, env=env, check=False, timeout=10)
         if failure == "cleanup":
             assert waited.returncode == 23
             assert sdk.is_dir()
@@ -1475,6 +1502,70 @@ def test_quick_native_runner_preparation_preserves_cargo_admission(tmp_path, fai
                     "fmt --all -- --check", "clippy --release --locked --all-targets -- -D warnings"
                 ]
     assert dependency.read_text() == "useful Rust cache"
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure", "worker-killed", "wait-cancelled"])
+def test_android_cleanup_overlaps_setup_and_preserves_failure(tmp_path, outcome):
+    steps = rust_workflow()["jobs"]["focused-pr-build"]["steps"]
+    prepare = next(step for step in steps if step.get("name") == "Free unused Android SDK space for native checks")
+    wait = next(step for step in steps if step.get("name") == "Wait for unused Android SDK cleanup")
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    sudo = commands / "sudo"
+    sudo.write_text(
+        f"#!{sys.executable}\nimport os, sys, time\nfrom pathlib import Path\n"
+        "assert sys.argv[1:] == ['-n', 'rm', '-rf', '--', '/usr/local/lib/android']\n"
+        "root = Path(os.environ['RUNNER_TEMP'])\n"
+        "(root / 'cleanup-started').touch()\n"
+        "while not (root / 'release-cleanup').exists(): time.sleep(0.01)\n"
+        "print('cleanup diagnostic')\n"
+        "raise SystemExit(int(os.environ['FIXTURE_CLEANUP_EXIT']))\n"
+    )
+    sudo.chmod(0o755)
+    env = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", BASH_ENV=os.devnull,
+               RUNNER_TEMP=str(tmp_path), FIXTURE_CLEANUP_EXIT="23" if outcome == "failure" else "0")
+    cleanup_dir = tmp_path / "android-sdk-cleanup"
+    # Separate sessions let the fixture stop every child, as Actions does at job cleanup.
+    with subprocess.Popen(["bash", "-e", "-c", prepare["run"]], cwd=tmp_path, env=env,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          start_new_session=True) as preparation:
+        try:
+            stdout, stderr = preparation.communicate(timeout=10)
+            assert preparation.returncode == 0, stdout + stderr
+            deadline = time.monotonic() + 5
+            while not (tmp_path / "cleanup-started").exists():
+                assert time.monotonic() < deadline, "cleanup did not start"
+                time.sleep(0.01)
+            assert not (cleanup_dir / "status").exists()
+            with subprocess.Popen(["bash", "-e", "-c", wait["run"]], cwd=tmp_path, env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                  start_new_session=True) as waiting:
+                try:
+                    with pytest.raises(subprocess.TimeoutExpired):
+                        waiting.wait(timeout=0.1)
+                    if outcome == "wait-cancelled":
+                        os.killpg(waiting.pid, signal.SIGTERM)
+                    elif outcome == "worker-killed":
+                        os.killpg(preparation.pid, signal.SIGKILL)
+                    else:
+                        (tmp_path / "release-cleanup").touch()
+                    stdout, stderr = waiting.communicate(timeout=10)
+                    if outcome in ("worker-killed", "wait-cancelled"):
+                        assert waiting.returncode != 0, stdout + stderr
+                        assert not (cleanup_dir / "status").exists()
+                    else:
+                        assert waiting.returncode == (23 if outcome == "failure" else 0), stdout + stderr
+                        assert "cleanup diagnostic" in stdout
+                finally:
+                    if waiting.poll() is None:
+                        os.killpg(waiting.pid, signal.SIGKILL)
+                        waiting.communicate(timeout=10)
+        finally:
+            try:
+                os.killpg(preparation.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                # The completed worker has already left the fixture's session.
+                pass
 
 
 def test_native_producers_and_consumers_share_the_existing_compatible_dependency_cache():
@@ -2961,6 +3052,20 @@ def test_ubuntu_parallel_dag_eliminates_duplicate_release_compile_and_gates_requ
     assert rust_tests_job["needs"] == ["native-changes", "recheck-ubuntu"]
     assert accounting_build_job["needs"] == ["native-changes", "recheck-ubuntu"]
     assert accounting_job["needs"] == ["native-changes", "recheck-ubuntu", "focused-pr-build", "focused-pr-accounting-build"]
+    upload = next(step for step in accounting_build_job["steps"]
+                  if step.get("name") == "Upload built authorization accounting proxy")
+    download = next(step for step in accounting_job["steps"]
+                    if step.get("name") == "Download built authorization accounting proxy")
+    assert upload["with"]["name"] == download["with"]["name"] == "linux-accounting-proxy-${{ env.SAFEYOLO_BUILD_REVISION }}"
+    assert upload["with"]["path"] == download["with"]["path"] + "/"
+    assert upload["with"]["if-no-files-found"] == "error"
+    for lane in (build_job, rust_tests_job, accounting_build_job):
+        steps = lane["steps"]
+        prepare = next(step for step in steps if step.get("name") == "Free unused Android SDK space for native checks")
+        wait = next(step for step in steps if step.get("name") == "Wait for unused Android SDK cleanup")
+        cache = next(step for step in steps if step.get("name") == "Restore Rust dependency cache")
+        assert steps.index(prepare) < steps.index(wait) < steps.index(cache)
+        assert prepare.get("if") == wait.get("if") == cache.get("if")
     # Production build lane never runs cargo test so safeyolo-proxy-runtime compiles once in --release.
     assert not any("cargo_with_space.sh test" in step.get("run", "") for step in build_job["steps"])
     # Downstream accounting execution lane runs only pytest against downloaded artifacts (no Cargo compile).

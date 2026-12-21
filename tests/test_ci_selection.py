@@ -5279,6 +5279,17 @@ def test_ubuntu_parallel_lanes_admit_only_required_work_and_gate_on_build(
         ))
 
 
+@pytest.mark.parametrize("result", ["success", "failure", "cancelled", "skipped"])
+def test_ubuntu_accounting_consumer_requires_its_own_successful_producer(result):
+    admitted = native_producers(
+        {"rust": "true"}, "pull_request", include_linux_lanes=True,
+        build_result="success", accounting_build_result=result,
+    )
+    assert "focused-pr-accounting-build" in admitted
+    assert "focused-pr" in admitted
+    assert ("focused-pr-accounting" in admitted) == (result == "success")
+
+
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 def test_ubuntu_lane_split_workflow_transition_selects_full_native_checks(history, event):
     root, _ = history

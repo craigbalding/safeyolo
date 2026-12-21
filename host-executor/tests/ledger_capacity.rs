@@ -147,6 +147,64 @@ fn receipt(response: Response) -> Receipt {
 }
 
 #[test]
+fn prepared_invocation_preserves_expiry_when_the_clock_advances() {
+    let f = Fixture::new();
+    let mut ledger = f.open();
+    let invocation = f.invoke(&mut ledger, 0);
+    let signed: SignedRequest = serde_json::from_slice(&invocation).unwrap();
+    let invoked_at = now() + 1;
+    let authorized = f
+        .target
+        .authenticate("POST", Verb::Invoke.path(), &invocation, invoked_at)
+        .unwrap();
+    let original = f.target.prepare(&authorized, Usage::default()).unwrap();
+    assert_eq!(original.valid_until, signed.request.expires_at);
+
+    // Recomputing now() + 300 in the next second extends this hashed input.
+    let mut changed = signed.request;
+    changed.expires_at += 1;
+    let extended =
+        serde_json::to_vec(&SignedRequest::sign(changed.clone(), "key".into(), &f.key)).unwrap();
+    let authorized = f
+        .target
+        .authenticate("POST", Verb::Invoke.path(), &extended, invoked_at)
+        .unwrap();
+    let refusal = f.target.prepare(&authorized, Usage::default()).unwrap_err();
+    assert_eq!(refusal.code, RefusalCode::Stale);
+    assert_eq!(
+        refusal.message,
+        "proposal assessment inputs changed; prepare the exact invocation again"
+    );
+
+    // Reassess without the old digest to identify the changed assessment input.
+    let Action::Invoke { mut invocation } = changed.action else {
+        panic!("invocation expected")
+    };
+    invocation.expected_assessment_sha256 = None;
+    changed.action = Action::Propose { invocation };
+    let proposal = serde_json::to_vec(&SignedRequest::sign(changed, "key".into(), &f.key)).unwrap();
+    let authorized = f
+        .target
+        .authenticate("POST", Verb::Propose.path(), &proposal, invoked_at)
+        .unwrap();
+    let revised = f.target.prepare(&authorized, Usage::default()).unwrap();
+    let mut revised_invocation = revised.invocation.clone();
+    revised_invocation.expected_assessment_sha256 =
+        original.invocation.expected_assessment_sha256.clone();
+    assert_eq!(
+        serde_json::to_value(&original.invocation).unwrap(),
+        serde_json::to_value(&revised_invocation).unwrap()
+    );
+    assert_eq!(original.revisions, revised.revisions);
+    assert_eq!(
+        serde_json::to_value(&original.limits).unwrap(),
+        serde_json::to_value(&revised.limits).unwrap()
+    );
+    assert_eq!(original.valid_until + 1, revised.valid_until);
+    assert_ne!(original.assessment_sha256, revised.assessment_sha256);
+}
+
+#[test]
 #[cfg(target_os = "linux")]
 fn managed_builds_queue_across_principals_until_native_cleanup_and_do_not_replay() {
     let mut f = Fixture::new();
@@ -199,9 +257,9 @@ fn managed_builds_queue_across_principals_until_native_cleanup_and_do_not_replay
             "target":"/unused/target","cargo_home":"/unused/cargo-home","scratch":"/unused/scratch","source_bytes":1,"source_files":1}
     })).unwrap();
     let mut ledger = f.open();
-    let signed = |action: Action, id: &str, grant: &str| {
+    let signed = |action: Action, id: &str, grant: &str, expires_at: u64| {
         let mut original: SignedRequest =
-            serde_json::from_slice(&f.signed(action, id, 0, now() + 300)).unwrap();
+            serde_json::from_slice(&f.signed(action, id, 0, expires_at)).unwrap();
         original.request.grant_id = grant.into();
         original.request.principal = f.target.issuers["issuer"].authority.grants[grant]
             .principal
@@ -228,6 +286,7 @@ fn managed_builds_queue_across_principals_until_native_cleanup_and_do_not_replay
             },
             &format!("{id}-proposal"),
             grant,
+            now() + 300,
         );
         let Response::Proposal { prepared, .. } = ledger
             .handle_native(&f.target, Verb::Propose.path(), &proposal, now(), &runtime)
@@ -242,6 +301,7 @@ fn managed_builds_queue_across_principals_until_native_cleanup_and_do_not_replay
             },
             id,
             grant,
+            prepared.valid_until,
         );
         let admission = ledger
             .handle_native(&f.target, Verb::Invoke.path(), &invocation, now(), &runtime)
@@ -311,6 +371,7 @@ fn managed_builds_queue_across_principals_until_native_cleanup_and_do_not_replay
         },
         "cancel-build",
         "grant",
+        now() + 300,
     );
     ledger
         .handle_native(&f.target, Verb::Cancel.path(), &cancel, now(), &runtime)

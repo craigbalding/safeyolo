@@ -1474,21 +1474,14 @@ jobs:
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'
         run: &free_android_sdk_async |
           df -Pk .
-          # Delete the unused Android SDK asynchronously in parallel across
-          # disjoint depth-2 directories while setup steps run.
+          # Delete the same unused SDK while independent setup steps run.
           cleanup_dir="$RUNNER_TEMP/android-sdk-cleanup"
           mkdir -p "$cleanup_dir"
           nohup bash -c '
-            set -u
             status=0
-            if [ -d /usr/local/lib/android/sdk ]; then
-              find /usr/local/lib/android/sdk -mindepth 2 -maxdepth 2 -print0 2>/dev/null \
-                | xargs -0 -r -n 1 -P "$(nproc 2>/dev/null || echo 4)" sudo -n rm -rf -- || status=$?
-            fi
-            if [ "$status" -eq 0 ]; then
-              sudo -n rm -rf -- /usr/local/lib/android || status=$?
-            fi
-            printf "%s\n" "$status" > "$1/status"
+            sudo -n rm -rf -- /usr/local/lib/android || status=$?
+            printf "%s\n" "$status" > "$1/status.tmp"
+            mv -- "$1/status.tmp" "$1/status"
           ' _ "$cleanup_dir" > "$cleanup_dir/cleanup.log" 2>&1 </dev/null &
           printf '%s\n' "$!" > "$cleanup_dir/pid"
 
@@ -1588,14 +1581,15 @@ jobs:
         run: &wait_android_sdk_cleanup |
           cleanup_dir="$RUNNER_TEMP/android-sdk-cleanup"
           pid="$(cat "$cleanup_dir/pid")"
-          while kill -0 "$pid" 2>/dev/null; do
+          while [ ! -f "$cleanup_dir/status" ] && kill -0 "$pid" 2>/dev/null &&
+            [[ "$(ps -p "$pid" -o stat=)" != *Z* ]]; do
             sleep 1
           done
           status="$(cat "$cleanup_dir/status" 2>/dev/null || echo 1)"
           if [ -s "$cleanup_dir/cleanup.log" ]; then
             cat "$cleanup_dir/cleanup.log"
           fi
-          if [ "$status" -ne 0 ]; then
+          if [ "$status" != 0 ]; then
             exit "$status"
           fi
           df -Pk .
