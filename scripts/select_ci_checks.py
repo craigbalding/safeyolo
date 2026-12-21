@@ -2095,6 +2095,8 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
         if macos_split and key in MACOS_VALIDATION_LANE_JOBS and old is None and isinstance(new, dict):
             if new.get("needs") != ["native-changes", "recheck-macos"]:
                 raise ValueError(f"unclassified native workflow job addition, removal or structure: {key}")
+            if key == "macos-pr-runtime-tests":
+                selected["proxy_dependency_tests"] = True
             shared = True
             continue
         if macos_split and key == "macos-pr" and isinstance(old, dict) and isinstance(new, dict):

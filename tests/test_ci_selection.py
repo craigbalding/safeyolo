@@ -5341,3 +5341,4 @@ def test_macos_lane_split_workflow_transition_selects_full_native_checks(history
     git(root, "commit", "-qm", "split macos validation into parallel lanes and gate")
     selected = run_native(root, base, event)
     assert all(selected[flag] == "true" for flag in select_ci_checks.FULL_NATIVE_CHECKS)
+    assert selected["proxy_dependency_tests"] == "true"
