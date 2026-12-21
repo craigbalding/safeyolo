@@ -1,7 +1,7 @@
 # One maintained source map for the Rust proxy release. The source
 # identifiers below are checked against parsed definitions on every run.
 # Paths are relative to the repository root; symbol names follow "::".
-baseline = "a6debdc76c016c17df536f3331fb9a6aa69799a1"
+baseline = "a6debdc7674533ee97ced7034a86bcd7841635d0"
 initial_review = "https://github.com/craigbalding/safeyolo/issues/838#issuecomment-5876216643"
 native_inventory = "https://github.com/craigbalding/safeyolo/issues/621#issuecomment-5801132524"
 patch_review = "https://github.com/craigbalding/safeyolo/issues/636#issuecomment-5736479281"

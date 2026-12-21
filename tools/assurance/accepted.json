@@ -376,7 +376,7 @@
     "vm/Sources/SafeYoloVM/VSockTerminal.swift": "88d9a6a365509301570c1d6cc0b62a3205c06c68c082a41a64ef5e59f668cd74",
     "vm/Sources/SafeYoloVM/main.swift": "07a2352036c051baeafc953292f8f26a6d12f085875da8e1c1991b11f0703079"
   },
-  "map_sha256": "ebdf9c47f05cd62189982c13b615139a50c6bc1a1d0a5514ff2eca190ed9c206",
+  "map_sha256": "3862f225caae4a0b86b2bf4291054b3ed24cdb9a8aece17cd81773836d83d505",
   "mapped_functions": {
     "proxy/src/admin_api.rs::authenticate": "6b1b4b8147fcd19036433f57078c8d3fa55f99552c7ab7aee4e763d5abb74795",
     "proxy/src/admin_api.rs::respond_with_context": "3a883cdedbfecdb4d69396214a199e2c55357dccbb450174f005820fc3211c13",
