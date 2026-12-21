@@ -286,7 +286,7 @@ def selection(witness: dict, reference: str, node: dict, commands: list[dict], p
         matches = [command for command in commands if any(
             token.endswith(filename) or token == filename.removesuffix(".py").replace("/", ".")
             for token in command["tokens"])]
-    selected += [f"[{command['job']}]({link(command['path'])}) ({command['cadence']}; condition `{command['condition'] or 'none'}`)"
+    selected += [f"[{command['job']}]({link(command['path'])}) ({command['cadence']})"
                  for command in matches]
     return list(dict.fromkeys(selected)) or ["manual; no recurring selector resolved"]
 
@@ -425,8 +425,8 @@ def load(root: Path = ROOT) -> tuple[list[dict], list[dict], list[dict]]:
     return controls, witnesses, metadata.get("out_of_scope", [])
 
 
-def link(path: str, line: int | None = None) -> str:
-    return "../" + path + (f"#L{line}" if line else "")
+def link(path: str) -> str:
+    return "../" + path
 
 
 def render_control_rows(controls: list[dict], witnesses: list[dict], commands: list[dict], phases: dict) -> list[str]:
@@ -446,7 +446,7 @@ def render_control_rows(controls: list[dict], witnesses: list[dict], commands: l
                   "no maintained witness resolved. The owner above retains the missing control."), ""]
         for witness in matching:
             for reference, nodes in witness["resolved"]:
-                lines += [f"- [{reference}]({link(reference.split('::', 1)[0], nodes[0]['line'])}) — "
+                lines += [f"- [{reference}]({link(reference.split('::', 1)[0])}) — "
                           f"{witness['scope']}. Evidence: {witness['adapter']}."]
                 if witness["kind"] == "procedure":
                     lines += ["  Selection: " + "; ".join(selection(witness, reference, nodes[0], commands, phases)) + "."]
@@ -476,7 +476,7 @@ def render_witness_identities(witnesses: list[dict], commands: list[dict], phase
                     if package := witness.get("package"):
                         manifest += " -p " + package
                     identity = f"cargo test --manifest-path {manifest} {target} {identity} -- --exact" + (" --ignored" if node["ignored"] else "")
-                lines += [f"- [`{identity}`]({link(reference.split('::', 1)[0], node['line'])})"]
+                lines += [f"- [`{identity}`]({link(reference.split('::', 1)[0])})"]
                 if witness["kind"] == "cargo":
                     constraints = re.findall(r"#!?\[(?:ignore|cfg)[^\]]*\]", node["cfg"])
                     if constraints:

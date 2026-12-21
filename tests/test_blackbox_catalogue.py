@@ -416,3 +416,19 @@ def test_runtime_integration_witness_uses_explicit_package_target(tmp_path, regi
     else:
         with pytest.raises(ValueError, match="unregistered Cargo target"):
             catalogue.validate_cargo_source(witness, tmp_path)
+
+
+def test_rendered_catalogue_omits_volatile_line_numbers_and_workflow_conditions(catalogue_root):
+    root = catalogue_root
+    first = catalogue.render(root)
+    assert "#L" not in first
+    assert "; condition `" not in first
+    # Shifting a test's line number or changing a workflow `if:` expression must
+    # not churn the generated coverage catalogue when test identities are unchanged.
+    target = root / "tests/blackbox/host/identity/test_named.py"
+    target.write_text("\n\n\n" + target.read_text())
+    workflow = root / ".github/workflows/test.yml"
+    workflow.write_text(
+        workflow.read_text().replace("  fixture:\n", "  fixture:\n    if: github.event_name == 'pull_request'\n")
+    )
+    assert catalogue.render(root) == first
