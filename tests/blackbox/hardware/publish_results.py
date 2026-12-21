@@ -136,7 +136,7 @@ def finish(directory: Path, code: int, cleanup: str, stage: str, reports: Path |
         attempt["inputs"] = {key: selection[key] for key in ("platform", "default_branch_head", "controller_revision",
                                                             "host_build_age_seconds", "host", "guest")}
         if reports is not None:
-            attempt["result"] = installed_result(reports, attempt["lane"], selection)
+            attempt["result"] = installed_result(reports, attempt["lane"], selection, attempt["controller_revision"])
         if attempt["lane"] == "vz":
             supervised = vz_outcome(directory, attempt)
             # Preserve a failed or incomplete observation from either owner.
@@ -199,14 +199,18 @@ def vz_outcome(directory: Path, attempt: dict) -> dict:
     return {"exit": code, "cleanup": record["cleanup"]}
 
 
-def installed_result(reports: Path, lane: str, selection: dict) -> dict:
+def installed_result(reports: Path, lane: str, selection: dict, controller_revision: str) -> dict:
+    # Admission pins the executing controller. The unchanged frozen selection
+    # records the controller that acquired the product and guest inputs.
+    if not isinstance(controller_revision, str) or re.fullmatch(r"[0-9a-f]{40}", controller_revision) is None:
+        raise ValueError("hardware attempt has no pinned controller revision")
     run = read_json(reports / "retained-run.json")
     if read_json(reports / "selection.json") != selection:
         raise ValueError("hardware result contains a different frozen input selection")
     installed = read_json(reports / "installed-inputs.json")
     sections = read_json(reports / "guest/installed-sections.json")
     if (run["lane"] != lane or run["finished_at"] is None or sections["lane"] != lane
-            or run["controller_dirty"] is not False or run["controller_revision"] != selection["controller_revision"]
+            or run["controller_dirty"] is not False or run["controller_revision"] != controller_revision
             or sections["source_revision"] != selection["host"]["source_revision"]
             or installed["host_source_revision"] != selection["host"]["source_revision"]
             or installed["profile"] != "production" or installed["platform"] != selection["platform"]):

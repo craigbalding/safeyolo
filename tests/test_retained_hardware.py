@@ -105,11 +105,93 @@ def test_hardware_collection_transfers_exact_publisher_inputs(tmp_path, lane):
         target = collected / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((source / name).read_bytes())
-    assert hardware.installed_result(collected, lane, selection)["complete"]
+    assert hardware.installed_result(collected, lane, selection, "d" * 40)["complete"]
     (collected / "guest/mounts/procedure.json").unlink()
-    result = hardware.installed_result(collected, lane, selection)
+    result = hardware.installed_result(collected, lane, selection, "d" * 40)
     assert not result["complete"]
     assert not result["execution"]["mounts"]["complete"]
+
+
+@pytest.mark.parametrize("lane", ["kvm", "vz"])
+@pytest.mark.parametrize("defect", [None, "controller", "dirty", "helper", "guest", "missing", "failed"])
+def test_reused_selection_keeps_the_executing_controller_bound(tmp_path, lane, defect):
+    reports, selection, data, save = make_hardware_reports(tmp_path, lane)
+    # Acquisition used another trusted controller; the admitted attempt is d.
+    selection["controller_revision"] = "b" * 40
+    data["selection.json"] = selection
+    if defect == "controller":
+        data["retained-run.json"]["controller_revision"] = "b" * 40
+    elif defect == "dirty":
+        data["retained-run.json"]["controller_dirty"] = True
+    elif defect == "helper":
+        data["installed-inputs.json"]["installed_files_sha256"]["assets/guest/safeyolo-guest"] = "f" * 64
+    elif defect == "guest":
+        data["installed-inputs.json"]["guest"]["archive"] = {"digest": "sha256:" + "f" * 64, "size": 10}
+    elif defect == "missing":
+        del data["guest/mounts/procedure.json"]
+        (reports / "guest/mounts/procedure.json").unlink()
+    elif defect == "failed":
+        data["retained-run.json"]["exit"] = 2
+        data["guest/installed-sections.json"]["sections"][0].update(exit=2, result="preparation_failure")
+    save()
+    frozen = (reports / "selection.json").read_bytes()
+    if defect in {"controller", "dirty", "helper", "guest"}:
+        with pytest.raises(ValueError):
+            hardware.installed_result(reports, lane, selection, "d" * 40)
+    else:
+        result = hardware.installed_result(reports, lane, selection, "d" * 40)
+        assert result["complete"] == (defect is None)
+        assert result["controller_revision"] == "d" * 40
+        assert result["product_revision"] == "c" * 40
+        if defect == "missing":
+            assert not result["execution"]["mounts"]["complete"]
+    assert (reports / "selection.json").read_bytes() == frozen
+    assert selection["controller_revision"] == "b" * 40
+
+
+@pytest.mark.parametrize("revision", [None, "", "moving-branch", "d" * 39])
+def test_hardware_result_requires_a_pinned_attempt_controller(hardware_reports, revision):
+    reports, selection, _data, _save = hardware_reports
+    with pytest.raises(ValueError, match="pinned controller"):
+        hardware.installed_result(reports, "kvm", selection, revision)
+
+
+def test_finish_preserves_reused_selection_and_failed_execution(hardware_reports, tmp_path, monkeypatch):
+    reports, selection, data, save = hardware_reports
+    selection.update(controller_revision="b" * 40, default_branch_head="c" * 40, host_build_age_seconds=10)
+    data["selection.json"] = selection
+    data["retained-run.json"]["exit"] = 2
+    data["guest/installed-sections.json"]["sections"][0].update(exit=2, result="preparation_failure")
+    del data["guest/mounts/procedure.json"]
+    (reports / "guest/mounts/procedure.json").unlink()
+    save()
+    directory = tmp_path / "attempt"
+    (directory / "inputs").mkdir(parents=True)
+    frozen = (reports / "selection.json").read_bytes()
+    (directory / "inputs/selection.json").write_bytes(frozen)
+    hardware.save(directory, {"run_id": "a" * 32, "lane": "kvm", "trigger": "on-demand",
+                              "controller_revision": "d" * 40, "started_at": "2026-10-17T09:00:00+00:00",
+                              "finished_at": None, "result": None, "inputs": None, "publication": None})
+    captured = []
+
+    class Publisher:
+        def comment(self, body, _comment_id):
+            captured.append(body)
+            return {"id": 1}
+
+    monkeypatch.setattr(hardware, "GitHubResults", Publisher)
+    assert hardware.finish(directory, 2, "verified", "run", reports) == 2
+    retained = hardware.read_json(directory / "attempt.json")
+    assert retained["exit"] == 2 and retained["cleanup"] == "verified"
+    assert retained["controller_revision"] == retained["result"]["controller_revision"] == "d" * 40
+    assert retained["inputs"]["controller_revision"] == "b" * 40
+    assert not retained["result"]["complete"]
+    assert not retained["result"]["execution"]["mounts"]["complete"]
+    assert retained["result"]["sections"][0]["result"] == "preparation_failure"
+    assert (directory / "inputs/selection.json").read_bytes() == frozen
+    assert captured and json.loads(captured[0].split("```json\n", 1)[1].split("\n```", 1)[0]) == {
+        key: retained[key] for key in ("run_id", "lane", "trigger", "controller_revision", "started_at",
+                                     "finished_at", "exit", "cleanup", "stage", "inputs", "result")}
 
 
 @pytest.mark.parametrize("defect", [None, "partial", "cleanup", "failed", "source", "selection", "helper", "private"])
@@ -133,9 +215,9 @@ def test_public_projection_preserves_failures_and_artifact_attribution(hardware_
     save()
     if defect in {"source", "selection", "helper"}:
         with pytest.raises(ValueError):
-            hardware.installed_result(reports, "kvm", selection)
+            hardware.installed_result(reports, "kvm", selection, "d" * 40)
     else:
-        result = hardware.installed_result(reports, "kvm", selection)
+        result = hardware.installed_result(reports, "kvm", selection, "d" * 40)
         assert result["complete"] == (defect in {None, "private"})
         assert "private-marker" not in json.dumps(result)
         assert result["product_revision"] == "c" * 40
@@ -171,7 +253,7 @@ def test_hardware_cannot_publish_complete_from_section_exit_alone(hardware_repor
     else:
         report["tests"][node][defect] = "failed"
     save()
-    result = hardware.installed_result(reports, "kvm", selection)
+    result = hardware.installed_result(reports, "kvm", selection, "d" * 40)
     assert not result["complete"]
     assert any(not section["complete"] for section in result["execution"].values())
 
@@ -769,20 +851,34 @@ def test_vz_wrong_birth_never_signals_a_foreign_process():
             foreign.wait(timeout=5)
 
 
-@pytest.mark.parametrize("defect", ["stale-path", "reused-birth"])
+@pytest.mark.parametrize("defect", ["stale-path", "reused-birth", "exited", "unreadable-birth"])
 def test_vz_ownership_is_rechecked_before_a_discovered_pid_is_retained(monkeypatch, defect):
     snapshots = iter([{10: 1, 30: 10}, {10: 1, 30: 77}])
     monkeypatch.setattr(watchdog, "process_parents", lambda: next(snapshots))
     monkeypatch.setattr(watchdog, "owned_paths", lambda _roots: {30})
-    tokens = iter(["prior", "prior", "reused"])
-    monkeypatch.setattr(watchdog, "birth", lambda pid: "leader" if pid == 10 else
-                        next(tokens) if defect == "reused-birth" else "foreign")
+    final = {"reused-birth": "reused", "exited": None, "unreadable-birth": RuntimeError("controlled unreadable birth")}
+    tokens = iter(["prior", "prior", final.get(defect)])
+
+    def birth(pid):
+        if pid == 10:
+            return "leader"
+        if defect == "stale-path":
+            return "foreign"
+        token = next(tokens)
+        if isinstance(token, RuntimeError):
+            raise token
+        return token
+
+    monkeypatch.setattr(watchdog, "birth", birth)
     monkeypatch.setattr(watchdog, "process_arguments", lambda pid:
-                        ["/owned/run/source/control.py"] if pid == 10 or defect == "reused-birth" else ["/foreign/run"])
+                        ["/owned/run/source/control.py"] if pid == 10 or defect != "stale-path" else ["/foreign/run"])
     record = {"work": "/owned/run", "states": "/owned/state", "processes": [],
               "child": {"pid": 10, "start_token": "leader"}}
     if defect == "reused-birth":
         with pytest.raises(RuntimeError, match="birth changed during ownership"):
+            watchdog.inspect_owned(record)
+    elif defect == "unreadable-birth":
+        with pytest.raises(RuntimeError, match="controlled unreadable birth"):
             watchdog.inspect_owned(record)
     else:
         assert watchdog.inspect_owned(record) == [{"pid": 10, "start_token": "leader"}]
@@ -942,6 +1038,30 @@ def test_account_inspection_preserves_foreign_processes_and_reports_unknowns(mon
     monkeypatch.setattr(macos, "process_argv", lambda _pid: (_ for _ in ()).throw(PermissionError("controlled denial")))
     with pytest.raises(PermissionError):
         macos.owned_account_processes(502, ["/owned/run"])
+
+
+@pytest.mark.parametrize("operation", ["size query", "argument read"])
+@pytest.mark.parametrize("error", [errno.EINVAL, errno.EIO, errno.EPERM, errno.ESRCH])
+def test_macos_argv_failure_names_the_pid_and_operation(monkeypatch, operation, error):
+    def sysctl(mib, count, data, size, _new, _length):
+        assert list(mib) == [1, 49, 321] and count == 3
+        if data is None and operation == "argument read":
+            size._obj.value = 64
+            return 0
+        macos.ctypes.set_errno(error)
+        return -1
+
+    monkeypatch.setattr(macos.ctypes, "CDLL", lambda *_args, **_kwargs: Namespace(sysctl=sysctl))
+    with pytest.raises(OSError, match=f"KERN_PROCARGS2 {operation} for PID 321") as failure:
+        macos.process_argv(321)
+    assert failure.value.errno == error
+    monkeypatch.setattr(macos, "account_pids", lambda _uid: [321])
+    monkeypatch.setattr(macos.os, "getpid", lambda: 999)
+    if error == errno.ESRCH:
+        assert macos.owned_account_processes(502, ["/owned/run"]) == []
+    else:
+        with pytest.raises(OSError, match=f"PID 321.*{os.strerror(error)}"):
+            macos.owned_account_processes(502, ["/owned/run"])
 
 
 @pytest.mark.parametrize(("ownership", "held_lock"), [

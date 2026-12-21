@@ -163,7 +163,10 @@ def inspect_owned(record: dict) -> list[dict]:
         arguments = process_arguments(pid)
         if arguments is None:
             continue
-        if birth(pid) != token:
+        current_token = birth(pid)
+        if current_token is None:
+            continue  # Native inspection proved this process exited during its argv read.
+        if current_token != token:
             raise RuntimeError("Process birth changed during ownership inspection")
         owned_child = (pid in descendants and identities[pid] == token) or (pid, token) in retained
         # A new SSH observer names the attempt but is outside its runtime.
