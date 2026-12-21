@@ -92,7 +92,7 @@ def test_discovery_and_rpc_errors(adapter):
         "set_work_requirements", "select_work_review", "select_work_context", "decide_work_acceptance", "read_work_actions", "receive_work_action",
         "import_github_work", "read_github_work",
         "support_grants", "support_operation", "read_support_operation",
-        "diagnostic_evidence", "request_diagnostic_access", "query_diagnostic_evidence",
+        "diagnostic_evidence", "request_diagnostic_access", "query_diagnostic_evidence", "read_diagnostic_artifact",
         "request_policy_snapshot", "read_policy_snapshot", "discover_policy_capabilities",
         "validate_policy_capability", "observe_support_capability", "assess_policy",
         "submit_policy_change", "read_policy_change",

@@ -34,8 +34,13 @@ pub(crate) fn disclosure_effect(scope: &Scope) -> String {
             )
         }
     }).unwrap_or_default();
+    let incidents_effect = if scope.incidents {
+        " Retained VZ incidents disclose raw console, kernel, process/mount context and helper evidence for the selected outer VM. Evidence can contain credentials and data from every nested worker in that VM. Runtime inspection alone does not grant this evidence. Disclosure grants no recovery action."
+    } else {
+        ""
+    };
     format!(
-        "Read only the selected local diagnostic subjects, sources and historical range.{traffic_effect} A snapshot freezes one bounded collection; retained results expire after seven days. Temporary and until-revoked access may include future records only when selected. Every read checks current host-held authority. No room send, policy change, lifecycle or guest administration permission is added. Already disclosed bytes cannot be recalled. Narrow or revoke through this owner's existing support grant controls."
+        "Read only the selected local diagnostic subjects, sources and historical range.{traffic_effect} A snapshot freezes one bounded collection; retained results expire after seven days. Temporary and until-revoked access may include future records only when selected. Every read checks current host-held authority. No room send, policy change, lifecycle or guest administration permission is added. Already disclosed bytes cannot be recalled.{incidents_effect} Narrow or revoke through this owner's existing support grant controls."
     )
 }
 
@@ -336,6 +341,7 @@ pub(crate) fn is_subset(selected: &Scope, original: &Scope) -> bool {
         })
         && (!selected.audit || original.audit)
         && (!selected.runtime || original.runtime)
+        && (!selected.incidents || original.incidents)
         && (!selected.history.future || original.history.future)
         && expiry_subset(
             selected.history.until.as_deref(),
@@ -456,6 +462,7 @@ mod traffic_tests {
         let scope = |traffic| Scope {
             audit: false,
             runtime: false,
+            incidents: false,
             rooms: vec![],
             system_categories: vec![],
             history: History {
