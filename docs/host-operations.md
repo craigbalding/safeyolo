@@ -711,7 +711,14 @@ receipt identifies inputs and output bytes; it does not certify their behavior.
 For worker use, stage `contrib/cargo-managed.sh` as `cargo` and keep
 `cargo-managed.py` beside the existing `host-operation.py` helper. Set
 `SAFEYOLO_CARGO_CLIENT` to the staged Python client if it is outside the installed
-skill. Configure these values once for the selected worker route:
+skill. To give direct Rust commands the managed-service instruction, stage the
+same shell wrapper as `rustc`, `rustdoc` and `rust-lld` in the worker's first
+command search directory. These entry points print the service instruction and
+exit with status 69 without starting a compiler, linker or gateway request.
+Keep the existing Cargo route and its formatting and inspection tools. These
+command entry points do not restrict general shell use, guest administration
+or independent execution of returned binaries. They do not govern tools invoked
+through other paths. Configure these values once for the selected worker route:
 
 | Worker environment | Meaning |
 |---|---|
