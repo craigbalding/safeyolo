@@ -880,9 +880,7 @@ def proxy_library_check(key: str) -> dict:
     name = ("Test the changed macOS proxy dependency closure" if key == "macos-pr" else
             "Test the affected proxy library" if key == "policy-control" else
             "Test the affected proxy library after a shared build")
-    config = ("--config profile.release.package.safeyolo-proxy-runtime.opt-level=0 "
-              if key == "focused-pr-rust-tests" else "")
-    command = f"scripts/cargo_with_space.sh test --release --locked {config}--manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib"
+    command = "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib"
     guard = "needs.native-changes.outputs.proxy_dependency_tests == 'true'"
     return {
         "name": name, "if": "steps.proof.outputs.reused != 'true' && " + guard if key == "policy-control" else guard,
