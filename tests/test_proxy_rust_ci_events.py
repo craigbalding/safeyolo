@@ -1834,9 +1834,11 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
         )
         assert names.index("Build the Python-free target archive") < names.index(save["name"])
     else:
+        # Moving the accounting producer keeps its existing workspace cache.
+        cache_job = "focused-pr-accounting" if job_name == "focused-pr-accounting-build" else "${{ github.job }}"
         assert restore_keys[0] == (
             f"native-{'linux' if platform == 'Linux' else 'macos'}-"
-            "${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-"
+            + cache_job + "-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-"
         )
     assert "cache-primary-key" in save["with"]["key"]
     # An earlier failed check must still save useful compiler outputs; a skipped
