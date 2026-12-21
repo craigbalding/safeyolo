@@ -36,6 +36,7 @@ INPUT_PRODUCER_JOB_NAMES = {
         "focused-pr": ("Native platform validation (Ubuntu)",),
         "focused-pr-build": ("Build native Linux inputs (Ubuntu)",),
         "macos-pr": ("Relevant macOS platform checks",),
+        "macos-pr-build": ("Native macOS host and Coord contracts",),
         "policy-control": ("Affected proxy control contracts",),
         "project-contracts": ("Project contracts",),
         "coord-client": ("Coord client contracts (ubuntu-24.04)", "Coord client contracts (macos-latest)"),

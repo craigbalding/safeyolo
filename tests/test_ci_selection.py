@@ -452,7 +452,7 @@ def test_general_quick_reuse_skips_preparation_and_preserves_other_checks(event,
 def native_producers(native, event, selector_failed=False, *, recheck_result="skipped", recheck_reuse="",
                      cancelled=False, action="synchronize", rechecks=None,
                      macos_result="skipped", macos_coord_proof="", recheck_macos_coord="", head="candidate-head",
-                     policy_proxy=False, include_linux_lanes=False, build_result="success"):
+                     policy_proxy=False, include_linux_lanes=False, include_macos_lanes=False, build_result="success"):
     admitted = []
     jobs = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]
     native = native_schedule_outputs(native)
@@ -461,6 +461,8 @@ def native_producers(native, event, selector_failed=False, *, recheck_result="sk
         if name == "native-changes":
             continue
         if not include_linux_lanes and name in select_ci_checks.LINUX_VALIDATION_LANE_JOBS:
+            continue
+        if not include_macos_lanes and name in select_ci_checks.MACOS_VALIDATION_LANE_JOBS:
             continue
         condition = job["if"]
         dependencies = job.get("needs", [])
@@ -621,9 +623,11 @@ def test_macos_coord_fallback_reuses_only_qualified_mac_proof(qualified, complet
                                    "skipped library", "ignored library failure", "proof before bootstrap"])
 def test_macos_coord_shared_inputs_keep_the_fallback_on_mismatch(change):
     workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
-    primary = workflow["jobs"]["macos-pr"]
+    primary = workflow["jobs"]["macos-pr-build"]
+    runtime_job = workflow["jobs"]["macos-pr-runtime-tests"]
     steps = {step.get("name"): step for step in primary["steps"]}
-    library = steps["Test the changed macOS proxy dependency closure"]
+    runtime_steps = {step.get("name"): step for step in runtime_job["steps"]}
+    library = runtime_steps["Test the changed macOS proxy dependency closure"]
     if change == "absent":
         del workflow["jobs"]["macos-pr"]
     elif change == "runner":
@@ -649,7 +653,7 @@ def test_macos_coord_shared_inputs_keep_the_fallback_on_mismatch(change):
     elif change == "policy":
         steps["Test the affected policy implementation alongside Coord on macOS"]["if"] = "false"
     elif change == "missing library":
-        primary["steps"].remove(library)
+        runtime_job["steps"].remove(library)
     elif change == "skipped library":
         library["if"] = "false"
     elif change == "ignored library failure":
@@ -667,7 +671,7 @@ def test_macos_coord_proof_command_records_only_its_matching_git_source(history,
     root, _ = history
     workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
     if not matching:
-        workflow["jobs"]["macos-pr"]["env"]["RUSTFLAGS"] = "different flags"
+        workflow["jobs"]["macos-pr-build"]["env"]["RUSTFLAGS"] = "different flags"
     path = root / ".github/workflows/proxy-rust.yml"
     path.parent.mkdir(parents=True)
     path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
@@ -682,7 +686,7 @@ def test_macos_coord_proof_command_records_only_its_matching_git_source(history,
     uv.write_text('#!/bin/sh\nset -e\nshift 3\nexec "$PROOF_PYTHON" "$@"\n')
     uv.chmod(0o755)
     output = root / ".git/proof"
-    proof = next(step for step in workflow["jobs"]["macos-pr"]["steps"] if step.get("id") == "coord-proof")
+    proof = next(step for step in workflow["jobs"]["macos-pr-build"]["steps"] if step.get("id") == "coord-proof")
     subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", proof["run"]], cwd=root, check=True,
                    capture_output=True, text=True,
                    env=dict(os.environ, PATH=str(commands) + os.pathsep + os.environ["PATH"],
@@ -699,12 +703,13 @@ def test_shared_macos_workflow_selects_the_transferred_library_and_platform_proo
     current = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
     before = copy.deepcopy(current)
     transferred = {step["name"] for step in select_ci_checks.macos_coord_steps(before["jobs"]["coord-client"])}
-    primary = before["jobs"]["macos-pr"]
+    primary = before["jobs"]["macos-pr-build"]
     primary["steps"] = [step for step in primary["steps"] if step.get("name") not in transferred]
     primary.pop("outputs")
     if not base_library:
-        primary["steps"] = [step for step in primary["steps"] if step.get("name") != "Test the changed macOS proxy dependency closure"]
-        for step in primary["steps"]:
+        runtime_job = before["jobs"]["macos-pr-runtime-tests"]
+        runtime_job["steps"] = [step for step in runtime_job["steps"] if step.get("name") != "Test the changed macOS proxy dependency closure"]
+        for step in runtime_job["steps"]:
             if step.get("name") in {"Install the pinned Rust toolchain", "Restore Rust dependency cache",
                                     "Restore macOS workspace outputs", "Enable macOS incremental compilation"}:
                 step["if"] = "needs.native-changes.outputs.rust == 'true'"
@@ -727,9 +732,9 @@ def test_shared_macos_workflow_selects_the_transferred_library_and_platform_proo
     git(root, "commit", "-qm", "separate Mac producer base")
     base = git(root, "rev-parse", "HEAD")
     if with_unknown == "step":
-        current["jobs"]["macos-pr"]["steps"].append({"name": "Unclassified Mac probe", "run": "false"})
+        current["jobs"]["macos-pr-build"]["steps"].append({"name": "Unclassified Mac probe", "run": "false"})
     elif with_unknown == "output":
-        current["jobs"]["macos-pr"]["outputs"]["unclassified"] = "${{ steps.unclassified.outputs.value }}"
+        current["jobs"]["macos-pr-build"]["outputs"]["unclassified"] = "${{ steps.unclassified.outputs.value }}"
     path.write_text(yaml.dump(current, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
     git(root, "commit", "-qm", "shared Mac producer and fallback")
@@ -751,10 +756,10 @@ def test_macos_transfer_validation_preserves_its_input_recipe():
     jobs = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]
     steps = select_ci_checks.macos_coord_steps(jobs["coord-client-macos"])
     retained = copy.deepcopy(steps)
-    primary = jobs["macos-pr"]
+    primary = jobs["macos-pr-build"]
     before = primary | {"steps": [step for step in primary["steps"] if step not in steps]}
     for _ in range(2):
-        select_ci_checks.validate_added_native_steps("macos-pr", before, primary, steps)
+        select_ci_checks.validate_added_native_steps("macos-pr-build", before, primary, steps)
         assert steps == retained
 
 
@@ -2155,7 +2160,7 @@ def test_shared_native_build_keeps_direct_affected_checks(history, path, check):
     else:
         assert selected["macos"] == "true"
         assert "cli/tests/test_coord_mcp_adapter.py" in affected["run"]
-        macos = next(step for step in jobs["macos-pr"]["steps"]
+        macos = next(step for step in jobs["macos-pr-build"]["steps"]
                      if step.get("name") == "Test affected Coord and direct MCP contracts on macOS")
         assert macos["if"] == "needs.native-changes.outputs.coord_tests == 'true'"
         assert "cli/tests/test_coord_mcp_adapter.py" in macos["run"]
@@ -3723,7 +3728,7 @@ def test_native_admission_additions_preserve_other_triggers(history, event, chan
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("job_key", ["focused-pr-runtime-tests", "macos-pr"])
+@pytest.mark.parametrize("job_key", ["focused-pr-runtime-tests", "macos-pr-runtime-tests"])
 @pytest.mark.parametrize("change", ["checks", "native-source", "unknown-command", "unknown-guard", "unknown-topology"])
 def test_proxy_dependency_workflow_checks_select_their_actual_consumers(history, event, job_key, change):
     root, _ = history
@@ -3737,7 +3742,7 @@ def test_proxy_dependency_workflow_checks_select_their_actual_consumers(history,
     job["steps"] = [step for step in job["steps"] if step.get("name") != name]
     setup = {"Install the pinned Rust toolchain", "Restore Rust dependency cache",
              "Restore macOS workspace outputs", "Enable macOS incremental compilation"}
-    if job_key == "macos-pr":
+    if job_key == "macos-pr-runtime-tests":
         for step in job["steps"]:
             if step.get("name") in setup:
                 step["if"] = "needs.native-changes.outputs.rust == 'true'"
@@ -5294,6 +5299,52 @@ def test_ubuntu_lane_split_workflow_transition_selects_full_native_checks(histor
     git(root, "commit", "-qm", "split ubuntu validation into parallel lanes and gate")
     selected = run_native(root, base, event)
     assert all(selected[flag] == "true" for flag in select_ci_checks.FULL_NATIVE_CHECKS)
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("selection,expected_lanes", [
+    ({"macos": "true", "rust": "true", "proxy_dependency_tests": "true"},
+     set(select_ci_checks.MACOS_VALIDATION_LANE_JOBS) | {"macos-pr"}),
+    ({"macos": "true", "rust": "true"}, {"macos-pr-build", "macos-pr"}),
+    ({"macos": "true"}, {"macos-pr-build", "macos-pr"}),
+    ({"macos": "true", "proxy_dependency_tests": "true", "reuse_macos": "true"}, set()),
+])
+def test_macos_parallel_lanes_admit_only_required_work(event, selection, expected_lanes):
+    admitted = {
+        job for job in native_producers(selection, event, include_macos_lanes=True)
+        if job in select_ci_checks.MACOS_VALIDATION_JOBS
+    }
+    assert admitted == expected_lanes
+    assert not (set(select_ci_checks.MACOS_VALIDATION_JOBS) & set(
+        native_producers(selection, event, cancelled=True, include_macos_lanes=True)
+    ))
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+def test_macos_lane_split_workflow_transition_selects_full_native_checks(history, event):
+    root, _ = history
+    path = root / ".github/workflows/proxy-rust.yml"
+    path.parent.mkdir(parents=True)
+    current = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
+    before = copy.deepcopy(current)
+    for lane in select_ci_checks.MACOS_VALIDATION_LANE_JOBS:
+        before["jobs"].pop(lane)
+    before["jobs"]["macos-pr"] = {
+        "name": "Relevant macOS platform checks",
+        "needs": ["native-changes", "recheck-macos"],
+        "runs-on": "macos-latest",
+        "steps": [{"name": "Verify the native socket relay", "run": "true"}],
+    }
+    path.write_text(yaml.dump(before, Dumper=WORKFLOW_DUMPER, sort_keys=False))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "monolithic macos validation job")
+    base = git(root, "rev-parse", "HEAD")
+    path.write_text(yaml.dump(current, Dumper=WORKFLOW_DUMPER, sort_keys=False))
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "split macos validation into parallel lanes and gate")
+    selected = run_native(root, base, event)
+    assert all(selected[flag] == "true" for flag in select_ci_checks.FULL_NATIVE_CHECKS)
+    assert selected["proxy_dependency_tests"] == "true"
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
