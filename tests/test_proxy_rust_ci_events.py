@@ -1839,7 +1839,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert "install.sh" not in runs and "bootstrap" not in runs
 
 
-@pytest.mark.parametrize("job_name", ["macos-pr-build", "macos-pr-runtime-tests", "contracts", "focused-pr-build", "focused-pr-rust-tests", "focused-pr-runtime-tests", "focused-pr-component-tests", "focused-pr-accounting-build", "host-executor"])
+@pytest.mark.parametrize("job_name", ["macos-pr-build", "macos-pr-runtime-tests", "contracts", "focused-pr-build", "focused-pr-rust-tests", "focused-pr-accounting-build", "host-executor"])
 def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, job_name):
     executor = job_name == "host-executor"
     workflow = executor_workflow() if executor else rust_workflow()
@@ -1862,7 +1862,7 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
     assert prune["if"] == save["if"]
     target = '"$CARGO_TARGET_DIR"' if executor else "proxy/target"
     host_adapter_target = ["jobs/hyperlight-host/target"] if job_name == "contracts" else []
-    shared_targets = (["proxy/target"] if job_name in {"focused-pr-accounting-build", "focused-pr-rust-tests", "focused-pr-runtime-tests"}
+    shared_targets = (["proxy/target"] if job_name in {"focused-pr-accounting-build", "focused-pr-rust-tests"}
                       else ["proxy/target", "guest/command/target", *host_adapter_target])
     assert prune["run"].splitlines() == [
         "python3 scripts/prune_ci_cargo_cache.py " + (
@@ -2063,13 +2063,20 @@ def test_executor_archive_receives_the_available_cpus(tmp_path, runner_os, cpus,
 
 
 @pytest.mark.parametrize("build_jobs", [None, "2"])
-def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tmp_path, build_jobs):
-    steps = rust_workflow()["jobs"]["focused-pr-build"]["steps"]
+@pytest.mark.parametrize("job_name", ["focused-pr-build", "focused-pr-runtime-tests", "focused-pr-component-tests"])
+def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tmp_path, build_jobs, job_name):
+    steps = rust_workflow()["jobs"][job_name]["steps"]
     cache = next(step for step in steps if step.get("name") == "Restore Rust dependency cache")
     enable = next(step for step in steps if step.get("name") == "Record runner resources and enable incremental compilation")
     compile_step = next(step for step in steps if "cargo_with_space.sh" in step.get("run", ""))
     assert steps.index(cache) < steps.index(enable) < steps.index(compile_step)
     assert enable["if"] == cache["if"]
+    if job_name != "focused-pr-build":
+        assert cache["with"].get("cache-targets", True) is True
+        assert cache["with"]["cache-on-failure"] is True
+        assert not any("actions/cache/" in step.get("uses", "") for step in steps)
+        assert not any("linux_rust_cache" in str(step) or "cargo_cache_source_times.py" in step.get("run", "")
+                       or "prune_ci_cargo_cache.py" in step.get("run", "") for step in steps)
     environment = tmp_path / "job-env"
     environment.write_text("CARGO_INCREMENTAL=0\n")
     process_environment = dict(os.environ, GITHUB_ENV=str(environment), RUNNER_TEMP=str(tmp_path),
