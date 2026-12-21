@@ -12,7 +12,7 @@ use std::{
 use tokio::signal::unix::{SignalKind, signal};
 
 const SESSION_PREFIX: &str = ".safeyolo-troubleshoot-";
-const GUEST_HELPER: &str = include_str!("../../../guest/command/investigate");
+const GUEST_HELPER: &str = include_str!("../../../guest/command/src/investigate");
 
 const INVESTIGATE: &str = "/safeyolo/investigate";
 const INVESTIGATION_GUIDE: &str = include_str!(
