@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_focused_guest_tests_finish_before_helper_staging():
     workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
     build_steps = workflow["jobs"]["focused-pr-build"]["steps"]
-    test_steps = workflow["jobs"]["focused-pr-rust-tests"]["steps"]
+    test_steps = workflow["jobs"]["focused-pr-component-tests"]["steps"]
     staging = next(step for step in build_steps if step.get("id") == "linux_guest_inputs")
     assert staging["if"] == "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'"
     # Guest GNU tests run in their own isolated runner so they never overwrite
