@@ -823,6 +823,7 @@ impl Target {
         normalized.expected_assessment_sha256 = Some(assessment_sha256.clone());
         Ok(Prepared {
             file_roots: op.execution.filesystem.write.clone(),
+            work_link_sha256: authorized.request.work_link_sha256.clone(),
             invocation: normalized,
             revisions: authorized.revisions.clone(),
             limits,

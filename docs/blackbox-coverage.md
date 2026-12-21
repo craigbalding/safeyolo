@@ -635,6 +635,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-readiness-py).
 - [tests/proxy_contracts/test_first_agent_launch.py](../tests/proxy_contracts/test_first_agent_launch.py) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-first-agent-launch-py).
+- [tests/proxy_contracts/test_client_setup.py](../tests/proxy_contracts/test_client_setup.py) — Native setup helper; Linux/macOS; no guest boot or provider request. Evidence: Owned installer subprocesses; actual output, exit and signal behavior.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-client-setup-py).
 - [tests/blackbox/host/lifecycle/test_home_persistence.py](../tests/blackbox/host/lifecycle/test_home_persistence.py) — Installed host with real guest; Linux/macOS; user/root parameter cases. Evidence: Real guest; owned live listener where selected.
   Exact identities: [source inventory](#witness-tests-blackbox-host-lifecycle-test-home-persistence-py).
 - [tests/blackbox/host/lifecycle/test_token_lifecycle.py](../tests/blackbox/host/lifecycle/test_token_lifecycle.py) — Installed host with real guest; Linux/macOS; user/root parameter cases. Evidence: Real guest; owned live listener where selected.
@@ -1335,6 +1337,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-readiness-py).
 - [tests/proxy_contracts/test_first_agent_launch.py](../tests/proxy_contracts/test_first_agent_launch.py) — Native process; Linux/macOS; host identity. Evidence: Owned HTTP origins; real native executable.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-first-agent-launch-py).
+- [tests/proxy_contracts/test_client_setup.py](../tests/proxy_contracts/test_client_setup.py) — Native setup helper; Linux/macOS; no guest boot or provider request. Evidence: Owned installer subprocesses; actual output, exit and signal behavior.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-client-setup-py).
 - [tests/blackbox/host/native/test_installed_native.py](../tests/blackbox/host/native/test_installed_native.py) — Installed host proxy; Linux/macOS; host identity. Evidence: Real selected native executable and owned origin.
   Exact identities: [source inventory](#witness-tests-blackbox-host-native-test-installed-native-py).
 - [tests/blackbox/installed_ingress.py::main](../tests/blackbox/installed_ingress.py) — Installed driver; actual backend and identities recorded in its own report. Evidence: Real installed process/guest where the driver boots one; owned endpoints; no assertion that manual execution recurs.
@@ -1551,6 +1555,7 @@ Selection: [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
 Selection: ignored by default.
 
 - [`cargo test --manifest-path host-executor/Cargo.toml --test unix_native installed_enrolment_runs_inspection_and_staging_and_recovers_preparation -- --exact --ignored`](../host-executor/tests/unix_native.rs) — `#![cfg(unix)]`; `#[ignore = "requires a native host; Linux needs bubblewrap and an owned memory/pids delegation"]`
+- [`cargo test --manifest-path host-executor/Cargo.toml --test unix_native installed_diagnostic_grants_expire_and_standing_grants_follow_the_agent -- --exact --ignored`](../host-executor/tests/unix_native.rs) — `#![cfg(unix)]`; `#[cfg(target_os = "linux")]`; `#[ignore = "requires the native Linux fixture with bubblewrap and delegated cgroup v2"]`
 Selection: manual `native-authority --suite host-execution` (prepared installed executor, probe and owned service); ignored by default.
 
 - [`cargo test --manifest-path host-executor/Cargo.toml --test unix_native installed_catalogue_adoption_persists_and_stale_preparation_cannot_launch -- --exact --ignored`](../host-executor/tests/unix_native.rs) — `#![cfg(unix)]`; `#[ignore = "requires the existing native Unix fixture and prepared probe or C compiler"]`
@@ -1663,6 +1668,11 @@ Selection: manual native phase `host-execution` (named execution receipt; ignore
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::task_action_check_binds_canonical_task_and_bounds_unavailable_reconsideration -- --exact`](../proxy/src/host_execution/gateway/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::https_target_identity_precedes_signed_dispatch_and_keeps_native_receipts -- --exact`](../proxy/src/host_execution/gateway/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::shared_review_assesses_unannotated_native_authority_without_dispatch -- --exact`](../proxy/src/host_execution/gateway/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::protocol_receipt_delivery_recovers_after_claim_completion_and_read_only_access -- --exact`](../proxy/src/host_execution/gateway/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::protocol_receipt_preserves_target_when_claim_ends_before_delivery -- --exact`](../proxy/src/host_execution/gateway/tests.rs)
+Selection: manual native phase `host-execution` (named execution receipt; ignored cases remain incomplete); ignored by default.
+
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib host_execution::gateway::tests::host_receipts_deliver_to_optional_work_without_relinking -- --exact --ignored`](../proxy/src/host_execution/gateway/tests.rs) — `#[ignore = "requires the disposable Linux VM host executor and a delegated cgroup"]`
 
 <a id="witness-proxy-src-host-execution-gateway-task-action-tests-rs"></a>
 ### [`proxy/src/host_execution/gateway/task_action_tests.rs`](../proxy/src/host_execution/gateway/task_action_tests.rs)
@@ -2482,6 +2492,16 @@ Selection: phase `proxy` (host); [focused-pr-installed-contracts](../.github/wor
 - [`tests/proxy_contracts/test_first_agent_launch.py::test_credential_selection_retains_its_authority_and_rechecks_policy`](../tests/proxy_contracts/test_first_agent_launch.py)
 - [`tests/proxy_contracts/test_first_agent_launch.py::test_direct_credential_decision_keeps_the_selected_destination`](../tests/proxy_contracts/test_first_agent_launch.py)
 - [`tests/proxy_contracts/test_first_agent_launch.py::test_credential_policy_write_cannot_bypass_canonical_approval`](../tests/proxy_contracts/test_first_agent_launch.py)
+
+<a id="witness-tests-proxy-contracts-test-client-setup-py"></a>
+### [`tests/proxy_contracts/test_client_setup.py`](../tests/proxy_contracts/test_client_setup.py)
+
+Selection: phase `proxy` (host); [focused-pr-installed-contracts](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
+
+- [`tests/proxy_contracts/test_client_setup.py::test_setup_reports_immediately_and_during_a_quiet_download`](../tests/proxy_contracts/test_client_setup.py)
+- [`tests/proxy_contracts/test_client_setup.py::test_failed_stage_has_recovery_without_secret_output_or_false_readiness`](../tests/proxy_contracts/test_client_setup.py)
+- [`tests/proxy_contracts/test_client_setup.py::test_interrupted_setup_stops_its_children_and_preserves_retry_inputs`](../tests/proxy_contracts/test_client_setup.py)
+- [`tests/proxy_contracts/test_client_setup.py::test_unknown_setup_stage_cannot_execute_a_command`](../tests/proxy_contracts/test_client_setup.py)
 
 <a id="witness-tests-proxy-contracts-test-gateway-provider-py"></a>
 ### [`tests/proxy_contracts/test_gateway_provider.py`](../tests/proxy_contracts/test_gateway_provider.py)

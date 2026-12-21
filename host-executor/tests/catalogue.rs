@@ -119,6 +119,7 @@ fn request(target: &Target, action: Action, id: &str) -> Request {
                 .unwrap(),
         ),
         action,
+        work_link_sha256: None,
         untrusted_rationale: String::new(),
     }
 }

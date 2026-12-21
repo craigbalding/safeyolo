@@ -28,12 +28,18 @@ mod writes;
 struct TcpAccess {
     connect: bool,
     listen: bool,
+    ordinary_outbound: bool,
 }
 
 impl TcpAccess {
     fn selected(operation: &Operation) -> Self {
+        let ordinary_outbound = operation
+            .execution
+            .broader
+            .contains(&BroaderBound::LinuxOrdinaryOutbound);
         Self {
-            connect: !operation.execution.network.destinations.is_empty(),
+            connect: ordinary_outbound,
+            ordinary_outbound,
             listen: !operation.execution.network.listeners.is_empty(),
         }
     }
@@ -55,6 +61,12 @@ pub(crate) fn network_enforcement(operation: &Operation) -> Vec<String> {
         } else {
             "Disconnected network namespace; only the fixed trusted OS client's Unix service channel is permitted.".into()
         }];
+    }
+    if tcp.ordinary_outbound {
+        return vec![
+            "TCP, UDP and ping · Any reachable destination".into(),
+            "Shares the host network namespace, including host-local services. No TCP listen or accept, raw sockets or Unix sockets. UDP clients can receive datagrams on their automatically assigned local port.".into(),
+        ];
     }
     vec![
         format!("TCP connect={}, listen/accept={}; IPv4/IPv6 stream sockets only. Destinations do not confer listen/accept permission, and listeners do not confer connect permission.", tcp.connect, tcp.listen),
@@ -315,7 +327,9 @@ impl LinuxRuntime {
                 || execution.broader.iter().all(|b| {
                     matches!(
                         b,
-                        BroaderBound::NetworkIpc | BroaderBound::ProcessVisibility
+                        BroaderBound::NetworkIpc
+                            | BroaderBound::LinuxOrdinaryOutbound
+                            | BroaderBound::ProcessVisibility
                     )
                 }),
             RefusalCode::Unavailable,
@@ -331,15 +345,45 @@ impl LinuxRuntime {
                 .network
                 .destinations
                 .iter()
-                .all(|d| matches!(d.transport, NetworkTransport::Tcp))
+                .all(|d| matches!(d.transport, NetworkTransport::Tcp | NetworkTransport::Udp))
                 && execution
                     .network
                     .listeners
                     .iter()
                     .all(|l| matches!(l.transport, NetworkTransport::Tcp)),
             RefusalCode::Unavailable,
-            "this Linux network profile supports TCP; UDP scope enforcement is unavailable",
+            "Linux destination entries support TCP/UDP; self-bound listeners use TCP",
         )?;
+        require(
+            execution.network.destinations.is_empty() || tcp.ordinary_outbound,
+            RefusalCode::Unavailable,
+            "select linux_ordinary_outbound for Linux outbound networking; destination entries describe intent",
+        )?;
+        if tcp.ordinary_outbound {
+            require(
+                !tcp.listen
+                    && execution.network.listener_handoff.is_none()
+                    && !endpoint
+                    && !service,
+                RefusalCode::Unavailable,
+                "ordinary outbound is a separate profile from listeners and fixed service helpers",
+            )?;
+            for (family, protocol) in [
+                (libc::AF_INET, libc::IPPROTO_ICMP),
+                (libc::AF_INET6, libc::IPPROTO_ICMPV6),
+            ] {
+                let fd = unsafe {
+                    libc::socket(family, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, protocol)
+                };
+                if fd < 0 {
+                    return Err(unavailable(format!(
+                        "ordinary outbound requires IPv4 and IPv6 ping sockets for the executor: {}",
+                        std::io::Error::last_os_error()
+                    )));
+                }
+                unsafe { libc::close(fd) };
+            }
+        }
         // SAFETY: these identity accessors have no pointer arguments. getgroups
         // is given a vector sized by its immediately preceding count query.
         let (uid, gid) = unsafe { (libc::geteuid(), libc::getegid()) };
@@ -934,7 +978,10 @@ impl LinuxRuntime {
                 result.dependencies.push("EXPLICIT BROADER PROCESS VISIBILITY: the trusted OS client shares the host PID namespace so the service owner has a visible peer PID for SO_PEERCRED authentication. Host /proc is not mounted. The cgroup still bounds and terminates the helper and its descendants".into());
                 result.dependencies.push(crate::unix_services::disclosure());
             }
-            if tcp.enabled() {
+            if tcp.ordinary_outbound {
+                result.enforcement[1] = network_enforcement(operation).join(". ");
+                result.dependencies.extend(network_enforcement(operation));
+            } else if tcp.enabled() {
                 result.enforcement[1] = "separate user/PID/IPC/UTS namespaces; shared target network namespace; seccomp permits TCP IPv4/IPv6 with separately declared connect and listen/accept directions; no other sockets or nested namespaces".into();
                 result.dependencies.extend(network_enforcement(operation));
             }
@@ -947,7 +994,9 @@ impl LinuxRuntime {
                     .extend(crate::endpoints::handoff_disclosure(operation));
             }
             if host_processes && !service {
-                result.enforcement[1] = if tcp.enabled() {
+                result.enforcement[1] = if tcp.ordinary_outbound {
+                    "Shared host PID and network namespaces; TCP, UDP and ping to any reachable destination; host process control is denied".into()
+                } else if tcp.enabled() {
                     "separate user/IPC/UTS namespaces; shared host PID and network namespaces; TCP directions are enforced; other sockets, host process control and nested namespaces are denied".into()
                 } else {
                     "separate user/network/IPC/UTS namespaces; shared host PID namespace; socket creation, host process control and nested namespaces are denied".into()
@@ -1227,6 +1276,40 @@ fn socket_filter(
         },
         stmt(0x06, 0x00050000 | libc::EPERM as u32),
     ];
+    if tcp.ordinary_outbound {
+        // Only datagrams use this branch. Other socket types proceed to the
+        // existing TCP-only clause with the syscall number reloaded.
+        let mut datagrams = vec![
+            stmt(0x20, 24),
+            stmt(0x54, !(libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK) as u32),
+            jump(libc::SOCK_DGRAM as u32, 0, 0),
+        ];
+        for (family, echo) in [
+            (libc::AF_INET, libc::IPPROTO_ICMP),
+            (libc::AF_INET6, libc::IPPROTO_ICMPV6),
+        ] {
+            datagrams.extend([
+                stmt(0x20, 16),
+                jump(family as u32, 0, 6),
+                stmt(0x20, 32),
+                jump(0, 3, 0),
+                jump(libc::IPPROTO_UDP as u32, 2, 0),
+                jump(echo as u32, 1, 0),
+                stmt(0x06, 0x00050000 | libc::EPERM as u32),
+                stmt(0x06, 0x7fff0000),
+            ]);
+        }
+        datagrams.push(stmt(0x06, 0x00050000 | libc::EPERM as u32));
+        datagrams[2].jf = (datagrams.len() - 3) as u8;
+        datagrams.push(stmt(0x20, 0));
+        filter.push(jump(libc::SYS_socket as u32, 0, datagrams.len() as u8));
+        filter.extend(datagrams);
+        // Keep ordinary outbound distinct from self-bound listeners.
+        filter.extend([
+            jump(libc::SYS_bind as u32, 0, 1),
+            stmt(0x06, 0x00050000 | libc::EPERM as u32),
+        ]);
+    }
     if tcp.enabled() {
         // seccomp_data.args are 64-bit words on both supported little-endian
         // ABIs. Accept only native IPv4/IPv6 TCP streams, including normal

@@ -17,6 +17,19 @@ fn input() -> Result<Value, Error> {
 async fn run() -> Result<(), Error> {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
     match arguments.as_slice() {
+        [kind, client, stage, rest @ ..] if kind == "client-setup" => {
+            let command = match rest {
+                [] => &[][..],
+                [separator, command @ ..] if separator == "--" && !command.is_empty() => command,
+                _ => return Err("client-setup requires CLIENT STAGE [-- COMMAND ARGS...]".into()),
+            };
+            safeyolo_coord_client::client_setup::run(
+                client.to_str().ok_or("client must be text")?,
+                stage.to_str().ok_or("stage must be text")?,
+                command,
+            )
+            .await?;
+        }
         [kind, help] if kind == "client-auth" && help == "--help" => {
             println!("{}", safeyolo_coord_client::coding_client::HELP);
         }
@@ -201,6 +214,10 @@ async fn run() -> Result<(), Error> {
 async fn main() {
     if let Err(error) = run().await {
         eprintln!("safeyolo-coord: {error}");
-        std::process::exit(1);
+        std::process::exit(
+            error
+                .downcast_ref::<safeyolo_coord_client::client_setup::Interrupted>()
+                .map_or(1, |error| error.code),
+        );
     }
 }

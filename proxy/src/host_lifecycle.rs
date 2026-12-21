@@ -1242,13 +1242,10 @@ fn launcher_selection(agent: &Agent, configured: Option<String>) -> Result<Value
 }
 
 fn harness(agent: &Agent) -> Option<&'static str> {
-    match agent.host_script.as_deref()?.rsplit('/').next()? {
-        "codex-host-setup.sh" | "codex-coord-host-setup.sh" => Some("codex"),
-        "pi-host-setup.sh" | "pi-coord-host-setup.sh" => Some("pi"),
-        "claude-host-setup.sh" | "claude-coord-host-setup.sh" => Some("claude"),
-        "mise-shell-host-setup.sh" => Some("shell"),
-        _ => None,
-    }
+    let script = std::path::Path::new(agent.host_script.as_deref()?);
+    crate::host_harness::from_script(script)
+        .map(|h| h.name)
+        .or_else(|| (script.file_name()? == "mise-shell-host-setup.sh").then_some("shell"))
 }
 
 #[cfg(target_os = "linux")]
@@ -1714,7 +1711,8 @@ async fn runtime_observation(
         "agent_state":state,"launcher":launcher,"attachable":attachable,
         "launch_id":launch_id,"exit_code":exit_code,"error":error,
         "launch_configuration":record.as_ref().and_then(|record|record.get("configuration")),
-        "hook_errors":hook_errors,"harness":harness(agent)
+        "hook_errors":hook_errors,"harness":harness(agent),
+        "harness_capabilities":agent.host_script.as_deref().and_then(|path| crate::host_harness::from_script(std::path::Path::new(path)))
     }))
 }
 
@@ -2279,15 +2277,11 @@ pub(crate) async fn finish_interactive(
 ) -> Result<i32, Error> {
     let current = runtime(agent).await?;
     let command = current_instance_command()?;
-    let harness = if agent
+    let harness = agent
         .host_script
         .as_deref()
-        .is_some_and(|path| path.ends_with("claude-host-setup.sh"))
-    {
-        "Claude Code"
-    } else {
-        "Coding agent"
-    };
+        .and_then(|path| crate::host_harness::from_script(std::path::Path::new(path)))
+        .map_or("Coding agent", |h| h.label);
     if current["launch_id"] != selected["launch_id"] || current["run_id"] != selected["run_id"] {
         return Err("Agent run changed during attachment. The current run was left intact; inspect its status before continuing.".into());
     }

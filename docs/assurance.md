@@ -2,7 +2,9 @@
 
 Use the source-drift check to identify changes that need review. A clean result
 means that the checker detected no drift against the selected trusted snapshot.
-It does not establish complete security coverage or operator approval. Use the
+It does not establish complete security coverage or operator approval. See the
+[assurance approach](assurance-approach.md) for the v1 maintainer commitment
+and planned independent-tool programme, and use the
 [security testing design](security-testing-design.md) for containment procedures
 and actual-platform evidence limits.
 

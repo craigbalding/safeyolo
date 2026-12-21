@@ -105,6 +105,8 @@ struct IssuerPreparation {
     public_key_file: PathBuf,
     grant_id: String,
     principal: Principal,
+    #[serde(default)]
+    allow_run_refresh: bool,
     operations: PathBuf,
     verbs: BTreeSet<Verb>,
     not_before: u64,
@@ -655,7 +657,7 @@ pub(crate) fn command(args: &[String]) -> Result<bool, Refusal> {
                 serde_json::from_reader(fs::File::open(plan.operations).map_err(failure)?)
                     .map_err(failure)?;
             let grant = Grant {
-                allow_run_refresh: false,
+                allow_run_refresh: plan.allow_run_refresh,
                 principal: plan.principal,
                 not_before: plan.not_before,
                 expires_at: plan.expires_at,
@@ -663,6 +665,11 @@ pub(crate) fn command(args: &[String]) -> Result<bool, Refusal> {
                 operations,
                 families: Vec::new(),
             };
+            require(
+                !grant.allow_run_refresh || grant.principal.task_id.is_some(),
+                RefusalCode::Principal,
+                "run refresh requires an adopted task identity",
+            )?;
             let observed_at = now();
             require(
                 grant.expires_at > grant.not_before && plan.authority_valid_until > observed_at,
