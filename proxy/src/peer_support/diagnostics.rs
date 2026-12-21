@@ -431,7 +431,7 @@ pub(crate) fn artifact(
     run: &AgentRun,
     input: ArtifactRead,
 ) -> Result<Value, Error> {
-    let grant = authorize(&super::current_policy(state)?, run, &input.grant)?;
+    let grant = authorize(super::current_policy(state)?.as_ref(), run, &input.grant)?;
     let scope = grant.diagnostics.as_ref().unwrap();
     // DOC: docs/agent-debugging.md
     // SKILL: safeyolo/references/agent-api.md
@@ -508,7 +508,7 @@ pub(crate) fn artifact(
         input.length,
     )
     .map_err(|_| super::refuse(409, "retained artifact is missing, changed or failed integrity verification; no bytes were returned; inspect the approved incident again"))?;
-    let current = authorize(&super::current_policy(state)?, run, &input.grant)?;
+    let current = authorize(super::current_policy(state)?.as_ref(), run, &input.grant)?;
     if current.revision() != grant.revision() {
         return Err(super::refuse(
             403,
