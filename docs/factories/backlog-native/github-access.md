@@ -20,8 +20,8 @@ or host-side `gh` response does not establish effective guest access.
 
 The shipped [GitHub definition](../../../cli/src/safeyolo/services/github.yaml)
 offers these independent choices. The
-[policy fragment](github-policy.example.toml) binds each selected caller to one
-repository at `api.github.com`. `ci-analyst` is an ordinary designated guest,
+[policy fragment](github-policy.example.toml) shows bindings for the existing
+factory callers at `api.github.com`. `ci-analyst` is an ordinary designated guest,
 outside the three supervised backlog roles.
 
 | Caller and effect | Capability | Provider permission and limit |
@@ -30,18 +30,22 @@ outside the three supervised backlog roles.
 | `ci-analyst` reads retained evidence | `read_actions` | Fine-grained Actions read for the selected repository. GET the run, attempt, attempt jobs, job/steps, job logs, attempt logs, run artifacts, artifact metadata and ZIP redirect. No dispatch, rerun, cancel or deletion. |
 | Owner `forge` publishes a pushed candidate | `publish_candidate` | Pull requests write. POST a PR with title, head and base; optional body and draft. This can cause configured PR event workflows to run. |
 | Reviewer `lens` records evidence | `record_evidence` | Issues write or pull requests write, according to the comment target. POST an issue or PR comment. This does not answer a native check or decide acceptance. Comment event workflows may run. |
+| A separately selected caller manages issues | `manage_issues` | Fine-grained **Issues: Read and write** for one approved repository. List, read, comment on, create, update and close issues through the six REST operations below. GitHub's shared issue/PR namespace also permits issue-field edits and closure of PRs, subject to provider permissions. |
 | Coordinator `relay` integrates | `integrate_candidate` | Contents write. PUT a PR merge with the accepted head SHA in `sha`. Branch rules and required checks still apply. A merge can trigger configured workflows and deployments. |
+| A separately selected caller retries failed CI jobs | `rerun_failed_actions` | Fine-grained **Actions: Read and write** for one approved repository. POST `actions/runs/{run_id}/rerun-failed-jobs` only (optional `enable_debug_logging`). No full-run rerun, workflow dispatch, cancellation or artifact deletion. |
 
 Use the provider's [Actions run](https://docs.github.com/en/rest/actions/workflow-runs),
 [job](https://docs.github.com/en/rest/actions/workflow-jobs),
 [artifact](https://docs.github.com/en/rest/actions/artifacts),
 [PR](https://docs.github.com/en/rest/pulls/pulls) and
-[comment](https://docs.github.com/en/rest/issues/comments) documentation to check
+[issue and comment](https://docs.github.com/en/rest/issues) documentation to check
 the actual credential's permissions and repository selection. Organization
 approval, token expiry, SSO requirements, rate limits and artifact retention can
 still prevent access. A missing or expired log/artifact is unavailable evidence.
-Do not dispatch or rerun a workflow to make historical reads work. This example
-offers neither effect. It also offers no release publication or arbitrary PR edit.
+Do not dispatch or rerun a workflow to make historical reads work. The default
+factory roles above offer neither effect; retrying failed CI jobs requires
+selecting `rerun_failed_actions` separately. This definition also offers no
+release publication. The issue capability's PR effects are described below.
 
 Keep credentials in the selected host's existing credential owner. The example's
 four credential names are references, not supplied secrets. Provider scopes can
@@ -55,6 +59,41 @@ Each caller has one selected GitHub capability. If one guest needs a different
 combination, first inspect existing access and reuse a sufficient contract.
 Prepare only a missing combination through the existing service and policy
 owners; do not silently widen `read_work` or copy another caller's token.
+
+## Manage repository issues
+
+Select `manage_issues` separately for a caller that needs the issue lifecycle.
+Its contract template is `github.manage_issues.v1`. The operator binds `owner`
+and `repository` to one approved repository. Grant only the needed operations
+through the existing binding controls. The policy fragment does not grant this
+capability to any factory role. `read_work` remains read-only, and
+`record_evidence` remains comment-only.
+
+In these REST paths, `owner` and `repository` are the approved bindings, and
+`issue_number` selects the issue within that repository.
+
+| Operation | REST request |
+|---|---|
+| `list_issues` | `GET /repos/{owner}/{repository}/issues` |
+| `read_issue` | `GET /repos/{owner}/{repository}/issues/{issue_number}` |
+| `list_issue_comments` | `GET /repos/{owner}/{repository}/issues/{issue_number}/comments` |
+| `create_issue` | `POST /repos/{owner}/{repository}/issues` |
+| `update_issue` | `PATCH /repos/{owner}/{repository}/issues/{issue_number}` |
+| `comment_issue` | `POST /repos/{owner}/{repository}/issues/{issue_number}/comments` |
+
+Use a fine-grained token with **Issues: Read and write** and access to the
+selected repository. Use REST requests, such as `gh api` with an explicit
+method. `gh issue create` and `gh issue close` use `/graphql`, which this
+capability refuses. It also refuses DELETE, PR merge, workflow, branch/ref,
+check-run and release routes. Unknown query and JSON body fields are refused.
+The shipped definition contains the allowed fields and their constraints.
+
+GitHub treats every pull request as an issue with the same number. Issue lists
+can therefore include PRs. `PATCH /issues/{issue_number}` can edit issue fields
+or close a PR when the token's provider permissions allow it. This capability
+does not guarantee issue-only writes. It cannot push code or merge a PR.
+Issue and comment changes can trigger configured GitHub workflows. After a lost
+write reply, read the target's current state before any retry.
 
 ## Prepare and explicitly adopt
 

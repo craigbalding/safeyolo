@@ -58,6 +58,7 @@ user_facing_docs = [
     "docs/federation-setup.md",
     "docs/settings.md",
     "docs/policy-feeds.md",
+    "docs/policy-setup.md",
     "docs/signals.md",
     "docs/operator-guide.md",
     "docs/operator-interaction-contract.md",

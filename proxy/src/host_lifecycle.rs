@@ -2715,6 +2715,7 @@ pub(crate) fn validate_host_path(path: &std::path::Path) -> Result<(), Error> {
 }
 
 fn validate_host_path_with_agents(path: &std::path::Path, agents: &[Agent]) -> Result<(), Error> {
+    let path = path.canonicalize()?;
     for agent in agents {
         let directory = agent_dir(&agent.name);
         let mut writable = vec![

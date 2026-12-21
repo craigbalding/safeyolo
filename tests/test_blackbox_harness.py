@@ -1565,10 +1565,16 @@ case "$mode" in
         echo 'result=owned_stopped'
         ;;
     ignore)
+        rm -f "$expected.ready"
         python3 "$expected" --ignore-term &
         target_pid=$!
         owned_pids+=("$target_pid")
         start="$(record_process "$target_pid" "$argv_file")"
+        for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40; do
+            [ ! -e "$expected.ready" ] || break
+            sleep 0.05
+        done
+        test -e "$expected.ready"
         printf '%s\n%s\n' "$target_pid" "$start" > "$pid_file"
         stop_owned_pid_file "$pid_file" "$expected" "$argv_file"
         if kill -0 "$target_pid" 2>/dev/null; then
@@ -3399,7 +3405,7 @@ def test_desktop_sharing_retains_peer_and_safe_request_failure(tmp_path, monkeyp
     assert "private-response" not in raw + str(error.value) and "private-url" not in raw
 
 
-@pytest.mark.parametrize("failure", [None, "live-viewer", "retired-access"])
+@pytest.mark.parametrize("failure", [None, "live-viewer", "retired-access", "active-authority", "unknown-authority", "active-preview"])
 def test_desktop_sharing_uses_body_approval_and_saves_viewer_before_cessation(tmp_path, monkeypatch, failure):
     (tmp_path / "policy.toml").write_text('[agents.worker]\nagent_id="ag-worker"\n[agents.bbpeer]\nagent_id="ag-peer"\n')
     phases = ("revocation", "expiry", "stale-run")
@@ -3437,9 +3443,11 @@ def test_desktop_sharing_uses_body_approval_and_saves_viewer_before_cessation(tm
     def approval(identifier):
         approval_reads.append(identifier)
         assert identifier == current["identifier"]
+        active = not current["ending"]
         return {"action": {"agent_id": "ag-worker", "presentation": "local", "run": {"run_id": "run-before"}},
+                "grant_active": None if failure == "unknown-authority" and not active else active or failure == "active-authority",
                 "result": {"status": "expired" if current["ending"] and current["phase"] == "expiry" else "started",
-                           "preview_active": True},
+                           "preview_active": active or failure == "active-preview"},
                 "operator_preview": {"private": "private-preview"}}
 
     def admin(method, route, *, json):
@@ -3472,6 +3480,8 @@ def test_desktop_sharing_uses_body_approval_and_saves_viewer_before_cessation(tm
     monkeypatch.setattr(installed_access, "prepare_guest_tests", lambda *args: None)
 
     def refused(url, cookie, *, retired=False):
+        if retired:
+            assert failure not in {"active-authority", "unknown-authority", "active-preview"}, "observer ran before authority ended"
         if retired and failure == "retired-access":
             raise AssertionError("retired access still allowed")
         return 410 if retired else 403
@@ -3479,7 +3489,7 @@ def test_desktop_sharing_uses_body_approval_and_saves_viewer_before_cessation(tm
     monkeypatch.setattr(installed_access, "refused_viewer", refused)
     api = SimpleNamespace(approval=approval, _request=admin)
     if failure:
-        with pytest.raises(AssertionError, match="retired desktop kept delivering|retired access still allowed"):
+        with pytest.raises(AssertionError, match="retired desktop kept delivering|retired access still allowed|retired desktop authority"):
             installed_access.desktop_sharing(api, "selected-cli", tmp_path, "worker", tmp_path / "access.json")
     else:
         installed_access.desktop_sharing(api, "selected-cli", tmp_path, "worker", tmp_path / "access.json")
@@ -3492,7 +3502,127 @@ def test_desktop_sharing_uses_body_approval_and_saves_viewer_before_cessation(tm
     if failure == "retired-access":
         assert report["sessions"]["revocation"]["active_viewer_closed"] is True
     assert approval_reads and None not in approval_reads
+    if not failure:
+        assert all(report["sessions"][phase]["retired_authority"] == {"grant_active": False, "preview_active": False}
+                   for phase in phases)
+    elif failure in {"active-authority", "unknown-authority", "active-preview"}:
+        assert report["sessions"]["revocation"]["active_viewer_closed"] is True
+        assert "old_session" not in report["sessions"]["revocation"]
     assert all(secret not in raw for secret in ("private-preview", "private-cookie", "private-url"))
+
+
+def test_retired_viewer_observes_close_before_handshake():
+    from websockets.sync.client import ClientConnection
+
+    class ClosedBeforeHandshake(ClientConnection):
+        def handshake(self, *args, **kwargs):
+            assert self.response_rcvd.wait(2), "owned listener did not close"
+            return super().handshake(*args, **kwargs)
+
+    with socket.socket() as listener, ThreadPoolExecutor(max_workers=1) as worker:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(3)
+        port = listener.getsockname()[1]
+
+        def retire():
+            stream, _ = listener.accept()
+            with stream:
+                stream.shutdown(socket.SHUT_RDWR)
+
+        closing = worker.submit(retire)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(installed_access, "ClientConnection", ClosedBeforeHandshake, raising=False)
+            result = installed_access.refused_viewer(urlsplit(f"http://worker.localhost:{port}"), "owned", retired=True)
+        closing.result(timeout=3)
+    assert result == "listener-closed-before-upgrade"
+
+
+@pytest.mark.parametrize("failure,expected,message", [
+    ("live-close", AssertionError, "live viewer observer was unavailable"),
+    ("upgraded-close", AssertionError, "viewer closed after an HTTP response"),
+    ("received-close", AssertionError, "unexpected viewer close frame"),
+    ("sent-close", AssertionError, "unexpected viewer close frame"),
+    ("timeout", TimeoutError, "controlled transport failure"),
+    ("reset", ConnectionResetError, "controlled transport failure"),
+])
+def test_refused_viewer_preserves_upgrade_and_transport_failures(monkeypatch, failure, expected, message):
+    from websockets.exceptions import ConnectionClosedError
+    from websockets.frames import Close
+
+    state = SimpleNamespace(response=SimpleNamespace(status_code=101) if failure == "upgraded-close" else None)
+    monkeypatch.setattr(installed_access.socket, "create_connection", lambda *args, **kwargs: object())
+    monkeypatch.setattr(installed_access, "ClientConnection", lambda *args, **kwargs: state, raising=False)
+
+    def connect(*args, **kwargs):
+        kwargs["create_connection"]()
+        if failure in {"timeout", "reset"}:
+            error = {"timeout": TimeoutError, "reset": ConnectionResetError}[failure]
+            raise error("controlled transport failure")
+        raise ConnectionClosedError(Close(1008, "") if failure == "received-close" else None,
+                                    Close(1008, "") if failure == "sent-close" else None)
+
+    monkeypatch.setattr(installed_access, "connect", connect)
+    with pytest.raises(expected, match=message):
+        installed_access.refused_viewer(urlsplit("http://worker.localhost:1235"), "owned", retired=failure != "live-close")
+
+
+@pytest.mark.parametrize("reply", [401, 403, 404, 410, 500, "malformed", "upgrade", "viewer-bytes"])
+def test_refused_viewer_checks_real_http_upgrade(reply):
+    from websockets.exceptions import InvalidMessage
+    from websockets.utils import accept_key
+
+    with socket.socket() as listener, ThreadPoolExecutor(max_workers=1) as worker:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        listener.settimeout(3)
+        port = listener.getsockname()[1]
+
+        def respond():
+            stream, _ = listener.accept()
+            with stream:
+                stream.settimeout(3)
+                request, headers = read_head(stream)
+                assert request == "GET /_safeyolo_desktop/viewer HTTP/1.1"
+                assert headers["host"] == [f"worker.localhost:{port}"]
+                assert headers["cookie"] == ["owned"] and headers["origin"] == [f"http://worker.localhost:{port}"]
+                if isinstance(reply, int):
+                    stream.sendall(f"HTTP/1.1 {reply} Controlled\r\nContent-Length: 0\r\n\r\n".encode())
+                elif reply == "malformed":
+                    stream.sendall(b"not an HTTP response\r\n\r\n")
+                else:
+                    key = accept_key(headers["sec-websocket-key"][0])
+                    stream.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                                    f"Sec-WebSocket-Accept: {key}\r\nSec-WebSocket-Protocol: binary\r\n\r\n").encode())
+                    peer = Peer(stream, client=False, compressed=False)
+                    if reply == "viewer-bytes":
+                        peer.send(2, b"RFB 003.008\n")
+                    assert peer.receive_control()[0] == 8
+                    peer.close()
+
+        serving = worker.submit(respond)
+        url = urlsplit(f"http://worker.localhost:{port}")
+        if reply in {401, 403, 404, 410}:
+            assert installed_access.refused_viewer(url, "owned", retired=True) == reply
+        elif reply == "malformed":
+            with pytest.raises(InvalidMessage, match="did not receive a valid HTTP response"):
+                installed_access.refused_viewer(url, "owned", retired=True)
+        else:
+            with pytest.raises(AssertionError, match="unexpected viewer refusal" if reply == 500 else "unauthorized viewer completed its upgrade"):
+                installed_access.refused_viewer(url, "owned", retired=True)
+        serving.result(timeout=3)
+
+
+@pytest.mark.parametrize("retired", [False, True])
+def test_refused_viewer_requires_retirement_for_connection_refusal(retired):
+    with socket.socket() as reserved:
+        reserved.bind(("127.0.0.1", 0))
+        url = urlsplit(f"http://worker.localhost:{reserved.getsockname()[1]}")
+        if retired:
+            assert installed_access.refused_viewer(url, "owned", retired=True) == "listener-closed"
+        else:
+            with pytest.raises(AssertionError, match="live viewer observer was unavailable"):
+                installed_access.refused_viewer(url, "owned")
 
 
 @pytest.mark.parametrize("failure,diagnosis", [

@@ -84,10 +84,6 @@ zstd = { version = "=0.14.3", default-features = false }
 # Observe exit-status, exit-signal and missing status independently over SSH.
 russh = { version = "=0.65.1", default-features = false, features = ["ring"] }
 
-[build-dependencies]
-serde_json = { version = "1", features = ["preserve_order"] }
-sha2 = "0.11"
-
 [dev-dependencies]
 rusqlite = { version = "=0.41.0", default-features = false, features = ["trace"] }
 toml = { version = "1.1", features = ["preserve_order"] }

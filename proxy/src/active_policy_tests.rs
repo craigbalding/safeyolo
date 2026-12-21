@@ -82,7 +82,7 @@ async fn preview_target_and_renewal_use_active_identity_and_current_run() {
             source.replace(&agent.id, "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
             String::new(),
         ] {
-            crate::apply_native_policy(&proxy.runtime, &source).unwrap();
+            crate::apply_native_policy(&proxy.runtime, &source, None, None).unwrap();
             let mut preview = Preview::start(
                 &proxy.runtime,
                 &agent,
@@ -94,7 +94,7 @@ async fn preview_target_and_renewal_use_active_identity_and_current_run() {
             .await
             .unwrap();
             let current = preview.expiring_access().unwrap();
-            crate::apply_native_policy(&proxy.runtime, &candidate).unwrap();
+            crate::apply_native_policy(&proxy.runtime, &candidate, None, None).unwrap();
             assert!(!preview.is_running());
             assert!(preview.expiring_access().is_none());
             assert!(
@@ -161,7 +161,7 @@ async fn sandbox_inspection_uses_active_targets_and_live_observations() {
         ),
         String::new(),
     ] {
-        apply_native_policy(&proxy.runtime, &source).unwrap();
+        apply_native_policy(&proxy.runtime, &source, None, None).unwrap();
         assert_eq!(
             observe(target(), Value::Null, view, &proxy.runtime)
                 .await
@@ -227,7 +227,7 @@ async fn saved_activation_rejection_and_removal_keep_the_published_generation() 
     let candidate = changed.clone();
     tokio::time::timeout(
         Duration::from_secs(5),
-        tokio::task::spawn_blocking(move || apply_native_policy(&state, &candidate)),
+        tokio::task::spawn_blocking(move || apply_native_policy(&state, &candidate, None, None)),
     )
     .await
     .unwrap()
@@ -401,7 +401,7 @@ async fn concurrent_readers_never_mix_policy_and_agent_metadata() {
         .replace("/old", "/new")
         .replace("egress='allow'", "egress='deny'");
     for source in [changed.as_str(), SOURCE].into_iter().cycle().take(8) {
-        apply_native_policy(&proxy.runtime, source).unwrap();
+        apply_native_policy(&proxy.runtime, source, None, None).unwrap();
     }
     stop.store(true, Ordering::Release);
     for reader in readers {
@@ -428,6 +428,8 @@ async fn room_member_names_and_principal_ids_are_reacquired_after_provider_io() 
     apply_native_policy(
         &proxy.runtime,
         &SOURCE.replace("agents.alice", "agents.alicia"),
+        None,
+        None,
     )
     .unwrap();
     send.send(()).unwrap();
@@ -568,7 +570,7 @@ async fn gateway_readers_keep_policy_and_grants_together_through_activation_relo
         .collect::<Vec<_>>();
     start.wait();
     for target in ["/new", "/old"].into_iter().cycle().take(6) {
-        apply_native_policy(&proxy.runtime, &source.replace("/old", target)).unwrap();
+        apply_native_policy(&proxy.runtime, &source.replace("/old", target), None, None).unwrap();
     }
     let changed = source.replace("/old", "/new");
     std::fs::write(&path, &changed).unwrap();
@@ -579,7 +581,7 @@ async fn gateway_readers_keep_policy_and_grants_together_through_activation_relo
     std::fs::write(&path, invalid).unwrap();
     assert!(reload_native_policy(&proxy.runtime, None).is_err());
     assert!(Arc::ptr_eq(&accepted, &proxy.runtime.read().unwrap()));
-    assert!(apply_native_policy(&proxy.runtime, invalid).is_err());
+    assert!(apply_native_policy(&proxy.runtime, invalid, None, None).is_err());
     assert_gateway_generation(&proxy.runtime.read().unwrap());
     let saved = source.replace("/old", "/saved");
     std::fs::write(&path, &saved).unwrap();

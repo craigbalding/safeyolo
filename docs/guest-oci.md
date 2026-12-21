@@ -415,10 +415,18 @@ candidate. Publication dates and legacy version dates do not supply staging
 completion evidence. The current historical publications lack this new receipt;
 they are not silently substituted into the nightly candidate path.
 
-The newest completed compatible staging time determines nightly selection.
-Uncompleted indexes remain visible in the selection report. Promotion age and
-earlier blackbox outcomes do not determine test input. The selector checks all
-three child/config identities and archive availability, then freezes this
+The selector normally uses the newest completed compatible staging time.
+Scheduled Linux systrap tests also use `--retry-eligible`. If the newest
+promotion-eligible candidate lacks Linux AMD64 smoke, or its latest result
+failed, the daily slot tests that exact candidate. A failed receipt permits one
+automatic retry for each new controller revision and host archive pair. A newer
+quarantined candidate does not remove that recovery opportunity. After a pass,
+or a recorded attempt with the same inputs, selection returns to newest staging.
+Explicit `--guest-index` dispatches keep their exact selection. This adds no
+second daily smoke lane and changes no promotion gate.
+
+Uncompleted indexes remain visible in the selection report. The selector checks
+all three child/config identities and archive availability, then freezes this
 platform's exact index, child and archive descriptors. Native acquisition or
 offline verified archive extraction consumes those identities. A missing or
 invalid selected input fails; execution never resolves a guest tag again.
