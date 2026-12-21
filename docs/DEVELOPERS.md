@@ -743,9 +743,12 @@ caches after selecting the pinned toolchain. Jobs save these dependency caches
 even when later checks fail, so correction rounds can reuse them.
 The macOS PR and overnight checks let Cargo use the available CPUs. They enable
 incremental compilation after the dependency cache action, which disables it.
-The standalone executor jobs, Linux PR checks and macOS PR and overnight checks
-use a separate native-output cache to retain workspace and incremental outputs,
-including after test failures. The overnight macOS job saves these outputs only
+The standalone executor jobs, Linux production, proxy-test and accounting builds,
+and macOS PR and overnight checks use a separate native-output cache to retain
+workspace and incremental outputs, including after test failures. Linux runtime
+and component test lanes retain dependency caches and enable incremental
+compilation within each job. They do not restore or save whole workspaces.
+The overnight macOS job saves its workspace outputs only
 after all test targets compile. A compilation timeout can leave a compiler
 writing those files until the runner cleans up its processes. Executor jobs
 enable incremental compilation after the dependency cache action. The Linux and
@@ -967,9 +970,14 @@ The existing producer shares Linux ARM64 guest executables with the Mac build.
 Successful producer jobs retain `nightly-host-<platform>-production` artifacts
 for 30 days. Each artifact contains the archive, `SHA256SUMS` and `build.json`
 with its source, platform, profile and producer identity. Check the selected
-run and package identities before publication or installed tests. This request
-does not publish a host release or change guest channels. Scheduled runs and
-manual runs without `packages_only=true` keep the full contract matrix.
+run and package identities before publication or installed tests. Manual package
+runs retain these artifacts for review and recovery. The scheduled job publishes
+the verified Linux AMD64, Linux ARM64 and macOS ARM64 archives for each new
+source commit as one regular `host-COMMIT` release with a combined `SHA256SUMS`.
+The publisher reuses the produced bytes and verifies the uploaded assets before
+making the release Latest. This host publication leaves guest promotion to the
+existing guest workflow. Scheduled runs and manual runs without
+`packages_only=true` keep the full contract matrix.
 
 ### Disposable development instance
 

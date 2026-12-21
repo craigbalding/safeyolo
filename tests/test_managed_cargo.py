@@ -164,6 +164,35 @@ def test_safe_formatting_and_help_use_the_existing_local_toolchain(tmp_path):
         assert result.stdout.splitlines() == arguments
 
 
+@pytest.mark.parametrize("command,arguments", [
+    ("rustc", ["source.rs"]),
+    ("rustc", ["--version"]),
+    ("rustdoc", ["source.rs"]),
+    ("rustdoc", ["--help"]),
+    ("rust-lld", ["source.o"]),
+    ("rust-lld", ["--version"]),
+])
+def test_direct_rust_commands_give_service_instruction_without_starting_tools(tmp_path, command, arguments):
+    entry = tmp_path / command
+    entry.symlink_to(ROOT / "contrib/cargo-managed.sh")
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    marker = tmp_path / "tool-started"
+    for name in ("cargo", "rustc", "rustdoc", "rust-lld", "python3"):
+        tool = tools / name
+        tool.write_text('#!/bin/sh\n: > "$TOOL_STARTED"\nexit 99\n')
+        tool.chmod(0o700)
+    result = subprocess.run([str(entry), *arguments],
+                            env={**os.environ, "HOME": str(tmp_path), "PATH": str(tools), "TOOL_STARTED": str(marker)},
+                            text=True, capture_output=True)
+    assert result.returncode == 69
+    assert result.stdout == ""
+    assert "managed build service" in result.stderr
+    assert "cargo build, cargo check or cargo test" in result.stderr
+    assert "assigned package and scope" in result.stderr
+    assert not marker.exists()
+
+
 @pytest.mark.parametrize("toolchain", [[], ["+stable"]])
 @pytest.mark.parametrize("help_argument", ["-h", "--help"])
 def test_test_binary_help_uses_the_managed_route(tmp_path, toolchain, help_argument):

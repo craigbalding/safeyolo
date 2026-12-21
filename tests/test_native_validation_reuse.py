@@ -133,7 +133,7 @@ def push(tmp_path):
         "head": {"sha": pr_head, "ref": "feature/proof", "repo": repository},
     }
     jobs = []
-    for key in ("native-changes", "focused-pr", "macos-pr"):
+    for index, key in enumerate(("native-changes", "focused-pr", "macos-pr", *select_ci_checks.LINUX_VALIDATION_LANE_JOBS, *select_ci_checks.MACOS_VALIDATION_LANE_JOBS), start=40):
         steps = [
             {"name": step["name"], "conclusion": "success", "completed_at": "2026-12-11T00:01:00Z"}
             for step in WORKFLOW["jobs"][key]["steps"]
@@ -141,7 +141,7 @@ def push(tmp_path):
         ]
         jobs.append(
             {
-                "id": 40 if key == "native-changes" else 41 if key == "focused-pr" else 42,
+                "id": index,
                 "name": WORKFLOW["jobs"][key]["name"],
                 "steps": steps,
                 "run_attempt": 2,
@@ -234,6 +234,7 @@ print(value if isinstance(value, str) else json.dumps(value))
 @pytest.mark.parametrize("deferred", [False, True])
 def test_shared_macos_reuse_needs_completed_bootstrap_proof(push, changed, deferred):
     job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["macos"])
+    build_lane = next(job for job in push["jobs"] if job["name"] == "Native macOS host and Coord contracts")
     push["jobs"].append({
         "name": "Coord client contracts (macos-latest)", "run_attempt": push["prior"]["run_attempt"],
         "status": "completed", "conclusion": "cancelled" if changed == "fallback" else "skipped",
@@ -241,7 +242,7 @@ def test_shared_macos_reuse_needs_completed_bootstrap_proof(push, changed, defer
     if changed in {"bootstrap", "marker"}:
         name = ("Test current native Coord bootstrap and refusal boundaries on macOS" if changed == "bootstrap"
                 else "Record the shared macOS Coord proof")
-        next(step for step in job["steps"] if step["name"] == name)["conclusion"] = "skipped"
+        next(step for step in build_lane["steps"] if step["name"] == name)["conclusion"] = "skipped"
     if changed == "run":
         push["prior"]["conclusion"] = "cancelled"
     if deferred:
@@ -331,6 +332,11 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
     assert push["run"]()[0] == {"reuse_linux": "false", "reuse_macos": "false"}
 
 
+def platform_jobs(jobs: list[dict], platform: str) -> list[dict]:
+    names = {reuse.JOB_NAMES[platform], *reuse.PLATFORM_LANE_JOBS.get(platform, ())}
+    return [job for job in jobs if job["name"] in names]
+
+
 @pytest.mark.parametrize(("platform", "witness_name"), [
     ("linux", "Test workflow, fixture, deletion, and blackbox runner boundaries"),
     ("linux", "Test native desktop and approval process contracts"),
@@ -367,8 +373,13 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
     "case", ["missing-step", "skipped-step", "failed-step", "late-step", "failed-job", "duplicate-job", "duplicate-step"]
 )
 def test_each_platform_requires_its_selected_witnesses(push, platform, witness_name, case):
-    job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES[platform])
-    witness = next(step for step in job["steps"] if step["name"] == witness_name)
+    owner_jobs = platform_jobs(push["jobs"], platform)
+    job, witness = next(
+        (candidate, step)
+        for candidate in owner_jobs
+        for step in candidate["steps"]
+        if step["name"] == witness_name
+    )
     if case == "missing-step":
         job["steps"].remove(witness)
     elif case == "skipped-step":
@@ -390,20 +401,20 @@ def test_each_platform_requires_its_selected_witnesses(push, platform, witness_n
 @pytest.mark.parametrize("flag", ["rust", "policy_unit_tests"])
 def test_unselected_policy_witness_keeps_unrelated_validation_reuse(push, flag):
     push["environment"]["NATIVE_SELECTION"] = json.dumps(FLAGS | {flag: "false"})
-    job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
-    job["steps"] = [step for step in job["steps"]
-                    if step["name"] != "Test the affected policy implementation after a shared build"]
+    for job in platform_jobs(push["jobs"], "linux"):
+        job["steps"] = [step for step in job["steps"]
+                        if step["name"] != "Test the affected policy implementation after a shared build"]
     assert push["run"]()[0] == {"reuse_linux": "true", "reuse_macos": "true"}
 
 
 @pytest.mark.parametrize("flag", ["rust", "policy_tests"])
 def test_unselected_gateway_witnesses_keep_unrelated_validation_reuse(push, flag):
     push["environment"]["NATIVE_SELECTION"] = json.dumps(FLAGS | {flag: "false"})
-    job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
-    job["steps"] = [step for step in job["steps"] if step["name"] not in {
-        "Test gateway grant activation and lifecycle",
-        "Count gateway authorization reads and compilations",
-    }]
+    for job in platform_jobs(push["jobs"], "linux"):
+        job["steps"] = [step for step in job["steps"] if step["name"] not in {
+            "Test gateway grant activation and lifecycle",
+            "Count gateway authorization reads and compilations",
+        }]
     assert push["run"]()[0] == {"reuse_linux": "true", "reuse_macos": "true"}
 
 
@@ -413,9 +424,9 @@ def test_unselected_scheduler_accounting_keeps_unrelated_validation_reuse(push, 
     if selection is None:
         flags.pop("scheduler_accounting")
     push["environment"]["NATIVE_SELECTION"] = json.dumps(flags)
-    job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
-    job["steps"] = [step for step in job["steps"]
-                    if step["name"] != "Count scheduler policy reads and compilations"]
+    for job in platform_jobs(push["jobs"], "linux"):
+        job["steps"] = [step for step in job["steps"]
+                        if step["name"] != "Count scheduler policy reads and compilations"]
     assert push["run"]()[0] == {"reuse_linux": "true", "reuse_macos": "true"}
 
 
@@ -438,9 +449,9 @@ def test_shared_linux_coord_reuse_requires_only_selected_checks(push, rust, coor
     required = {witnesses[key] for key in expected}
     assert reuse.required_witnesses(selection, "linux") & set(witnesses.values()) == required
     push["environment"]["NATIVE_SELECTION"] = json.dumps(selection)
-    job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
-    job["steps"] = [step for step in job["steps"]
-                    if step["name"] not in set(witnesses.values()) - required]
+    for job in platform_jobs(push["jobs"], "linux"):
+        job["steps"] = [step for step in job["steps"]
+                        if step["name"] not in set(witnesses.values()) - required]
     assert push["run"]()[0] == {"reuse_linux": "true", "reuse_macos": "true"}
 
 
@@ -450,8 +461,8 @@ def test_shared_linux_coord_reuse_requires_only_selected_checks(push, rust, coor
 ])
 def test_unselected_guest_witness_keeps_the_other_guest_requirement(push, flag, witness):
     push["environment"]["NATIVE_SELECTION"] = json.dumps(FLAGS | {flag: "false"})
-    job = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES["linux"])
-    job["steps"] = [step for step in job["steps"] if step["name"] != witness]
+    for job in platform_jobs(push["jobs"], "linux"):
+        job["steps"] = [step for step in job["steps"] if step["name"] != witness]
     assert push["run"]()[0] == {"reuse_linux": "true", "reuse_macos": "true"}
 
 
@@ -533,9 +544,10 @@ def test_reuse_wiring_keeps_producers_and_unknown_diff_refusal():
         "package-inputs",
     ):
         assert "reuse_" not in jobs[key]["if"]
-    for platform, key in (("linux", "focused-pr"), ("macos", "macos-pr")):
+    for platform, keys in (("linux", select_ci_checks.LINUX_VALIDATION_LANE_JOBS), ("macos", select_ci_checks.MACOS_VALIDATION_LANE_JOBS)):
         actual = {
             step["name"]
+            for key in keys
             for step in jobs[key]["steps"]
             if step.get("name", "").startswith(("Test ", "Check ", "Verify ", "Compile ", "Qualify ", "Count "))
         }
@@ -656,7 +668,8 @@ def test_queued_recheck_accepts_only_the_original_passed_platform_job(push, plat
     if final in ("failed", "cancelled"):
         target["conclusion"] = "failure" if final == "failed" else final
     elif final == "missing-witness":
-        required = next(step for step in target["steps"] if step["name"] in reuse.required_witnesses(FLAGS, platform))
+        required = next(step for owner in platform_jobs(push["jobs"], platform)
+                        for step in owner["steps"] if step["name"] in reuse.required_witnesses(FLAGS, platform))
         required["conclusion"] = "skipped"
     elif final == "missing-job":
         push["jobs"].remove(target)
@@ -706,10 +719,10 @@ def test_platform_finishes_and_rechecks_while_its_sibling_is_still_running(push,
         job.update(status="in_progress", conclusion=None, completed_at=None, run_attempt=2,
                    started_at="2026-12-11T00:01:00Z")
     queued, _ = push["run"]()
-    target = next(job for job in push["jobs"] if job["name"] == reuse.JOB_NAMES[platform])
-    target.update(status="completed", conclusion="success", completed_at="2026-12-11T00:08:00Z")
-    for step in target["steps"]:
-        step["completed_at"] = "2026-12-11T00:07:00Z"
+    for job in platform_jobs(push["jobs"], platform):
+        job.update(status="completed", conclusion="success", completed_at="2026-12-11T00:08:00Z")
+        for step in job["steps"]:
+            step["completed_at"] = "2026-12-11T00:07:00Z"
     ready, _ = push["run"]()
     assert ready[f"reuse_{platform}"] == "true"
     assert f"pending_{queue_lane}" not in ready
@@ -750,7 +763,11 @@ def test_platform_recheck_only_waits_behind_the_original_platform_job(job_key, p
     assert RECHECK_WORKFLOW[True]["workflow_call"]["outputs"][output]["value"] == "${{ jobs.recheck.outputs." + output + " }}"
     assert called["outputs"][output] == "${{ steps.pr-validation.outputs." + output + " }}"
     assert recheck["if"] == f"github.event_name == 'push' && needs.native-changes.outputs.{pending} != ''"
-    assert target["needs"] == ["native-changes", check]
+    assert target["needs"][:2] == ["native-changes", check]
+    if platform == "linux":
+        for lane in select_ci_checks.LINUX_VALIDATION_LANE_JOBS:
+            assert check in jobs[lane]["needs"]
+            assert f"needs.{check}.outputs.reuse_linux != 'true'" in jobs[lane]["if"]
     assert "needs.native-changes.result == 'success'" in target["if"]
     assert f"needs.{check}.outputs.reuse_{platform} != 'true'" in target["if"]
     assert recheck["permissions"] == called["permissions"] == {
@@ -880,7 +897,8 @@ def test_merge_finds_direct_platform_proof_before_a_selector_correction(push, de
     if defect == "failed-linux":
         linux["conclusion"] = "failure"
     elif defect == "missing-linux-witness":
-        next(step for step in linux["steps"] if step["name"] == "Test focused runtime logic")["conclusion"] = "skipped"
+        next(step for owner in platform_jobs(push["jobs"], "linux")
+             for step in owner["steps"] if step["name"] == "Test focused runtime logic")["conclusion"] = "skipped"
     elif defect == "running-linux":
         linux.update(status="in_progress", conclusion=None, completed_at=None, started_at="2026-12-11T00:01:00Z")
     values, result = push["run"]()

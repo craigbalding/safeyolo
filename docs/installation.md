@@ -375,7 +375,9 @@ safeyolo upgrade
 ```
 
 Choose a published production host package from the displayed release list.
-SafeYOLO acquires and verifies the target through the existing package checks.
+Nightly host releases appear in this list after all three production host
+packages pass the publication checks. SafeYOLO acquires and verifies the target
+through the existing package checks.
 It keeps your selected guest when compatible. If the target requires another
 guest compatibility identifier, SafeYOLO discovers that host's compatible
 published guest and pins its immutable Open Container Initiative (OCI) index.

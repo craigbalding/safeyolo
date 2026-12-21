@@ -255,7 +255,11 @@ pub(super) fn explain_view(
         "request_method":method,"request_scheme":record.authority.scheme});
     if kind == "diagnostic_disclosure" {
         facts["requested_disclosure"] = action["grant"].clone();
-        facts["operator_selection"] = view["result"]["diagnostic_selection"].clone();
+        facts["operator_selection"] = view["result"]
+            .get("diagnostic_selection")
+            .or_else(|| view["result"].get("disclosure"))
+            .cloned()
+            .unwrap_or(Value::Null);
         facts["authority_delta"] = json!(
             "Read-only diagnostic disclosure through existing support grants. History and access lifetime are independent. Explicit room selections grant no room identity or send rights. Narrow a pending selection through this approval's diagnostic-selection route; after approval use support grant preview/apply/revoke."
         );
@@ -434,6 +438,9 @@ pub(super) fn explain_view(
         .options
         .iter()
         .map(|offered| {
+            let projected = view["options"]
+                .as_array()
+                .and_then(|options| options.iter().find(|option| option["id"] == offered.id));
             let mut effect = if !known {
                 "Unknown grant meaning.".to_owned()
             } else if kind == "gateway_route" {
@@ -446,6 +453,11 @@ pub(super) fn explain_view(
                         .replace(path, "[selected exact request path; value omitted]"),
                     None => "Exact path and grant meaning unavailable.".into(),
                 }
+            } else if kind == "diagnostic_disclosure" {
+                projected
+                    .and_then(|option| option["effect"].as_str())
+                    .unwrap_or("Diagnostic permission unavailable.")
+                    .to_owned()
             } else {
                 offered.effect.clone()
             };
@@ -458,9 +470,7 @@ pub(super) fn explain_view(
             if kind == "gateway_route" && offered.id == "remembered" {
                 effect.push_str(" Remembered grants survive proxy restart until expiry or revocation.");
             }
-            let status = view["options"]
-                .as_array()
-                .and_then(|options| options.iter().find(|option| option["id"] == offered.id))
+            let status = projected
                 .map(|option| &option["status"])
                 .cloned()
                 .unwrap_or(Value::Null);

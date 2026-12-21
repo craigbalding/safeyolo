@@ -119,6 +119,7 @@ mod peer_support;
 pub mod policy;
 pub mod policy_feeds;
 mod policy_runtime;
+pub mod policy_setup;
 pub mod project;
 mod prompt_injection;
 mod provider_stream;
@@ -183,6 +184,7 @@ use tokio::net::UnixStream;
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 static BUILD_REVISION: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+static DEFINITION_VERSION: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 
 /// Each executable supplies its source identity without recompiling the runtime.
 pub fn set_build_revision(revision: &'static str) {
@@ -193,6 +195,17 @@ pub fn set_build_revision(revision: &'static str) {
 
 pub fn build_revision() -> &'static str {
     BUILD_REVISION.get().copied().unwrap_or("unknown")
+}
+
+/// Each executable supplies its definition digest without recompiling the runtime.
+pub fn set_definition_version(version: &'static str) {
+    DEFINITION_VERSION
+        .set(version)
+        .expect("definition version already selected");
+}
+
+pub fn definition_version() -> &'static str {
+    DEFINITION_VERSION.get().copied().unwrap_or("unknown")
 }
 pub(crate) type RuntimeState = Arc<RwLock<Arc<Runtime>>>;
 pub(crate) type UpgradeTasks = Arc<connection_tasks::ConnectionTasks>;
@@ -1085,8 +1098,19 @@ fn prepare_policy_runtime(previous: &Runtime, policy: policy::Policy) -> Result<
 
 /// Reuse the durable transaction and its rollback callback. The file lock is
 /// acquired before the runtime lock, as in expiry and service mutations.
-pub(crate) fn apply_native_policy(state: &RuntimeState, source: &str) -> Result<Value, Error> {
-    edit_native_policy(state, false, |_| {
+pub(crate) fn apply_native_policy(
+    state: &RuntimeState,
+    source: &str,
+    expected_source: Option<&str>,
+    expected_feed: Option<(&str, &str)>,
+) -> Result<Value, Error> {
+    edit_native_policy(state, false, |saved| {
+        if expected_source.is_some_and(|expected| expected != saved) {
+            return Err(approvals::ApprovalError {
+                kind: approvals::ErrorKind::Invalid,
+                message: "Saved policy changed during review. Run policy setup again to review the current policy.".into(),
+            });
+        }
         let current = state.read().map_err(|_| approvals::ApprovalError {
             kind: approvals::ErrorKind::Activation,
             message: "runtime unavailable".into(),
@@ -1099,6 +1123,18 @@ pub(crate) fn apply_native_policy(state: &RuntimeState, source: &str) -> Result<
                 kind: approvals::ErrorKind::Activation,
                 message: "policy unavailable".into(),
             })?;
+        if let Some((name, digest)) = expected_feed {
+            let selected =
+                policy_feeds::first_use_source(path.parent().unwrap_or(Path::new(".")), name)
+                    .map_err(|error| approvals::invalid(error.to_string()))?;
+            if selected["configuration_digest"] != digest {
+                return Err(approvals::invalid(cli_spec::template(
+                    "policy_setup",
+                    "source_changed",
+                    &[],
+                )));
+            }
+        }
         current
             .policy
             .as_ref()
