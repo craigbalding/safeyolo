@@ -192,7 +192,11 @@ async fn reply_to_request(
     }
     let reply = json!({"id":id.to_string(),"result":result});
     check_recipient()?;
-    guest_commands::write_json_with_mode(&directory.join("reply.json"), &reply, 0o644)?;
+    safeyolo_coord_client::state_files::write_json_with_mode(
+        &directory.join("reply.json"),
+        &reply,
+        0o644,
+    )?;
     *previous = Some(id);
     Ok(())
 }
