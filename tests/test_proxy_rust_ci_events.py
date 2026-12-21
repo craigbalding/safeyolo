@@ -1634,11 +1634,17 @@ def test_operator_cli_fixture_job_runs_both_external_component_targets():
 
 def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix():
     jobs = rust_workflow()["jobs"]
-    job = jobs["macos-pr"]
-    assert job["needs"] == ["native-changes", "recheck-macos"]
-    assert "needs.native-changes.outputs.macos == 'true'" in job["if"]
-    assert "needs.native-changes.outputs.reuse_macos != 'true'" in job["if"]
-    assert "needs.recheck-macos.outputs.reuse_macos != 'true'" in job["if"]
+    gate = jobs["macos-pr"]
+    build_job = jobs["macos-pr-build"]
+    runtime_job = jobs["macos-pr-runtime-tests"]
+    assert gate["needs"] == ["native-changes", "recheck-macos", "macos-pr-build", "macos-pr-runtime-tests"]
+    assert build_job["needs"] == ["native-changes", "recheck-macos"]
+    assert runtime_job["needs"] == ["native-changes", "recheck-macos"]
+    for job in (gate, build_job, runtime_job):
+        assert "needs.native-changes.outputs.macos == 'true'" in job["if"]
+        assert "needs.native-changes.outputs.reuse_macos != 'true'" in job["if"]
+        assert "needs.recheck-macos.outputs.reuse_macos != 'true'" in job["if"]
+    assert "needs.native-changes.outputs.proxy_dependency_tests == 'true'" in runtime_job["if"]
     assert "needs" not in jobs["native-changes"]
     assert set(jobs["native-changes"]["outputs"]) == {
         "rust", "linux", "macos", "guest", "guest_command_tests", "executor", "hyperlight", "storage_components_only", "storage_callers", "policy",
@@ -1652,9 +1658,10 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
         "reuse_policy", "reuse_project", "reuse_process_linux", "reuse_process_macos",
         "pending_policy", "pending_project", "pending_process_linux", "pending_process_macos",
     }
-    assert not any("download-artifact@" in step.get("uses", "") for step in job["steps"])
-    assert job["runs-on"] == "macos-latest"
-    runs = "\n".join(step.get("run", "") for step in job["steps"])
+    for lane in (build_job, runtime_job):
+        assert not any("download-artifact@" in step.get("uses", "") for step in lane["steps"])
+        assert lane["runs-on"] == "macos-latest"
+    runs = "\n".join(step.get("run", "") for lane in (build_job, runtime_job) for step in lane["steps"])
     assert "test_vm_control.py" in runs
     assert "--test native_host_identity" not in runs
     assert "tests/proxy_contracts/test_native_host_cli.py" in runs
@@ -1664,7 +1671,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert "install.sh" not in runs and "bootstrap" not in runs
 
 
-@pytest.mark.parametrize("job_name", ["macos-pr", "contracts", "focused-pr-build", "focused-pr-rust-tests", "focused-pr-accounting", "host-executor"])
+@pytest.mark.parametrize("job_name", ["macos-pr-build", "macos-pr-runtime-tests", "contracts", "focused-pr-build", "focused-pr-rust-tests", "focused-pr-accounting", "host-executor"])
 def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, job_name):
     executor = job_name == "host-executor"
     workflow = executor_workflow() if executor else rust_workflow()
@@ -1760,7 +1767,8 @@ def test_native_build_jobs_use_available_cpus():
     jobs = rust_workflow()["jobs"]
     shared = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
     for job in [executor_workflow()["jobs"]["host-executor"], jobs["focused-pr-build"],
-                jobs["focused-pr-rust-tests"], jobs["focused-pr-accounting"], jobs["macos-pr"],
+                jobs["focused-pr-rust-tests"], jobs["focused-pr-accounting"],
+                jobs["macos-pr-build"], jobs["macos-pr-runtime-tests"],
                 jobs["contracts"], shared["jobs"]["macos-host"]]:
         assert "CARGO_BUILD_JOBS" not in job["env"]
         assert all("CARGO_BUILD_JOBS" not in step.get("env", {}) for step in job["steps"])
@@ -2754,7 +2762,7 @@ with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
 
 @pytest.mark.parametrize("rust,coord", [(False, False), (False, True), (True, False), (True, True)])
 def test_macos_recovery_inputs_follow_the_public_process_consumer(tmp_path, rust, coord):
-    steps = rust_workflow()["jobs"]["macos-pr"]["steps"]
+    steps = rust_workflow()["jobs"]["macos-pr-build"]["steps"]
     build = next(step for step in steps if step.get("name") == "Build the shared macOS Coord and host callers")
     consumer = next(step for step in steps if step.get("name") == "Test public native CLI and host process contracts on macOS")
     def selected(step):
@@ -2966,3 +2974,40 @@ def test_ubuntu_parallel_dag_eliminates_duplicate_release_compile_and_gates_requ
     gate_step = gate_job["steps"][0]
     completed = subprocess.run(["bash", "-e", "-c", gate_step["run"]], env=env, capture_output=True, text=True, timeout=10)
     assert completed.returncode == expected_exit, completed.stdout + completed.stderr
+
+
+@pytest.mark.parametrize("runtime_expected,build_result,runtime_result,proof,expected_exit,expected_proof", [
+    ("true", "success", "success", "deadbeef", 0, "coord_proof=deadbeef\n"),
+    ("false", "success", "skipped", "deadbeef", 0, "coord_proof=deadbeef\n"),
+    ("true", "success", "failure", "deadbeef", 1, ""),
+    ("true", "success", "skipped", "deadbeef", 1, ""),
+    ("true", "failure", "success", "", 1, ""),
+    ("false", "success", "failure", "deadbeef", 1, ""),
+])
+def test_macos_parallel_dag_splits_runtime_library_and_gates_coord_proof(
+    tmp_path, runtime_expected, build_result, runtime_result, proof, expected_exit, expected_proof,
+):
+    jobs = rust_workflow()["jobs"]
+    build_job = jobs["macos-pr-build"]
+    runtime_job = jobs["macos-pr-runtime-tests"]
+    gate_job = jobs["macos-pr"]
+    assert gate_job["name"] == "Relevant macOS platform checks"
+    assert build_job["concurrency"]["group"] != runtime_job["concurrency"]["group"]
+    assert gate_job["concurrency"]["group"] not in {build_job["concurrency"]["group"], runtime_job["concurrency"]["group"]}
+    assert not any(step.get("name") == "Test the changed macOS proxy dependency closure" for step in build_job["steps"])
+    assert any(step.get("name") == "Test the changed macOS proxy dependency closure" for step in runtime_job["steps"])
+    output = tmp_path / "github-output"
+    env = dict(
+        os.environ,
+        BASH_ENV=os.devnull,
+        GITHUB_OUTPUT=str(output),
+        BUILD_EXPECTED="true",
+        RUNTIME_TESTS_EXPECTED=runtime_expected,
+        BUILD_RESULT=build_result,
+        RUNTIME_TESTS_RESULT=runtime_result,
+        BUILD_COORD_PROOF=proof,
+    )
+    gate_step = gate_job["steps"][0]
+    completed = subprocess.run(["bash", "-e", "-c", gate_step["run"]], env=env, capture_output=True, text=True, timeout=10)
+    assert completed.returncode == expected_exit, completed.stdout + completed.stderr
+    assert (output.read_text() if output.exists() else "") == expected_proof
