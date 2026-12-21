@@ -507,7 +507,7 @@ pub(crate) fn list_with_policy(
     Ok(json!({"room_id":room_id,"items":items,"next_after":next}))
 }
 
-fn current(conn: &Connection, room_id: &str, work_id: &str) -> Result<Work, WorkError> {
+pub(super) fn current(conn: &Connection, room_id: &str, work_id: &str) -> Result<Work, WorkError> {
     let document: String = conn
         .query_row(
             "SELECT document_json FROM coord_work WHERE room_id=?1 AND work_id=?2",

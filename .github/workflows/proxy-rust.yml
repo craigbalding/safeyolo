@@ -2847,6 +2847,7 @@ jobs:
           SAFEYOLO_NATIVE_BUNDLE="$RUNNER_TEMP/uds-host-package" \
           uv run --frozen pytest -v tests/proxy_contracts/test_native_policy_feeds.py tests/proxy_contracts/test_native_policy_cli.py \
             tests/proxy_contracts/test_first_agent_launch.py \
+            tests/proxy_contracts/test_client_setup.py \
             cli/tests/test_host_setup_scripts.py::test_claude_host_state_choice_controls_auth_preferences_and_extensions \
             cli/tests/test_host_setup_scripts.py::test_claude_setup_does_not_write_through_guest_created_host_links \
             --basetemp "$RUNNER_TEMP/native-policy" --junitxml "$RUNNER_TEMP/native-policy.xml" -o junit_logging=system-out

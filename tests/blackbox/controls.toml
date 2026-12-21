@@ -707,6 +707,13 @@ scope = "Native process; Linux/macOS; host identity"
 adapter = "Owned HTTP origins; real native executable"
 
 [[witnesses]]
+paths = ["tests/proxy_contracts/test_client_setup.py"]
+controls = ["BB-15", "BB-35"]
+kind = "pytest"
+scope = "Native setup helper; Linux/macOS; no guest boot or provider request"
+adapter = "Owned installer subprocesses; actual output, exit and signal behavior"
+
+[[witnesses]]
 paths = ["tests/proxy_contracts/test_gateway_provider.py", "tests/proxy_contracts/test_native_provider_recovery.py"]
 controls = ["BB-20"]
 kind = "pytest"

@@ -45,6 +45,15 @@ Reuse already agreed scope and authority; do not introduce a routine approval.
 
 Use the current host setup, guest command and native attention or supervisor
 path. Do not add a supervisor, inbox, adapter registry or authorization model.
+For shipped ordinary harnesses, use `agent launch --harness claude|codex|pi`
+and preserve workspace/name re-entry. The host's shared harness metadata owns
+setup identity and available authentication, interaction and supervision modes.
+These are adapter capabilities, not installed qualification results. Keep
+behavior-specific operations in the adapters. Guest launchers use the existing
+`safeyolo-coord client-setup` feedback and client-event history for setup stages.
+Keep standard output clean, show elapsed time during quiet commands and retain
+the failed stage and next action. Observe actual approvals separately; silence
+does not establish an approval wait. Reuse completed setup and user state on retry.
 For an unfamiliar target, first try an ordinary guest command and then the
 needed structured interface. A target that lacks a required primitive stays
 unsupported for that use; do not silently replace its semantics.

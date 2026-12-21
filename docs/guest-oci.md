@@ -597,7 +597,8 @@ remain outside guest package maintenance.
 ## Prepare and publish a default guest release
 
 The [guest workflow](../.github/workflows/guest-oci.yml) builds and stages at
-**01:17 UTC each day**. Its independent promotion activity runs at **02:47 UTC**.
+**01:17 UTC each day**. Its independent promotion activity runs at **05:17 UTC**
+(after the 03:17 UTC nightly installed guest smoke run).
 GitHub can delay scheduled runs. The promotion clock uses elapsed UTC seconds,
 so a delay or a missed run does not change a candidate's age. A failed build
 does not prevent the promotion activity from considering an earlier candidate.

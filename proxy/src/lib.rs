@@ -62,6 +62,7 @@ pub mod host_commands;
 mod host_doctor;
 mod host_events;
 pub mod host_execution;
+mod host_harness;
 mod host_launch;
 mod host_lifecycle;
 mod host_mounts;
@@ -81,6 +82,7 @@ pub mod operator_output;
 mod packet_capture;
 pub use safeyolo_operator_cli::terminal_input;
 pub mod tls_commands;
+mod vm_incidents;
 
 /// Run the bounded PID-1/shared-home diagnostic without guest SSH.
 pub fn recover_guest_probe(

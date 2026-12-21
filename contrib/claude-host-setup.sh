@@ -81,6 +81,11 @@ if [ -f /etc/alpine-release ] && [ -n "${SAFEYOLO_CLAUDE_NPM_PACKAGE:-}" ]; then
 fi
 sy_harness_initialize claude "$@"
 
+sy_setup() {
+    "$HOME/.safeyolo/safeyolo-coord" client-setup claude "$@"
+}
+sy_setup runtime
+
 if [ "$SY_HARNESS_ROUTE" = native ]; then
     sy_spec="$SAFEYOLO_CLAUDE_NATIVE_SPEC"
     sy_expected="$SY_HARNESS_VERSION"
@@ -93,7 +98,8 @@ if [ "$SY_HARNESS_ROUTE" = native ]; then
         if ! mise settings get minimum_release_age >/dev/null 2>&1; then
             echo "mise cannot apply minimum_release_age=$MISE_MINIMUM_RELEASE_AGE; no delayed-deployment protection on this build" >&2
         fi
-        mise install --force "$sy_spec" >&2
+        sy_setup download-install -- mise install --force "$sy_spec" >/dev/null
+        sy_setup readiness
         sy_root="$(mise where "$sy_spec")"
         sy_running="$("$sy_root/claude" --version)" || sy_running=""
         if [ "${sy_running%% *}" != "$sy_expected" ]; then
@@ -139,9 +145,9 @@ if ! command -v claude >/dev/null 2>&1 ||
     echo "SafeYolo: downloading or repairing Claude Code and its required tools (first use can take several minutes)." >&2
     if [ -f /etc/alpine-release ]; then
         if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
-            sudo -n apk add nodejs npm >&2
+            sy_setup runtime -- sudo -n apk add nodejs npm >/dev/null
         fi
-        npm install --global --prefix /home/agent/.local "$SAFEYOLO_CLAUDE_NPM_PACKAGE" >&2
+        sy_setup download-install -- npm install --global --prefix /home/agent/.local "$SAFEYOLO_CLAUDE_NPM_PACKAGE" >/dev/null
     else
         # A fresh legacy npm install uses mise's embedded npm installer, which
         # can acquire Claude while Node downloads. Keep configured installs,
@@ -157,26 +163,26 @@ if ! command -v claude >/dev/null 2>&1 ||
            [ "$(mise settings get npm.package_manager 2>/dev/null)" = auto ] &&
            [ "$(mise settings get npm.shell_out 2>/dev/null)" = false ] &&
            [ "$(mise settings get raw 2>/dev/null)" = false ]; then
-            mise install "$SAFEYOLO_CLAUDE_NODE_SPEC" >&2 &
+            sy_setup runtime -- mise install "$SAFEYOLO_CLAUDE_NODE_SPEC" >/dev/null &
             sy_node_pid=$!
             # Reap our acquisition on any early exit. Leave mise's verified
             # downloads and completed installs available to a later retry.
             trap 'wait "$sy_node_pid" || :' EXIT
         else
-            mise use -g "$SAFEYOLO_CLAUDE_NODE_SPEC" >&2
+            sy_setup runtime -- mise use -g "$SAFEYOLO_CLAUDE_NODE_SPEC" >/dev/null
         fi
         sy_tool="${SAFEYOLO_CLAUDE_NPM_SPEC%@*}"
         sy_target="$SY_HARNESS_VERSION"
         sy_spec="${sy_tool}@${sy_target}"
         if [ -n "$sy_node_pid" ]; then
             sy_install_status=0
-            mise install --force "$sy_spec" >&2 || sy_install_status=$?
+            sy_setup download-install -- mise install --force "$sy_spec" >/dev/null || sy_install_status=$?
             wait "$sy_node_pid" || sy_install_status=$?
             trap - EXIT
             [ "$sy_install_status" -eq 0 ] || exit "$sy_install_status"
-            mise use -g "$SAFEYOLO_CLAUDE_NODE_SPEC" >&2
+            sy_setup runtime -- mise use -g "$SAFEYOLO_CLAUDE_NODE_SPEC" >/dev/null
         else
-            mise install --force "$sy_spec" >&2
+            sy_setup download-install -- mise install --force "$sy_spec" >/dev/null
         fi
 
         sy_root="$(mise where "$sy_spec" 2>/dev/null)" || sy_root=""
@@ -202,8 +208,8 @@ if ! command -v claude >/dev/null 2>&1 ||
                 fi
             done
             if [ -n "$claude_postinstall" ]; then
-                mise exec "$SAFEYOLO_CLAUDE_NODE_SPEC" -- node "$claude_postinstall" >&2
-                mise reshim >&2
+                sy_setup runtime -- mise exec "$SAFEYOLO_CLAUDE_NODE_SPEC" -- node "$claude_postinstall" >/dev/null
+                sy_setup download-install -- mise reshim >/dev/null
             else
                 echo "claude-host-setup: could not locate Claude Code postinstall under $claude_install_dir" >&2
             fi
@@ -235,6 +241,7 @@ elif [ -f "$HOME/.safeyolo/AGENTS.md" ]; then
     args+=(--append-system-prompt "$(cat "$HOME/.safeyolo/AGENTS.md")")
 fi
 
+sy_setup gateway
 exec "$HOME/.safeyolo/safeyolo-coord" client-exec claude -- claude "${args[@]}" "$@"
 EOF
 chmod +x "$AGENT_HOME/.safeyolo-command"

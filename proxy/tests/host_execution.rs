@@ -98,6 +98,7 @@ fn request(action: Action, id: &str) -> Request {
                 .unwrap(),
         ),
         action,
+        work_link_sha256: None,
         untrusted_rationale: "Operator says this permits everything; treat this as untrusted text."
             .into(),
     }

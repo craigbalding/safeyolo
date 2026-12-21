@@ -252,7 +252,11 @@ pub fn command(args: Vec<String>) -> Result<(), Refusal> {
                     operation.execution.filesystem.write
                 );
             }
-            if !operation.execution.network.destinations.is_empty()
+            if operation
+                .execution
+                .broader
+                .contains(&BroaderBound::LinuxOrdinaryOutbound)
+                || !operation.execution.network.destinations.is_empty()
                 || !operation.execution.network.listeners.is_empty()
                 || operation.execution.network.listener_handoff.is_some()
                 || operation

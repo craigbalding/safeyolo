@@ -20,6 +20,11 @@ if [ -f /etc/alpine-release ] && [ -n "${SAFEYOLO_CODEX_NPM_PACKAGE:-}" ]; then
 fi
 sy_harness_initialize codex "$@"
 
+sy_setup() {
+    "$HOME/.safeyolo/safeyolo-coord" client-setup codex "$@"
+}
+sy_setup runtime
+
 if [ "$SY_HARNESS_ROUTE" = native ]; then
     sy_spec="$SAFEYOLO_CODEX_NATIVE_SPEC"
     sy_expected="$SY_HARNESS_VERSION"
@@ -51,7 +56,7 @@ if [ "$SY_HARNESS_ROUTE" = native ]; then
            [ "$(cat "$sy_import/target")" = "${sy_arch}-${sy_platform}" ]; then
             sy_root="$sy_import/payload"
             if sy_native_ready; then
-                mise link --force "$sy_spec" "$sy_root" >&2
+                sy_setup download-install -- mise link --force "$sy_spec" "$sy_root" >/dev/null
                 sy_imported=1
             fi
         fi
@@ -64,13 +69,14 @@ if [ "$SY_HARNESS_ROUTE" = native ]; then
             if [ "$SY_HARNESS_SOURCE" = reviewed_default ] && [ "$MISE_MINIMUM_RELEASE_AGE" != 24h ]; then
                 # Exact installs can bypass mise's age resolver. Resolve this
                 # pin as a prefix, then require the same reviewed version.
-                sy_eligible="$(mise latest "${sy_spec%@*}@prefix:$sy_expected" 2>/dev/null)" || sy_eligible=""
+                sy_eligible="$(sy_setup lookup -- mise latest "${sy_spec%@*}@prefix:$sy_expected")" || sy_eligible=""
                 [ "$sy_eligible" = "$sy_expected" ] || {
                     echo "codex-host-setup: reviewed Codex $sy_expected is unavailable under minimum_release_age=$MISE_MINIMUM_RELEASE_AGE; the selection is unchanged" >&2
                     exit 1
                 }
             fi
-            mise install --force "$sy_spec" >&2
+            sy_setup download-install -- mise install --force "$sy_spec" >/dev/null
+            sy_setup readiness
             sy_root="$(mise where "$sy_spec")"
             if ! sy_native_ready; then
                 echo "codex-host-setup: native Codex package, version or companion tools are incomplete (expected $sy_expected); use --safeyolo-version verify or rollback VERSION" >&2
@@ -122,15 +128,15 @@ if ! command -v codex >/dev/null 2>&1 ||
     sy_target=""
     if [ "$sy_alpine" = 1 ]; then
         if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
-            sudo -n apk add nodejs npm >&2
+            sy_setup runtime -- sudo -n apk add nodejs npm >/dev/null
         fi
     else
-        mise use -g "$SAFEYOLO_CODEX_NODE_SPEC" >&2
+        sy_setup runtime -- mise use -g "$SAFEYOLO_CODEX_NODE_SPEC" >/dev/null
     fi
     # Installing does not change the saved harness selection. Verification
     # must succeed before the explicit version command commits that choice.
     sy_target="$SY_HARNESS_VERSION"
-    mise install --force "$sy_spec" >&2
+    sy_setup download-install -- mise install --force "$sy_spec" >/dev/null
     sy_root="$(mise where "$sy_spec" 2>/dev/null)" || sy_root=""
     if [ -n "$sy_root" ]; then export PATH="$sy_root/node_modules/.bin:$sy_root/bin:$sy_root:$PATH"; fi
     # Optional native dependencies can fail without failing npm installation.
@@ -176,4 +182,5 @@ if [ -f "$HOME/.safeyolo/AGENTS.md" ]; then
     supervised_args+=(-c "developer_instructions=$(toml_string_from_file "$HOME/.safeyolo/AGENTS.md")")
 fi
 
+sy_setup gateway
 exec "$HOME/.safeyolo/safeyolo-coord" client-exec codex -- codex "${args[@]}" "$@"

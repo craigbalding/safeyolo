@@ -458,6 +458,16 @@ credential from another agent or from the host. The launcher starts Pi with
 `--approve` and appends the SafeYOLO baseline. Arguments supplied later by the
 user are forwarded unchanged and can alter Pi's trust behavior.
 
+On a configured host, ordinary first use is
+`safeyolo agent launch --harness pi --name qwen` from the project directory.
+Launch reuses that choice by workspace or `--name qwen`. Explicit setup accepts
+`--host-script @pi`, which resolves to the installed `pi-host-setup.sh`.
+The guest command reports each setup stage on standard error. Quiet package
+commands show elapsed time without exposing installer logs. Pi retains a
+verified tarball after a failed installation and rechecks its digest on retry.
+Authentication and user configuration are retained. Automatic host-vault setup
+for Pi is separate work; configure the selected provider through Pi.
+
 For a factory role, `pi-coord-host-setup.sh` adds the approved role contract
 and the small Coord `send` and `read_room` extension, then hands Pi JSON
 turns to the common factory supervisor. The role's Pi session, Coord cursor, and pending work use the same

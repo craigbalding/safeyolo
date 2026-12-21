@@ -291,6 +291,11 @@ impl Binding {
             expected,
             action,
             untrusted_rationale: input.untrusted_rationale.clone(),
+            work_link_sha256: input
+                .work_link
+                .as_ref()
+                .filter(|_| matches!(input.action, Action::Invoke { .. }))
+                .map(revision),
         })
     }
 
@@ -397,6 +402,73 @@ pub(crate) struct Input {
     pub untrusted_rationale: String,
     #[serde(default)]
     pub challenge_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_link: Option<WorkLink>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WorkLink {
+    room: String,
+    work_id: String,
+    claim_generation: i64,
+}
+
+impl WorkLink {
+    fn current(&self, conn: &mut rusqlite::Connection, agent_id: &str) -> Result<Value, Error> {
+        use crate::coord_rooms::work::{self, Actor};
+        let actor = Actor::Agent(agent_id);
+        work::authorize(conn, &self.room, actor, true)?;
+        let item = work::read(conn, &self.room, actor, &self.work_id)?;
+        if item["state"] != "claimed"
+            || item["claim_agent_id"] != agent_id
+            || item["claim_generation"] != self.claim_generation
+            || (!item["claim_expires_at"].is_null()
+                && !item["claim_expires_at"].as_i64().is_some_and(|expires| {
+                    i128::from(expires)
+                        > time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000
+                }))
+        {
+            return Err(refused(
+                RefusalCode::Authority,
+                "the Work link requires the current agent claim",
+            )
+            .into());
+        }
+        Ok(item["title"].clone())
+    }
+
+    fn result(
+        &self,
+        root: &std::path::Path,
+        agent_id: &str,
+        receipt: &Receipt,
+    ) -> Result<Value, Error> {
+        use crate::coord_rooms::signals;
+        if receipt.principal.run.agent_id != agent_id {
+            return Err(signals::SignalError(
+                403,
+                "the host receipt belongs to another agent".into(),
+            )
+            .into());
+        }
+        let mut conn = crate::coord_rooms::open(root)?;
+        Ok(signals::host_result(
+            &mut conn,
+            &self.room,
+            agent_id,
+            &self.work_id,
+            self.claim_generation,
+            &receipt.job_id,
+            format!(
+                "Host operation {}: {}.",
+                receipt.prepared.invocation.operation_id,
+                serde_json::to_value(receipt.state)?
+                    .as_str()
+                    .unwrap_or("unknown")
+            ),
+        )?)
+    }
 }
 
 pub(crate) fn binding(policy: &Policy, name: &str) -> Result<Binding, Refusal> {
@@ -428,6 +500,19 @@ fn action(
         "run":request.principal.run,"service":binding.service,"capability":operation,"method":"POST","path":Verb::Invoke.path(),
         "host_binding":name,"binding_revision":revision(binding),"request":request,"credential":binding.credential,
         "credential_binding":credential_binding,"policy_revision":policy.host_gateway_revision()});
+    if binding
+        .target
+        .package
+        .operations
+        .get(operation)
+        .is_some_and(|op| {
+            op.execution
+                .broader
+                .contains(&BroaderBound::LinuxOrdinaryOutbound)
+        })
+    {
+        action["network_review"] = json!("TCP, UDP and ping · Any reachable destination");
+    }
     action["control_update"] = crate::policy::checks::challenges::binding(policy, &action);
     if policy.named_checks().route_challenges.values().any(|c| {
         c.applies(&action)
@@ -563,6 +648,28 @@ async fn dispatch(
     let principal = binding.principal(&runtime, run)?;
     binding.permission(policy, run, &input.action)?;
     let request = binding.request(principal, input)?;
+    let link_root = if input.work_link.is_some() {
+        Some(
+            policy
+                .identity_root()
+                .ok_or("Coord instance root unavailable")?,
+        )
+    } else {
+        None
+    };
+    let work_title = match (&input.work_link, link_root, &request.action) {
+        (Some(link), Some(root), Action::Invoke { .. }) => {
+            Some(link.current(&mut crate::coord_rooms::open(root)?, &run.agent_id)?)
+        }
+        (Some(_), _, Action::Job { .. }) | (None, _, _) => None,
+        _ => {
+            return Err(refused(
+                RefusalCode::Arguments,
+                "work_link is available on invoke and job requests",
+            )
+            .into());
+        }
+    };
     let loaded = runtime
         .gateway_vault
         .load_async()
@@ -619,7 +726,10 @@ async fn dispatch(
         binding.target.prepare(&authorized, Usage::default())?;
     }
     let assessed_action = if matches!(request.action, Action::Invoke { .. }) {
-        let action = action(&runtime, name, &binding, &request, &credential_binding)?;
+        let mut action = action(&runtime, name, &binding, &request, &credential_binding)?;
+        if let Some(title) = &work_title {
+            action["coord_work"] = json!({"link":input.work_link,"title":title});
+        }
         if let Some(reply) = admission(
             state,
             &runtime,
@@ -671,7 +781,12 @@ async fn dispatch(
             .into());
         }
         if let Some(previous) = &assessed_action {
-            let current_action = action(&current, name, &binding, &request, &credential_binding)?;
+            let mut current_action =
+                action(&current, name, &binding, &request, &credential_binding)?;
+            if let (Some(link), Some(root)) = (&input.work_link, link_root) {
+                let title = link.current(&mut crate::coord_rooms::open(root)?, &run.agent_id)?;
+                current_action["coord_work"] = json!({"link":link,"title":title});
+            }
             if *previous != current_action {
                 return Err(refused(
                     RefusalCode::Stale,
@@ -787,7 +902,44 @@ async fn dispatch(
                     "host_binding":name,"target_result":response,"next_action":"Inspect the retained target receipt before retrying; the target has already replied."}),
                 });
             }
-            Ok(Reply::target(response))
+            let delivery = match (&input.work_link, link_root, &response) {
+                (Some(link), Some(root), Response::Job { receipt }) if receipt.state.terminal() => {
+                    let digest = revision(link);
+                    if receipt.prepared.work_link_sha256.as_deref() != Some(digest.as_str()) {
+                        Some(json!({"status":"different_work_link"}))
+                    } else {
+                        Some(match link.result(root, &run.agent_id, receipt) {
+                            Ok(value) => {
+                                json!({"status":"posted","signal_id":value["signal"]["signal_id"]})
+                            }
+                            Err(error) => {
+                                let status = match error
+                                    .downcast_ref::<crate::coord_rooms::signals::SignalError>()
+                                    .map(|error| error.0)
+                                {
+                                    Some(410) => "claim_ended",
+                                    Some(409) => "conflict",
+                                    Some(403 | 404) => "not_authorized",
+                                    _ => "unavailable",
+                                };
+                                let next_action = if status == "unavailable" {
+                                    "Read the retained job with its original Work link to recover delivery. The target receipt is retained."
+                                } else {
+                                    "Inspect the linked Work and current room access. The target receipt is retained; no new result signal was created."
+                                };
+                                json!({"status":status,"room":link.room,"work_id":link.work_id,"claim_generation":link.claim_generation,"next_action":next_action})
+                            }
+                        })
+                    }
+                }
+                (Some(_), _, Response::Job { .. }) => Some(json!({"status":"pending"})),
+                _ => None,
+            };
+            let mut reply = Reply::target(response);
+            if let Some(delivery) = delivery {
+                reply.value["coord_delivery"] = delivery;
+            }
+            Ok(reply)
         }
         Err(error) if error.downcast_ref::<Refusal>().is_some() => Err(error),
         Err(_) => Ok(unavailable_result(
@@ -983,6 +1135,7 @@ fn validate_response(
                 }
                 && if matches!(request.action, Action::Invoke { .. }) {
                     receipt.request_id == request.request_id
+                        && receipt.prepared.work_link_sha256 == request.work_link_sha256
                         && receipt.request_sha256 == revision(request)
                 } else {
                     request.action.job_id() == Some(receipt.job_id.as_str())
@@ -1052,12 +1205,43 @@ async fn admission(
     selected: Option<&str>,
 ) -> Result<Option<Reply>, Error> {
     let policy = runtime.policy.as_ref().ok_or("host policy unavailable")?;
-    let authority = pending::Authority { revision:approval_revision(policy,&action).ok_or("host approval authority unavailable")?,
-        action:action.clone(), method:"POST".into(), scheme:"local".into(), port:None, resource_digest:revision(&action),
-        options:vec![pending::OptionScope { id:"exact".into(), session_id:None,
-            effect:"Permit only this exact host invocation under its current run, task, binding, target revisions and operation ID. Target authority and all hard denials still apply. Approval does not execute or retry the operation; revocation does not stop an admitted job.".into(), parameters:Value::Null }],
-        expires_at:Some(time::OffsetDateTime::from_unix_timestamp(action["request"]["expires_at"].as_u64().ok_or("host expiry unavailable")? as i64)?.format(&time::format_description::well_known::Rfc3339)?),
-        credential_bindings:BTreeMap::from([(action["credential"].as_str().ok_or("host credential unavailable")?.into(),action["credential_binding"].as_str().ok_or("host credential binding unavailable")?.into())]) };
+    let effect = match action["network_review"].as_str() {
+        Some(network) => format!("{network}. Allow this exact invocation."),
+        None => "Permit only this exact host invocation under its current run, task, binding, target revisions and operation ID. Target authority and all hard denials still apply. Approval does not execute or retry the operation; revocation does not stop an admitted job.".into(),
+    };
+    let authority = pending::Authority {
+        revision: approval_revision(policy, &action)
+            .ok_or("host approval authority unavailable")?,
+        action: action.clone(),
+        method: "POST".into(),
+        scheme: "local".into(),
+        port: None,
+        resource_digest: revision(&action),
+        options: vec![pending::OptionScope {
+            id: "exact".into(),
+            session_id: None,
+            effect,
+            parameters: Value::Null,
+        }],
+        expires_at: Some(
+            time::OffsetDateTime::from_unix_timestamp(
+                action["request"]["expires_at"]
+                    .as_u64()
+                    .ok_or("host expiry unavailable")? as i64,
+            )?
+            .format(&time::format_description::well_known::Rfc3339)?,
+        ),
+        credential_bindings: BTreeMap::from([(
+            action["credential"]
+                .as_str()
+                .ok_or("host credential unavailable")?
+                .into(),
+            action["credential_binding"]
+                .as_str()
+                .ok_or("host credential binding unavailable")?
+                .into(),
+        )]),
+    };
     if let Some(id) = selected {
         let record = pending::lookup(&runtime.audit, id)?.ok_or("host challenge unavailable")?;
         if record.authority.action != action || record.authority.revision != authority.revision {

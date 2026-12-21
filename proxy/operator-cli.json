@@ -68,7 +68,7 @@
           [
             "--harness"
           ],
-          "claude|codex",
+          "claude|codex|pi",
           "Use the setup that ships with this coding tool."
         ],
         [
@@ -669,7 +669,7 @@
           [
             "--harness"
           ],
-          "claude|codex",
+          "claude|codex|pi",
           "Choose the coding tool."
         ],
         [
@@ -9660,6 +9660,58 @@
       ]
     },
     {
+      "path": "agent diagnostics incidents",
+      "args": "NAME",
+      "purpose": "List retained incidents for the selected agent.",
+      "options": [],
+      "aliases": [],
+      "effects": "Reads retained host evidence without executing a command in the guest. Missing or expired evidence does not prove that no failure occurred.",
+      "example": "agent diagnostics incidents work",
+      "json": true,
+      "handler": "AgentDiagnosticsIncidents",
+      "positionals": [
+        1,
+        1
+      ]
+    },
+    {
+      "path": "agent diagnostics incident",
+      "args": "NAME latest|previous|ID [ARTIFACT] [--offset BYTES] [--length BYTES] [--output FILE]",
+      "purpose": "Inspect a retained incident or read a verified artifact range.",
+      "options": [
+        [
+          [
+            "--offset"
+          ],
+          "BYTES",
+          "Start at this byte offset."
+        ],
+        [
+          [
+            "--length"
+          ],
+          "BYTES",
+          "Read at most this many bytes."
+        ],
+        [
+          [
+            "--output"
+          ],
+          "FILE",
+          "Save the selected artifact range to this file."
+        ]
+      ],
+      "aliases": [],
+      "effects": "Uses the selected agent’s durable identity and retained boot evidence. Artifact reads verify integrity and return a bounded range. Use latest or previous interactively; select the retained incident ID for a stable scripted read.",
+      "example": "agent diagnostics incident work latest",
+      "json": true,
+      "handler": "AgentDiagnosticsIncident",
+      "positionals": [
+        2,
+        3
+      ]
+    },
+    {
       "path": "agent diagnostics relays",
       "args": "NAME",
       "purpose": "List the agent’s active relay flows.",
@@ -10251,10 +10303,10 @@
       "credential_detection_unknown": "Credential: {detection}; account, type and origin unknown"
     },
     "launch": {
-      "harness": "Choose a coding agent\n  1  Claude Code\n  2  Codex\n  q  Cancel",
-      "harness_prompt": "Harness [1/2/q]: ",
-      "harness_invalid": "Choose 1, 2 or q.",
-      "harness_nonterminal": "Choose a harness in a terminal, or select --harness claude or --harness codex.\nNo agent was created.",
+      "harness": "Choose a coding agent\n  1  Claude Code\n  2  Codex\n  3  Pi\n  q  Cancel",
+      "harness_prompt": "Harness [1/2/3/q]: ",
+      "harness_invalid": "Choose 1, 2, 3 or q.",
+      "harness_nonterminal": "Choose a harness in a terminal, or select --harness claude, --harness codex or --harness pi.\nNo agent was created.",
       "consent": "Agent: {name} ({harness})\n  Host: SafeYOLO prepares agent files and settings as your account.\n  Sandbox: {harness} runs in YOLO mode.\n  Shared read/write: {workspace} -> /workspace",
       "consent_prompt": "Create agent and share workspace? [y/N]: ",
       "cancelled_new": "Launch cancelled. No agent was created.",
@@ -10931,10 +10983,11 @@
         "prompt": "harness_prompt",
         "keys": [
           "1",
-          "2"
+          "2",
+          "3"
         ],
         "default": null,
-        "invalid": "Choose 1, 2 or q."
+        "invalid": "Choose 1, 2, 3 or q."
       },
       "authentication": {
         "prompt": "authentication_prompt",

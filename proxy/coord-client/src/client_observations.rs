@@ -13,6 +13,14 @@ const LIMIT: usize = 128;
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stage {
+    Runtime,
+    PackageLookup,
+    PackageDownload,
+    IntegrityVerification,
+    Installation,
+    GatewaySetup,
+    ReadinessCheck,
+    ApprovalRequired,
     SetupFailed,
     TokenUnavailable,
     AuthorizationMissing,

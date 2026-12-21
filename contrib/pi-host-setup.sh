@@ -119,8 +119,13 @@ sy_harness_initialize pi "$@"
 PI_VERSION="$SY_HARNESS_VERSION"
 if [ "$PI_VERSION" != 1.10.0 ]; then PI_INTEGRITY=""; fi
 
+sy_setup() {
+    "$HOME/.safeyolo/safeyolo-coord" client-setup pi "$@"
+}
+sy_setup runtime
+
 pi_fail() {
-    echo "pi-host-setup: $1" >&2
+    echo "pi-host-setup: $1. Saved settings and authentication are retained. Repair this stage, then repeat launch for the same agent." >&2
     exit 1
 }
 
@@ -162,14 +167,14 @@ pi_validate_node() {
 
 if [ -f /etc/alpine-release ]; then
     if ! pi_validate_node; then
-        sudo -n apk add nodejs npm >&2 ||
+        sy_setup runtime -- sudo -n apk add nodejs npm >/dev/null ||
             pi_fail "Alpine requires native nodejs/npm with Node >= $PI_MIN_NODE; package installation failed"
     fi
 else
     if ! pi_validate_node; then
         command -v mise >/dev/null 2>&1 ||
             pi_fail "mise is required to install Node >= $PI_MIN_NODE"
-        mise use -g "$SAFEYOLO_PI_NODE_SPEC" >/dev/null 2>&1 ||
+        sy_setup runtime -- mise use -g "$SAFEYOLO_PI_NODE_SPEC" >/dev/null ||
             pi_fail "could not install the requested Node runtime; need Node >= $PI_MIN_NODE"
     fi
 fi
@@ -266,15 +271,16 @@ process.stdout.write(`${p.name}\t${p.version}`);
     "$pi_bin" --version >/dev/null 2>&1
 }
 
+sy_setup readiness
 if ! pi_identity_is_healthy; then
     if ! command -v npm >/dev/null 2>&1; then
         if [ -f /etc/alpine-release ]; then
-            sudo -n apk add nodejs npm >&2 ||
+            sy_setup runtime -- sudo -n apk add nodejs npm >/dev/null ||
                 pi_fail "Alpine requires native nodejs/npm to repair the Pi installation"
         else
             command -v mise >/dev/null 2>&1 ||
                 pi_fail "npm is unavailable and mise cannot repair the Pi installation"
-            mise use -g "$SAFEYOLO_PI_NODE_SPEC" >/dev/null 2>&1 ||
+            sy_setup runtime -- mise use -g "$SAFEYOLO_PI_NODE_SPEC" >/dev/null ||
                 pi_fail "could not provision npm for the reviewed Pi installation"
         fi
     fi
@@ -284,7 +290,15 @@ if ! pi_identity_is_healthy; then
     pi_path_is_safe "$pi_prefix" ||
         pi_fail "unsafe Pi install prefix after creation"
 
-    pi_tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/safeyolo-pi.XXXXXX")"
+    # Keep a verified package across failed/interrupted installation. Recheck
+    # its digest before every reuse. npm retains its own dependency cache.
+    pi_cache="$HOME/.safeyolo/pi-package"
+    pi_path_is_safe "$pi_cache" || pi_fail "unsafe Pi package cache path"
+    mkdir -p "$pi_cache"
+    pi_validate_dir "$pi_cache" || pi_fail "unsafe Pi package cache directory"
+    pi_cached_tarball="$pi_cache/pi-$PI_VERSION.tgz"
+    pi_validate_optional_file "$pi_cached_tarball" || pi_fail "unsafe cached Pi package"
+    pi_tmp_dir="$(mktemp -d "$pi_cache/stage.XXXXXX")"
     pi_tarball=""
     pi_digest_file=""
     pi_cleanup() {
@@ -297,35 +311,48 @@ if ! pi_identity_is_healthy; then
         rmdir "$pi_tmp_dir" 2>/dev/null || true
     }
     trap pi_cleanup EXIT
-    pi_pack_name="$(npm pack --ignore-scripts --pack-destination "$pi_tmp_dir" "$PI_PACKAGE@$PI_VERSION" 2>/dev/null | tail -n 1)" ||
-        pi_fail "could not acquire the reviewed Pi package $PI_PACKAGE@$PI_VERSION"
-    case "$pi_pack_name" in
-        *.tgz) pi_tarball="$pi_tmp_dir/$pi_pack_name" ;;
-        *) pi_fail "the reviewed Pi package did not produce a bounded tarball" ;;
-    esac
+    if [ -f "$pi_cached_tarball" ]; then
+        pi_tarball="$pi_cached_tarball"
+    else
+        pi_pack_name="$(sy_setup download -- npm pack --ignore-scripts --pack-destination "$pi_tmp_dir" "$PI_PACKAGE@$PI_VERSION" | tail -n 1)" ||
+            pi_fail "could not acquire the reviewed Pi package $PI_PACKAGE@$PI_VERSION"
+        case "$pi_pack_name" in
+            *[!A-Za-z0-9._-]*|'') pi_fail "the reviewed Pi package did not produce a bounded tarball" ;;
+            *.tgz) pi_tarball="$pi_tmp_dir/$pi_pack_name" ;;
+            *) pi_fail "the reviewed Pi package did not produce a bounded tarball" ;;
+        esac
+    fi
     [ -f "$pi_tarball" ] || pi_fail "the reviewed Pi package tarball is unavailable"
     pi_digest_file="$pi_tmp_dir/digest.bin"
     if [ -z "$PI_INTEGRITY" ]; then
-        PI_INTEGRITY="$(npm view "$PI_PACKAGE@$PI_VERSION" dist.integrity 2>/dev/null)" ||
+        PI_INTEGRITY="$(sy_setup lookup -- npm view "$PI_PACKAGE@$PI_VERSION" dist.integrity)" ||
             pi_fail "cannot read the selected package integrity; saved version is unchanged"
         [[ "$PI_INTEGRITY" =~ ^sha512-[A-Za-z0-9+/]+=*$ ]] ||
             pi_fail "the selected package has no supported integrity value; saved version is unchanged"
     fi
-    openssl dgst -sha512 -binary "$pi_tarball" > "$pi_digest_file" 2>/dev/null ||
+    sy_setup integrity -- openssl dgst -sha512 -binary "$pi_tarball" > "$pi_digest_file" ||
         pi_fail "cannot verify the reviewed Pi package integrity"
     pi_actual_integrity="sha512-$(openssl base64 -A -in "$pi_digest_file" 2>/dev/null)" ||
         pi_fail "cannot verify the reviewed Pi package integrity"
-    [ "$pi_actual_integrity" = "$PI_INTEGRITY" ] ||
-        pi_fail "Pi package integrity differs from the reviewed pin; refusing installation"
+    if [ "$pi_actual_integrity" != "$PI_INTEGRITY" ]; then
+        rm -f -- "$pi_tarball"
+        pi_fail "Pi package integrity differs from the reviewed pin; refusing installation. The invalid cached package was removed; retry reacquires it"
+    fi
+    if [ "$pi_tarball" != "$pi_cached_tarball" ]; then
+        mv -- "$pi_tarball" "$pi_cached_tarball"
+    fi
+    pi_tarball=""
 
-    npm install --global --prefix "$pi_prefix" --engine-strict --ignore-scripts "$pi_tarball" >&2 ||
+    sy_setup install -- npm install --global --prefix "$pi_prefix" --engine-strict --ignore-scripts "$pi_cached_tarball" >/dev/null ||
         pi_fail "could not install Pi $PI_VERSION; check its Node engine requirement and the selected runtime, then verify or rollback an exact version"
+    sy_setup readiness
     pi_identity_is_healthy ||
         pi_fail "Pi installation identity or executable verification failed"
 fi
 
 sy_harness_finish
 
+sy_setup gateway
 pi_path_is_safe "$HOME/.safeyolo" || pi_fail "unsafe SafeYolo baseline path"
 pi_validate_dir "$HOME/.safeyolo" || pi_fail "unsafe SafeYolo baseline directory"
 pi_baseline="$HOME/.safeyolo/AGENTS.md"
@@ -355,6 +382,7 @@ if [ -f "$pi_baseline" ]; then
     args+=(--append-system-prompt "$(cat "$pi_baseline")")
 fi
 
+sy_setup ready
 exec "$pi_bin" "${args[@]}" "$@"
 EOF
 install -m 0755 "$pi_launcher_tmp" "$AGENT_HOME/.safeyolo-interactive-command"
@@ -368,4 +396,4 @@ mv -f -- "$pi_launcher_tmp" "$AGENT_HOME/.safeyolo-command" ||
     pi_fail "could not atomically publish the Pi launcher"
 pi_launcher_tmp=""
 
-echo "pi-host-setup: $SAFEYOLO_AGENT_NAME ready at $AGENT_HOME"
+echo "pi-host-setup: $SAFEYOLO_AGENT_NAME command staged at $AGENT_HOME; client readiness is not yet observed"

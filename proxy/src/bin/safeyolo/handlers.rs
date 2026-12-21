@@ -75,6 +75,8 @@ pub(super) fn owner(handler: Handler) -> Owner {
         | AgentMountsUpdate
         | AgentMountsRemove
         | AgentDiagnostics
+        | AgentDiagnosticsIncidents
+        | AgentDiagnosticsIncident
         | AgentDiagnosticsRelays
         | AgentDiagnosticsDump
         | AgentDiagnosticsCancel

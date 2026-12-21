@@ -179,8 +179,12 @@ def _host_command(command: Path) -> Path:
     """Run a fixture launcher on this host without replacing its staged guest helper."""
     source = command.read_text()
     guest_coord = '"$HOME/.safeyolo/safeyolo-coord"'
-    if guest_coord not in source:
+    guest_interactive = '"$HOME/.safeyolo-interactive-command"'
+    if guest_coord not in source and guest_interactive not in source:
         return command
+    if guest_interactive in source:
+        interactive = command.resolve().parent.parent / ".safeyolo-interactive-command"
+        source = source.replace(guest_interactive, shlex.quote(str(_host_command(interactive))))
     host_command = command.with_name(command.name + ".host")
     host_command.write_text(source.replace(guest_coord, shlex.quote(str(COORD_NATIVE_BINARY))))
     host_command.chmod(command.stat().st_mode & 0o777)
@@ -909,7 +913,8 @@ def _pi_command_env(agent_home: Path, fake_bin: Path, tmp_path: Path) -> dict[st
     return env
 
 
-def test_pi_setup_is_agent_local_and_launches_with_reviewed_flags(tmp_path: Path) -> None:
+@pytest.mark.parametrize("exit_code", [0, 23])
+def test_pi_setup_is_agent_local_and_launches_with_reviewed_flags(tmp_path: Path, exit_code: int) -> None:
     operator_home = tmp_path / "operator"
     agent_home = tmp_path / "agent"
     fake_bin = tmp_path / "bin"
@@ -928,6 +933,7 @@ def test_pi_setup_is_agent_local_and_launches_with_reviewed_flags(tmp_path: Path
             'if [ "$1" = --version ]; then exit 0; fi\n'
             'printf "%s" "$PATH" > "$TEST_PI_PATH"\n'
             'printf \'%s\\0\' "$@" > "$TEST_PI_EXEC_LOG"\n'
+            f'exit {exit_code}\n'
         ),
     )
 
@@ -944,13 +950,13 @@ def test_pi_setup_is_agent_local_and_launches_with_reviewed_flags(tmp_path: Path
     env["TEST_PI_PATH"] = str(tmp_path / "pi-path")
 
     result = subprocess.run(
-        [str(agent_home / ".safeyolo-command"), "--", "-leading", "value with spaces"],
+        [str(_host_command(agent_home / ".safeyolo-command")), "--", "-leading", "value with spaces"],
         env=env,
         capture_output=True,
         text=True,
     )
 
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == exit_code, result.stderr
     assert pi.exists()
     assert not (agent_home / ".pi/agent/auth.json").exists()
     assert not (agent_home / ".pi/agent/host-sentinel").exists()
@@ -1215,7 +1221,7 @@ def test_pi_rejects_node_2218_before_package_install(tmp_path: Path) -> None:
     env["TEST_MISE_LOG"] = str(tmp_path / "mise.log")
 
     result = subprocess.run(
-        [str(agent_home / ".safeyolo-command")],
+        [str(_host_command(agent_home / ".safeyolo-command"))],
         env=env,
         capture_output=True,
         text=True,
@@ -1230,7 +1236,8 @@ def test_pi_rejects_node_2218_before_package_install(tmp_path: Path) -> None:
     ]
 
 
-def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> None:
+@pytest.fixture
+def pi_repair_inputs(tmp_path: Path):
     operator_home = tmp_path / "operator"
     agent_home = tmp_path / "agent"
     fake_bin = tmp_path / "bin"
@@ -1287,9 +1294,14 @@ def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> No
     openssl.chmod(0o755)
     env = _pi_command_env(agent_home, fake_bin, tmp_path)
     env["TEST_NPM_LOG"] = str(tmp_path / "npm.log")
+    return agent_home, env
+
+
+def test_pi_repair_uses_exact_package_and_integrity_policy(pi_repair_inputs) -> None:
+    agent_home, env = pi_repair_inputs
 
     result = subprocess.run(
-        [str(agent_home / ".safeyolo-command"), "--probe"],
+        [str(_host_command(agent_home / ".safeyolo-command")), "--probe"],
         env=env,
         capture_output=True,
         text=True,
@@ -1302,6 +1314,33 @@ def test_pi_repair_uses_exact_package_and_integrity_policy(tmp_path: Path) -> No
     assert "--ignore-scripts" in npm_args
     assert "--global" in npm_args
     assert "--prefix" in npm_args
+
+
+def test_pi_setup_retry_keeps_verified_package_and_user_state(pi_repair_inputs, tmp_path):
+    agent_home, env = pi_repair_inputs
+    npm = tmp_path / "bin/npm"
+    failure = tmp_path / "fail-install"
+    failure.touch()
+    source = npm.read_text()
+    npm.write_text(source.replace('#!/bin/sh\n', f'#!/bin/sh\nif [ "$1" = install ] && [ -f "{failure}" ]; then exit 17; fi\n', 1))
+    auth = agent_home / ".pi/agent/auth.json"
+    auth.write_text('{"fixture":"retained-authentication"}\n')
+    auth.chmod(0o600)
+    command = str(_host_command(agent_home / ".safeyolo-command"))
+    failed = subprocess.run([command, "--probe"], env=env, capture_output=True, text=True, timeout=15)
+    assert failed.returncode != 0 and "pi install failed" in failed.stderr
+    assert "setup verified" not in failed.stderr
+    assert (agent_home / ".safeyolo/pi-package/pi-1.10.0.tgz").is_file()
+    failure.unlink()
+    repaired = subprocess.run([command, "--probe"], env=env, capture_output=True, text=True, timeout=15)
+    assert repaired.returncode == 0, repaired.stderr
+    assert "setup verified; opening the client" in repaired.stderr
+    before_warm = Path(env["TEST_NPM_LOG"]).read_bytes()
+    assert before_warm.split(b"\0").count(b"pack") == 1
+    warm = subprocess.run([command, "--probe"], env=env, capture_output=True, text=True, timeout=15)
+    assert warm.returncode == 0, warm.stderr
+    assert Path(env["TEST_NPM_LOG"]).read_bytes() == before_warm
+    assert auth.read_text() == '{"fixture":"retained-authentication"}\n'
 
 
 def test_pi_repair_fails_closed_on_checksum_mismatch(tmp_path: Path) -> None:
@@ -1345,7 +1384,7 @@ def test_pi_repair_fails_closed_on_checksum_mismatch(tmp_path: Path) -> None:
     env["TMPDIR"] = str(tmp_path)
 
     result = subprocess.run(
-        [str(agent_home / ".safeyolo-command")],
+        [str(_host_command(agent_home / ".safeyolo-command"))],
         env=env,
         capture_output=True,
         text=True,
@@ -3254,11 +3293,10 @@ def test_codex_repair_with_real_registry_installers(tmp_path, platform, failure,
             assert not marker.exists(), "the wrong or unavailable payload must not launch"
             assert f"codex-cli {version}" not in result.stdout
             if failure.endswith("integrity"):
-                assert "integrity" in result.stderr.lower() or "checksum" in result.stderr.lower() or (
-                    "package/native payload" in result.stderr)
+                # Installer diagnostics stay private; report the failed stage or payload check.
+                assert "codex download-install failed" in result.stderr or "package/native payload" in result.stderr
             elif failure == "wrong-wrapper-version":
-                assert "mismatch" in result.stderr.lower(), result.stderr
-                assert "9.9.9" in result.stderr and "8.8.8" in result.stderr
+                assert "codex download-install failed" in result.stderr
             else:
                 assert "package/native payload" in result.stderr
                 if failure in {"wrong-native", "wrong-wrapper-version"}:
@@ -3272,7 +3310,7 @@ def test_codex_repair_with_real_registry_installers(tmp_path, platform, failure,
             assert result.stdout.strip() == f"codex-cli {expected}"
             assert "no delayed-deployment protection" not in result.stderr
             if failure is None and not lookup_failure and platform == "mise-node":
-                selected = subprocess.run([str(home / ".local/bin/harness-version"), "select", version, "--json"],
+                selected = subprocess.run([str(_host_command(home / ".local/bin/harness-version")), "select", version, "--json"],
                                           env=env, capture_output=True, text=True)
                 assert selected.returncode == 0, selected.stderr
                 status = json.loads(selected.stdout)
@@ -3527,7 +3565,11 @@ def _stage_native_client(tmp_path, harness, entry="ordinary", *, host_tools=()):
         _run_setup("codex-coord-host-setup.sh", operator, home, tmp_path,
                    extra_env={"SAFEYOLO_CODEX_COORD_ROOMS": "backlog", "SAFEYOLO_CODEX_COORDINATORS": "relay"})
         # Observe the transformed launch boundary without starting a factory turn.
-        (home / ".safeyolo/safeyolo-coord").write_text('#!/bin/sh\nexec codex "$@"\n')
+        (home / ".safeyolo/safeyolo-coord").write_text(
+            '#!/bin/sh\n'
+            f'if [ "$1" = client-setup ]; then exec {shlex.quote(str(COORD_NATIVE_BINARY))} "$@"; fi\n'
+            'exec codex "$@"\n'
+        )
     else:
         _run_setup(f"{harness}-host-setup.sh", operator, home, tmp_path)
     env = os.environ.copy()
@@ -3908,7 +3950,7 @@ def test_codex_full_zstd_package_with_real_mise_github_installer(tmp_path, bad_d
             assert requests.count("/" + asset) == 0
         elif bad_digest:
             assert result.returncode != 0, result.stdout
-            assert "checksum" in result.stderr.lower(), result.stderr
+            assert "codex download-install failed" in result.stderr
             assert "ready" not in result.stdout
         else:
             assert result.returncode == 0, result.stderr
@@ -3994,8 +4036,10 @@ def test_native_client_refuses_failed_install_and_can_retry(tmp_path, harness, f
     failed = subprocess.run([str(command), "--probe"], env=env, capture_output=True, text=True)
     assert failed.returncode != 0
     assert not Path(env["TEST_EXEC_LOG"]).exists()
+    assert "setup verified" not in failed.stderr
     if failure == "acquire":
-        assert failed.returncode == 31
+        assert f"{harness} download-install failed" in failed.stderr
+        assert "31" in failed.stderr
     # Reentry repairs the retained incomplete or wrong-version installation.
     env.pop("TEST_NATIVE_FAILURE")
     retried = subprocess.run([str(command), "--probe"], env=env, capture_output=True, text=True)
@@ -4081,7 +4125,11 @@ def test_claude_overlaps_fresh_acquisition_and_waits_before_repair_or_launch(tmp
     command = agent_home / ".safeyolo-command"
     result = subprocess.run([str(_host_command(command)), "--probe", "two words", ""], env=env,
                             capture_output=True, text=True, timeout=15)
-    assert result.returncode == {"": 0, "node": 37, "claude": 31, "both": 37, "repair": 41}[failure], result.stderr
+    assert result.returncode == (1 if failure else 0), result.stderr
+    for code in {"": [], "node": [37], "claude": [31], "both": [37, 31], "repair": [41]}[failure]:
+        assert f"exit status: {code}" in result.stderr
+    if failure:
+        assert "setup verified" not in result.stderr
     for kind in ("node", "claude"):
         assert (tmp_path / f"{kind}.done").exists()
         with pytest.raises(ProcessLookupError):
@@ -4514,6 +4562,8 @@ def test_harness_versions_persist_upgrade_rollback_and_default(tmp_path, harness
     warm = subprocess.run([str(command), "--retained-session"], env=env, capture_output=True, text=True)
     assert warm.returncode == 0, warm.stderr
     assert "9.9.9" in warm.stderr
+    assert f"SafeYolo {harness}: checking or installing the runtime" in warm.stderr
+    assert "setup verified; opening the client" in warm.stderr
     assert version("show")["selected"] == "9.9.9"
     Path(env["TEST_MISE_LOG"]).write_text("")
     available = version("check")
@@ -4544,6 +4594,7 @@ def test_harness_failed_change_keeps_selection_and_recovers(tmp_path, harness, f
     assert failed.returncode != 0
     assert config.read_bytes() == before
     assert not failed.stdout
+    assert "setup verified" not in failed.stderr
     env.pop("TEST_NATIVE_FAILURE")
     show = subprocess.run([str(command), "--safeyolo-version", "show", "--json"],
                           env=env, capture_output=True, text=True, check=True)
@@ -4604,6 +4655,7 @@ def test_pi_saved_version_survives_warm_launch_and_failed_upgrade(tmp_path, fail
     source = command.read_text()
     pin = 'sha512-9300XHCA+1ZeRH8QeDhA2JVKhDhRAtyUZ5/goIzDMy0dfmNH+K4/wtLZczrSy10KyULW3c2a6E8XLmHqr6rArg=='
     command.write_text(source.replace(pin, integrity["1.10.0"]))
+    command = _host_command(command)
     _seed_pi_install(home)
     marker = home / ".pi/agent/settings.json"
     marker.write_text('{"fixture":"retained"}\n')
@@ -4630,7 +4682,7 @@ elif args[0] == 'install':
         print('EBADENGINE: fixture release needs a newer Node runtime', file=sys.stderr)
         sys.exit(18)
     prefix = Path(args[args.index('--prefix') + 1])
-    version = Path(args[-1]).stem
+    version = Path(args[-1]).stem.removeprefix('pi-')
     package = prefix / 'lib/node_modules/@earendil-works/pi-coding-agent'
     package.mkdir(parents=True, exist_ok=True)
     manifest = package / 'package.json'

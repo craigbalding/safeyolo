@@ -38,7 +38,14 @@ harness only after actionable canonical work is checkpointed. Codex uses its
 Coord MCP adapter for canonical sends; Pi uses its native extension. The
 supervisor wait is direct Agent API traffic in both cases.
 
-The normal `@codex` and `@pi` setups stay interactive. Factory snapshots select
+For ordinary use on an installed host, run `safeyolo agent launch` in the project
+directory and choose Claude Code, Codex or Pi. For example,
+`safeyolo agent launch --harness pi --name qwen` selects Pi directly. Return by
+the saved name with `safeyolo agent launch --name qwen`.
+Setup shows stages and elapsed waiting time. A staged command or verified
+installation does not establish login or provider readiness.
+
+The normal `@codex` and `@pi` host-script selectors stay interactive. Factory snapshots select
 the matching `@codex-coord` or `@pi-coord` setup per role. The standalone Codex
 form is also available:
 

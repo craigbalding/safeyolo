@@ -19,8 +19,8 @@ inspection program. Adopted Linux commands can also use selected
 [`filesystem.write` paths](host-execution-contract.md#linux-writable-paths)
 and descendants under the same authority. File results stay at those host
 paths after job cleanup; the Output route returns stdout/stderr only.
-For TCP clients or listeners, an adopted Linux operation can select
-[broader TCP authority](host-execution-contract.md#linux-broader-tcp-authority).
+For outbound clients or TCP listeners, an adopted Linux operation can select
+[broader network authority](host-execution-contract.md#linux-outbound-and-listening-authority).
 The operator must assess its account-wide address/port exposure. Discovery and
 proposals show the target's actual network boundary before invocation. The
 starter's ordinary narrow definitions remain disconnected. Its Unix
@@ -312,6 +312,14 @@ Do not substitute an agent-provided identity or explanation.
 This is a field reference: replace the identities, paths, times and assessment
 revision with the selected owner's actual values before the next command.
 The deliberately expired reference values cannot create a usable grant.
+
+For a timed troubleshooting grant use a short `expires_at` and scope the
+operation, arguments and call budget. For standing diagnostics that must
+survive agent restarts, set `"allow_run_refresh": true` explicitly. This
+retains the same durable agent and task, expiry and call budget. The default
+keeps the grant scoped to the original run. An exact approval remains the
+appropriate route for a one-off sensitive invocation such as signing.
+
 
 ```sh
 ./safeyolo-host-executor prepare-issuer --settings issuer-settings.json --output issuers.json
@@ -773,7 +781,7 @@ reproducible outputs through the instance's existing storage policy.
 | Registry | No OS registry counterpart | Machine/workload-user hive, selected key/value and 32/64 view; value type; absent differs from denied. |
 | Processes, system, software, updates | Adapt a fixed installed tool, such as the hostctl `host-memory` or `host-cpu` recipe, to actual supported bounds | Process parent/start/resource observations; OS/hostname/uptime; bounded uninstall-registry and update inventories with source limits. |
 | Files | Native bounded directory/content evidence | Directory/metadata/hash/bounded-content commands, selected literal paths. |
-| Network | `endpoint-inspect` checks only adopted endpoint choices. Starter workload definitions retain socket denial. Custom Linux definitions can select broader TCP authority. Custom macOS definitions can select broader TCP/UDP direction, port and loopback/all-address authority. | Interface/routes/listeners in `network-inspect`; separately granted destination/port probe in `network-diagnostics`. No reconfiguration. |
+| Network | `endpoint-inspect` checks only adopted endpoint choices. Starter workload definitions retain socket denial. Custom Linux definitions can select ordinary outbound TCP/UDP/ping or TCP listener authority. Custom macOS definitions can select broader TCP/UDP direction, port and loopback/all-address authority. | Interface/routes/listeners in `network-inspect`; separately granted destination/port probe in `network-diagnostics`. No reconfiguration. |
 | Scheduled tasks | No general scheduler authority in this starter | Enumerate/filter tasks; selected definitions/principal/actions/recent status. No execution, registration or modification. |
 | Fixed installed executable | The content-pinned executor's inspection commands; typed limits and exact environment | `fixed-executable` runs pinned `whoami.exe`; typed allowed argument, exact account/environment, native deadline/output/status. |
 

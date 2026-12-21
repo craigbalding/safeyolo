@@ -785,7 +785,11 @@ pub(crate) async fn configure_with_host_state(
                     .remove("launcher");
                 continue;
             }
-            "launcher" | "host_script" | "rootfs_overlay" => value(text.as_str()),
+            "host_script" => value(crate::host_harness::resolve_script(
+                &crate::host_platform::config_dir(),
+                text,
+            )?),
+            "launcher" | "rootfs_overlay" => value(text.as_str()),
             "authentication" if matches!(text.as_str(), "client" | "host-vault") => {
                 value(text.as_str())
             }

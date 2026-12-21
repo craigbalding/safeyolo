@@ -17,15 +17,9 @@ pub(crate) fn client(agent: &host_agents::Agent) -> Result<&'static str, Error> 
             .ok_or("agent has no harness setup")?,
     )
     .canonicalize()?;
-    for name in ["codex", "claude"] {
-        if let Ok((script, _)) =
-            crate::host_launch::harness_setup(&host_platform::config_dir(), name)
-            && script == configured
-        {
-            return Ok(name);
-        }
-    }
-    Err("agent auth supports the shipped Codex and Claude setup scripts; inspect this agent's configured harness".into())
+    crate::host_harness::installed(&host_platform::config_dir(), &configured)
+        .map(|h| h.name)
+        .ok_or_else(|| "agent auth supports shipped harness setup scripts; inspect this agent's configured harness".into())
 }
 
 fn home(agent: &host_agents::Agent) -> PathBuf {
@@ -70,6 +64,15 @@ pub(crate) async fn report(agent: &host_agents::Agent) -> Result<Value, Error> {
     let current = host_agents::refresh(agent)?;
     let agent = &current;
     let client = client(agent)?;
+    if client == "pi" {
+        return Ok(
+            json!({"agent":agent.name,"agent_id":agent.id,"root":host_platform::config_dir(),"client":client,
+            "configuration":"client","provider_validity":"unknown","client_use":"not_observed",
+            "authorization":{"state":"client_managed"},"vault":{"availability":"not_required"},
+            "next_action":format!("{} agent launch --name {}",crate::host_lifecycle::current_instance_command()?,crate::host_lifecycle::shell_quote(&agent.name)),
+            "recovery":"Pi retains provider settings and authentication in its own home. Use Pi's /login or auth check for the selected provider. Automatic host-vault setup is not available."}),
+        );
+    }
     let selected = coding_client::selected(&home(agent), client)?;
     let authorization = binding(agent, client).await;
     let mut vault = admin("/admin/credentials/status", Method::GET, Value::Null)
@@ -218,6 +221,9 @@ async fn apply(agent: &host_agents::Agent, options: Options) -> Result<(), Error
         return Err("stop this agent before changing its authentication; current configuration and client are unchanged".into());
     }
     let client = client(&current)?;
+    if client == "pi" {
+        return Err("Pi retains provider settings and authentication in its own home. Use Pi's /login or auth check for the selected provider; automatic agent auth changes are not available".into());
+    }
     let mode = options
         .mode
         .as_deref()
@@ -670,6 +676,12 @@ pub(crate) async fn run(arguments: &[String]) -> Result<i32, Error> {
             return Err("use --json to inspect authentication, or select --authentication for noninteractive setup".into());
         }
         let client = client(&agent)?;
+        if client == "pi" {
+            println!(
+                "Pi retains provider settings and authentication in its own home. Launch this agent and use Pi's /login or auth check for the selected provider. Automatic host-vault setup is not available."
+            );
+            return Ok(0);
+        }
         if client == "codex" && agent.authentication.as_deref() == Some("client") {
             crate::host_launch::select_codex_login(&agent).await?;
             return Ok(0);

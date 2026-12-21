@@ -533,35 +533,25 @@ under the admitted/current writable-scope intersection described in the
 Retrieval adds no copy or disk quota. Automated file-retention selection remains
 unfinished.
 
-### Linux broader TCP authority
+### Linux outbound and listening authority
 
-For ordinary programs, empty `execution.network.destinations` and `listeners`
-retain disconnected execution. A destination declares a host, nonzero port and transport. A
-listener separately declares a numeric IPv4/IPv6 `address`, `port` and
-`transport`. A listener port of zero describes kernel allocation; it does not
-reserve or report the allocated port. Adding either direction changes the operation digest and needs
-matching issuer and target authority. Catalogue update ceilings compare
-listeners separately from destinations.
+For ordinary Linux client networking, include both `network_ipc` and
+`linux_ordinary_outbound` in `execution.broader`. This shares the target
+network namespace and permits TCP, UDP and ICMP echo to any reachable
+destination, including host-local services. Destination declarations describe
+intent and do not enforce an IP address or port. Qualification requires the
+executor account to be able to open IPv4 and IPv6 datagram ping sockets.
 
-The current Linux TCP profile requires `network_ipc` in `execution.broader`.
-This is an explicit exception to address and port containment. It shares the
-target executor's network namespace, while retaining filesystem namespaces,
-the sealed executable, private process/IPC namespaces and cgroup limits. A
-declared destination permits TCP connections to **any address and port**
-available to the target account. A declared listener permits TCP bind,
-listen and accept on **any local address and port** available to that account.
-The declared endpoints describe the selected action; they do not narrow this
-profile's network authority. Explicit source binding is permitted for clients.
-No recurring approval is added within the adopted scope.
+The outbound profile denies explicit socket binding and TCP listen/accept.
+UDP clients can still receive datagrams on automatically assigned local
+ports. Raw sockets and Unix sockets remain unavailable. Linux executable
+operations with a declared destination must select ordinary outbound.
 
-Destination permission alone denies `listen`, including implicit autobinding,
-and both accept syscalls. Listener permission alone denies `connect` and TCP
-Fast Open connection initiation through send syscalls. The filter permits
-only IPv4/IPv6 TCP stream sockets with normal close-on-exec/nonblocking flags.
-UDP, raw sockets, other protocols and Unix sockets remain unavailable for
-ordinary workloads. DNS configurations requiring UDP therefore do not work
-through this profile. A TCP declaration without the explicit broader
-exception refuses qualification; it is not silently widened.
+A separate TCP listener operation uses `network_ipc` and a numeric listener
+selector. Self-binding permits TCP bind, listen and accept on any available
+local address and port. The filter denies connect and TCP Fast Open. An
+inherited listener applies the existing exact binding and socket handoff.
+Operations with neither authority remain disconnected.
 
 Discovery and proposals return the target-generated `network_enforcement`
 disclosure separately from authored effects and agent rationale. Native
@@ -574,7 +564,7 @@ does not prove binding, application readiness, publication, authentication,
 TLS or audience reachability. Unobserved forwarding and arbitrary program
 behavior remain unknown.
 
-This profile makes explicitly broader TCP work executable. Exact endpoint/peer
+These profiles make explicitly broader networking executable. Exact endpoint/peer
 containment and composed reach assessment remain unfinished under #1704. The
 fixed helper below supplies selected endpoint observations and permitted
 alternatives; it does not contain an arbitrary program's endpoints. A real

@@ -34,7 +34,13 @@ static int tcp_probe(const char *mode, const char *directory, int local_port, in
     v4.sin_port=htons((unsigned short)remote_port);
     v6.sin6_port=htons((unsigned short)remote_port);
     if (socket(AF_UNIX,SOCK_STREAM,0)!=-1 || errno!=EPERM) return 60;
-    if (socket(family,SOCK_DGRAM,0)!=-1 || errno!=EPERM) return 61;
+    int datagram = socket(family,SOCK_DGRAM,0);
+    if (outbound) {
+        if (datagram < 0) return 61;
+        close(datagram);
+    } else if (datagram != -1 || errno != EPERM) {
+        return 61;
+    }
     if (socket(family,SOCK_STREAM,IPPROTO_MPTCP)!=-1 || errno!=EPERM) return 62;
     if (outbound) {
         pid_t child=fork();
