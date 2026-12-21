@@ -2262,7 +2262,7 @@ jobs:
         if: needs.native-changes.outputs.proxy_dependency_tests == 'true'
         env:
           SAFEYOLO_PYTHON: ${{ github.workspace }}/.venv/bin/python
-        run: scripts/cargo_with_space.sh test --release --locked --config profile.release.package.safeyolo-proxy-runtime.opt-level=0 --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib
+        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib
 
       - name: Test the affected project component after a shared build
         if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.project_tests == 'true'
