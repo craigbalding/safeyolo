@@ -1246,7 +1246,7 @@ def test_runsc_reuse_reads_only_unchanged_trusted_default_branch_outputs(inputs,
     })
     Path(environment["API_ROUTES"]).write_text(json.dumps(data["routes"]))
     environment["ARTIFACT_ZIP"] = str(archive)
-    native = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["focused-pr"]
+    native = select_ci_checks.parse_workflow_yaml((ROOT / ".github/workflows/proxy-rust.yml").read_text())["jobs"]["focused-pr-build"]
     step = next(step for step in native["steps"] if step.get("id") == "runsc_retained")
     assert step["continue-on-error"] is True
     output = Path(environment["RUNNER_TEMP"]) / "retained-gvisor"

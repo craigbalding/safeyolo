@@ -29,19 +29,25 @@ async fn active_and_offline_configuration_stay_distinct_and_waits_recheck_identi
         assert!(crate::reload_native_policy(&runtime, None).is_err());
         std::fs::remove_file(&path).unwrap();
         assert_eq!(active.agent(&selected).unwrap().lifecycle.unwrap().stop_after_seconds, Some(30));
-        // The script guard uses active metadata and still protects writable homes.
+        // The script guard uses active metadata and still protects writable homes,
+        // including when reached through a symlinked ancestor (such as /var -> /private/var on macOS).
+        let symlink_root = tempfile::tempdir().unwrap();
+        let aliased = symlink_root.path().join("alias");
+        std::os::unix::fs::symlink(root.path(), &aliased).unwrap();
         for (directory, allowed) in [("scripts", true), ("agents/worker/home", false)] {
             use std::os::unix::fs::PermissionsExt;
-            let directory = root.path().join(directory);
-            std::fs::create_dir_all(&directory).unwrap();
-            let script = directory.join("launch");
+            let directory_path = root.path().join(directory);
+            std::fs::create_dir_all(&directory_path).unwrap();
+            let script = directory_path.join("launch");
             std::fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
-            let result = active.validate_script(&script);
-            if allowed {
-                result.unwrap();
-            } else {
-                assert!(result.unwrap_err().to_string().contains("agent-writable mount"));
+            for candidate in [script, aliased.join(directory).join("launch")] {
+                let result = active.validate_script(&candidate);
+                if allowed {
+                    result.unwrap();
+                } else {
+                    assert!(result.unwrap_err().to_string().contains("agent-writable mount"));
+                }
             }
         }
         let lock = SetupLock::acquire_in_async(&root.path().join("agents/worker")).await.unwrap();

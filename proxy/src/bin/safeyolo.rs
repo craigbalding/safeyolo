@@ -669,6 +669,7 @@ async fn builtin(
 
 fn main() {
     safeyolo_proxy::set_build_revision(env!("SAFEYOLO_BUILD_REVISION"));
+    safeyolo_proxy::set_definition_version(env!("SAFEYOLO_DEFINITION_VERSION"));
     // The per-share waiter inherits only the mount launch descriptors. Run it
     // before creating any async worker threads or opening an instance.
     #[cfg(target_os = "linux")]

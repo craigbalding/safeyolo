@@ -222,13 +222,12 @@ async fn remote_decisions_use_activated_authority_and_preserve_pending_on_failed
     assert!(error.contains("403"), "{error}");
     let mut approved: Value = serde_json::from_str(&canonical(id)).unwrap();
     assert_eq!(approved["status"], "approved");
-    // The broker acknowledgment can arrive after the decision. Compare all
-    // other fields, and require an observed publication receipt to stay fixed.
-    let mut published_sequence = approved["result_delivery"]
-        .as_object_mut()
-        .unwrap()
-        .remove("stream_sequence")
-        .unwrap();
+    // The background delivery worker and broker acknowledgment can land after
+    // the decision. Compare all other fields, and require observed delivery
+    // metadata (`stream_sequence` and `expires_at`) to stay fixed once set.
+    let approved_delivery = approved["result_delivery"].as_object_mut().unwrap();
+    let mut published_sequence = approved_delivery.remove("stream_sequence").unwrap();
+    let mut delivery_expires_at = approved_delivery.remove("expires_at").unwrap();
     denied(&remote, "read_approval", json!({"approval_id":id}), "404").await;
     for decision in ["approve", "reject", "defer"] {
         denied(
@@ -239,17 +238,21 @@ async fn remote_decisions_use_activated_authority_and_preserve_pending_on_failed
         )
         .await;
         let mut current: Value = serde_json::from_str(&canonical(id)).unwrap();
-        let sequence = current["result_delivery"]
-            .as_object_mut()
-            .unwrap()
-            .remove("stream_sequence")
-            .unwrap();
+        let delivery = current["result_delivery"].as_object_mut().unwrap();
+        let sequence = delivery.remove("stream_sequence").unwrap();
+        let expires_at = delivery.remove("expires_at").unwrap();
         assert_eq!(current, approved);
         if published_sequence.is_null() {
             assert!(sequence.is_null() || sequence.as_u64().is_some_and(|value| value > 0));
             published_sequence = sequence;
         } else {
             assert_eq!(sequence, published_sequence);
+        }
+        if delivery_expires_at.is_null() {
+            assert!(expires_at.is_null() || expires_at.as_i64().is_some_and(|value| value > 0));
+            delivery_expires_at = expires_at;
+        } else {
+            assert_eq!(expires_at, delivery_expires_at);
         }
     }
     for proxy in proxies {

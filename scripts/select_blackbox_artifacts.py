@@ -34,7 +34,9 @@ INPUT_PRODUCER_JOB_NAMES = {
     HOST_WORKFLOW: {
         "storage-components": ("Flow store and request trace contracts",),
         "focused-pr": ("Native platform validation (Ubuntu)",),
+        "focused-pr-build": ("Build native Linux inputs (Ubuntu)",),
         "macos-pr": ("Relevant macOS platform checks",),
+        "macos-pr-build": ("Native macOS host and Coord contracts",),
         "policy-control": ("Affected proxy control contracts",),
         "project-contracts": ("Project contracts",),
         "coord-client": ("Coord client contracts (ubuntu-24.04)", "Coord client contracts (macos-latest)"),
@@ -574,7 +576,12 @@ def verify_producer(producer: dict, source: str, workflow: str, branch: str,
     if "job_id" in producer:
         selected = [job for job in jobs if job["id"] == producer["job_id"]]
     elif "job_name" in producer:
-        selected = [job for job in jobs if job["name"] == producer["job_name"]]
+        names = (producer["job_name"],) if isinstance(producer["job_name"], str) else tuple(producer["job_name"])
+        selected = []
+        for candidate in names:
+            selected = [job for job in jobs if job["name"] == candidate]
+            if selected:
+                break
     else:
         # GITHUB_JOB records the YAML key. The Actions jobs response reports
         # the display name for producers that set one explicitly.
@@ -697,7 +704,7 @@ def reuse_runsc(directory: Path, branch: str) -> bool:
             job_name = "guest-inputs (amd64) / build"
             expected.add("Prepare the complete patched gVisor runtime")
         elif run["event"] == "push" and run["conclusion"] == "success":
-            job_name = "Native platform validation (Ubuntu)"
+            job_name = ("Build native Linux inputs (Ubuntu)", "Native platform validation (Ubuntu)")
             expected.add("Qualify the packaged patched gVisor runtime")
         else:
             continue
@@ -900,7 +907,7 @@ def reuse_native_input(directory: Path, identity: dict, branch: str, *, require_
         if not runtime_only:
             producer = {"repository": REPOSITORY, "workflow": run["path"], "run_id": run["id"],
                         "run_attempt": run["run_attempt"],
-                        "job_name": ("Native platform validation (Ubuntu)" if run["event"] == "push" else
+                        "job_name": (("Build native Linux inputs (Ubuntu)", "Native platform validation (Ubuntu)") if run["event"] == "push" else
                                      f"guest-inputs ({platform.rsplit('-', 1)[1]}) / "
                                      + ("macos-host" if platform == "darwin-arm64" else "build"))}
             artifact_job = successful_input_producer(producer, source, branch,
