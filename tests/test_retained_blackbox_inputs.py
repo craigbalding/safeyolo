@@ -535,8 +535,8 @@ def test_private_annotations_and_extra_receipt_fields_do_not_enter_reports(retai
 
 def test_cadence_and_consumers_have_no_product_build_steps():
     workflow = yaml.safe_load((ROOT / ".github/workflows/blackbox.yml").read_text())
-    assert set(workflow["jobs"]) == {"merge-scope", "systrap", "macos-package", "claude-event"}
-    for name in ("systrap", "macos-package"):
+    assert set(workflow["jobs"]) == {"merge-scope", "guest-smoke", "systrap", "macos-package", "claude-event"}
+    for name in ("guest-smoke", "systrap", "macos-package"):
         job = workflow["jobs"][name]
         commands = "\n".join(step.get("run", "") for step in job["steps"])
         assert "select_blackbox_artifacts.py" in commands and "retained_inputs.py run" in commands
@@ -546,6 +546,13 @@ def test_cadence_and_consumers_have_no_product_build_steps():
         assert upload["if"] == "always()"
         assert "github.run_attempt" in upload["with"]["name"]
         assert "selection/selection.json" in upload["with"]["path"]
+    smoke_commands = "\n".join(step.get("run", "") for step in workflow["jobs"]["guest-smoke"]["steps"])
+    assert "scripts/guest_release.py record-smoke" in smoke_commands
+    for section in ("isolation", "ingress", "workloads", "lifecycle"):
+        assert f"--section {section}" in smoke_commands
+    systrap_commands = "\n".join(step.get("run", "") for step in workflow["jobs"]["systrap"]["steps"])
+    assert "record-smoke" not in systrap_commands
+    assert "packages" not in workflow["jobs"]["systrap"].get("permissions", {})
 
 
 @pytest.mark.parametrize("has_report", [True, False])
@@ -820,10 +827,11 @@ def test_guest_selection_preserves_separate_kernel_analysis_without_fetching_it(
         selector.verify_guest_child(value, "darwin-arm64", index["annotations"])
 
 
+@pytest.mark.parametrize("job_name", ["guest-smoke", "systrap"])
 @pytest.mark.parametrize("scheduled,explicit", [(False, ""), (True, ""), (True, "sha256:" + "a" * 64)])
-def test_scheduled_selection_passes_bounded_recovery_option(tmp_path, scheduled, explicit):
+def test_scheduled_selection_passes_bounded_recovery_option(tmp_path, job_name, scheduled, explicit):
     workflow = yaml.safe_load((ROOT / ".github/workflows/blackbox.yml").read_text())
-    step = next(s for s in workflow["jobs"]["systrap"]["steps"] if s.get("name") == "Freeze and download retained inputs")
+    step = next(s for s in workflow["jobs"][job_name]["steps"] if s.get("name") == "Freeze and download retained inputs")
     assert step["env"]["RETRY_ELIGIBLE"] == "${{ github.event_name == 'schedule' }}"
     python = tmp_path / ".venv/bin/python"
     python.parent.mkdir(parents=True)

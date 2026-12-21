@@ -142,12 +142,84 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-  systrap:
+  guest-smoke:
     if: github.event_name != 'workflow_run'
     permissions:
       contents: read
       actions: read
       packages: write
+    name: Installed guest smoke — Linux systrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.9.24"
+          prune-cache: true
+      - name: Prepare test instruments
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          uv sync --frozen --group dev --python 3.13
+          scripts/install_oras.sh "$RUNNER_TEMP/test-tools"
+          printf '%s\n' "$RUNNER_TEMP/test-tools" >> "$GITHUB_PATH"
+      - name: Prepare the supported systrap host
+        run: |
+          tests/blackbox/prepare-retained-systrap-host.sh
+      - name: Freeze and download retained inputs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HOST_RUN: ${{ inputs.host_run }}
+          GUEST_INDEX: ${{ inputs.guest_index }}
+          RETRY_ELIGIBLE: ${{ github.event_name == 'schedule' }}
+        run: |
+          options=()
+          if [[ -n $HOST_RUN ]]; then options+=(--host-run "$HOST_RUN"); fi
+          if [[ -n $GUEST_INDEX ]]; then options+=(--guest-index "$GUEST_INDEX"); fi
+          if [[ $RETRY_ELIGIBLE == true ]]; then options+=(--retry-eligible); fi
+          .venv/bin/python scripts/select_blackbox_artifacts.py --platform linux-amd64 \
+            --output "$RUNNER_TEMP/selection" "${options[@]}"
+      - name: Run core guest-image smoke sections
+        env:
+          SAFEYOLO_RUNSC_DEBUG: "1"
+        run: |
+          .venv/bin/python tests/blackbox/retained_inputs.py run --lane systrap --yes \
+            --selection "$RUNNER_TEMP/selection/selection.json" \
+            --artifacts tests/blackbox/artifacts/guest-smoke \
+            --section isolation --section ingress --section workloads --section lifecycle
+      - name: Retain digest-bound installed guest result
+        if: ${{ always() && !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPORTS: tests/blackbox/artifacts/guest-smoke
+        run: |
+          if [[ -f "$REPORTS/selection.json" ]]; then
+            printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+            .venv/bin/python scripts/guest_release.py record-smoke --reports "$REPORTS" \
+              --gate-url "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          fi
+      - name: Upload reports and failed attempts
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: blackbox-guest-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/selection/selection.json
+            tests/blackbox/artifacts/**/*.json
+            tests/blackbox/artifacts/**/*.xml
+          retention-days: 30
+          if-no-files-found: warn
+
+  systrap:
+    if: github.event_name != 'workflow_run'
+    permissions:
+      contents: read
+      actions: read
     name: Installed guest sections and host continuity — Linux systrap
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -191,17 +263,6 @@ jobs:
           .venv/bin/python tests/blackbox/retained_inputs.py run --lane systrap --yes \
             --selection "$RUNNER_TEMP/selection/selection.json" \
             --artifacts tests/blackbox/artifacts/systrap
-      - name: Retain digest-bound installed guest result
-        if: ${{ always() && !cancelled() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPORTS: tests/blackbox/artifacts/systrap
-        run: |
-          if [[ -f "$REPORTS/selection.json" ]]; then
-            printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-            .venv/bin/python scripts/guest_release.py record-smoke --reports "$REPORTS" \
-              --gate-url "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
-          fi
       - name: Upload reports and failed attempts
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
