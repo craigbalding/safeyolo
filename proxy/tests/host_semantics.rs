@@ -945,6 +945,7 @@ fn native_discovery_and_proposal_bind_understanding_even_without_executable_chan
                 .unwrap(),
         ),
         action,
+        work_link_sha256: None,
         untrusted_rationale: "Untrusted rationale cannot change the assessment.".into(),
     };
     let signed =

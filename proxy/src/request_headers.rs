@@ -11,6 +11,7 @@ use std::fmt;
 use zeroize::Zeroizing;
 
 const INTERNAL_AND_HOP: &[&[u8]] = &[
+    b"x-safeyolo-attempt-id",
     b"x-safeyolo-request-id",
     b"x-safeyolo-trace",
     b"x-safeyolo-docker-service",

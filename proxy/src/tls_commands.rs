@@ -6,21 +6,7 @@ use rustls::pki_types::pem::PemObject;
 use serde_json::json;
 use std::{fs, io::Write, path::Path};
 
-pub const HELP: &str = "safeyolo tls ca [--pem] [--json]\nsafeyolo tls upstream [FILE | --clear] [--json]\nsafeyolo tls passthrough list|add|remove [HOST] [--json]\n\nTLS trust and passthrough
-
-  tls ca [--pem]                    Inspect this instance's public CA
-  tls upstream                     Show the additional upstream CA selection
-  tls upstream FILE                Trust a PEM CA bundle after proxy restart
-  tls upstream --clear             Return to packaged public roots
-  tls passthrough list              List saved TLS passthrough destinations
-  tls passthrough add HOST[:PORT]    Save an exact passthrough destination
-  tls passthrough remove HOST[:PORT] Remove a saved destination
-
-Passthrough leaves TLS encrypted end to end. SafeYolo cannot inspect its HTTP
-content or enforce HTTP credential/route rules there; network controls remain.
-Changes are saved for the next proxy start; existing connections are unchanged.
-Use --json for complete settings. --pem emits the requested public certificate.
-Examples: safeyolo tls ca; safeyolo tls upstream ./company-ca.pem";
+pub const HELP: &str = crate::cli_spec::usage::TLS;
 
 pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
     if arguments.is_empty() || arguments.iter().any(|arg| arg == "--help") {
@@ -28,6 +14,19 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
         return Ok(());
     }
     let arguments = out::without_json(arguments);
+    if arguments.first().is_some_and(|argument| argument == "ca")
+        && let Some(option) = arguments
+            .iter()
+            .skip(1)
+            .find(|option| option.as_str() != "--pem")
+    {
+        return Err(crate::cli_spec::UsageError(crate::cli_spec::template(
+            "errors",
+            "option",
+            &[("command", "tls ca"), ("option", option)],
+        ))
+        .into());
+    }
     let read = native_config::read(config)?;
     match arguments.as_slice() {
         [kind] | [kind, _] if kind == "ca" => {
@@ -49,7 +48,7 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
                 }
                 writeln!(output, "-----END CERTIFICATE-----")?;
             } else if arguments.len() != 1 {
-                return Err("use tls ca or tls ca --pem".into());
+                return Err(crate::cli_spec::usage::TLS_CA.into());
             } else {
                 let sha = ring::digest::digest(&ring::digest::SHA256, bytes);
                 let sha: String = sha
@@ -61,9 +60,10 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
                 if out::json_requested() {
                     out::json(&value)?;
                 } else {
-                    out::field("CA signing file", &value["signing_file"]);
-                    out::field("SHA-256", &value["sha256"]);
-                    println!("Use tls ca --pem to export only the public certificate.");
+                    println!(
+                        "{}",
+                        crate::cli_spec::template("tls", "ca", &[("digest", &sha)])
+                    );
                 }
             }
             return Ok(());
@@ -74,10 +74,17 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
                 out::json(&value)?;
             } else {
                 println!(
-                    "Additional upstream CA: {}",
-                    out::text(&value["upstream_ca_file"])
+                    "{}",
+                    if let Some(path) = value["upstream_ca_file"].as_str() {
+                        crate::cli_spec::template(
+                            "tls",
+                            "upstream",
+                            &[("path", &out::path(Path::new(path)))],
+                        )
+                    } else {
+                        crate::cli_spec::template("tls", "upstream_none", &[])
+                    }
                 );
-                println!("Packaged public roots remain trusted. This is saved configuration.");
             }
             return Ok(());
         }
@@ -85,11 +92,17 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             if out::json_requested() {
                 out::json(&json!({"hosts":read.ignore_hosts,"scope":"saved configuration"}))?;
             } else if read.ignore_hosts.is_empty() {
-                println!("No saved TLS passthrough destinations.");
+                println!("{}", crate::cli_spec::template("tls", "empty", &[]));
             } else {
-                for host in read.ignore_hosts {
-                    println!("Passthrough: {}", out::text(&json!(host)));
-                }
+                let mut hosts = read.ignore_hosts;
+                hosts.sort();
+                out::table(
+                    &["DESTINATION", "APPLIES"],
+                    &hosts
+                        .into_iter()
+                        .map(|host| vec![out::text(&json!(host)), "Next proxy start".into()])
+                        .collect::<Vec<_>>(),
+                );
             }
             return Ok(());
         }
@@ -138,7 +151,7 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             }
             document["ignore_hosts"] = toml_edit::value(array);
         }
-        _ => return Err("use tls --help to select a supported trust or passthrough action".into()),
+        _ => return Err(crate::cli_spec::usage::TLS.into()),
     }
     let parent = config.parent().ok_or("configuration has no directory")?;
     let mut temporary = tempfile::Builder::new()
@@ -155,10 +168,40 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
     if out::json_requested() {
         out::json(&json!({"saved":true,"config":config,"activation":"next proxy start"}))?;
     } else {
-        println!(
-            "TLS settings saved in {}. Restart the proxy to activate them; existing connections are unchanged.",
-            config.display()
-        );
+        match arguments.as_slice() {
+            [kind, path] if kind == "upstream" && path == "--clear" => println!(
+                "{}",
+                crate::cli_spec::template("tls", "upstream_cleared", &[])
+            ),
+            [kind, _] if kind == "upstream" => println!(
+                "{}",
+                crate::cli_spec::template(
+                    "tls",
+                    "upstream_saved",
+                    &[(
+                        "path",
+                        &out::path(Path::new(
+                            document["upstream_ca_file"]
+                                .as_str()
+                                .ok_or("saved CA path unavailable")?
+                        ))
+                    )]
+                )
+            ),
+            [_, action, host] => println!(
+                "{}",
+                crate::cli_spec::template(
+                    "tls",
+                    if action == "add" {
+                        "passthrough_saved"
+                    } else {
+                        "passthrough_removed"
+                    },
+                    &[("host", host)]
+                )
+            ),
+            _ => unreachable!("validated TLS action"),
+        }
     }
     Ok(())
 }

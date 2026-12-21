@@ -79,9 +79,8 @@ The obsolete wheel publication path is removed: `host-packages.yml`,
 `scripts/publish_host_packages.py`, the wheel installer verifier and their
 publication-only tests. Those consumers still requested the retired Python
 build/uv-wheel layout and did not provide native packages. The CI-only
-`build_host_packages.py save-debug` retains its platform and digest helpers
-locally; the maintained native contract workflow still retains verified debug
-runtimes. The shell package producer and installer are unchanged. Public
+`build_host_packages.py save-debug` retains verified development runtimes from
+a full manual native contract run when `debug_runtimes` is selected. The shell package producer and installer are unchanged. Public
 release publication remains stopped; this removal adds no replacement publisher.
 The obsolete Python software bill of materials (SBOM) workflow `release.yml`
 and the root `sbom` dependency group are retired. A unified SBOM does not yet
@@ -222,6 +221,7 @@ passed to the existing storage/queue owners without a new positive-only rule.
 | `admin_api_token_file` | Path; `data/admin_token` | Generated operator token path; Admin authentication and CLI. |
 | `readiness_file` | Path; `data/ready.json` | Generated readiness path; accepted process/listener marker. |
 | `audit_log_path` | Path; `logs/audit.jsonl` | One event log for operational, security and diagnostic events, through the canonical audit writer. |
+| `vm_incidents` | Table; defaults below | Managed macOS VZ agent console, progress observations and retained evidence. Settings apply at the next explicit agent start. Existing running helpers retain their captured settings. |
 | `circuit_state_file` | Path; `data/circuits.json` | Generated circuit snapshot path; existing circuit state owner. Empty disables snapshots. |
 | `gateway_builtin_services_dir`, `gateway_services_dir` | Paths; `builtin-services`, `services` | Standalone init creates these directories; the installer selects `assets/services` and `data/services`. Operator definitions override builtins by name. CLI and delivery read the same accepted catalogue. Set both together. |
 | `onepassword_executable` | Absolute host executable path; absent | Optional 1Password resolver, after service/policy/approval checks. Authentication stays in the host environment. Restart after changing it; local credentials do not need it. |
@@ -238,9 +238,11 @@ passed to the existing storage/queue owners without a new positive-only rule.
 | `sse_streaming_enabled`, `sse_stream_json` | Booleans; `true`, `false` | Existing streaming inputs; response streaming consumer. Host exceptions remain policy. |
 | `flow_store_enabled`, `flow_store_db_path` | Boolean/path; `true`, `logs/flows.sqlite3` | Generated capture inputs; existing FlowRecorder and FlowStore. Context and evidence authority still govern capture. |
 | `flow_pruner_max`, `flow_pruner_max_body_bytes` | Integers; `5000`, `1073741824` | Existing inspector inputs; existing FlowStore pruner. Active flows remain retained. |
+| `resource_diagnostics` | Table; see [resource diagnostic settings](#resource-diagnostic-settings) | Idle resource observations, bounded recent history and material-event thresholds. These settings do not impose execution quotas or automatic repairs. |
 | `collaboration.max_participants`, `collaboration.max_message_bytes` | Integers; `8`, `1048576` | New approved collaboration rooms. The message bound counts UTF-8 body bytes. Zero skips the body check; HTTP/envelope/broker bounds still apply. |
 | `collaboration.default_ttl_seconds` | Integer; `3600` | Collaboration deadline measured from the request. Nonpositive defaults select 3600. See [collaboration limits](../cli/src/safeyolo/agent_context/skills/safeyolo/references/agent-api.md#approved-collaboration-rooms). |
 | `capture.max_request_body_bytes`, `capture.max_response_body_bytes` | Integers; `1048576`, `4194304` | Former flow-store tuning; FlowStore body limits. |
+| `capture.max_websocket_store_bytes` | Optional nonnegative integer. Omit for unlimited storage. | At startup, limits total encoded WebSocket block bytes in the instance's FlowStore. Zero blocks all new writes. A block that would exceed the limit is rejected in full. Existing records remain readable. SQLite overhead, journals and HTTP records are excluded. This setting alone does not enable recording. |
 | `capture.preview_text_chars`, `capture.compress_bodies`, `capture.queue_max` | Integer/Boolean/integer; `8192`, `true`, `500` | Former flow-store tuning and `SAFEYOLO_FLOW_QUEUE_MAX`; body preview/storage and recorder queue. |
 | `trace.ttl_s`, `trace.global_max`, `trace.per_agent_max` | Integers; `300`, `1000`, `200` | Former trace environment inputs; existing TraceStore retention and capacity. |
 | `trace.steps_max`, `trace.details_max_bytes` | Integers; `128`, `4096` | Former trace environment inputs; existing TraceStore step/detail bounds. |
@@ -272,6 +274,42 @@ Use `safeyolo agent status NAME` or `safeyolo agent diagnostics NAME` to inspect
 the named provider. The client still receives HTTP 502 with the generic
 `Proxy request failed` error. Provider diagnostics do not include guest or tool
 standard error output.
+
+For managed VZ agents, the `[vm_incidents]` table selects these bounded defaults:
+
+```toml
+[vm_incidents]
+context_bytes = 1048576
+incident_bytes = 4194304
+retain_count = 8
+retain_seconds = 604800
+retain_bytes = 67108864
+probe_seconds = 10
+progress_timeout_seconds = 30
+capture_seconds = 5
+```
+
+`context_bytes` bounds each run's rolling console. `incident_bytes` bounds each
+incident's separately retained first-fault console, including preceding context.
+`retain_count`, `retain_seconds` and `retain_bytes` apply separately to retained
+incidents and ordinary run context. The current run and collecting incident stay
+protected while the helper uses them. The helper checks retention on start,
+after incident capture and once per minute. Its bounded last-expiry receipt
+identifies the most recent removal. Source gaps and truncated bytes remain visible
+in retained observations.
+
+The host submits a pathname-lookup probe every `probe_seconds` after a completed
+response. An unresolved probe stops further submissions. After
+`progress_timeout_seconds`, the helper reports inferred loss of progress without
+claiming that the guest command terminated. `capture_seconds` bounds supplemental
+collection after detection. Missing sources produce a partial incident.
+
+Limits must be positive. `incident_bytes` must cover `context_bytes`.
+`retain_bytes` must cover one incident plus 2 MiB for bounded structured evidence.
+Idle operation writes console and kernel-ring files only when their content
+changes. Progress observations and a small host status remain periodic. These
+settings do not select recovery, symbols, all-CPU backtraces or vmcore capture.
+See [retained VZ incidents](agent-debugging.md#read-retained-vz-incidents).
 
 ## Named policy controls
 
@@ -317,6 +355,51 @@ automatic refresh, snapshot status and stale/unavailable behavior. Advanced `[[p
 `[[scan_patterns]]`, service bindings, contract bindings and `[[risk]]` retain
 the shared evaluator and parser. Host expiry uses `expires`, evaluated at policy
 load/reload. Context never supplies trusted identity or capture authority.
+
+## Resource diagnostic settings
+
+Set these fields in `[resource_diagnostics]` in the selected instance's
+`config.toml`. The running proxy uses accepted configuration reloads. The
+resource report shows its effective thresholds. These are diagnostic
+significance thresholds, not execution quotas or retention changes.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `rss_growth_bytes` | `268435456` | Proxy RSS growth above the first observed baseline. |
+| `queue_bytes` | `8388608` | Capture/audit queued owned-byte estimate and Coord's separate durable pending payload bytes. Coord storage is not a RAM attribution. |
+| `nats_pending_bytes` | `8388608` | Pending bytes in the observed broker client page; omitted clients remain unknown. |
+| `storage_free_bytes` | `536870912` | Low available storage on the instance data filesystem. |
+| `cpu_percent_one_core` | `90` | Sustained proxy CPU use, as a percentage of one core. |
+| `memory_percent` | `90` | Visible container memory use relative to a known limit, or visible host use computed from available memory when that limit is unavailable. These views are not added together. |
+| `sustain_seconds` | `30` | Minimum observed duration before pressure/backlog/source-failure entry. Drop/slow-consumer counter increases enter immediately. |
+| `recovery_seconds` | `30` | Minimum observed duration below the recovery threshold. A gap restarts this duration. |
+| `cooldown_seconds` | `300` | Minimum interval between continuing-incident summaries, with a five-second minimum. Escalation and recovery bypass this cooldown. |
+
+A zero byte or percentage threshold disables its condition. Recovery uses 80 percent of
+the entry measurement; low-storage recovery needs 120 percent of the configured
+free-space threshold. Escalation requires at least a further 50 percent of the
+last reported value or entry threshold, with a one-unit minimum. Continuing
+summaries retain incident duration, observed peak and suppressed observations.
+Stable high use does not emit one event per sample.
+
+Cheap observations run every five seconds and retain at most 120 samples in
+memory. Resource reporting scans at most 20000 retained flow rows and 20000
+WebSocket messages and returns the largest 128 contributor groups. A partial scan is labelled and its totals
+are lower bounds. Deep equality checks examine at most 4096 HTTP references
+and 64 MiB of reference lengths. These bounds do not delete retained traffic.
+Read cost and the recent history's estimated owned storage are included in
+structured output. Current capacity/queue peaks and sampled history have
+different measurement boundaries.
+
+Linux process evidence uses procfs, including available private/shared, swap,
+CPU, descriptor and input/output fields. Visible host/container memory and
+pressure observations are separate overlapping views. macOS uses native
+libproc and Mach timebase information for residency, CPU, threads, footprint,
+descriptors and input/output. Process private/shared residency and swap are
+unavailable in the macOS sampler. Unreadable fields stay null. The report lists
+uncovered owners, including NATS-client buffer occupancy and some protocol,
+inspection and allocator overhead. No RSS residual is labelled proven
+fragmentation or reclaimable memory.
 
 ## Merged and removed inputs
 

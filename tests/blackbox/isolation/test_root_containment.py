@@ -11,6 +11,7 @@ import os
 import resource
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -128,30 +129,50 @@ class TestGuestRootCapability:
             )
             assert built.returncode == 0, built.stderr
 
-            installed = subprocess.run(
-                [
-                    "apt-get",
-                    "install",
-                    "-y",
-                    "--no-install-recommends",
-                    str(deb),
-                ],
-                capture_output=True,
-                text=True,
-                timeout=30,
-                env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"},
-            )
+            package_succeeded = False
             try:
-                assert installed.returncode == 0, installed.stderr
-                assert payload.read_text() == "guest root can install packages\n"
-            finally:
-                subprocess.run(
-                    ["dpkg", "--purge", package],
+                installed = subprocess.run(
+                    [
+                        "apt-get",
+                        "install",
+                        "-y",
+                        "--no-install-recommends",
+                        str(deb),
+                    ],
                     capture_output=True,
                     text=True,
                     timeout=30,
-                    check=False,
+                    env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"},
                 )
+                assert installed.returncode == 0, (
+                    f"apt-get install exited {installed.returncode}\n"
+                    f"stdout: {installed.stdout}\nstderr: {installed.stderr}"
+                )
+                assert payload.read_text() == "guest root can install packages\n"
+                package_succeeded = True
+            finally:
+                primary_error = None if package_succeeded else sys.exception()
+                try:
+                    purged = subprocess.run(
+                        ["dpkg", "--purge", package],
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    assert purged.returncode == 0, (
+                        f"dpkg --purge exited {purged.returncode}\n"
+                        f"stdout: {purged.stdout}\nstderr: {purged.stderr}"
+                    )
+                except (AssertionError, OSError, subprocess.TimeoutExpired) as cleanup_error:
+                    if primary_error is None:
+                        raise
+                    # Preserve the install/payload traceback and report cleanup too.
+                    primary_error.add_note(f"Package purge also failed: {cleanup_error}")
+                    if isinstance(cleanup_error, subprocess.TimeoutExpired):
+                        primary_error.add_note(
+                            f"purge stdout: {cleanup_error.stdout!r}\n"
+                            f"purge stderr: {cleanup_error.stderr!r}"
+                        )
 
 
 class TestGuestRootTrustIsolation:

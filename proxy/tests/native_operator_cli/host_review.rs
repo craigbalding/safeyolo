@@ -87,8 +87,9 @@ impl Review {
                     }
                     let view = current.lock().unwrap().clone();
                     let value = if path == "/admin/approvals" {
-                        json!({"approvals":[{"approval_id":view["approval_id"],"agent":view["agent"],
-                            "approval":view["approval"],"action":view["action"],"summary":"Host work"}]})
+                        json!({"approvals":[view]})
+                    } else if path.starts_with("/admin/expiring-access") {
+                        json!({"items":[]})
                     } else if path.starts_with("/admin/coord/signals?") {
                         json!({"items":[],"next_after":null})
                     } else if path.ends_with("/context") {
@@ -195,33 +196,23 @@ async fn host_review_keeps_recorded_authority_details_and_json_without_deciding(
     );
     let mut terminal =
         operator_pty::Terminal::sized(review.root.path(), &["watch", "--no-color"], 80, 24);
-    terminal
-        .until(0, "PENDING APPROVALS: 1 (current state refreshed)")
-        .await;
-    let mark = terminal.mark();
-    terminal.send("1\n");
-    let output = plain(
-        &terminal
-            .until(mark, "Request #1 [choice / d / r / l / q] > ")
-            .await,
-    );
-    let output = &output[output.find("REVIEW #1").unwrap()..];
+    let output = plain(&terminal.until(0, "Choice [l]:").await);
+    let output = &output[output.find("Host work for ").unwrap()..];
     save_preview("terminal-default.txt", output.as_bytes());
     decision_facts(output);
-    assert!(output.starts_with("REVIEW #1\nHost work for \"worker\" on target "));
+    assert!(output.starts_with("Host work for \"worker\" on target "));
     assert!(
         output.find("responses to listener clients").unwrap() < output.find("Instance:").unwrap()
     );
     assert!(
-        output.contains("1  apply")
-            && output.contains("r Reject")
-            && output.contains("l Leave pending")
+        output.contains("  a  ")
+            && output.contains("  d  Deny this request")
+            && output.contains("  l  Later")
+            && output.contains("  e  Details")
     );
     let mark = terminal.mark();
-    terminal.send("d\n");
-    let details = terminal
-        .until(mark, "Request #1 [choice / d / r / l / q] > ")
-        .await;
+    terminal.send("e\n");
+    let details = terminal.until(mark, "Details [b]:").await;
     let details = plain(&details[mark..]);
     save_preview("terminal-details.txt", details.as_bytes());
     assert!(details.contains("EXPLICIT BROADER NETWORK/IPC:"));
@@ -229,10 +220,12 @@ async fn host_review_keeps_recorded_authority_details_and_json_without_deciding(
     assert!(details.contains("TCP connect=false, listen/accept=true"));
     assert!(details.contains("Empty selectors do not establish disconnected Windows execution"));
     assert!(details.contains("service function:"));
+    let after_details = terminal.mark();
+    terminal.send("b\n");
+    terminal.until(after_details, "Choice [l]:").await;
+    let after_back = terminal.mark();
     terminal.send("l\n");
-    terminal
-        .until(mark, "No decision sent for request #1")
-        .await;
+    terminal.until(after_back, "Left pending.").await;
     terminal.finish().await;
     assert_eq!(review.record.lock().unwrap()["status"], "pending");
     let posts = review.posts.lock().unwrap();

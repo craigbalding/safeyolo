@@ -1,0 +1,15 @@
+[package]
+name = "safeyolo-site"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../../LICENSE"
+
+[dependencies]
+safeyolo-dispatch = { path = "../../proxy/src/dispatch", default-features = false }
+safeyolo-operator-cli = { path = "../../proxy/src/operator_cli", default-features = false }
+
+[[bin]]
+name = "safeyolo-site"
+path = "../../proxy/src/dispatch/site_tool.rs"

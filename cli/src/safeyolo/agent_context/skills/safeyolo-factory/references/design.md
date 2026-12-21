@@ -51,6 +51,45 @@ An operator who is slow or asleep has not denied a request. Define what useful
 work continues while awaiting input. Reserve `BLOCKED` for a genuine impasse,
 not ordinary dwell time.
 
+## Select service access
+
+For each required external effect, identify the caller, destination, selected
+repository or other subject, credential owner and allowed operation. Derive
+these effects from the outcome rather than assigning a stock set of GitHub
+permissions to every factory. A Coord-only factory can omit this step.
+
+Discover the selected instance's accepted definitions and effective caller
+grants through the [SafeYOLO gateway workflow](../../safeyolo/references/agent-api.md#service-gateway).
+Keep gateway tokens private. Check the provider's own permission scopes,
+retention, redirects, rate limits and possible side effects. An existing grant
+or definition can be sufficient; reuse it before designing another contract.
+If a part is missing, use the existing native `services generate` and
+`services check` authoring path described in the
+[service-authoring guide](https://github.com/craigbalding/safeyolo/blob/master/docs/service-authoring.md).
+Generation and validation activate nothing. Prepare only the missing part.
+
+Use the existing [policy-authoring capability](../../policy-authoring/SKILL.md)
+to discover supported enforcement, assess the proposed access and submit it
+through the current authority owner. Network admission, service capability,
+repository or other binding, provider credential and risky-route permission
+remain separate. Inspect broader effective grants before claiming that a
+selected contract confines the whole caller. Do not silently remove broader
+operator-authorized access or add a new approval owner.
+
+Use [commissioning](../../safeyolo-commission/SKILL.md) to retain the selected
+context and adopt through the existing owners. Verify saved versus effective
+state and then exercise the designated guest's allowed operation and adjacent
+refusals. A host-side API response or loadable definition does not prove guest
+access. Keep historical evidence reads independent of optional dispatch or
+rerun effects. Preserve Git transport, native review and integration authority
+as separate choices in a software factory.
+
+The [native backlog example](https://github.com/craigbalding/safeyolo/blob/master/docs/factories/backlog-native/github-access.md)
+maps these choices to scoped GitHub access. The
+[media import walkthrough](../../safeyolo-commission/recipes/media-ingestion/v1/recipe.md#verify-the-selected-worker-through-service-gateway)
+shows a different factory selecting an existing named operation without
+GitHub roles or credentials. Neither example requires a Coord schema change.
+
 ## Design the handoffs
 
 For each handoff, record:

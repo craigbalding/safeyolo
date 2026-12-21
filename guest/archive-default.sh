@@ -36,6 +36,20 @@ sudo -n "$(command -v tar)" --format=pax --numeric-owner --acls --xattrs --xattr
     --sparse --sort=name --pax-option=delete=atime,delete=ctime \
     -C "$assets" -cf - -- "${files[@]}" | zstd -T1 -3 -q -c > "$temporary"
 mv -- "$temporary" "$destination/guest.tar.zst"
+if [[ "$platform" == darwin/arm64 && -d "$assets/kernel-analysis" ]]; then
+    temporary=$(mktemp "$destination/.kernel-analysis.tar.zst.XXXXXX")
+    tar --sort=name -C "$assets/kernel-analysis" -cf - . | zstd -T1 -3 -q -c > "$temporary"
+    "${SAFEYOLO_BUILD_PYTHON:-python3}" -c \
+        'import json,sys; print(json.load(open(sys.argv[1]))["image_sha256"])' \
+        "$assets/kernel-analysis/manifest.json" > "$destination/kernel-image.sha256"
+    image_digest=$(sha256sum "$assets/Image")
+    [[ "sha256:${image_digest%% *}" == "$(cat "$destination/kernel-image.sha256")" ]] || {
+        echo 'Kernel analysis does not match the archived Image.' >&2; exit 1;
+    }
+    mv -- "$temporary" "$destination/kernel-analysis.tar.zst"
+else
+    rm -f -- "$destination/kernel-analysis.tar.zst" "$destination/kernel-image.sha256"
+fi
 cp -- "$assets/build-base.txt" "$destination/build-base.txt"
 if [[ -f "$assets/build-inputs.json" ]]; then
     cp -- "$assets/build-inputs.json" "$destination/build-inputs.json"

@@ -1,5 +1,9 @@
-//! Source baseline/addons/list observations owned by the accepted policy.
-use std::{fs, io, os::unix::fs::MetadataExt, path::Path};
+//! File dependencies retained with the accepted policy.
+use std::{
+    fs, io,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
 
 use serde_json::Value;
 use zeroize::Zeroizing;
@@ -9,78 +13,97 @@ use super::{
     normalize_toml,
 };
 
-#[derive(Clone, Copy, Default, PartialEq)]
+/// Metadata detects replacements and edits that preserve modification time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FileStamp {
+    device: u64,
+    inode: u64,
+    size: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+impl FileStamp {
+    pub(crate) fn from_metadata(metadata: &fs::Metadata) -> Self {
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            size: metadata.len(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ListFileTimes {
+    files: Vec<(PathBuf, Option<FileStamp>)>,
+}
+
+impl ListFileTimes {
+    fn changed(&self) -> bool {
+        self.files
+            .iter()
+            .any(|(path, previous)| optional_file_stamp(path) != *previous)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PolicyFileTimes {
-    baseline: f64,
-    addons: f64,
-    lists: f64,
-    feeds: f64,
+    baseline: Option<FileStamp>,
+    addons: Option<FileStamp>,
+    lists: ListFileTimes,
+    feeds: Option<FileStamp>,
 }
 
 impl PolicyFileTimes {
-    pub(crate) fn record_own_expiry_write(&mut self, baseline: f64) {
-        self.baseline = baseline;
+    pub(crate) fn record_own_expiry_write(&mut self, baseline: FileStamp) {
+        self.baseline = Some(baseline);
     }
 }
 
 impl Policy {
-    /// Observe the lists named by saved bytes before an owned restoration.
-    /// These observations do not compile or activate that saved policy.
-    pub(crate) fn saved_lists_mtime(path: &Path, source: &str) -> Result<f64> {
-        source_lists_max_mtime(path, source)
+    /// Observe dependencies of saved bytes before an owned restoration.
+    pub(crate) fn saved_list_files(path: &Path, source: &str) -> Result<ListFileTimes> {
+        source_list_files(path, source)
     }
 
-    /// A rejected native apply restored only saved bytes. Acknowledge that
-    /// owned write without replacing the live source, list inputs or controls.
-    pub(crate) fn observe_restored_native_file(&mut self, list_mtime: f64) -> Result<()> {
+    /// Acknowledge only the owned restore. Keep the pre-restore list observations
+    /// so a later dependency edit remains visible without activating saved bytes.
+    pub(crate) fn observe_restored_native_file(&mut self, lists: ListFileTimes) -> Result<()> {
         if let (Some(path), Some(times)) = (&self.baseline_path, &mut self.file_times) {
-            let baseline = modified(path)?;
-            times.baseline = baseline;
-            // Use the pre-restoration observation, so a later list edit stays
-            // visible even if it precedes this runtime publication.
-            times.lists = list_mtime;
+            times.baseline = observe(path)?;
+            times.lists = lists;
         }
         Ok(())
     }
 
-    /// A watcher performs all three observations before deciding to reload.
-    /// A later observation error can preempt an earlier changed flag.
-    pub(crate) fn baseline_files_changed(&self) -> Result<bool> {
-        let (Some(path), Some(previous)) = (&self.baseline_path, self.file_times) else {
+    /// Idle observation uses retained dependency paths and metadata only.
+    pub fn baseline_files_changed(&self) -> Result<bool> {
+        let (Some(path), Some(previous)) = (&self.baseline_path, &self.file_times) else {
             return Ok(false);
         };
-        let mut changed = false;
-        if exists(path)? && modified(path)? > previous.baseline {
-            changed = true;
-        }
-        if self.native_controls().is_none() {
-            let addons = path.with_file_name("addons.yaml");
-            if exists(&addons)? && modified(&addons)? > previous.addons {
-                changed = true;
-            }
-        }
-        let lists = lists_max_mtime(path)?;
-        let feeds = modified(&path.with_file_name("policy-feeds.toml")).unwrap_or(0.);
-        let catalogue_changed = if let Some(native) = &self.native {
-            let registry = self.gateway().and_then(|g| g.registry());
-            crate::host_execution::catalogues_changed(
-                &native.authored,
-                registry.as_deref(),
-                crate::host_execution::now(),
-            )
-            .map_err(|error| invalid(format!("host catalogue discovery: {error}")))?
-        } else {
-            false
-        };
-        Ok(changed
-            || lists > previous.lists
-            || feeds != previous.feeds
+        Ok(observe(path)? != previous.baseline
+            || (self.native_controls().is_none()
+                && observe(&path.with_file_name("addons.yaml"))? != previous.addons)
+            || previous.lists.changed()
+            || optional_file_stamp(&path.with_file_name("policy-feeds.toml")) != previous.feeds
             || !self.named_checks().feeds_current()
-            || catalogue_changed)
+            || if let Some(native) = &self.native {
+                let registry = self.gateway().and_then(|gateway| gateway.registry());
+                crate::host_execution::catalogues_changed(
+                    &native.catalogues,
+                    registry.as_deref(),
+                    crate::host_execution::now(),
+                )
+                .map_err(|error| invalid(format!("host catalogue discovery: {error}")))?
+            } else {
+                false
+            })
     }
 
-    /// Capture the watermark before reading source content. A later write must
-    /// remain visible after this candidate is published.
+    /// Capture metadata before source compilation. Later changes stay visible
+    /// after publication. Dependency discovery runs only during preparation.
     pub(crate) fn capture_baseline_files(
         path: &Path,
         previous: Option<&Policy>,
@@ -97,27 +120,26 @@ impl Policy {
 
     fn capture_baseline_files_for(
         path: &Path,
-        previous: Option<&Policy>,
+        _previous: Option<&Policy>,
         native: bool,
     ) -> Result<PolicyFileTimes> {
-        let prior = previous
-            .filter(|previous| previous.baseline_path.as_deref() == Some(path))
-            .and_then(|previous| previous.file_times)
-            .unwrap_or_default();
-        let baseline = modified(path)?;
-        let addons_path = path.with_file_name("addons.yaml");
-        // Source retains an earlier addon watermark if the sibling is absent.
-        let addons = if !native && exists(&addons_path)? {
-            modified(&addons_path)?
+        let baseline = Some(FileStamp::from_metadata(
+            &fs::metadata(path).map_err(read_error)?,
+        ));
+        let addons = if native {
+            None
         } else {
-            prior.addons
+            observe(&path.with_file_name("addons.yaml"))?
         };
-        let lists = lists_max_mtime(path)?;
+        let source = fs::read_to_string(path)
+            .map(Zeroizing::new)
+            .map_err(read_error)?;
+        let lists = source_list_files(path, &source)?;
         Ok(PolicyFileTimes {
             baseline,
             addons,
             lists,
-            feeds: modified(&path.with_file_name("policy-feeds.toml")).unwrap_or(0.),
+            feeds: optional_file_stamp(&path.with_file_name("policy-feeds.toml")),
         })
     }
 
@@ -125,9 +147,7 @@ impl Policy {
         self.file_times = Some(times);
     }
 
-    /// Post-compile observation is still used by startup after legacy grant
-    /// normalization and by the source watcher oracle.
-    pub(crate) fn observe_baseline_files(&mut self, previous: Option<&Policy>) -> Result<()> {
+    pub fn observe_baseline_files(&mut self, previous: Option<&Policy>) -> Result<()> {
         let Some(path) = &self.baseline_path else {
             return Ok(());
         };
@@ -147,49 +167,24 @@ fn read_error(error: io::Error) -> PolicyError {
     }
 }
 
-fn exists(path: &Path) -> Result<bool> {
-    // Source Path.exists catches ValueError for concrete NUL-bearing paths.
-    if path.as_os_str().as_encoded_bytes().contains(&0) {
-        return Ok(false);
-    }
+// Keep failed optional dependency metadata as unavailable, as before. The
+// loader still reports unreadable required inputs. A transition from a readable
+// file to unavailable remains a change and reaches that validation path.
+fn optional_file_stamp(path: &Path) -> Option<FileStamp> {
+    fs::metadata(path)
+        .ok()
+        .map(|metadata| FileStamp::from_metadata(&metadata))
+}
+
+fn observe(path: &Path) -> Result<Option<FileStamp>> {
     match fs::metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error)
-            if matches!(
-                error.raw_os_error(),
-                Some(libc::ENOENT | libc::ENOTDIR | libc::EBADF | libc::ELOOP)
-            ) =>
-        {
-            Ok(false)
-        }
+        Ok(metadata) => Ok(Some(FileStamp::from_metadata(&metadata))),
+        Err(error) if matches!(error.kind(), io::ErrorKind::NotFound) => Ok(None),
         Err(error) => Err(read_error(error)),
     }
 }
 
-fn modified(path: &Path) -> Result<f64> {
-    fs::metadata(path)
-        .map(|metadata| mtime(&metadata))
-        .map_err(read_error)
-}
-
-pub(super) fn mtime(metadata: &fs::Metadata) -> f64 {
-    // Compare floating st_mtime, not the catalog's exact nanoseconds/size key.
-    metadata.mtime() as f64 + metadata.mtime_nsec() as f64 * 1e-9
-}
-
-fn lists_max_mtime(path: &Path) -> Result<f64> {
-    // _lists_max_mtime catches OSError/ValueError from _load_file; the source
-    // file reader itself also catches decode/read failures and returns None.
-    if !exists(path).unwrap_or(false) {
-        return Ok(0.0);
-    }
-    let Ok(source) = fs::read_to_string(path).map(Zeroizing::new) else {
-        return Ok(0.0);
-    };
-    source_lists_max_mtime(path, &source)
-}
-
-fn source_lists_max_mtime(path: &Path, source: &str) -> Result<f64> {
+fn source_list_files(path: &Path, source: &str) -> Result<ListFileTimes> {
     let format = match path.extension().and_then(|value| value.to_str()) {
         Some("toml") => Format::Toml,
         Some("yaml" | "yml") => Format::Yaml,
@@ -198,7 +193,7 @@ fn source_lists_max_mtime(path: &Path, source: &str) -> Result<f64> {
     let Ok((mut raw, mut timestamps)) = decode_policy_value(source, format) else {
         // The existing native decoder has documented representation gaps; this
         // preserves the file-decode failure boundary without another parser.
-        return Ok(0.0);
+        return Ok(ListFileTimes::default());
     };
     if matches!(format, Format::Toml) {
         let Value::Object(document) = raw else {
@@ -206,15 +201,15 @@ fn source_lists_max_mtime(path: &Path, source: &str) -> Result<f64> {
         };
         raw = match normalize_toml(document, &mut timestamps) {
             Ok(document) => Value::Object(document),
-            Err(_) => return Ok(0.0),
+            Err(_) => return Ok(ListFileTimes::default()),
         };
     }
-    let result = raw_lists_max(path, &raw, &timestamps);
+    let result = raw_list_files(path, &raw, &timestamps);
     crate::credentials::wipe_json(&mut raw);
     result
 }
 
-fn raw_lists_max(path: &Path, raw: &Value, timestamps: &TimestampPaths) -> Result<f64> {
+fn raw_list_files(path: &Path, raw: &Value, timestamps: &TimestampPaths) -> Result<ListFileTimes> {
     if timestamps.value_at(&[]).is_some() {
         return Err(invalid(
             "raw baseline is not a mapping for list observation",
@@ -229,18 +224,18 @@ fn raw_lists_max(path: &Path, raw: &Value, timestamps: &TimestampPaths) -> Resul
         Value::Object(value) => !value.is_empty(),
     };
     if !truthy {
-        return Ok(0.0);
+        return Ok(ListFileTimes::default());
     }
     let raw = raw
         .as_object()
         .ok_or_else(|| invalid("raw baseline is not a mapping for list observation"))?;
     let Some(lists) = raw.get("lists").and_then(Value::as_object) else {
-        return Ok(0.0);
+        return Ok(ListFileTimes::default());
     };
     if timestamps.value_at(&["lists"]).is_some() {
-        return Ok(0.0);
+        return Ok(ListFileTimes::default());
     }
-    let mut maximum = 0.0;
+    let mut files = Vec::new();
     for (name, value) in lists {
         if timestamps.value_at(&["lists", name]).is_some() {
             continue;
@@ -269,14 +264,9 @@ fn raw_lists_max(path: &Path, raw: &Value, timestamps: &TimestampPaths) -> Resul
         } else {
             path.parent().unwrap_or_else(|| Path::new("")).join(list)
         };
-        if let Ok(metadata) = fs::metadata(list) {
-            let current = mtime(&metadata);
-            if current > maximum {
-                maximum = current;
-            }
-        }
+        files.push((list.clone(), optional_file_stamp(&list)));
     }
-    Ok(maximum)
+    Ok(ListFileTimes { files })
 }
 
 #[cfg(test)]

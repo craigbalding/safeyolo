@@ -19,14 +19,21 @@ egress = "deny"
 '''
 
 
-def operator_logs(directory, *, agent=None):
+def operator_logs(directory, *, agent=None, request_id=None, event=None, file=None):
     binary = Path(os.environ.get("SAFEYOLO_NATIVE_CLI", REPO / "proxy/target/release/safeyolo"))
     command = [str(binary), "logs", "--lines", "100", "--json"]
     if agent:
         command += ["--agent", agent]
+    if request_id:
+        command += ["--request-id", request_id]
+    if event:
+        command += ["--event", event]
+    if file:
+        command += ["--file", str(file)]
     result = subprocess.run(command, env=dict(os.environ, SAFEYOLO_NATIVE_CONFIG_PATH=str(directory / "config.toml")),
                             text=True, capture_output=True, check=True, timeout=10)
-    return json.loads(result.stdout)["events"]
+    report = json.loads(result.stdout)
+    return [entry["record"] for entry in report["inputs"][0]["events"]] if file else report["events"]
 
 
 @pytest.mark.parametrize("filters", ["global", "agent", "destination"])
@@ -112,7 +119,14 @@ def test_retired_setting_does_not_touch_historical_files_during_reload(tmp_path)
             config_path.write_text(json.dumps(config))
             proxy.process.send_signal(signal.SIGHUP)
             deadline = time.monotonic() + 5
-            while json.loads(proxy.readiness_file.read_text()).get("reload_id") != config["reload_id"]:
+            while True:
+                # Reload clears the marker before publishing the replacement.
+                try:
+                    marker = json.loads(proxy.readiness_file.read_text())
+                except FileNotFoundError:
+                    marker = {}
+                if marker.get("reload_id") == config["reload_id"] and marker.get("pid") == proxy.process.pid:
+                    break
                 assert time.monotonic() < deadline, (tmp_path / "process.log").read_text()
                 time.sleep(0.01)
             status, headers, _ = request(proxy.paths["alice"], f"http://127.0.0.1:{origin.server_address[1]}/after-reload")

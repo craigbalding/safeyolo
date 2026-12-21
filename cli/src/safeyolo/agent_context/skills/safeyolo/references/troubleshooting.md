@@ -7,6 +7,7 @@
 - [Proxy and TLS failures](#proxy-and-tls-failures)
 - [Logs and correlation](#logs-and-correlation)
 - [Select a target IP](#select-a-target-ip)
+- [Kernel memory capture](#kernel-memory-capture)
 - [Ask the operator](#ask-the-operator)
 - [Protect administrative credentials](#protect-administrative-credentials)
 
@@ -204,3 +205,21 @@ safeyolo start
 ```
 
 Do not execute those host commands from the sandbox.
+
+
+## Kernel memory capture
+
+An agent's logs, Linux vmcore and VZ saved state are different evidence.
+For an explicitly selected managed ARM64 VM, the owning host operator can use
+`agent diagnostics NAME` to inspect vmcore preparation and current boot identity.
+A saved setting or loaded capture kernel does not establish a completed dump.
+The [current capture guide](https://github.com/craigbalding/safeyolo/blob/master/docs/guest-oci.md#opt-in-linux-vmcore-capture)
+covers selection, restart, costs, private output and matching analysis assets.
+Do not trigger a panic in a live worker to test setup. Use only an assigned
+owned disposable runtime for a fault probe. A hang may not enter the crash path;
+a usable dump may still lack evidence of the earlier corrupting write.
+
+Raw VM memory can include credentials and other workers. An inner identity or
+peer inspection does not grant outer dump access. Preserve ordinary diagnosis
+and request only the evidence or protected operation covered by the existing
+owner's disclosure authority. Do not substitute arbitrary host-file access.

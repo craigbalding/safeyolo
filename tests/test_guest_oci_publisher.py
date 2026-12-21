@@ -12,6 +12,7 @@ import sys
 import tarfile
 import tempfile
 import textwrap
+import time
 from pathlib import Path
 
 import certifi
@@ -19,11 +20,15 @@ import pytest
 import yaml
 
 from scripts import prepare_guest_transport_fixture
+from tests import test_kernel_analysis as kernel_tests
 from tests.blackbox.registry_fixture import distribution_registry
 
 ROOT = Path(__file__).resolve().parents[1]
 REVISION = "a" * 40
 BASE = "docker.io/library/debian@sha256:" + "b" * 64
+analysis = kernel_tests.analysis
+analysis_registry = kernel_tests.registry
+native_cli = kernel_tests.native_cli
 
 
 def run(*args, **kwargs):
@@ -247,7 +252,7 @@ def registry():
         yield registry
 
 
-def publish(tmp_path, artifacts, publisher_tools, repository=None, version="guest-2026-10-12.1", compatibility="v1", revision=REVISION, from_layout=False, profile=None):
+def publish(tmp_path, artifacts, publisher_tools, repository=None, version="guest-2026-10-12.1", compatibility="v1", revision=REVISION, from_layout=False, profile=None, timeout=30):
     oras, verifier = publisher_tools
     args = [str(ROOT / "scripts/publish_guest_oci.sh"),
             "--layout", str(tmp_path / f"layout-{version}"), "--version", version,
@@ -257,7 +262,7 @@ def publish(tmp_path, artifacts, publisher_tools, repository=None, version="gues
         args += ["--publish", repository, "--plain-http"]
     if profile:
         args += ["--profile", profile]
-    return run(*args, env={**os.environ, "ORAS": oras}, timeout=30)
+    return run(*args, env={**os.environ, "ORAS": oras}, timeout=timeout)
 
 
 def test_actual_oras_local_release_and_no_registry_writes(tmp_path, artifacts, publisher_tools, registry):
@@ -388,7 +393,7 @@ def custom_workflow_checkout(tmp_path, publisher_tools):
     (tmp_path / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
     examples = tmp_path / "proxy/target/release/examples"
     examples.mkdir(parents=True)
-    (examples / "verify_guest_oci").symlink_to(Path(publisher_tools[1]).resolve())
+    (examples / "verify_guest_oci_archive").symlink_to(Path(publisher_tools[1]).resolve())
 
 
 @pytest.mark.parametrize("defect", [None, "source", "profile", "index", "archive", "build-inputs", "platforms", "blob", "compatibility"])
@@ -992,7 +997,7 @@ def test_real_oras_receipt_attachment_discovery_and_inventory_retrieval(tmp_path
     shutil.rmtree(provenance)
     # Retry without the original local files. The trustworthy original remains.
     assert guest_release.stage(args)["staged_at"] == receipt["staged_at"]
-    assert guest_release.records(index, guest_release.STAGING) == [receipt]
+    assert guest_release.selection.records(index, guest_release.STAGING) == [receipt]
     recovered = guest_release.selection.staging_receipt(index, REVISION)
     assert recovered["producer"]["run_attempt"] == 2
     assert recovered["staged_at"] == receipt["staged_at"]
@@ -1099,7 +1104,7 @@ def test_real_oras_receipt_attachment_discovery_and_inventory_retrieval(tmp_path
     assert all(registry[1][key] == value for key, value in saved_blobs.items())
     assert all(registry[2][key] == value for key, value in saved_manifests.items())
     assert tags["guest-2026-10-11.1"] == old_index
-    assert {row["decision"] for row in guest_release.records(index, guest_release.DECISION)} == {"held", "qualified", "promoted"}
+    assert {row["decision"] for row in guest_release.selection.records(index, guest_release.DECISION)} == {"held", "qualified", "promoted"}
 
 
 
@@ -1107,3 +1112,90 @@ def test_manual_promote_entrypoint_cannot_accept_bypass_flags(tmp_path):
     command = [str(ROOT / "scripts/publish_guest_oci.sh"), "--promote", "--verifier", "/unused", "--work-directory", str(tmp_path), "--force", "--now", "2099-01-01"]
     result = run(*command, env={**os.environ, "SAFEYOLO_BUILD_PYTHON": sys.executable})
     assert result.returncode != 0 and "unrecognized arguments" in result.stderr
+
+
+def test_separate_kernel_layer_and_image_tag_survive_guest_republication(
+    tmp_path, built, analysis, publisher_tools, registry,
+):
+    assets, subject, _address = analysis
+    shutil.copyfile(assets / "Image", built / "Image")
+    shutil.copytree(assets, built / "kernel-analysis")
+    archives = tmp_path / "analysis-archives"
+    for platform in ("darwin/arm64", "linux/amd64", "linux/arm64"):
+        (built / "rootfs-tree/command").write_text(platform)
+        archive(platform, built, archives / platform.replace("/", "-"))
+    assert (archives / "darwin-arm64/kernel-analysis.tar.zst").is_file()
+    assert not (archives / "linux-arm64/kernel-analysis.tar.zst").exists()
+    repository, _blobs, manifests, tags, _events, _faults = registry
+    first = publish(tmp_path, archives, publisher_tools, repository)
+    assert first.returncode == 0, first.stderr
+    tag = "kernel-" + subject.removeprefix("sha256:")
+    original = tags[tag]
+    child = json.loads(manifests[original])
+    assert child["annotations"]["dev.safeyolo.guest.kernel-image"] == subject
+    assert len(child["layers"]) == 2
+    assert child["layers"][1]["mediaType"] == "application/vnd.safeyolo.kernel-analysis.v1.tar+zstd"
+    next_guest = publish(tmp_path, archives, publisher_tools, repository, version="guest-2026-10-12.2")
+    assert next_guest.returncode == 0, next_guest.stderr
+    assert tags[tag] == original
+    (archives / "darwin-arm64/kernel-analysis.tar.zst").write_bytes(b"different analysis bytes")
+    conflict = publish(tmp_path, archives, publisher_tools, repository, version="guest-2026-10-12.3")
+    assert conflict.returncode != 0 and "Immutable kernel analysis conflict" in conflict.stderr
+    assert tags[tag] == original and "guest-2026-10-12.3" not in tags
+    shutil.rmtree(built / "kernel-analysis")
+    (built / "Image").write_bytes(b"custom Image with unavailable symbols")
+    archive("darwin/arm64", built, archives / "darwin-arm64")
+    assert not (archives / "darwin-arm64/kernel-analysis.tar.zst").exists()
+    assert not (archives / "darwin-arm64/kernel-image.sha256").exists()
+
+
+def test_produced_arm64_kernel_archive_acquisition_and_source_resolution(
+    tmp_path, built, publisher_tools, native_cli, analysis_registry,
+):
+    """Use a real maintained kernel build; companion boot files are controlled."""
+    selected = os.environ.get("SAFEYOLO_KERNEL_BUILD_OUTPUT")
+    if not selected:
+        pytest.skip("set SAFEYOLO_KERNEL_BUILD_OUTPUT to a completed maintained ARM64 kernel build")
+    output = Path(selected)
+    assets = output / "kernel-analysis"
+    manifest = json.loads((assets / "manifest.json").read_text())
+    subject = manifest["image_sha256"]
+    shutil.copyfile(output / "Image", built / "Image")
+    shutil.copytree(assets, built / "kernel-analysis")
+    archives = tmp_path / "real-kernel-archives"
+    started = time.monotonic()
+    for platform in ("darwin/arm64", "linux/amd64", "linux/arm64"):
+        (built / "rootfs-tree/command").write_text(platform)
+        archive(platform, built, archives / platform.replace("/", "-"))
+    prepared = publish(tmp_path, archives, publisher_tools, timeout=300)
+    assert prepared.returncode == 0, prepared.stderr
+    package_seconds = time.monotonic() - started
+    layout = tmp_path / "layout-guest-2026-10-12.1"
+    index_digest = run(publisher_tools[0], "resolve", "--oci-layout", str(layout) + ":guest-2026-10-12.1")
+    assert index_digest.returncode == 0, index_digest.stderr
+    blobs = layout / "blobs/sha256"
+    index = json.loads((blobs / index_digest.stdout.strip().removeprefix("sha256:")).read_bytes())
+    child_descriptor = next(item for item in index["manifests"] if item["platform"]["os"] == "darwin")
+    child = (blobs / child_descriptor["digest"].removeprefix("sha256:")).read_bytes()
+    contents, requests, _faults, environment = analysis_registry
+    for file in blobs.iterdir():
+        contents["blobs/sha256:" + file.name] = file.read_bytes()
+    contents["manifests/kernel-" + subject.removeprefix("sha256:")] = child
+    address = next(line.split()[0] for line in (assets / "System.map").read_text().splitlines()
+                   if line.endswith(" start_kernel"))
+    started = time.monotonic()
+    resolved = kernel_tests.invoke(native_cli, tmp_path, "--image-sha256", subject,
+                                  "--store", tmp_path / "real-kernel-cache", "--address", "0x" + address,
+                                  "--kaslr-offset", "0x0", "--addr2line", "aarch64-linux-gnu-addr2line",
+                                  "--json", environment=environment, timeout=300)
+    assert resolved.returncode == 0, resolved.stderr
+    result = json.loads(resolved.stdout)
+    assert result["image_sha256"] == subject
+    assert "start_kernel" in result["resolution"] and "init/main.c:" in result["resolution"]
+    assert not any("compat-v1" in request for request in requests)
+    print(json.dumps({"real_kernel_image": subject, "image_bytes": (output / "Image").stat().st_size,
+                      "vmlinux_bytes": (assets / "vmlinux").stat().st_size,
+                      "analysis_file_bytes": sum(entry["size"] for entry in manifest["files"].values()),
+                      "analysis_archive_bytes": (archives / "darwin-arm64/kernel-analysis.tar.zst").stat().st_size,
+                      "package_seconds": package_seconds, "acquire_resolve_seconds": time.monotonic() - started,
+                      "resolution": result["resolution"]}, sort_keys=True))

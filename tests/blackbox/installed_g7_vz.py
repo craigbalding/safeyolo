@@ -281,7 +281,7 @@ def run(args) -> dict:
             capture_file(result["guest_files"], name, home / ".g7" / name)
         decode_command("host_history", capture_command(result["commands"], "history", "coord", "history",
                                                         room, "--since", "0"), lines=True)
-        helper = capture_command(result["commands"], "helper_dump", "agent", "diagnostics", "g7", "dump")
+        helper = capture_command(result["commands"], "helper_dump", "agent", "diagnostics", "dump", "g7")
         decode_command("vz_helper", helper)
         if isinstance(result.get("vz_helper"), dict):
             helper = result["vz_helper"]

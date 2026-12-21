@@ -117,10 +117,24 @@ Inside the guest, inspect or start the desktop with:
 /safeyolo/guest-desktop start
 ```
 
-A guest-side start creates Xvfb, the window manager, x11vnc, and the noVNC HTTP/WebSocket bridge. The rootfs supplies the graphical packages and
+A guest-side start uses TigerVNC for the X display and VNC server, or Xvfb
+with x11vnc as the fallback. It also starts the window manager and the noVNC
+HTTP/WebSocket bridge. The rootfs supplies the graphical packages and
 noVNC web assets; `/safeyolo/safeyolo-guest` supplies the bridge. The start
 cannot create the host preview. Use the typed action above or the explicit
 operator command. Do not expose guest ports 5900 or 6080 directly.
+
+If only VNC or the bridge fails, run `start` again to repair that layer while
+reusing a healthy display. A host presentation repairs at the existing size;
+its saved size preference applies to the next display. An explicit guest-side
+size change can replace the display and reports that applications must be
+reopened. `stop` always stops the display and closes its applications.
+
+Restarting the host proxy closes its preview connections without stopping the
+guest display. Re-share through the same presentation owner. If the combined
+TigerVNC display/server process has exited, its application session is lost.
+Starting a new display does not restore those applications. Transport readiness
+does not establish application state.
 
 ## Start a browser
 

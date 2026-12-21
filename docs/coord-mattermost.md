@@ -19,6 +19,34 @@ Run the adapter as the host account that owns that instance. The bundle's
 `bin/safeyolo` supplies the adapter; no Python package, guest helper or additional
 Mattermost executable is required.
 
+## Android notifications for operator requests
+
+Add `notification_agent_id` to an existing `[[rooms]]` mapping to enable
+notifications from one Coord agent in that room. For Backlog, use Sylab's
+canonical `sender_agent_id` from `safeyolo coord history backlog --json`.
+Use the ID in the envelope of a known Sylab message.
+
+```toml
+notification_agent_id = "ag-32_LOWERCASE_HEX_CHARACTERS"
+```
+
+Restart the adapter with the existing state file. Have Sylab send the exact
+[operator-request schema](#fixed-operator-request-schema) as `text/plain`.
+Use `question` for questions that need an answer, `decision` with `approve` in
+`allowed_actions` for approval requests, and `high-priority` for escalations.
+Use ordinary Coord messages or `status` for routine health checks.
+
+The adapter resolves the configured Mattermost operator's current username and
+adds its own mention to qualifying posts. Notification permission is independent
+of button permission. To enable approval buttons, configure the existing action
+listener and include Sylab in `trusted_action_agent_ids`. On the first sync of
+a backfill mapping with notifications enabled, the adapter records the current
+Coord cursor and projects messages through that cursor silently.
+
+In the Mattermost Android app, leave Backlog unmuted and set its mobile
+notifications to mentions only. Enable Mattermost notifications in Android.
+Mobile push delivery follows the server and app notification settings.
+
 ## Projection and trust
 
 Routine or unrecognized messages put the useful body first and one quiet
@@ -50,11 +78,12 @@ without registering an action. Arbitrary Markdown therefore cannot create a
 button or callback: only the exact semantic schema below can produce a
 non-empty attachment with an action integration.
 
-A semantic attachment is rendered only when all of the following match:
+A semantic attachment is rendered when all of the following match:
 
 - the transport-derived envelope says `sender_kind=agent`;
 - `sender_agent_id` exactly matches an ID in
-  `trusted_action_agent_ids`;
+  `trusted_action_agent_ids`, or the room's `notification_agent_id` for a
+  question, approval request, or high-priority message;
 - `content_type` is exactly `text/plain`; and
 - the whole body is the exact fixed
   `safeyolo.coord.operator-request/v1` JSON schema described below.
@@ -64,10 +93,11 @@ unknown field, duplicate JSON key, invalid kind/action pair, or malformed value
 falls back to an inert routine projection with no button. The adapter does not
 infer intent from prose.
 
-Buttons do not directly approve, publish, open an issue, or execute any other
-workflow. A valid click appends one structured canonical coord operator
-message. The coordinator or workflow consuming coord decides what that action
-means.
+Buttons on projected Coord requests append one structured canonical Coord
+operator message. The coordinator or workflow consuming Coord decides what that
+action means. These buttons do not directly approve, publish, open an issue, or
+execute another workflow. Expiry warning buttons renew access directly through
+the host, as described in [Operator-owned setup](#operator-owned-setup).
 
 ### Channel conversation and threaded replies
 
@@ -115,7 +145,7 @@ schema, not a generic card or forms framework:
 
 | Kind | Allowed button vocabulary |
 |---|---|
-| `status` | none |
+| `status`, `question`, `high-priority` | none |
 | `decision` | `acknowledge`, `approve`, `reject`, `defer`, `revise` |
 | `factory-proposal` | `open-issue`, `revise`, `defer`, `reject` |
 | `dispatch-publication` | `publish`, `revise`, `defer` |
@@ -126,7 +156,7 @@ ordinary Mattermost channel message or thread reply.
 
 ### Interactive callback boundary
 
-Each actionable projection gets one random opaque capability. Only its
+Each actionable Coord projection gets one random opaque capability. Only its
 SHA-256 digest and correlations are stored locally; the raw capability exists
 only in Mattermost's server-confidential action context and the callback.
 Before a click becomes a coord append, the adapter
@@ -135,9 +165,9 @@ projection, adapter identity, projection key, permitted action, capability,
 expiry, and one-shot state. It revalidates that the configured Mattermost
 operator is still an active human immediately before consuming the capability.
 
-The durable state changes from `issued` to `pending` before the coord append
-and to `used` only after a canonical coord message ID is returned. A replay is
-rejected. If append success is uncertain, the capability stays `pending` and
+For projected Coord actions, the durable state changes from `issued` to `pending`
+before the coord append and to `used` only after a canonical coord message ID is
+returned. A replay is rejected. If append success is uncertain, the capability stays `pending` and
 is never retried automatically, so a crash cannot duplicate a trusted operator
 message. Ordinary room projection and thread replies continue. Inspect the
 canonical coord room before manually recovering an uncertain action.
@@ -193,6 +223,28 @@ coord_room = "ROOM_NAME"
 channel_id = "26_CHARACTER_MATTERMOST_CHANNEL_ID"
 backfill = false
 ```
+
+To receive warnings for expiring SafeYOLO access, set
+`expiry_warning_room = "ROOM_NAME"` in the top-level adapter configuration.
+Select one of the mapped rooms whose Mattermost channel should receive the
+warnings. Optional `expiry_warning_lead_seconds` and
+`expiry_warning_extend_seconds` default to 300 and 3600. The running adapter
+reads the host’s effective expiry for eligible grants, previews and
+test-context declarations. Warnings can arrive while Watch and Command
+Centre are closed.
+
+When the action listener is running, an eligible warning offers **Extend**
+with the amount of time shown on the button. The adapter verifies the
+configured Mattermost operator and the host checks the active item and
+reviewed revision. If the current delegation bounds or test-context TTL limit allow a smaller
+extension, the button shows that smaller amount. Session-bound items without a
+deadline offer no extension. Consumed one-time grants cannot be renewed.
+The host renews the exact item directly through its existing authorization,
+revision and audit checks; the click does not append a Coord request. The post
+and callback feedback show the effective expiry and any audit-write warning.
+If the warning is stale, the callback reports the current state without
+repeating the extension. Warnings omit preview unlock codes and test-context
+header values.
 
 Use the exact HTTPS Mattermost origin and exact IDs returned by the server.
 Read the designated coordinator's `sender_agent_id` from its canonical message

@@ -4,9 +4,9 @@ set -euo pipefail
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 temporary= staged_root= install_lock=
 cleanup_install() {
-  if [[ -n $temporary ]]; then rm -rf -- "$temporary"; fi
-  if [[ -n $staged_root ]]; then rm -rf -- "$staged_root"; fi
-  if [[ -n $install_lock ]]; then rmdir "$install_lock"; fi
+  if [[ -n $temporary ]]; then rm -rf -- "$temporary"; temporary=; fi
+  if [[ -n $staged_root ]]; then rm -rf -- "$staged_root"; staged_root=; fi
+  if [[ -n $install_lock ]]; then rmdir "$install_lock"; install_lock=; fi
 }
 
 preview_command_install() {
@@ -200,7 +200,8 @@ if ((${#command_install[@]})); then
 fi
 if $existing; then
   if [[ $(uname -s) == Linux ]] && { $download_guest || [[ -n $platform_assets ]] || $runtime_override; }; then
-    "$root/bin/safeyolo" --instance-dir "$root" host prepare ${host_arguments[@]+"${host_arguments[@]}"} >/dev/null
+    host_preparation=$("$root/bin/safeyolo" --instance-dir "$root" host prepare ${host_arguments[@]+"${host_arguments[@]}"} --json)
+    [[ $host_preparation != *'"state": "cancelled"'* ]] || return 3
   fi
   if [[ -f $root/share/guest-selection.json ]]; then
     temporary=$(mktemp -d "$(dirname -- "$root")/native-repeat.XXXXXX")
@@ -220,9 +221,9 @@ if ! $existing; then
   staged_root=$(mktemp -d "$(dirname -- "$root")/safeyolo-install.XXXXXX")
   guest_host_arguments=(--namespace-root "$root")
   if [[ $(uname -s) == Linux ]] && { $download_guest || [[ -n $platform_assets ]] || $runtime_override; }; then
-    echo 'SafeYolo: checking and preparing the Linux host.' >&2
-    "$bundle/bin/safeyolo" --instance-dir "$root" host prepare --package-root "$bundle" --installed-root "$root" \
-      --write-settings "$staged_root/host-settings.toml" ${host_arguments[@]+"${host_arguments[@]}"} >/dev/null
+    host_preparation=$("$bundle/bin/safeyolo" --instance-dir "$root" host prepare --package-root "$bundle" --installed-root "$root" \
+      --write-settings "$staged_root/host-settings.toml" ${host_arguments[@]+"${host_arguments[@]}"} --json)
+    [[ $host_preparation != *'"state": "cancelled"'* ]] || return 3
     require_file "$staged_root/host-settings.toml"
     guest_host_arguments+=(--host-settings "$staged_root/host-settings.toml")
   fi
@@ -299,8 +300,6 @@ if ! $existing; then
     "$root/bin/safeyolo" --instance-dir "$staged_root" host grant-runtime-access >/dev/null
   fi
   move_install_input "$staged_root/config.toml" "$root"
-else
-  echo "SafeYolo: retaining the installed host, guest and state at $root." >&2
 fi
 if [[ ! -L $command_entry ]]; then
   run_command_install "$command_purpose" "${command_link[@]}"
@@ -309,20 +308,13 @@ check_command_entry
 [[ $command_entry -ef $command_target ]] || {
   echo "Command entry $command_entry does not select $command_target. Installation at $root was preserved. Check the command directory and retry, or select a separate --command-dir." >&2; exit 1
 }
-echo "Installed SafeYolo: $root"
-echo "Selected instance: $root"
-"$command_entry" --version
 if [[ ${SAFEYOLO_INSTALL_LAUNCH:-false} != true ]]; then
-  echo 'Installation is ready. Proxy and agent readiness are checked when you launch.'
-  echo 'Next: launch from your project directory (or append its workspace path):'
-  printf '  %q --instance-dir %q agent launch\n' "$command_entry" "$root"
-  echo 'To inspect this instance first:'
-  printf '  %q --instance-dir %q status\n' "$command_entry" "$root"
+  "$command_entry" --instance-dir "$root" cli install-handoff
 fi
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
-  trap cleanup_install EXIT
+  trap 'install_status=$?; cleanup_install; if [[ $install_status == 3 && ${SAFEYOLO_INSTALL_CALLER:-} != bootstrap ]]; then exit 0; fi; exit "$install_status"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
   install_native '' "$@"

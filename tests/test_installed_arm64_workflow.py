@@ -122,21 +122,22 @@ def test_manual_route_separates_acquisition_and_pins_read_only_qualification():
     }
     commands = "\n".join(item.get("run", "") for item in JOB["steps"])
     assert "gh api" not in commands
-    assert "--example verify_guest_oci" in commands and "--bin " not in commands
+    assert "--package safeyolo-guest-archive --example verify_guest_oci_archive" in commands
+    assert "--bin " not in commands
     assert "guest/build" not in commands and "publish_guest" not in commands
     assert "--lane systrap" in commands and "--platform-assets" in commands
     upload = JOB["steps"][-1]
     assert upload["if"] == "always()" and upload["with"]["path"] == "${{ env.SAFEYOLO_BLACKBOX_ARTIFACTS_DIR }}"
     nightly = yaml.safe_load((ROOT / ".github/workflows/blackbox.yml").read_text())
     assert set(nightly.get("on", nightly.get(True))["workflow_dispatch"]["inputs"]) == {"host_run", "guest_index"}
-    assert set(nightly["jobs"]) == {"systrap", "macos-package", "claude-event"}
+    assert set(nightly["jobs"]) == {"merge-scope", "guest-smoke", "systrap", "macos-package", "claude-event"}
     assert all(nightly["jobs"][name]["if"] == "github.event_name != 'workflow_run'"
-               for name in ("systrap", "macos-package"))
+               for name in ("guest-smoke", "systrap", "macos-package"))
     preparation = step("Prepare the supported systrap host")["run"]
     assert preparation == "tests/blackbox/prepare-systrap-host.sh"
     source_preparation = next(item for item in nightly["jobs"]["systrap"]["steps"]
                               if item.get("name") == "Prepare the supported systrap host")
-    assert source_preparation["run"] == "tests/blackbox/prepare-systrap-host.sh"
+    assert source_preparation["run"].strip() == "tests/blackbox/prepare-retained-systrap-host.sh"
 
 
 @pytest.fixture
@@ -145,7 +146,7 @@ def runsc_inputs(tmp_path):
     scripts.mkdir()
     for source in ("build_runsc.sh", "native_package.sh", "gvisor/portforward.patch",
                    "gvisor/host-uds-paths.patch",
-                   "probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh"):
+                   "probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh", "check_runsc_sentry.py"):
         target = scripts / source
         target.parent.mkdir(exist_ok=True)
         shutil.copy2(ROOT / "scripts" / source, target)
@@ -199,7 +200,7 @@ def test_runsc_selection_binds_native_runner_and_compiler(
 @pytest.mark.parametrize("architecture", ["arm64", "amd64"])
 @pytest.mark.parametrize("damage", [
     None, "build_runsc.sh", "native_package.sh", "portforward.patch", "host-uds-paths.patch",
-    "probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh", "architecture", "checksum",
+    "probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh", "check_runsc_sentry.py", "architecture", "checksum",
 ])
 def test_runsc_reuse_requires_architecture_complete_inputs_and_output_hashes(tmp_path, runsc_inputs, architecture, damage):
     env = {**runsc_inputs, "RUNSC_ARCHITECTURE": architecture,
@@ -242,11 +243,15 @@ else:
     env.update(BUILD_RUN="42", GITHUB_REPOSITORY="craigbalding/safeyolo",
                TEST_ARTIFACT_NAME=f"runsc-{artifact_architecture}-{'b' * 40}-42-2")
     result = execute("Reuse the matching complete runtime without rebuilding", tmp_path, env, RUNSC_JOB)
-    assert (result.returncode == 0) == (damage is None), result.stdout + result.stderr
+    qualification_only = ("probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh", "check_runsc_sentry.py")
+    reusable = damage is None or damage in qualification_only
+    assert (result.returncode == 0) == reusable, result.stdout + result.stderr
     assert (work / "reports/reused-run.json").is_file()
     log = (work / "reports/reuse.log").read_text()
-    if damage is None:
+    if reusable:
         assert (work / "runtime/gvisor-bin/runsc-fd-parking").read_bytes() == (runtime / "gvisor-bin/runsc-fd-parking").read_bytes()
+        for source in qualification_only:
+            assert (work / "reports" / source).read_bytes() == (ROOT / "scripts" / source).read_bytes()
     elif damage == "architecture":
         assert "No matching architecture artifact" in log and not (work / "runtime").exists()
     else:
@@ -558,7 +563,11 @@ def test_read_only_consumer_refuses_missing_or_tampered_transfers(tmp_path, tran
 
 @pytest.fixture
 def guest_inputs(tmp_path, linux_workflow_stat):
-    verifier = Path(os.environ.get("SAFEYOLO_GUEST_OCI_VERIFIER", ROOT / "proxy/target/release/examples/verify_guest_oci")).resolve()
+    examples = ROOT / "proxy/target/release/examples"
+    default_verifier = examples / "verify_guest_oci_archive"
+    if not default_verifier.is_file():
+        default_verifier = examples / "verify_guest_oci"
+    verifier = Path(os.environ.get("SAFEYOLO_GUEST_OCI_VERIFIER", default_verifier)).resolve()
     if not verifier.is_file():
         pytest.skip("the existing native OCI verification tool is required")
     real_sudo = shutil.which("sudo")
@@ -613,7 +622,7 @@ def guest_inputs(tmp_path, linux_workflow_stat):
         (layout / "index.json").write_text('{"catalogue":"use the pinned logical digest"}')
         examples = tmp_path / "proxy/target/release/examples"
         examples.mkdir(parents=True)
-        (examples / "verify_guest_oci").symlink_to(verifier)
+        (examples / "verify_guest_oci_archive").symlink_to(verifier)
         reports = tmp_path / "reports"
         reports.mkdir()
         tools = tmp_path / "tools"

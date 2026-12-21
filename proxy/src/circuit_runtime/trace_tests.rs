@@ -222,7 +222,7 @@ fn request_block_trace_waits_for_completed_reply_and_failed_audit_has_only_error
     let decision = runtime
         .circuits
         .request_current_with_audit(
-            policy,
+            policy.as_ref(),
             HOST,
             circuits::RequestGate::default(),
             now(),
@@ -408,7 +408,7 @@ fn selected_source_hooks_match_decisions_and_retained_state() {
             let audit = circuits::Audit::new(&runtime.audit, None, None);
             if hook_name == "request" {
                 match runtime.circuits.request_current_with_audit(
-                    policy,
+                    policy.as_ref(),
                     host,
                     circuits::RequestGate {
                         enabled: runtime.config.circuit_breaker_enabled,
@@ -454,7 +454,7 @@ fn selected_source_hooks_match_decisions_and_retained_state() {
                 }
             } else {
                 match runtime.circuits.response_current_with_audit(
-                    policy,
+                    policy.as_ref(),
                     host,
                     circuits::ResponseInput {
                         enabled: runtime.config.circuit_breaker_enabled,

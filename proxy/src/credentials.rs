@@ -27,7 +27,7 @@ use ring::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use time::OffsetDateTime;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::policy::{expiry_has_offset, parse_expiry};
 
@@ -100,31 +100,7 @@ fn error(kind: ErrorKind) -> VaultError {
     }
 }
 
-/// Secret material has no Debug, Display, or Serialize implementation. Explicit
-/// access is required at the later authorized injection or refresh boundary.
-///
-/// ```compile_fail
-/// use safeyolo_proxy::credentials::Secret;
-/// let secret = Secret::new("synthetic");
-/// let _ = format!("{secret:?}");
-/// ```
-/// ```compile_fail
-/// use safeyolo_proxy::credentials::Secret;
-/// let _ = serde_json::to_string(&Secret::new("synthetic"));
-/// ```
-#[derive(Clone)]
-pub struct Secret(Zeroizing<String>);
-impl Secret {
-    pub fn new(value: impl Into<String>) -> Self {
-        Self(Zeroizing::new(value.into()))
-    }
-    pub fn expose_secret(&self) -> &str {
-        self.0.as_str()
-    }
-    fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
+pub use safeyolo_inspection::secret::Secret;
 
 /// Clone supports isolated read snapshots and atomic mutation candidates. Only
 /// the private encrypted-storage encoder can serialize this complete record.
@@ -142,6 +118,7 @@ pub struct Credential {
     pub refresh_scope: Option<String>,
     pub chatgpt_account_id: Option<String>,
     pub expires_at: Option<String>,
+    pub github_app: Option<safeyolo_github_checks::App>,
     pub codex: Option<CodexAuthorization>,
     pub(crate) codex_tokens: CodexTokens,
 }
@@ -159,6 +136,7 @@ pub enum SubscriptionClient {
 #[serde(deny_unknown_fields)]
 pub struct CodexAuthorization {
     pub import_id: String,
+    /// Human name at import; authorization follows the durable agent_id.
     pub agent: String,
     pub agent_id: String,
     pub run_id: Option<String>,
@@ -185,6 +163,7 @@ impl Credential {
             refresh_scope: None,
             chatgpt_account_id: None,
             expires_at: None,
+            github_app: None,
             codex: None,
             codex_tokens: CodexTokens::default(),
         }
@@ -194,6 +173,7 @@ impl Credential {
             name: self.name.clone(),
             credential_type: self.credential_type.clone(),
             expires_at: self.expires_at.clone(),
+            github_app: self.github_app.clone(),
             reference: self.reference.clone(),
             codex: self.codex.clone(),
             subscription_client: self.subscription_client,
@@ -203,6 +183,9 @@ impl Credential {
     /// Python treats malformed expiry as expired but raises for valid naive
     /// timestamps. Preserve that distinction instead of silently assuming UTC.
     pub fn is_expired(&self, now: OffsetDateTime) -> Result<bool> {
+        if self.github_app.is_some() && (self.value.is_empty() || self.expires_at.is_none()) {
+            return Ok(true);
+        }
         let Some(value) = self.expires_at.as_deref().filter(|value| !value.is_empty()) else {
             return Ok(false);
         };
@@ -231,6 +214,8 @@ pub struct CredentialMetadata {
     #[serde(rename = "type")]
     pub credential_type: String,
     pub expires_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub github_app: Option<safeyolo_github_checks::App>,
     pub reference: Option<ExternalReference>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codex: Option<CodexAuthorization>,
@@ -987,6 +972,21 @@ fn decode_credentials(document: &mut Value) -> Result<Vec<Credential>> {
         credential.refresh_scope = optional(record, "refresh_scope")?;
         credential.chatgpt_account_id = optional(record, "chatgpt_account_id")?;
         credential.expires_at = optional(record, "expires_at")?;
+        credential.github_app = record
+            .get_mut("github_app")
+            .map(Value::take)
+            .filter(|v| !v.is_null())
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|_| error(ErrorKind::Format))?;
+        if let Some(app) = &credential.github_app {
+            app.validate().map_err(|_| error(ErrorKind::Format))?;
+        }
+        if (credential.credential_type == "github_app") != credential.github_app.is_some()
+            || credential.github_app.is_some() && credential.reference.is_some()
+        {
+            return Err(error(ErrorKind::Format));
+        }
         credential.codex = record
             .get_mut("codex")
             .map(Value::take)
@@ -1018,21 +1018,7 @@ fn optional(record: &mut Map<String, Value>, key: &str) -> Result<Option<String>
         _ => Err(error(ErrorKind::Format)),
     }
 }
-pub(crate) fn wipe_json(value: &mut Value) {
-    match value {
-        Value::String(value) => value.zeroize(),
-        Value::Array(values) => values.iter_mut().for_each(wipe_json),
-        Value::Object(values) => {
-            // Gateway maps can use credentials as keys. Own each key before
-            // wiping it so the map never retains a modified hash key.
-            for (mut key, mut value) in std::mem::take(values) {
-                key.zeroize();
-                wipe_json(&mut value);
-            }
-        }
-        _ => {}
-    }
-}
+pub(crate) use safeyolo_python_json::wipe_json;
 
 fn encrypt(
     cipher: &Fernet,
@@ -1116,6 +1102,13 @@ fn encrypt(
             plaintext.extend_from_slice(b"\"reference\":");
             serde_json::to_writer(&mut *plaintext, reference)
                 .map_err(|_| error(ErrorKind::Format))?;
+        }
+        if let Some(app) = &credential.github_app {
+            if comma {
+                plaintext.push(b',');
+            }
+            plaintext.extend_from_slice(b"\"github_app\":");
+            serde_json::to_writer(&mut *plaintext, app).map_err(|_| error(ErrorKind::Format))?;
         }
         if let Some(codex) = &credential.codex {
             plaintext.extend_from_slice(b",\"codex\":");

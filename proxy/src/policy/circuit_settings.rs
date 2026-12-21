@@ -3,18 +3,14 @@
 //! The HTTP sensor-config serializer is a separate, fallible boundary. This
 //! local view neither serializes arbitrary values nor installs circuit defaults.
 
-use super::{Map, Policy, TemporalValue, TimestampPaths, Value};
+use super::Policy;
 
 /// Settings can contain arbitrary operator values. Do not add data-bearing
 /// Debug/Serialize implementations or copy this view into diagnostics.
 ///
 /// JSON-shaped values are meaningful only together with temporal provenance:
 /// a parsed date must not become an authored string or date-like object.
-pub(crate) struct CircuitSettings<'a> {
-    hash: String,
-    values: Option<&'a Map<String, Value>>,
-    timestamps: Option<&'a TimestampPaths>,
-}
+pub(crate) use safeyolo_circuits::CircuitSettings;
 
 impl Policy {
     /// Current policy identity includes the task; circuit settings come only
@@ -34,43 +30,11 @@ impl Policy {
     }
 }
 
-impl<'a> CircuitSettings<'a> {
-    pub(crate) fn hash(&self) -> &str {
-        &self.hash
-    }
-
-    /// None distinguishes an omitted addon from its explicitly configured
-    /// empty form, whose canonical fields include enabled=true and settings={}.
-    /// Consumers select direct fields; nested .settings is not flattened.
-    pub(crate) fn values(&self) -> Option<&'a Map<String, Value>> {
-        self.values
-    }
-
-    /// Paths are relative to addons.circuit_breaker; array indices use decimal
-    /// strings. Return the parser-owned value without converting its type.
-    pub(crate) fn temporal_value(&self, path: &[&str]) -> Option<&'a TemporalValue> {
-        self.timestamps?.value_at(&absolute_path(path))
-    }
-
-    /// A temporal mapping key has a distinct identity from a quoted lookalike.
-    /// Use the canonical map's key as the final relative path component.
-    pub(crate) fn temporal_key(&self, path: &[&str]) -> Option<&'a TemporalValue> {
-        self.timestamps?.key_at(&absolute_path(path))
-    }
-}
-
-fn absolute_path<'a>(path: &[&'a str]) -> Vec<&'a str> {
-    ["addons", "circuit_breaker"]
-        .into_iter()
-        .chain(path.iter().copied())
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::policy::{Format, NetworkRequest};
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     fn source_rows() -> Vec<Value> {
         super::super::parse_json(
@@ -252,7 +216,7 @@ mod tests {
             task.circuit_settings().values().unwrap(),
             baseline.circuit_settings().values().unwrap()
         ));
-        assert!(Arc::ptr_eq(&task.budgets, &baseline.budgets));
+
         let source_reload = find("valid_reload_retains_budget_and_raw_value");
         let reload = baseline
             .reload_from_source_at(source_reload["source"].as_str().unwrap(), Format::Json, 0.)
@@ -274,10 +238,15 @@ mod tests {
         for current in [&baseline, &task, &reload] {
             assert_eq!(current.budget_stats(1_000_000.).unwrap(), budgets);
             assert_eq!(current.engine_stats().unwrap()["evaluations"], evaluations);
-            assert!(Arc::ptr_eq(&current.budgets, &baseline.budgets));
-            assert!(Arc::ptr_eq(&current.evaluations, &baseline.evaluations));
         }
+        task.reset_budgets(None).unwrap();
+        assert_eq!(
+            baseline.engine_stats().unwrap()["budget_stats"]["tracked_keys"],
+            0
+        );
+        assert_eq!(
+            reload.engine_stats().unwrap()["budget_stats"]["tracked_keys"],
+            0
+        );
     }
-
-    use std::sync::Arc;
 }

@@ -63,6 +63,11 @@ pub(super) fn change(
         params![room_id,kind,principal], |row| Ok((row.get(0)?,row.get(1)?)),
     ).optional()?;
     let changed_at = now();
+    let changed = if revoke {
+        active.is_some()
+    } else {
+        active.as_ref().map(|(saved, _)| saved.as_str()) != Some(permissions.join(",").as_str())
+    };
     let mut generation = active.as_ref().map(|(_, generation)| *generation);
     if revoke {
         transaction.execute(
@@ -84,7 +89,8 @@ pub(super) fn change(
         generation = Some(next);
     }
     let mut result = json!({"room_id":room_id,"agent_id":principal,"permissions":permissions,
-        "operation_id":operation_id,"membership_granted_at":generation,"changed_at":changed_at});
+        "operation_id":operation_id,"membership_granted_at":generation,"changed_at":changed_at,
+        "changed":changed,"revoked":revoke});
     if let Some(name) = display_name {
         result["display_name"] = json!(name);
     }
@@ -195,31 +201,50 @@ fn merge(members: &mut Vec<EffectiveMember>, member: EffectiveMember) {
 }
 
 /// Every consumer uses this projection. Each source is revalidated against
-/// current saved policy, durable identity, trusted run, lifetime and audience.
+/// the supplied policy, durable identity, trusted run, lifetime and audience.
 /// A prepared membership without its policy receipt is deliberately inert.
 pub(crate) fn effective(conn: &Connection, room: &str) -> Result<Vec<EffectiveMember>, Error> {
-    Ok(effective_with_sources(conn, room)?.0)
+    Ok(effective_with_sources(conn, room, None)?.0)
+}
+
+/// Runtime callers supply their owning instance's activated policy. Offline
+/// administration uses `effective` to resolve the explicitly selected source.
+pub(crate) fn effective_with_policy(
+    conn: &Connection,
+    room: &str,
+    policy: &crate::policy::Policy,
+) -> Result<Vec<EffectiveMember>, Error> {
+    Ok(effective_with_sources(conn, room, Some(policy))?.0)
 }
 
 pub(crate) fn issued_effective(
     policy: &crate::policy::Policy,
     issued: &crate::policy::delegation::IssuedAccess,
 ) -> Result<bool, Error> {
-    let (_, sources) = effective_with_sources(
-        &super::open(&root(policy)?)?,
-        issued.action["room_id"]
-            .as_str()
-            .ok_or("room unavailable")?,
-    )?;
-    Ok(sources.contains(&issued.approval_id))
+    let room = issued.action["room_id"]
+        .as_str()
+        .ok_or("room unavailable")?;
+    Ok(issued_sources(policy, room)?.contains(&issued.approval_id))
+}
+
+pub(crate) fn issued_sources(
+    policy: &crate::policy::Policy,
+    room: &str,
+) -> Result<std::collections::HashSet<String>, Error> {
+    let mut conn = super::open(&root(policy)?)?;
+    let snapshot = conn.transaction()?;
+    let sources = effective_with_sources(&snapshot, room, Some(policy))?.1;
+    snapshot.commit()?;
+    Ok(sources.into_iter().collect())
 }
 
 fn effective_with_sources(
     conn: &Connection,
     room: &str,
+    active_policy: Option<&crate::policy::Policy>,
 ) -> Result<(Vec<EffectiveMember>, Vec<String>), Error> {
     let mut members = independent(conn, room)?;
-    for member in super::collaboration::members(conn, room)? {
+    for member in super::collaboration::members_with_policy(conn, room, active_policy)? {
         merge(&mut members, member);
     }
     let mut candidates = vec![];
@@ -246,23 +271,41 @@ fn effective_with_sources(
             continue;
         };
         let key = (path.clone(), root.clone());
-        let policy = policies.entry(key).or_insert_with(|| {
-            // An old policy file can remain on disk after an operator selects
-            // another one. It must not keep authorizing this instance's rooms.
-            let selected = super::read_config(std::path::Path::new(&root))
-                .ok()?
-                .policy_file?;
-            if selected.canonicalize().ok()? != std::fs::canonicalize(&path).ok()? {
-                return None;
-            }
-            crate::policy::Policy::from_native_path(std::path::Path::new(&path))
-                .ok()
-                .map(|mut policy| {
-                    policy.set_identity_root(root.into());
-                    policy
+        let saved = if active_policy.is_none() {
+            policies
+                .entry(key)
+                .or_insert_with(|| {
+                    // An old policy file can remain on disk after an operator selects
+                    // another one. It must not keep authorizing this instance's rooms.
+                    let selected = super::read_config(std::path::Path::new(&root))
+                        .ok()?
+                        .policy_file?;
+                    if selected.canonicalize().ok()? != std::fs::canonicalize(&path).ok()? {
+                        return None;
+                    }
+                    crate::policy::Policy::from_native_path(std::path::Path::new(&path))
+                        .ok()
+                        .map(|mut policy| {
+                            policy.set_identity_root(root.clone().into());
+                            policy
+                        })
                 })
-        });
-        let Some(policy) = policy else {
+                .as_ref()
+        } else {
+            None
+        };
+        let Some(policy) = active_policy.or(saved) else {
+            continue;
+        };
+        if active_policy.is_some()
+            && (policy.identity_root() != Some(std::path::Path::new(&root))
+                || policy.source_path() != Some(std::path::Path::new(&path)))
+        {
+            continue;
+        }
+        // A direct operator extension updates the policy authority. The
+        // membership receipt still fixes the original audience and rights.
+        let Some(issued) = issued.current_policy_grant(policy) else {
             continue;
         };
         if issued.approval_id != approval

@@ -13,17 +13,17 @@ use std::{
 use bytes::Bytes;
 use tokio::{sync::mpsc, task::JoinHandle};
 
-use crate::{Error, guest_oci::ConsumerPlatform, linux_host::Mapping};
+use crate::{Error, Mapping, guest_oci::ConsumerPlatform};
 
 /// Decode download chunks without interpreting archive paths or using privilege.
 /// The anonymous tar file is usable only after the compressed blob verifies.
-pub(super) struct DownloadDecoder {
+pub struct DownloadDecoder {
     input: mpsc::Sender<Option<Bytes>>,
     worker: JoinHandle<Result<fs::File, Error>>,
 }
 
 impl DownloadDecoder {
-    pub(super) fn new(output: fs::File) -> Result<Self, Error> {
+    pub fn new(output: fs::File) -> Result<Self, Error> {
         let mut decoder = zstd::stream::raw::Decoder::new()?;
         // Retain at most two queued network chunks. Moving Bytes shares the
         // existing allocation instead of copying the compressed payload.
@@ -73,7 +73,7 @@ impl DownloadDecoder {
         Ok(Self { input, worker })
     }
 
-    pub(super) async fn write(&mut self, bytes: Bytes) -> Result<(), Error> {
+    pub async fn write(&mut self, bytes: Bytes) -> Result<(), Error> {
         if self.input.send(Some(bytes)).await.is_err() {
             // Preserve the decoder or filesystem error when the worker exits.
             (&mut self.worker).await??;
@@ -82,7 +82,7 @@ impl DownloadDecoder {
         Ok(())
     }
 
-    pub(super) async fn finish(self) -> Result<fs::File, Error> {
+    pub async fn finish(self) -> Result<fs::File, Error> {
         // An explicit end distinguishes completion from a dropped download.
         // Keep the sender open until the worker drains and flushes its output.
         let _ = self.input.send(None).await;
@@ -99,7 +99,7 @@ fn regular(path: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-pub(super) fn validate_assets(
+pub fn validate_assets(
     path: &Path,
     platform: ConsumerPlatform,
     mapping: Mapping,
@@ -130,13 +130,8 @@ pub(super) fn validate_assets(
 
 // Linux keeps one import namespace alive through extraction, validation and
 // cleanup. macOS extracts its image bundle as the ordinary host account.
-struct ExtractionCommands {
-    #[cfg(target_os = "linux")]
-    namespace: Option<super::namespace::ImportNamespace>,
-}
-
 #[derive(Debug)]
-pub(super) struct StageCleanupError(String);
+pub struct StageCleanupError(String);
 
 impl std::fmt::Display for StageCleanupError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -146,36 +141,8 @@ impl std::fmt::Display for StageCleanupError {
 
 impl std::error::Error for StageCleanupError {}
 
-impl ExtractionCommands {
-    fn new(root: &Path, platform: ConsumerPlatform, mapping: Mapping) -> Result<Self, Error> {
-        #[cfg(target_os = "linux")]
-        {
-            Ok(Self {
-                namespace: if platform == ConsumerPlatform::DarwinArm64 {
-                    None
-                } else {
-                    Some(super::namespace::ImportNamespace::start(root, mapping)?)
-                },
-            })
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = (root, mapping);
-            if platform != ConsumerPlatform::DarwinArm64 {
-                return Err("Linux guest import requires a Linux host".into());
-            }
-            Ok(Self {})
-        }
-    }
-
-    fn command(&mut self, program: impl AsRef<std::ffi::OsStr>) -> Result<Command, Error> {
-        #[cfg(target_os = "linux")]
-        if let Some(namespace) = &mut self.namespace {
-            return namespace.command(program);
-        }
-        Ok(Command::new(program))
-    }
-
+pub trait Commands {
+    fn command(&mut self, program: impl AsRef<std::ffi::OsStr>) -> Result<Command, Error>;
     fn remove_stage(&mut self, stage: &Path) -> Result<(), Error> {
         // The host account owns the stage and its parent, even if a setgid
         // cache directory has a group outside the import map. Enter the stage
@@ -197,7 +164,12 @@ impl ExtractionCommands {
         Ok(())
     }
 }
-
+pub struct DirectCommands;
+impl Commands for DirectCommands {
+    fn command(&mut self, program: impl AsRef<std::ffi::OsStr>) -> Result<Command, Error> {
+        Ok(Command::new(program))
+    }
+}
 fn extract_member(
     input: &mut fs::File,
     decoded: &mut Option<fs::File>,
@@ -212,7 +184,7 @@ fn extract_member(
     if let Some(decoded) = decoded.as_mut() {
         decoded.rewind()?;
     }
-    let invocation = crate::host_sudo::display(&command);
+    let invocation = safeyolo_audit_log::display_command(&command);
     let mut errors = tempfile::tempfile_in(stage.parent().ok_or("guest stage has no parent")?)?;
     let mut child = command
         .env("LC_ALL", "C")
@@ -275,7 +247,7 @@ fn extract(
     stage: &Path,
     platform: ConsumerPlatform,
     mapping: Mapping,
-    commands: &mut ExtractionCommands,
+    commands: &mut impl Commands,
     cancellation: Option<&AtomicBool>,
 ) -> Result<(), Error> {
     #[cfg(target_os = "linux")]
@@ -346,20 +318,15 @@ fn extract(
     Ok(())
 }
 
-pub(super) fn prepare(
+pub fn prepare(
     mut input: fs::File,
     mut decoded: Option<fs::File>,
     destination: &Path,
     platform: ConsumerPlatform,
     mapping: Mapping,
-    namespace_root: &Path,
+    commands: &mut impl Commands,
     cancellation: Option<&AtomicBool>,
 ) -> Result<(), Error> {
-    // Namespace authorization belongs to the final installation root, even
-    // when this executable/configuration is in an installer staging root.
-    // Establish it before creating a stage, so missing authorization leaves
-    // no mapped files and early preparation can safely defer to host consent.
-    let mut commands = ExtractionCommands::new(namespace_root, platform, mapping)?;
     let parent = destination.parent().ok_or("guest tree has no parent")?;
     if destination.try_exists()? || destination.is_symlink() {
         return Err(
@@ -377,7 +344,7 @@ pub(super) fn prepare(
         &stage,
         platform,
         mapping,
-        &mut commands,
+        commands,
         cancellation,
     )
     .and_then(|()| {

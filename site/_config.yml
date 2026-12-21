@@ -1,6 +1,15 @@
 title: SafeYOLO
 brand: SafeYOLO
-description: Sandboxed coding agents with controlled network and service access
+description: SafeYOLO helps operators get more done with less supervision. Run agents in isolated sandboxes and use deterministic controls to set what they can access and when they need approval.
 url: https://safeyolo.com
 theme: minima
 plugins: []
+defaults:
+  - scope:
+      path: how-it-works
+    values:
+      agent_text: true
+  - scope:
+      path: journey
+    values:
+      agent_text: true

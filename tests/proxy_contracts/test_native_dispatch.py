@@ -202,3 +202,88 @@ def test_installed_inert_generation_and_site_consumers(dispatch_instance, tmp_pa
         index.write_text(original + link + "\n")
         refused = instance.cli("dispatch", "check-site", "--site-root", str(root))
         assert refused.returncode != 0, link
+
+
+async def retain_prepared_after_gap(instance, prepared, conflict):
+    import nats
+
+    credential = (instance.root / "data/coord/nats/creds").read_text().strip()
+    connection = await nats.connect(f"nats://127.0.0.1:{instance.nats['client_port']}",
+                                    user="safeyolo", password=credential)
+    try:
+        js = connection.jetstream()
+        stream = next(stream for stream in await js.streams_info()
+                      if stream.config.name.startswith("ROOM_"))
+        first = await js.get_msg(stream.config.name, seq=1)
+        await js.purge_stream(stream.config.name)
+        for offset in range(16):
+            await js.publish(first.subject, json.dumps({"msg_id": f"other-{offset}"}).encode())
+        envelope = dict(prepared["envelope"])
+        manifest = dict(prepared["attention_manifest"])
+        if conflict == "envelope":
+            envelope["body"] = "different retained body"
+        elif conflict == "manifest":
+            manifest["recipients"] = []
+        await js.publish(first.subject, json.dumps(envelope).encode(),
+                         headers={"SafeYolo-Coord-Attention": json.dumps(manifest)})
+        # A later exact match cannot override an earlier conflicting identity.
+        await js.publish(first.subject, json.dumps(prepared["envelope"]).encode(),
+                         headers={"SafeYolo-Coord-Attention": json.dumps(prepared["attention_manifest"])})
+    finally:
+        await connection.close()
+
+
+@pytest.mark.parametrize("conflict", [None, "envelope", "manifest"])
+def test_prepared_recovery_checks_order_and_never_resends(dispatch_instance, conflict):
+    from concurrent.futures import ThreadPoolExecutor
+
+    instance = dispatch_instance
+    if conflict is None:
+        for index in range(16):
+            agent_send(instance, f"before preparation {index}")
+    asyncio.run(stream_control(instance, no_ack=True))
+    unknown = trigger(instance)
+    assert unknown.returncode != 0 and "UNKNOWN" in unknown.stderr
+    state = json.loads(ledger(instance).read_text())
+    record = state["tasks"]["dispatch-production/2026-06-01"]
+    asyncio.run(stream_control(instance, no_ack=False))
+    if conflict:
+        asyncio.run(retain_prepared_after_gap(instance, record["prepared"], conflict))
+    else:
+        # Model the same durable preparation having been captured before the
+        # intervening messages. Its original identity and sequence stay on the broker.
+        record["prepared"]["since_sequence"] = 0
+        ledger(instance).write_text(json.dumps(state))
+    saved = ledger(instance).read_bytes()
+    retained = asyncio.run(stream_control(instance))
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: trigger(instance), range(2)))
+    if conflict:
+        assert all(result.returncode != 0 and "conflict" in result.stderr.lower() for result in results), results
+        assert ledger(instance).read_bytes() == saved
+    else:
+        assert any(result.returncode == 0 and "reconciled" in result.stdout for result in results), results
+        assert "already-delivered" in trigger(instance).stdout
+        recovered = json.loads(ledger(instance).read_text())["tasks"]["dispatch-production/2026-06-01"]
+        assert recovered["sequence"] == 17 and recovered["prepared"] == record["prepared"]
+    assert asyncio.run(stream_control(instance)) == retained
+
+
+def test_pending_recovery_requires_current_authority_and_broker(dispatch_instance):
+    instance = dispatch_instance
+    asyncio.run(stream_control(instance, no_ack=True))
+    unknown = trigger(instance)
+    assert unknown.returncode != 0 and "UNKNOWN" in unknown.stderr
+    saved = ledger(instance).read_bytes()
+    assert instance.cli("coord", "stop").returncode == 0
+    assert trigger(instance).returncode != 0
+    assert ledger(instance).read_bytes() == saved
+    restarted = instance.cli("coord", "start", "--client-port", str(instance.nats["client_port"]),
+                             "--monitor-port", str(instance.nats["monitor_port"]))
+    assert restarted.returncode == 0, restarted.stderr
+    with sqlite3.connect(instance.root / "data/coord/v0.db") as connection:
+        connection.execute("UPDATE memberships SET permissions='send' "
+                           "WHERE principal_kind='operator' AND revoked_at IS NULL")
+    denied = trigger(instance)
+    assert denied.returncode != 0 and ledger(instance).read_bytes() == saved
+    assert asyncio.run(stream_control(instance)) == 1

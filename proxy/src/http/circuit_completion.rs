@@ -153,6 +153,13 @@ impl Completion {
     }
 
     fn apply(&self, observation: &mut Observation, result: Result<StatusCode, ()>) -> bool {
+        if let Some(progress) = self
+            .recording
+            .as_ref()
+            .and_then(|recording| recording.progress.get())
+        {
+            progress.protocol(result.is_ok());
+        }
         observation.terminal = Some(result);
         observation.applied = Some(true);
         observation.protocol = None;
@@ -175,7 +182,7 @@ impl Completion {
                     lease,
                     result.ok().map(|status| status.as_u16()),
                     time::OffsetDateTime::now_utc(),
-                    |_| Ok(()),
+                    crate::native_policy_activation(&self.state, store.policy_path().to_path_buf()),
                 ) {
                     Ok(crate::grants::ResponseOutcome::Consumed) => "grant_consumed",
                     Ok(crate::grants::ResponseOutcome::Stale) => "grant_stale",
@@ -815,6 +822,123 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn downstream_release_synchronizes_completion_without_recursive_progress_lock() {
+        for complete in [true, false] {
+            let fixture = Fixture::new(false);
+            let runtime = fixture.state.read().unwrap().clone();
+            let (request, mut completion) = fixture.register(false);
+            let recording = super::super::flow_recording::Recording::new(
+                runtime.flow_recorder.clone(),
+                completion.identity.clone(),
+                completion.request_id.clone(),
+                false,
+            );
+            let progress = super::super::response_progress::Progress::new(
+                runtime.connection_events.as_ref().unwrap().clone(),
+                &completion.identity,
+                &completion.request_id,
+                503,
+            );
+            assert!(recording.progress.set(progress.clone()).is_ok());
+            Arc::get_mut(&mut completion).unwrap().recording = Some(recording.clone());
+
+            let body = if complete {
+                let (client, mut peer) = tokio::io::duplex(4096);
+                let (mut sender, connection) =
+                    hyper::client::conn::http1::handshake(TokioIo::new(client))
+                        .await
+                        .unwrap();
+                // Latch parser completion without applying it through Completion.
+                let mut driver = Task(tokio::spawn(connection));
+                let response = sender.send_request(request);
+                tokio::time::timeout(LIMIT, read_head(&mut peer))
+                    .await
+                    .unwrap();
+                peer.write_all(
+                    b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+                peer.shutdown().await.unwrap();
+                let response = tokio::time::timeout(LIMIT, response)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                tokio::time::timeout(LIMIT, &mut driver.0)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+                response.into_body().map_err(Into::into).boxed()
+            } else {
+                // Dropping an unsent request latches an aborted protocol result.
+                drop(request);
+                super::super::full(Bytes::new())
+            };
+            assert!(completion.lock().terminal.is_none());
+            let body = progress.downstream(
+                super::super::UpstreamBody {
+                    body,
+                    _connection: super::super::HttpTask::unobserved(
+                        tokio::spawn(async {}).abort_handle(),
+                    ),
+                    completion: Some(completion.clone()),
+                    incomplete_reported: false,
+                    live: None,
+                }
+                .boxed(),
+                503,
+            );
+            // A synchronous mutex deadlock cannot be bounded by a Tokio timeout.
+            let (sent, received) = std::sync::mpsc::channel();
+            let release = std::thread::spawn(move || {
+                drop(body);
+                sent.send(()).unwrap();
+            });
+            received
+                .recv_timeout(LIMIT)
+                .expect("body release must finish");
+            release.join().unwrap();
+            assert_eq!(
+                completion.lock().terminal,
+                Some(if complete {
+                    Ok(StatusCode::SERVICE_UNAVAILABLE)
+                } else {
+                    Err(())
+                })
+            );
+            assert_eq!(completion.try_finish(), Some(false));
+            assert_eq!(completion.try_finish(), Some(false));
+            assert_eq!(fixture.failures(), complete.then(|| json!(1)));
+            assert_eq!(fixture.events().len(), usize::from(complete));
+            drop(completion);
+            drop(recording);
+            drop(progress);
+            assert!(runtime.audit.wait_for_drain(LIMIT).unwrap());
+            let rows =
+                std::fs::read_to_string(fixture.directory.path().join("audit.jsonl")).unwrap();
+            let terminal = rows
+                .lines()
+                .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                .find(|row| row["event"] == "traffic.response_progress")
+                .unwrap();
+            assert_eq!(terminal["details"]["phase"], "terminal");
+            assert_eq!(
+                terminal["details"]["upstream_protocol"],
+                if complete { "complete" } else { "aborted" }
+            );
+            assert_eq!(
+                terminal["details"]["downstream_body"],
+                if complete {
+                    "complete"
+                } else {
+                    "released_before_eof"
+                }
+            );
+        }
+    }
+
     async fn drive_gateway_lease(
         fixture: &Fixture,
         store: crate::grants::Store,
@@ -882,8 +1006,24 @@ mod tests {
             scope: crate::grants::GrantScope::Once,
         };
         store
-            .add_grant(request, time::OffsetDateTime::now_utc(), |_| Ok(()))
+            .add_grant(request, time::OffsetDateTime::now_utc(), |_, _, _| Ok(()))
             .unwrap();
+        // Response completion must publish to the runtime that owns this store.
+        {
+            let mut current = fixture.state.write().unwrap();
+            let source = std::fs::read_to_string(&policy).unwrap();
+            let candidate = current
+                .policy
+                .as_ref()
+                .unwrap()
+                .reload_native_source(&source, &policy)
+                .unwrap();
+            let mut runtime = crate::prepare_policy_runtime(&current, candidate).unwrap();
+            runtime.config.policy_file = Some(policy.clone());
+            runtime.gateway_grants = Some(store.clone());
+            runtime.gateway_grant_view = Some(store.view().unwrap());
+            *current = Arc::new(runtime);
+        }
         let lease = store
             .check_grant(
                 crate::grants::RequestScope {
@@ -893,7 +1033,6 @@ mod tests {
                     path: "/v1/send",
                 },
                 time::OffsetDateTime::now_utc(),
-                |_| Ok(()),
             )
             .unwrap()
             .unwrap();
@@ -922,7 +1061,6 @@ mod tests {
                     path: "/v1/send",
                 },
                 time::OffsetDateTime::now_utc(),
-                |_| Ok(()),
             )
             .unwrap()
             .unwrap();
@@ -939,6 +1077,20 @@ mod tests {
                 .list_grants(time::OffsetDateTime::now_utc())
                 .unwrap()
                 .is_empty()
+        );
+        let current = fixture.state.read().unwrap().clone();
+        assert!(
+            store
+                .published_and_session_grants(current.gateway_grant_view.as_ref().unwrap())
+                .unwrap()
+                .is_empty(),
+            "successful HTTP completion must publish the consumed grant view"
+        );
+        let saved = std::fs::read_to_string(&policy).unwrap();
+        assert_eq!(
+            current.policy.as_ref().unwrap().native_source_text(),
+            Some(saved.as_str()),
+            "successful HTTP completion must publish the saved policy"
         );
     }
 
@@ -957,7 +1109,7 @@ mod tests {
             scope: crate::grants::GrantScope::Once,
         };
         store
-            .add_grant(request(), time::OffsetDateTime::now_utc(), |_| Ok(()))
+            .add_grant(request(), time::OffsetDateTime::now_utc(), |_, _, _| Ok(()))
             .unwrap();
         let old = store
             .check_grant(
@@ -968,7 +1120,6 @@ mod tests {
                     path: "/v1/send",
                 },
                 time::OffsetDateTime::now_utc(),
-                |_| Ok(()),
             )
             .unwrap()
             .unwrap();
@@ -979,12 +1130,12 @@ mod tests {
                     "alice",
                     &old_id,
                     time::OffsetDateTime::now_utc(),
-                    |_| Ok(())
+                    |_, _, _| Ok(())
                 )
                 .unwrap()
         );
         store
-            .add_grant(request(), time::OffsetDateTime::now_utc(), |_| Ok(()))
+            .add_grant(request(), time::OffsetDateTime::now_utc(), |_, _, _| Ok(()))
             .unwrap();
         let current = store
             .check_grant(
@@ -995,7 +1146,6 @@ mod tests {
                     path: "/v1/send",
                 },
                 time::OffsetDateTime::now_utc(),
-                |_| Ok(()),
             )
             .unwrap()
             .unwrap();
@@ -1017,8 +1167,7 @@ mod tests {
                         method: "GET",
                         path: "/v1/send",
                     },
-                    time::OffsetDateTime::now_utc(),
-                    |_| Ok(()),
+                    time::OffsetDateTime::now_utc()
                 )
                 .unwrap()
                 .is_none(),
@@ -1026,9 +1175,12 @@ mod tests {
         );
         assert_eq!(
             store
-                .finish_response(current, Some(200), time::OffsetDateTime::now_utc(), |_| Ok(
-                    ()
-                ))
+                .finish_response(
+                    current,
+                    Some(200),
+                    time::OffsetDateTime::now_utc(),
+                    |_, _, _| Ok(())
+                )
                 .unwrap(),
             crate::grants::ResponseOutcome::Consumed
         );
@@ -1337,7 +1489,7 @@ mod tests {
                         scope: crate::grants::GrantScope::Once,
                     },
                     time::OffsetDateTime::now_utc(),
-                    |_| Ok(()),
+                    |_, _, _| Ok(()),
                 )
                 .unwrap();
             let lease = store
@@ -1349,7 +1501,6 @@ mod tests {
                         path: "/v1/send",
                     },
                     time::OffsetDateTime::now_utc(),
-                    |_| Ok(()),
                 )
                 .unwrap()
                 .unwrap();

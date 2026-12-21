@@ -28,6 +28,7 @@ pub(crate) struct Authority {
     pub principal: String,
     pub run: crate::host_runs::AgentRun,
     pub checks: Vec<String>,
+    pub publication_transport: Option<Arc<safeyolo_github_checks::transport::Transport>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -83,6 +84,7 @@ impl Delegation {
         Ok(Authority {
             principal: format!("gate:{}", self.gate_id),
             checks: self.checks.clone(),
+            publication_transport: None,
             run: crate::host_runs::AgentRun {
                 agent: name.clone(),
                 agent_id: name,
@@ -272,6 +274,7 @@ pub(crate) fn local(
     gate_id: &str,
     checks: Vec<String>,
     socket_path: &Path,
+    publication_transport: Option<Arc<safeyolo_github_checks::transport::Transport>>,
 ) -> Result<(crate::RunningListener, Authority), Error> {
     let delegation = Delegation {
         gate_id: gate_id.into(),
@@ -280,7 +283,8 @@ pub(crate) fn local(
         checks,
         bind_policy: false,
     };
-    let authority = delegation.authority()?;
+    let mut authority = delegation.authority()?;
+    authority.publication_transport = publication_transport;
     Ok((
         start_listener(state, &delegation, authority.clone())?,
         authority,
@@ -518,10 +522,10 @@ impl Client {
 pub(super) fn stage(share: &Path, host: &Path, installation: &Path) -> Result<(), Error> {
     let directory = share.join("network");
     fs::create_dir(&directory)?;
-    fs::copy(
-        host.join("assets/guest/guest-proxy-forwarder"),
-        directory.join("guest-proxy-forwarder"),
-    )?;
+    // The packaged forwarder resolves safeyolo-guest beside its own script.
+    for asset in ["guest-proxy-forwarder", "safeyolo-guest"] {
+        fs::copy(host.join("assets/guest").join(asset), directory.join(asset))?;
+    }
     fs::copy(
         installation.join("certs/mitmproxy-ca-cert.pem"),
         directory.join("mitmproxy-ca-cert.pem"),
@@ -545,6 +549,29 @@ pub(super) mod tests {
     use super::*;
     use crate::credentials::{Credential, Secret};
     use tokio::net::{TcpListener, UnixStream};
+
+    #[test]
+    fn stage_places_guest_helper_beside_network_forwarder() {
+        let root = tempfile::tempdir().unwrap();
+        let host = root.path().join("host");
+        let assets = host.join("assets/guest");
+        let share = root.path().join("share");
+        fs::create_dir_all(&assets).unwrap();
+        fs::create_dir(&share).unwrap();
+        fs::create_dir(root.path().join("certs")).unwrap();
+        fs::write(assets.join("guest-proxy-forwarder"), b"forwarder").unwrap();
+        fs::write(assets.join("safeyolo-guest"), b"helper").unwrap();
+        fs::write(root.path().join("certs/mitmproxy-ca-cert.pem"), b"ca").unwrap();
+
+        stage(&share, &host, root.path()).unwrap();
+
+        let network = share.join("network");
+        assert_eq!(
+            fs::read(network.join("guest-proxy-forwarder")).unwrap(),
+            b"forwarder"
+        );
+        assert_eq!(fs::read(network.join("safeyolo-guest")).unwrap(), b"helper");
+    }
 
     pub(in crate::jobs) fn config(root: &Path, port: u16) -> PathBuf {
         for dir in ["data", "builtin-services", "services"] {
@@ -701,13 +728,14 @@ action = "warn"
         assert!(!response.contains("late"), "{response}");
         assert!(client.confirm_current().await.is_err());
         let mut byte = [0];
-        assert_eq!(
-            tokio::time::timeout(TIMEOUT * 2, upstream.read(&mut byte))
-                .await
-                .unwrap()
-                .unwrap(),
-            0
-        );
+        match tokio::time::timeout(TIMEOUT * 2, upstream.read(&mut byte))
+            .await
+            .unwrap()
+        {
+            Ok(0) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => {}
+            result => panic!("revoked upstream did not close: {result:?}"),
+        }
         client.close().await.unwrap();
         assert!(!endpoint.exists());
         proxy.shutdown().await;

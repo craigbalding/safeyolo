@@ -102,7 +102,7 @@ const ENDPOINTS: &[&str] = &[
     "/gateway/host-setup (GET, POST)",
     "/gateway/host-setup/{operation_id} (GET)",
     "/gateway/host/{binding}/resume (POST)",
-    "/api/flows/search",
+    "/api/flows/contract",
     "/api/test-context/current",
     "/api/flows/search",
     "/api/flows/endpoints",
@@ -120,6 +120,7 @@ const ENDPOINTS: &[&str] = &[
     "/lifecycle/stop (POST)",
     "/lifecycle/requests/{operation_id}",
     "/operator-actions/{action_request_id}",
+    "/operator-actions/{action_request_id}/{status|logs|processes|listeners|capacity|contributors|process_tree|exposure|bind_check|disk_usage|disk_access|incident_counts|incident_records|incident_exits|incident_crashes|runtime_readiness|schedule|schedule_result|schedule_logs|hardware_status|instance_status|instance_events|instance_backlog}",
     "/api/flows/{id}",
     "/api/flows/{id}/request-body",
     "/api/flows/{id}/response-body",
@@ -163,6 +164,7 @@ pub enum PolicyState<'a> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
+    CoordUnavailable,
     HandlerUnavailable,
     TokenEncoding,
     TokenTask,
@@ -472,6 +474,9 @@ impl Outcome<'_> {
     pub(crate) fn name_trace_controls(&mut self) {
         if let ResponseBody::Json(body) = &mut self.response.body {
             crate::policy::native::name_control_fields(body);
+            if body["steps"].is_array() {
+                body["triage"] = crate::request_trace::triage::nodes(body);
+            }
         }
     }
     /// Native containment for an escaped authentication producer callback.
@@ -722,7 +727,7 @@ pub async fn respond_read_with_circuits<'p>(
         return outcome;
     }
     if route(request) == "/explain" {
-        return explain::respond(request, None).await;
+        return explain::respond(request, None, None, None).await;
     }
     if route(request) == "/trace" {
         return trace::respond(request, None);
@@ -733,18 +738,7 @@ pub async fn respond_read_with_circuits<'p>(
     authenticated_read(request, policy, tasks, now_ms, circuits, None).await
 }
 
-pub(crate) fn valid_request_id(value: &str) -> bool {
-    // Python's ^req-[a-f0-9]{32}$ accepts one terminal LF. Preserve it for
-    // the exact retained-record lookup after validation.
-    let value = value.strip_suffix('\n').unwrap_or(value);
-    let Some(digits) = value.strip_prefix("req-") else {
-        return false;
-    };
-    digits.len() == 32
-        && digits
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
+pub(crate) use safeyolo_coord_client::request_ids::valid_request_id;
 
 async fn authorize(request: Request<'_>, token_path: &Path) -> Result<AuthScope, Outcome<'static>> {
     let path = route(request);
@@ -977,7 +971,13 @@ fn circuit_response(
             .stats_document(context.enabled, now, &mut || (context.random)())
     };
     let (rendered, events) = match stats {
-        Ok(stats) => (stats.value.render_json(false), stats.events),
+        Ok(stats) => (
+            stats
+                .value
+                .render_json(false)
+                .map_err(crate::circuits::Error::from),
+            stats.events,
+        ),
         Err(error) => {
             let events = error.events().to_vec();
             (Err(error), events)
@@ -1089,10 +1089,14 @@ fn query(request: Request<'_>) -> HashMap<String, Decoded> {
         if let Decoded::Scalar(key) = unquote(key)
             && matches!(
                 key.as_str(),
-                "host" | "scheme" | "port" | "method" | "path" | "request_id"
+                "host" | "scheme" | "port" | "method" | "path" | "request_id" | "attempt_id"
             )
         {
-            output.entry(key).or_insert_with(|| unquote(value));
+            if key == "attempt_id" && output.contains_key(&key) {
+                output.insert(key, Decoded::SurrogateEscape);
+            } else {
+                output.entry(key).or_insert_with(|| unquote(value));
+            }
         }
     }
     output
@@ -1528,3 +1532,32 @@ print(json.dumps({'upper':upper.hexdigest(),'decimal':decimal.hexdigest(),'repr'
         assert_eq!(count, 1_112_064);
     }
 }
+
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api_audit.rs"]
+mod audit_tests;
+
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_agents.rs"]
+mod agents_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_declarations.rs"]
+mod declarations_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_explain.rs"]
+mod explain_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_flow_details.rs"]
+mod flow_details_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_flows.rs"]
+mod flows_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_memory.rs"]
+mod memory_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api.rs"]
+mod read_tests;
+#[cfg(test)]
+#[path = "../component-tests/runtime/agent_api/agent_api_trace.rs"]
+mod trace_tests;

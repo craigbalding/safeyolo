@@ -15,8 +15,28 @@ use tokio::{
 const ALICE: &str = "ag-alice";
 const BOB: &str = "ag-bob";
 
+fn run_with_coord_fixture_stack<F: std::future::Future<Output = ()>>(
+    test: impl FnOnce() -> F + Send + 'static,
+) {
+    // Keep the private unoptimized Coord fixture's stack local to its test.
+    // Construct and pin the future here, away from the default test stack.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(Box::pin(test()))
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 struct Provider {
     port: u16,
+    github_ca: String,
     calls: Arc<AtomicUsize>,
     effects: Arc<AtomicUsize>,
     mode: Arc<AtomicUsize>,
@@ -34,6 +54,22 @@ impl Provider {
     async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
+        let certificate =
+            rcgen::generate_simple_self_signed(vec!["api.github.com".into()]).unwrap();
+        let github_ca = certificate.cert.pem();
+        let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![certificate.cert.der().clone()],
+            rustls::pki_types::PrivatePkcs8KeyDer::from(certificate.signing_key.serialize_der())
+                .into(),
+        )
+        .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
         let calls = Arc::new(AtomicUsize::new(0));
         let effects = Arc::new(AtomicUsize::new(0));
         let mode = Arc::new(AtomicUsize::new(0));
@@ -53,12 +89,39 @@ impl Provider {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let (c, e, m, n, r) = (c.clone(), e.clone(), m.clone(), n.clone(), r.clone());
                 let observed = observed.clone();
+                let acceptor = acceptor.clone();
                 tokio::spawn(async move {
                     let mut head = vec![];
                     while !head.ends_with(b"\r\n\r\n") {
                         head.push(socket.read_u8().await.unwrap());
                     }
                     let head = String::from_utf8(head).unwrap();
+                    // The counted admission job makes a real delegated GET.
+                    // This owned parent supplies its TLS origin, with no DNS
+                    // or external GitHub request and no provider-effect count.
+                    if head.starts_with("CONNECT ") {
+                        assert!(head.starts_with("CONNECT api.github.com:443 "));
+                        socket
+                            .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                            .await
+                            .unwrap();
+                        let mut socket = acceptor.accept(socket).await.unwrap();
+                        let mut head = Vec::new();
+                        while !head.ends_with(b"\r\n\r\n") {
+                            head.push(socket.read_u8().await.unwrap());
+                        }
+                        let head = String::from_utf8(head).unwrap();
+                        let path = head.split_whitespace().nth(1).unwrap();
+                        assert!(head.starts_with("GET /repos/owner/repo/issues/"));
+                        let number: u64 = path.rsplit('/').next().unwrap().parse().unwrap();
+                        let body = json!({"url":format!("https://api.github.com{path}"),
+                            "number":number,"title":"controlled issue","body":"fixture",
+                            "updated_at":"2026-11-29T00:00:00Z"})
+                        .to_string();
+                        socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).as_bytes()).await.unwrap();
+                        socket.shutdown().await.unwrap();
+                        return;
+                    }
                     let path = head.split_whitespace().nth(1).unwrap();
                     let length: usize = head
                         .lines()
@@ -129,6 +192,7 @@ impl Provider {
         });
         Self {
             port,
+            github_ca,
             calls,
             effects,
             mode,
@@ -293,19 +357,53 @@ async fn post(root: &Path, uri: &str, token: &str, bytes: &str) -> (u16, Value) 
     )
 }
 
-/// Use the real job supervisor with a pinned shell helper. No VM is involved.
+/// Use the real job supervisor with a pinned helper. No VM is involved.
 /// Its append-only launch count is independent of the HTTP provider's counter.
-fn adopt_counted_jobs(root: &Path, proxy: &crate::Proxy, provider: &Provider) {
+async fn adopt_counted_jobs(root: &Path, proxy: &mut crate::Proxy, provider: &Provider) {
     use std::os::unix::fs::PermissionsExt;
     let helper = root.join("counted-helper");
     let marker = root.join("job-starts");
+    // Helpers run with a cleared environment. Resolve the selected interpreter
+    // before spawning, including when python3 is a toolchain shim.
+    let selected = std::process::Command::new("python3")
+        .args(["-c", "import sys; print(sys.executable)"])
+        .output()
+        .unwrap();
+    assert!(selected.status.success());
+    let python = std::str::from_utf8(&selected.stdout).unwrap().trim();
+    let python = python.replace('\'', "'\\''");
     let script = format!(
         r#"#!/bin/sh
-printf 'job\n' >> '{}'
-printf '%s' '{{"finding":{{"kind":"finding","positive":true}},"source_revision":"counted-helper"}}'
-printf '%s' '{{"completion":{{"kind":"guest_call_completed","reported_status":0}},"error":null}}' > "$2"
+exec '{python}' - "$@" <<'PYTHON'
+import json, socket, struct, sys
+from pathlib import Path
+with Path({marker:?}).open("a") as marker:
+    marker.write("job\n")
+invocation = json.loads(Path(sys.argv[1]).read_text())
+request = json.loads((Path(invocation["input"]) / "request.json").read_text())
+number = request["subject"]["value"]
+if not number.isdecimal():
+    number = "1"
+call = json.dumps({{"kind":"service","service":"github","method":"GET",
+    "url":"https://api.github.com/repos/owner/repo/issues/" + number}}).encode()
+with socket.socket(socket.AF_UNIX) as stream:
+    stream.connect(invocation["service_bridge"])
+    stream.sendall(struct.pack("!I", len(call)) + call)
+    def read_exact(size):
+        data = b""
+        while len(data) < size:
+            chunk = stream.recv(size - len(data))
+            if not chunk:
+                raise RuntimeError("host capture reply closed")
+            data += chunk
+        return data
+    reply = json.loads(read_exact(struct.unpack("!I", read_exact(4))[0]))
+    assert reply["ok"] and reply["value"]["status"] == 200, reply
+print(json.dumps({{"finding":{{"kind":"finding","positive":True}},"source_revision":"counted-helper"}}))
+Path(sys.argv[2]).write_text(json.dumps({{"completion":{{"kind":"guest_call_completed","reported_status":0}},"error":None}}))
+PYTHON
 "#,
-        marker.display()
+        marker = marker.to_string_lossy()
     );
     fs::write(&helper, &script).unwrap();
     fs::set_permissions(&helper, fs::Permissions::from_mode(0o700)).unwrap();
@@ -319,6 +417,7 @@ printf '%s' '{{"completion":{{"kind":"guest_call_completed","reported_status":0}
     let manifest = serde_json::to_vec(&manifest).unwrap();
     fs::write(root.join("runtime.json"), &manifest).unwrap();
     let spec = json!({"gate_id":"bound","argv":["/bin/true"],"timeout_seconds":5,
+        "mediated_services":{"services":["github"],"max_calls":1,"max_request_bytes":4096,"max_response_bytes":4096},
         "max_input_bytes":32768,"max_input_entries":10,"retain_bytes":4096,
         "engine":{"kind":"hyperlight-unikraft",
             "runtime":{"path":"runtime.json","sha256":checks::content_digest(&manifest)},
@@ -350,8 +449,32 @@ printf '%s' '{{"completion":{{"kind":"guest_call_completed","reported_status":0}
         &toml::to_string(&new).unwrap(),
     );
     assert_ne!(changed, source);
-    fs::write(root.join("policy.toml"), &changed).unwrap();
-    crate::apply_native_policy(&proxy.runtime, &changed).unwrap();
+    fs::write(root.join("github-ca.pem"), &provider.github_ca).unwrap();
+    // HTTPS service requests require the same configured interception CA as
+    // an initialized instance, even when the parent origin is a fixture.
+    let (ca, _) = crate::tls::CertificateAuthority::create().unwrap();
+    fs::write(root.join("fixture-ca.pem"), ca.as_bytes()).unwrap();
+    fs::write(root.join("services/github.yaml"), "schema_version: 1\nname: github\ndefault_host: api.github.com\ncapabilities:\n  read:\n    routes:\n      - methods: [GET]\n        path: /repos/owner/repo/issues/*\n").unwrap();
+    let changed = format!(
+        "{changed}\n[hosts.'api.github.com']\negress='allow'\nservice='github'\n[agents.'gate:bound'.services.github]\ncapability='read'\n"
+    );
+    fs::write(root.join("policy.toml"), changed).unwrap();
+    let path = root.join("config.toml");
+    fs::write(
+        &path,
+        format!(
+            "parent_proxy={:?}\nparent_proxy_hosts=['api.github.com']\nupstream_ca_file={:?}\ntls_ca_file={:?}\n{}",
+            format!("http://127.0.0.1:{}", provider.port),
+            root.join("github-ca.pem"),
+            root.join("fixture-ca.pem"),
+            fs::read_to_string(&path).unwrap()
+        ),
+    )
+    .unwrap();
+    proxy
+        .reload(crate::native_config::read(&path).unwrap())
+        .await
+        .unwrap();
 }
 fn counts(root: &Path, provider: &Provider) -> (usize, usize) {
     (
@@ -367,7 +490,7 @@ fn refresh_checks(root: &Path, proxy: &crate::Proxy) {
     let changed = source.replace("adopted-1", "adopted-2");
     assert_ne!(source, changed);
     fs::write(root.join("policy.toml"), &changed).unwrap();
-    crate::apply_native_policy(&proxy.runtime, &changed).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &changed, None, None).unwrap();
 }
 
 fn adopt_prerequisite(root: &Path, proxy: &crate::Proxy, provider: &Provider, retry: bool) {
@@ -387,7 +510,7 @@ fn adopt_prerequisite(root: &Path, proxy: &crate::Proxy, provider: &Provider, re
     );
     assert_ne!(changed, source);
     fs::write(root.join("policy.toml"), &changed).unwrap();
-    crate::apply_native_policy(&proxy.runtime, &changed).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &changed, None, None).unwrap();
 }
 
 fn prerequisite_value(root: &Path) -> Value {
@@ -661,8 +784,12 @@ async fn prerequisite_changed_selector_cannot_escape_retained_operation_identity
     proxy.shutdown().await;
 }
 
-#[tokio::test]
-async fn prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry() {
+#[test]
+fn prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempotent_retry() {
+    run_with_coord_fixture_stack(check_prerequisite_lost_reply);
+}
+
+async fn check_prerequisite_lost_reply() {
     for complete_retry in [false, true] {
         let provider = Provider::start().await;
         let (root, proxy, _) = fixture_proxy(&provider).await;
@@ -690,6 +817,51 @@ async fn prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempote
                 403
             );
         }
+        let proxy = if !complete_retry {
+            proxy.shutdown().await;
+            let cli = &super::super::super::work_cli::run;
+            let id = invocation["id"].as_str().unwrap();
+            assert_eq!(
+                cli(
+                    root.path(),
+                    &["prerequisite".into(), "owned".into(), id.into()]
+                )
+                .await
+                .unwrap(),
+                invocation
+            );
+            // Saved adoption permits recovery, but only the running owner can
+            // authorize and commit it. Offline inspection cannot select an effect.
+            for action in ["resolve-prerequisite", "retry-prerequisite"] {
+                let mut args = vec![
+                    action.into(),
+                    "owned".into(),
+                    id.into(),
+                    "--expected-version".into(),
+                    invocation["version"].to_string(),
+                    "--summary".into(),
+                    "Retained external observation".into(),
+                    "--evidence-refs".into(),
+                    json!(["fixture://external-observation"]).to_string(),
+                    "--operation-id".into(),
+                    format!("offline-{action}"),
+                ];
+                if action == "resolve-prerequisite" {
+                    args.extend(["--outcome".into(), "completed".into()]);
+                }
+                assert!(cli(root.path(), &args).await.is_err());
+                assert_eq!(prerequisite_value(root.path()), invocation);
+                assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+                assert_eq!(provider.effects.load(Ordering::SeqCst), 1);
+            }
+            crate::Proxy::start(
+                crate::native_config::read(&root.path().join("config.toml")).unwrap(),
+            )
+            .await
+            .unwrap()
+        } else {
+            proxy
+        };
         let retry = recovery_request(&invocation, "retry_prerequisite");
         let selected = submit(
             &proxy,
@@ -770,8 +942,12 @@ async fn prerequisite_lost_reply_requires_distinct_recovery_and_bounded_idempote
     }
 }
 
-#[tokio::test]
-async fn prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress() {
+#[test]
+fn prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot_progress() {
+    run_with_coord_fixture_stack(check_prerequisite_revoked_recovery);
+}
+
+async fn check_prerequisite_revoked_recovery() {
     let provider = Provider::start().await;
     let (root, proxy, _) = fixture_proxy(&provider).await;
     adopt_prerequisite(root.path(), &proxy, &provider, false);
@@ -812,8 +988,12 @@ async fn prerequisite_never_retries_without_adoption_and_revoked_recovery_cannot
     proxy.shutdown().await;
 }
 
-#[tokio::test]
-async fn prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit() {
+#[test]
+fn prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit() {
+    run_with_coord_fixture_stack(check_prerequisite_pending_revocation);
+}
+
+async fn check_prerequisite_pending_revocation() {
     let provider = Provider::start().await;
     let (root, proxy, _) = fixture_proxy(&provider).await;
     adopt_prerequisite(root.path(), &proxy, &provider, true);
@@ -886,8 +1066,12 @@ async fn prerequisite_pending_revocation_retains_uncertainty_and_prevents_commit
     proxy.shutdown().await;
 }
 
-#[tokio::test]
-async fn prerequisite_completed_effect_does_not_restore_revoked_requester_membership() {
+#[test]
+fn prerequisite_completed_effect_does_not_restore_revoked_requester_membership() {
+    run_with_coord_fixture_stack(check_prerequisite_completed_requester_revocation);
+}
+
+async fn check_prerequisite_completed_requester_revocation() {
     let provider = Provider::start().await;
     let (root, proxy, _) = fixture_proxy(&provider).await;
     adopt_prerequisite(root.path(), &proxy, &provider, false);
@@ -985,8 +1169,8 @@ async fn prerequisite_crash_after_dispatch_recovers_without_blind_repetition() {
 #[tokio::test]
 async fn automatic_preflight_refuses_invalid_requests_before_jobs_or_provider_contacts() {
     let provider = Provider::start().await;
-    let (root, proxy, _) = fixture_proxy(&provider).await;
-    adopt_counted_jobs(root.path(), &proxy, &provider);
+    let (root, mut proxy, _) = fixture_proxy(&provider).await;
+    adopt_counted_jobs(root.path(), &mut proxy, &provider).await;
     let create = json!({"action":"create","title":"assigned issue","external_ref":"https://github.com/owner/repo/issues/1","assignee":{"kind":"agent","id":BOB},"operation_id":"create-assigned"});
     let (status, receipt) = api(root.path(), &create).await;
     assert_eq!(status, 200, "{receipt}");
@@ -1119,8 +1303,8 @@ async fn automatic_preflight_refuses_invalid_requests_before_jobs_or_provider_co
 #[tokio::test]
 async fn automatic_preflight_preserves_positive_negative_and_failed_findings() {
     let provider = Provider::start().await;
-    let (root, proxy, _) = fixture_proxy(&provider).await;
-    adopt_counted_jobs(root.path(), &proxy, &provider);
+    let (root, mut proxy, _) = fixture_proxy(&provider).await;
+    adopt_counted_jobs(root.path(), &mut proxy, &provider).await;
     let create = json!({"action":"create","title":"finding outcomes","external_ref":"https://github.com/owner/repo/issues/1"});
     for (index, mode) in [1, 2, 6, 0].into_iter().enumerate() {
         provider.mode.store(mode, Ordering::SeqCst);
@@ -1149,8 +1333,8 @@ async fn automatic_preflight_preserves_positive_negative_and_failed_findings() {
 async fn automatic_preflight_does_not_replace_transactional_state_or_requirement_validation() {
     for change in ["assignment", "requirements"] {
         let provider = Provider::start().await;
-        let (root, proxy, _) = fixture_proxy(&provider).await;
-        adopt_counted_jobs(root.path(), &proxy, &provider);
+        let (root, mut proxy, _) = fixture_proxy(&provider).await;
+        adopt_counted_jobs(root.path(), &mut proxy, &provider).await;
         let work = submit(&proxy,root.path(),Actor::Agent(ALICE),json!({"action":"create","title":"race","external_ref":"https://github.com/owner/repo/issues/1","assignee":{"kind":"agent","id":BOB}}),"create").await.unwrap()["work"].clone();
         provider.mode.store(4, Ordering::SeqCst);
         let state = proxy.runtime.clone();
@@ -1222,8 +1406,8 @@ async fn automatic_preflight_does_not_replace_transactional_state_or_requirement
 #[tokio::test]
 async fn automatic_concurrent_exact_requests_share_the_committed_receipt_and_replay() {
     let provider = Provider::start().await;
-    let (root, proxy, _) = fixture_proxy(&provider).await;
-    adopt_counted_jobs(root.path(), &proxy, &provider);
+    let (root, mut proxy, _) = fixture_proxy(&provider).await;
+    adopt_counted_jobs(root.path(), &mut proxy, &provider).await;
     provider.mode.store(4, Ordering::SeqCst);
     let request = json!({"action":"create","title":"concurrent","external_ref":"https://github.com/owner/repo/issues/1","operation_id":"same-operation"});
     let mut pending = Vec::new();
@@ -1602,7 +1786,7 @@ async fn automatic_pending_admission_revalidates_revocation_without_holding_coor
         );
         assert_ne!(source, revoked);
         if revoke_policy {
-            crate::apply_native_policy(&proxy.runtime, &revoked).unwrap();
+            crate::apply_native_policy(&proxy.runtime, &revoked, None, None).unwrap();
         }
         provider.release.notify_one();
         assert!(pending.await.unwrap().is_err());
@@ -1615,6 +1799,65 @@ async fn automatic_pending_admission_revalidates_revocation_without_holding_coor
         assert_eq!(provider.effects.load(Ordering::SeqCst), 0);
         proxy.shutdown().await;
     }
+}
+
+#[test]
+fn automatic_adopted_job_change_while_pending_prevents_work_commit() {
+    run_with_coord_fixture_stack(check_pending_adopted_job_change);
+}
+
+async fn check_pending_adopted_job_change() {
+    let provider = Provider::start().await;
+    let (root, mut proxy, _) = fixture_proxy(&provider).await;
+    adopt_counted_jobs(root.path(), &mut proxy, &provider).await;
+    provider.mode.store(4, Ordering::SeqCst);
+    let state = proxy.runtime.clone();
+    let path = root.path().to_owned();
+    let pending = tokio::spawn(async move {
+        automatic::mutate(
+            &state,
+            &path,
+            "owned",
+            Actor::Agent(ALICE),
+            serde_json::from_value(
+                json!({"action":"create","title":"Changed adopted job","external_ref":"https://github.com/owner/repo/issues/1"}),
+            )
+            .unwrap(),
+            Some("changed-adopted-job"),
+            None,
+        )
+        .await
+    });
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        provider.reached.notified(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(counts(root.path(), &provider), (1, 1));
+    // The first adopted job finished; the second provider is still pending.
+    // A changed source file must invalidate the first finding before commit,
+    // even when its JSON meaning and active policy generation are unchanged.
+    let spec = root.path().join("counted-job.json");
+    let original = fs::read_to_string(&spec).unwrap();
+    fs::write(&spec, format!("{original}\n")).unwrap();
+    provider.release.notify_one();
+    let error = pending.await.unwrap().unwrap_err();
+    assert_eq!(error.0, 409);
+    assert!(
+        error.1.contains("adopted job definition changed"),
+        "{error}"
+    );
+    let conn = super::super::super::open(root.path()).unwrap();
+    assert_eq!(
+        conn.query_row("SELECT count(*) FROM coord_work", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    assert_eq!(counts(root.path(), &provider), (1, 1));
+    assert_eq!(provider.effects.load(Ordering::SeqCst), 0);
+    proxy.shutdown().await;
 }
 
 #[tokio::test]
@@ -1904,7 +2147,7 @@ async fn automatic_action_failure_is_uncertain_and_cannot_undo_the_completed_tra
     bindings.push(reused);
     let selected: checks::Checks = serde_json::from_value(selected).unwrap();
     let changed = format!("{}\n{base}", toml::to_string(&selected).unwrap());
-    crate::apply_native_policy(&proxy.runtime, &changed).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &changed, None, None).unwrap();
     let mut continuation = input(&work, "continue");
     continuation["reason"] =
         json!("Current admission selection changed; retain earlier action uncertainty");
@@ -2094,7 +2337,7 @@ async fn automatic_service_request_rule_prevents_the_authorized_effect() {
         "{}\n{base}\n[agents.alice.services.fixture]\ncapability='invoke'\n",
         toml::to_string(&named).unwrap()
     );
-    crate::apply_native_policy(&proxy.runtime, &source).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &source, None, None).unwrap();
     let token = proxy
         .runtime
         .read()
@@ -2122,7 +2365,7 @@ async fn automatic_service_request_rule_prevents_the_authorized_effect() {
         "{}\n{base}\n[agents.alice.services.fixture]\ncapability='invoke'\n",
         toml::to_string(&named).unwrap()
     );
-    crate::apply_native_policy(&proxy.runtime, &source).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &source, None, None).unwrap();
     let (status, reply) = post(
         root.path(),
         &format!("http://127.0.0.1:{port}/effect"),
@@ -2143,7 +2386,7 @@ async fn automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_statu
     let source = fs::read_to_string(root.path().join("policy.toml")).unwrap();
     let mut without_bindings: toml_edit::DocumentMut = source.parse().unwrap();
     without_bindings.as_table_mut().remove("work_bindings");
-    crate::apply_native_policy(&proxy.runtime, &without_bindings.to_string()).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &without_bindings.to_string(), None, None).unwrap();
     let work = submit(
         &proxy,
         root.path(),
@@ -2210,7 +2453,7 @@ async fn automatic_cli_reads_new_verifiers_and_identifies_recorded_offline_statu
         "accepted"
     );
 
-    crate::apply_native_policy(&proxy.runtime, &source).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &source, None, None).unwrap();
     let live = crate::native_client::admin(
         &root.path().join("config.toml"),
         &format!("/admin/coord/rooms/owned/work?work_id={id}"),
@@ -2363,7 +2606,7 @@ async fn automatic_current_authority_read_invalidates_a_previously_accepted_find
     let source = fs::read_to_string(root.path().join("policy.toml")).unwrap();
     let changed = source.replace("adopted-1", "adopted-2");
     assert_ne!(source, changed);
-    crate::apply_native_policy(&proxy.runtime, &changed).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &changed, None, None).unwrap();
     let work = crate::native_client::admin(
         &root.path().join("config.toml"),
         &url,
@@ -2385,7 +2628,7 @@ async fn automatic_current_authority_read_invalidates_a_previously_accepted_find
     let mut removed: toml_edit::DocumentMut = changed.parse().unwrap();
     removed.as_table_mut().remove("work_bindings");
     let removed = removed.to_string();
-    crate::apply_native_policy(&proxy.runtime, &removed).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &removed, None, None).unwrap();
     // Current operator selection controls enforcement; an old binding is not permanent policy.
     // Its cancellation still needs the live authority, not merely a changed saved file.
     let before = current_value(root.path(), id);
@@ -2423,7 +2666,7 @@ async fn automatic_current_authority_read_invalidates_a_previously_accepted_find
     assert_eq!(work["acceptance_status"]["state"], "accepted");
     assert_eq!(work["automatic"][0]["state"], "cancelled");
     // Adding a selected verifier later must also make current acceptance pending.
-    crate::apply_native_policy(&proxy.runtime, &source).unwrap();
+    crate::apply_native_policy(&proxy.runtime, &source, None, None).unwrap();
     let work = crate::native_client::admin(
         &root.path().join("config.toml"),
         &url,

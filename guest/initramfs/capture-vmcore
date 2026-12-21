@@ -1,0 +1,54 @@
+#!/bin/sh
+# The managed initramfs invokes this only for an explicitly loaded crash kernel.
+set -eu
+umask 077
+
+fail() {
+    echo "SafeYolo vmcore capture failed: $*" > /dev/console
+    /bin/busybox sync
+    /bin/busybox poweroff -f
+    exec /bin/busybox sleep infinity
+}
+
+# These values come from the first kernel's file-loader command line. They
+# identify evidence; they grant no host-file or diagnostic-read authority.
+run_id= boot_id= image_sha256=
+for field in $(cat /proc/cmdline); do
+    case "$field" in
+        safeyolo.vmcore_run=*) run_id=${field#*=} ;;
+        safeyolo.vmcore_boot=*) boot_id=${field#*=} ;;
+        safeyolo.vmcore_image=*) image_sha256=${field#*=} ;;
+    esac
+done
+case "$run_id" in ''|*[!a-zA-Z0-9_-]*) fail 'missing or invalid source run' ;; esac
+case "$boot_id" in ''|*[!0-9a-f-]*) fail 'missing or invalid source boot' ;; esac
+case "$image_sha256" in ''|*[!0-9a-f]*) fail 'missing or invalid source Image digest' ;; esac
+[ "${#image_sha256}" -eq 64 ] || fail 'invalid source Image digest length'
+[ -s /proc/vmcore ] || fail 'capture kernel has no usable /proc/vmcore'
+
+mkdir -p /mnt/vmcore
+mount -t virtiofs vmcore /mnt/vmcore || fail 'selected durable destination is unavailable'
+pending="/mnt/vmcore/vmcore-$run_id.incomplete"
+complete="/mnt/vmcore/vmcore-$run_id.elf"
+receipt="/mnt/vmcore/vmcore-$run_id.json"
+[ -f "$pending" ] && [ ! -L "$pending" ] || fail 'run has no reserved destination file'
+[ ! -e "$complete" ] && [ ! -e "$receipt" ] || fail 'run already has a capture result'
+
+# Keep the selected storage reservation while writing. A failed copy leaves
+# the incomplete file for diagnosis and never publishes a completed dump.
+bytes=$(/bin/busybox stat -c %s /proc/vmcore) || fail 'cannot measure vmcore'
+reserved=$(/bin/busybox stat -c %s "$pending") || fail 'cannot read reserved destination'
+[ "$reserved" -ge "$bytes" ] || fail 'reserved destination is smaller than vmcore'
+/bin/busybox chmod 600 "$pending" || fail 'cannot keep vmcore destination private'
+/bin/busybox dd if=/proc/vmcore of="$pending" bs=1048576 conv=notrunc,fsync || fail 'vmcore write did not complete'
+/bin/busybox truncate -s "$bytes" "$pending" || fail 'cannot set completed vmcore size'
+digest=$(/bin/busybox sha256sum "$pending") || fail 'cannot hash vmcore'
+digest=${digest%% *}
+/bin/busybox mv "$pending" "$complete" || fail 'cannot publish completed vmcore'
+printf '{"source":"capture_guest","format":"linux-vmcore","source_run_id":"%s","source_boot_id":"%s","image_sha256":"sha256:%s","size":%s,"sha256":"sha256:%s"}\n' \
+    "$run_id" "$boot_id" "$image_sha256" "$bytes" "$digest" > "$receipt.incomplete" || fail 'cannot write capture metadata'
+/bin/busybox mv "$receipt.incomplete" "$receipt" || fail 'cannot publish capture metadata'
+/bin/busybox sync
+echo "SafeYolo vmcore capture complete: vmcore-$run_id.elf ($bytes bytes)" > /dev/console
+/bin/busybox poweroff -f
+exec /bin/busybox sleep infinity

@@ -43,13 +43,14 @@ pub(crate) fn prepare(policy: &Policy, record: &Record) -> Result<(), Error> {
         &root,
         name,
         Some(room),
+        None,
     ))?;
     let mut conn = super::open(&root)?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     // A failed activation can leave an operator-visible prepared room. A
     // later explicit grant must not silently add an audience to this approval
     // when it is retried. Independent rights of approved identities remain.
-    let audience = super::membership::effective(&tx, room)?;
+    let audience = super::membership::effective_with_policy(&tx, room, policy)?;
     if audience.iter().any(|member| {
         let participant = &member.participant;
         let operator =
@@ -114,6 +115,14 @@ pub(crate) fn prepare(policy: &Policy, record: &Record) -> Result<(), Error> {
 }
 
 pub(crate) fn members(conn: &Connection, room: &str) -> Result<Vec<EffectiveMember>, Error> {
+    members_with_policy(conn, room, None)
+}
+
+pub(crate) fn members_with_policy(
+    conn: &Connection,
+    room: &str,
+    active_policy: Option<&Policy>,
+) -> Result<Vec<EffectiveMember>, Error> {
     let mut members = vec![];
     let mut policies = std::collections::BTreeMap::new();
     let mut query = conn.prepare("SELECT approval_id,agent_id,agent_name,granted_at,receipt_json,policy_file,identity_root,expires_at FROM coord_collaboration_grants WHERE room_id=?1 AND revoked_at IS NULL")?;
@@ -136,22 +145,33 @@ pub(crate) fn members(conn: &Connection, room: &str) -> Result<Vec<EffectiveMemb
         {
             continue;
         }
-        let policy = policies
-            .entry((path.clone(), root.clone()))
-            .or_insert_with(|| {
-                let selected = super::read_config(std::path::Path::new(&root))
-                    .ok()?
-                    .policy_file?;
-                if selected.canonicalize().ok()? != std::fs::canonicalize(&path).ok()? {
-                    return None;
-                }
-                let mut policy = Policy::from_native_path(std::path::Path::new(&path)).ok()?;
-                policy.set_identity_root(root.into());
-                Some(policy)
-            });
-        let Some(policy) = policy else {
+        let saved = if active_policy.is_none() {
+            policies
+                .entry((path.clone(), root.clone()))
+                .or_insert_with(|| {
+                    let selected = super::read_config(std::path::Path::new(&root))
+                        .ok()?
+                        .policy_file?;
+                    if selected.canonicalize().ok()? != std::fs::canonicalize(&path).ok()? {
+                        return None;
+                    }
+                    let mut policy = Policy::from_native_path(std::path::Path::new(&path)).ok()?;
+                    policy.set_identity_root(root.clone().into());
+                    Some(policy)
+                })
+                .as_ref()
+        } else {
+            None
+        };
+        let Some(policy) = active_policy.or(saved) else {
             continue;
         };
+        if active_policy.is_some()
+            && (policy.identity_root() != Some(std::path::Path::new(&root))
+                || policy.source_path() != Some(std::path::Path::new(&path)))
+        {
+            continue;
+        }
         let receipt: Value = serde_json::from_str(&encoded)?;
         if policy.evidence_agent_id(&name) != Some(id.as_str())
             || policy.approval_result(&approval)? != Some(receipt)
@@ -186,6 +206,9 @@ pub(crate) fn revoke_identity(data_dir: &std::path::Path, id: &str) -> Result<()
     if !database.is_file() {
         return Ok(());
     }
+    // Bootstrap creates the file before committing its tables. Share its lock
+    // so an identity change cannot read a partially initialized grant store.
+    let _bootstrap = crate::host_platform::lock_host_state(&data_dir.join("coord/bootstrap.lock"))?;
     let conn = Connection::open_with_flags(database, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     conn.execute("UPDATE coord_collaboration_grants SET revoked_at=?2 WHERE agent_id=?1 AND revoked_at IS NULL",params![id,now()])?;

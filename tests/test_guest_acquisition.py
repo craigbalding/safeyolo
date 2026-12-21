@@ -255,7 +255,13 @@ def registry(tmp_path, native_cli):
             return socket.create_connection(server.server_address, timeout=5), False
 
     parent = Parent(None, None, request_handler=RegistryParent)
-    threads = [threading.Thread(target=fixture.serve_forever, daemon=True) for fixture in (server, parent)]
+    # BaseServer.shutdown waits for serve_forever's next poll when idle.
+    threads = [
+        threading.Thread(
+            target=fixture.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True,
+        )
+        for fixture in (server, parent)
+    ]
     for thread in threads:
         thread.start()
     proxy = f"http://127.0.0.1:{parent.server_port}"
@@ -620,9 +626,16 @@ def test_linux_extraction_preserves_metadata_across_tar_records(
     assert requests.count(PREFIX + "blobs/" + digest(archive)) == 1
 
 
-def test_native_selection_pins_one_index_and_keeps_existing_installation(native_cli, registry, package_info, tmp_path, guest_store):
+def test_acquisition_installs_backend_inputs_and_reuses_selected_digests(native_cli, registry, package_info, tmp_path, guest_store):
     contents, requests, faults, environment = registry
-    first = release(compressed_archive(child_owner=101000))
+    archive = compressed_archive(child_owner=101000, extra=(
+        ("rootfs-tree/usr", tarfile.DIRTYPE, b"", ""),
+        ("rootfs-tree/usr/bin", tarfile.DIRTYPE, b"", ""),
+        ("rootfs-tree/usr/bin/fixture", tarfile.REGTYPE, b"guest bytes", ""),
+        ("rootfs-tree/usr/bin/hardlink", tarfile.LNKTYPE, b"", "rootfs-tree/usr/bin/fixture"),
+        ("rootfs-tree/bin", tarfile.SYMTYPE, b"", "usr/bin"),
+    ))
+    first = release(archive)
     second = release(compressed_archive(content=b"new guest bytes"), version="guest-2026-10-12.2")
     contents.update(first)
     faults["advance"] = second
@@ -633,6 +646,7 @@ def test_native_selection_pins_one_index_and_keeps_existing_installation(native_
     selection = json.loads((root / "share/guest-selection.json").read_bytes())
     assert selection["index"]["digest"] == digest(first["manifests/compat-v1"])
     assert selection["version"] == "guest-2026-10-12.1"
+    assert selection["archive"] == {"digest": digest(archive), "size": len(archive)}
     assert requests.count(PREFIX + "manifests/compat-v1") == 1
     assert (root / "share/rootfs-tree").is_symlink()
     tree = root / "share/rootfs-tree"
@@ -641,6 +655,8 @@ def test_native_selection_pins_one_index_and_keeps_existing_installation(native_
     assert (tree / "command").stat().st_mode & 0o777 == 0o751
     assert (tree / "hard").stat().st_ino == (tree / "command").stat().st_ino
     assert (tree / "symbolic").readlink() == Path("command")
+    assert (tree / "bin").readlink() == Path("usr/bin")
+    assert (tree / "usr/bin/fixture").stat().st_ino == (tree / "usr/bin/hardlink").stat().st_ino
     assert (root / "share/cache-paths.txt").read_text() == "/var/cache/apt\n"
     initialized = subprocess.run([str(native_cli), "--dangerously-allow-root", "--instance-dir", str(root), "init"], env=environment,
                                  capture_output=True, text=True, timeout=10)
@@ -666,6 +682,35 @@ def test_native_selection_pins_one_index_and_keeps_existing_installation(native_
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "third/share/rootfs-tree").resolve().stat().st_ino == inode
     assert all("/blobs/" not in path for path in requests[before:])
+
+    assert requests.count(PREFIX + "manifests/compat-v1") == 3
+
+
+def test_partial_and_corrupt_pulls_do_not_publish_blobs_or_trees(
+        native_cli, registry, package_info, tmp_path, guest_store):
+    contents, requests, faults, environment = registry
+    archive = compressed_archive()
+    contents.update(release(archive))
+    key = "blobs/" + digest(archive)
+    root = tmp_path / "refused"
+    trees = guest_store / "trees/sha256"
+    blobs = guest_store / "blobs/sha256"
+    faults["partial"] = key
+    first = install(native_cli, root, guest_store, environment, package_info)
+    assert first.returncode != 0, first.stderr
+    assert not (blobs / digest(archive).removeprefix("sha256:")).exists()
+    assert all(len(path.name) == 64 for path in blobs.iterdir())
+    assert trees.is_dir() and not list(trees.iterdir())
+    faults["partial"] = None
+    contents[key] = b"!" + archive[1:]
+    second = install(native_cli, root, guest_store, environment, package_info)
+    assert second.returncode != 0, second.stderr
+    assert trees.is_dir() and not list(trees.iterdir())
+    assert not (blobs / digest(archive).removeprefix("sha256:")).exists()
+    assert requests.count(PREFIX + key) >= 2
+    for path in ("share", "config.toml", "data"):
+        assert not (root / path).exists()
+
 
 
 @pytest.mark.parametrize("fault,pinned", [

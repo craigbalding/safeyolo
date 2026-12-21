@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -160,7 +161,7 @@ def test_runtime_input_fails_before_host_changes(native_cli, tmp_path, component
     else:
         executable(runtime, "runsc version release-19000101.0")
     settings = tmp_path / "prepared.toml"
-    result = command(native_cli, "--json", "--instance-dir", tmp_path / "fresh", "host", "prepare",
+    result = command(native_cli, "--instance-dir", tmp_path / "fresh", "host", "prepare",
                      "--system-runsc", runtime, "--write-settings", settings)
     assert result.returncode != 0
     assert {"missing": "incomplete", "architecture": "another architecture", "version": "incompatible", "truncated": "corrupt"}[fault] in result.stderr
@@ -184,29 +185,33 @@ def test_bundled_runtime_access_preview_covers_new_paths_before_consent(native_c
     root = private / "new 'instance"
     settings = parent / "prepared.toml"
     before_acl = command("getfacl", "-ncp", private).stdout
-    result = command(native_cli, "--json", "--instance-dir", root, "host", "prepare",
+    result = command(native_cli, "--instance-dir", root, "host", "prepare",
                      "--package-root", "bundle", "--installed-root", root,
-                     "--write-settings", settings, cwd=parent, input=decision, umask=0o077)
-    preview, _ = result.stderr.split("Allow these host changes?", 1)
-    assert "mapped guest-root UID " in preview
-    assert "adds only missing access" in preview
+                     "--write-settings", settings, cwd=parent, input="d\n" + decision, umask=0o077,
+                     env={**os.environ, "HOME": str(parent / "unrelated home")})
+    preview, details = result.stderr.split("Allow host changes?", 1)
+    assert "Guest-root UID " in preview
+    assert "Directory traversal does not permit listing" in preview
+    assert "ACL changes persist" in preview
+    assert "Other users' effective ACL permissions are preserved" in preview
+    assert "unrelated home" not in preview
     for directory in (root, root / "libexec", root / "libexec/gvisor-bin"):
-        assert f"traverse directory (not list or read files): {directory}" in preview
+        assert str(directory) in preview
+        assert f"Pending traversal: {directory}" in details
     for name in FILES:
-        assert f"read and execute runtime file: {root / 'libexec' / name}" in preview
-    assert "whole named directory" in preview and "ACLs persist until removed" in preview
-    assert "other principals keep their effective permissions" in preview
+        assert f"Pending read/execute: {root / 'libexec' / name}" in details
+    assert f"Traverse: {private}" in details and "Command: setfacl" in details
     if decision != "y\n":
-        assert result.returncode != 0 and "declined" in result.stderr
-        assert "Host changes and attempted operations: none" in result.stderr
+        assert result.returncode == 0 and "Installation cancelled before host changes." in result.stderr
+        assert result.stdout == ""
         assert not root.exists() and not settings.exists()
         assert command("getfacl", "-ncp", private).stdout == before_acl
         return
     assert result.returncode == 0, result.stderr
-    selected = json.loads(result.stdout)["linux"]
+    selected = tomllib.loads(settings.read_text())["linux"]
     assert selected["runsc"] == str(root / "libexec/runsc")
     assert selected["runsc_origin"] == "bundled"
-    assert f"mapped guest-root UID {selected['uid_base']}" in preview
+    assert f"Guest-root UID {selected['uid_base']}" in preview
     assert not (root / "libexec").exists()
     shutil.copytree(bundle / "libexec", root / "libexec")
     initialized = command(native_cli, "--json", "--instance-dir", root, "init")
@@ -215,7 +220,7 @@ def test_bundled_runtime_access_preview_covers_new_paths_before_consent(native_c
         config.write(settings.read_text())
     # The installer publishes into a separate, private final root after init.
     root.chmod(0o700)
-    granted = command(native_cli, "--json", "--instance-dir", root, "host", "grant-runtime-access")
+    granted = command(native_cli, "--instance-dir", root, "host", "grant-runtime-access")
     assert granted.returncode == 0, granted.stderr
     for path, rights in [(root, "--x"), (root / "libexec", "--x"), (root / "libexec/gvisor-bin", "--x"),
                          *((root / "libexec" / name, "r-x") for name in FILES)]:
@@ -250,7 +255,7 @@ def test_namespace_failure_keeps_original_result_and_observes_only_its_audit(
     )
     journal.chmod(0o755)
     settings = parent / "prepared.toml"
-    result = command(native_cli, "--json", "--instance-dir", parent / "instance", "host", "prepare", "--yes",
+    result = command(native_cli, "--instance-dir", parent / "instance", "host", "prepare", "--yes",
                      "--system-runsc", runtime, "--write-settings", settings,
                      input="operator input must stay outside the namespace probe\n",
                      env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}",
@@ -287,9 +292,9 @@ def test_runtime_access_preserves_other_acl_rights_and_honors_named_denial(nativ
     settings = parent / "prepared.toml"
     arguments = ("--instance-dir", parent / "instance", "host", "prepare", "--yes",
                  "--system-runsc", runtime, "--write-settings", settings)
-    first = command(native_cli, "--json", *arguments)
+    first = command(native_cli, *arguments)
     assert first.returncode == 0, first.stderr
-    mapping = json.loads(first.stdout)["linux"]
+    mapping = tomllib.loads(settings.read_text())["linux"]
     base = mapping["uid_base"]
     access = command("sudo", "-n", "setpriv", f"--reuid={base}",
                      f"--regid={mapping['gid_base']}", "--clear-groups",
@@ -300,16 +305,16 @@ def test_runtime_access_preserves_other_acl_rights_and_honors_named_denial(nativ
     # mask must not expose another entry's previously masked permissions.
     subprocess.run(["setfacl", "-m", f"u:42:rwx,u:{base}:---,g::rwx,g:43:rw-,m::---,o::{ '--x' if world_access else '---'}",
                     str(parent)], check=True)
-    result = command(native_cli, "--json", *arguments)
+    result = command(native_cli, *arguments)
     assert result.returncode == 0, result.stderr
     acl = command("getfacl", "-ncp", parent).stdout
     assert "user:42:---" in acl
     assert "group::---" in acl and "group:43:rw-\t#effective:---" in acl
     assert f"user:{base}:--x" in acl and "mask::--x" in acl
     settings.unlink()
-    repeat = command(native_cli, "--json", *arguments)
+    repeat = command(native_cli, *arguments)
     assert repeat.returncode == 0, repeat.stderr
-    assert json.loads(repeat.stdout)["applied"] == []
+    assert "0 host changes completed;" in repeat.stdout
     assert command("getfacl", "-ncp", parent).stdout == acl
 
 
@@ -320,9 +325,9 @@ def test_runtime_access_keeps_mapped_uid_read_access_before_after_and_repeat(nat
     root = parent / "instance"
     initialized = command(native_cli, "--json", "--instance-dir", root, "init")
     assert initialized.returncode == 0, initialized.stderr
-    prepared = command(native_cli, "--json", "--instance-dir", root, "host", "prepare", "--yes", "--system-runsc", runtime)
+    prepared = command(native_cli, "--instance-dir", root, "host", "prepare", "--yes", "--system-runsc", runtime)
     assert prepared.returncode == 0, prepared.stderr
-    mapping = json.loads(prepared.stdout)["linux"]
+    mapping = tomllib.loads((root / "config.toml").read_text())["linux"]
     if prior_access == "group":
         own(parent, os.getuid(), mapping["gid_base"])
     # other:: is outside the ACL mask. A new named entry must retain those
@@ -335,14 +340,14 @@ def test_runtime_access_keeps_mapped_uid_read_access_before_after_and_repeat(nat
                "-c", "import os,sys; print(sorted(os.listdir(sys.argv[1])))", parent)
     before = command("sudo", *listing)
     assert before.returncode == 0, before.stderr
-    grant = command(native_cli, "--json", "--instance-dir", root, "host", "grant-runtime-access")
+    grant = command(native_cli, "--instance-dir", root, "host", "grant-runtime-access")
     assert grant.returncode == 0, grant.stderr
     after = command("sudo", *listing)
     assert after.returncode == 0 and after.stdout == before.stdout, after.stderr
     selected_acl = command("getfacl", "-ncp", parent).stdout
     assert f"user:{mapping['uid_base']}:r-x" in selected_acl and "mask::r-x" in selected_acl
     assert ("user:42:---" if prior_access == "other" else "user:42:r--") in selected_acl
-    repeat = command(native_cli, "--json", "--instance-dir", root, "host", "grant-runtime-access")
+    repeat = command(native_cli, "--instance-dir", root, "host", "grant-runtime-access")
     assert repeat.returncode == 0, repeat.stderr
     assert command("getfacl", "-ncp", parent).stdout == selected_acl
     repeated_listing = command("sudo", *listing)
@@ -374,7 +379,7 @@ def test_mapping_remap_keeps_modes_links_and_guest_user_ids(native_cli, owned_st
     unrelated.mkdir()
     own(unrelated, 100000, 100000)
     inode = root_file.stat().st_ino
-    result = command("sudo", "-n", native_cli, "--json", "host", "remap-rootfs", tree,
+    result = command("sudo", "-n", native_cli, "host", "remap-rootfs", tree,
                      uid_base, gid_base, os.getuid(), os.getgid())
     assert result.returncode == 0, result.stderr
     assert (tree.stat().st_uid, tree.stat().st_gid) == (uid_base, gid_base)
@@ -409,7 +414,7 @@ def test_remap_preserves_unchanged_inode_metadata(native_cli, owned_stage):
         own(path, 100000, 100000)
     own(agent, 101000, 101000)
     before = {path: path.stat() for path in (tree, plain, attributed)}
-    result = command("sudo", "-n", native_cli, "--json", "host", "remap-rootfs", tree,
+    result = command("sudo", "-n", native_cli, "host", "remap-rootfs", tree,
                      100000, 100000, os.getuid(), os.getgid())
     assert result.returncode == 0, result.stderr
     for path, metadata in before.items():
@@ -438,7 +443,7 @@ def test_remap_nested_attributes_and_links_preserve_external_target(native_cli, 
     for path in paths:
         own(path, 100000, 100000)
     before = external.stat()
-    result = command("sudo", "-n", native_cli, "--json", "host", "remap-rootfs", tree,
+    result = command("sudo", "-n", native_cli, "host", "remap-rootfs", tree,
                      uid_base, gid_base, os.getuid(), os.getgid())
     assert result.returncode == 0, result.stderr
     assert attributed.stat().st_ino == (tree / "hard").stat().st_ino
@@ -466,7 +471,7 @@ def test_remap_refuses_live_tree_and_bad_owner_before_changing_files(native_cli,
     own(tree, 100000, 100000)
     if fault == "outside-link":
         subprocess.run(["sudo", "-n", "ln", str(child), str(parent / "outside")], check=True)
-    result = command("sudo", "-n", native_cli, "--json", "host", "remap-rootfs", tree,
+    result = command("sudo", "-n", native_cli, "host", "remap-rootfs", tree,
                      300000, 500000, os.getuid(), os.getgid())
     assert result.returncode != 0
     assert {"shared": "private extract-", "outside-owner": "outside the input ID range",
@@ -491,31 +496,33 @@ def test_denied_runtime_permission_reports_changes_and_retry_is_idempotent(nativ
     settings = parent / "prepared.toml"
     arguments = ("--instance-dir", parent / "instance", "host", "prepare", "--yes",
                  "--system-runsc", runtime, "--write-settings", settings)
-    declined = command(native_cli, "--json", *(arg for arg in arguments if arg != "--yes"), input="n\n")
-    assert declined.returncode != 0 and "declined" in declined.stderr
-    assert "Host changes and attempted operations: none" in declined.stderr and not settings.exists()
+    declined = command(native_cli, *(arg for arg in arguments if arg != "--yes"), input="n\n")
+    assert declined.returncode == 0, declined.stderr
+    assert declined.stdout == ""
+    assert "Installation cancelled before host changes." in declined.stderr
+    assert not settings.exists()
     assert not (parent / "instance/host").exists()
-    denied = command(native_cli, "--json", *arguments, env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"})
+    denied = command(native_cli, *arguments, env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"})
     assert denied.returncode != 0 and "fixture sudo denied" in denied.stderr
-    first_change = declined.stderr.split("SafeYolo needs these host changes:\n", 1)[1].splitlines()[0].strip()
-    if first_change.startswith("prepare namespace entry"):
-        assert "attempted load this installation's namespace AppArmor profile" in denied.stderr
-    elif "AppArmor profile" in first_change:
-        assert "attempted load this runtime's AppArmor profile" in denied.stderr
-    else:
-        assert first_change.startswith("allow the selected sandbox-root UID")
-        assert "attempted allow UID" in denied.stderr
-    assert denied.stderr.index("SafeYolo needs these host changes") < denied.stderr.index("fixture sudo denied")
+    # host_sudo::preview prints the actual command, then its concrete purpose.
+    # The failure must name that same first operation, before any settings save.
+    lines = denied.stderr.splitlines()
+    first_command = next(index for index, line in enumerate(lines) if line.startswith("Host command: "))
+    purpose = lines[first_command + 1].strip()
+    assert purpose.startswith(("load this installation's namespace AppArmor profile",
+                               "load this runtime's AppArmor profile", "allow UID"))
+    assert f"attempted {purpose}" in denied.stderr
+    assert denied.stderr.index("Host command: ") < denied.stderr.index("fixture sudo denied")
     assert "Host changes and attempted operations:" in denied.stderr and not settings.exists()
-    retry = command(native_cli, "--json", *arguments)
+    retry = command(native_cli, *arguments)
     assert retry.returncode == 0, retry.stderr
-    assert json.loads(retry.stdout)["linux"]["runsc_origin"] == "system"
+    assert tomllib.loads(settings.read_text())["linux"]["runsc_origin"] == "system"
     settings.unlink()
     before = command("getfacl", "-ncp", private).stdout
-    repeated = command(native_cli, "--json", *arguments)
+    repeated = command(native_cli, *arguments)
     assert repeated.returncode == 0, repeated.stderr
-    assert json.loads(repeated.stdout)["applied"] == []
-    assert "SafeYolo needs these host changes" not in repeated.stderr
+    assert "0 host changes completed;" in repeated.stdout
+    assert "Host command: " not in repeated.stderr
     assert command("getfacl", "-ncp", private).stdout == before
 
     # Activation also grants access to a newly created private install root.
@@ -525,14 +532,14 @@ def test_denied_runtime_permission_reports_changes_and_retry_is_idempotent(nativ
     assert initialized.returncode == 0, initialized.stderr
     with (root / "config.toml").open("a") as config:
         config.write(settings.read_text())
-    base = json.loads(repeated.stdout)["linux"]["uid_base"]
+    base = tomllib.loads(settings.read_text())["linux"]["uid_base"]
     subprocess.run(["sudo", "-n", "setfacl", "-x", f"u:{base}", str(private)], check=True)
-    activation = command(native_cli, "--json", "--instance-dir", root, "host", "grant-runtime-access",
+    activation = command(native_cli, "--instance-dir", root, "host", "grant-runtime-access",
                          env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}"})
     assert activation.returncode != 0 and "fixture sudo denied" in activation.stderr
     assert "Host changes and attempted operations: attempted allow UID" in activation.stderr
     assert "retry the installer" in activation.stderr
-    recovery = command(native_cli, "--json", "--instance-dir", root, "host", "grant-runtime-access")
+    recovery = command(native_cli, "--instance-dir", root, "host", "grant-runtime-access")
     assert recovery.returncode == 0, recovery.stderr
 
 
@@ -542,7 +549,7 @@ def test_doctor_keeps_selected_system_identity_when_runtime_disappears(native_cl
     root = parent / "instance"
     initialized = command(native_cli, "--json", "--instance-dir", root, "init")
     assert initialized.returncode == 0, initialized.stderr
-    prepared = command(native_cli, "--json", "--instance-dir", root, "host", "prepare", "--yes", "--system-runsc", runtime)
+    prepared = command(native_cli, "--instance-dir", root, "host", "prepare", "--yes", "--system-runsc", runtime)
     assert prepared.returncode == 0, prepared.stderr
     first = command(native_cli, "--json", "--instance-dir", root, "doctor")
     assert first.returncode == json.loads(first.stdout)["exit_code"], first.stderr
@@ -562,7 +569,7 @@ def test_doctor_keeps_selected_system_identity_when_runtime_disappears(native_cl
     assert observed["path"] == str(runtime) and observed["origin"] == "system"
     assert observed["version"] == "release-20261109.0-safeyolo.1"
     for name in ("newuidmap", "newgidmap", "setfacl", "getfacl", "unshare",
-                 "nsenter", "ip", "ssh", "curl", "tar", "true", "aa-exec"):
+                 "nsenter", "setpriv", "ip", "ssh", "curl", "tar", "true", "aa-exec"):
         path = shutil.which(name)
         if path:
             (tools / name).symlink_to(path)
@@ -620,7 +627,7 @@ def test_profile_load_failure_retains_only_its_complete_profile(native_cli, owne
     parser.chmod(0o755)
     subprocess.run(["sudo", "-n", "mkdir", "-p", str(profile.parent)], check=True)
     try:
-        arguments = ("-n", "env", f"PATH={tools}:{os.environ['PATH']}", native_cli, "--json",
+        arguments = ("-n", "env", f"PATH={tools}:{os.environ['PATH']}", native_cli,
                      "host", operation, runtime)
         result = command("sudo", *arguments)
         assert result.returncode != 0 and "profile file remains" in result.stderr
@@ -694,7 +701,7 @@ int {name}(const char *path, int flags, ...) {{
     environment = {**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "LD_PRELOAD": str(shim),
                    "SAFEYOLO_FIXTURE_RESTRICTION": str(restriction)}
     settings = parent / "prepared.toml"
-    arguments = (native_cli, "--json", "--instance-dir", root, "host", "prepare", "--yes",
+    arguments = (native_cli, "--instance-dir", root, "host", "prepare", "--yes",
                  "--system-runsc", runtime, "--write-settings", settings)
     subprocess.run(["sudo", "-n", "mkdir", "-p", str(profiles[0].parent)], check=True)
     try:
@@ -719,8 +726,8 @@ int {name}(const char *path, int flags, ...) {{
         subprocess.run(["sudo", "-n", "rm", "-f", "--", str(calls)], check=True)
         retried = command(*arguments, env=environment)
         assert retried.returncode == 0, retried.stderr
-        assert json.loads(retried.stdout)["state"] == "prepared"
-        assert json.loads(retried.stdout)["linux"]["apparmor_profile"] == profiles[0].name
+        assert "Linux host prepared." in retried.stdout
+        assert tomllib.loads(settings.read_text())["linux"]["apparmor_profile"] == profiles[0].name
         assert calls.read_text().splitlines() == list(map(str, profiles[:1] if prepared_entry else profiles))
         assert profiles[0].read_bytes() == original
         assert stat.S_IMODE(entry.stat().st_mode) == (0o700 if prepared_entry else 0o755)
@@ -728,7 +735,7 @@ int {name}(const char *path, int flags, ...) {{
         settings.unlink()
         repeated = command(*arguments, env=environment)
         assert repeated.returncode == 0, repeated.stderr
-        assert json.loads(repeated.stdout)["applied"] == []
+        assert "0 host changes completed;" in repeated.stdout
         assert calls.read_bytes() == calls_before_repeat
     finally:
         subprocess.run(["sudo", "-n", "rm", "-f", "--", *map(str, profiles)], check=True)
@@ -746,7 +753,7 @@ def test_scoped_namespace_entry_with_both_apparmor_restrictions(native_cli, owne
     profiles = [Path("/etc/apparmor.d") / (prefix + "-" + hashlib.sha256(os.fsencode(path)).hexdigest()[:16])
                 for prefix, path in (("safeyolo-runsc", runtime), ("safeyolo-userns", entry))]
     try:
-        prepared = command(native_cli, "--json", "--instance-dir", root, "host", "prepare", "--yes",
+        prepared = command(native_cli, "--instance-dir", root, "host", "prepare", "--yes",
                            "--system-runsc", runtime, "--write-settings", parent / "prepared.toml")
         assert prepared.returncode == 0, prepared.stderr
         observe = ("import json,os; from pathlib import Path; print(json.dumps({"
@@ -760,22 +767,22 @@ def test_scoped_namespace_entry_with_both_apparmor_restrictions(native_cli, owne
         assert observed["net"] != os.readlink("/proc/self/ns/net"), observed
         assert observed["uid"] == 0 and list(map(int, observed["uid_map"].split())) == [0, os.getuid(), 1]
         assert profiles[1].name in observed["label"] and "//&unconfined" not in observed["label"], observed
-        repeated = command(native_cli, "--json", "--instance-dir", root, "host", "prepare", "--yes",
+        repeated = command(native_cli, "--instance-dir", root, "host", "prepare", "--yes",
                            "--system-runsc", runtime, "--write-settings", parent / "repeated.toml")
         assert repeated.returncode == 0, repeated.stderr
-        assert json.loads(repeated.stdout)["applied"] == []
+        assert "0 host changes completed;" in repeated.stdout
+        runtime_profile = profiles[0].read_bytes()
         subprocess.run(["sudo", "-n", "apparmor_parser", "-R", str(profiles[0])], check=True)
-        runtime_repaired = command(native_cli, "--json", "--instance-dir", root, "host", "prepare", "--yes",
+        runtime_repaired = command(native_cli, "--instance-dir", root, "host", "prepare", "--yes",
                                    "--system-runsc", runtime, "--write-settings", parent / "runtime-repaired.toml")
         assert runtime_repaired.returncode == 0, runtime_repaired.stderr
-        applied = json.loads(runtime_repaired.stdout)["applied"]
-        assert len(applied) == 2
-        assert applied[0] == f"profile setup was requested; {profiles[0]} remains if the profile load fails"
-        assert applied[1].startswith("load this runtime's AppArmor profile: ")
-        assert str(profiles[0]) in applied[1]
+        assert "2 host changes completed;" in runtime_repaired.stdout
+        assert "load this runtime's AppArmor profile" in runtime_repaired.stderr
+        assert str(profiles[0]) in runtime_repaired.stderr
+        assert profiles[0].read_bytes() == runtime_profile
         entry.chmod(0o700)
         subprocess.run(["sudo", "-n", "apparmor_parser", "-R", str(profiles[1])], check=True)
-        repaired = command(native_cli, "--json", "--instance-dir", root, "host", "prepare", "--yes",
+        repaired = command(native_cli, "--instance-dir", root, "host", "prepare", "--yes",
                            "--system-runsc", runtime, "--write-settings", parent / "repaired.toml")
         assert repaired.returncode == 0, repaired.stderr
         assert stat.S_IMODE(entry.stat().st_mode) == 0o700

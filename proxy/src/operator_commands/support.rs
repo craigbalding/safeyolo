@@ -87,7 +87,7 @@ async fn verify(
     match client
         .call(
             "support_operation",
-            &json!({"operation_id":id,"grant":grant_name,"instance_id":grants["instance_id"],
+            &json!({"purpose":"Inspect target support state","operation_id":id,"grant":grant_name,"instance_id":grants["instance_id"],
         "target_id":target["agent_id"],"expected_run":null,"operation":{"action":"inspect"}}),
         )
         .await
@@ -168,7 +168,7 @@ pub(super) async fn run(root: &Path, options: &Options) -> Result<(), Error> {
         ["receipts"] => admin(root, "/admin/support-operations/list", Method::POST, json!({"limit":options.lines,"target_id":options.agent.as_deref().map(|name| selected_agent(root,name)).transpose()?.map(|agent| agent["agent_id"].clone())})).await?,
         [command @ ("receipt" | "recover"), id] => admin(root, "/admin/support-operations/read", Method::POST,
             json!({"operation_id":id,"initiator":options.initiator,"include_output":options.output,"current":*command=="recover"})).await?,
-        _ => return Err("use support verify GRANT TARGET, notices, result OPERATION_ID, receipts, or receipt|recover OPERATION_ID; see support --help".into()),
+        _ => return Err(crate::cli_spec::usage::SUPPORT.into()),
     };
     if options.json {
         print_json(&value)?;
@@ -205,6 +205,7 @@ fn receipt(value: &Value) {
         ("Original target run", "target_run"),
         ("Recorded action", "action"),
         ("Recorded action selections", "recorded_action"),
+        ("Agent-stated purpose", "agent_stated_purpose"),
         ("Lifecycle action", "lifecycle_operation"),
         ("Grant at admission", "grant"),
         ("Grant revision at admission", "grant_revision"),

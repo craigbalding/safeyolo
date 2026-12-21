@@ -153,8 +153,10 @@ missing Linux helpers and invokes the installed `agent launch` operation.
 Current source retains this composition; a source capability alone does not
 prove a clean installed journey on every platform.
 
-The default instance is `$HOME/.safeyolo`. `SAFEYOLO_CONFIG_DIR` or
-`SAFEYOLO_HOME` can select another root. The installer exposes `safeyolo` in
+The installer defaults to `$HOME/.safeyolo`. `SAFEYOLO_CONFIG_DIR` or
+`SAFEYOLO_HOME` can select another directory. The installed command selects its
+own instance unless an explicit option or environment setting selects another.
+The installer exposes `safeyolo` in
 `$HOME/.local/bin` or `/usr/local/bin` when that directory is already on PATH.
 It preserves unrelated commands and reports collisions. It can request sudo
 for the host operations described in [Linux host preparation](#linux-host-preparation-in-new-source-bundles).
@@ -313,7 +315,10 @@ Declining authentication copy uses Claude's supported `/login` route, without
 proving a fresh sign-in here. Claude's own tool prompts are disabled;
 SafeYOLO's policy still applies.
 
-The same-terminal host controls remain available after Ctrl-b then d in tmux.
+With default tmux bindings, Ctrl-b then d returns to the same-terminal host
+controls. If you launched from an existing tmux session, press Ctrl-b twice
+then d instead. This sends the detach command to SafeYOLO's inner tmux server
+and keeps your outer session attached.
 Use `a`, choose a displayed request number, read its effect and enter `approve`,
 `reject`, or Enter to leave it unchanged. Enter backs out of request review;
 Enter at the host controls returns to Claude. `q` exits the client and retains
@@ -362,15 +367,17 @@ leave incomplete files; the next invocation reports them and preserves them.
 ## Upgrade host and guest components
 
 In your host terminal, run the guided upgrade for the installed instance.
-The default instance is `$HOME/.safeyolo`. For a custom instance, put
-`--instance-dir PATH` before `upgrade`, with its absolute directory in place of `ROOT`.
+The installed command selects its own instance. To select a different instance,
+put `--instance-dir PATH` before `upgrade`, replacing `PATH` with its directory.
 
 ```sh
 safeyolo upgrade
 ```
 
 Choose a published production host package from the displayed release list.
-SafeYOLO acquires and verifies the target through the existing package checks.
+Nightly host releases appear in this list after all three production host
+packages pass the publication checks. SafeYOLO acquires and verifies the target
+through the existing package checks.
 It keeps your selected guest when compatible. If the target requires another
 guest compatibility identifier, SafeYOLO discovers that host's compatible
 published guest and pins its immutable Open Container Initiative (OCI) index.
@@ -518,9 +525,10 @@ persistent guest store: current and rollback selections use their files.
 
 ## Other installation paths
 
-The ordinary commands use `$HOME/.safeyolo`. To install a separate instance,
-choose a fresh directory with `install.sh --instance-dir PATH` and select it with
-`safeyolo --instance-dir PATH COMMAND`. For example, `safeyolo --instance-dir /path/to/instance status`
+The installed command uses the instance that contains its executable. To install
+a separate instance, choose a fresh directory with `install.sh --instance-dir PATH`.
+To select another instance explicitly, use `safeyolo --instance-dir PATH COMMAND`.
+For example, `safeyolo --instance-dir /path/to/instance status`
 reads that instance; replace the path with the directory you installed. These
 options do not move or convert existing state. Commands that edit files also
 need the matching paths inside that instance.
@@ -537,7 +545,9 @@ safeyolo status
 `SAFEYOLO_NATIVE_CONFIG_PATH` selects a TOML configuration file and takes
 precedence over either directory variable. Explicit `--instance-dir PATH` or
 `--config FILE` overrides environment selection. Relative paths in a selected
-configuration belong to its directory. The ordinary default installation
+configuration belong to its directory. Without an option or environment selector,
+commands use the instance containing the installed executable, then
+`$HOME/.safeyolo` if there is no containing instance. An ordinary installation
 requires none of these settings.
 
 For a different command location, the installer accepts `--command-dir DIRECTORY`.
@@ -652,6 +662,58 @@ does not own. Activation uses the same access helper for the installed path.
 The selected KVM backend also needs device access for its sandbox IDs, as
 described below.
 
+### Linux worker memory limits
+
+Each Linux worker uses its configured memory limit in mebibytes (MiB).
+When a systemd user scope is available, the launcher keeps the existing
+`MemoryMax` scope. Otherwise, the launcher needs a delegated control group
+version 2 (cgroup v2) subtree with the memory controller. A missing controller,
+delegation or verified placement causes the limited launch to fail. The
+launcher does not start an unbounded worker as a fallback.
+
+On a standalone Linux host, the administrator or container runtime supplies
+the delegation before starting SafeYOLO. The delegation must have these
+properties:
+
+- Mount cgroup v2 at `/sys/fs/cgroup`. Enable the memory controller through
+  the ancestors of the selected subtree.
+- Keep the delegated domain empty. Run the launcher and control services in
+  a separate child leaf inside that delegation. The launcher must have write
+  access to the common ancestor's `cgroup.procs` file to move its own children.
+- Give the launcher account ownership of the delegated directory and write
+  access to its `cgroup.procs`, `cgroup.threads` and `cgroup.subtree_control`
+  files. Keep the parent resource controls under administrator ownership.
+- Let the launcher create and remove worker leaves and set their memory
+  controls. Do not mount writable host cgroups into workers.
+
+By default, the launcher uses `/sys/fs/cgroup/safeyolo-UID`, where `UID` is
+the launcher's numeric user ID. For another delegated path, set
+`worker_cgroup = "/sys/fs/cgroup/your-delegated-subtree"` in the existing
+`[linux]` table of the selected instance's `config.toml`. This setting selects
+an existing delegation; it does not create one or grant access. A service
+manager or container runtime must place the initial launcher in its control
+leaf. Changing the saved path affects the next worker start.
+
+For the native fallback, before runsc starts, the launcher sets the worker leaf's `memory.max` to
+the configured MiB value multiplied by 1,048,576 and sets `memory.oom.group=1`.
+Only the launch child enters the leaf. The proxy stays outside it. The launcher
+checks the live Sentry and Gofer processes before opening the workload gate.
+Later worker helpers and extra-share Gofers join the same boundary.
+
+Use `safeyolo agent diagnostics NAME --json` for the selected worker.
+`worker_memory` reports the backend, path, run identity, requested and enforced
+bytes, visible ancestor constraints and memory out-of-memory (OOM) counters.
+`current` is a fresh read; an unavailable read is explicit. Stop retains final
+counters before removing a native leaf and writes them to the normal audit
+log. After restart, `previous_worker_memory` also retains the prior run's
+boundary. A worker OOM does not establish that the proxy crashed.
+If the audit write fails during native cleanup, the cgroup and run record
+remain. Repair the audit destination, then repeat `agent stop` for that worker.
+
+These are per-worker limits. They do not reserve memory or ensure that the
+sum of active workers fits the host's available memory. CPU and swap policy
+are unchanged.
+
 Guest acquisition extracts Linux rootfs files in a delegated user namespace
 whose IDs match the canonical archive. The kernel assigns the final mapped
 owners, named ACL principals and capability root identities during extraction.
@@ -685,9 +747,10 @@ Alpine uses `shadow-subids`, `shadow-libs` and `util-linux-misc` for the
 corresponding rootless tools and allocator. Ubuntu package names stay unchanged.
 Guest acquisition needs tar's owner, ACL and extended-attribute options and
 find's numeric owner predicates. Shared-directory startup needs unshare's
-child-cleanup option. Alpine preparation installs `tar`, `findutils` or
-`util-linux-misc` when the existing command lacks the required options,
-including BusyBox variants.
+child-cleanup option and setpriv's credential and capability options for
+FUSE-backed directories, including virtiofs. Alpine preparation installs `tar`,
+`findutils`, `util-linux-misc` or `setpriv` when the existing command lacks the
+required options, including BusyBox variants.
 It reuses suitable subordinate UID and GID ranges independently. If either
 range is missing, shadow's locked account allocator selects an unused range.
 Another account's allocation at 100000–165535 does not prevent installation.

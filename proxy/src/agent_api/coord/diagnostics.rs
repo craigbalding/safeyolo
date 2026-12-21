@@ -69,6 +69,8 @@ impl CoordClient {
         selected: &crate::policy::support::diagnostics::Room,
     ) -> Result<Value, crate::Error> {
         let scope = grant.diagnostics.as_ref().unwrap();
+        let runtime = self.runtime.as_ref().ok_or("running policy unavailable")?;
+        let policy = crate::active_policy(runtime)?;
         let db = self.owner.data_dir.join("v0.db");
         let conn = open_db(&db, false).map_err(|_| "Coord source unavailable")?;
         let room: String = conn.query_row(
@@ -80,7 +82,7 @@ impl CoordClient {
         let mut row_bytes = 0;
         let mut limitations = Vec::new();
         if selected.membership {
-            let members:Vec<_> = crate::coord_rooms::membership::effective(&conn, &selected.room_id)?.into_iter().map(|m|json!({"participant":m.participant,"granted_at":m.granted_at,"receive_generations":m.receive_generations})).collect();
+            let members:Vec<_> = crate::coord_rooms::membership::effective_with_policy(&conn, &selected.room_id, &policy)?.into_iter().map(|m|json!({"participant":m.participant,"granted_at":m.granted_at,"receive_generations":m.receive_generations})).collect();
             rows.push(json!({"source":"coord_membership","room_id":selected.room_id,"record":{"ts":now_iso(),"members":members}}));
             limitations.push(
                 "membership is current effective authority, not historical membership".to_owned(),
@@ -90,12 +92,11 @@ impl CoordClient {
             // No attention object resolver and no impersonated recipient. The
             // projection contains only delivery references in selected rooms.
             for subject in &grant.targets {
-                let cursor = crate::host_agents::list()
-                    .and_then(|agents| {
-                        crate::host_agents::by_id(&agents, &subject.agent_id).map(|a| a.cloned())
-                    })
+                let cursor = policy
+                    .agent_metadata(&subject.name)
                     .ok()
                     .flatten()
+                    .filter(|agent| agent.id == subject.agent_id)
                     .map(|agent| crate::agent_watch::recipient_cursor(&agent, &room))
                     .unwrap_or_else(|| json!({"status":"unavailable"}));
                 rows.push(json!({"source":"coord_attention","subject_id":subject.agent_id,"room_id":selected.room_id,
@@ -149,8 +150,17 @@ impl CoordClient {
                 );
             }
             // Sequence zero does not exist, including in a new empty stream.
-            for sequence in start.max(1)..=last {
-                let raw = match stream.get_raw_message(sequence).await {
+            // Query only this selected room and keep its sequence-ordered rows and
+            // byte budget even when broker replies arrive out of order.
+            let reads = futures_util::stream::iter(start.max(1)..=last)
+                .map(|sequence| {
+                    let stream = &stream;
+                    async move { (sequence, stream.get_raw_message(sequence).await) }
+                })
+                .buffered(8);
+            futures_util::pin_mut!(reads);
+            while let Some((sequence, result)) = reads.next().await {
+                let raw = match result {
                     Ok(raw) => raw,
                     Err(_) => {
                         limitations

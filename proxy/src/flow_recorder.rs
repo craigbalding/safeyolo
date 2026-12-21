@@ -142,6 +142,20 @@ impl FlowRecorder {
         stats
     }
 
+    pub(crate) fn resources(&self) -> Value {
+        let mut report = self.stats();
+        report["storage"] = self
+            .store
+            .as_ref()
+            .map(|store| store.storage_resources())
+            .unwrap_or_else(|| serde_json::json!({"status":"disabled"}));
+        report["queue"] = self.writer.as_ref().map_or_else(
+            || serde_json::json!({"status":"disabled_or_unavailable"}),
+            FlowWriter::resources,
+        );
+        report
+    }
+
     pub(crate) fn shutdown(&self) -> bool {
         self.writer
             .as_ref()
@@ -156,7 +170,7 @@ fn queue_capacity(value: Option<&str>) -> usize {
         return 500;
     };
     let value = CircuitValue::Other(Value::String(value.into()));
-    let Some(size) = crate::flow_store::integer(&value) else {
+    let Some(size) = safeyolo_python_json::circuit_value::integer(&value) else {
         return 500;
     };
     if size.sign() == num_bigint::Sign::Plus {

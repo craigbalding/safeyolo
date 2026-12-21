@@ -10,7 +10,7 @@ use std::{
         mpsc,
     },
     thread::JoinHandle,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Map, Value};
@@ -40,7 +40,12 @@ impl Drop for QueuedRecord {
 
 #[derive(Default)]
 struct Pending {
-    records: VecDeque<QueuedRecord>,
+    records: VecDeque<(QueuedRecord, Instant, u64, u64)>,
+    bytes: u64,
+    metadata_bytes: u64,
+    peak_owned_bytes: u64,
+    peak_records: usize,
+    peak_bytes: u64,
     closed: bool,
 }
 
@@ -65,7 +70,9 @@ impl RecordQueue {
     fn next(&self) -> Option<QueuedRecord> {
         let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            if let Some(record) = pending.records.pop_front() {
+            if let Some((record, _, bytes, metadata)) = pending.records.pop_front() {
+                pending.bytes -= bytes;
+                pending.metadata_bytes -= metadata;
                 return Some(record);
             }
             if pending.closed {
@@ -87,7 +94,25 @@ impl Sender {
         if self.0.capacity != 0 && pending.records.len() >= self.0.capacity {
             return Submission::QueueFull;
         }
-        pending.records.push_back(record);
+        let bytes = (record.request_body.content.capacity()
+            + record.response_body.content.capacity()) as u64;
+        let metadata = record
+            .metadata
+            .iter()
+            .map(|(key, value)| {
+                key.capacity() + crate::operator_stats::resources::json_owned_bytes(value)
+            })
+            .sum::<usize>() as u64;
+        pending.bytes += bytes;
+        pending.metadata_bytes += metadata;
+        pending
+            .records
+            .push_back((record, Instant::now(), bytes, metadata));
+        pending.peak_records = pending.peak_records.max(pending.records.len());
+        pending.peak_bytes = pending.peak_bytes.max(pending.bytes);
+        pending.peak_owned_bytes = pending
+            .peak_owned_bytes
+            .max(pending.bytes + pending.metadata_bytes);
         self.0.ready.notify_one();
         Submission::Queued
     }
@@ -129,6 +154,7 @@ struct Counters {
 
 #[derive(Default)]
 struct Worker {
+    queue: Option<Arc<RecordQueue>>,
     sender: Option<Sender>,
     task: Option<JoinHandle<()>>,
     done: Option<mpsc::Receiver<()>>,
@@ -168,7 +194,7 @@ impl FlowWriter {
                 capacity: self.capacity,
             });
             let sender = Sender(queue.clone());
-            let receiver = Receiver(queue);
+            let receiver = Receiver(queue.clone());
             let (done_send, done) = mpsc::channel();
             let store = self.store.clone();
             let counters = self.counters.clone();
@@ -179,16 +205,13 @@ impl FlowWriter {
                     let _ = done_send.send(());
                 })?;
             worker.sender = Some(sender);
+            worker.queue = Some(queue);
             worker.done = Some(done);
             worker.task = Some(task);
         }
         let result = worker.sender.as_ref().unwrap().send(record);
         if result == Submission::QueueFull {
-            let total = self.counters.queue_dropped.fetch_add(1, Ordering::Relaxed) + 1;
-            eprintln!(
-                "flow writer queue full (maxsize={}); dropped record (total_dropped={total})",
-                self.capacity
-            );
+            self.counters.queue_dropped.fetch_add(1, Ordering::Relaxed);
         }
         Ok(result)
     }
@@ -198,6 +221,29 @@ impl FlowWriter {
             queue_dropped: self.counters.queue_dropped.load(Ordering::Relaxed),
             write_errors: self.counters.write_errors.load(Ordering::Relaxed),
         }
+    }
+
+    pub(crate) fn resources(&self) -> serde_json::Value {
+        let Ok(worker) = self.worker.try_lock() else {
+            return serde_json::json!({"status":"unavailable","reason":"capture writer busy"});
+        };
+        let queue = match worker.queue.as_ref().map(|queue| queue.pending.try_lock()) {
+            Some(Ok(queue)) => Some(queue),
+            Some(Err(_)) => {
+                return serde_json::json!({"status":"unavailable","reason":"capture queue busy"});
+            }
+            None => None,
+        };
+        serde_json::json!({"status":"observed","queued_records":queue.as_ref().map_or(0, |q| q.records.len()),
+            "queued_body_capacity_bytes":queue.as_ref().map_or(0, |q| q.bytes),
+            "queued_owned_bytes_estimate":queue.as_ref().map_or(0, |q|q.bytes+q.metadata_bytes),
+            "peak_queued_owned_bytes_estimate":queue.as_ref().map_or(0, |q|q.peak_owned_bytes),
+            "peak_queued_records":queue.as_ref().map_or(0, |q| q.peak_records),
+            "peak_queued_body_capacity_bytes":queue.as_ref().map_or(0, |q| q.peak_bytes),
+            "oldest_age_ms":queue.as_ref().and_then(|q|q.records.front().map(|(_,at,_,_)| at.elapsed().as_millis() as u64)),
+            "record_limit":self.capacity,"queue_dropped":self.stats().queue_dropped,"write_errors":self.stats().write_errors,
+            "limit_units":"records; zero means unbounded, no byte quota",
+            "limits":"Body capacities exclude metadata, compression/SQLite working memory and the record currently being written."})
     }
 
     /// Stop admission and drain already accepted records. Call after request

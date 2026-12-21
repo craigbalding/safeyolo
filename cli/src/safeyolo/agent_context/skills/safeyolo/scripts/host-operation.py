@@ -68,10 +68,17 @@ def request(path: str, value: dict[str, Any] | None = None) -> dict[str, Any]:
     return result
 
 
-def call(binding: str, request_id: str, action: dict[str, Any], expected: Any = None) -> dict[str, Any]:
+def call(binding: str, request_id: str, action: dict[str, Any], expected: Any = None,
+         **context: Any) -> dict[str, Any]:
     return request("/gateway/host/" + urllib.parse.quote(binding, safe=":"), {
         "request_id": request_id, "expected": expected, "action": action,
+        **{key: value for key, value in context.items() if value is not None},
     })
+
+
+def work_link(args: argparse.Namespace) -> Any:
+    path = getattr(args, "work_link", None)
+    return json.loads(Path(path).read_text()) if path is not None else None
 
 
 def invoke(args: argparse.Namespace) -> dict[str, Any]:
@@ -88,7 +95,8 @@ def invoke(args: argparse.Namespace) -> dict[str, Any]:
     try:
         return call(args.binding, args.request_id, {
             "kind": "invoke", "invocation": preparation["invocation"],
-        }, preparation["revisions"])
+        }, preparation["revisions"], work_link=work_link(args),
+           challenge_id=getattr(args, "challenge_id", None), untrusted_rationale=getattr(args, "reason", None))
     except RequestFailed as error:
         if error.value.get("execution_outcome") == "uncertain":
             # A received gateway diagnostic has its own authoritative job
@@ -247,7 +255,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     if args.command == "cancel":
         action["expected_revision"] = args.revision
     try:
-        return call(args.binding, args.request_id, action, discovery["revisions"])
+        return call(args.binding, args.request_id, action, discovery["revisions"], work_link=work_link(args))
     except RequestFailed as error:
         if args.command == "cancel" and error.value.get("execution_outcome") == "uncertain":
             error.value.setdefault("possible_job_id", args.job)
@@ -271,12 +279,16 @@ def main() -> int:
         sub = commands.add_parser(command)
         sub.add_argument("binding")
         sub.add_argument("--request-id", default="req-" + uuid.uuid4().hex, help="Generated when absent; retain the exact ID with the original result")
+        if command in {"invoke", "job"}:
+            sub.add_argument("--work-link", help="Optional JSON file with room, work_id and claim_generation")
         if command == "propose":
             sub.add_argument("--operation", required=True)
             sub.add_argument("--resource", required=True)
             sub.add_argument("--arguments", help="JSON object; literal typed values, never script text")
         elif command == "invoke":
             sub.add_argument("--prepared", required=True, help="Unchanged successful proposal JSON")
+            sub.add_argument("--challenge-id", help="Existing exact invocation approval, if prompted")
+            sub.add_argument("--reason", help="Agent explanation for review")
         elif command == "adopt":
             sub.add_argument("--operation", required=True)
             source = sub.add_mutually_exclusive_group(required=True)

@@ -78,13 +78,15 @@ TASK = ('Create /workspace/index.html as a complete HTML page with the heading '
 CONNECTED_PROSE = ("Start in an empty workspace on Ubuntu 24.04 with curl and bash. "
     "Use an ordinary account. Review the requested host changes and workspace access before consenting. "
     "If you already use Claude, you can consent to copy its selected host authentication. "
-    "Ctrl-b then d opens SafeYolo's host controls. Use a to inspect pending requests and their scope before approving. "
+    "With default tmux bindings, Ctrl-b then d opens SafeYolo's host controls. "
+    "If you launched from an existing tmux session, press Ctrl-b twice then d instead. Use a to inspect pending requests and their scope before approving. "
     "Press Enter to return. After the first task, detach and use q to keep the session. "
     "Repeat the second command to return to it.")
 SIGNED_OUT_PROSE = ("Use an ordinary account on a fresh Ubuntu 24.04 host with curl and bash. "
     "Review the host changes and workspace access before consenting. "
     "This observation declines authentication copy and stops at the sign-in screen. "
-    "Ctrl-b then d opens the host controls. Use q to keep the session. "
+    "With default tmux bindings, Ctrl-b then d opens the host controls. "
+    "If you launched from an existing tmux session, press Ctrl-b twice then d instead. Use q to keep the session. "
     "Repeat the second command to return to it.")
 DOWNLOAD = ["curl", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https",
             "--output", "install-safeyolo.sh",
@@ -1163,6 +1165,7 @@ def entered(phase, seconds, connected=False, operator_fd=None):
                         if live_client and screen.get("labels") and row.get("client_display"):
                             row["input_ready"] = row["client_display"]
                     if live_client:
+                        # This PTY connects directly to the SafeYolo viewer; it has no outer tmux client.
                         os.write(fd, b"\x02d")
                         detached = True
                         row["viewer_detach"] = stamp()
@@ -1847,7 +1850,7 @@ def main():
             preparation_accounting(args.preparation)
         observe("baseline-sudo-noninteractive", ["sudo", "-n", "true"], 5)
         prose = ("Use the authorized selected Codex state. No model task or new sign-in. "
-                 "After its input display, detach with Ctrl-b d, use q to keep the session, then repeat launch."
+                 "After its input display, detach with Ctrl-b then d (Ctrl-b twice then d inside an existing tmux session), use q to keep the session, then repeat launch."
                  if HARNESS == "codex" else SIGNED_OUT_PROSE)
         record_reading("cold", "client observation instructions", prose.encode())
         print(prose, flush=True)

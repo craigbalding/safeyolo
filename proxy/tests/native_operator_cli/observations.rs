@@ -59,11 +59,10 @@ async fn observations_live_metadata_matches_stats_and_keeps_reload_restart_scope
     assert!(idle.status.success());
     let idle = String::from_utf8(idle.stdout).unwrap();
     assert!(idle.lines().count() < 45, "{idle}");
-    assert!(
-        idle.contains("Capture: not_running; payload layers: none; wire source active: no"),
-        "{idle}"
+    assert_eq!(
+        idle,
+        "Current runtime observations\n  Requests: 0\n  Connections: 0\n  Retained loss: 0 observed\n"
     );
-    assert!(idle.contains("Zero counters do not establish availability or complete delivery"));
     assert!(!idle.contains("observation_chunk_bytes: count="));
 
     let (origin, address) = test_owned_endpoint::bind().await;
@@ -155,18 +154,12 @@ async fn observations_live_metadata_matches_stats_and_keeps_reload_restart_scope
     let ordinary = cli(root.path(), &["observations"]).await;
     assert!(ordinary.status.success());
     let ordinary = String::from_utf8(ordinary.stdout).unwrap();
-    for expected in [
-        "Observation admission",
-        "DROPPED",
-        "Output delivery",
-        "--details",
-        "--json",
-    ] {
-        assert!(
-            ordinary.contains(expected),
-            "missing {expected}: {ordinary}"
-        );
-    }
+    assert!(
+        ordinary.starts_with("Current runtime observations\n"),
+        "{ordinary}"
+    );
+    assert!(ordinary.contains("Retained loss:"), "{ordinary}");
+    assert!(!ordinary.contains("Observation admission"), "{ordinary}");
     let detailed = cli(root.path(), &["observations", "--details"]).await;
     assert!(detailed.status.success());
     let detailed = String::from_utf8(detailed.stdout).unwrap();
@@ -354,39 +347,61 @@ async fn observations_loss_and_failed_capture_stay_distinct_from_healthy_zero() 
         0
     );
     assert!(!root.path().join("missing-parent/capture.pcap").exists());
-    let human = cli(root.path(), &["observations"]).await;
+    let human = cli(root.path(), &["observations", "--details"]).await;
     assert!(human.status.success());
     let human = String::from_utf8(human.stdout).unwrap();
-    assert!(
-        human.contains("Capture file: configured yes; subscribed no"),
-        "{human}"
+    let capture = human.split("Capture availability: ").nth(1).unwrap();
+    let capture = serde_json::Deserializer::from_str(capture)
+        .into_iter::<Value>()
+        .next()
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        capture["outputs"]["file"],
+        json!({"configured":true,"subscribed":false})
     );
     let file = human
-        .lines()
-        .find(|line| line.starts_with("file "))
+        .split("Sink file\n")
+        .nth(1)
+        .unwrap()
+        .split("Sink ")
+        .next()
         .unwrap();
-    assert!(
-        file.split_whitespace()
-            .nth(3)
-            .unwrap()
-            .parse::<u64>()
-            .unwrap()
-            > 0,
-        "{file}"
-    );
+    let errors = file
+        .lines()
+        .find(|line| line.trim_start().starts_with("sink_errors_total:"))
+        .unwrap()
+        .split(':')
+        .nth(1)
+        .unwrap()
+        .trim()
+        .parse::<u64>()
+        .unwrap();
+    assert!(errors > 0, "{file}");
     for (name, layer) in report["observations"]["layers"].as_object().unwrap() {
-        let line = human
+        let printed = human
+            .split(&format!("Layer {name}\n"))
+            .nth(1)
+            .unwrap()
+            .split("Layer ")
+            .next()
+            .unwrap();
+        let drops = printed
             .lines()
-            .find(|line| line.starts_with(&format!("{name} ")))
+            .find(|line| {
+                line.trim_start()
+                    .starts_with("observation_bus_dropped_total:")
+            })
+            .unwrap()
+            .split(':')
+            .nth(1)
+            .unwrap()
+            .trim()
+            .parse::<u64>()
             .unwrap();
         assert!(
-            line.split_whitespace()
-                .nth(2)
-                .unwrap()
-                .parse::<u64>()
-                .unwrap()
-                >= layer["observation_bus_dropped_total"].as_u64().unwrap(),
-            "{line}"
+            drops >= layer["observation_bus_dropped_total"].as_u64().unwrap(),
+            "{printed}"
         );
     }
     proxy.shutdown().await;

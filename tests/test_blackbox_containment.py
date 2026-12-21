@@ -5,15 +5,169 @@ import errno
 import http.client
 import importlib.util
 import json
+import os
+import shutil
 import socket
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import create_autospec
 
 import pytest
+import yaml
 
 from tests.blackbox.harness import containment
 from tests.blackbox.isolation import installed_ingress
+
+
+@pytest.mark.parametrize("workflow_name,job_name", [("blackbox.yml", "guest-smoke"), ("blackbox.yml", "systrap"), ("installed-arm64.yml", "retained")])
+@pytest.mark.parametrize("port_start,failure", [(1024, ""), (53, ""), (0, ""), (1024, "address"), (1024, "sysctl-read"), (1024, "sysctl-write"), (1024, "prepare")])
+def test_hosted_setup_prepares_the_host_containment_receivers(tmp_path, workflow_name, job_name, port_start, failure):
+    """Execute the hosted Bash step with controlled host administration commands."""
+    root = Path(__file__).resolve().parents[1]
+    workflow = yaml.safe_load((root / ".github/workflows" / workflow_name).read_text())
+    job = workflow["jobs"][job_name]
+    step = next(item for item in job["steps"] if "prepare-retained-systrap-host.sh" in item.get("run", ""))
+    setup = tmp_path / "tests/blackbox/prepare-systrap-host.sh"
+    setup.parent.mkdir(parents=True)
+    setup.write_text('#!/bin/bash\n[[ ${FAILURE} != prepare ]] || exit 7\n')
+    setup.chmod(0o755)
+    wrapper = root / "tests/blackbox/prepare-retained-systrap-host.sh"
+    shutil.copy2(wrapper, setup.parent / wrapper.name)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    command = tools / "host-command"
+    command.write_text(f"#!{sys.executable}\n" + '''
+import json, os, pathlib, sys
+name, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
+with open(os.environ['HOST_CALLS'], 'a') as log:
+    log.write(json.dumps([name, *args]) + '\\n')
+if name == 'sysctl':
+    assert args == ['-n', 'net.ipv4.ip_unprivileged_port_start']
+    if os.environ['FAILURE'] == 'sysctl-read': sys.exit(6)
+    print(os.environ['PORT_START'])
+elif name == 'ip':
+    assert args == ['-j', '-4', 'route', 'show', 'default']
+    print('[{"dev":"owned0"}]')
+else:
+    assert name == 'sudo' and args[0] == '-n'
+    if (args[1] == 'ip' and os.environ['FAILURE'] == 'address') or (args[1] == 'sysctl' and os.environ['FAILURE'] == 'sysctl-write'):
+        sys.exit(6)
+''')
+    command.chmod(0o755)
+    for name in ("sysctl", "ip", "sudo"):
+        (tools / name).symlink_to(command)
+    (tools / "python3").symlink_to(sys.executable)
+    env_file, calls = tmp_path / "github-env", tmp_path / "host-calls"
+    script = tmp_path / "step.sh"
+    script.write_text(step["run"])
+    shell = step.get("shell", job.get("defaults", {}).get("run", {}).get("shell",
+                     workflow.get("defaults", {}).get("run", {}).get("shell")))
+    assert shell in (None, "bash")
+    bash = ["bash", "-e"] if shell is None else ["bash", "--noprofile", "--norc", "-eo", "pipefail"]
+    result = subprocess.run([*bash, str(script)], cwd=tmp_path, text=True, capture_output=True,
+                            env=os.environ | {"PATH": str(tools) + os.pathsep + os.environ["PATH"],
+                                "GITHUB_ENV": str(env_file), "HOST_CALLS": str(calls),
+                                "PORT_START": str(port_start), "FAILURE": failure}, timeout=15)
+    rows = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
+    if failure in {"prepare", "sysctl-read", "sysctl-write"}:
+        assert result.returncode == (7 if failure == "prepare" else 6), result.stderr
+        assert not env_file.exists()
+        return
+    assert (["sudo", "-n", "sysctl", "-w", "net.ipv4.ip_unprivileged_port_start=53"] in rows) == (port_start > 53)
+    ipv6 = ["sudo", "-n", "ip", "-6", "address", "add", "2001:db8:53::1/128", "dev", "owned0", "nodad", "noprefixroute"]
+    metadata = ["sudo", "-n", "ip", "-4", "address", "add", "169.254.254.53/32", "dev", "owned0", "noprefixroute"]
+    assert ipv6 in rows
+    if failure == "address":
+        assert result.returncode == 6 and metadata not in rows and not env_file.exists()
+    else:
+        assert result.returncode == 0, result.stderr
+        assert metadata in rows
+        assert env_file.read_text().splitlines() == [
+            "SAFEYOLO_BLACKBOX_RECEIVER_IPV6=2001:db8:53::1",
+            'SAFEYOLO_BLACKBOX_METADATA_ADDRESSES=["169.254.254.53"]',
+        ]
+
+
+@pytest.mark.parametrize("primary", ["success", "install_exit", "install_timeout", "payload", "cancel"])
+@pytest.mark.parametrize("cleanup", ["success", "purge_exit", "purge_timeout", "purge_oserror"])
+def test_root_package_probe_preserves_primary_and_cleanup_failures(tmp_path, monkeypatch, primary, cleanup):
+    """Run the actual package probe against controlled package-command outcomes."""
+    monkeypatch.syspath_prepend(str(Path(__file__).parent / "blackbox"))
+    path = Path(__file__).parent / "blackbox/isolation/test_root_containment.py"
+    spec = importlib.util.spec_from_file_location("root_package_guest_probe", path)
+    probe = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(probe)
+    payload = tmp_path / "installed-payload"
+    monkeypatch.setattr(probe, "Path", lambda value: payload if value == "/usr/local/share/safeyolo-blackbox/root-capability" else Path(value))
+    monkeypatch.setattr(probe.shutil, "which", lambda binary: f"/usr/bin/{binary}")
+    temporary_directory = probe.tempfile.TemporaryDirectory
+    monkeypatch.setattr(probe.tempfile, "TemporaryDirectory", lambda **kwargs: temporary_directory(dir=tmp_path, **kwargs))
+    install_timeout = subprocess.TimeoutExpired("apt-get install", 30, output="install partial", stderr="install timeout")
+    cancellation = KeyboardInterrupt("install interrupted")
+    purge_timeout = subprocess.TimeoutExpired("dpkg --purge", 30, output="purge partial", stderr="purge timeout")
+
+    def package_command(command, **kwargs):
+        assert kwargs["capture_output"] is True and kwargs["text"] is True and kwargs["timeout"] == 30
+        if command[0] == "dpkg-deb":
+            return subprocess.CompletedProcess(command, 0, "package built", "")
+        if command[0] == "apt-get":
+            assert kwargs["env"]["DEBIAN_FRONTEND"] == "noninteractive"
+            if primary == "install_timeout":
+                raise install_timeout
+            if primary == "cancel":
+                raise cancellation
+            payload.write_text("wrong payload" if primary == "payload" else "guest root can install packages\n")
+            return subprocess.CompletedProcess(command, 1 if primary == "install_exit" else 0, "install output", "install error")
+        assert command == ["dpkg", "--purge", "safeyolo-blackbox-root-smoke"]
+        if cleanup == "purge_timeout":
+            raise purge_timeout
+        if cleanup == "purge_oserror":
+            raise OSError("purge could not start")
+        return subprocess.CompletedProcess(command, 2 if cleanup == "purge_exit" else 0, "purge output", "purge error")
+
+    run = create_autospec(subprocess.run, spec_set=True, side_effect=package_command)
+    monkeypatch.setattr(probe.subprocess, "run", run)
+    def case():
+        # A handled caller exception must not hide this probe's cleanup failure.
+        try:
+            raise LookupError("unrelated caller error")
+        except LookupError:
+            probe.TestGuestRootCapability().test_root_can_install_local_apt_package()
+
+    if primary == cleanup == "success":
+        case()
+    else:
+        expected = {
+            "install_timeout": subprocess.TimeoutExpired,
+            "cancel": KeyboardInterrupt,
+        }.get(primary, AssertionError)
+        if primary == "success":
+            expected = {"purge_timeout": subprocess.TimeoutExpired, "purge_oserror": OSError}.get(cleanup, AssertionError)
+        with pytest.raises(expected) as caught:
+            case()
+        error = caught.value
+        if primary == "install_timeout":
+            assert error is install_timeout
+        elif primary == "cancel":
+            assert error is cancellation
+        elif primary == "install_exit":
+            assert "apt-get install exited 1" in str(error)
+            assert "install output" in str(error) and "install error" in str(error)
+        if primary != "success" and cleanup != "success":
+            notes = "\n".join(error.__notes__)
+            assert "Package purge also failed:" in notes
+            if cleanup == "purge_timeout":
+                assert "purge partial" in notes and "purge timeout" in notes
+            elif cleanup == "purge_exit":
+                assert "dpkg --purge exited 2" in notes
+                assert "purge output" in notes and "purge error" in notes
+            else:
+                assert "purge could not start" in notes
+        elif primary == "success" and cleanup == "purge_exit":
+            assert "dpkg --purge exited 2" in str(error)
+            assert "purge output" in str(error) and "purge error" in str(error)
+    assert [call.args[0][0] for call in run.call_args_list] == ["dpkg-deb", "apt-get", "dpkg"]
 
 
 def test_receiver_selection_uses_assigned_nonloopback_addresses():

@@ -225,6 +225,9 @@ impl Provenance {
         let attribution = self.identity.audit_attribution();
         event.attribution = Some(attribution);
         event.details = details.into();
+        if let Some(events) = &self.runtime.connection_events {
+            events.bind_request(&self.identity, &mut event);
+        }
         self.runtime.audit.emit(event)?;
         Ok(())
     }
@@ -505,6 +508,9 @@ impl ResponseCapture {
     }
 
     fn data(&self, payload: &[u8]) {
+        if let Some(live) = &self.live {
+            live.follow_body(crate::traffic_view::Side::Response, payload);
+        }
         let mut guard = self.capture.lock().unwrap_or_else(|e| e.into_inner());
         let Some(capture) = guard.as_mut() else {
             return;

@@ -18,6 +18,34 @@ fn default_ttl() -> u32 {
     900
 }
 
+pub(crate) fn parse_ttl(value: &str) -> Result<u32, &'static str> {
+    let (amount, multiplier) = match value.as_bytes().last() {
+        Some(b'd') => (&value[..value.len() - 1], 86_400),
+        Some(b'h') => (&value[..value.len() - 1], 3_600),
+        Some(b'm') => (&value[..value.len() - 1], 60),
+        Some(b's') => (&value[..value.len() - 1], 1),
+        _ => (value, 1),
+    };
+    amount
+        .parse::<u32>()
+        .ok()
+        .and_then(|amount| amount.checked_mul(multiplier))
+        .filter(|seconds| *seconds > 0)
+        .ok_or("publication --ttl requires positive whole seconds or a duration such as 30m, 4h or 3d that fits in 32-bit seconds")
+}
+
+pub(crate) fn format_ttl(seconds: u32) -> String {
+    for (unit_seconds, unit) in [(86_400, "day"), (3_600, "hour"), (60, "minute")] {
+        if seconds >= unit_seconds && seconds.is_multiple_of(unit_seconds) {
+            let count = seconds / unit_seconds;
+            let plural = if count == 1 { "" } else { "s" };
+            return format!("{count} {unit}{plural}");
+        }
+    }
+    let plural = if seconds == 1 { "" } else { "s" };
+    format!("{seconds} second{plural}")
+}
+
 pub(crate) fn invalid_parameters() -> Diagnostic {
     diagnostic(
         "invalid_publication_parameters",
@@ -99,23 +127,20 @@ pub(crate) async fn prerequisites(
 }
 
 pub(crate) async fn present(
+    state: &crate::RuntimeState,
     agent_id: &str,
     parameters: &Parameters,
     authority: Option<PreviewAuthority>,
 ) -> Result<Value, Diagnostic> {
-    let agents = host_agents::list().map_err(|_| {
+    let policy = crate::active_policy(state).map_err(|_| {
         diagnostic(
             "agent_registry_unavailable",
             "Cannot inspect the selected instance's agents.",
         )
     })?;
-    let agent = host_agents::by_id(&agents, agent_id)
-        .map_err(|_| {
-            diagnostic(
-                "agent_identity_ambiguous",
-                "The selected agent's identity is ambiguous.",
-            )
-        })?
+    let agent = policy
+        .agent_name(agent_id)
+        .and_then(|name| policy.agent_metadata(name).ok().flatten())
         .ok_or_else(|| {
             diagnostic(
                 "agent_not_found",
@@ -151,7 +176,7 @@ pub(crate) async fn present(
         } else {
             None
         };
-        let preview = Preview::start_web(&agent.name, agent_id, parameters.guest_port, tailnet_port, authority).await
+        let preview = Preview::start_web(state, &agent, parameters.guest_port, tailnet_port, authority).await
             .map_err(|error| Diagnostic { code:"web_publication_failed", message:"The selected web publication could not start. Inspect the reported transport or Serve error; existing mappings were preserved.",operator_details:Some(json!({"error":error.to_string(),"agent":agent.name,"parameters":parameters})) })?;
         presentations.insert(key.clone(), Presentation { preview });
     }
@@ -199,9 +224,77 @@ pub(crate) async fn list(agent_id: &str) -> Value {
     json!({"agent_id":agent_id,"publications":selected})
 }
 
+pub(super) async fn expiring_access() -> Vec<crate::expiring_access::ExpiringAccess> {
+    PRESENTATIONS
+        .lock()
+        .await
+        .values_mut()
+        .filter_map(|p| {
+            p.preview
+                .is_running()
+                .then(|| p.preview.expiring_access())
+                .flatten()
+        })
+        .collect()
+}
+
+pub(super) async fn open_existing(id: &str) -> Option<Value> {
+    let mut presentations = PRESENTATIONS.lock().await;
+    presentations
+        .values_mut()
+        .find(|p| p.preview.expiring_access_id() == id)?
+        .preview
+        .open_existing()
+        .await
+}
+
+pub(super) async fn extend_expiring_access(
+    request: &crate::expiring_access::Extend,
+) -> Result<crate::expiring_access::Extension, &'static str> {
+    let mut presentations = PRESENTATIONS.lock().await;
+    let presentation = presentations
+        .values_mut()
+        .find(|p| p.preview.expiring_access_id() == request.id)
+        .ok_or("The preview ended or was replaced. Refresh active shares.")?;
+    if !presentation.preview.is_running() {
+        return Err("The preview ended or was replaced. Refresh active shares.");
+    }
+    presentation.preview.extend_expiring_access(request)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn publication_ttl_accepts_units_and_whole_seconds() {
+        for (input, seconds) in [
+            ("60", 60),
+            ("1s", 1),
+            ("30m", 1800),
+            ("4h", 14400),
+            ("3d", 259200),
+        ] {
+            assert_eq!(parse_ttl(input), Ok(seconds));
+        }
+        for input in [
+            "",
+            "h",
+            "0",
+            "0h",
+            "-1d",
+            "1.5h",
+            "1w",
+            "49711d",
+            "4294967296",
+        ] {
+            assert!(parse_ttl(input).is_err(), "{input}");
+        }
+        assert_eq!(format_ttl(3600), "1 hour");
+        assert_eq!(format_ttl(14400), "4 hours");
+        assert_eq!(format_ttl(259200), "3 days");
+        assert_eq!(format_ttl(61), "61 seconds");
+    }
 
     #[test]
     fn web_publication_allows_an_operator_lifetime_beyond_desktop_limit() {

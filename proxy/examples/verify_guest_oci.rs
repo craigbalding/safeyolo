@@ -1,6 +1,6 @@
 //! Verify a complete local OCI guest layout without registry access or installation.
 
-use safeyolo_proxy::{
+use safeyolo_guest_archive::{
     Error,
     guest_oci::{self, GuestIndex},
 };
@@ -35,6 +35,11 @@ fn main() -> Result<(), Error> {
         child
             .archive
             .verify(File::open(blob(layout, &child.archive.digest)?)?)?;
+        if let Some(kernel) = &child.kernel {
+            kernel
+                .archive
+                .verify(File::open(blob(layout, &kernel.archive.digest)?)?)?;
+        }
         let (os, architecture) = child.platform.os_architecture();
         println!(
             "verified {os}/{architecture} child={} archive={} size={}",

@@ -133,6 +133,16 @@ if [ "$needs_virtiofs_mount" = 1 ]; then
     mount -t virtiofs workspace /workspace
 fi
 
+# KFENCE's enabled flag and counters describe the running kernel. Keep a
+# failed diagnostic mount visible without preventing ordinary guest startup.
+if [ "$needs_virtiofs_mount" = 1 ] && [ -d /sys/module/kfence ]; then
+    if ! mountpoint -q /sys/kernel/debug; then
+        { mkdir -p /sys/kernel/debug &&
+            mount -t debugfs -o nosuid,nodev,noexec debugfs /sys/kernel/debug; } ||
+            echo "KFENCE runtime statistics unavailable: debugfs mount failed" >&2
+    fi
+fi
+
 # Status share -- writable channel for guest→host signals (vm-status,
 # per-run-started, etc.). Separate from /safeyolo so the config share
 # can be read-only.
@@ -407,9 +417,9 @@ if [ -f /etc/safeyolo-mise-environment ]; then
 fi
 echo 'export HOME=/home/agent' >> /etc/environment
 
-# Start the proxy forwarder. Per-run also starts it; duplicate launch
-# is harmless (the second bind fails and the process exits).
-if [ -x /safeyolo/guest-proxy-forwarder ]; then
+# VZ snapshots need the early vsock relay. On Linux the dedicated proxy
+# directory is mounted at boot and per-run init owns the single listener.
+if [ -z "${SAFEYOLO_RELAY_RUN_ID:-}" ] && [ ! -S /safeyolo/proxy/proxy.sock ] && [ -x /safeyolo/guest-proxy-forwarder ]; then
     setsid nohup /safeyolo/guest-proxy-forwarder >/dev/console 2>&1 </dev/null &
     echo "[static] started guest-proxy-forwarder (pid=$!)" > /dev/console 2>/dev/null || true
 fi

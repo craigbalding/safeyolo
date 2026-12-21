@@ -630,6 +630,9 @@ def prepared_invocation(retained_invocation):
             report['status'] = 'attached_ready'
             (artifacts/'installed-rust-runtime.json').write_text(json.dumps(report))
         if artifacts.name == 'continuity':
+            # Match the installed driver's retained cleanup report.
+            save(artifacts/'installed-continuity.json', {
+                'result':'installed_native_continuity_passed', 'cleanup':'stopped'})
             if os.environ.get('ADMISSION_HOME'):
                 (source/'agents/owner/home').mkdir(parents=True)
             if os.environ.get('ADMISSION_PID'):

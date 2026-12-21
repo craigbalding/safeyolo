@@ -433,6 +433,7 @@ class TestServiceRegistry:
             "claude",
             "codex",
             "github",
+            "github-git",
             "gmail",
             "minifuse",
             "slack",

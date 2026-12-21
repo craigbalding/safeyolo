@@ -103,9 +103,9 @@ triggers = [
   "percent decoded",
   "credential pattern",
 ]
-advice = "Start with proxy/src/inspection.rs for pattern matching and proxy/src/http.rs (enforce_request_inspection, scan_response_with_lifetime) for request and response enforcement. Credential detection is in proxy/src/credential_guard.rs; retained evidence is in proxy/src/flow_store.rs. Sanitize findings before operational publication."
+advice = "Start with proxy/src/inspection/src/inspection.rs for pattern matching and proxy/src/http.rs (enforce_request_inspection, scan_response_with_lifetime) for request and response enforcement. Credential detection is in proxy/src/credential_guard.rs; retained evidence is in proxy/src/flow_store.rs. Sanitize findings before operational publication."
 paths = [
-  "proxy/src/inspection.rs",
+  "proxy/src/inspection/src/inspection.rs",
   "proxy/src/http.rs",
   "proxy/src/credential_guard.rs",
   "proxy/src/flow_store.rs",

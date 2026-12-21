@@ -203,18 +203,48 @@ pub(super) fn run(args: &[OsString]) -> Result<i32, Error> {
         return result;
     }
     if args == ["dpkg-status"] {
-        for line in std::io::stdin().lock().lines() {
+        // Capture the package identity before queued status lines or the state
+        // lock can outlive dpkg. Later lines still belong to this same pipe.
+        let package_process = packages::status_owner(&store)?;
+        for (index, line) in std::io::stdin().lock().lines().enumerate() {
             let line = line?;
+            // The first line establishes the transaction even without a pre
+            // hook. Later ordinary lines do not change its retained fields.
+            if index != 0 && !packages::retains_status(&line) {
+                continue;
+            }
             let _lock = store.lock()?;
             let mut value = store.initialize()?;
-            packages::hook(&store, &mut value, "dpkg-status", &line)?;
+            packages::hook(&store, &mut value, "dpkg-status", &line, &package_process)?;
             store.save(&value)?;
+        }
+        let _lock = store.lock()?;
+        let mut value = store.read()?;
+        if let Some(transaction) = value["transactions"][&package_process.0].as_object_mut() {
+            // The pipe has drained; do not retain an inode association after its
+            // reader closes and the kernel can reuse that inode.
+            if transaction.remove("status_pipes").is_some() {
+                store.save(&value)?;
+            }
         }
         return Ok(0);
     }
+    // APT can supply its plan through a slow pipe. Drain it before taking the
+    // recorder lock so other package hooks and captures can still make progress.
+    // Handle a read error below, under the lock, to retain the usual diagnostic.
+    let input = if args == ["apt-pre"] {
+        let mut input = String::new();
+        std::io::stdin()
+            .take(4 * 1024 * 1024)
+            .read_to_string(&mut input)
+            .map(|_| input)
+    } else {
+        Ok(String::new())
+    };
     let _lock = store.lock()?;
     let mut value = store.initialize()?;
     let result: Result<i32, Error> = (|| {
+        let input = input?;
         match args.as_slice() {
             ["start"] => {
                 if !value["last_completed_capture"].is_null() {
@@ -324,14 +354,14 @@ pub(super) fn run(args: &[OsString]) -> Result<i32, Error> {
                 );
                 Ok(0)
             }
-            [event @ ("apt-pre" | "apt-post" | "dpkg-pre" | "dpkg-post" | "dpkg-status")] => {
-                let mut input = String::new();
-                if matches!(*event, "apt-pre" | "dpkg-status") {
-                    std::io::stdin()
-                        .take(4 * 1024 * 1024)
-                        .read_to_string(&mut input)?;
-                }
-                packages::hook(&store, &mut value, event, &input)?;
+            [event @ ("apt-pre" | "apt-post" | "dpkg-pre" | "dpkg-post")] => {
+                packages::hook(
+                    &store,
+                    &mut value,
+                    event,
+                    &input,
+                    &packages::process_owner()?,
+                )?;
                 store.save(&value)?;
                 Ok(0)
             }

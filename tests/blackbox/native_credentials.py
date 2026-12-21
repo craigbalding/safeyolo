@@ -46,14 +46,20 @@ def store_credential(data_dir: Path, name: str, value: str, *, kind: str = "bear
                      expires_at: str | None = None, binary: Path | None = None) -> None:
     """Write one synthetic record, without placing values in argv or output."""
     binary = native_cli(binary)
-    help_result = subprocess.run([str(binary), "credentials", "--help"], capture_output=True,
-                                 text=True, timeout=10, check=False)
-    if help_result.returncode:
+    # Current help lists options on the action. Older bundles may list them
+    # only in the credentials overview. Probe before the single vault write.
+    saw_help = False
+    storage = []
+    for path in (("credentials", "add"), ("credentials",)):
+        help_result = subprocess.run([str(binary), *path, "--help"], capture_output=True,
+                                     text=True, timeout=10, check=False)
+        if help_result.returncode == 0:
+            saw_help = True
+            if "--storage " in help_result.stdout:
+                storage = ["--storage", "local"]
+                break
+    if not saw_help:
         raise RuntimeError("Native credential setup cannot read credentials help; check SAFEYOLO_NATIVE_CLI")
-    # Retained packages before storage selection always use local storage and
-    # reject --storage. Check before writing: those CLIs can create a vault
-    # even when they reject an option, so a failed write must not be retried.
-    storage = ["--storage", "local"] if "--storage " in help_result.stdout else []
     data_dir.mkdir(parents=True, exist_ok=True)
     # Keep input files outside the instance. The host command chooses the single
     # native store through this temporary config; it does not need a live proxy.

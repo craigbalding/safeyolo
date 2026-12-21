@@ -327,6 +327,22 @@ def run_sections(lane: str, sections: tuple[str, ...], checkout: Path, revision:
                     failures += boundary["cleanup_failures"]
                 except (OSError, ValueError, KeyError):
                     failures.append("boundary runner did not retain its cleanup result")
+        continuity_result = None
+        if section == "continuity":
+            try:
+                retained = json.loads((section_artifacts / "installed-continuity.json").read_bytes())
+                if not isinstance(retained, dict) or retained.get("cleanup") not in {"stopped", "failed"}:
+                    raise ValueError("continuity cleanup result is missing or malformed")
+                continuity_result = {key: retained[key] for key in
+                                     ("result", "error", "error_type", "cleanup", "cleanup_failures", "runtime_markers")
+                                     if key in retained}
+                failures += retained.get("cleanup_failures", [])
+                if retained.get("cleanup") == "failed" and not retained.get("cleanup_failures"):
+                    failures.append("continuity reported an owned cleanup failure")
+            except (OSError, ValueError, TypeError):
+                continuity_result = {"observation_error": "continuity did not retain its cleanup result"}
+                if section_exit == 0:
+                    section_exit = 2
         if section != "continuity" and section_exit == INNER_CLEANUP_FAILURE_EXIT:
             # An inner stop can remove its markers while leaving a process
             # live. A later empty inspection cannot clear that known failure.
@@ -339,6 +355,8 @@ def run_sections(lane: str, sections: tuple[str, ...], checkout: Path, revision:
                "cleanup": "failed" if failures else claude_cleanup or "stopped", "cleanup_failures": failures}
         if error is not None:
             row["error"] = error
+        if continuity_result is not None:
+            row["continuity"] = continuity_result
         if section != "claude":
             if section == "isolation" and not failures:
                 # Observers and canaries remain outside the guest's mounts.

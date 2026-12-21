@@ -108,6 +108,7 @@ chmod +x "$WORK/usr/share/udhcpc/default.script"
 # Init script
 cp "$SCRIPT_DIR/initramfs/init" "$WORK/init"
 chmod +x "$WORK/init"
+install -m 0755 "$SCRIPT_DIR/initramfs/capture-vmcore" "$WORK/sbin/capture-vmcore"
 
 # Create the cpio archive
 ( cd "$WORK" && find . | cpio -o -H newc --quiet 2>/dev/null | gzip > "$OUTPUT_DIR/initramfs.cpio.gz" )

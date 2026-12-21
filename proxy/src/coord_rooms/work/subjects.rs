@@ -9,10 +9,15 @@ pub(crate) struct Principal {
 }
 
 impl Principal {
-    pub(super) fn validate(&self, conn: &Connection, room: &str) -> Result<(), WorkError> {
+    pub(super) fn validate(
+        &self,
+        conn: &Connection,
+        room: &str,
+        policy: Option<&crate::policy::Policy>,
+    ) -> Result<(), WorkError> {
         match self.kind.as_str() {
             "operator" if self.id == "operator" => Ok(()),
-            "agent" => member(conn, room, &self.id, true),
+            "agent" => member_with_policy(conn, room, &self.id, true, policy),
             _ => Err(invalid(
                 "participant must name an agent with room send/receive or operator:operator",
             )),
@@ -48,6 +53,8 @@ impl SubjectRef {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Subject {
+    #[serde(default)]
+    pub context: context::Binding,
     pub reference: SubjectRef,
     pub root_work_id: String,
     pub work_version: i64,
@@ -97,7 +104,14 @@ pub(super) fn bind(
         .or_else(|| work.challenge.as_ref().map(|c| &c.subject.root_work_id))
         .cloned()
         .unwrap_or_else(|| reference.work_id().into());
+    let context = work
+        .check
+        .as_ref()
+        .map(|c| c.subject.context.clone())
+        .or_else(|| work.challenge.as_ref().map(|c| c.subject.context.clone()))
+        .unwrap_or_else(|| context::binding(&work));
     Ok(Subject {
+        context,
         reference,
         root_work_id,
         work_version: version,
@@ -112,14 +126,16 @@ pub(super) fn is_current(
     subject: &Subject,
 ) -> Result<bool, WorkError> {
     let work = current(conn, room, subject.reference.work_id())?;
-    Ok(match &subject.reference {
-        SubjectRef::Output {
-            target_generation, ..
-        } => work.target_generation == *target_generation,
-        SubjectRef::Work { version, .. } | SubjectRef::Check { version, .. } => {
-            work.version == *version
-        }
-    })
+    let root = current(conn, room, &subject.root_work_id)?;
+    Ok(subject.context == context::binding(&root)
+        && match &subject.reference {
+            SubjectRef::Output {
+                target_generation, ..
+            } => work.target_generation == *target_generation,
+            SubjectRef::Work { version, .. } | SubjectRef::Check { version, .. } => {
+                work.version == *version
+            }
+        })
 }
 
 pub(super) fn independent(subject: &Subject, participant: &Principal) -> Result<(), WorkError> {

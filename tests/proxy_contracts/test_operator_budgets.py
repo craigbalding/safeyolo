@@ -16,7 +16,7 @@ import pytest
 from safeyolo.api import AdminAPI
 from tests.proxy_contracts.harness import read_events
 from tests.proxy_contracts.harness import request as send_request
-from tests.proxy_contracts.scenarios import origin_server
+from tests.proxy_contracts.scenarios import origin_server, wait_for_reserved_audit
 from tests.proxy_contracts.test_agent_api_budgets import assert_no_refill, read_budgets
 from tests.proxy_contracts.test_agent_api_contract import api_request, assert_api_response
 from tests.proxy_contracts.test_native_network_policy import assert_rejection, policy_proxy, replace_policy
@@ -172,9 +172,20 @@ def read_shared(proxy, parent, port, expected):
     assert (parent.accepts, len(proxy.events("traffic.egress"))) == before
 
 
+def request_with_audit(proxy, agent, url):
+    before = len(read_events(proxy.audit_log))
+    result = send_request(proxy.paths[agent], url)
+    if result[0] == 200:
+        headers = {name.lower(): value for name, value in result[1].items()}
+        wait_for_reserved_audit(
+            proxy.audit_log, before, "traffic.egress", request_id=headers["x-safeyolo-request-id"]
+        )
+    return result
+
+
 def hit(proxy, parent, host, status, *, agent="alice"):
     before = parent.accepts, len(proxy.events("traffic.egress"))
-    result = send_request(proxy.paths[agent], f"http://{host}/operator-budget")
+    result = request_with_audit(proxy, agent, f"http://{host}/operator-budget")
     if status == 200:
         assert result[0] == 200 and result[2] == b"hello"
         assert (parent.accepts, len(proxy.events("traffic.egress"))) == (before[0] + 1, before[1] + 1)
@@ -206,7 +217,7 @@ def test_network_request_limit_scope_and_recovery(proxy_backend, tmp_path, monke
         def send(agent, host):
             target = f"http://{host}/request-limit"
             before = (parent.accepts, len(parent.requests), len(proxy.events("traffic.egress")))
-            status, headers, body = send_request(proxy.paths[agent], target)
+            status, headers, body = request_with_audit(proxy, agent, target)
             after = (parent.accepts, len(parent.requests), len(proxy.events("traffic.egress")))
             if status == 200:
                 assert body == b"hello"
@@ -289,7 +300,7 @@ def test_network_request_limit_recovers_after_refill(proxy_backend, tmp_path, sc
 
             def attempt():
                 before = (parent.accepts, len(parent.requests), len(proxy.events("traffic.egress")))
-                status, headers, body = send_request(proxy.paths["alice"], target)
+                status, headers, body = request_with_audit(proxy, "alice", target)
                 after = (parent.accepts, len(parent.requests), len(proxy.events("traffic.egress")))
                 if status == 200:
                     assert body == b"hello"

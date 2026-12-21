@@ -260,7 +260,7 @@ pub(crate) fn apply(
             .reload_native_source(source, path)
             .map_err(|e| invalid(e.to_string()))?;
         let mut view = preview(&saved, name, &proposal, state)?;
-        if !crate::peer_support::authority::local_current(&saved, report) {
+        if !crate::peer_support::authority::local_current(current, report) {
             return Err(invalid("local authority changed before apply; refresh and acknowledge the report"));
         }
         view["authority"] = json!(&proposal.authority);
@@ -334,6 +334,7 @@ fn remove_issued(document: &mut toml_edit::DocumentMut, source: &str, name: &str
             "binding_grants",
             "coord_grants",
             "desktop_grants",
+            crate::operator_actions::service_triage::COLLECTION,
         ] {
             for (id, raw) in fields[collection].as_object().into_iter().flatten() {
                 let issued = raw.as_str().and_then(|s| {

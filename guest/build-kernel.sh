@@ -5,7 +5,7 @@
 # Runs on Linux only (natively or inside the Lima VM on macOS — see
 # guest/build-all.sh). Cross-compiles to arm64 via native toolchain.
 #
-# Output: out/Image (~10-15MB)
+# Output: out/Image and out/kernel-analysis/ (matching debug assets)
 #
 # Dependencies (install via apt on the host):
 #   build-essential bc flex bison libelf-dev libssl-dev gcc-aarch64-linux-gnu
@@ -31,7 +31,7 @@ mkdir -p "$OUTPUT_DIR"
 
 # Dependency check
 MISSING=()
-for cmd in make bc flex bison curl xz aarch64-linux-gnu-gcc; do
+for cmd in make bc flex bison curl xz aarch64-linux-gnu-gcc aarch64-linux-gnu-readelf; do
     command -v "$cmd" >/dev/null || MISSING+=("$cmd")
 done
 # libelf / libssl check via pkg-config so we don't rely on specific header locations
@@ -69,6 +69,8 @@ cp "$SCRIPT_DIR/defconfig" "$KERNEL_SRC/.config"
 make -C "$KERNEL_SRC" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
 
 echo "--- Building kernel ---"
+export KBUILD_BUILD_TIMESTAMP="$(date -u)"
+export KBUILD_BUILD_USER=safeyolo KBUILD_BUILD_HOST=builder
 make -C "$KERNEL_SRC" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
     -j"$(nproc)" Image 2>&1 | tail -5
 
@@ -76,10 +78,13 @@ echo "--- Copying output ---"
 cp "$KERNEL_SRC/arch/arm64/boot/Image" "$OUTPUT_DIR/Image"
 mkdir -p "$OUTPUT_DIR/provenance"
 cp "$KERNEL_SRC/.config" "$OUTPUT_DIR/provenance/kernel.config"
-{ date -u +%Y-%m-%dT%H:%M:%SZ; aarch64-linux-gnu-gcc --version; make --version; \
+{ date -u +%Y-%m-%dT%H:%M:%SZ; uname -a; aarch64-linux-gnu-gcc --version; \
+  aarch64-linux-gnu-ld --version; make --version; tar --version; \
   sha256sum "$KERNEL_SRC/.config" "$SCRIPT_DIR/defconfig"; } > "$OUTPUT_DIR/provenance/kernel-builder.txt"
 cp "$GUEST_INPUTS" "$OUTPUT_DIR/provenance/kernel-inputs.json"
 cp "$KERNEL_TARBALL.verification.json" "$OUTPUT_DIR/provenance/kernel-verification.json"
+"${SAFEYOLO_BUILD_PYTHON:-python3}" "$SCRIPT_DIR/kernel_assets.py" \
+    --source "$KERNEL_SRC" --tarball "$KERNEL_TARBALL" --output "$OUTPUT_DIR"
 echo "Kernel built: $(ls -lh "$OUTPUT_DIR/Image" | awk '{print $5}')"
 
 echo "=== Kernel ready at $OUTPUT_DIR/Image ==="

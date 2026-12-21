@@ -12,6 +12,11 @@ ideas advisory and unapplied; preserve the existing security boundaries and
 fix concrete in-scope vulnerabilities. That repository file holds the rule;
 this skill does not add another approval stage.
 
+For policy implementation and review, follow the
+[policy lifecycle contract](../../../../../../../docs/policy-lifecycle.md)
+at `docs/policy-lifecycle.md` in the target checkout. Distinguish saved
+configuration, activated authority, decision-time expiry and live state.
+
 For the *why* behind these rules, read the "Documentation drift
 protection" section of `docs/DEVELOPERS.md`. This file is the operational
 counterpart: the exact commands and the anti-patterns that bite.

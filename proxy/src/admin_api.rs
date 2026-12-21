@@ -33,6 +33,7 @@ use crate::tasks::{self, Registry};
 mod approvals;
 mod audit_events;
 mod coord_signals;
+mod expiring_access;
 mod gateway;
 mod services;
 mod support;
@@ -444,7 +445,7 @@ pub(super) fn export_response(plan: crate::traffic_view::ExportPlan) -> Outcome 
     }
 }
 
-fn response(status: StatusCode, value: Value) -> Outcome {
+pub(super) fn response(status: StatusCode, value: Value) -> Outcome {
     let value = Json(value);
     encoded(
         status,
@@ -1054,6 +1055,42 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             json!({"error":"endpoint not found; use policy apply for named controls and exceptions"}),
         ));
     }
+    if path == "/admin/previews/open" && method == Method::POST {
+        let selection = match read_json(request).await? {
+            ParsedBody::Terminal(outcome) => return Ok(outcome),
+            ParsedBody::Absent => {
+                return Ok(response(
+                    StatusCode::BAD_REQUEST,
+                    json!({"error":"Select a share."}),
+                ));
+            }
+            ParsedBody::Value(data) => data,
+        };
+        let id = selection.0["id"]
+            .as_str()
+            .filter(|id| id.starts_with("preview:"))
+            .unwrap_or_default();
+        let open = crate::desktop_present::open_existing(id);
+        let result = match command_centre {
+            Some(host) => host.scope(open).await,
+            None => open.await,
+        };
+        return Ok(match result {
+            Some(value) => response(StatusCode::OK, value),
+            None => response(
+                StatusCode::CONFLICT,
+                json!({"error":"This share ended or changed. Refresh active shares."}),
+            ),
+        });
+    }
+    if matches!(path.as_str(), "/admin/expiring-access" | "/admin/previews") {
+        let operation =
+            expiring_access::respond(request, task_state, audit, path == "/admin/previews");
+        return match command_centre {
+            Some(host) => host.scope(operation).await,
+            None => operation.await,
+        };
+    }
     if method == Method::GET && path == "/admin/runtime-identity" {
         let Some(instance_id) = instance_id else {
             return Ok(response(
@@ -1098,17 +1135,67 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                     json!({"error":"work runtime unavailable"}),
                 ));
             };
-            let Some(encoded) = request
+            let query: std::collections::BTreeMap<_, _> = request
                 .uri()
                 .query()
-                .and_then(|q| q.strip_prefix("work_id="))
-            else {
+                .unwrap_or("")
+                .split('&')
+                .filter_map(|field| field.split_once('='))
+                .collect();
+            let timeline = query.get("timeline") == Some(&"true");
+            let applicability = query.get("applicability") == Some(&"true");
+            let summaries = query.get("timeline_summaries") == Some(&"true");
+            let report = query.get("factory_report") == Some(&"true");
+            let batch = if let Some(ids) = query.get("timeline_ids") {
+                let ids = services::decode_name(ids)?;
+                match serde_json::from_str::<Vec<String>>(&ids) {
+                    Ok(ids)
+                        if !ids.is_empty()
+                            && ids.len() <= 10
+                            && ids.iter().all(|id| !id.is_empty() && id.len() <= 256) =>
+                    {
+                        Some(ids)
+                    }
+                    _ => {
+                        return Ok(response(
+                            StatusCode::BAD_REQUEST,
+                            json!({"error":"expected 1..10 exact work IDs"}),
+                        ));
+                    }
+                }
+            } else {
+                None
+            };
+            let after = services::decode_name(query.get("after").copied().unwrap_or(""))?;
+            let limit = match query.get("limit").copied().unwrap_or("50").parse::<usize>() {
+                Ok(limit) => limit,
+                Err(_) => {
+                    return Ok(response(
+                        StatusCode::BAD_REQUEST,
+                        json!({"error":"invalid timeline limit"}),
+                    ));
+                }
+            };
+            let id = query
+                .get("work_id")
+                .map(|encoded| services::decode_name(encoded))
+                .transpose()?;
+            if applicability && (id.is_none() || timeline || batch.is_some()) {
+                return Ok(response(
+                    StatusCode::BAD_REQUEST,
+                    json!({"error":"applicability requires a single current work_id and excludes timeline views"}),
+                ));
+            }
+            if timeline && id.is_none() {
                 return Ok(response(
                     StatusCode::BAD_REQUEST,
                     json!({"error":"work_id query required"}),
                 ));
-            };
-            let id = services::decode_name(encoded)?;
+            }
+            let filter = query
+                .get("state")
+                .map(|encoded| services::decode_name(encoded))
+                .transpose()?;
             let room = services::decode_name(room)?;
             let (root, policy) = {
                 let active = state.read().map_err(|_| Error::ServiceMutation)?;
@@ -1126,13 +1213,88 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             let result = tokio::task::spawn_blocking(move || {
                 let mut conn = crate::coord_rooms::open(&root)
                     .map_err(|e| crate::coord_rooms::work::WorkError(503, e.to_string()))?;
-                crate::coord_rooms::work::read_with_policy(
-                    &mut conn,
-                    &room,
-                    crate::coord_rooms::work::Actor::Operator,
-                    &id,
-                    policy.as_deref(),
-                )
+                if let Some(ids) = batch {
+                    if !(1..=200).contains(&limit) || ids.len() * limit > 200 {
+                        return Err(crate::coord_rooms::work::WorkError(
+                            400,
+                            "expected at most 200 requested events across the batch".into(),
+                        ));
+                    }
+                    let mut items = Vec::with_capacity(ids.len());
+                    for id in ids {
+                        let read = crate::coord_rooms::work::timeline::read(
+                            &mut conn,
+                            &room,
+                            crate::coord_rooms::work::Actor::Operator,
+                            &id,
+                            safeyolo_coord_timeline::PageOptions {
+                                after: "",
+                                limit,
+                                stale: false,
+                            },
+                            policy.as_deref(),
+                        );
+                        items.push(match read {
+                            Ok(value) => json!({"work_id":id,"timeline":value}),
+                            Err(error) => json!({"work_id":id,"status":error.0,"error":error.1}),
+                        });
+                    }
+                    Ok(json!({"items":items}))
+                } else if id.is_none() {
+                    let mut page = crate::coord_rooms::work::list(
+                        &mut conn,
+                        &room,
+                        crate::coord_rooms::work::Actor::Operator,
+                        &after,
+                        limit,
+                        filter.as_deref(),
+                    )?;
+                    if report {
+                        page["supports_timeline_batch"] = true.into();
+                    }
+                    if summaries {
+                        for work in page["items"].as_array_mut().expect("work page") {
+                            let id = work["work_id"].as_str().expect("canonical work ID");
+                            if let Ok(summary) = crate::coord_rooms::work::timeline::list_summary(
+                                &mut conn,
+                                &room,
+                                id,
+                                policy.as_deref(),
+                            ) {
+                                work["timeline_summary"] = summary;
+                            }
+                        }
+                    }
+                    Ok(page)
+                } else if applicability {
+                    crate::coord_rooms::work::assessment::read(
+                        &mut conn,
+                        &room,
+                        crate::coord_rooms::work::Actor::Operator,
+                        id.as_deref().unwrap(),
+                    )
+                } else if timeline {
+                    crate::coord_rooms::work::timeline::read(
+                        &mut conn,
+                        &room,
+                        crate::coord_rooms::work::Actor::Operator,
+                        id.as_deref().unwrap(),
+                        safeyolo_coord_timeline::PageOptions {
+                            after: &after,
+                            limit,
+                            stale: false,
+                        },
+                        policy.as_deref(),
+                    )
+                } else {
+                    crate::coord_rooms::work::read_with_policy(
+                        &mut conn,
+                        &room,
+                        crate::coord_rooms::work::Actor::Operator,
+                        id.as_deref().unwrap(),
+                        policy.as_deref(),
+                    )
+                }
             })
             .await;
             return Ok(match result {
@@ -1270,6 +1432,26 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 Err(error) => response(StatusCode::BAD_REQUEST, json!({"error":error.to_string()})),
             },
         );
+    }
+    if *method == Method::GET && path == "/admin/credentials/provider" {
+        let Some(state) = task_state else {
+            return Ok(response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"runtime is unavailable"}),
+            ));
+        };
+        let executable = state
+            .read()
+            .map_err(|_| Error::ServiceMutation)?
+            .config
+            .native_settings
+            .as_ref()
+            .and_then(|settings| settings.onepassword_executable.clone());
+        let readiness = crate::credential_resolver::readiness(executable.as_deref()).await;
+        return Ok(response(
+            StatusCode::OK,
+            json!({"provider":"onepassword", "readiness":readiness}),
+        ));
     }
     if *method == Method::GET && path == "/admin/credentials/status" {
         let Some(state) = task_state else {
@@ -1492,6 +1674,64 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         return approvals::delegations(request, &path, policy_snapshot, task_state, service_audit)
             .await;
     }
+    if path == "/admin/commander-push" {
+        use crate::command_centre::push;
+        let Some(state) = task_state else {
+            return Ok(response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"Commander push is unavailable"}),
+            ));
+        };
+        let data = push::data(state).map_err(|_| Error::ServiceMutation)?;
+        let result = if method == Method::GET {
+            push::configuration(&data)
+        } else if method == Method::POST {
+            let value = match read_json(request).await? {
+                ParsedBody::Terminal(outcome) => return Ok(outcome),
+                ParsedBody::Value(data) => data,
+                ParsedBody::Absent => Json(Value::Null),
+            };
+            match value.0["operation"].as_str() {
+                Some("pair") => {
+                    push::pair(&data, value.0["registration_token"].as_str().unwrap_or(""))
+                        .map(|()| json!({"paired":true}))
+                }
+                Some("unpair") => {
+                    push::unpair(&data, value.0["registration_token"].as_str().unwrap_or(""))
+                        .map(|()| json!({"paired":false}))
+                }
+                Some("test") => {
+                    let id = crate::command_centre::Host::from_config(
+                        &state.read().map_err(|_| Error::ServiceMutation)?.config,
+                    )
+                    .ok()
+                    .flatten()
+                    .and_then(|host| host.instance_id().ok());
+                    match id {
+                        Some(id) => push::send(&data, &id, "test")
+                            .await
+                            .map(|()| json!({"status":"accepted_by_fcm"})),
+                        None => Err("Installed instance identity unavailable.".into()),
+                    }
+                }
+                _ => {
+                    return Ok(response(
+                        StatusCode::BAD_REQUEST,
+                        json!({"error":"Choose pair, unpair, or test."}),
+                    ));
+                }
+            }
+        } else {
+            return Ok(unsupported(method));
+        };
+        return Ok(match result {
+            Ok(value) => response(StatusCode::OK, value),
+            Err(error) => response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":error.to_string()}),
+            ),
+        });
+    }
     if method == Method::GET && path == "/admin/approvals" {
         if let (Some(writer), Some(policy)) = (audit, policy_snapshot)
             && writer.approvals_enabled()
@@ -1500,32 +1740,17 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             // copying its expanded host lists into each listing worker.
             let (writer, policy, state) = (writer.clone(), Arc::clone(policy), task_state.cloned());
             return tokio::task::spawn_blocking(move || {
-                let records = match writer.approvals().list() {
-                    Ok(records) => records,
-                    Err(error) => {
-                        return Ok(response(
-                            StatusCode::SERVICE_UNAVAILABLE,
-                            json!({"error":error.to_string()}),
-                        ));
-                    }
-                };
                 let mut views = Vec::new();
-                for record in records {
-                    match crate::approvals::pending::current_view(
-                        &writer,
-                        &policy,
-                        &record,
-                        state.as_ref(),
-                    ) {
-                        Ok(view) if view["status"] == "pending" => views.push(view),
-                        Ok(_) => {}
-                        Err(error) => {
-                            return Ok(response(
-                                StatusCode::SERVICE_UNAVAILABLE,
-                                json!({"error":error.to_string()}),
-                            ));
-                        }
-                    }
+                if let Err(error) = writer.approvals().for_each_pending_view(
+                    &writer,
+                    &policy,
+                    state.as_ref(),
+                    |view| views.push(view),
+                ) {
+                    return Ok(response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        json!({"error":error.to_string()}),
+                    ));
                 }
                 Ok(response(StatusCode::OK, json!({"approvals":views})))
             })
@@ -1687,11 +1912,18 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             }
             Some(parameters)
         };
+        if method == Method::POST && task_state.is_none() {
+            return Ok(response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"Active agent registry unavailable"}),
+            ));
+        }
         let publication = async {
             match method {
                 Method::GET => Ok(crate::desktop_present::web::list(agent_id).await),
                 Method::POST => {
                     crate::desktop_present::web::present(
+                        task_state.unwrap(),
                         agent_id,
                         parameters.as_ref().unwrap(),
                         None,
@@ -1776,7 +2008,16 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 ));
             }
         };
-        let presentation = crate::desktop_present::present(agent_id.to_owned(), standalone);
+        let Some(state) = task_state else {
+            return Ok(desktop_failure(
+                agent_id,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "agent_registry_unavailable",
+                "Active agent registry unavailable",
+                approval_request_id.as_deref(),
+            ));
+        };
+        let presentation = crate::desktop_present::present(state, agent_id.to_owned(), standalone);
         let result = match match command_centre {
             Some(host) => host.scope(presentation).await,
             None => presentation.await,
@@ -1969,6 +2210,62 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             });
         }
         return Ok(get_baseline(policy, policy_path).await);
+    }
+    if method == Method::GET
+        && let Some(name) = path.strip_prefix("/admin/project/")
+    {
+        let Ok(name) = percent_encoding::percent_decode_str(name).decode_utf8() else {
+            return Ok(response(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"project name must be UTF-8"}),
+            ));
+        };
+        let (Some(state), Some(writer)) = (task_state, audit) else {
+            return Ok(response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"project policy owner unavailable"}),
+            ));
+        };
+        let (state, writer, name) = (state.clone(), writer.clone(), name.into_owned());
+        return tokio::task::spawn_blocking(move || {
+            Ok(
+                match crate::approvals::pending::policy_change::show_project(&state, &writer, &name)
+                {
+                    Ok(view) => response(StatusCode::OK, view),
+                    Err(error) => {
+                        response(StatusCode::CONFLICT, json!({"error":error.to_string()}))
+                    }
+                },
+            )
+        })
+        .await
+        .map_err(|_| Error::ServiceMutation)?;
+    }
+    if method == Method::POST && path == "/admin/project/review" {
+        let data = match read_json(request).await? {
+            ParsedBody::Value(data) => data.0.clone(),
+            ParsedBody::Terminal(outcome) => return Ok(outcome),
+            ParsedBody::Absent => Value::Null,
+        };
+        let Ok(input) = serde_json::from_value::<crate::project::AdoptionRequest>(data) else {
+            return Ok(response(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"supply operation_id and a resolved project candidate with explicit deployment selections"}),
+            ));
+        };
+        let (Some(state), Some(writer), Some(owner)) = (task_state, audit, service_audit) else {
+            return Ok(response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"project policy owner unavailable"}),
+            ));
+        };
+        let (state, writer) = (state.clone(), writer.clone());
+        return owner.mutation_owner.spawn_blocking(move || {
+            Ok(match crate::approvals::pending::policy_change::prepare_project(&state, &writer, &input) {
+                Ok(view) => response(StatusCode::OK, view),
+                Err(error) => response(StatusCode::CONFLICT, json!({"error":error.to_string(),"next_action":"inspect the original operation_id through approvals show before retrying; no project effect was replayed"})),
+            })
+        }).await?.await.map_err(|_|Error::ServiceMutation)?;
     }
     if method == Method::POST && path == "/admin/policy/restore" {
         let data = match read_json(request).await? {
@@ -2341,11 +2638,36 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             };
             let state = state.clone();
             let source = zeroize::Zeroizing::new(source.to_owned());
+            let expected_source = match data.0.get("expected_source") {
+                None => None,
+                Some(Value::String(source)) => Some(zeroize::Zeroizing::new(source.clone())),
+                Some(_) => {
+                    return Ok(response(
+                        StatusCode::BAD_REQUEST,
+                        json!({"error":"expected_source must be a string"}),
+                    ));
+                }
+            };
+            let expected_feed = match data.0.get("expected_feed") {
+                None | Some(Value::Null) => None,
+                Some(value) => match (
+                    value["name"].as_str(),
+                    value["configuration_digest"].as_str(),
+                ) {
+                    (Some(name), Some(digest)) => Some((name.to_owned(), digest.to_owned())),
+                    _ => {
+                        return Ok(response(
+                            StatusCode::BAD_REQUEST,
+                            json!({"error":"expected_feed requires name and configuration_digest strings"}),
+                        ));
+                    }
+                },
+            };
             let writer = audit.writer.clone();
             let client_ip = zeroize::Zeroizing::new(audit.client_ip.to_owned());
             let target = zeroize::Zeroizing::new(audit.target.to_owned());
             return audit.mutation_owner.spawn_blocking(move || {
-                let mut outcome = match crate::apply_native_policy(&state, &source) {
+                let mut outcome = match crate::apply_native_policy(&state, &source, expected_source.as_ref().map(|value| value.as_str()), expected_feed.as_ref().map(|(name,digest)| (name.as_str(),digest.as_str()))) {
                     Ok(result) => {
                         let mut outcome = response(StatusCode::OK, result);
                         outcome.audit = Some(Audit::PolicyActivated);
@@ -2543,7 +2865,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         return Ok(outcome);
     }
     if method == Method::GET && path == "/admin/services" {
-        return services::catalogue(policy);
+        return services::catalogue(policy, task_state);
     }
     if method == Method::GET
         && let Some(agent) = services::agent_path(&path)
@@ -2582,11 +2904,60 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         || path == "/admin/gateway/contract-binding"
         || path.starts_with("/admin/gateway/grants/")
     {
-        return gateway::respond(request, &path, policy, service_audit.as_ref()).await;
+        return gateway::respond(request, &path, policy, service_audit.as_ref(), task_state).await;
     }
     if path.starts_with("/admin/traffic/") {
         let path = path.to_owned();
         return traffic::respond(request, &path, view).await;
+    }
+    if method == Method::GET && path == "/admin/resources" {
+        let Some(state) = task_state else {
+            return Ok(response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"resource runtime unavailable"}),
+            ));
+        };
+        let deep = request
+            .uri()
+            .query()
+            .is_some_and(|q| q.split('&').any(|p| p == "deep=true"));
+        let query = request.uri().query().unwrap_or("");
+        let offset = query
+            .split('&')
+            .find_map(|p| p.strip_prefix("offset="))
+            .unwrap_or("0")
+            .parse::<usize>();
+        let Ok(offset) = offset else {
+            return Ok(response(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"resource offset must be a nonnegative integer"}),
+            ));
+        };
+        let stream = query
+            .split('&')
+            .find_map(|p| p.strip_prefix("stream="))
+            .map(|s| {
+                percent_encoding::percent_decode_str(s)
+                    .decode_utf8()
+                    .map(|s| s.into_owned())
+            })
+            .transpose();
+        let Ok(stream) = stream else {
+            return Ok(response(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"resource stream must be UTF-8"}),
+            ));
+        };
+        return Ok(
+            match crate::operator_stats::resources::report(state, None, deep, offset, stream).await
+            {
+                Ok(value) => response(StatusCode::OK, value),
+                Err(_) => response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    json!({"status":"unavailable","error":"resource collection unavailable"}),
+                ),
+            },
+        );
     }
     if method == Method::GET
         && path == "/stats"
@@ -2600,7 +2971,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             .await
             .map_err(|_| Error::StatsReporting)?
             .render_json(true)
-            .map_err(|error| Error::CircuitOperation(error.kind()))?;
+            .map_err(|error| Error::CircuitOperation(error.kind().into()))?;
         return Ok(encoded(StatusCode::OK, "application/json", body, false));
     }
     if method == Method::POST && path == "/admin/circuit-breaker/reset" {

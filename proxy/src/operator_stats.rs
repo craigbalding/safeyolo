@@ -5,6 +5,8 @@ use crate::{Runtime, circuits::CircuitValue, policy::Policy, tasks::Registry};
 use serde_json::json;
 
 mod allocator;
+pub(crate) mod process;
+pub(crate) mod resources;
 
 pub(crate) fn document(runtime: &Runtime, allocator: bool) -> CircuitValue {
     document_with_memory(

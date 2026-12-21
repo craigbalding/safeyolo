@@ -23,7 +23,7 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
                     runtime = Some(value.as_str());
                 }
             }
-            _ => return Err("usage: observations [--instance ID] [--runtime ID] [--details] [--json]; measurements cover the whole runtime".into()),
+            _ => return Err(crate::cli_spec::usage::OBSERVATIONS.into()),
         }
     }
     let config_path = host_platform::config_path();
@@ -105,7 +105,9 @@ fn report(
                 .into(),
         );
     }
-    Ok(json!({"scope":SCOPE,"source":source,"observations":observations}))
+    Ok(
+        json!({"scope":SCOPE,"source":source,"observations":observations,"request_count":stats["memory-monitor"]["total_flows"],"connection_count":stats["memory-monitor"]["active_connections"]}),
+    )
 }
 
 fn counters(value: &Value) {
@@ -118,19 +120,57 @@ fn counters(value: &Value) {
 
 fn show(report: &Value, details: bool) -> Result<(), Error> {
     let source = &report["source"];
-    println!(
-        "Observation measurements\nConfig: {}\nInstance: {}\nRuntime: {}",
-        safe(text(&source["config"])),
-        safe(text(&source["instance_id"])),
-        safe(text(&source["runtime_id"]))
-    );
-    println!(
-        "Scope: current runtime aggregates across all agents, requests and connections.\nReload preserves measurements; restart resets the namespace and counters.\nCounters are sampled while traffic continues; canonical measurement can lag attempted observations."
-    );
     if !details {
-        show_summary(report);
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "observations",
+                "summary",
+                &[
+                    (
+                        "requests",
+                        &crate::operator_output::text(&report["request_count"])
+                    ),
+                    (
+                        "connections",
+                        &crate::operator_output::text(&report["connection_count"])
+                    ),
+                    (
+                        "loss",
+                        &if let Some(count) =
+                            report["observations"]["observation_gap_ranges_total"].as_u64()
+                        {
+                            crate::cli_spec::template(
+                                "observations",
+                                "observed",
+                                &[("value", &count.to_string())],
+                            )
+                        } else {
+                            "unavailable".into()
+                        }
+                    )
+                ]
+            )
+        );
         return Ok(());
     }
+    println!(
+        "{}",
+        crate::cli_spec::template(
+            "observations",
+            "namespace",
+            &[
+                (
+                    "instance",
+                    &crate::operator_output::text(&source["instance_id"])
+                ),
+                (
+                    "runtime",
+                    &crate::operator_output::text(&source["runtime_id"])
+                )
+            ]
+        )
+    );
     println!(
         "Queue limits: {}\nPayload capture layers: {}\nCapture availability: {}\nWire source active: {}",
         context_json(&source["queue_limits"])?,
@@ -201,95 +241,4 @@ fn show(report: &Value, details: bool) -> Result<(), Error> {
         }
     }
     Ok(())
-}
-
-fn show_summary(report: &Value) {
-    use crate::operator_output::{rows, text};
-
-    let source = &report["source"];
-    let observations = &report["observations"];
-    let payload = source["payload_layers"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(text)
-        .collect::<Vec<_>>();
-    println!(
-        "Capture: {}; payload layers: {}; wire source active: {}",
-        text(&source["capture"]["state"]),
-        if payload.is_empty() {
-            "none".into()
-        } else {
-            payload.join(", ")
-        },
-        text(&source["wire_source_active"]),
-    );
-    if let Some(outputs) = source["capture"]["outputs"].as_object() {
-        for (name, output) in outputs {
-            println!(
-                "Capture {}: configured {}; subscribed {}",
-                safe(name),
-                text(&output["configured"]),
-                text(&output["subscribed"])
-            );
-        }
-    }
-    println!(
-        "Queue limits: {} items / {} bytes",
-        text(&source["queue_limits"]["items"]),
-        text(&source["queue_limits"]["bytes"])
-    );
-    for (name, values, columns) in [
-        (
-            "Observation admission",
-            &observations["layers"],
-            &[
-                ("LAYER", "name"),
-                ("ATTEMPTED", "observations_total"),
-                ("DROPPED", "observation_bus_dropped_total"),
-                ("METADATA BYTES", "observation_metadata_bytes_total"),
-                ("PAYLOAD BYTES", "observation_payload_bytes_total"),
-            ][..],
-        ),
-        (
-            "Output delivery (separate from admission)",
-            &observations["sinks"],
-            &[
-                ("OUTPUT", "name"),
-                ("BYTES", "sink_bytes_total"),
-                ("DROPPED", "sink_dropped_observations_total"),
-                ("ERRORS", "sink_errors_total"),
-                ("DISCONNECTS", "sink_disconnects_total"),
-            ][..],
-        ),
-    ] {
-        println!("\n{name}");
-        let values = values
-            .as_object()
-            .unwrap()
-            .iter()
-            .map(|(name, counters)| {
-                let mut row = json!({"name":name});
-                for (_, key) in &columns[1..] {
-                    row[*key] = counters[*key].clone();
-                }
-                row
-            })
-            .collect::<Vec<_>>();
-        rows(&values, columns);
-    }
-    println!(
-        "Loss: {} recorded gap ranges; {} exhausted sequences",
-        text(&observations["observation_gap_ranges_total"]),
-        text(&observations["observation_sequence_exhausted_total"])
-    );
-    let loss = &observations["behaviour"]["observation_loss_total"];
-    println!(
-        "Metrics loss: {} canonical admission unavailable; {} accounting capacity",
-        text(&loss["canonical_admission_unavailable"]),
-        text(&loss["metrics_accounting_capacity"])
-    );
-    println!(
-        "Zero counters do not establish availability or complete delivery. Layer counts and bytes overlap.\nUse --details for wire counters, consumer metadata, loss reasons and transport histograms; --json for complete records."
-    );
 }

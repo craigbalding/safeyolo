@@ -2,7 +2,9 @@
 
 Use the source-drift check to identify changes that need review. A clean result
 means that the checker detected no drift against the selected trusted snapshot.
-It does not establish complete security coverage or operator approval. Use the
+It does not establish complete security coverage or operator approval. See the
+[assurance approach](assurance-approach.md) for the v1 maintainer commitment
+and planned independent-tool programme, and use the
 [security testing design](security-testing-design.md) for containment procedures
 and actual-platform evidence limits.
 
@@ -12,23 +14,21 @@ symbols. After parsing source, the checker resolves those symbols. It qualifies
 same-named Rust methods by their inherent implementation type and reports stale
 or duplicate symbols instead of silently dropping them.
 
-The [checked-in snapshot](../tools/assurance/accepted.json) binds the independently
-accepted map, workflow and acceptance-tool lock listed below. Only those three
-control hashes were corrected. The product source revision, extracted functions,
-operations and dependency/build input baseline remain unchanged. The map still
-contains symbols for removed Python runtime files. The snapshot's
-`source_revision` identifies its extraction input; it does not track current
-master. These limits prevent treating the retained snapshot as current product
-acceptance. The checker continues to report source drift and stale symbols;
-they must not be waived by generating another snapshot.
+The [checked-in snapshot](../tools/assurance/accepted.json) binds the trusted
+checker and the independently accepted map, workflow and acceptance-tool lock
+listed below, re-baselined to `master` after reconciling the removed Python CLI
+and refactored Rust symbols in [docs/assurance-map.toml](assurance-map.toml).
+The snapshot's `source_revision` records its extraction input; subsequent PRs
+drift only on actual changes after that accepted baseline.
 
-| Corrected control | Exact accepted input and independent acceptance |
+| Control | Bound source and review |
 | --- | --- |
+| Checker | [Rust source and build-input selector](../tools/assurance/check.py), including the moved guest OCI library and its Cargo manifest under [#1944](https://github.com/craigbalding/safeyolo/issues/1944) |
 | Map | [PR #1366 at ce6fbf06](https://github.com/craigbalding/safeyolo/pull/1366/commits/ce6fbf06bd47921b87f02637cd4c726937f7c851), [parser repair acceptance](https://github.com/craigbalding/safeyolo/issues/1365#issuecomment-6584281948); the preceding library inventory has [PR #1295 acceptance](https://github.com/craigbalding/safeyolo/issues/856#issuecomment-6497525151) |
 | Workflow | [PR #1078 at 4b0a6a0a](https://github.com/craigbalding/safeyolo/pull/1078/commits/4b0a6a0a76af168cb7036f5c2abb2acbd7164eb2), [artifact action acceptance](https://github.com/craigbalding/safeyolo/issues/1077#issuecomment-6216983788) |
-| Tool lock | [PR #1703 merged as 1bc166a9](https://github.com/craigbalding/safeyolo/commit/1bc166a9b8001dffd2b365dc7637bcb3b10b43d0), including the wcmatch security repair and the [trusted PyYAML input from PR #1586](https://github.com/craigbalding/safeyolo/pull/1586) |
+| Tool lock | [PR #1853 lockfile at 7607eb1a](https://github.com/craigbalding/safeyolo/blob/7607eb1a0865d8ddf9bf17f6bcc6ade4e15153b5/tools/acceptance/uv.lock), filelock 4.3.0 with [independent frozen-environment and cache/lock proof](https://github.com/craigbalding/safeyolo/pull/1853#issuecomment-7426375037); retains [PR #1703's wcmatch security repair](https://github.com/craigbalding/safeyolo/commit/1bc166a9b8001dffd2b365dc7637bcb3b10b43d0) and the [trusted PyYAML input from PR #1586](https://github.com/craigbalding/safeyolo/pull/1586) |
 
-Each corrected hash identifies the exact file bytes at its accepted commit.
+Each control hash identifies the exact bytes of its bound file.
 This control-pin correction does not promote the product baseline. Wider
 [#837](https://github.com/craigbalding/safeyolo/issues/837)
 and [#838](https://github.com/craigbalding/safeyolo/issues/838) work remains deferred.
@@ -47,7 +47,7 @@ Policy decisions use the loaded native runtime.
 | Interception TLS | [CA creation and configuration](../proxy/src/bin/safeyolo.rs), [configuration loading](../proxy/src/native_config.rs), [CA load and leaf issuance](../proxy/src/tls.rs), [CONNECT handshake](../proxy/src/http.rs) |
 | Credentials | [vault](../proxy/src/credentials.rs), [gateway injection](../proxy/src/credential_injection.rs), [grant check](../proxy/src/grants.rs) |
 | Provider services | [gateway selection](../proxy/src/services.rs), [provider admission](../proxy/src/http.rs), [Rust stream](../proxy/src/provider_stream.rs), [guest port transport](../proxy/src/host_platform.rs) |
-| Management and evidence | [Admin authentication](../proxy/src/admin_api.rs), [Agent API](../proxy/src/agent_api.rs), [flow store](../proxy/src/flow_store.rs), [export](../proxy/src/traffic_view.rs) |
+| Management and evidence | [Admin authentication](../proxy/src/admin_api.rs), [Agent API](../proxy/src/agent_api.rs), [flow store](../proxy/src/flow_store/lib.rs), [export](../proxy/src/traffic_view.rs) |
 | Policy publication | [load](../proxy/src/policy_runtime.rs), [durable writer](../proxy/src/approvals.rs), [runtime swap](../proxy/src/lib.rs) |
 | External effects | [forwarding and response handoff](../proxy/src/http.rs), [tunnel](../proxy/src/tunnels.rs), [WebSocket](../proxy/src/websocket.rs) |
 | Other sinks and launch | [native proxy launcher](../proxy/src/host_commands.rs), [desktop presenter](../proxy/src/desktop_present.rs), [coord client](../proxy/src/agent_api/coord.rs) |
@@ -66,9 +66,9 @@ missing tool, unparsed file or reduced extraction scope cannot produce a clean
 result. The output is JSON and a Markdown delta. A finding means review is
 needed; it does not prove a vulnerability.
 
-The checker selects Rust source in `proxy/src`, Python source under
-`cli/src/safeyolo`, and `pdp` if present. Those Python directories are scanner
-inputs, not evidence of a shipped Python CLI. See the
+The checker selects Rust source in `proxy/src` and `proxy/python-json/src`,
+Python source under `cli/src/safeyolo`, and `pdp` if present. Those Python
+directories are scanner inputs, not evidence of a shipped Python CLI. See the
 [dependency boundaries](security-verification.md#dependency-trust).
 The checker also covers the Cargo manifest and lockfile, vendored patches,
 embedded proxy data, Rust toolchain, Python lock, installer, Linux rootfs
@@ -144,14 +144,43 @@ snapshot. Craig must review the exact source and delta before promoting a
 snapshot into the trusted base. A proposed file or successful local check does
 not approve that change or establish a new baseline.
 
+## Review an assurance map change
+
+Craig remains accountable for security controls. He delegates the analysis
+and sign-off for changes to `docs/assurance-map.toml` to Lens. Lens's sign-off
+also covers updating only `map_sha256` in `tools/assurance/accepted.json`
+to match the map in the same pull request (PR). Craig retains security policy
+decisions and approval of changes to the accepted source and operation
+baseline, including promotion of a new trusted snapshot.
+
+Before accepting a PR that changes the map, Lens must record its assessment
+in its independent review of the exact PR commit.
+
+- Name the author of the change, the affected control and the specific reason
+  the map entry changed.
+- Explain what Lens checked in the implementation, tests or existing controls,
+  and whether the edit weakens a control, hides a gap in coverage or duplicates
+  another control. Refer to the evidence that supports the finding.
+- State whether Lens approves the map change. If a security policy decision is
+  needed, refer it to Craig before signing off.
+
+Before merging, Relay must verify that the explanation and explicit approval
+come from Lens in the factory review record and cover the current PR head.
+Keep the PR open if either is missing or stale. If the head changes, Lens can
+reuse its findings, check the delta and sign off on the new head. The existing
+PR or issue review link gives Sylab a source for the health update.
+
 ## Current enforcement boundary
 
-[The PR workflow](../.github/workflows/proxy-assurance.yml) checks the exact
-candidate head with base-revision controls and publishes both reports.
-Candidate changes to the checker, rules, map, snapshot, Semgrep ignore file,
-acceptance-tool inputs, workflow files or assurance tests are proposed control
-changes. The job reads those controls from the base checkout. It never executes
-candidate source, dependencies or build scripts. It requests only
+[The PR workflow](../.github/workflows/proxy-assurance.yml) compares the exact
+base and candidate trees. A complete change to regular site publication files
+can skip proxy drift analysis. Classified changes that affect other inputs use
+the base-revision controls and publish both reports. An incomplete comparison
+or an unclassified input fails before analysis. Candidate changes to the
+checker, rules, map, snapshot, Semgrep ignore file, acceptance-tool inputs,
+workflow files or assurance tests are proposed control changes. The job reads
+those controls from the base checkout. It never executes candidate source,
+dependencies or build scripts. It requests only
 `contents: read` and no approval or release credentials.
 
 The workflow and [CODEOWNERS](../.github/CODEOWNERS) files alone do not enforce
@@ -159,8 +188,35 @@ an independently approved merge gate. Inspect effective repository rules and
 the required-check principal before relying on approval separation. A workflow
 can reuse another job's check name, and an author's own pull-request approval
 does not establish independent approval. Operator authority selects and
-promotes trusted controls. This documentation does not enable an assurance
-gate or change release acceptance.
+promotes trusted controls. This documentation does not enable a GitHub
+assurance gate or change release acceptance.
+
+## Assurance map checksum
+
+The [checksum workflow](../.github/workflows/assurance-map-checksum.yml) uses
+`pull_request_target` so the default branch supplies the invocation. The
+verifier comes from the commit that supplied the trusted workflow. An existing
+PR's recorded base can predate the verifier. Candidate changes cannot select a
+different verifier in that run. The job fetches the exact PR head without
+checking it out. It reads `docs/assurance-map.toml` and
+`tools/assurance/accepted.json` as Git data from that same head.
+
+When either file differs from the base, the job compares the map's SHA-256
+with `map_sha256`. The log identifies the base and head and prints both values.
+A mismatch, missing file or unreadable checksum fails the job. A PR that
+changes neither file receives a successful unchanged result. The job requests
+only `contents: read`; it executes no candidate code or dependencies.
+
+Repository setup must permit this workflow's `pull_request_target` event and
+require **Assurance map checksum** from GitHub Actions in the rules for
+`master`. Adding the workflow file alone does not activate a merge requirement.
+Verify the effective rule and exact-head run before relying on enforcement.
+Do not substitute a candidate-controlled job with the same name.
+
+Passing this check establishes checksum agreement only. Lens must separately
+explain and approve a map change for the current PR head. Relay verifies that
+review before merging. Changes to the accepted source and operation baseline
+still require Craig's approval.
 
 ## Blackbox assurance change notices
 

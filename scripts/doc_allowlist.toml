@@ -58,6 +58,7 @@ user_facing_docs = [
     "docs/federation-setup.md",
     "docs/settings.md",
     "docs/policy-feeds.md",
+    "docs/policy-setup.md",
     "docs/signals.md",
     "docs/operator-guide.md",
     "docs/operator-interaction-contract.md",
@@ -69,6 +70,7 @@ user_facing_docs = [
     "docs/networking-vsock-uds.md",
     "docs/agent-roles/independent-reviewer.md",
     "docs/agent-roles/issue-owner.md",
+    "docs/assurance-approach.md",
     "docs/codex-coord-supervisor.md",
     "docs/harness-attention.md",
     "docs/coord-completion-notes.md",
@@ -84,6 +86,7 @@ user_facing_docs = [
     "docs/factories.md",
     "docs/factories/backlog-coordinator.md",
     "docs/factories/backlog-native-adoption.md",
+    "docs/factories/backlog-native/github-access.md",
     "docs/factories/backlog-native/coordinator.md",
     "docs/factories/backlog-native/owner.md",
     "docs/factories/backlog-native/reviewer.md",
@@ -94,6 +97,7 @@ user_facing_docs = [
 # Skill reference files shipped into agent sandboxes. Globs expanded at
 # load time; new references/*.md files get automatic coverage.
 skill_files = [
+    "cli/src/safeyolo/agent_context/skills/human-acceptance/SKILL.md",
     "cli/src/safeyolo/agent_context/skills/operator-ux/SKILL.md",
     "cli/src/safeyolo/agent_context/skills/harness-authoring/SKILL.md",
     "cli/src/safeyolo/agent_context/skills/harness-authoring/references/*.md",

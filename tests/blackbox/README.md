@@ -884,8 +884,10 @@ python3 -I -B ubuntu_onboarding.py --host OWNED_HOSTNAME --platform linux-amd64 
 The observer uses bootstrap `45d8853a` and public host release
 `host-c5ce76019b6c997e282ab05cea0212b492e945d2`. It counts the displayed normal-path
 prose and setup consent, then forwards ordinary foreground input. Complete any
-vendor display choice. For a pending request, use Ctrl-b then d, `a`, the current
-request number and the displayed scope before entering `approve`. Press Enter
+vendor display choice. With default tmux bindings, Ctrl-b then d returns to
+host controls. If you launched from an existing tmux session, press Ctrl-b
+twice then d instead. For a pending request, use `a`, the current request
+number and the displayed scope before entering `approve`. Press Enter
 to leave the picker, then Enter to return to the agent. These are interactions
 in the same product command. Do not use another CLI to inject policy or grants.
 
@@ -1065,7 +1067,7 @@ circuit before operator reset and avoid resurrecting it afterward; retain
 catalogue, policy, grants and scoped host/service revocations; preserve Coord
 messages/attention and the provider-owned lease snapshot; the fresh process must report unknown lease state without inventing held ownership.
 The same sequence checks stored OAuth refresh/use, trusted upstream TLS, stable CA/HMAC identity,
-0600 private state and process-local task reset. Each process, listener, NATS
+0600 private state, and task policy restoration and explicit clearance. Each process, listener, NATS
 server and owned origin must stop. The historical cross-backend executor was
 retired after [Lens verified the Linux replacement](https://github.com/craigbalding/safeyolo/issues/320#issuecomment-5951336164).
 Current macOS package and guest replacements still need their own observations

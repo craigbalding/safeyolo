@@ -153,12 +153,13 @@ printf -v command '%q ' "$VZ_PYTHON" -I -B "$trusted/tests/blackbox/harness/maco
 "${ssh_command[@]}" "$command" > "$attempt/process-check-private.json" 2> "$attempt/process-check-private.log"
 check_ports > "$attempt/port-check-private.log" 2>&1
 cleanup=verified; stage=report
-for name in retained-run.json selection.json installed-inputs.json guest/installed-sections.json; do
+report_paths=$("$python" "$publisher" report-paths --lane vz)
+while IFS= read -r name; do
     mkdir -p "$attempt/reports/$(dirname "$name")"
     printf -v command '%q ' "$VZ_PYTHON" -I -B -c \
         'import os,stat,sys; fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK); info=os.fstat(fd); assert stat.S_ISREG(info.st_mode) and info.st_size<=8388608; data=os.read(fd,8388609); assert len(data)<=8388608; sys.stdout.buffer.write(data)' \
         "$work/reports/$name"
     "${ssh_command[@]}" "$command" > "$attempt/reports/$name" 2> "$attempt/fetch-private.log"
-done
+done <<< "$report_paths"
 stage=complete
 exit "$status"

@@ -22,6 +22,7 @@ impl Delivery {
         if !client.owner.explicit_directory {
             return None;
         }
+        let client = Arc::new(client.with_runtime(Some(&runtime)));
         let (stop, mut stopped) = watch::channel(false);
         let task = tokio::spawn(async move {
             let mut workers = tokio::task::JoinSet::new();
@@ -42,7 +43,7 @@ impl Delivery {
                     loop {
                         let failed = recovery.reconcile(&audit).await.is_err();
                         if failed != unavailable {
-                            eprintln!("Support canonical audit delivery {}. Saved policy and operation receipts remain authoritative; recovery never replays an operation.", if failed {"unavailable"} else {"recovered"});
+                            eprintln!("Support canonical audit delivery {}. Canonical operation receipts remain authoritative; recovery never replays an operation.", if failed {"unavailable"} else {"recovered"});
                         }
                         unavailable = failed;
                         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -151,6 +152,30 @@ pub(crate) fn diagnostics(db: &Path) -> Result<Value, crate::Error> {
     Ok(
         json!({"outbox":destinations,"observations":observations,"sqlite":{"bytes":pages*page_size,"free_pages":free_pages},"retention":"Canonical references and delivered outbox rows have no automatic pruning. Preserve the owning store; delivery is not an audit completeness guarantee."}),
     )
+}
+
+pub(super) fn resource_queue(db: &Path) -> Value {
+    if !db.exists() {
+        return json!({"status":"not_configured"});
+    }
+    let read = || -> Result<Value, crate::Error> {
+        let connection = super::open_db(db, false).map_err(|_| "Coord store unavailable")?;
+        connection.busy_timeout(Duration::from_millis(25))?;
+        // SQLite octet_length reads a column's byte length from record metadata,
+        // without materializing its payload. Bound work even during an outage.
+        let mut statement=connection.prepare("SELECT destination,count(*),sum(payload_bytes),min(created_at),sum(failed) FROM (SELECT destination,octet_length(payload_json) AS payload_bytes,created_at,last_error_class IS NOT NULL AS failed FROM coord_outbox WHERE destination IN ('audit-jsonl','attention-nats','federation-nats') AND delivered_at IS NULL LIMIT 4096) GROUP BY destination")?;
+        let rows=statement.query_map([],|row|Ok(json!({"destination":row.get::<_,String>(0)?,"pending_records":row.get::<_,i64>(1)?,"pending_payload_bytes":row.get::<_,i64>(2)?,"oldest_age_ms":row.get::<_,Option<i64>>(3)?.map(|at|super::now_ms().saturating_sub(at)),"failed_pending":row.get::<_,i64>(4)?})))?.collect::<Result<Vec<_>,_>>()?;
+        let count = rows
+            .iter()
+            .filter_map(|r| r["pending_records"].as_u64())
+            .sum::<u64>();
+        Ok(
+            json!({"status":if count>=4096 {"partial"}else{"observed"},"destinations":rows,"pending_records":count,
+            "pending_payload_bytes":rows.iter().filter_map(|r|r["pending_payload_bytes"].as_u64()).sum::<u64>(),"row_scan_limit":4096,
+            "storage":"durable SQLite backlog; payload byte lengths are not in-process memory","limits":"A capped scan is a lower bound. Queue byte/message limits are not imposed by this diagnostic."}),
+        )
+    };
+    read().unwrap_or_else(|_| json!({"status":"unavailable"}))
 }
 
 fn pending(db: &Path, destination: &str) -> Result<Vec<Pending>, CoordError> {
@@ -310,7 +335,8 @@ fn remote_hint_allowed(
     if !trusted {
         return Ok(false);
     }
-    let page = super::read_attention_feed(&db, principal, sequence - 1, 1)
+    let policy = client.current_policy().map_err(|_| "policy unavailable")?;
+    let page = super::read_attention_feed(&db, principal, sequence - 1, 1, policy.as_deref())
         .map_err(|_| "canonical attention unavailable")?;
     let Some(edge) = page
         .edges
@@ -322,12 +348,7 @@ fn remote_hint_allowed(
     if edge.kind != "operational_event" {
         return Ok(true);
     }
-    let mut policy = crate::policy::Policy::from_native_path(
-        client.policy_file.as_deref().ok_or("policy unavailable")?,
-    )?;
-    if let Some(root) = &client.instance_root {
-        policy.set_identity_root(root.clone());
-    }
+    let policy = policy.ok_or("policy unavailable")?;
     let reference = super::operational::retained(&db, &edge.object_id)
         .map_err(|_| "canonical operational reference unavailable")?;
     let instance = std::fs::read_to_string(client.owner.data_dir.join("instance_id"))?;
@@ -393,6 +414,114 @@ mod tests {
             .query_row("SELECT event_id FROM coord_outbox", [], |row| row.get(0))
             .unwrap();
         (root, CoordClient::new(None, Some(data)), id)
+    }
+
+    #[tokio::test]
+    async fn pending_remote_hint_uses_activation_and_live_peer_trust() {
+        let (root, client, _) = fixture();
+        let target = "ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let support = "ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let peer = "sy-peer";
+        let principal = crate::coord_rooms::federation::principal(peer, support);
+        let attention = "attn-cccccccccccccccccccccccccccccccc";
+        let event = "evt-dddddddddddddddddddddddddddddddd";
+        let conn = open_db(&client.owner.data_dir.join("v0.db"), true).unwrap();
+        conn.execute(
+            "INSERT INTO coord_federation_peers VALUES(?1,'fixture',1,1)",
+            [peer],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO coord_federation_agents VALUES(?1,?2,?3,'peer/support')",
+            params![principal, peer, support],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO coord_attention_feeds VALUES(?1,1)",
+            [&principal],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO coord_attention_edges VALUES(?1,1,?2,NULL,'operational_event',?3,1,0,0)",
+            params![principal, attention, event],
+        )
+        .unwrap();
+        let reference = json!({"event_id":event,"instance_id":"si-owned",
+            "target":{"name":"alice","agent_id":target},"kind":"command_exit",
+            "source":"guest_command_supervisor","source_id":"fixture","sequence":1,
+            "run_id":null,"launch_id":null,"signal_id":null,"source_time":0,"observed_at":0,
+            "expected_stop":false,"state":{}});
+        conn.execute(
+            "INSERT INTO coord_operational_references VALUES(?1,?2,0)",
+            params![event, reference.to_string()],
+        )
+        .unwrap();
+        let mut grant: crate::policy::support::Grant = serde_json::from_value(json!({
+            "instance_id":"si-owned","support":{"name":"support","agent_id":support},
+            "support_instance_id":peer,"support_peer_epoch":1,
+            "targets":[{"name":"alice","agent_id":target}],"guest_admin":false,
+            "guest_logs":[],"lifecycle":[],"notifications":["command_exit"],
+            "expires_at":null,"acknowledgment":null
+        }))
+        .unwrap();
+        grant.acknowledgment = Some(grant.revision());
+        let revoked = format!("[agents.alice]\nagent_id='{target}'\n");
+        let mut document = revoked.parse::<toml_edit::DocumentMut>().unwrap();
+        document["support_grants"]["peer"] =
+            toml_edit::value(serde_json::to_string(&grant).unwrap());
+        let source = document.to_string();
+        let path = root.path().join("policy.toml");
+        fs::write(&path, &source).unwrap();
+        let mut config: crate::Config = serde_json::from_value(json!({
+            "native_product":true,"policy_file":path,"data_dir":root.path().join("data"),
+            "listeners":[],"admin_port":0,"audit_log_path":root.path().join("audit.jsonl"),
+            "readiness_file":root.path().join("ready.json"),
+            "flow_store_enabled":false,"circuit_breaker_enabled":false
+        }))
+        .unwrap();
+        config.native_config_dir = Some(root.path().to_owned());
+        let mut proxy = crate::Proxy::start(config).await.unwrap();
+        let client = proxy
+            .runtime
+            .read()
+            .unwrap()
+            .coord
+            .with_runtime(Some(&proxy.runtime));
+        assert!(remote_hint_allowed(&client, peer, &principal, attention, 1).unwrap());
+        fs::write(&path, "{").unwrap();
+        assert!(proxy.reload_policy_if_changed().await.is_err());
+        assert!(remote_hint_allowed(&client, peer, &principal, attention, 1).unwrap());
+        fs::write(&path, &revoked).unwrap();
+        assert!(remote_hint_allowed(&client, peer, &principal, attention, 1).unwrap());
+        assert!(proxy.reload_policy_if_changed().await.unwrap());
+        assert!(!remote_hint_allowed(&client, peer, &principal, attention, 1).unwrap());
+        fs::write(&path, &source).unwrap();
+        assert!(proxy.reload_policy_if_changed().await.unwrap());
+        assert!(remote_hint_allowed(&client, peer, &principal, attention, 1).unwrap());
+        conn.execute(
+            "UPDATE coord_federation_peers SET enabled=0 WHERE instance_id=?1",
+            [peer],
+        )
+        .unwrap();
+        assert!(!remote_hint_allowed(&client, peer, &principal, attention, 1).unwrap());
+        proxy.shutdown().await;
+    }
+
+    #[test]
+    fn resource_queue_reports_utf8_bytes_and_excludes_delivered_payloads() {
+        let (_root, client, _) = fixture();
+        let db = open_db(&client.owner.data_dir.join("v0.db"), true).unwrap();
+        db.execute("UPDATE coord_outbox SET delivered_at=1", [])
+            .unwrap();
+        db.execute("INSERT INTO coord_outbox(event_id,destination,event_type,payload_json,created_at) VALUES('resource-test','audit-jsonl','ops.resource_condition',?1,0)",["é"]).unwrap();
+        let report = client.resource_queues();
+        assert_eq!(report["status"], "observed");
+        assert_eq!(report["pending_records"], 1);
+        assert_eq!(report["pending_payload_bytes"], 2);
+        assert!(!report.to_string().contains('é'));
+        db.execute("UPDATE coord_outbox SET delivered_at=1", [])
+            .unwrap();
+        assert_eq!(client.resource_queues()["pending_payload_bytes"], 0);
     }
 
     #[tokio::test]

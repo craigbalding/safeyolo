@@ -9,6 +9,7 @@ use crate::approvals::pending;
 struct Resolution {
     decision: network_action::Decision,
     option: Option<String>,
+    expected_selection_revision: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -166,7 +167,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         let result = if let Some(input) = selected {
             network_action::share_reads(&state, &writer, &id, &input.helper, &input.helper_id)
         } else if let Some(input) = resolution {
-            match pending::resolve(&state, &writer, &id, input.decision, input.option.as_deref()) {
+            match pending::resolve(&state, &writer, &id, input.decision, input.option.as_deref(), input.expected_selection_revision.as_deref()) {
                 Ok(Some(result)) => Ok(result),
                 Ok(None) if id.starts_with("apr-") => Ok((404, json!({"error":"approval unavailable"}))),
                 Ok(None) => Ok((404, json!({"error":"durable approval unavailable; make a new request or use explicit policy controls"}))),
@@ -539,7 +540,9 @@ pub(super) async fn delegations<B: Body<Data = Bytes>>(
         } else {
             match serde_json::from_value::<crate::approvals::delegations::Proposal>(data.0.clone()) {
                 Ok(input) => crate::operator_actions::config_path(&state).map_err(|error| crate::approvals::invalid(error.to_string())).and_then(|config| tokio::runtime::Handle::current().block_on(crate::host_platform::in_config(config, async {
-                    let saved_policy = crate::peer_support::current_policy(&state).map_err(|_| crate::approvals::invalid("current authority policy unavailable"))?;
+                    // This explicit preview compares the document to be edited.
+                    // Ordinary approval reads use the published policy.
+                    let saved_policy = crate::peer_support::current_policy(&state).map_err(|_| crate::approvals::invalid("saved policy unavailable for delegation preview"))?;
                     let mut view = crate::approvals::delegations::preview(&saved_policy, &name, &input, &state)?;
                     let prepared = serde_json::from_value(view["after"].clone()).map_err(|_| crate::approvals::invalid("prepared delegation unavailable"))?;
                     let report = crate::peer_support::authority::delegation_report(&state, &input.authority, &name, &prepared).await

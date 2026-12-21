@@ -151,10 +151,21 @@ Use the existing task, configuration and evidence records; these references
 add no task store or assurance service.
 
 Keep concise setup intent alongside the task note. Guest restoration uses the
-installed package/configuration capture guidance when available; discover its
-actual capture status. Do not invent a second collector or claim missing
-restoration support. Periodic platform upgrades remain operator-owned through
-the existing CLI and its activation/recovery path.
+installed [package/configuration capture guidance](../safeyolo/references/guest-tools.md#retain-and-restore-guest-changes)
+when available; discover its actual capture status and relevant path coverage.
+On startup or resume, use that guidance to check the retained record and the
+task's actual prerequisites. Restore only what is needed within existing
+authority, verify usability and continue the retained work. Reuse working
+prerequisites at repeat startup. Report unavailable or unauthorized restoration
+and configuration conflicts as concrete blockers. Do not invent a second
+collector or claim missing restoration support.
+
+Operators remain responsible for periodic platform upgrades. Use the existing
+[host upgrade and recovery path](https://github.com/craigbalding/safeyolo/blob/master/docs/installation.md#upgrade-host-and-guest-components)
+or [guest upgrade and restart workflow](https://github.com/craigbalding/safeyolo/blob/master/docs/guest-oci.md#assess-and-maintain-installed-agents).
+A selected guest change takes effect when the affected sandbox is recreated;
+restarting only its harness does not replace the guest. Preserve the worker's
+identity, task note and useful home/workspace contents through that interruption.
 
 In the ordinary result, record actual decisions, manual steps, interruptions,
 observed active operator effort and cold/warm elapsed time to the useful

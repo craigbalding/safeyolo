@@ -210,6 +210,7 @@ impl State {
         // Coord sequences are u64. TEXT affinity preserves their decimal value
         // above i64::MAX; INTEGER affinity would coerce that text to lossy REAL.
         state.db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
+            CREATE TABLE IF NOT EXISTS expiry_warning(item_id TEXT NOT NULL, revision TEXT NOT NULL, channel_id TEXT NOT NULL, post_id TEXT UNIQUE, capability_hash TEXT NOT NULL UNIQUE, extend_seconds INTEGER NOT NULL, expires_at INTEGER NOT NULL, renewed_until INTEGER, retired INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, PRIMARY KEY(channel_id,item_id,revision));
             CREATE TABLE IF NOT EXISTS metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS room_state(coord_room TEXT PRIMARY KEY,channel_id TEXT UNIQUE NOT NULL,coord_cursor TEXT NOT NULL DEFAULT '0',inbound_since INTEGER NOT NULL DEFAULT 0,initialized INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS outbound_projection(coord_msg_id TEXT PRIMARY KEY,coord_room TEXT NOT NULL,channel_id TEXT NOT NULL,projection_key TEXT UNIQUE NOT NULL,status TEXT NOT NULL CHECK(status IN ('pending','sent')),mattermost_post_id TEXT UNIQUE,created_at INTEGER NOT NULL);

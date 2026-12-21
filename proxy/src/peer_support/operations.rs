@@ -2,7 +2,6 @@
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::Caller;
@@ -17,38 +16,18 @@ use crate::{
 
 pub(crate) mod receipts;
 
-#[derive(schemars::JsonSchema, Clone, Serialize, Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-#[schemars(extend("x-scope" = "One granted target and current expected run", "x-lifetime" = "Operation receipts retain uncertain/completed results; authority is rechecked at execution", "x-effects" = "Inspection, guest commands/logs/probes, lifecycle or attributed factory direction, as selected by the action variant.", "x-dependencies" = "Current support grant, owning instance, target identity, runtime/control and peer transport when remote", "x-gaps" = "A valid action alone does not authorize its target or prove runtime readiness."))]
-pub(crate) enum Action {
-    Inspect,
-    FactoryState {
-        factory: String,
-        snapshot_id: String,
-    },
-    FactoryDirection {
-        factory: String,
-        snapshot_id: String,
-        kind: String,
-        text: String,
-    },
-    GuestCommand {
-        command: String,
-        timeout_seconds: u64,
-    },
-    GuestLog {
-        path: String,
-    },
-    GuestProbe {
-        timeout_seconds: u64,
-    },
-    Lifecycle {
-        operation: Lifecycle,
-    },
-}
+pub(crate) use safeyolo_coord_client::capability_inputs::{
+    SupportAction as Action, SupportRequest as Request,
+};
 
-impl Action {
-    pub(crate) fn validate(&self) -> Result<(), Error> {
+pub(crate) trait SupportActionChecks {
+    fn validate(&self) -> Result<(), Error>;
+    fn permitted(&self, grant: &Grant) -> bool;
+    fn permission(&self) -> Self;
+    fn name(&self) -> &'static str;
+}
+impl SupportActionChecks for Action {
+    fn validate(&self) -> Result<(), Error> {
         if let Action::FactoryDirection { text, .. } = self
             && (text.trim().is_empty() || text.len() > 256 * 1024)
         {
@@ -98,7 +77,7 @@ impl Action {
         Ok(())
     }
 
-    pub(crate) fn permitted(&self, grant: &Grant) -> bool {
+    fn permitted(&self, grant: &Grant) -> bool {
         if grant.diagnostics.is_some() {
             return false;
         }
@@ -164,17 +143,6 @@ impl Action {
     }
 }
 
-#[derive(schemars::JsonSchema, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Request {
-    pub operation_id: String,
-    pub grant: String,
-    pub instance_id: Option<String>,
-    pub target_id: String,
-    pub expected_run: Option<String>,
-    pub operation: Action,
-}
-
 pub(crate) fn valid_operation_id(value: &str) -> bool {
     !value.is_empty() && value.len() <= 1024
 }
@@ -222,10 +190,9 @@ pub(crate) fn authorize(
             "missing support authority for this action; ask the operator to preview or change the grant",
         ));
     }
-    let agents = crate::host_agents::list()?;
-    let agent = crate::host_agents::by_id(&agents, &target.agent_id)?
-        .cloned()
-        .filter(|agent| agent.name == target.name)
+    let agent = policy
+        .agent_metadata(&target.name)?
+        .filter(|agent| agent.id == target.agent_id)
         .ok_or("durable target configuration changed")?;
     if let Action::FactoryState {
         factory,
@@ -264,7 +231,7 @@ fn authorize_target(
     input: &Request,
     target: &Agent,
 ) -> Result<(Grant, Agent), Error> {
-    let (grant, current) = authorize(&super::current_policy(state)?, run, input)?;
+    let (grant, current) = authorize(super::current_policy(state)?.as_ref(), run, input)?;
     if current.name != target.name || current.id != target.id {
         return Err(super::refuse(
             409,
@@ -274,13 +241,17 @@ fn authorize_target(
     Ok((grant, current))
 }
 
+fn receipt_filename(principal: &str, operation_id: &str) -> String {
+    let id = crate::approvals::pending::digest(&json!([principal, operation_id]));
+    format!("{id}.json")
+}
+
 fn receipt_path(run: &Caller, operation_id: &str) -> Result<PathBuf, Error> {
     if !valid_operation_id(operation_id) {
         return Err(super::refuse(400, "invalid support operation_id"));
     }
     let directory = super::audit_delivery::directory("support-operations")?;
-    let id = crate::approvals::pending::digest(&json!([run.principal(), operation_id]));
-    Ok(directory.join(format!("{id}.json")))
+    Ok(directory.join(receipt_filename(run.principal(), operation_id)))
 }
 
 fn reconcile(mut receipt: Value, active: bool) -> Value {
@@ -397,12 +368,15 @@ pub(crate) async fn capability_observation(
     let Ok(current) = super::current_policy(state) else {
         return capability_unknown();
     };
-    if !caller.current(&current)
-        || current.evidence_agent_id(&target.name) != Some(target.agent_id.as_str())
+    if current.evidence_agent_id(&target.name) != Some(target.agent_id.as_str())
         || current
             .support_grants()
             .get(&input.grant)
-            .is_none_or(|now| now.revision() != grant.revision())
+            .is_none_or(|now| {
+                now.revision() != grant.revision()
+                    || now.active() != active
+                    || !caller.matches(&current, now)
+            })
     {
         return capability_unknown();
     }
@@ -418,7 +392,7 @@ pub(crate) async fn capability_observation(
         Value::Null
     };
     json!({"observation":"current","observed_at_ms":crate::policy::current_time_ms(),
-        "definition_version":env!("SAFEYOLO_DEFINITION_VERSION"),"grant_revision":grant.revision(),
+        "definition_version":crate::definition_version(),"grant_revision":grant.revision(),
         "policy_revision":current.policy_hash(),"supported":true,"granted":active && permitted,
         "requestable":true,"request_route":"operator support preview/apply",
         "prohibited":active && !permitted,"unavailable":unavailable,
@@ -457,7 +431,7 @@ pub(crate) fn read(state: &RuntimeState, run: &Caller, operation_id: &str) -> Re
     let receipt = crate::guest_commands::read_state_bounded(&path, 1024 * 1024)?
         .ok_or_else(|| super::refuse(404, "support operation unavailable"))?;
     let input: Request = serde_json::from_value(receipt["permission"].clone())?;
-    let (grant, _) = authorize(&super::current_policy(state)?, run, &input)?;
+    let (grant, _) = authorize(super::current_policy(state)?.as_ref(), run, &input)?;
     Ok(agent_view(receipt, lock.is_none(), Some(&grant)))
 }
 
@@ -465,10 +439,20 @@ pub(crate) async fn submit(
     state: &RuntimeState,
     writer: &Arc<audit::Writer>,
     run: &Caller,
-    input: Request,
+    mut input: Request,
 ) -> Result<Value, Error> {
     if !valid_operation_id(&input.operation_id) {
         return Err(super::refuse(400, "invalid support operation_id"));
+    }
+    input.purpose = input.purpose.trim().to_owned();
+    if input.purpose.is_empty()
+        || input.purpose.chars().count() > 500
+        || input.purpose.chars().any(char::is_control)
+    {
+        return Err(super::refuse(
+            400,
+            "supply an agent-stated purpose for this operation (1–500 characters on one line)",
+        ));
     }
     input.operation.validate()?;
     let owner = state
@@ -496,7 +480,11 @@ fn event(run: &Caller, receipt: &Value, phase: &str) -> audit::Event {
     let mut event = audit::Event::new(
         format!("agent.support_operation_{phase}"),
         audit::Kind::Agent,
-        audit::Severity::High,
+        if phase == "started" {
+            audit::Severity::Low
+        } else {
+            audit::Severity::High
+        },
         format!("Delegated support operation {phase}"),
     );
     event.agent = Some(
@@ -509,6 +497,7 @@ fn event(run: &Caller, receipt: &Value, phase: &str) -> audit::Event {
         "target_id":receipt["target_id"],"target_run":receipt["target_run"],
         "grant":receipt["grant"],"grant_revision":receipt["grant_revision"],"target_binding":receipt.get("target_binding").cloned().unwrap_or(json!("authorized")),
         "operation_id":receipt["operation_id"],"action":receipt["action"],
+        "agent_stated_purpose":receipt["agent_stated_purpose"],
         "lifecycle_operation":receipt["lifecycle_operation"],"state":receipt["state"],"result_state":receipt["result"]["state"],
         "exit_code":receipt["result"]["exit_code"],"transport_exit_code":receipt["result"]["transport_exit_code"],
         "transport_signal":receipt["result"]["transport_signal"],"resulting_run":receipt["resulting_run"],
@@ -539,6 +528,7 @@ async fn denied(
         "untrusted_claims":{"target_id":Some(&input.target_id).filter(|id|crate::agent_api::coord::valid_agent_id(id)),
             "grant":Some(&input.grant).filter(|name|crate::host_platform::valid_agent_name(name))},
         "operation_id":input.operation_id,"action":input.operation.name(),
+        "agent_stated_purpose":input.purpose,
         "state":"refused","target_binding":"unverified","phase":phase,"reason":"authorization_changed_or_unavailable"});
     emit(writer, run, &denied, "denied").await
 }
@@ -564,7 +554,7 @@ fn stage_final(receipt: &mut Value) -> Result<(), Error> {
 
 /// Called only with the operation lock held. Delivery retries an envelope,
 /// never the operation. Retain the receipt's execution result unchanged.
-async fn deliver_final(
+pub(super) async fn deliver_final(
     writer: &audit::Writer,
     path: &std::path::Path,
     receipt: &mut Value,
@@ -596,17 +586,6 @@ async fn deliver_final(
     delivered["audit_delivered"] = json!(true);
     crate::guest_commands::write_json(path, &delivered)?;
     *receipt = delivered;
-    Ok(())
-}
-
-pub(super) async fn recover_audit(
-    writer: &audit::Writer,
-    path: &std::path::Path,
-) -> Result<(), Error> {
-    let _lock = crate::host_platform::try_lock_host_state(&path.with_extension("lock"))?;
-    if let Some(mut receipt) = crate::guest_commands::read_state_bounded(path, 1024 * 1024)? {
-        deliver_final(writer, path, &mut receipt).await?;
-    }
     Ok(())
 }
 
@@ -659,6 +638,7 @@ async fn execute(
     }
     let mut receipt = json!({"operation_id":input.operation_id,"request_digest":digest,
         "permission":permission,"instance_id":grant.instance_id,"initiator":run,
+        "agent_stated_purpose":input.purpose,
         "target_id":target.id,"target_name":target.name,"target_run":null,"grant":input.grant,"grant_revision":grant.revision(),"grant_expires_at":grant.expires_at,
         "action":input.operation.name(),"recorded_action":recorded_action,"lifecycle_operation":match &input.operation { Action::Lifecycle { operation } => json!(operation), _ => Value::Null },"state":"queued","completion_verified":false,
         "requested_at":time::OffsetDateTime::now_utc().unix_timestamp()});
@@ -768,7 +748,7 @@ async fn execute_locked(
                 .read()
                 .map_err(|_| "runtime unavailable")?
                 .coord
-                .clone();
+                .with_runtime(Some(state));
             let result = client
                 .send_factory_direction(run, input, &authorizing_grant.revision())
                 .await?;
@@ -944,6 +924,7 @@ async fn lifecycle(
     lock: crate::host_lifecycle::SetupLock,
 ) -> Result<Value, Error> {
     use crate::host_lifecycle;
+    let source = host_lifecycle::PolicySource::Active(state);
     let check = || authorize_target(state, run, input, target).map(|_| ());
     match operation {
         Lifecycle::StartSandbox => {
@@ -957,20 +938,32 @@ async fn lifecycle(
                 None,
                 false,
                 &check,
+                source,
             )
             .await
         }
         Lifecycle::StartHarness => {
             require_live_owned(target, observed)?;
-            host_lifecycle::start_authorized(target, "start", Some(lock), None, false, &check).await
+            host_lifecycle::start_authorized(
+                target,
+                "start",
+                Some(lock),
+                None,
+                false,
+                &check,
+                source,
+            )
+            .await
         }
         Lifecycle::RestartHarness => {
             require_live_owned(target, observed)?;
-            host_lifecycle::restart_harness(target, lock, &check).await
+            host_lifecycle::restart_harness(target, lock, &check, source).await
         }
-        Lifecycle::StopSandbox => host_lifecycle::stop_authorized(target, Some(lock), &check).await,
+        Lifecycle::StopSandbox => {
+            host_lifecycle::stop_authorized(target, Some(lock), &check, source).await
+        }
         Lifecycle::RestartSandbox => {
-            host_lifecycle::stop_authorized(target, Some(lock), &check).await?;
+            host_lifecycle::stop_authorized(target, Some(lock), &check, source).await?;
             let directory = crate::host_platform::config_dir()
                 .join("agents")
                 .join(&target.name);
@@ -982,7 +975,16 @@ async fn lifecycle(
                     "target changed during sandbox restart; inspect before a new operation".into(),
                 );
             }
-            host_lifecycle::start_authorized(target, "start", Some(lock), None, false, &check).await
+            host_lifecycle::start_authorized(
+                target,
+                "start",
+                Some(lock),
+                None,
+                false,
+                &check,
+                source,
+            )
+            .await
         }
     }
 }
@@ -1007,6 +1009,12 @@ pub(super) fn inspection(observed: &Value) -> Value {
         value[field] = observed[field].clone();
     }
     value["proxy_attachment"] = observed["proxy_attachment"]["state"].clone();
+    value["vmcore"] = json!({
+        "state":observed["vmcore"]["state"],
+        "crash_loaded":observed["vmcore"]["running"]["crash_loaded"].as_bool(),
+        "reserved_memory_bytes":observed["vmcore"]["running"]["reserved_memory_bytes"].as_u64(),
+        "source":observed["vmcore"]["source"].as_str(),
+        "scope":"Readiness facts only; this inspection grants no memory-dump access."});
     value["launcher_kind"] = observed["launcher"]["kind"].clone();
     value["guest_exec_state"] = observed["shell"]["state"]
         .as_str()
@@ -1040,4 +1048,20 @@ pub(super) fn inspection(observed: &Value) -> Value {
         "The guest and coding harness respond. Proxy attachment is a separate observation."
     });
     value
+}
+
+#[cfg(test)]
+mod capture_inspection_tests {
+    use super::*;
+
+    #[test]
+    fn vmcore_inspection_exposes_facts_without_dump_paths_or_guest_error_text() {
+        let result = inspection(&json!({"vmcore":{"state":"not_ready",
+            "selected":{"directory":"private-outer-dump-path"},
+            "running":{"crash_loaded":true,"reserved_memory_bytes":134217728,
+                "reason":"private-guest-error", "preparation":{"host_directory":"private-outer-dump-path"}}}}));
+        assert_eq!(result["vmcore"]["crash_loaded"], true);
+        assert_eq!(result["vmcore"]["reserved_memory_bytes"], 134217728);
+        assert!(!result.to_string().contains("private-"));
+    }
 }

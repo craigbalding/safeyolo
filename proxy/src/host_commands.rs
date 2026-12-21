@@ -1,5 +1,10 @@
 //! Installed native operator commands, using the same host operations as Admin.
 
+pub use crate::host_agents::{Agent, configure as configure_agent};
+pub use crate::host_boot::stage as stage_guest_boot;
+pub use crate::host_lifecycle::{process_token, rollback_preboot_start};
+pub use crate::host_runs::observe as observe_guest;
+
 use crate::{Error, host_agents, host_lifecycle, host_platform, host_runs};
 use serde_json::{Value, json};
 use std::{
@@ -10,20 +15,6 @@ use std::{
 };
 #[cfg(any(target_os = "macos", test))]
 use tokio::io::AsyncReadExt;
-
-pub const AGENT_HELP: &str = "safeyolo [--instance-dir PATH] agent launch [WORKSPACE] [--name NAME] [--harness claude|codex] [--launcher LAUNCHER] [--authentication client|host-vault]\nsafeyolo [--instance-dir PATH] agent auth NAME [--json]\nsafeyolo [--instance-dir PATH] agent create|configure NAME --workspace PATH [--memory MB] [--nested-docker true|false] [--mount HOST:GUEST[:ro]] [--launcher tmux-window|tmux-pane|supervisor|SCRIPT] [--host-script SCRIPT] [--command COMMAND] [--dangerously-allow-unowned]\nsafeyolo [--instance-dir PATH] agent start NAME [--foreground|--sandbox-only] [--dangerously-allow-unowned] [-- ARGUMENTS...]\nsafeyolo [--instance-dir PATH] agent status|stop|cleanup|attach|present|diagnostics NAME\nsafeyolo [--instance-dir PATH] agent recover NAME [--timeout SECONDS]\nsafeyolo [--instance-dir PATH] agent watch NAME [--history COUNT] [--once] [--plain]\nsafeyolo [--instance-dir PATH] agent shell [--persistent] [--] NAME [-c COMMAND]\nsafeyolo [--instance-dir PATH] agent mount NAME HOST:GUEST[:ro]\nsafeyolo [--instance-dir PATH] agent unmount NAME GUEST\nsafeyolo [--instance-dir PATH] agent mounts add|update NAME HOST:GUEST[:ro]\nsafeyolo [--instance-dir PATH] agent mounts remove NAME GUEST\nsafeyolo [--instance-dir PATH] agent retire NAME [--yes]\nsafeyolo [--instance-dir PATH] agent diagnostics NAME relays|dump|cancel INSTANCE ID\nSaved mount add/update replaces that guest destination; remove selects the guest path. Saved edits affect the next explicit start; live mount/unmount affects only the current run. A live-removed saved mount returns on restart. retire without --yes previews effects and retained paths/references. --yes stops/cleans the selected agent and removes its saved definition while retaining its home and external data. Home deletion is separate.\nLaunch defaults to the current directory, reuses an unambiguous saved workspace/name harness, and defaults new agents to Claude. Setup and optional Claude host-state copying require host consent. Codex uses agent-local authentication and settings. Detach from the agent terminal to review requests here. Configure changes apply at the next sandbox start. Linux nested-docker enables guest mount and namespace administration for an inner Docker daemon; it adds no host mounts or network interface. Mount and unmount change only the current sandbox; saved mounts are unchanged and apply again on restart. Busy removal is refused. Copied or already resident data is not erased. Start arguments affect only that launch. Attach never launches an absent coding agent. Shell is independent. For runtime, coding-agent, terminal or shell failures, use agent diagnostics NAME; it probes the selected runtime/control and reports a targeted next_action. Use doctor for host/pipeline probes, or diagnose for saved/current policy and audit availability without test traffic.";
-
-pub fn handles(args: &[String]) -> bool {
-    args.first().is_some_and(|arg| {
-        matches!(
-            arg.as_str(),
-            "agent" | "mount" | "start" | "stop" | "status" | "doctor"
-        )
-    })
-}
-
-pub const AGENT_LAUNCH_HELP: &str = crate::host_launch::HELP;
-pub const AGENT_AUTH_HELP: &str = crate::host_client_auth::HELP;
 
 pub async fn run(config: PathBuf, args: &[String]) -> Result<i32, Error> {
     let arguments = crate::operator_output::without_json(args);
@@ -48,9 +39,12 @@ pub async fn prepare_proxy(config: &mut crate::Config) -> Result<(), Error> {
     if let Some(path) = config.native_config_path.clone() {
         host_platform::in_config(path.clone(), async {
             let mut timing = crate::startup_timings::StartupTimings::new("listener_preparation");
-            *config = host_lifecycle::sync_agent_listener_config(None)
-                .await?
-                .ok_or("proxy configuration disappeared during listener reconciliation")?;
+            *config = host_lifecycle::sync_agent_listener_config(
+                None,
+                host_lifecycle::PolicySource::Saved,
+            )
+            .await?
+            .ok_or("proxy configuration disappeared during listener reconciliation")?;
             timing.record("projection");
             Ok::<_, Error>(())
         })
@@ -69,7 +63,7 @@ pub fn record_proxy(root: &Path) -> Result<(), Error> {
     )
 }
 
-pub const WEB_HELP: &str = "safeyolo agent publish NAME --port PORT --audience local|tailnet [--tailnet-port PORT] [--ttl SECONDS] [--json]\nsafeyolo agent publications NAME [--json]\nsafeyolo agent unpublish NAME --port PORT --audience local|tailnet [--tailnet-port PORT] [--json]\n\nPublish this running agent's HTTP app without starting a desktop. Local URLs are\nreachable on the SafeYolo host; tailnet URLs use that host's existing Tailscale\nServe authority. Open the URL on your device and enter the separate unlock code.\nApp login and cookies remain the app's responsibility. Publication grants no\nnetwork, credential or peer-support access. Default lifetime: 900 seconds.\nStop and expiry disconnect only this publication and remove its foreground Serve\nmapping. Unrelated mappings remain. The same agent, guest port, audience and\noptional tailnet port select unpublish.\nExample: safeyolo agent publish builder --port 3000 --audience tailnet";
+pub const WEB_HELP: &str = crate::cli_spec::usage::AGENT_PUBLISH;
 
 pub const AGENT_LIFECYCLE_HELP: &str = host_lifecycle::scheduled::HELP;
 
@@ -78,7 +72,82 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
     if json_requested() {
         return json(value);
     }
-    if let Some(probe) = value.get("guest_probe") {
+    if let Some(incidents) = value.get("incidents").and_then(Value::as_array) {
+        field("Instance", &value["instance_id"]);
+        field("Agent", &value["agent"]);
+        field("Incident search", &value["status"]);
+        if incidents.is_empty() {
+            println!(
+                "No retained incidents were found. Missing or expired evidence does not prove that no failure occurred."
+            );
+        }
+        for (index, incident) in incidents.iter().enumerate() {
+            println!(
+                "{}. {} — {} ({})",
+                index + 1,
+                text(&incident["detected_at"]),
+                text(&incident["classification"]),
+                text(&incident["phase"])
+            );
+            field("  Finding", &incident["finding"]);
+            field("  Run", &incident["run_id"]);
+        }
+        field("Next action", &value["next_action"]);
+        return Ok(());
+    }
+    if value["classification"].is_string() && value["artifacts"].is_object() {
+        field("Instance", &value["instance_id"]);
+        field("Agent", &value["agent"]);
+        field("Run", &value["run_id"]);
+        field("Detected", &value["detected_at"]);
+        field("Finding", &value["finding"]);
+        field("Classification", &value["classification"]);
+        field("Capture", &value["phase"]);
+        field("Coverage", &value["capture_coverage"]);
+        field("Missing evidence", &value["missing_evidence"]);
+        if let Some(artifacts) = value["artifacts"].as_object() {
+            for (name, artifact) in artifacts {
+                println!(
+                    "Artifact {name}: {} bytes; SHA256 {}",
+                    text(&artifact["size"]),
+                    text(&artifact["sha256"])
+                );
+            }
+        }
+        println!(
+            "Read a bounded artifact range with incident ID ARTIFACT --offset BYTES --length BYTES --output FILE. Use --json for the complete retained observations."
+        );
+        return Ok(());
+    }
+    if value["artifact"].is_string() && value["sha256"].is_string() {
+        field("Instance", &value["instance_id"]);
+        field("Artifact", &value["artifact"]);
+        field("Run", &value["run_id"]);
+        field("Verified SHA256", &value["sha256"]);
+        field("Offset", &value["offset"]);
+        field("Output", &value["output"]);
+        field("Written bytes", &value["written_bytes"]);
+        field("Next offset", &value["next_offset"]);
+        if value["data_base64"].is_string() {
+            println!(
+                "Use --output FILE to save this bounded range, or --json for its base64 bytes."
+            );
+        }
+        return Ok(());
+    }
+    if value["renamed"] == true {
+        println!(
+            "{}",
+            crate::cli_spec::template(
+                "agent",
+                "renamed",
+                &[
+                    ("previous_name", &text(&value["previous_name"])),
+                    ("name", &text(&value["name"]))
+                ]
+            )
+        );
+    } else if let Some(probe) = value.get("guest_probe") {
         field("Instance", &json!(host_platform::config_dir()));
         println!(
             "Guest probe completed for agent {}.",
@@ -123,6 +192,7 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
         field("Activation", &value["scope"]);
         field("Error", &value["error"]);
         if value["ok"] != true {
+            field("Recovery", &value["recovery"]);
             println!(
                 "Inspect: {} agent status {}",
                 host_lifecycle::current_instance_command()?,
@@ -146,23 +216,120 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
         }
         println!("Use --json for the full lifecycle configuration and receipt.");
     } else if let Some(agents) = value["agents"].as_array() {
-        field("Instance", &value["root"]);
-        field("Proxy", &value["proxy_state"]);
+        if value.get("proxy_state").is_some() {
+            if std::env::var_os("SAFEYOLO_TEMPORARY_INSTANCE").is_some() {
+                println!(
+                    "{}",
+                    crate::cli_spec::template(
+                        "instance",
+                        "temporary",
+                        &[
+                            (
+                                "proxy",
+                                if value["proxy_state"] == "running" {
+                                    "ready"
+                                } else if value["proxy_state"] == "stopped" {
+                                    "not started"
+                                } else {
+                                    "unknown"
+                                }
+                            ),
+                            (
+                                "agents",
+                                &if agents.is_empty() {
+                                    "none configured".into()
+                                } else {
+                                    format!("{} configured", agents.len())
+                                }
+                            )
+                        ]
+                    )
+                );
+                return Ok(());
+            }
+            println!(
+                "{}",
+                crate::cli_spec::template(
+                    "instance",
+                    "status",
+                    &[
+                        (
+                            "root",
+                            &crate::operator_output::path(Path::new(
+                                value["root"].as_str().unwrap_or(".")
+                            ))
+                        ),
+                        (
+                            "proxy",
+                            if value["proxy_state"] == "running" {
+                                "ready"
+                            } else {
+                                "not verified running"
+                            }
+                        ),
+                        (
+                            "sandboxes",
+                            &agents
+                                .iter()
+                                .filter(|agent| agent["runtime_state"] == "running")
+                                .count()
+                                .to_string()
+                        ),
+                        (
+                            "coding_agents",
+                            &agents
+                                .iter()
+                                .filter(|agent| agent["agent_state"] == "running")
+                                .count()
+                                .to_string()
+                        )
+                    ]
+                )
+            );
+            if value["proxy_state"] != "running" {
+                println!(
+                    "Inspect: {} doctor",
+                    host_lifecycle::current_instance_command()?
+                );
+            }
+            return Ok(());
+        }
         if agents.is_empty() {
             println!(
-                "No agents configured. Start with: {} agent launch [WORKSPACE]",
-                host_lifecycle::current_instance_command()?
+                "{}",
+                crate::cli_spec::template(
+                    "list",
+                    "empty",
+                    &[("command", &host_lifecycle::current_instance_command()?)]
+                )
             );
         } else {
-            rows(
-                agents,
-                &[
-                    ("AGENT", "name"),
-                    ("RUNTIME", "runtime_state"),
-                    ("CODING AGENT", "agent_state"),
-                    ("WORKSPACE", "/next_start_configuration/workspace"),
-                ],
-            );
+            let mut inventory = agents.clone();
+            inventory.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+            for entry in &mut inventory {
+                entry["harness"] = entry["host_script"]
+                    .as_str()
+                    .and_then(|script| crate::host_harness::from_script(Path::new(script)))
+                    .map_or_else(
+                        || operator_agent::launcher_label(&entry["launcher"]),
+                        |h| h.label.to_owned(),
+                    )
+                    .into();
+                if let Some(workspace) = entry
+                    .pointer("/next_start_configuration/workspace")
+                    .and_then(Value::as_str)
+                {
+                    entry["next_start_configuration"]["workspace"] =
+                        crate::operator_output::path(Path::new(workspace)).into();
+                }
+            }
+            let columns = crate::cli_spec::output("list")["columns"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|column| (column[0].as_str().unwrap(), column[1].as_str().unwrap()))
+                .collect::<Vec<_>>();
+            rows(&inventory, &columns);
             let mut failures = std::collections::BTreeMap::<String, Vec<String>>::new();
             for agent in agents {
                 for key in ["error", "runtime_error"] {
@@ -182,41 +349,219 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
                     text(&json!(error))
                 );
             }
-            let command = host_lifecycle::current_instance_command()?;
-            println!(
-                "Inspect an agent: {command} agent status NAME\nDiagnose uncertain state: {command} agent diagnostics NAME"
-            );
-        }
-        if value["proxy_state"] == "unavailable" {
-            println!(
-                "Proxy is not verified running. Use doctor to inspect prerequisites, then start when ready."
-            );
         }
     } else if value.get("runtime_state").is_some() {
-        println!(
-            "Agent {}: runtime {}; coding agent {}; terminal {}.",
-            text(&value["name"]),
-            text(&value["runtime_state"]),
-            text(&value["agent_state"]),
+        let name = text(&value["name"]);
+        if let Some(mounts) = value["live_mounts"].as_array() {
+            for mount in mounts
+                .iter()
+                .filter(|mount| mount["state"] == "unavailable")
+            {
+                field("Mount", &mount["diagnostic"]);
+                field("Recovery", &mount["recovery"]);
+            }
+        }
+        let diagnostics = value.get("diagnostic_commands").is_some();
+        let agent_state = if value["agent_state"] == "exited" && value["exit_code"].is_number() {
+            format!("exited ({})", value["exit_code"])
+        } else {
+            text(&value["agent_state"])
+        };
+        let terminal = if value["terminal_state"] == "absent" && value["agent_state"] == "exited" {
+            "exited".into()
+        } else {
             text(&value["terminal_state"])
-        );
-        field("Guest control", &value["control_state"]);
-        field("Runtime observation", &value["runtime_error"]);
-        field("Coding-agent observation", &value["error"]);
-        if value["runtime_state"] == "stopped" && value["error"].is_null() {
-            if let Some(code) = value["exit_code"].as_i64() {
+        };
+        if diagnostics {
+            println!(
+                "{}",
+                crate::cli_spec::template("agent", "diagnostics", &[("name", &name)])
+            );
+            crate::client_observations::print(&value["client_observations"]);
+            if let Some(retained) = value.get("retained_incidents") {
+                field("Retained incident search", &retained["status"]);
+                if let Some(latest) = retained["incidents"]
+                    .as_array()
+                    .and_then(|rows| rows.first())
+                {
+                    field("Latest incident", &latest["finding"]);
+                    println!(
+                        "Inspect: {} agent diagnostics incident {} latest",
+                        host_lifecycle::current_instance_command()?,
+                        host_lifecycle::shell_quote(value["name"].as_str().unwrap_or_default())
+                    );
+                }
+            }
+
+            let observed = [
+                (
+                    "Sandbox",
+                    text(&value["runtime_state"]),
+                    if value["runtime_state"] == "unknown" {
+                        "runtime_unknown"
+                    } else {
+                        "runtime_observed"
+                    },
+                ),
+                (
+                    "Guest control",
+                    text(&value["control_state"]),
+                    if value["control_state"] == "ready" {
+                        "control_ready"
+                    } else {
+                        "control_unavailable"
+                    },
+                ),
+                (
+                    "Coding agent",
+                    text(&value["agent_state"]),
+                    if value["agent_state"] == "unknown" {
+                        "agent_unknown"
+                    } else {
+                        "agent_observed"
+                    },
+                ),
+                (
+                    "Terminal",
+                    terminal.clone(),
+                    if value["terminal_state"] == "running" {
+                        "terminal_observed"
+                    } else {
+                        "terminal_unavailable"
+                    },
+                ),
+                (
+                    "Proxy",
+                    if value["proxy_state"] == "running" {
+                        "ready".into()
+                    } else {
+                        text(&value["proxy_state"])
+                    },
+                    "proxy_observed",
+                ),
+                (
+                    "Shell",
+                    if value["shell"]["state"] == "ready" {
+                        "available".into()
+                    } else {
+                        text(&value["shell"]["state"])
+                    },
+                    "shell_observed",
+                ),
+            ];
+            for (label, state, reason) in observed {
+                let evidence = if reason == "shell_observed" && cfg!(target_os = "macos") {
+                    value["shell"]["evidence"]
+                        .as_str()
+                        .unwrap_or("Private-control/shell transport observation unavailable")
+                        .to_owned()
+                } else {
+                    crate::cli_spec::template("diagnostic", reason, &[])
+                };
+                let evidence = evidence.replace('\n', &format!("\n{}", " ".repeat(30)));
+                println!("  {label:<14}{state:<14}{evidence}");
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(relay) = value.get("guest_proxy_relay") {
+                guest_relay::print(relay, &value["proxy_attachment"]);
+            }
+            if value["runtime_state"] == "unknown" {
                 println!(
-                    "Previous coding process exited with code {code}; the runtime is now stopped."
+                    "{}",
+                    crate::cli_spec::template(
+                        "diagnostic",
+                        "unknown",
+                        &[
+                            ("command", &host_lifecycle::current_instance_command()?),
+                            ("name", &name)
+                        ]
+                    )
                 );
             }
-            println!(
-                "Home and workspace retained. Resume: {} agent launch --name {}",
-                host_lifecycle::current_instance_command()?,
-                host_lifecycle::shell_quote(value["name"].as_str().unwrap_or_default())
-            );
+            if let Some(dump) = value.get("hang_dump") {
+                field("Hang dump", &dump["reason"]);
+            }
         } else {
-            field("Next action", &value["next_action"]);
+            println!(
+                "{}",
+                crate::cli_spec::template(
+                    "agent",
+                    "status",
+                    &[
+                        ("name", &name),
+                        ("sandbox", &text(&value["runtime_state"])),
+                        ("agent", &agent_state),
+                        ("terminal", &terminal)
+                    ]
+                )
+            );
+            println!(
+                "{}",
+                crate::cli_spec::template(
+                    "agent",
+                    "control",
+                    &[("state", &text(&value["control_state"]))]
+                )
+            );
+            return Ok(());
         }
+        if let Some(capture) = value.get("vmcore")
+            && (capture["selected"]["enabled"] == true
+                || matches!(
+                    capture["state"].as_str(),
+                    Some("ready" | "not_ready" | "stale")
+                ))
+        {
+            field("VMcore capture", &capture["state"]);
+            field(
+                "VMcore selected directory (next boot)",
+                &capture["selected"]["directory"],
+            );
+            field(
+                "VMcore reserved memory (bytes; observed)",
+                &capture["running"]["reserved_memory_bytes"],
+            );
+            field("VMcore observation", &capture["reason"]);
+            field("VMcore running observation", &capture["running"]["reason"]);
+            if let Some(reason) = capture["running"]["preparation"]["reason"].as_str() {
+                field(
+                    "VMcore preparation",
+                    &json!(reason.escape_debug().to_string()),
+                );
+            }
+        }
+        if let Some(kfence) = value.get("kfence")
+            && (kfence["selected_sample_interval_ms"].is_number()
+                || matches!(
+                    kfence["state"].as_str(),
+                    Some("ready" | "not_ready" | "stale")
+                ))
+        {
+            field(
+                "KFENCE running state",
+                &json!(text(&kfence["state"]).replace('_', " ")),
+            );
+            field(
+                "KFENCE selected interval (ms; next VZ boot)",
+                &if kfence["selected_sample_interval_ms"].is_null() {
+                    json!("kernel default")
+                } else {
+                    kfence["selected_sample_interval_ms"].clone()
+                },
+            );
+            field(
+                "KFENCE observed interval (ms)",
+                &kfence["sample_interval_ms"],
+            );
+            field(
+                "KFENCE running build support",
+                &kfence["running_build_support"],
+            );
+            field("Observed kernel", &kfence["kernel_release"]);
+            field("KFENCE observation", &kfence["reason"]);
+        }
+        field("Runtime observation", &value["runtime_error"]);
+        field("Coding-agent observation", &value["error"]);
     } else if value["retirement_state"].is_string() {
         field("Instance", &value["root"]);
         field("Agent", &value["agent"]);
@@ -257,6 +602,7 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
         field("Agent", &value["agent"]);
         field("Guest port", &value["guest_port"]);
         field("Audience", &value["audience"]);
+        field("Desktop", &value["desktop_session"]);
         field("URL", &value["url"]);
         field("Unlock code", &value["unlock_code"]);
         field("Lifetime (seconds)", &value["ttl_seconds"]);
@@ -284,13 +630,43 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
             "Saved configuration for {}.",
             text(&value["configuration"]["name"])
         );
+        field(
+            "KFENCE selected interval (ms; next VZ boot)",
+            &value["configuration"]["kfence_sample_interval_ms"],
+        );
         field("Activation", &value["scope"]);
-    } else if value.get("proxy_state").is_some() {
-        field("Instance", &value["root"]);
-        field("Proxy", &value["proxy_state"]);
-        if value["agents"] == "unchanged" {
-            println!("Agent runtimes remain intact.");
+        if value["configuration"]["vmcore_directory"].is_string() {
+            field(
+                "VMcore capture (next VZ boot)",
+                &value["configuration"]["vmcore"],
+            );
+            field(
+                "VMcore destination",
+                &value["configuration"]["vmcore_directory"],
+            );
+            if value["configuration"]["vmcore"] == true {
+                let memory = value["configuration"]["vmcore_memory_mb"]
+                    .as_i64()
+                    .unwrap_or(crate::kernel_vmcore::DEFAULT_MEMORY_MB);
+                let storage = value["configuration"]["memory_mb"].as_i64().unwrap_or(4096) + 1;
+                println!(
+                    "Capture reserves {memory} MiB of guest memory and {storage} MiB of private disk space at the next VZ boot. Stop/start, then inspect agent diagnostics for actual readiness."
+                );
+            }
         }
+    } else if value.get("proxy_state").is_some() {
+        let state = if value["proxy_state"] == "stopped" {
+            if value["agents"] == "stopped" {
+                "all_stopped"
+            } else {
+                "stopped"
+            }
+        } else if value["already_ready"] == true {
+            "already_ready"
+        } else {
+            "ready"
+        };
+        println!("{}", crate::cli_spec::template("instance", state, &[]));
     } else {
         for (label, key) in [
             ("Outcome", "status"),
@@ -318,64 +694,93 @@ fn agent(name: &str) -> Result<host_agents::Agent, Error> {
     let selected = agents
         .iter()
         .find(|agent| agent.name == name)
-        .ok_or_else(|| format!("agent not found: {name}"))?;
+        .ok_or_else(|| {
+            crate::cli_spec::template(
+                "agent",
+                "not_found",
+                &[
+                    ("name", name),
+                    (
+                        "command",
+                        &host_lifecycle::current_instance_command()
+                            .unwrap_or_else(|_| "safeyolo".into()),
+                    ),
+                ],
+            )
+        })?;
     host_agents::by_id(&agents, &selected.id)?;
     Ok(selected.clone())
 }
 fn process_path() -> PathBuf {
     host_platform::config_dir().join("data/proxy-process.json")
 }
+pub(crate) fn owned_proxy() -> Result<Option<Value>, Error> {
+    let Some(record) = crate::guest_commands::read_state(&process_path())? else {
+        return Ok(None);
+    };
+    if !host_lifecycle::service_process::same_process(&record)? {
+        return Ok(None);
+    }
+    let binaries = crate::guest_acquisition::retained_host_binaries(
+        &host_platform::config_dir(),
+        "safeyolo-proxy",
+    )?;
+    let (pid, _) = host_lifecycle::service_process::identity(&record)?;
+    if !binaries.iter().any(|binary| {
+        host_platform::process_has_config_path(
+            i64::from(pid),
+            binary,
+            &host_platform::config_path(),
+        )
+    }) {
+        return Err("proxy ownership is unverified. No proxy was signalled".into());
+    }
+    Ok(Some(record))
+}
+
 pub(crate) fn proxy_live() -> bool {
-    crate::guest_commands::read_state(&process_path())
-        .ok()
-        .flatten()
-        .is_some_and(|record| {
-            record["pid"]
-                .as_i64()
-                .zip(record["token"].as_str())
-                .is_some_and(|(pid, token)| {
-                    host_lifecycle::process_token(pid).as_deref() == Some(token)
-                        && crate::guest_acquisition::retained_host_binaries(
-                            &host_platform::config_dir(),
-                            "safeyolo-proxy",
-                        )
-                        .is_ok_and(|binaries| {
-                            binaries.iter().any(|binary| {
-                                host_platform::process_has_config_path(
-                                    pid,
-                                    binary,
-                                    &host_platform::config_path(),
-                                )
-                            })
-                        })
-                })
-        })
+    owned_proxy().is_ok_and(|record| record.is_some())
 }
 
 pub(crate) async fn start_proxy() -> Result<Option<Value>, Error> {
     crate::host_root::refuse_root("start the proxy")?;
-    let mut timing = crate::startup_timings::StartupTimings::new("launcher");
+    let timing = crate::startup_timings::StartupTimings::new("launcher");
     let root = host_platform::config_dir();
     let lock_path = root.join("data/proxy-start.lock");
     let _lock =
         tokio::task::spawn_blocking(move || host_platform::lock_host_state(&lock_path)).await??;
-    if proxy_live() {
+    start_locked(&root, timing).await
+}
+
+async fn start_locked(
+    root: &Path,
+    timing: crate::startup_timings::StartupTimings,
+) -> Result<Option<Value>, Error> {
+    if owned_proxy()?.is_some() {
+        if !crate::native_config::read(&host_platform::config_path())?
+            .readiness_file
+            .is_file()
+        {
+            return Err("The owned proxy is running but readiness is unavailable. Inspect this instance with doctor before retrying start.".into());
+        }
         // Status describes reuse; start performs the ownership/readiness checks.
-        let previous = crate::coord_rooms::status(&root).await.ok();
-        match crate::coord_rooms::start(&root, None, None, None).await {
-            Ok(current) => {
-                if previous.is_some_and(|status| status["process"] == current) {
-                    eprintln!("Coord ready: existing managed NATS is healthy.");
-                } else {
-                    eprintln!("Coord restored: managed NATS is ready.");
-                }
-            }
+        match crate::coord_rooms::start(root, None, None, None).await {
+            Ok(_) => {}
             Err(error) => eprintln!(
                 "Coord unavailable: {error}. The running proxy is unchanged; run coord status and repair its prerequisite before retrying start."
             ),
         }
         return Ok(None);
     }
+    launch_locked(root, timing, true).await
+}
+
+// The caller holds proxy-start.lock and has checked the previous owner.
+pub(crate) async fn launch_locked(
+    root: &Path,
+    mut timing: crate::startup_timings::StartupTimings,
+    start_coord: bool,
+) -> Result<Option<Value>, Error> {
     let config_path = host_platform::config_path();
     timing.record("ownership_start_lock");
     let config = crate::native_config::read(&config_path)?;
@@ -383,8 +788,11 @@ pub(crate) async fn start_proxy() -> Result<Option<Value>, Error> {
     // Coord is optional for proxy readiness. Keep both starts owned by this
     // command, and await both results before returning or releasing the lock.
     let coord = async {
+        if !start_coord {
+            return;
+        }
         let mut timing = crate::startup_timings::StartupTimings::new("managed_nats");
-        if let Err(error) = crate::coord_rooms::start(&root, None, None, None).await {
+        if let Err(error) = crate::coord_rooms::start(root, None, None, None).await {
             eprintln!(
                 "Coord unavailable: {error}. Proxy startup continues; run coord status after repairing its prerequisite."
             );
@@ -393,7 +801,7 @@ pub(crate) async fn start_proxy() -> Result<Option<Value>, Error> {
     };
     let (_, proxy) = tokio::join!(
         coord,
-        start_proxy_process(&root, &config_path, &config.readiness_file),
+        start_proxy_process(root, &config_path, &config.readiness_file),
     );
     let (mut child, ready) = proxy?;
     // A proxy that became ready first can exit while NATS is still starting.
@@ -480,28 +888,37 @@ async fn start_proxy_process(
 }
 
 pub(crate) async fn stop_proxy() -> Result<(), Error> {
-    // NATS has its own verified process ownership. A stop error preserves its
-    // record and is reported independently of the proxy's lifecycle.
-    if let Err(error) = crate::coord_rooms::stop(&host_platform::config_dir()).await {
-        eprintln!("Coord stop failed: {error}");
-    }
-    if !proxy_live() {
-        return Ok(());
-    }
-    let record = crate::guest_commands::read_state(&process_path())?
-        .ok_or("proxy process record is missing")?;
-    let pid = i32::try_from(record["pid"].as_i64().ok_or("proxy PID is missing")?)?;
-    if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while proxy_live() {
-        if tokio::time::Instant::now() >= deadline {
-            return Err(
-                "proxy did not stop within five seconds; agent runtimes remain intact".into(),
-            );
+    stop_services(false).await
+}
+
+async fn stop_services(force: bool) -> Result<(), Error> {
+    let root = host_platform::config_dir();
+    let _lock = host_platform::try_lock_host_state(&root.join("data/proxy-start.lock")).map_err(
+        |error| {
+            format!(
+                "Cannot lock proxy lifecycle ({error}). Inspect {} and retry stop.",
+                root.display()
+            )
+        },
+    )?;
+    let proxy = async {
+        if let Some(record) = owned_proxy()? {
+            host_lifecycle::service_process::stop(&record, force, 5).await?;
         }
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        Ok::<_, Error>(())
+    };
+    let (proxy, nats) = tokio::join!(proxy, crate::coord_rooms::stop_managed(&root, force));
+    if proxy.is_err() || nats.is_err() {
+        let outcome = |error: Option<Error>| {
+            error.map_or("stopped".into(), |e| format!("stop unconfirmed ({e})"))
+        };
+        let command = host_lifecycle::recovery_command()?;
+        return Err(format!(
+            "Proxy {}. Managed NATS {}. Inspect {command} doctor and {command} coord status.",
+            outcome(proxy.err()),
+            outcome(nats.err())
+        )
+        .into());
     }
     Ok(())
 }
@@ -637,9 +1054,21 @@ pub(crate) fn diagnostic_commands(agent: Option<&str>) -> Value {
     guidance
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) mod guest_relay;
+
 pub(crate) async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Error> {
-    let mut observed = Box::pin(host_lifecycle::operate("status", Some(&agent.id))).await?;
+    let mut observed = Box::pin(host_lifecycle::runtime(agent)).await?;
+    observed["retained_incidents"] = crate::vm_incidents::owner_list(agent)
+        .unwrap_or_else(|error| json!({"status":"unavailable","error":error.to_string()}));
     observed["diagnostic_commands"] = diagnostic_commands(Some(&agent.name));
+    observed["client_observations"] = crate::client_observations::diagnose(
+        &host_platform::config_dir().join("agents").join(&agent.name),
+        observed["run_id"].as_str(),
+    );
+    observed["kfence"] = crate::kernel_kfence::observe_guest_kfence(agent).await;
+    let capture = crate::kernel_vmcore::observe(agent, &observed).await;
+    observed["vmcore"] = capture;
     observed["proxy_state"] = if proxy_live() {
         "running"
     } else {
@@ -668,7 +1097,37 @@ pub(crate) async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Err
     }
     #[cfg(target_os = "linux")]
     {
-        observed["shell"] = json!({"state":if observed["exec"]==true {"ready"} else {"unavailable"},"transport":"runsc exec in the recorded namespaces"});
+        let status = host_platform::config_dir()
+            .join("agents")
+            .join(&agent.name)
+            .join("status");
+        // An offline backend may have no live observation. Match its retained
+        // host runtime record to the host-issued launch context before using it.
+        let saved_id = host_runs::id(&agent.name).ok();
+        let saved_run = host_runs::read(&agent.name).ok().flatten();
+        let recorded_generation = saved_id
+            .as_deref()
+            .and_then(|id| id.strip_prefix("safeyolo-"))
+            .filter(|generation| {
+                saved_run.as_ref().and_then(|run| run["run_id"].as_str()) == Some(*generation)
+            });
+        let live_run = observed["run_id"].as_str();
+        let mut relay = guest_relay::observe(&status, live_run.or(recorded_generation));
+        relay["run_source"] = json!(if live_run.is_some() {
+            "sandbox status"
+        } else if recorded_generation.is_some() {
+            "matching host runtime record and launch context"
+        } else {
+            "unknown"
+        });
+        observed["guest_proxy_relay"] = relay;
+        observed["worker_memory"] = crate::linux_host::worker_memory::diagnostics(&agent.name);
+        observed["previous_worker_memory"] = saved_run
+            .as_ref()
+            .map(|run| &run["previous_worker_memory"])
+            .cloned()
+            .unwrap_or(Value::Null);
+        observed["shell"] = json!({"state":if observed["exec"]==true {"ready"} else {"unavailable"},"transport":"runsc exec in the recorded namespaces","evidence":"Derived from this status operation's exec observation; no separate shell probe was run."});
     }
     Ok(observed)
 }
@@ -677,25 +1136,47 @@ fn start_arguments(extra: &[String]) -> Result<(&str, Option<&[String]>, bool), 
     let mut operation = "start";
     let mut allow_unowned = false;
     let mut arguments = None;
+    let mut detached = false;
+    let spec = crate::cli_spec::find(&["agent", "start"]).expect("registered start");
     for (index, option) in extra.iter().enumerate() {
-        match option.as_str() {
+        match spec
+            .option(option)
+            .map_or(option.as_str(), |option| option.name())
+        {
             "--" => {
                 arguments = Some(&extra[index + 1..]);
                 break;
             }
             "--foreground" | "--sandbox-only" if operation == "start" => {
-                operation = if option == "--foreground" {
+                operation = if option != "--sandbox-only" {
                     "start-foreground"
                 } else {
                     "sandbox-start"
                 };
             }
+            "--detach" => detached = true,
+            "--keep-running" => {}
             "--dangerously-allow-unowned" => allow_unowned = true,
             _ => return Err(format!("unexpected start argument: {option}").into()),
         }
     }
+    if detached && operation == "start-foreground" {
+        return Err("--detach and --foreground select different launch modes".into());
+    }
     if operation == "sandbox-start" && arguments.is_some() {
         return Err("--sandbox-only does not launch coding-agent arguments".into());
+    }
+    if extra
+        .iter()
+        .take_while(|argument| *argument != "--")
+        .any(|argument| argument == "--keep-running")
+        && operation != "start-foreground"
+    {
+        return Err(crate::cli_spec::UsageError(
+            "--keep-running applies to --foreground. Background launches keep their own lifecycle."
+                .into(),
+        )
+        .into());
     }
     Ok((operation, arguments, allow_unowned))
 }
@@ -713,12 +1194,102 @@ fn inherited_setup_lock(
     }
 }
 
+async fn run_named_lifecycle(
+    agent: &host_agents::Agent,
+    operation: &str,
+    extra: &[String],
+) -> Result<i32, Error> {
+    let (operation, arguments, allow_unowned) = if operation == "start" {
+        start_arguments(extra)?
+    } else {
+        if !extra.is_empty() {
+            return Err("unexpected agent argument".into());
+        }
+        (operation, None, false)
+    };
+    if matches!(operation, "start" | "start-foreground" | "sandbox-start") {
+        crate::host_root::refuse_root("start an agent")?;
+    }
+    let setup_lock = if matches!(
+        operation,
+        "start" | "start-foreground" | "sandbox-start" | "stop"
+    ) {
+        inherited_setup_lock(agent)?
+    } else {
+        None
+    };
+    if operation.starts_with("start") || operation == "sandbox-start" {
+        let mut proposed = agent.clone();
+        proposed.dangerously_allow_unowned |= allow_unowned;
+        let observed = host_lifecycle::runtime(agent).await?;
+        if !host_lifecycle::reuses_current_launch(&observed) {
+            host_lifecycle::validate_start_launcher(
+                &proposed,
+                operation,
+                host_lifecycle::PolicySource::Saved,
+            )?;
+            #[cfg(target_os = "macos")]
+            crate::host_boot::warn_broad_shares(&proposed);
+        }
+        start_proxy().await?;
+    }
+    // Ordinary named runtime operations use the same authenticated
+    // Admin path as Commander. Foreground terminals stay local;
+    // independent stop remains available when the proxy is down.
+    let observed = if matches!(operation, "start" | "start-foreground" | "sandbox-start")
+        && (setup_lock.is_some() || arguments.is_some() || allow_unowned)
+    {
+        host_lifecycle::start(agent, operation, setup_lock, arguments, allow_unowned).await?
+    } else if operation == "stop" && setup_lock.is_some() {
+        host_lifecycle::stop(agent, setup_lock).await?
+    } else if matches!(operation, "start" | "stop") && proxy_live() {
+        crate::native_client::admin(
+            &host_platform::config_path(),
+            &format!("/admin/agents/{}/{operation}", agent.id),
+            hyper::Method::POST,
+            Value::Null,
+            Duration::from_secs(130),
+        )
+        .await?
+    } else {
+        host_lifecycle::operate(operation, Some(&agent.id)).await?
+    };
+    if let Some(error) = observed["error"]
+        .as_str()
+        .filter(|_| observed["status_code"].is_number())
+    {
+        return Err(error.into());
+    }
+    if operation == "start-foreground" && observed["state"] == "starting" {
+        let id = observed["launch_id"]
+            .as_str()
+            .ok_or("no foreground launch was prepared")?;
+        host_lifecycle::set_interactive_exit(
+            agent,
+            &observed,
+            !extra
+                .iter()
+                .take_while(|argument| *argument != "--")
+                .any(|argument| argument == "--keep-running"),
+        )?;
+        // The prepared launch predates its running sandbox observation.
+        let selected = host_lifecycle::runtime(agent).await?;
+        let code = host_lifecycle::run_entrypoint(&agent.name, id).await?;
+        return host_lifecycle::finish_interactive(agent, &selected, code).await;
+    }
+    if operation == "start-foreground" && observed["attachable"] == true {
+        let code = host_lifecycle::attach(agent).await?;
+        return host_lifecycle::finish_interactive(agent, &observed, code).await;
+    }
+    print(&observed)?;
+    Ok(0)
+}
+
+mod operator_agent;
+
 async fn run_inner(args: &[String]) -> Result<i32, Error> {
     let root = host_platform::config_dir();
     match args {
-        [kind, help] if kind == "mount" && help == "--help" => println!(
-            "safeyolo [--instance-dir PATH | --config FILE] mount protect PATH\nsafeyolo [--instance-dir PATH | --config FILE] mount unprotect PATH\nsafeyolo [--instance-dir PATH | --config FILE] mount list\nProtection is saved in config.toml for extra mounts of the resolved path and its descendants. PATH may not exist yet. Protected sources require explicit :ro for configuration, live additions and startup. Workspace sharing and existing shares are unchanged."
-        ),
         [kind, operation] if kind == "mount" && operation == "list" => {
             let directories = serde_json::to_value(
                 crate::native_config::host_settings()?.protected_host_directories,
@@ -741,12 +1312,12 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
         [kind, operation, name, id] if kind == "agent" && operation == "launcher-session" => {
             print(&host_lifecycle::launcher_session(name, id).await?)?;
         }
-        [kind, group, name, operation, file]
+        [kind, group, operation, name, file]
             if kind == "agent" && group == "lifecycle" && operation == "configure" =>
         {
             print(&host_lifecycle::scheduled::command(name, operation, Some(file)).await?)?;
         }
-        [kind, group, name, operation] if kind == "agent" && group == "lifecycle" => {
+        [kind, group, operation, name] if kind == "agent" && group == "lifecycle" => {
             let mut result = host_lifecycle::scheduled::command(name, operation, None).await?;
             if result.is_null() {
                 result = json!({"saved_configuration":null});
@@ -754,26 +1325,50 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             result["name"] = json!(name);
             print(&result)?;
         }
+        [kind, operation, name, id] if kind == "agent" && operation == "coord-dispatch" => {
+            crate::coord_supervisor::host::dispatch(&root, name, id).await?;
+            return Ok(0);
+        }
         [kind, operation, name, id] if kind == "agent" && operation == "entrypoint" => {
             return host_lifecycle::run_entrypoint(name, id).await;
         }
         [command] if command == "start" => {
+            let already_ready = proxy_live();
             start_proxy().await?;
-            print(&json!({"proxy_state":"running","root":root}))?;
+            print(&json!({"proxy_state":"running","already_ready":already_ready,"root":root}))?;
         }
-        [command] if command == "stop" => {
-            stop_proxy().await?;
-            print(&json!({"proxy_state":"stopped","agents":"unchanged","root":root}))?;
-        }
-        [command] if command == "doctor" => {
-            let report = crate::host_doctor::report(&host_platform::config_path()).await;
-            let failed = report["exit_code"].as_i64().unwrap_or(1) as i32;
-            if crate::operator_output::json_requested() {
-                crate::operator_output::json(&report)?;
-            } else {
-                crate::host_doctor::show(&report);
+        [command, flags @ ..]
+            if command == "stop"
+                && flags
+                    .iter()
+                    .all(|flag| matches!(flag.as_str(), "--all" | "--force")) =>
+        {
+            let all = flags.iter().any(|flag| flag == "--all");
+            let force = flags.iter().any(|flag| flag == "--force");
+            let mut output = json!({"proxy_state":"stopped","nats_state":"stopped","agents":"unchanged","root":root});
+            if all {
+                let mut reports = Vec::new();
+                for agent in host_agents::list()? {
+                    let result = host_lifecycle::stop(&agent, None).await?;
+                    if result["runtime_state"] != "stopped" {
+                        return Err(format!(
+                            "Sandbox {} was not verified stopped. Inspect: {} agent diag {}",
+                            agent.name,
+                            host_lifecycle::current_instance_command()?,
+                            agent.name
+                        )
+                        .into());
+                    }
+                    reports.push(result);
+                }
+                output["agents"] = json!("stopped");
+                output["agent_results"] = json!(reports);
             }
-            return Ok(failed);
+            stop_services(force).await?;
+            print(&output)?;
+        }
+        [command, options @ ..] if command == "doctor" => {
+            return crate::host_doctor::run(&host_platform::config_path(), options).await;
         }
         [command] if command == "status" => {
             let agents = host_lifecycle::operate("list", None).await.map_err(|error|
@@ -788,13 +1383,24 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             print(&report)?;
         }
         [agent, help] if agent == "agent" && help == "--help" => {
-            println!("{AGENT_HELP}");
-            println!("{}", host_lifecycle::scheduled::HELP);
+            print!("{}", crate::cli_spec::help(args.get(..1).unwrap()).unwrap());
         }
         [kind, group, help] if kind == "agent" && group == "lifecycle" && help == "--help" => {
             println!("{}", host_lifecycle::scheduled::HELP);
         }
+        [kind, operation, rest @ ..] if kind == "agent" && operation == "add" => {
+            return operator_agent::add(rest).await;
+        }
+        [kind, operation, rest @ ..] if kind == "agent" && operation == "config" => {
+            return operator_agent::config(rest).await;
+        }
+        [kind, operation, rest @ ..] if kind == "agent" && operation == "remove" => {
+            return operator_agent::remove(rest).await;
+        }
         [kind, operation, rest @ ..] if kind == "agent" && operation == "launch" => {
+            if let Some(code) = crate::project::launch(rest).await? {
+                return Ok(code);
+            }
             return crate::host_launch::run(rest).await;
         }
         [kind, operation, rest @ ..] if kind == "agent" && operation == "auth" => {
@@ -833,8 +1439,12 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
                     continue;
                 }
                 let key = match option.as_str() {
-                    "--workspace" => "folder",
+                    "--folder" | "--workspace" => "folder",
                     "--memory" => "memory_mb",
+                    "--kfence-sample-interval-ms" => "kfence_sample_interval_ms",
+                    "--vmcore" => "vmcore",
+                    "--vmcore-directory" => "vmcore_directory",
+                    "--vmcore-memory-mb" => "vmcore_memory_mb",
                     "--nested-docker" => "nested_docker",
                     "--mount" => "mounts",
                     "--launcher" => "launcher",
@@ -859,6 +1469,9 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
                 &json!({"configuration":agent,"scope":"next sandbox start; current run is unchanged"}),
             )?;
         }
+        [kind, operation, name, new_name] if kind == "agent" && operation == "rename" => {
+            print(&host_lifecycle::rename(name, new_name).await?)?;
+        }
         [kind, operation, action, name, operand] if kind == "agent" && operation == "mounts" => {
             let selected = agent(name)?;
             print(&host_agents::saved_mount(&selected, action, operand).await?)?;
@@ -867,12 +1480,38 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             let apply = match rest {
                 [] => false,
                 [flag] if flag == "--yes" => true,
-                _ => return Err("use agent retire NAME to preview, or agent retire NAME --yes to stop/cleanup and remove its saved definition while retaining its home".into()),
+                _ => return Err(crate::cli_spec::usage::AGENT_RETIRE.into()),
             };
             let result = host_lifecycle::retire(&agent(name)?, apply).await?;
             let failed = result["ok"] == false;
             print(&result)?;
             return Ok(i32::from(failed));
+        }
+        [kind, group, op, name, rest @ ..]
+            if kind == "agent"
+                && group == "diagnostics"
+                && matches!(op.as_str(), "incidents" | "incident") =>
+        {
+            let selected = agent(name)?;
+            if op == "incidents" {
+                print(&crate::vm_incidents::owner_list(&selected)?)?;
+            } else {
+                print(&crate::vm_incidents::owner_read(&selected, rest)?)?;
+            }
+        }
+        [kind, group, op, name]
+            if kind == "agent"
+                && group == "diagnostics"
+                && matches!(op.as_str(), "relays" | "dump") =>
+        {
+            let selected = agent(name)?;
+            print(&host_runs::control(&selected.name, json!({"operation":op})).await?)?;
+        }
+        [kind, group, op, name, instance, id]
+            if kind == "agent" && group == "diagnostics" && op == "cancel" =>
+        {
+            let selected = agent(name)?;
+            print(&host_runs::control(&selected.name,json!({"operation":"cancel","instance":instance,"ids":[id.parse::<u64>()?],"reason":"operator requested cancellation"})).await?)?;
         }
         [kind, operation, rest @ ..] if kind == "agent" => {
             let rest = if rest.first().is_some_and(|arg| arg == "--") {
@@ -892,17 +1531,42 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             let agent = agent(name)?;
             let extra = &rest[1..];
             match operation.as_str() {
-                "publish"|"unpublish"|"publications" => {
+                "publish" | "unpublish" | "publications" => {
                     let mut parameters = json!({"ttl_seconds":900});
                     if operation == "publications" {
-                        if !extra.is_empty() { return Err("publications takes only the agent name and optional --json".into()); }
+                        if !extra.is_empty() {
+                            return Err(
+                                "publications takes only the agent name and optional --json".into(),
+                            );
+                        }
                     } else {
                         let mut index = 0;
                         while index < extra.len() {
                             let flag = extra[index].as_str();
-                            let input = extra.get(index + 1).ok_or("publication option requires a value; use agent publish --help")?;
-                            let key = match flag {"--port"=>"guest_port", "--audience"=>"audience", "--tailnet-port"=>"tailnet_port", "--ttl"=>"ttl_seconds", _=>return Err("unknown publication option; use agent publish --help".into())};
-                            if key == "audience" { parameters[key] = json!(input); } else { parameters[key] = json!(input.parse::<u32>()?); }
+                            let input = extra.get(index + 1).ok_or(
+                                "publication option requires a value; use agent publish --help",
+                            )?;
+                            let key = match flag {
+                                "--port" => "guest_port",
+                                "--audience" => "audience",
+                                "--tailnet-port" => "tailnet_port",
+                                "--ttl" => "ttl_seconds",
+                                _ => {
+                                    return Err(
+                                        "unknown publication option; use agent publish --help"
+                                            .into(),
+                                    );
+                                }
+                            };
+                            parameters[key] = match key {
+                                "audience" => json!(input),
+                                "ttl_seconds" => {
+                                    json!(crate::desktop_present::web::parse_ttl(input).map_err(
+                                        |error| crate::cli_spec::UsageError(error.into())
+                                    )?)
+                                }
+                                _ => json!(input.parse::<u32>()?),
+                            };
                             index += 2;
                         }
                         let selected: crate::desktop_present::web::Parameters = serde_json::from_value(parameters.clone())
@@ -918,62 +1582,37 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
                         .map_err(|error| format!("Web {operation} result is unavailable for agent {} using configuration {}: {error}\nInspect this instance: {prefix} status\nWhen the proxy is available, inspect current publications before repeating a change: {prefix} agent publications {}",
                             host_lifecycle::shell_quote(name), host_lifecycle::shell_quote(&config.to_string_lossy()), host_lifecycle::shell_quote(name)))?;
                     print(&result)?;
-                },
-                "start"|"stop"|"status"|"cleanup"=>{
-                    let (operation, arguments, allow_unowned) = if operation=="start" {
-                        start_arguments(extra)?
-                    }else{if !extra.is_empty(){return Err("unexpected agent argument".into());} (operation.as_str(), None, false)};
-                    if matches!(operation, "start"|"start-foreground"|"sandbox-start") {
-                        crate::host_root::refuse_root("start an agent")?;
+                }
+                "start" | "stop" | "status" | "cleanup" => {
+                    return run_named_lifecycle(&agent, operation, extra).await;
+                }
+                "attach" => {
+                    if !extra.is_empty() {
+                        return Err(crate::cli_spec::UsageError(
+                            "Attach accepts the agent name only. Use agent attach --help.".into(),
+                        )
+                        .into());
                     }
-                    let setup_lock = if matches!(operation, "start"|"start-foreground"|"sandbox-start"|"stop") {
-                        inherited_setup_lock(&agent)?
-                    } else { None };
-                    if operation.starts_with("start") || operation=="sandbox-start" {
-                        let mut proposed = agent.clone();
-                        proposed.dangerously_allow_unowned |= allow_unowned;
-                        let observed = host_lifecycle::runtime(&agent).await?;
-                        if !host_lifecycle::reuses_current_launch(&observed) {
-                            host_lifecycle::validate_start_launcher(&proposed,operation)?;
-                            #[cfg(target_os = "macos")]
-                            crate::host_boot::warn_broad_shares(&proposed);
-                        }
-                        start_proxy().await?;
-                    }
-                    // Ordinary named runtime operations use the same authenticated
-                    // Admin path as Commander. Foreground terminals stay local;
-                    // independent stop remains available when the proxy is down.
-                    let observed = if matches!(operation, "start"|"start-foreground"|"sandbox-start")
-                        && (setup_lock.is_some() || arguments.is_some() || allow_unowned) {
-                        host_lifecycle::start(&agent,operation,setup_lock,arguments,allow_unowned).await?
-                    } else if operation=="stop" && setup_lock.is_some() {
-                        host_lifecycle::stop(&agent,setup_lock).await?
-                    } else if matches!(operation, "start" | "stop") && proxy_live() {
-                        crate::native_client::admin(
-                            &host_platform::config_path(),
-                            &format!("/admin/agents/{}/{operation}", agent.id),
-                            hyper::Method::POST,
-                            Value::Null,
-                            Duration::from_secs(130),
-                        ).await?
-                    } else {
-                        host_lifecycle::operate(operation,Some(&agent.id)).await?
+                    let selected = host_lifecycle::runtime(&agent).await?;
+                    let code = host_lifecycle::attach(&agent).await?;
+                    return host_lifecycle::finish_interactive(&agent, &selected, code).await;
+                }
+                "shell" => {
+                    let command = match extra {
+                        [] => "exec /bin/bash -l",
+                        [flag, command] if flag == "-c" || flag == "--command" => command,
+                        _ => return Err("shell accepts -c COMMAND".into()),
                     };
-                    if let Some(error)=observed["error"].as_str().filter(|_|observed["status_code"].is_number()){return Err(error.into());}
-                    if operation=="start-foreground" && observed["state"]=="starting" {
-                        let id=observed["launch_id"].as_str().ok_or("no foreground launch was prepared")?;
-                        return host_lifecycle::run_entrypoint(name,id).await;
+                    if persistent {
+                        return host_lifecycle::persistent_shell(&agent, command, "sy-shell").await;
                     }
-                    print(&observed)?;
-                },
-                "attach"=>{if !extra.is_empty(){return Err("unexpected attach argument".into());}return host_lifecycle::attach(&agent).await;},
-                "shell"=>{
-                    let command=match extra {[]=>"exec /bin/bash -l",[flag,command]if flag=="-c"=>command,_=>return Err("shell accepts -c COMMAND".into())};
-                    if persistent {return host_lifecycle::persistent_shell(&agent,command,"sy-shell").await;}
-                    let mut child=host_platform::spawn_guest_command(name,command,true).await?;
+                    let mut child = host_platform::spawn_guest_command(name, command, true).await?;
                     return Ok(child.wait().await?.code().unwrap_or(1));
-                },
-                "present"=>{ if !extra.is_empty(){return Err("unexpected desktop argument".into());}
+                }
+                "present" => {
+                    if !extra.is_empty() {
+                        return Err("unexpected desktop argument".into());
+                    }
                     // The running proxy owns the preview lifetime. A preview
                     // started in this short-lived CLI exits with the command.
                     let result = crate::native_client::admin(
@@ -982,27 +1621,35 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
                         hyper::Method::POST,
                         Value::Null,
                         Duration::from_secs(70),
-                    ).await?;
+                    )
+                    .await?;
                     print(&result)?;
+                }
+                "diag" | "diagnostics" => match extra {
+                    [] if operation == "diag" => return operator_agent::diag(&agent, false).await,
+                    [flag] if flag == "--hang" => return operator_agent::diag(&agent, true).await,
+                    [] => print(&diagnostics(&agent).await?)?,
+
+                    _ => return Err(crate::cli_spec::usage::AGENT_DIAGNOSTICS.into()),
                 },
-                "diagnostics"=>{
-                    match extra {
-                        []=>print(&diagnostics(&agent).await?)?,
-                        [op] if op=="relays"||op=="dump"=>print(&host_runs::control(name,json!({"operation":op})).await?)?,
-                        [op,instance,id] if op=="cancel"=>print(&host_runs::control(name,json!({"operation":"cancel","instance":instance,"ids":[id.parse::<u64>()?],"reason":"operator requested cancellation"})).await?)?,
-                        _=>return Err("diagnostics accepts relays, dump, or cancel INSTANCE ID".into()),
+                "recover" => {
+                    let timeout = match extra {
+                        [] => Duration::from_secs(15),
+                        [flag, value] if flag == "--timeout" => {
+                            Duration::try_from_secs_f64(value.parse()?)?
+                        }
+                        _ => return Err("recover accepts --timeout SECONDS".into()),
+                    };
+                    if timeout.is_zero() {
+                        return Err("recovery timeout must be positive".into());
                     }
-                },
-                "recover"=>{
-                    let timeout=match extra {[]=>Duration::from_secs(15),[flag,value]if flag=="--timeout"=>Duration::try_from_secs_f64(value.parse()?)?,_=>return Err("recover accepts --timeout SECONDS".into())};
-                    if timeout.is_zero(){return Err("recovery timeout must be positive".into());}
-                    let result=crate::recover_guest_probe(&root,name,timeout)?;
+                    let result = crate::recover_guest_probe(&root, name, timeout)?;
                     print(&json!({"guest_probe":result,"lifecycle":diagnostics(&agent).await?}))?;
-                },
-                _=>return Err("unknown agent operation; use agent --help".into()),
+                }
+                _ => return Err("unknown agent operation; use agent --help".into()),
             }
         }
-        _ => return Err("usage: safeyolo --help".into()),
+        _ => return Err(crate::cli_spec::usage::ROOT.into()),
     }
     Ok(0)
 }
@@ -1132,7 +1779,12 @@ mod tests {
             folder: None,
             launcher: None,
             host_script: None,
+            authentication: None,
             memory_mb: None,
+            kfence_sample_interval_ms: None,
+            vmcore: false,
+            vmcore_directory: None,
+            vmcore_memory_mb: None,
             rootfs_overlay: None,
             nested_docker: false,
             user_default_args: Vec::new(),
@@ -1193,3 +1845,7 @@ mod tests {
         let _ = hold.await;
     }
 }
+
+#[cfg(test)]
+#[path = "../component-tests/runtime/native_boot.rs"]
+mod boot_tests;

@@ -13,9 +13,11 @@ use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 use zeroize::{Zeroize, Zeroizing};
 
-mod codec_tables;
 pub(crate) mod export;
 mod filter;
+pub(crate) mod follow;
+mod resources;
+pub(crate) use resources::ResourceSubject;
 mod websocket;
 
 pub use filter::FilterError;
@@ -58,6 +60,7 @@ pub enum Side {
 }
 
 pub struct TrafficView {
+    pub(crate) followers: follow::Followers,
     state: Mutex<State>,
     case_sensitive: bool,
 }
@@ -68,16 +71,19 @@ struct State {
     user_filter: Arc<filter::UserFilter>,
     max_flows: usize,
     max_body_bytes: usize,
+    pruned_flows: u64,
 }
 
 /// Only the view owns retained evidence. A handle holds a weak view reference,
 /// so retaining an exchange cannot keep a stopped process's view alive.
 pub struct Exchange {
+    agent: Option<String>,
     view: Weak<TrafficView>,
     id: Zeroizing<String>,
 }
 
 struct Row {
+    resource_subject: Option<crate::host_runs::AgentRun>,
     handle: Weak<Exchange>,
     request: RequestInfo,
     metadata: Value,
@@ -91,6 +97,7 @@ struct Row {
     response_trailers: Vec<(String, String)>,
     request_body: Body,
     request_completed: Option<f64>,
+    send_started: bool,
     response_head_observed: Option<f64>,
     response_body: Body,
     response_completed: Option<f64>,
@@ -224,12 +231,14 @@ impl TrafficView {
     fn with_case_mode(max_flows: usize, max_body_bytes: usize, case_sensitive: bool) -> Self {
         Self {
             case_sensitive,
+            followers: follow::Followers::default(),
             state: Mutex::new(State {
                 rows: IndexMap::new(),
                 scope: Scope::default(),
                 user_filter: Arc::new(filter::UserFilter::empty()),
                 max_flows,
                 max_body_bytes,
+                pruned_flows: 0,
             }),
         }
     }
@@ -243,7 +252,9 @@ impl TrafficView {
     }
 
     pub fn begin(self: &Arc<Self>, info: RequestInfo) -> Arc<Exchange> {
+        self.followers.request(&info);
         let handle = Arc::new(Exchange {
+            agent: info.agent.clone(),
             view: Arc::downgrade(self),
             id: Zeroizing::new(info.id.clone()),
         });
@@ -260,6 +271,7 @@ impl TrafficView {
         state.rows.insert(
             info.id.clone(),
             Row {
+                resource_subject: None,
                 handle: Arc::downgrade(&handle),
                 request: info,
                 metadata: Value::Object(metadata),
@@ -273,6 +285,7 @@ impl TrafficView {
                 response_trailers: Vec::new(),
                 request_body: Body::Pending,
                 request_completed: None,
+                send_started: false,
                 response_head_observed: None,
                 response_body: Body::Pending,
                 response_completed: None,
@@ -373,6 +386,18 @@ impl TrafficView {
             }
         }
         Ok(result.0.take())
+    }
+
+    /// A caller may observe only its own pending request, with no headers,
+    /// URLs, body content or sibling requests in the result.
+    pub(crate) fn pending_request(&self, id: &str, agent: &str) -> Option<Value> {
+        let state = self.lock();
+        let row = state.rows.get(id)?;
+        if row.request.agent.as_deref() != Some(agent) || row.state != "pending" {
+            return None;
+        }
+        let summary = filter::WipingValue(row.summary());
+        safeyolo_audit_log::diagnostic::pending(&summary.0)
     }
 
     /// Direct reads address all retained rows; pinned display scope is not an
@@ -479,6 +504,21 @@ impl TrafficView {
 }
 
 impl Exchange {
+    pub(crate) fn follow_body(&self, side: Side, data: &[u8]) {
+        if let Some(view) = self.view.upgrade() {
+            view.followers
+                .body(self.agent.as_deref(), &self.id, side, data);
+        }
+    }
+
+    /// Only the trusted connection owner supplies durable subject/run identity.
+    pub(crate) fn resource_subject(&self, run: &crate::host_runs::AgentRun) {
+        self.update(|row| {
+            if row.request.agent.as_deref() == Some(run.agent.as_str()) {
+                row.resource_subject = Some(run.clone());
+            }
+        });
+    }
     fn update(&self, change: impl FnOnce(&mut Row)) {
         if let Some(view) = self.view.upgrade() {
             let mut state = view.lock();
@@ -490,6 +530,10 @@ impl Exchange {
                 change(row);
             }
         }
+    }
+
+    pub(crate) fn send_started(&self) {
+        self.update(|row| row.send_started = true);
     }
 
     pub fn request_headers(&self, headers: Vec<(String, String)>) {
@@ -582,6 +626,10 @@ impl Exchange {
             }
             if row.response_head_observed.is_none() {
                 row.response_head_observed = Some(observed);
+                if let Some(view) = self.view.upgrade() {
+                    view.followers
+                        .response(&row.request, observed, status, &row.response_headers);
+                }
             }
         });
         wipe_headers(&mut headers);
@@ -705,7 +753,7 @@ impl Row {
     }
 
     fn summary(&self) -> Value {
-        json!({
+        let mut summary = json!({
             "id": self.request.id,
             "connection_id": self.request.connection_id,
             "agent": self.request.agent,
@@ -723,7 +771,13 @@ impl Row {
             "websocket": self.websocket.as_ref().map(websocket::Session::snapshot),
             "request_body": self.request_body.facts(),
             "response_body": self.response_body.facts(),
-        })
+        });
+        if self.state == "pending" {
+            summary["send_started"] = json!(self.send_started);
+            summary["sandbox_run_id"] =
+                json!(self.resource_subject.as_ref().map(|run| &run.run_id));
+        }
+        summary
     }
 }
 
@@ -766,6 +820,7 @@ impl State {
                 break;
             }
             if let Some((mut key, row)) = self.rows.shift_remove_entry(id.as_str()) {
+                self.pruned_flows = self.pruned_flows.saturating_add(1);
                 key.zeroize();
                 bytes -= row.retained_bytes();
             }

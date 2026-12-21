@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Error, host_platform};
 
-pub const HELP: &str = "safeyolo [--instance-dir SOURCE] instance run --ephemeral [--runtime DIRECTORY] [--reuse-guest-assets-from ROOT|default] [--directory PARENT] -- COMMAND [ARGUMENTS...]\nRun COMMAND in a fresh private instance, then stop its agents, proxy and Coord and remove its root. COMMAND receives the selected CLI on PATH and instance-scoped environment. The runtime directory contains bin/safeyolo and bin/safeyolo-proxy (or the binaries directly). It defaults to the selected installation. Guest reuse is explicit: default means HOME/.safeyolo; ROOT selects another installation. Guest bytes are pinned by SHA-256 before the command runs and checked before each guest boot. Base images use the existing read-only guest mounts and private overlays. Configuration, credentials and federation are fresh; host prerequisites and source assets are preserved. --directory selects a short, disk-backed parent (default /var/tmp). Long socket paths fail with a targeted repair. Exit status follows COMMAND. SIGINT/SIGTERM stop its process group and clean up. SIGKILL cannot run cleanup. An unverified cleanup retains the root and reports the recovery command.\nsafeyolo [--instance-dir PATH] instance cleanup\nRetry cleanup of a retained ephemeral root after inspecting its reported ownership failure.\nsafeyolo instance asset-digest PATH\nRead a file or tree and print its SHA-256, including names, file modes and symbolic-link targets.";
+pub const HELP: &str = crate::cli_spec::usage::INSTANCE;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -282,6 +282,7 @@ fn scoped(command: &mut Command, root: &Path) -> Result<(), Error> {
         command.env(name, path);
     }
     command.env("SAFEYOLO_NATS_TEST_INSTANCE", "ephemeral");
+    command.env("SAFEYOLO_TEMPORARY_INSTANCE", "1");
     let mut paths = vec![root.join("bin")];
     paths.extend(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
@@ -521,6 +522,25 @@ impl Drop for CommandGroup {
     }
 }
 
+fn signal_command_group(pid: i32, signal: i32) -> Result<(), Error> {
+    if unsafe { libc::kill(-pid, signal) } == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    if error.raw_os_error() == Some(libc::ESRCH) {
+        return Ok(());
+    }
+    // Darwin can return EPERM when the unreaped leader is the only member.
+    // Keep permission and observation failures visible for any live member.
+    #[cfg(target_os = "macos")]
+    if error.raw_os_error() == Some(libc::EPERM)
+        && safeyolo_host_executor::macos::process_group_has_no_live_members(pid as u32)?
+    {
+        return Ok(());
+    }
+    Err(error.into())
+}
+
 async fn command(
     mut command: Command,
     interrupt: &mut tokio::signal::unix::Signal,
@@ -568,17 +588,9 @@ async fn command(
         }
     }
     // This unreaped Child is the authority, never a PID read from disk.
-    if unsafe { libc::kill(-pid, libc::SIGTERM) } != 0
-        && std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
-    {
-        return Err(std::io::Error::last_os_error().into());
-    }
+    signal_command_group(pid, libc::SIGTERM)?;
     tokio::time::sleep(Duration::from_millis(100)).await;
-    if unsafe { libc::kill(-pid, libc::SIGKILL) } != 0
-        && std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
-    {
-        return Err(std::io::Error::last_os_error().into());
-    }
+    signal_command_group(pid, libc::SIGKILL)?;
     group.reaped = true;
     let status = group.child.wait()?;
     use std::os::unix::process::ExitStatusExt;
@@ -652,7 +664,6 @@ pub async fn run(source: &Path, args: &[OsString]) -> Result<i32, Error> {
     stage(&root, &runtime, reuse.as_deref())?;
     // From publication of identity onward, cleanup errors retain evidence.
     let _retained = directory.keep();
-    eprintln!("Ephemeral SafeYolo instance: {}", root.display());
     let mut selected = Command::new(&argv[0]);
     selected
         .args(&argv[1..])

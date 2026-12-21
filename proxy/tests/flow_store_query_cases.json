@@ -235,7 +235,7 @@
       "request_headers_json": "[[\"X-Fixture\", \"request-marker\"]]",
       "response_headers_json": "[[\"X-Fixture\", \"response-marker\"]]",
       "request_body": "request alpha beta",
-      "response_body": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9 alpha",
+      "response_body": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé alpha",
       "ts_end": 1001,
       "duration_ms": 1,
       "request_id": "query-5",
@@ -452,7 +452,7 @@
           "response_body_size": 1032,
           "request_body_truncated": 0,
           "response_body_truncated": 0,
-          "response_preview": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9..."
+          "response_preview": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé..."
         },
         {
           "id": 5,
@@ -758,7 +758,7 @@
           "response_body_size": 1032,
           "request_body_truncated": 0,
           "response_body_truncated": 0,
-          "response_preview": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9..."
+          "response_preview": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé..."
         },
         {
           "id": 3,
@@ -1186,7 +1186,7 @@
       "name": "integer_grammar_and_capped_huge_limit",
       "method": "search_flows",
       "filters": {
-        "status_code": "\u2003+\u0662_\u0660\u0660\u2003",
+        "status_code": " +٢_٠٠ ",
         "limit": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000,
         "offset": "0"
       },
@@ -1452,7 +1452,7 @@
           "response_body_size": 1032,
           "request_body_truncated": 0,
           "response_body_truncated": 0,
-          "response_preview": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9..."
+          "response_preview": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé..."
         }
       ],
       "error_kind": null,
@@ -1516,9 +1516,9 @@
       "filters": {
         "offset": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
       },
-      "output": null,
-      "error_kind": "Overflow",
-      "validation": null
+      "error_kind": "Value",
+      "validation": null,
+      "validation_code": "out_of_range"
     },
     {
       "name": "endpoints_ignore_host_and_unknown",
@@ -1530,59 +1530,9 @@
         "limit": -1,
         "offset": -2
       },
-      "output": [
-        {
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/items/one",
-          "count": 2,
-          "last_seen": 1010,
-          "status_codes": [
-            404,
-            200
-          ]
-        },
-        {
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/binary",
-          "count": 1,
-          "last_seen": 1060,
-          "status_codes": [
-            200
-          ]
-        },
-        {
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/preview",
-          "count": 1,
-          "last_seen": 1050,
-          "status_codes": []
-        },
-        {
-          "method": "GET",
-          "host": "other.invalid",
-          "path": "/other",
-          "count": 1,
-          "last_seen": 1040,
-          "status_codes": [
-            200
-          ]
-        },
-        {
-          "method": "POST",
-          "host": "alpha.invalid",
-          "path": "/items/two",
-          "count": 1,
-          "last_seen": 1020,
-          "status_codes": [
-            503
-          ]
-        }
-      ],
-      "error_kind": null,
-      "validation": null
+      "error_kind": "Value",
+      "validation": null,
+      "validation_code": "unknown_filter"
     },
     {
       "name": "endpoints_context_time",
@@ -1613,11 +1563,11 @@
       "name": "endpoint_limit_is_not_normalized",
       "method": "get_endpoints",
       "filters": {
-        "limit": "2"
+        "limit": "not-an-integer"
       },
-      "output": null,
-      "error_kind": "Type",
-      "validation": null
+      "error_kind": "Value",
+      "validation": null,
+      "validation_code": "invalid_integer"
     },
     {
       "name": "facets_keep_every_filter",
@@ -1702,9 +1652,9 @@
       "name": "facet_string_iteration",
       "method": "get_facets",
       "filters": "aa",
-      "output": null,
       "error_kind": "Value",
-      "validation": "unknown facet filter(s): a"
+      "validation": "unknown facet filter(s): a",
+      "validation_code": "invalid_type"
     },
     {
       "name": "facet_allowed_list_then_object_error",
@@ -1910,9 +1860,9 @@
       "filters": {
         "query": "alpha"
       },
-      "output": [],
-      "error_kind": null,
-      "validation": null
+      "error_kind": "Value",
+      "validation": null,
+      "validation_code": "required_filter"
     },
     {
       "name": "fts_falsy_query",
@@ -1921,9 +1871,9 @@
         "query": [],
         "engagement_id": "owned-run"
       },
-      "output": [],
-      "error_kind": null,
-      "validation": null
+      "error_kind": "Value",
+      "validation": null,
+      "validation_code": "invalid_type"
     },
     {
       "name": "fts_nonstring_query",
@@ -1934,9 +1884,9 @@
         ],
         "engagement_id": "owned-run"
       },
-      "output": null,
-      "error_kind": "Attribute",
-      "validation": null
+      "error_kind": "Value",
+      "validation": null,
+      "validation_code": "invalid_type"
     },
     {
       "name": "fts_whitespace_syntax_error",
@@ -1945,9 +1895,9 @@
         "query": "   ",
         "engagement_id": "owned-run"
       },
-      "output": null,
-      "error_kind": "Operational",
-      "validation": null
+      "error_kind": "Value",
+      "validation": null,
+      "validation_code": "invalid_value"
     },
     {
       "name": "lax_parameter_type",
@@ -1957,9 +1907,9 @@
           "alice"
         ]
       },
-      "output": null,
-      "error_kind": "Programming",
-      "validation": null
+      "error_kind": "Value",
+      "validation": null,
+      "validation_code": "invalid_type"
     },
     {
       "name": "lax_fractional_limit",
@@ -1967,9 +1917,9 @@
       "filters": {
         "limit": 1.5
       },
-      "output": null,
-      "error_kind": "Integrity",
-      "validation": null
+      "error_kind": "Value",
+      "validation": null,
+      "validation_code": "invalid_integer"
     },
     {
       "name": "read_failure_preserves_rows",
@@ -2100,7 +2050,7 @@
           "response_body_size": 1032,
           "request_body_truncated": 0,
           "response_body_truncated": 0,
-          "response_preview": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9..."
+          "response_preview": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé..."
         },
         {
           "id": 5,
@@ -2321,222 +2271,42 @@
     {
       "name": "ignored_nested_nonfinite",
       "method": "get_endpoints",
-      "output": [
-        {
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/items/one",
-          "count": 3,
-          "last_seen": 1030,
-          "status_codes": [
-            200,
-            404
-          ]
-        },
-        {
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/binary",
-          "count": 1,
-          "last_seen": 1060,
-          "status_codes": [
-            200
-          ]
-        },
-        {
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/preview",
-          "count": 1,
-          "last_seen": 1050,
-          "status_codes": []
-        },
-        {
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/quarantine",
-          "count": 1,
-          "last_seen": 1070,
-          "status_codes": [
-            200
-          ]
-        },
-        {
-          "method": "GET",
-          "host": "other.invalid",
-          "path": "/other",
-          "count": 1,
-          "last_seen": 1040,
-          "status_codes": [
-            200
-          ]
-        },
-        {
-          "method": "POST",
-          "host": "alpha.invalid",
-          "path": "/items/two",
-          "count": 1,
-          "last_seen": 1020,
-          "status_codes": [
-            503
-          ]
-        }
-      ],
-      "error_kind": null,
+      "error_kind": "Value",
       "validation": null,
-      "filters_json": "{\"unused\":{\"values\":[NaN,Infinity,-Infinity]}}"
+      "filters_json": "{\"unused\":{\"values\":[NaN,Infinity,-Infinity]}}",
+      "validation_code": "unknown_filter"
     },
     {
       "name": "positive_infinite_limit_is_capped",
       "method": "get_endpoints",
-      "output": [
-        {
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/items/one",
-          "count": 3,
-          "last_seen": 1030,
-          "status_codes": [
-            200,
-            404
-          ]
-        },
-        {
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/binary",
-          "count": 1,
-          "last_seen": 1060,
-          "status_codes": [
-            200
-          ]
-        },
-        {
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/preview",
-          "count": 1,
-          "last_seen": 1050,
-          "status_codes": []
-        },
-        {
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/quarantine",
-          "count": 1,
-          "last_seen": 1070,
-          "status_codes": [
-            200
-          ]
-        },
-        {
-          "method": "GET",
-          "host": "other.invalid",
-          "path": "/other",
-          "count": 1,
-          "last_seen": 1040,
-          "status_codes": [
-            200
-          ]
-        },
-        {
-          "method": "POST",
-          "host": "alpha.invalid",
-          "path": "/items/two",
-          "count": 1,
-          "last_seen": 1020,
-          "status_codes": [
-            503
-          ]
-        }
-      ],
-      "error_kind": null,
+      "error_kind": "Value",
       "validation": null,
-      "filters_json": "{\"limit\":Infinity}"
+      "filters_json": "{\"limit\":Infinity}",
+      "validation_code": "invalid_integer"
     },
     {
       "name": "nan_limit_reaches_sqlite",
       "method": "get_endpoints",
-      "output": null,
-      "error_kind": "Integrity",
+      "error_kind": "Value",
       "validation": null,
-      "filters_json": "{\"limit\":NaN}"
+      "filters_json": "{\"limit\":NaN}",
+      "validation_code": "invalid_integer"
     },
     {
       "name": "negative_infinite_time",
       "method": "get_endpoints",
-      "output": [
-        {
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/items/one",
-          "count": 3,
-          "last_seen": 1030,
-          "status_codes": [
-            200,
-            404
-          ]
-        },
-        {
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/binary",
-          "count": 1,
-          "last_seen": 1060,
-          "status_codes": [
-            200
-          ]
-        },
-        {
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/preview",
-          "count": 1,
-          "last_seen": 1050,
-          "status_codes": []
-        },
-        {
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/quarantine",
-          "count": 1,
-          "last_seen": 1070,
-          "status_codes": [
-            200
-          ]
-        },
-        {
-          "method": "GET",
-          "host": "other.invalid",
-          "path": "/other",
-          "count": 1,
-          "last_seen": 1040,
-          "status_codes": [
-            200
-          ]
-        },
-        {
-          "method": "POST",
-          "host": "alpha.invalid",
-          "path": "/items/two",
-          "count": 1,
-          "last_seen": 1020,
-          "status_codes": [
-            503
-          ]
-        }
-      ],
-      "error_kind": null,
+      "error_kind": "Value",
       "validation": null,
-      "filters_json": "{\"from_ts\":-Infinity}"
+      "filters_json": "{\"from_ts\":-Infinity}",
+      "validation_code": "invalid_integer"
     },
     {
       "name": "nan_context_binds_null",
       "method": "get_endpoints",
-      "output": [],
-      "error_kind": null,
+      "error_kind": "Value",
       "validation": null,
-      "filters_json": "{\"agent_id\":NaN}"
+      "filters_json": "{\"agent_id\":NaN}",
+      "validation_code": "invalid_type"
     },
     {
       "name": "strict_nan_integer",
@@ -2557,172 +2327,26 @@
     {
       "name": "nan_query_missing_engagement",
       "method": "search_bodies",
-      "output": [],
-      "error_kind": null,
+      "error_kind": "Value",
       "validation": null,
-      "filters_json": "{\"query\":NaN}"
+      "filters_json": "{\"query\":NaN}",
+      "validation_code": "invalid_type"
     },
     {
       "name": "nan_query_with_engagement",
       "method": "search_bodies",
-      "output": null,
-      "error_kind": "Attribute",
+      "error_kind": "Value",
       "validation": null,
-      "filters_json": "{\"query\":NaN,\"engagement_id\":\"owned-run\"}"
+      "filters_json": "{\"query\":NaN,\"engagement_id\":\"owned-run\"}",
+      "validation_code": "invalid_type"
     },
     {
       "name": "fts_ignores_nested_nonfinite",
       "method": "search_request_bodies",
-      "output": [
-        {
-          "id": 7,
-          "request_id": "query-6",
-          "ts_start": 1060,
-          "duration_ms": 1,
-          "engagement_id": "owned-run",
-          "agent_id": "alice",
-          "evidence_owner": "alice",
-          "trusted_transport_identity": "uds:alice",
-          "initiator": "tool",
-          "attribution_status": "resolved",
-          "attribution_provenance_json": "{\"synthetic\": true}",
-          "run": "r1",
-          "test": "t1",
-          "role": "tester",
-          "test_agent": "alice",
-          "suite": "suite-a",
-          "subject": "subject-a",
-          "step": "step-a",
-          "intent": "observe",
-          "expect": "allow",
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/binary",
-          "status_code": 200,
-          "flow_state": "complete",
-          "connection_json": null,
-          "snippet": "<mark>request</mark> <mark>alpha</mark> beta"
-        },
-        {
-          "id": 6,
-          "request_id": "query-5",
-          "ts_start": 1050,
-          "duration_ms": 1,
-          "engagement_id": "owned-run",
-          "agent_id": "alice",
-          "evidence_owner": "alice",
-          "trusted_transport_identity": "uds:alice",
-          "initiator": "tool",
-          "attribution_status": "resolved",
-          "attribution_provenance_json": "{\"synthetic\": true}",
-          "run": "r1",
-          "test": "t1",
-          "role": "tester",
-          "test_agent": "alice",
-          "suite": "suite-a",
-          "subject": "subject-a",
-          "step": "step-a",
-          "intent": "observe",
-          "expect": "allow",
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/preview",
-          "status_code": null,
-          "flow_state": "complete",
-          "connection_json": null,
-          "snippet": "<mark>request</mark> <mark>alpha</mark> beta"
-        },
-        {
-          "id": 3,
-          "request_id": "query-2",
-          "ts_start": 1020,
-          "duration_ms": 1,
-          "engagement_id": "owned-run",
-          "agent_id": "alice",
-          "evidence_owner": "alice",
-          "trusted_transport_identity": "uds:alice",
-          "initiator": "tool",
-          "attribution_status": "resolved",
-          "attribution_provenance_json": "{\"synthetic\": true}",
-          "run": "r1",
-          "test": "t2",
-          "role": "tester",
-          "test_agent": "alice",
-          "suite": "suite-a",
-          "subject": "subject-a",
-          "step": "step-a",
-          "intent": "retry",
-          "expect": "allow",
-          "method": "POST",
-          "host": "alpha.invalid",
-          "path": "/items/two",
-          "status_code": 503,
-          "flow_state": "complete",
-          "connection_json": null,
-          "snippet": "<mark>request</mark> <mark>alpha</mark> beta"
-        },
-        {
-          "id": 2,
-          "request_id": "query-1",
-          "ts_start": 1010,
-          "duration_ms": 1,
-          "engagement_id": "owned-run",
-          "agent_id": "alice",
-          "evidence_owner": "alice",
-          "trusted_transport_identity": "uds:alice",
-          "initiator": "tool",
-          "attribution_status": "resolved",
-          "attribution_provenance_json": "{\"synthetic\": true}",
-          "run": "r1",
-          "test": "t1",
-          "role": "tester",
-          "test_agent": "alice",
-          "suite": "suite-a",
-          "subject": "subject-a",
-          "step": "step-a",
-          "intent": "observe",
-          "expect": "allow",
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/items/one",
-          "status_code": 404,
-          "flow_state": "complete",
-          "connection_json": null,
-          "snippet": "<mark>request</mark> <mark>alpha</mark> beta"
-        },
-        {
-          "id": 1,
-          "request_id": "query-0",
-          "ts_start": 1000,
-          "duration_ms": 1,
-          "engagement_id": "owned-run",
-          "agent_id": "alice",
-          "evidence_owner": "alice",
-          "trusted_transport_identity": "uds:alice",
-          "initiator": "tool",
-          "attribution_status": "resolved",
-          "attribution_provenance_json": "{\"synthetic\": true}",
-          "run": "r1",
-          "test": "t1",
-          "role": "tester",
-          "test_agent": "alice",
-          "suite": "suite-a",
-          "subject": "subject-a",
-          "step": "step-a",
-          "intent": "observe",
-          "expect": "allow",
-          "method": "GET",
-          "host": "alpha.invalid",
-          "path": "/items/one",
-          "status_code": 200,
-          "flow_state": "complete",
-          "connection_json": "{\"connect_request_id\":\"outer-owned\",\"target\":{\"logical_host\":\"alpha.invalid\",\"effective_ip\":\"::1\",\"selection_source\":\"operator_mapping\"}}",
-          "snippet": "<mark>request</mark> <mark>alpha</mark> beta"
-        }
-      ],
-      "error_kind": null,
+      "error_kind": "Value",
       "validation": null,
-      "filters_json": "{\"query\":\"request alpha\",\"engagement_id\":\"owned-run\",\"evidence_owner\":\"alice\",\"unused\":[NaN,Infinity]}"
+      "filters_json": "{\"query\":\"request alpha\",\"engagement_id\":\"owned-run\",\"evidence_owner\":\"alice\",\"unused\":[NaN,Infinity]}",
+      "validation_code": "unknown_filter"
     }
   ]
 }

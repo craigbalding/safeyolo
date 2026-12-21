@@ -209,8 +209,9 @@ def test_restored_satisfactory_versions_do_not_require_another_patch(version, ex
     ("restored", "1.0", False, True), ("restored", "2.0", False, True), ("restored", "3.0", False, True),
     ("fixed", "2.0", False, True), ("fixed", "3.0", False, True), ("restored", "2.0", True, True),
     ("fixed", "2.0", False, False)])
+@pytest.mark.parametrize("profile", ["production", "debug"])
 def test_complete_driver_consumes_current_run_and_stopped_prior_result(
-        tmp_path, monkeypatch, phase, version, unavailable, provided):
+        tmp_path, monkeypatch, phase, version, unavailable, provided, profile):
     root, rootfs = tmp_path / "instance", tmp_path / "rootfs"
     agent = root / "agents/m"
     (agent / "config-share").mkdir(parents=True)
@@ -244,7 +245,8 @@ def test_complete_driver_consumes_current_run_and_stopped_prior_result(
     def fake_run(words, **kwargs):
         if words[0] == "dpkg":
             return original_run(words, **kwargs)
-        action = words[3:]
+        assert words[1:4] == ["--instance-dir", str(root), "--json"]
+        action = words[4:]
         output = ""
         if action[:2] == ["agent", "status"]:
             output = json.dumps({"agent_id": "ag-m1611", "run_id": "current-run", "exec": True})
@@ -253,7 +255,7 @@ def test_complete_driver_consumes_current_run_and_stopped_prior_result(
             if "safeyolo-guest-state status" in script:
                 output = json.dumps(state)
             elif "--version" in script:
-                output = "commit=fixture profile=debug"
+                output = f"commit=fixture profile={profile}"
             elif "sha256sum" in script:
                 output = "hook  guest-state-hook"
             elif "dpkg-query" in script:
@@ -290,10 +292,11 @@ def test_complete_driver_consumes_current_run_and_stopped_prior_result(
         return subprocess.CompletedProcess(words, 0, output, "")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    monkeypatch.setattr(subprocess, "check_output", lambda *a, **k: "commit=fixture profile=debug")
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **k: f"commit=fixture profile={profile}")
     output = tmp_path / "result.json"
     monkeypatch.setattr("sys.argv", [str(HOST / "guest_maintenance.py"), "--instance-dir", str(root),
         "--agent", "m", "--agent-id", "ag-m1611", "--run-id", "current-run", "--commit", "fixture",
+        "--profile", profile,
         "--hook-sha256", "hook", "--root-kind", "stock", "--rootfs", str(rootfs),
         "--base-id", base, "--overlay", "file", "--phase", phase, "--prior-result", str(prior_path),
         "--output", str(output)])
@@ -305,9 +308,26 @@ def test_complete_driver_consumes_current_run_and_stopped_prior_result(
         return
     probe.main()
     result = json.loads(output.read_text())
+    assert result["profile"] == profile
     assert result["outcome"] == ("unavailable" if unavailable else "passed")
     assert result["prior_advisory"]["expires_at"] == 20
     assert result["advisory"]["expires_at"] > result["started_at"]
     if not unavailable:
         assert result["applied_after"] == (2 if version == "1.0" else 1)
     assert json.loads(prior_path.read_text()) == prior
+
+
+@pytest.mark.parametrize("selected,observed", [("production", "debug"), ("debug", "production")])
+def test_other_build_profile_fails_before_guest_effects(tmp_path, monkeypatch, selected, observed):
+    monkeypatch.setattr(subprocess, "check_output", lambda *a, **k: f"commit=fixture profile={observed}")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("guest command before identity check"))
+    output = tmp_path / "result.json"
+    monkeypatch.setattr("sys.argv", [str(HOST / "guest_maintenance.py"), "--instance-dir", str(tmp_path),
+        "--agent", "m", "--agent-id", "agent", "--run-id", "run", "--commit", "fixture",
+        "--profile", selected, "--hook-sha256", "hook", "--root-kind", "stock",
+        "--rootfs", str(tmp_path), "--base-id", "base", "--overlay", "file", "--phase", "inspect",
+        "--output", str(output)])
+    with pytest.raises(AssertionError):
+        probe.main()
+    result = json.loads(output.read_text())
+    assert result["outcome"] == "failed" and result["profile"] == selected

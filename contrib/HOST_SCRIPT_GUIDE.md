@@ -385,7 +385,7 @@ This `sudo` is guest-only. On rootless Linux, SafeYOLO's compatibility helper
 uses `setpriv` to reach namespace uid 0, which maps to a subordinate host uid;
 on hardware microVMs it delegates to ordinary distro sudo. Host scripts should
 use `sudo -n` for noninteractive guest package setup and must not instruct the
-operator to run `safeyolo agent shell --instance-dir` for routine installs.
+operator to run `safeyolo --instance-dir PATH agent shell NAME` for routine installs.
 
 ## Idempotency
 
@@ -403,6 +403,16 @@ It does not inspect or copy host `~/.pi` state. From an interactive Pi session, 
 credential from another agent or from the host. The launcher starts Pi with
 `--approve` and appends the SafeYOLO baseline. Arguments supplied later by the
 user are forwarded unchanged and can alter Pi's trust behavior.
+
+On a configured host, ordinary first use is
+`safeyolo agent launch --harness pi --name qwen` from the project directory.
+Launch reuses that choice by workspace or `--name qwen`. Explicit setup accepts
+`--host-script @pi`, which resolves to the installed `pi-host-setup.sh`.
+The guest command reports each setup stage on standard error. Quiet package
+commands show elapsed time without exposing installer logs. Pi retains a
+verified tarball after a failed installation and rechecks its digest on retry.
+Authentication and user configuration are retained. Automatic host-vault setup
+for Pi is separate work; configure the selected provider through Pi.
 
 For a factory role, `pi-coord-host-setup.sh` adds the approved role contract
 and the small Coord `send` and `read_room` extension, then hands Pi JSON

@@ -42,6 +42,35 @@ pub(super) struct ExportMessage {
 }
 
 impl Session {
+    pub(super) fn resource_bytes(
+        &self,
+        seen: &mut std::collections::HashSet<usize>,
+        remaining: &mut usize,
+    ) -> (u64, u64, u64, u64, u64, u64, u64) {
+        let mut memory = 0;
+        let mut disk = 0;
+        let count = self.messages.len().min(*remaining);
+        *remaining -= count;
+        let mut logical = 0;
+        for message in self.messages.iter().take(count) {
+            logical += message.content.len();
+            if seen.insert(Arc::as_ptr(&message.content) as usize) {
+                let (ram, spool) = message.content.storage_bytes();
+                memory += ram;
+                disk += spool;
+            }
+        }
+        (
+            count as u64,
+            logical,
+            memory,
+            disk,
+            (self.messages.len() - count) as u64,
+            (self.messages.capacity() * std::mem::size_of::<Message>()) as u64,
+            self.trimmed,
+        )
+    }
+
     pub(super) fn export_messages(&self) -> Vec<ExportMessage> {
         self.messages
             .iter()
@@ -376,5 +405,67 @@ impl State {
                 bytes -= size;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use super::*;
+    #[test]
+    fn resource_message_scan_is_bounded_without_pruning_retained_content() {
+        let view = Arc::new(TrafficView::new(20, 1024 * 1024));
+        let exchange = view.begin(crate::traffic_view::RequestInfo {
+            id: "many-messages".into(),
+            connection_id: "c".into(),
+            agent: Some("alice".into()),
+            method: "GET".into(),
+            url: "https://owned.invalid/ws".into(),
+            headers: vec![],
+            started: 1.,
+        });
+        exchange.websocket_start(2.);
+        let content = Arc::new(MessageContent::from_bytes_for_test(b"ws".to_vec()));
+        {
+            let mut state = view.lock();
+            let session = state
+                .rows
+                .get_mut("many-messages")
+                .unwrap()
+                .websocket
+                .as_mut()
+                .unwrap();
+            session.messages = (0..20_005)
+                .map(|id| Message {
+                    id,
+                    kind: MessageType::Binary,
+                    from_client: false,
+                    timestamp: 2.,
+                    dropped: false,
+                    content: content.clone(),
+                })
+                .collect();
+        }
+        let report = view.resources(None, false);
+        assert_eq!(report["status"], "partial");
+        assert_eq!(report["websocket_messages"], 20_000);
+        assert_eq!(report["omitted_websocket_messages"], 5);
+        assert_eq!(report["websocket_logical_bytes"], 40_000);
+        assert_eq!(report["websocket_owned_capacity_bytes"], 2);
+        assert!(
+            report["websocket_message_record_capacity_bytes"]
+                .as_u64()
+                .unwrap()
+                >= 20_005 * std::mem::size_of::<Message>() as u64
+        );
+        assert_eq!(report["trimmed_websocket_messages"], 0);
+        assert_eq!(
+            view.lock().rows["many-messages"]
+                .websocket
+                .as_ref()
+                .unwrap()
+                .messages
+                .len(),
+            20_005
+        );
     }
 }

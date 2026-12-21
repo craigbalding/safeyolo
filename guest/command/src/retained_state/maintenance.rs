@@ -82,6 +82,16 @@ fn execute(
     record: &mut Value,
 ) -> Result<(), Error> {
     let script = command(request, stage)?;
+    let join_descendants = matches!(
+        stage,
+        "checkpoint_command" | "patch_command" | "recover_command"
+    );
+    // dpkg's status logger can outlive dpkg and the recipe shell. Adopt those
+    // descendants so their completion, rather than the shell's exit, ends the
+    // stage. The existing host transport still enforces the adopted timeout.
+    if join_descendants && unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
     save(path, record, stage)?;
     let log = path
         .parent()
@@ -133,23 +143,35 @@ fn execute(
         .ok_or("maintenance start pipe missing")?
         .write_all(b"start\n")?;
     let result = child.wait()?;
+    record["commands"][stage]["exit_code"] = json!(result.code());
+    record["commands"][stage]["finished"] = json!(true);
+    write_json(path, record)?;
+    if join_descendants {
+        loop {
+            let waited =
+                unsafe { libc::waitpid(-i32::try_from(child.id())?, std::ptr::null_mut(), 0) };
+            if waited >= 0 {
+                continue;
+            }
+            let error = std::io::Error::last_os_error();
+            match error.raw_os_error() {
+                Some(libc::EINTR) => continue,
+                Some(libc::ECHILD) => break,
+                _ => return Err(error.into()),
+            }
+        }
+    }
     let mut diagnostic = Vec::new();
     fs::File::open(&log)?
         .take(4096)
         .read_to_end(&mut diagnostic)?;
-    record["commands"][stage]["exit_code"] = json!(result.code());
-    record["commands"][stage]["finished"] = json!(true);
     record["commands"][stage]["output_prefix"] = json!(String::from_utf8_lossy(&diagnostic));
     record["commands"][stage]["output_bytes"] = json!(fs::metadata(&log)?.len());
     write_json(path, record)?;
     if !result.success() {
         return Err(format!("guest maintenance {stage} failed; inspect its retained log").into());
     }
-    if matches!(
-        stage,
-        "checkpoint_command" | "patch_command" | "recover_command"
-    ) && !active_commands(record)?.is_empty()
-    {
+    if join_descendants && !active_commands(record)?.is_empty() {
         return Err(format!(
             "guest maintenance {stage} left an active command group; inspect its retained identity"
         )

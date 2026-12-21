@@ -6,6 +6,10 @@ reads `config.toml` and `policy.toml`. Paths resolve relative to the selected
 configuration or policy file. It does not search for project-local configuration,
 convert old state, read `config.yaml`/`addons.yaml` or select a Python fallback.
 
+Use the separate read-only [`project check`](project-definitions.md) command to
+inspect an optional `.safeyolo/project.toml`. A project manifest does not replace
+instance configuration or grant deployment authority.
+
 ## Directory structure
 
 ```text

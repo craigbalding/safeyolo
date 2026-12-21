@@ -175,6 +175,8 @@ fn frozen_numeric_rows_match_actual_python() {
     };
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
+        .unwrap()
+        .parent()
         .unwrap();
     let mut child = Command::new(
         std::env::var_os("SAFEYOLO_POLICY_PYTHON").expect("set SAFEYOLO_POLICY_PYTHON"),
@@ -244,6 +246,8 @@ fn division_and_nonfinite_witnesses_match_actual_python() {
         process::{Command, Stdio},
     };
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
         .parent()
         .unwrap();
     let mut child = Command::new(

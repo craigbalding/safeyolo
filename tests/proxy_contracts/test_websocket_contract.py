@@ -31,6 +31,7 @@ from tests.proxy_contracts.harness import launch_proxy as _launch_proxy
 from tests.proxy_contracts.harness import read_events
 from tests.proxy_contracts.scenarios import POLICY
 from tests.proxy_contracts.test_http2_contract import origin_certificate
+from tests.proxy_contracts.test_single_event_log import operator_logs
 from tests.proxy_contracts.websocket_peer import Peer, frame, read_head
 from tests.proxy_contracts.websocket_peer import exact as exact
 
@@ -721,6 +722,11 @@ def test_origin_close_after_client_close(proxy_backend, tmp_path, tls):
             exchange(origin, path=proxy.paths["alice"], ca=proxy_ca)
             assert origin.accepts == 2
             assert origin.errors.empty()
+    end, = proxy.events("traffic.websocket.end")
+    assert end["details"]["closed_by_client"] is True
+    assert end["details"]["outcome"] == "peer_close" and end["details"]["drained"] is True
+    assert operator_logs(directory, agent="alice", request_id=end["request_id"],
+                         event=end["event"], file=proxy.audit_log) == [end]
 
 
 @pytest.mark.parametrize("tls", [False, True], ids=["ws", "wss"])
@@ -768,6 +774,11 @@ def test_missing_origin_close_does_not_become_clean_reply(proxy_backend, tmp_pat
             exchange(origin, path=proxy.paths["alice"], ca=proxy_ca, expect_proxy_timeout=True)
             assert origin.accepts == 2
             assert origin.errors.empty()
+    end, = proxy.events("traffic.websocket.end")
+    assert end["details"]["closed_by_client"] is True
+    assert end["details"]["outcome"] == "close_timeout" and end["details"]["drained"] is True
+    assert operator_logs(directory, agent="alice", request_id=end["request_id"],
+                         event=end["event"], file=proxy.audit_log) == [end]
 
 
 @pytest.mark.parametrize("tls", [False, True], ids=["ws", "wss"])

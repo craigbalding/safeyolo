@@ -17,6 +17,7 @@ import ssl
 import stat
 import struct
 import subprocess
+import sys
 import tarfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -28,6 +29,30 @@ from scripts import build_host_packages as builder
 
 REPO = Path(__file__).resolve().parents[1]
 REVISION = "a" * 40
+
+
+@pytest.mark.parametrize("defect", [None, "hash", "pid"])
+def test_runsc_creation_hook_verifies_live_sentry_before_execution(tmp_path, defect):
+    if not Path("/proc/self/exe").exists():
+        pytest.skip("running sentry verification requires Linux procfs")
+    executable = Path(f"/proc/{os.getpid()}/exe")
+    expected = hashlib.sha256(executable.read_bytes()).hexdigest()
+    if defect == "hash":
+        expected = "0" * 64
+    state = {"id": "qualification", "pid": -1 if defect == "pid" else os.getpid()}
+    state_report, hash_report = tmp_path / "state.json", tmp_path / "sentry-sha256.txt"
+    result = run(
+        sys.executable, str(REPO / "scripts/check_runsc_sentry.py"), expected,
+        str(state_report), str(hash_report), input=json.dumps(state),
+    )
+    assert (result.returncode == 0) == (defect is None), result.stderr
+    assert json.loads(state_report.read_text()) == state
+    if defect == "pid":
+        assert not hash_report.exists()
+    else:
+        assert hash_report.read_text().split()[0] == hashlib.sha256(executable.read_bytes()).hexdigest()
+    if defect == "hash":
+        assert "running sentry differs from the selected bundle" in result.stderr
 
 
 @pytest.fixture
@@ -348,7 +373,8 @@ def test_workflow_apt_acquisition_retries_before_runtime_preparation(
     for directory in ("etc", "state/lists/partial", "cache/archives/partial", "log"):
         (tmp_path / directory).mkdir(parents=True, exist_ok=True)
     (tmp_path / "state/status").touch()
-    (tmp_path / "etc/sources.list").write_text(f"deb [trusted=yes] http://127.0.0.1:{server.server_port}/ ./\n")
+    sources = tmp_path / "etc/ubuntu.sources"
+    sources.write_text(f"Types: deb\nURIs: http://127.0.0.1:{server.server_port}/\nSuites: ./\nTrusted: yes\n")
     config = tmp_path / "apt.conf"
     config.write_text(
         f'Dir::Etc "{tmp_path}/etc";\nDir::Etc::parts "-";\nDir::Etc::main "-";\n'
@@ -367,7 +393,8 @@ def test_workflow_apt_acquisition_retries_before_runtime_preparation(
     try:
         # Use the selected step's default Actions shell. A subsequent command
         # represents admission of the next step, not a runtime build.
-        result = run("bash", "-e", "-c", step["run"] + f"\ntouch {shlex.quote(str(marker))}\n")
+        commands = step["run"].replace("/etc/apt/sources.list.d/ubuntu.sources", shlex.quote(str(sources)))
+        result = run("bash", "-e", "-c", commands + f"\ntouch {shlex.quote(str(marker))}\n")
     finally:
         server.shutdown()
         server.server_close()
@@ -378,8 +405,10 @@ def test_workflow_apt_acquisition_retries_before_runtime_preparation(
         assert result.returncode != 0 and not attempts and not arguments.exists()
         return
     commands = [shlex.split(line) for line in arguments.read_text().splitlines()]
-    assert commands[0] == ["apt-get", "-o", "Acquire::Retries=3", "update", "-qq"]
-    assert commands[1] == ["apt-get", "-o", "Acquire::Retries=3", "install", "-y", "-qq",
+    selection = ["-o", f"Dir::Etc::sourcelist={sources}", "-o", "Dir::Etc::sourceparts=-"]
+    assert commands[0] == ["apt-get", *selection, "-o", "Acquire::Retries=3",
+                           "-o", "APT::Update::Error-Mode=any", "update", "-qq"]
+    assert commands[1] == ["apt-get", *selection, "-o", "Acquire::Retries=3", "install", "-y", "-qq",
                            "--no-install-recommends", *packages]
     assert attempts.count("/Packages") == 2, result.stderr
     if outcome == "missing":
@@ -393,8 +422,163 @@ def test_workflow_apt_acquisition_retries_before_runtime_preparation(
         }
 
 
+@pytest.mark.parametrize("setup", [
+    "resolve", "amd64", "arm64", "guest", "terminal", "runtime-amd64", "runtime-arm64", "cli",
+])
+@pytest.mark.parametrize("failure", [None, "source", "signature", "package", "archive", "source-file"])
+def test_hosted_ubuntu_setup_uses_only_ubuntu_sources_and_preserves_apt_failures(tmp_path, setup, failure):
+    import yaml
+
+    if not shutil.which("apt-get"):
+        pytest.skip("the hosted Ubuntu source check requires apt-get")
+    if setup in ("resolve", "amd64", "arm64"):
+        workflow_name, job_name = "guest-oci.yml", "resolve" if setup == "resolve" else "build"
+        names = {"Install input resolver tools from Ubuntu"} if setup == "resolve" else {
+            "Install maintained builder and archive prerequisites",
+        }
+        if setup == "arm64":
+            names.add("Install ARM kernel and initramfs prerequisites")
+    elif setup == "cli":
+        workflow_name, job_name = "ci.yml", "test-cli"
+        names = {"Install CLI test system dependencies"}
+    else:
+        workflow_name, job_name = "guest-test-inputs.yml", "build"
+        names = {{
+            "guest": "Install Linux guest build tools", "terminal": "Build Linux guest terminal input",
+        }.get(setup, "Install patched runtime build dependencies")}
+    workflow = yaml.safe_load((REPO / ".github/workflows" / workflow_name).read_text())
+    job = workflow["jobs"][job_name]
+    steps = [step for step in job["steps"] if step.get("name") in names]
+    assert len(steps) == len(names)
+    assert "defaults" not in workflow and "defaults" not in job
+    assert all("shell" not in step for step in steps)
+    if setup in ("amd64", "arm64"):
+        assert workflow["jobs"]["build"]["strategy"]["matrix"]["architecture"] == ["amd64", "arm64"]
+        arm = next(step for step in job["steps"] if step.get("name") == "Install ARM kernel and initramfs prerequisites")
+        assert arm["if"] == "matrix.architecture == 'arm64'"
+    commands = "\n".join(step["run"] for step in steps)
+    # Exercise setup through its actual shell, stopping before product builds.
+    if setup in ("guest", "terminal"):
+        boundary = "\nrustup target add" if setup == "guest" else "\nmake -C vm guest-tools"
+        commands, separator, _build = commands.partition(boundary)
+        assert separator
+    architecture = "aarch64" if setup in ("terminal", "runtime-arm64") else "x86_64"
+    packages = set()
+    for line in commands.replace("\\\n", "").splitlines():
+        if " install " in line:
+            arguments = shlex.split(line.split(" || ", 1)[0])
+            packages.update(arg for arg in arguments[arguments.index("install") + 1:] if not arg.startswith("-"))
+    if "$cross_compiler_package" in packages:
+        packages.remove("$cross_compiler_package")
+        packages.add("crossbuild-essential-amd64" if architecture == "aarch64" else "crossbuild-essential-arm64")
+    assert packages
+    selected_package = sorted(packages)[0]
+    payloads = {name: f"controlled archive for {name}\n".encode() for name in packages}
+
+    def package_index(version):
+        return "".join(
+            f"Package: {name}\nVersion: {version}\nArchitecture: all\nFilename: ./{name}.deb\n"
+            f"Size: {len(payloads[name])}\nSHA256: {hashlib.sha256(payloads[name]).hexdigest()}\n"
+            "Description: controlled acquisition input\n\n"
+            for name in sorted(packages) if failure != "package" or name != selected_package
+        ).encode()
+
+    requests = []
+    broken = False
+
+    class AptSources(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_GET(self):
+            path = self.path.replace("/./", "/")
+            requests.append(path)
+            vendor = path.startswith("/vendor/")
+            body = None
+            if path.endswith("/Packages") and not (broken and failure == "source" and not vendor):
+                body = package_index("9" if vendor else "1")
+            elif path.endswith(".deb") and not (failure == "archive" and path.endswith(f"/{selected_package}.deb")):
+                body = payloads.get(Path(path).stem)
+            elif path == "/ubuntu/Release" and broken and failure == "signature":
+                body = b"Origin: unsigned Ubuntu fixture\n"
+            status = 403 if broken and vendor else (200 if body is not None else 404)
+            body = b"vendor feed forbidden" if status == 403 else body or b""
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), AptSources)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    for directory in ("etc/sources.list.d", "state/lists/partial", "cache/archives/partial", "log", "tools"):
+        (tmp_path / directory).mkdir(parents=True, exist_ok=True)
+    (tmp_path / "state/status").touch()
+    sources = tmp_path / "etc/sources.list.d/ubuntu.sources"
+    # Trust applies only to these unsigned local fixtures. The signature case
+    # removes it and requires the actual workflow to refuse the unsigned source.
+    sources.write_text(f"Types: deb\nURIs: http://127.0.0.1:{server.server_port}/ubuntu/\nSuites: ./\nTrusted: yes\n")
+    (sources.parent / "vendor.list").write_text(
+        f"deb [trusted=yes] http://127.0.0.1:{server.server_port}/vendor/ ./\n",
+    )
+    config = tmp_path / "apt.conf"
+    config.write_text(
+        f'Dir::Etc "{tmp_path}/etc";\nDir::Etc::parts "-";\nDir::Etc::main "-";\n'
+        f'Dir::State "{tmp_path}/state";\nDir::State::status "{tmp_path}/state/status";\n'
+        f'Dir::Cache "{tmp_path}/cache";\nDir::Log "{tmp_path}/log";\n'
+        'Acquire::Retries "0";\nAcquire::Languages "none";\nAPT::Get::Download-Only "true";\n',
+    )
+    sudo = tmp_path / "tools/sudo"
+    sudo.write_text('#!/bin/sh\nif [ "$1" = -n ]; then shift; fi\n[ "$1" = apt-get ] || exit 2\nprintf "%s\\n" "$*" >> "$APT_TEST_ARGUMENTS"\nexec "$@"\n')
+    sudo.chmod(0o755)
+    for name, script in {
+        "uname": f"#!/bin/sh\necho {architecture}\n",
+        "df": '#!/bin/sh\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted\\nfixture 20000000 0 10485760 0%% /\\n"\n',
+        "python3": '#!/bin/sh\nprintf "diagnostic: %s\\n" "$*"\n',
+    }.items():
+        (sudo.parent / name).write_text(script)
+        (sudo.parent / name).chmod(0o755)
+    arguments = tmp_path / "apt-arguments"
+    environment = dict(os.environ, APT_CONFIG=str(config), APT_TEST_ARGUMENTS=str(arguments),
+                       PATH=f"{sudo.parent}:{os.environ['PATH']}", BASH_ENV=os.devnull, RUNNER_TEMP=str(tmp_path))
+    try:
+        # Retain a higher-version vendor index. Installation must ignore it too.
+        prime = run("apt-get", "-o", "APT::Update::Error-Mode=any", "update", "-qq", env=environment)
+        assert prime.returncode == 0, prime.stderr
+        broken = True
+        unscoped = run("apt-get", "-o", "APT::Update::Error-Mode=any", "update", "-qq", env=environment)
+        assert unscoped.returncode == 100 and "403" in unscoped.stderr
+        requests.clear()
+        if failure == "signature":
+            sources.write_text(sources.read_text().replace("Trusted: yes\n", ""))
+        elif failure == "source-file":
+            sources.unlink()
+        # Substitute only the runner's source-file location. Execute the actual
+        # workflow with its implicit Bash -e shell and real download-only APT.
+        commands = commands.replace("/etc/apt/sources.list.d/ubuntu.sources", shlex.quote(str(sources)))
+        result = run("bash", "-e", "-c", commands + '\nprintf "staging setup reached\\n"', env=environment)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert not any(path.startswith("/vendor/") for path in requests), requests
+    assert ("staging setup reached" in result.stdout) == (failure is None), result.stderr
+    assert result.returncode == (0 if failure is None else 1 if failure == "source-file" else 100), result.stderr
+    if failure is None:
+        assert {path.name for path in (tmp_path / "cache/archives").glob("*.deb")} == {
+            f"{name}_1_all.deb" for name in packages
+        }
+    elif failure == "signature":
+        assert "not signed" in result.stderr
+    elif failure == "package":
+        assert f"Unable to locate package {selected_package}" in result.stderr
+    if failure == "source-file":
+        assert not arguments.exists()
+
+
 @pytest.mark.parametrize("workflow_name,job,consumer", [
-    ("proxy-rust.yml", "focused-pr", "Test installed native policy commands"),
+    ("proxy-rust.yml", "focused-pr-build", "Qualify the packaged patched gVisor runtime"),
     ("guest-test-inputs.yml", "build", "Retain complete Linux production bundle"),
 ])
 @pytest.mark.parametrize("missing_companion", [False, True])
@@ -719,8 +903,18 @@ def executable(path, identity, guest_exit=None, guest_assets=None):
         'if(!out)return 97;char *input=getenv("SAFEYOLO_CODEX_PACKAGE");if(input)fputs(input,out);fclose(out);}'
         'char *code=getenv("PACKAGE_LAUNCH_EXIT");return code?atoi(code):0;}'
     )
+    restart_command = (
+        'if(argc>5 && strcmp(argv[3],"agent")==0 && '
+        '(strcmp(argv[4],"stop")==0 || strcmp(argv[4],"start")==0)){'
+        'char *marker=getenv("PACKAGE_AGENT_COMMANDS");if(marker){'
+        'FILE *out=fopen(marker,"a");if(!out)return 98;'
+        'fprintf(out,"%s %s\\n",argv[4],argv[5]);fclose(out);'
+        'char *fail=getenv("PACKAGE_AGENT_START_FAILURE");'
+        'if(fail && strcmp(argv[4],"start")==0 && strcmp(argv[5],fail)==0)return 73;'
+        'return 0;}}'
+    )
     source.write_text('#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <unistd.h>\n'
-                      f'int main(int argc,char **argv){{{host_command}{guest_command}{launch_command}puts("{identity}");return 0;}}\n')
+                      f'int main(int argc,char **argv){{{host_command}{guest_command}{launch_command}{restart_command}puts("{identity}");return 0;}}\n')
     subprocess.run(["cc", "-g", str(source), "-o", str(path)], check=True, timeout=15)
     source.unlink()
 
@@ -728,6 +922,10 @@ def executable(path, identity, guest_exit=None, guest_assets=None):
 
 @pytest.fixture
 def package_inputs(tmp_path, request, monkeypatch):
+    return prepare_package_inputs(tmp_path, monkeypatch, variant=getattr(request, "param", None))
+
+
+def prepare_package_inputs(tmp_path, monkeypatch, *, variant=None):
     if os.uname().sysname != "Linux":
         pytest.skip("controlled ELF producer fixture runs on Linux; macOS uses actual Tart artifacts")
     source = tmp_path / "source"
@@ -758,7 +956,7 @@ def package_inputs(tmp_path, request, monkeypatch):
     for name in ("tmux-common", "tmux-window", "tmux-pane"):
         (assets / "launchers" / f"{name}.sh").write_text("#!/bin/sh\nexit 0\n")
     skill = assets / "agent_context/skills/safeyolo"
-    if getattr(request, "param", None) == "shipped-skill":
+    if variant == "shipped-skill":
         shutil.copytree(REPO / "cli/src/safeyolo/agent_context/skills/safeyolo", skill, dirs_exist_ok=True)
     else:
         (skill / "scripts/__pycache__").mkdir(parents=True)
@@ -775,6 +973,11 @@ def package_inputs(tmp_path, request, monkeypatch):
     (source / "docs").mkdir()
     (source / "docs/AGENTS.md").write_text("fixture baseline\n")
     shutil.copy2(REPO / "docs/signals.md", source / "docs/signals.md")
+    shutil.copy2(REPO / "docs/github-check-jobs.md", source / "docs/github-check-jobs.md")
+    shutil.copytree(REPO / "jobs/checks", source / "jobs/checks", ignore=shutil.ignore_patterns("__pycache__"))
+    (source / "tools/assurance").mkdir(parents=True)
+    shutil.copy2(REPO / "tools/review_evidence.py", source / "tools/review_evidence.py")
+    shutil.copy2(REPO / "tools/assurance/check_map_checksum.py", source / "tools/assurance/check_map_checksum.py")
     (source / "guest/rootfs").mkdir(parents=True)
     (source / "guest/rootfs/safeyolo-sudo").write_text("#!/bin/sh\nexit 0\n")
     shutil.copytree(REPO / "contrib", source / "contrib")
@@ -792,7 +995,7 @@ def package_inputs(tmp_path, request, monkeypatch):
     prepared = tmp_path / "prepared-guest"
     (prepared / "rootfs-tree").mkdir(parents=True)
     (prepared / "cache-paths.txt").write_text("/var/cache/apt\n")
-    profile = "production" if getattr(request, "param", None) == "production" else "debug"
+    profile = "production" if variant == "production" else "debug"
     for name in ("safeyolo", "safeyolo-proxy", "safeyolo-coord"):
         executable(host / name, f"{name} 0.1.0 commit={revision} profile={profile}",
                    guest_assets=str(prepared) if name == "safeyolo" else None)
@@ -952,6 +1155,36 @@ def test_native_source_fixture_selects_matching_profile_inputs(monkeypatch, prof
     assert guest == REPO / "guest/command/target" / directory
 
 
+@pytest.mark.parametrize("bundle", [False, True], ids=["source", "bundle"])
+def test_local_policy_refusals_select_cli_without_installing(tmp_path, monkeypatch, bundle):
+    from tests.proxy_contracts import test_native_policy_cli as native_policy
+
+    monkeypatch.setenv("SAFEYOLO_NATIVE_ARTIFACTS", str(tmp_path / "host"))
+    monkeypatch.delenv("SAFEYOLO_NATIVE_BUNDLE", raising=False)
+    expected = tmp_path / "host/safeyolo"
+    if bundle:
+        monkeypatch.setenv("SAFEYOLO_NATIVE_BUNDLE", str(tmp_path / "bundle"))
+        expected = tmp_path / "bundle/bin/safeyolo"
+    calls = []
+
+    def invoke(command, **kwargs):
+        assert command[0] == str(expected)
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 1, stderr="unsupported field; missing required context field(s): agent")
+
+    monkeypatch.setattr(native_policy.subprocess, "run", invoke)
+    policy, context = tmp_path / "policy", tmp_path / "context"
+    policy.mkdir()
+    context.mkdir()
+    native_policy.test_native_check_rejects_replaced_policy_fields(policy, '[addons.network_guard]\nenabled=false')
+    native_policy.test_installed_context_invalid_input_keeps_previous_file(
+        context, ["--run", "native"], "missing required context field(s): agent",
+    )
+    assert len(calls) == 2
+    assert not list((policy / "selected-instance").iterdir())
+    assert not list((context / "selected-instance").iterdir())
+
+
 def test_native_product_fixture_refuses_debug_bundle_when_production_is_selected(tmp_path, monkeypatch):
     from tests.proxy_contracts import test_native_policy_cli as native_policy
 
@@ -1082,12 +1315,18 @@ def test_native_bundle_archives_checked_bytes_and_private_runtime(package_inputs
         skill_path, = [name for name in names if name.endswith("/assets/skills/safeyolo/SKILL.md")]
         assert stream.extractfile(skill_path).read() == b"fixture skill\n- Keep the next instruction.\n"
         assert not any(name.endswith("/repo_map.py") for name in names)
-        for relative in ("repo-map.toml", "docs/AGENTS.md", "docs/signals.md", "contrib/codex-command.sh",
+        for relative in ("repo-map.toml", "docs/AGENTS.md", "docs/signals.md", "docs/github-check-jobs.md", "contrib/codex-command.sh",
                          "contrib/coord-mcp-bootstrap.sh", "contrib/safeyolo-coord-mcp-launcher.sh",
                          "contrib/codex-coord-host-setup.sh", "contrib/pi-host-setup.sh",
                          "contrib/pi-coord-host-setup.sh", "contrib/pi-coord-extension.ts"):
             path, = [name for name in names if name.endswith(f"/assets/{relative}")]
             assert stream.extractfile(path).read() == (package_inputs[0] / relative).read_bytes()
+        check_assets = {path.name: path for path in (package_inputs[0] / "jobs/checks").glob("*.py")}
+        check_assets["review_evidence_verifier.py"] = package_inputs[0] / "tools/review_evidence.py"
+        check_assets["check_map_checksum.py"] = package_inputs[0] / "tools/assurance/check_map_checksum.py"
+        for name, original in check_assets.items():
+            path, = [member for member in names if member.endswith(f"/assets/github-checks/{name}")]
+            assert stream.extractfile(path).read() == original.read_bytes()
         assert any(name.endswith("/libexec/tmux") for name in names)
         assert any(name.endswith("/assets/licenses/tmux.txt") for name in names)
         assert any(name.endswith("/LICENSE") for name in names)

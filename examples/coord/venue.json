@@ -1,0 +1,61 @@
+{
+  "title": "Assess Cedar room procurement for 10 December",
+  "execution_outcome": "succeeded",
+  "summary": "The selected booking is assessable within the declared capacity assumption; no booking was made.",
+  "record_set": {
+    "schema": "safeyolo.record-set/v1",
+    "records": [
+      {"id": "intent", "type": "safeyolo.work-context/v1", "data": {
+        "outcome": "Assess availability and cost for Cedar on 2026-12-10, without placing an order",
+        "criteria": [{"id": "booking", "requirement": "Availability and cost address Cedar on the same selected date"}],
+        "dimensions": {"room": "Cedar", "date": "2026-12-10"},
+        "profile": {"local": "review"}, "inputs": [{"local": "quote"}]
+      }},
+      {"id": "review", "type": "safeyolo.criterion-profile/v1", "data": {
+        "rules": {"booking": {"rule": "Same booking", "accepted": ["met"], "require_support": true,
+          "contributions": ["availability", "cost"], "dimensions": {"room": "Cedar", "date": "2026-12-10"}, "disjoint": true}},
+        "premises": [{"local": "capacity"}, {"local": "quote-use"}],
+        "require_consequences": true, "require_resolution": true, "require_proceed_decision": true,
+        "independent_acceptance": true
+      }},
+      {"id": "quote", "type": "safeyolo.source/v1", "data": {
+        "text": "Synthetic quote: Cedar is available on 2026-12-10 for 900 units.", "basis_kind": "reported",
+        "reported_author": "Example venue contact"
+      }},
+      {"id": "quote-use", "type": "safeyolo.claim/v1", "data": {
+        "text": "Use this synthetic quote within its declared expiry.", "basis_kind": "inferred",
+        "dependencies": [{"reference": {"local": "quote"}, "mode": "freshness_bound",
+          "expires_at_ms": 4102444800000, "selection": {"local": "quote"}}]
+      }},
+      {"id": "capacity", "type": "safeyolo.assumption/v1", "data": {
+        "text": "Attendance will not exceed the quoted 40 seats.", "basis_kind": "assumed", "material": true,
+        "consequences": "A larger attendance needs another room and a revised quote.",
+        "resolution_condition": "Confirm the attendee count before procurement.",
+        "proceed_decision": {"local": "proceed"}, "used_by": [{"local": "intent"}]
+      }},
+      {"id": "proceed", "type": "safeyolo.decision/v1", "data": {
+        "text": "Proceed with assessment under the capacity assumption; procurement remains unselected.",
+        "reported_author": "Example requester", "basis_kind": "reported"
+      }},
+      {"id": "availability-context", "type": "safeyolo.work-context/v1", "data": {
+        "outcome": "Report Cedar availability on 2026-12-10", "criteria": [],
+        "dimensions": {"room": "Cedar", "date": "2026-12-10"}, "inputs": [{"local": "quote"}]
+      }},
+      {"id": "cost-context", "type": "safeyolo.work-context/v1", "data": {
+        "outcome": "Report Cedar cost on 2026-12-10", "criteria": [],
+        "dimensions": {"room": "Cedar", "date": "2026-12-10"}, "inputs": [{"local": "quote"}]
+      }}
+    ]
+  },
+  "criteria": [{"id": "booking", "rule": "Same booking", "disposition": "met",
+    "rationale": "Separate availability and cost contributions address the same selected booking; capacity remains assumed.",
+    "support": ["quote-use", "capacity"]}],
+  "delegates": [
+    {"id": "availability", "title": "Report availability", "context": "availability-context", "criterion": "booking",
+      "dimensions": {"room": "Cedar", "date": "2026-12-10"}, "portions": ["availability"],
+      "summary": "The retained contact report addresses Cedar availability on the selected date."},
+    {"id": "cost", "title": "Report cost", "context": "cost-context", "criterion": "booking",
+      "dimensions": {"room": "Cedar", "date": "2026-12-10"}, "portions": ["cost"],
+      "summary": "The retained quote addresses Cedar cost on the selected date."}
+  ]
+}

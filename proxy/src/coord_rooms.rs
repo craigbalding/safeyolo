@@ -1,7 +1,12 @@
 //! Operator-owned fresh Coord rooms and the existing private NATS runtime.
 //! Agents reach only the Agent API. These mutations have no remote route.
 
-use crate::{Error, coord_supervisor::atomic_write};
+use crate::{
+    Error,
+    coord_supervisor::atomic_write,
+    host_lifecycle::service_process::{self, identity, same_process},
+};
+pub(crate) mod timeline_cli;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::{
@@ -12,13 +17,15 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-pub const LIFECYCLE_HELP: &str = "safeyolo [--instance-dir PATH] coord start [--binary PINNED_NATS] [--client-port PORT] [--monitor-port PORT]\nsafeyolo [--instance-dir PATH] coord stop|status\nsafeyolo [--instance-dir PATH] coord status|state ROOM [--json]\nsafeyolo [--instance-dir PATH] coord room create NAME\nsafeyolo [--instance-dir PATH] coord room list\nsafeyolo [--instance-dir PATH] coord grant ROOM AGENT [send] [receive] [page_operator] [--operation-id ID]\nsafeyolo [--instance-dir PATH] coord revoke ROOM AGENT [--operation-id ID]\nInstance rooms and membership use the existing SQLite/JetStream store. Agents use the scoped Agent API. start acquires the reviewed NATS 2.14.5 binary through the configured route when missing.\nListener ports default to 127.0.0.1. Host-held coord-federation.json explicitly selects TLS, verified Tailscale or loopback protection and the client listener address; monitoring stays loopback-only. Explicit ports must be distinct and between 1 and 65535. Omitted ports use 4222/8222, or dynamic ports with SAFEYOLO_NATS_TEST_INSTANCE. A running instance is reused unless an explicit port conflicts. Stop Coord before changing live ports; repeat explicit ports on each new start.\nWithout ROOM, status reports the owned NATS process. With ROOM, status and state read the same canonical room inventory, work, signals and lease observations; use --json for full retained records.";
+pub const LIFECYCLE_HELP: &str = crate::cli_spec::usage::COORD;
 
 const NATS_VERSION: &str = "2.14.5";
 pub(crate) const SCHEMA_VERSION: u32 = 14;
 pub(crate) const COLLABORATION_MAX_ENVELOPE_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) mod brief;
 mod inventory;
+pub(crate) mod records;
+mod records_cli;
 pub(crate) mod room_status;
 pub(crate) mod signals;
 mod signals_cli;
@@ -142,10 +149,14 @@ pub fn bootstrap(root: &Path) -> Result<(), Error> {
         )
         .into());
     }
-    transaction.execute_batch(include_str!("coord_work_schema.sql"))?;
     if version == 5 {
+        // This migration replaces coord_work. Install the current indexes only
+        // after the old projection and its indexes have been dropped.
         transaction.execute_batch(include_str!("coord_work_upgrade_6.sql"))?;
     }
+    transaction.execute_batch(include_str!("coord_work_schema.sql"))?;
+    transaction.execute_batch(safeyolo_records::SCHEMA)?;
+    transaction.execute_batch(safeyolo_coord_timeline::SCHEMA)?;
     transaction.execute_batch(include_str!("coord_signal_schema.sql"))?;
     transaction.execute_batch(include_str!("coord_operational_schema.sql"))?;
     transaction.execute_batch(include_str!("coord_lifecycle_schema.sql"))?;
@@ -334,81 +345,9 @@ async fn binary(root: &Path, supplied: Option<&Path>) -> Result<PathBuf, Error> 
     Ok(destination)
 }
 
-fn record(root: &Path) -> Result<Option<Value>, Error> {
+pub(crate) fn record(root: &Path) -> Result<Option<Value>, Error> {
     crate::guest_commands::read_state(&directory(root)?.join("nats/process.json"))
 }
-fn identity(value: &Value) -> Result<(i32, &str), Error> {
-    let pid = value["pid"]
-        .as_i64()
-        .and_then(|p| i32::try_from(p).ok())
-        .filter(|p| *p > 0)
-        .ok_or("invalid NATS PID")?;
-    let token = value["token"]
-        .as_str()
-        .filter(|t| !t.is_empty())
-        .ok_or("invalid NATS process token")?;
-    Ok((pid, token))
-}
-fn same_process(value: &Value) -> Result<bool, Error> {
-    let (pid, token) = identity(value)?;
-    match crate::host_lifecycle::process_token(i64::from(pid)) {
-        Some(current) => Ok(current == token),
-        None if cfg!(target_os = "linux")
-            && fs::read_to_string(format!("/proc/{pid}/stat"))
-                .ok()
-                .is_some_and(|s| {
-                    s.rsplit_once(')')
-                        .is_some_and(|(_, tail)| tail.split_whitespace().next() == Some("Z"))
-                }) =>
-        {
-            Ok(false)
-        }
-        None if unsafe { libc::kill(pid, 0) } == 0
-            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) =>
-        {
-            Err("recorded NATS process identity is unavailable; ownership is unknown".into())
-        }
-        None => Ok(false),
-    }
-}
-
-fn stop_owned(pid: i32, token: &str) -> Result<(), Error> {
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-        let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-        if raw < 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
-        let handle = unsafe { OwnedFd::from_raw_fd(raw as i32) };
-        if crate::host_lifecycle::process_token(i64::from(pid)).as_deref() != Some(token) {
-            return Err("NATS process changed before signaling; record retained".into());
-        }
-        if unsafe {
-            libc::syscall(
-                libc::SYS_pidfd_send_signal,
-                handle.as_raw_fd(),
-                libc::SIGTERM,
-                std::ptr::null::<libc::siginfo_t>(),
-                0,
-            )
-        } < 0
-        {
-            return Err(std::io::Error::last_os_error().into());
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        if crate::host_lifecycle::process_token(i64::from(pid)).as_deref() != Some(token) {
-            return Err("NATS process changed before signaling; record retained".into());
-        }
-        if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
-        }
-    }
-    Ok(())
-}
-
 async fn monitor(port: u16) -> Result<Value, Error> {
     monitor_path(port, "/varz").await
 }
@@ -446,9 +385,9 @@ fn observed_ports(nats: &Path, pid: u32) -> Result<(u16, u16), Error> {
     Ok((port("nats")?, port("monitoring")?))
 }
 
-async fn verified(root: &Path, value: &Value) -> Result<bool, Error> {
+fn owned_ports(root: &Path, value: &Value) -> Result<Option<(u16, u16)>, Error> {
     if !same_process(value)? {
-        return Ok(false);
+        return Ok(None);
     }
     let (pid, _) = identity(value)?;
     let nats = directory(root)?.join("nats");
@@ -457,18 +396,35 @@ async fn verified(root: &Path, value: &Value) -> Result<bool, Error> {
         &nats.join(format!("bin/{NATS_VERSION}/nats-server")),
         &nats.join("server.conf"),
     ) {
-        return Ok(false);
+        return Ok(None);
     }
     // NATS /varz has no PID and reports -1 for a dynamic monitor port.
     // Bind both observed endpoints to this process's owned ports file instead.
     let (client, monitor_port) = observed_ports(&nats, pid as u32)?;
     if value["client_port"] != client || value["monitor_port"] != monitor_port {
-        return Ok(false);
+        return Ok(None);
     }
+    Ok(Some((client, monitor_port)))
+}
+
+async fn verified(root: &Path, value: &Value) -> Result<bool, Error> {
+    let Some((_, monitor_port)) = owned_ports(root, value)? else {
+        return Ok(false);
+    };
     let current = monitor(monitor_port).await?;
     Ok(current["server_name"] == value["server_name"]
         && current["server_name"].is_string()
         && current["port"] == value["client_port"])
+}
+
+// Only an explicit monitor response can refine a failed account query.
+// The pinned broker can retain JetStream configuration in /varz while disabled.
+pub(crate) async fn jetstream_disabled(root: &Path, saved: &Value) -> Option<bool> {
+    if !verified(root, saved).await.ok()? {
+        return None;
+    }
+    let port = u16::try_from(saved["monitor_port"].as_u64()?).ok()?;
+    monitor_path(port, "/jsz").await.ok()?["disabled"].as_bool()
 }
 
 fn listener_ports(
@@ -655,26 +611,40 @@ pub async fn start(
 }
 
 pub async fn stop(root: &Path) -> Result<Value, Error> {
+    stop_managed(root, false).await
+}
+
+pub(crate) async fn stop_managed(root: &Path, force: bool) -> Result<Value, Error> {
     let path = directory(root)?.join("nats");
     let lock = path.join("runtime.lock");
-    let _lock =
-        tokio::task::spawn_blocking(move || crate::host_platform::lock_host_state(&lock)).await??;
+    let _lock = if force {
+        crate::host_platform::try_lock_host_state(&lock)?
+    } else {
+        crate::host_platform::lock_host_state_async(&lock).await?
+    };
     let Some(saved) = record(root)? else {
         return Ok(json!({"state":"stopped"}));
     };
     if same_process(&saved)? {
-        if !verified(root, &saved).await? {
+        // A wedged monitor cannot answer /varz. Bind the recorded name to
+        // the launch configuration in addition to the owned PID and ports.
+        let owned = if force {
+            owned_ports(root, &saved)?.is_some()
+                && saved["server_name"].as_str().is_some_and(|name| {
+                    let expected = format!("server_name: {name}");
+                    fs::read_to_string(path.join("server.conf"))
+                        .is_ok_and(|config| config.lines().any(|line| line == expected))
+                })
+        } else {
+            verified(root, &saved).await.map_err(|error| {
+                let command = crate::host_lifecycle::recovery_command().unwrap_or_else(|_|"safeyolo".into());
+                format!("Cannot verify NATS readiness ({error}). If the monitor is stuck, run {command} stop --force to kill the locally verified proxy and managed NATS. Unsaved messages and active requests can be lost.")
+            })?
+        };
+        if !owned {
             return Err("NATS ownership is unverified; no process was signalled".into());
         }
-        let (pid, token) = identity(&saved)?;
-        stop_owned(pid, token)?;
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
-        while same_process(&saved)? {
-            if tokio::time::Instant::now() >= deadline {
-                return Err("owned NATS did not stop; process record retained".into());
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
+        service_process::stop(&saved, force, 4).await?;
     }
     fs::remove_file(path.join("process.json"))?;
     if path.join("test-endpoints.json").exists() {
@@ -726,6 +696,144 @@ pub async fn status(root: &Path) -> Result<Value, Error> {
     }
 }
 
+/// Read native counters only from this instance's verified owned broker. Never
+/// return its saved token, arbitrary subjects, account names or user content.
+pub(crate) async fn resources(
+    root: &Path,
+    deep: bool,
+    offset: usize,
+    stream: Option<&str>,
+) -> Value {
+    let saved = match record(root) {
+        Ok(Some(saved)) => saved,
+        Ok(None) => return json!({"status":"not_configured"}),
+        Err(_) => return json!({"status":"unavailable","source":"owned NATS record"}),
+    };
+    if !verified(root, &saved).await.unwrap_or(false) {
+        return json!({"status":"unavailable","source":"owned NATS verification","reason":"saved process ownership, endpoints or monitoring could not be verified"});
+    }
+    let Some(port) = saved["monitor_port"]
+        .as_u64()
+        .and_then(|p| u16::try_from(p).ok())
+    else {
+        return json!({"status":"unavailable","source":"NATS monitoring"});
+    };
+    let varz = match monitor(port).await {
+        Ok(v) if v["server_name"] == saved["server_name"] => v,
+        _ => {
+            return json!({"status":"unavailable","source":"NATS monitoring","reason":"monitor unavailable or broker identity changed"});
+        }
+    };
+    let mut broker = json!({"status":"observed","version":varz["version"],"server_start":varz["start"],"process":saved["pid"].as_u64().and_then(|pid|u32::try_from(pid).ok()).map(crate::operator_stats::process::sample),
+        "connections":varz["connections"],"subscriptions":varz["subscriptions"],"slow_consumers":varz["slow_consumers"],
+        "in_bytes":varz["in_bytes"],"out_bytes":varz["out_bytes"],"in_messages":varz["in_msgs"],"out_messages":varz["out_msgs"],
+        "max_pending_bytes":varz["max_pending"],"max_payload_bytes":varz["max_payload"]});
+    broker["connections_page"] = match monitor_path(
+        port,
+        &format!("/connz?sort=pending&limit=32&offset={offset}"),
+    )
+    .await
+    {
+        Ok(v) => {
+            json!({"status":"observed","total":v["total"],"offset":offset,"limit":32,"next_offset":v["total"].as_u64().filter(|total|*total>offset.saturating_add(32) as u64).map(|_|offset.saturating_add(32)),
+            "clients":v["connections"].as_array().map(|items|items.iter().take(32).map(|c|json!({"id":c["cid"],"pending_bytes":c["pending_bytes"],"subscriptions":c["subscriptions"],"in_messages":c["in_msgs"],"out_messages":c["out_msgs"],"in_bytes":c["in_bytes"],"out_bytes":c["out_bytes"],"owner":"unresolved; connection IDs do not establish agent identity"})).collect::<Vec<_>>()),
+            "limits":"First 32 clients sorted by pending bytes; omitted clients remain unmeasured."})
+        }
+        Err(_) => json!({"status":"unavailable"}),
+    };
+    // Even a nonempty /varz entry can be followed by /jsz reporting disabled.
+    if varz["jetstream"]
+        .as_object()
+        .is_some_and(|js| !js.is_empty())
+    {
+        broker["jetstream"] = match monitor_path(port, "/jsz").await {
+            Ok(v) if v["disabled"] == true => json!({"status":"disabled"}),
+            Ok(v) => {
+                json!({"status":"observed","memory_bytes":v["memory"],"file_bytes":v["storage"],"streams":v["streams"],"consumers":v["consumers"],"limits":v["config"],
+                "meaning":"JetStream logical memory/file storage is distinct from broker RSS."})
+            }
+            Err(_) => json!({"status":"unavailable"}),
+        };
+        if deep && broker["jetstream"]["status"] == "observed" {
+            broker["jetstream"]["detail"] = tokio::time::timeout(
+                Duration::from_secs(5),
+                resource_streams(root, offset, stream),
+            )
+            .await
+            .unwrap_or_else(
+                |_| json!({"status":"unavailable","reason":"bounded detail deadline elapsed"}),
+            );
+        }
+    } else {
+        broker["jetstream"] = json!({"status":"disabled"});
+    }
+    broker
+}
+
+async fn resource_streams(root: &Path, offset: usize, selected: Option<&str>) -> Value {
+    use futures_util::StreamExt;
+    let js = match jetstream(root).await {
+        Ok(js) => js,
+        Err(_) => return json!({"status":"unavailable"}),
+    };
+    // The native names APIs page names only. /jsz's account limit does not
+    // bound per-account streams or consumers in NATS 2.14.5.
+    let mut names = js
+        .stream_names()
+        .skip(if selected.is_some() { 0 } else { offset });
+    let mut streams = Vec::new();
+    let mut incomplete = false;
+    while streams.len() < 16 {
+        let name = if let Some(selected) = selected {
+            if !streams.is_empty() {
+                break;
+            }
+            selected.to_owned()
+        } else {
+            let Some(next) = names.next().await else {
+                break;
+            };
+            let Ok(name) = next else {
+                incomplete = true;
+                break;
+            };
+            name
+        };
+        let stream = match js.get_stream(&name).await {
+            Ok(stream) => stream,
+            Err(_) => {
+                incomplete = true;
+                break;
+            }
+        };
+        let info = stream.cached_info();
+        let mut consumers = Vec::new();
+        let mut names = stream
+            .consumer_names()
+            .skip(if selected.is_some() { offset } else { 0 });
+        while consumers.len() < 32 {
+            let Some(next) = names.next().await else {
+                break;
+            };
+            let Ok(name) = next else {
+                incomplete = true;
+                break;
+            };
+            match stream.consumer_info(&name).await {
+                Ok(c)=>consumers.push(json!({"name":name,"pending":c.num_pending,"ack_pending":c.num_ack_pending,"redelivered":c.num_redelivered,"waiting":c.num_waiting,"delivered_sequence":c.delivered.stream_sequence,"ack_floor_sequence":c.ack_floor.stream_sequence})),
+                Err(_)=>{incomplete=true;break;},
+            }
+        }
+        streams.push(json!({"name":name,"messages":info.state.messages,"bytes":info.state.bytes,
+            "storage":info.config.storage,"max_bytes":info.config.max_bytes,"consumers_total":info.state.consumer_count,"consumers":consumers,
+            "consumer_offset":if selected.is_some(){offset}else{0},"consumer_truncated":info.state.consumer_count>(if selected.is_some(){offset}else{0})+32}));
+    }
+    let more = selected.is_none() && names.next().await.is_some();
+    json!({"status":if incomplete {"partial"}else{"observed"},"streams":streams,"offset":offset,"stream_limit":16,"consumer_limit_per_stream":32,
+        "next_offset":more.then_some(offset.saturating_add(16)),"scope":"owned local JetStream account; no message content, filter subjects, credentials or client-supplied descriptions",
+        "limits":"Names use native paged listings. Consumer detail is the first 32 per selected stream; larger consumer sets remain partial."})
+}
+
 pub(crate) async fn jetstream(root: &Path) -> Result<async_nats::jetstream::Context, Error> {
     let saved = record(root)?.ok_or("NATS is not running; run coord start")?;
     if !verified(root, &saved).await? {
@@ -749,13 +857,79 @@ pub(crate) async fn jetstream(root: &Path) -> Result<async_nats::jetstream::Cont
 }
 
 pub async fn create_room(root: &Path, name: &str) -> Result<Value, Error> {
-    create_named_room(root, name, None).await
+    create_named_room(root, name, None, None).await
+}
+
+// The local deployment reference comes from adopted policy, never a portable
+// manifest. Retain the origin with room registration so a lost reply or later
+// preparation cannot turn a created room into a referenced room (or vice versa).
+fn room_origin(
+    connection: &Connection,
+    deployment: &str,
+    room: &str,
+) -> Result<Option<Value>, Error> {
+    let operation = hash(serde_json::to_string(&json!([deployment, room]))?.as_bytes());
+    let source: Option<String> = connection.query_row(
+        "SELECT outcome_json FROM coord_operations WHERE principal_kind='operator' AND principal_id='operator' AND operation_type='coord.project.room' AND operation_id=?1",
+        [operation], |row|row.get(0),
+    ).optional()?;
+    source
+        .map(|source| serde_json::from_str(&source).map_err(Into::into))
+        .transpose()
+}
+
+fn retain_room_origin(
+    connection: &Connection,
+    deployment: Option<&str>,
+    room: &str,
+    id: &str,
+    created: bool,
+) -> Result<(), Error> {
+    let Some(deployment) = deployment else {
+        return Ok(());
+    };
+    if let Some(prior) = room_origin(connection, deployment, room)? {
+        if prior["room_id"] != id {
+            return Err(
+                "project room identity changed; inspect its Coord owner before preparation".into(),
+            );
+        }
+        return Ok(());
+    }
+    let request = serde_json::to_string(&json!([deployment, room]))?;
+    let operation = hash(request.as_bytes());
+    let result = json!({"deployment_id":deployment,"room":room,"room_id":id,"ownership":if created {"created"} else {"referenced"}});
+    connection.execute(
+        "INSERT INTO coord_operations(principal_kind,principal_id,operation_type,operation_id,request_hash,outcome_kind,outcome_json,created_at) VALUES('operator','operator','coord.project.room',?1,?1,'success',?2,?3)",
+        params![operation,result.to_string(),now()],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn project_room_origin(
+    root: &Path,
+    deployment: Option<&str>,
+    room: &str,
+) -> Result<Value, Error> {
+    let deployment =
+        deployment.ok_or("deployment origin is unavailable; inspect the retained adoption")?;
+    let connection = open(root)?;
+    let origin = room_origin(&connection, deployment, room)?
+        .ok_or("room origin has not been recorded by project preparation")?;
+    let id: String =
+        connection.query_row("SELECT room_id FROM rooms WHERE name=?1", [room], |row| {
+            row.get(0)
+        })?;
+    Ok(
+        json!({"state":if origin["room_id"] == id {"current"} else {"stale"},"origin":origin,"current_room_id":id}),
+    )
 }
 
 pub(crate) async fn create_named_room(
     root: &Path,
     name: &str,
     prepared_id: Option<&str>,
+    deployment: Option<&str>,
 ) -> Result<Value, Error> {
     if name.trim().is_empty() {
         return Err("room name must be nonempty".into());
@@ -771,8 +945,9 @@ pub(crate) async fn create_named_room(
         })
         .optional()?
     {
-        if prepared_id == Some(existing.as_str()) {
-            return Ok(json!({"room_id":existing,"room_name":name}));
+        if prepared_id.is_none() || prepared_id == Some(existing.as_str()) {
+            retain_room_origin(&connection, deployment, name, &existing, false)?;
+            return Ok(json!({"room_id":existing,"room_name":name,"created":false}));
         }
         return Err("room already exists".into());
     }
@@ -818,6 +993,7 @@ pub(crate) async fn create_named_room(
             &uuid::Uuid::new_v4().simple().to_string(),
             None,
         )?;
+        retain_room_origin(&transaction, deployment, name, &id, true)?;
         transaction.commit()?;
         Ok(())
     })();
@@ -827,7 +1003,7 @@ pub(crate) async fn create_named_room(
         })?;
         return Err(error);
     }
-    Ok(json!({"room_id":id,"room_name":name}))
+    Ok(json!({"room_id":id,"room_name":name,"created":true}))
 }
 
 pub fn grant(
@@ -935,6 +1111,21 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
         .await?;
         if json || crate::operator_output::json_requested() {
             print!("{}", crate::coord_operator::signals::json_text(&state)?);
+        } else if kind == "status" {
+            print!("{}", room_status::summary(&state));
+            let command = format!(
+                "safeyolo --instance-dir {} coord work timeline {}",
+                shlex::try_quote(&root.display().to_string())?,
+                shlex::try_quote(room)?
+            );
+            println!(
+                "{}",
+                crate::cli_spec::template(
+                    "timeline_journey",
+                    "discover",
+                    &[("timeline_command", &command)]
+                )
+            );
         } else {
             print!("{}", room_status::render(&state));
         }
@@ -946,7 +1137,17 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             println!("{}", work_cli::HELP);
             return Ok(());
         }
+        [kind, command, arguments @ ..] if kind == "work" && command == "timeline" => {
+            return timeline_cli::run(root, arguments).await;
+        }
         [kind, arguments @ ..] if kind == "work" => work_cli::run(root, arguments).await?,
+        [kind, options @ ..]
+            if kind == "records" && (options.is_empty() || options == ["--help"]) =>
+        {
+            println!("{}", crate::cli_spec::usage::COORD_RECORDS);
+            return Ok(());
+        }
+        [kind, arguments @ ..] if kind == "records" => records_cli::run(root, arguments)?,
         [kind, options @ ..]
             if kind == "signal" && (options.is_empty() || options == ["--help"]) =>
         {
@@ -1013,10 +1214,10 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             bootstrap(root)?;
             let connection = open(root)?;
             let mut statement =
-                connection.prepare("SELECT room_id,name FROM rooms ORDER BY created_at,room_id")?;
+                connection.prepare("SELECT r.room_id,r.name,(SELECT COUNT(*) FROM (SELECT m.principal_kind,m.principal_id FROM memberships m WHERE m.room_id=r.room_id AND m.revoked_at IS NULL GROUP BY m.principal_kind,m.principal_id)) FROM rooms r ORDER BY r.name")?;
             let rows = statement
                 .query_map([], |r| {
-                    Ok(json!({"room_id":r.get::<_,String>(0)?,"room_name":r.get::<_,String>(1)?}))
+                    Ok(json!({"room_id":r.get::<_,String>(0)?,"room_name":r.get::<_,String>(1)?,"members":r.get::<_,i64>(2)?}))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             json!({"rooms":rows})
@@ -1066,7 +1267,7 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             println!("{}", federation::HELP);
             return Ok(());
         }
-        _ => return Err("usage: safeyolo coord --help".into()),
+        _ => return Err(crate::cli_spec::usage::COORD.into()),
     };
     crate::operator_output::coord(&result)?;
     Ok(())

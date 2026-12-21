@@ -33,6 +33,175 @@ fn ids(view: &TrafficView) -> Vec<String> {
 }
 
 #[test]
+fn resource_ownership_distinguishes_variants_shared_references_and_spooled_bytes() {
+    let view = view(20, 1024 * 1024);
+    let a = begin(&view, "a", Some("alice"), 1.);
+    let b = begin(&view, "b", Some("alice"), 1.);
+    let c = begin(&view, "c", Some("bob"), 1.);
+    let d = begin(&view, "d", Some("alice"), 1.);
+    let e = begin(&view, "ws", Some("alice"), 1.);
+    for exchange in [&a, &b, &d, &e] {
+        exchange.resource_subject(&crate::host_runs::AgentRun {
+            agent: "alice".into(),
+            agent_id: "ag-alice".into(),
+            run_id: "run-alice".into(),
+        });
+    }
+    c.resource_subject(&crate::host_runs::AgentRun {
+        agent: "bob".into(),
+        agent_id: "ag-bob".into(),
+        run_id: "run-bob".into(),
+    });
+    for exchange in [&a, &b, &d] {
+        exchange.response_body(Some(b"private-payload"));
+        exchange.finish_at(None, 2.);
+    }
+    c.response_body(Some(b"another-variant"));
+    {
+        let mut state = view.lock();
+        let shared = match &state.rows["a"].response_body {
+            Body::Bytes(b) => b.clone(),
+            _ => panic!(),
+        };
+        state.rows["d"].response_body = Body::Bytes(shared);
+    }
+    e.websocket_start(2.);
+    let spool = Arc::new(crate::websocket::MessageContent::from_file_for_test(
+        b"spooled-private",
+        15,
+    ));
+    e.websocket_message(
+        crate::websocket::MessageType::Binary,
+        false,
+        2.,
+        spool.clone(),
+    );
+    e.websocket_message(crate::websocket::MessageType::Binary, false, 3., spool);
+    let report = view.resources(None, true);
+    assert_eq!(report["http_logical_bytes"], 60);
+    assert_eq!(report["http_owned_capacity_bytes"], 45);
+    assert_eq!(report["websocket_logical_bytes"], 30);
+    assert_eq!(report["websocket_owned_capacity_bytes"], 0);
+    assert_eq!(report["websocket_disk_bytes"], 15);
+    let alice_group = report["contributors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|group| group["agent"] == "alice")
+        .unwrap();
+    assert_eq!(alice_group["websocket_messages"], 2);
+    assert_eq!(alice_group["websocket_logical_bytes"], 30);
+    assert_eq!(report["completed_retained_flows"], 3);
+    assert_eq!(report["active_flows"], 2);
+    assert_eq!(report["duplicates"]["identical_separate_allocations"], 1);
+    assert_eq!(report["duplicates"]["shared_references"], 1);
+    assert_eq!(report["duplicates"]["distinct_variants"], 2);
+    assert_eq!(
+        report["duplicates"]["hypothetical_logical_savings_bytes"],
+        15
+    );
+    let alice = view.resources(
+        Some(&[ResourceSubject {
+            agent_id: "ag-alice".into(),
+            runs: vec![],
+        }]),
+        true,
+    );
+    assert_eq!(alice["flows"], 4);
+    assert!(!alice.to_string().contains("bob"));
+    assert!(!report.to_string().contains("private"));
+    assert!(!report.to_string().contains("query=value"));
+    assert_eq!(
+        view.resources(
+            Some(&[ResourceSubject {
+                agent_id: "ag-new-alice".into(),
+                runs: vec![]
+            }]),
+            false
+        )["flows"],
+        0
+    );
+    assert_eq!(
+        view.resources(
+            Some(&[ResourceSubject {
+                agent_id: "ag-alice".into(),
+                runs: vec!["wrong-run".into()]
+            }]),
+            false
+        )["flows"],
+        0
+    );
+    drop((a, b, c, d, e));
+    view.configure(1, 1);
+    let cleaned = view.resources(None, false);
+    assert!(cleaned["settings"]["pruned_flows"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn resource_collection_ranks_late_large_owners_and_releases_observed_payloads() {
+    let view = view(2000, 16 * 1024 * 1024);
+    let body = vec![b'x'; 8 * 1024];
+    for index in 0..256 {
+        let exchange = view.begin(RequestInfo {
+            id: format!("small-{index}"),
+            connection_id: "c".into(),
+            agent: Some("alice".into()),
+            method: "GET".into(),
+            url: format!("https://small.invalid/{index}"),
+            headers: vec![],
+            started: 1.,
+        });
+        exchange.response_body(Some(&body));
+        exchange.finish_at(None, 2.);
+    }
+    let large = view.begin(RequestInfo {
+        id: "late-large".into(),
+        connection_id: "c".into(),
+        agent: Some("alice".into()),
+        method: "GET".into(),
+        url: "https://large.invalid/plugin-list".into(),
+        headers: vec![],
+        started: 1.,
+    });
+    large.response_body(Some(&vec![b'y'; 4 * 1024 * 1024]));
+    large.finish_at(None, 2.);
+    drop(large);
+    let weak = {
+        let state = view.lock();
+        match &state.rows["late-large"].response_body {
+            Body::Bytes(body) => Arc::downgrade(body),
+            _ => panic!(),
+        }
+    };
+    let started = std::time::Instant::now();
+    let mut bytes = 0;
+    for _ in 0..4 {
+        let report = view.resources(None, true);
+        assert_eq!(
+            report["contributors"][0]["endpoint"],
+            "large.invalid/plugin-list"
+        );
+        assert_eq!(report["contributors"].as_array().unwrap().len(), 128);
+        assert_eq!(report["http_owned_capacity_bytes"], 6 * 1024 * 1024);
+        assert!(!report.to_string().contains("data_base64"));
+        bytes = report.to_string().len();
+    }
+    eprintln!(
+        "resource pressure collection: 257 flows, 6 MiB payloads, four deep reports in {:?}, last document {} bytes",
+        started.elapsed(),
+        bytes
+    );
+    assert_eq!(
+        weak.strong_count(),
+        1,
+        "diagnostic reads retained a payload reference"
+    );
+    view.configure(1, 1);
+    assert!(weak.upgrade().is_none());
+    assert_eq!(view.resources(None, false)["http_owned_capacity_bytes"], 0);
+}
+
+#[test]
 fn pending_body_headers_early_response_and_late_request_remain_one_row() {
     let view = view(10, 1024);
     let exchange = begin(&view, "first", Some("alice"), 1.0);

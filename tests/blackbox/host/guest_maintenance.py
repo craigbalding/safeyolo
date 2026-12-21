@@ -12,6 +12,7 @@ Run prepare once in an idle disposable guest, then patch. After externally
 selected recreation use restored; on a satisfactory later base use fixed.
 Use recover on a separate prepared guest to fail health deliberately.
 Service restart, startup gating and physical VZ witnesses remain separate.
+Bind the installed host and guest build profile with --profile.
 
 Before recreation, prepare the independent older tree with
 prepare_guest_maintenance_apt.sh ROOTFS SAVED_2.0_DEB. For a satisfactory later
@@ -112,6 +113,7 @@ def main() -> None:
     parser.add_argument("--agent-id", required=True)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--commit", required=True)
+    parser.add_argument("--profile", required=True, choices=["production", "debug"])
     parser.add_argument("--hook-sha256", required=True)
     parser.add_argument("--root-kind", required=True, choices=["stock", "custom"])
     parser.add_argument("--rootfs", required=True, type=Path)
@@ -128,6 +130,7 @@ def main() -> None:
     cli = root / "bin/safeyolo"
     report = {"phase": args.phase, "root": str(root), "agent": args.agent,
               "agent_id": args.agent_id, "run_id": args.run_id, "commit": args.commit,
+              "profile": args.profile,
               "hook_sha256": args.hook_sha256,
               "root_kind": args.root_kind, "rootfs": str(args.rootfs), "overlay": args.overlay,
               "base_id": args.base_id, "started_at": time.time(), "outcome": "in_progress"}
@@ -186,10 +189,10 @@ def main() -> None:
     try:
         for name in ["safeyolo", "safeyolo-proxy", "safeyolo-coord"]:
             identity = subprocess.check_output([str(root / "bin" / name), "--version"], text=True)
-            assert f"commit={args.commit} profile=debug" in identity
+            assert f"commit={args.commit} profile={args.profile}" in identity
         binding()
         identity = shell("/safeyolo/safeyolo-guest --version")
-        assert f"commit={args.commit} profile=debug" in identity
+        assert f"commit={args.commit} profile={args.profile}" in identity
         report["observed_hook_sha256"] = guest_root(
             "sha256sum /usr/local/lib/safeyolo/guest-state-hook").split()[0]
         assert report["observed_hook_sha256"] == args.hook_sha256

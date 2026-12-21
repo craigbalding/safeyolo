@@ -177,6 +177,7 @@ def test_existing_kernel_image_is_rebuilt_in_fresh_source_tree(tmp_path):
     builder.mkdir()
     shutil.copyfile(root / "guest/build-kernel.sh", builder / "build-kernel.sh")
     shutil.copyfile(root / "guest/defconfig", builder / "defconfig")
+    shutil.copyfile(root / "guest/kernel_assets.py", builder / "kernel_assets.py")
     (builder / "input-functions.sh").write_text('''guest_inputs() { export KERNEL_VERSION=1.2.3 GUEST_INPUTS="$TEST_INPUTS"; }
 guest_download() { printf '%s' '{"signer":"controlled fixture"}' > "$3.verification.json"; }
 ''')
@@ -196,18 +197,24 @@ if '-C' in sys.argv:
     output=pathlib.Path(sys.argv[sys.argv.index('-C')+1])/'arch/arm64/boot/Image'
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_bytes(b'fresh controlled kernel')
+    source=output.parents[3]
+    (source/'vmlinux').write_bytes(b'controlled debug ELF')
+    (source/'System.map').write_text('controlled symbols')
 print('controlled build tool')
 '''
     for name in ("make", "bc", "flex", "bison", "aarch64-linux-gnu-gcc", "pkg-config"):
         path = tools / name
         path.write_text(tool)
         path.chmod(0o755)
+    readelf = tools / "aarch64-linux-gnu-readelf"
+    readelf.write_text("#!/bin/sh\nprintf '%s\\n' '.debug_info .debug_line'\n")
+    readelf.chmod(0o755)
     for name, value in (("uname", "Linux"), ("nproc", "1")):
         path = tools / name
         path.write_text(f"#!/bin/sh\nprintf '%s\\n' {value}\n")
         path.chmod(0o755)
     inputs_path = tmp_path / "inputs.json"
-    inputs_path.write_text('{}')
+    inputs_path.write_text('{"tools":{"kernel":{"version":"1.2.3"}}}')
     command = ["bash", str(builder / "build-kernel.sh")]
     environment = {**os.environ, "PATH": f"{tools}:{Path(sys.executable).parent}:{os.environ['PATH']}",
                    "OUTPUT_DIR": str(output), "TMPDIR": str(tmp_path), "TEST_INPUTS": str(inputs_path)}
@@ -215,6 +222,10 @@ print('controlled build tool')
     assert result.returncode == 0, result.stderr
     assert (output / "Image").read_bytes() == b"fresh controlled kernel"
     assert (output / "provenance/kernel.config").read_bytes() == (builder / "defconfig").read_bytes()
+    manifest = json.loads((output / "kernel-analysis/manifest.json").read_text())
+    assert manifest["image_sha256"] == "sha256:" + hashlib.sha256(b"fresh controlled kernel").hexdigest()
+    assert manifest["files"]["vmlinux"]["size"] > 0
+    assert (output / "kernel-analysis/config").read_bytes() == (builder / "defconfig").read_bytes()
     (tools / "uname").write_text("#!/bin/sh\nprintf '%s\\n' Darwin\n")
     refused = subprocess.run(command, capture_output=True, text=True, timeout=30, env=environment)
     assert refused.returncode != 0 and "runs on Linux only" in refused.stderr

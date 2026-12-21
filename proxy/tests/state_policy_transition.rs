@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 const COMPARATOR_COMMIT: &str = "7e934a5470f1aa9b74052fea08c6bae9b5f32e8a";
 const FIXTURE_SOURCE_PATH: &str = "proxy/tests/state_policy_transition.rs";
 const FIXTURE_SOURCE_BYTES: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
+    concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
     "/tests/state_policy_transition.rs"
 ));
 const INITIAL_POLICY: &str = r#"# state transition fixture
@@ -427,10 +427,18 @@ fn selected_python_native_python_native_host_policy_transition() {
     assert_eq!(final_policy["sha256"], final_native["policy"]["sha256"]);
 
     let native_source = git_output(
-        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(),
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap(),
         &["rev-parse", "HEAD"],
     );
-    let native_repository = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let native_repository = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
     let fixture = fixture_identity(native_repository);
     let executable = PathBuf::from(std::env::var_os("SAFEYOLO_POLICY_PYTHON").unwrap());
     let source = PathBuf::from(std::env::var_os("SAFEYOLO_STATE_PYTHON_SOURCE").unwrap());
@@ -447,7 +455,7 @@ fn selected_python_native_python_native_host_policy_transition() {
         },
         "commands": {
             "python": format!("{} -c <embedded-policy-fixture> ROOT OP", executable.display()),
-            "native": "cargo test --test state_policy_transition selected_python_native_python_native_host_policy_transition -- --ignored --exact --nocapture",
+            "native": "cargo test -p safeyolo-proxy-runtime --test state_policy_transition selected_python_native_python_native_host_policy_transition -- --ignored --exact --nocapture",
         },
         "source_identity": {
             "comparator_checkout": source,

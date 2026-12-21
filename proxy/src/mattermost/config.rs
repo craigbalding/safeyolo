@@ -12,6 +12,7 @@ pub(super) struct Room {
     pub name: String,
     pub channel: String,
     pub backfill: bool,
+    pub notification_agent_id: Option<String>,
 }
 #[derive(Clone)]
 pub(super) struct Actions {
@@ -34,6 +35,13 @@ impl Actions {
     }
 }
 #[derive(Clone)]
+pub(super) struct ExpiryWarnings {
+    pub room: String,
+    pub lead_seconds: i64,
+    pub extend_seconds: u32,
+}
+
+#[derive(Clone)]
 pub(super) struct Config {
     pub server: String,
     pub token: PathBuf,
@@ -43,6 +51,7 @@ pub(super) struct Config {
     pub interval: std::time::Duration,
     pub rooms: Vec<Room>,
     pub actions: Option<Actions>,
+    pub expiry_warnings: Option<ExpiryWarnings>,
     pub id: String,
 }
 
@@ -227,6 +236,9 @@ impl Config {
             "operator_user_id",
             "state_file",
             "poll_interval_seconds",
+            "expiry_warning_room",
+            "expiry_warning_lead_seconds",
+            "expiry_warning_extend_seconds",
             "rooms",
             "action_listener_host",
             "action_listener_port",
@@ -271,10 +283,15 @@ impl Config {
         let mut names = BTreeSet::new();
         let mut channels = BTreeSet::new();
         for table in tables {
-            if table
-                .iter()
-                .any(|(k, _)| !["coord_room", "channel_id", "backfill"].contains(&k))
-            {
+            if table.iter().any(|(k, _)| {
+                ![
+                    "coord_room",
+                    "channel_id",
+                    "backfill",
+                    "notification_agent_id",
+                ]
+                .contains(&k)
+            }) {
                 return Err("unknown room mapping key".into());
             }
             let name = text(table.get("coord_room"), "coord_room")?.to_owned();
@@ -295,10 +312,18 @@ impl Config {
             let backfill = table
                 .get("backfill")
                 .map_or(Ok(false), |v| v.as_bool().ok_or("backfill must be boolean"))?;
+            let notification_agent_id = table
+                .get("notification_agent_id")
+                .map(|value| text(Some(value), "notification_agent_id"))
+                .transpose()?;
+            if notification_agent_id.is_some_and(|id| !coord_id(id, "ag-")) {
+                return Err("notification_agent_id must be a canonical Coord agent ID".into());
+            }
             rooms.push(Room {
                 name,
                 channel,
                 backfill,
+                notification_agent_id: notification_agent_id.map(str::to_owned),
             });
         }
         let action_keys = [
@@ -367,6 +392,32 @@ impl Config {
         } else {
             None
         };
+        let expiry_warnings = if let Some(value) = document.get("expiry_warning_room") {
+            let room = text(Some(value), "expiry_warning_room")?;
+            if !rooms.iter().any(|mapping| mapping.name == room) {
+                return Err("expiry_warning_room must name a configured Coord room".into());
+            }
+            let seconds = |key, default| {
+                document.get(key).map_or(Ok(default), |item| {
+                    item.as_integer()
+                        .and_then(|seconds| u32::try_from(seconds).ok())
+                        .filter(|seconds| *seconds > 0)
+                        .ok_or("Expiry warning durations must be positive whole seconds")
+                })
+            };
+            Some(ExpiryWarnings {
+                room: room.to_owned(),
+                lead_seconds: i64::from(seconds("expiry_warning_lead_seconds", 300)?),
+                extend_seconds: seconds("expiry_warning_extend_seconds", 3600)?,
+            })
+        } else {
+            if document.contains_key("expiry_warning_lead_seconds")
+                || document.contains_key("expiry_warning_extend_seconds")
+            {
+                return Err("Expiry warning durations require expiry_warning_room".into());
+            }
+            None
+        };
         let identity = json!({"version":1,"server_url":server,"bot_user_id":bot,"operator_user_id":operator,"rooms":rooms.iter().map(|r| json!({"coord_room":r.name,"channel_id":r.channel})).collect::<Vec<_>>(),"actions":actions.as_ref().map(|a| json!({"host":a.host.to_string(),"port":a.port,"base":a.base,"ttl":a.ttl,"trusted":a.trusted}))});
         let id = crate::coord_setup::sha256(&serde_json::to_vec(&identity)?);
         Ok(Self {
@@ -378,6 +429,7 @@ impl Config {
             interval: std::time::Duration::from_secs_f64(interval),
             rooms,
             actions,
+            expiry_warnings,
             id,
         })
     }
