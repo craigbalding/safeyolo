@@ -58,7 +58,13 @@ async fn active_and_offline_configuration_stay_distinct_and_waits_recheck_identi
         }));
         assert!(tokio::time::timeout(Duration::from_millis(30), &mut waiting).await.is_err());
         std::fs::write(&path, source).unwrap();
-        crate::apply_native_policy(&runtime, &source.replace("agent_id='worker'", "agent_id='replacement'")).unwrap();
+        crate::apply_native_policy(
+            &runtime,
+            &source.replace("agent_id='worker'", "agent_id='replacement'"),
+            None,
+            None,
+        )
+        .unwrap();
         drop(lock);
         let error = waiting.await.unwrap().unwrap_err().to_string();
         assert!(error.contains("active worker identity changed"), "{error}");
@@ -115,7 +121,7 @@ async fn admitted_cutoff_survives_policy_removal_but_cannot_stop_a_replacement_r
             }
             std::fs::write(root.path().join("config.toml"), &listeners).unwrap();
             std::fs::write(&path, source).unwrap();
-            crate::apply_native_policy(&runtime, source).unwrap();
+            crate::apply_native_policy(&runtime, source, None, None).unwrap();
             let event = json!({"agent_id":"worker","activation_id":format!("activation-{index}-{replacement}"),"run_id":run_id,
                 "configuration_revision":revision(&agent).unwrap(),"stop_by":now()});
             let mut receipt = event.clone();
@@ -145,7 +151,7 @@ async fn admitted_cutoff_survives_policy_removal_but_cannot_stop_a_replacement_r
                 mandatory_stop(selected, &event, PolicySource::Active(&state)).await
             }));
             assert!(tokio::time::timeout(Duration::from_millis(30), &mut waiting).await.is_err());
-            crate::apply_native_policy(&runtime, "").unwrap();
+            crate::apply_native_policy(&runtime, "", None, None).unwrap();
             std::fs::remove_file(&path).unwrap();
             if replacement {
                 current_run["run_id"] = json!("fedcba9876543210fedcba9876543210");

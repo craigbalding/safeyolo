@@ -2001,6 +2001,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 - [`tests/proxy_contracts/test_github_factory_access.py::test_github_binding_denies_unselected_operations`](../tests/proxy_contracts/test_github_factory_access.py)
 - [`tests/proxy_contracts/test_github_factory_access.py::test_github_repository_read_write_and_redirect_scope`](../tests/proxy_contracts/test_github_factory_access.py)
 - [`tests/proxy_contracts/test_github_factory_access.py::test_github_issue_management_scope`](../tests/proxy_contracts/test_github_factory_access.py)
+- [`tests/proxy_contracts/test_github_factory_access.py::test_github_rerun_failed_actions_scope`](../tests/proxy_contracts/test_github_factory_access.py)
 
 <a id="witness-tests-proxy-contracts-test-media-recipe-gateway-py"></a>
 ### [`tests/proxy_contracts/test_media_recipe_gateway.py`](../tests/proxy_contracts/test_media_recipe_gateway.py)
@@ -2473,6 +2474,7 @@ Selection: phase `proxy` (host); [focused-pr-installed-contracts](../.github/wor
 - [`tests/proxy_contracts/test_first_agent_launch.py::test_codex_authorization_failure_reports_and_retains_the_completed_copy`](../tests/proxy_contracts/test_first_agent_launch.py)
 - [`tests/proxy_contracts/test_first_agent_launch.py::test_codex_retained_login_recovery_activates_only_its_selected_provider`](../tests/proxy_contracts/test_first_agent_launch.py)
 - [`tests/proxy_contracts/test_first_agent_launch.py::test_missing_guest_retry_keeps_agent_setup_services_and_unrelated_traffic`](../tests/proxy_contracts/test_first_agent_launch.py)
+- [`tests/proxy_contracts/test_first_agent_launch.py::test_launch_waits_for_activation_without_applying_an_invalid_saved_policy`](../tests/proxy_contracts/test_first_agent_launch.py)
 - [`tests/proxy_contracts/test_first_agent_launch.py::test_unsupported_launch_harness_is_rejected_before_instance_mutation`](../tests/proxy_contracts/test_first_agent_launch.py)
 - [`tests/proxy_contracts/test_first_agent_launch.py::test_codex_launch_keeps_selected_authentication_on_setup_refusal`](../tests/proxy_contracts/test_first_agent_launch.py)
 - [`tests/proxy_contracts/test_first_agent_launch.py::test_pending_credential_list_does_not_derive_authority_from_retained_audit`](../tests/proxy_contracts/test_first_agent_launch.py)
@@ -3822,6 +3824,9 @@ Selection: manual native phase `named-checks` (named execution receipt; ignored 
 
 Selection: manual native phase `managed-feeds` (named execution receipt; ignored cases remain incomplete); [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
 
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds policy_setup_activates_selected_network_and_content_through_the_real_proxy -- --exact`](../proxy/tests/native_policy_feeds.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds policy_setup_preview_unattended_and_failed_acquisition_preserve_policy -- --exact`](../proxy/tests/native_policy_feeds.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds policy_setup_terminal_reviews_cancels_and_applies_the_same_choices -- --exact`](../proxy/tests/native_policy_feeds.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml --test native_policy_feeds assessment_keeps_adopted_feed_scope_and_expiry_without_reloading_its_path -- --exact`](../proxy/tests/native_policy_feeds.rs)
 
 <a id="witness-tests-proxy-contracts-test-native-policy-feeds-py"></a>

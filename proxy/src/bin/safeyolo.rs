@@ -558,6 +558,9 @@ async fn builtin(
         (Handler::PolicyCapabilities, []) => safeyolo_proxy::policy::capabilities::print(
             safeyolo_proxy::operator_output::json_requested(),
         ),
+        (Handler::PolicySetup, rest) => safeyolo_proxy::policy_setup::command(config, rest)
+            .await
+            .map(|_| ()),
         (Handler::PolicyCheck, [path]) => check(Path::new(path), &policy_directory(config)?),
         (Handler::PolicyAssess, [snapshot, path]) => {
             let source = zeroize::Zeroizing::new(std::fs::read_to_string(path)?);

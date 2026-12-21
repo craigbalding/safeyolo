@@ -405,7 +405,7 @@ impl Fixture {
     }
 
     fn install(&mut self, source: String) {
-        crate::apply_native_policy(&self.proxy.runtime, &source).unwrap();
+        crate::apply_native_policy(&self.proxy.runtime, &source, None, None).unwrap();
         self.source = source;
     }
 
