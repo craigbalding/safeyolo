@@ -3074,7 +3074,8 @@ where
 }
 
 /// Runs the credential guard over the ordered request headers and, for the Codex
-/// token endpoint, its refresh body. Returns a local reply when the request is
+/// token endpoint, its refresh body. MCP bootstrap recognition uses the complete
+/// bounded JSON body. Returns a local reply when the request is
 /// blocked, needs approval, or must be retried after an approval decision.
 #[allow(clippy::too_many_arguments)]
 async fn enforce_request_credentials<B>(
@@ -3090,6 +3091,7 @@ async fn enforce_request_credentials<B>(
     trace: Option<&Arc<RequestTrace>>,
     codex_vault: Option<&crate::credentials::Vault>,
     codex_refresh: Option<&crate::credential_guard::codex::Refresh>,
+    codex_mcp_bootstrap: bool,
 ) -> Result<Option<(Response<Body>, String)>, Error>
 where
     B: HttpBody<Data = Bytes> + Unpin + Send + Sync + 'static,
@@ -3112,7 +3114,10 @@ where
                 },
             )
         });
-        let guard = guard.clone().with_codex_vault(codex_vault.cloned());
+        let guard = guard
+            .clone()
+            .with_codex_vault(codex_vault.cloned())
+            .with_codex_mcp_bootstrap(codex_mcp_bootstrap);
         let mut outcome = match guard.enforce_ordered(
             crate::credential_guard::Pdp::Ready(policy),
             identity.request_identity(),
@@ -3701,9 +3706,13 @@ where
                     let risky_path = gateway_path.split('?').next().unwrap_or("/");
                     let risky_method = gateway_method;
                     let mut granted = None;
-                    if let Some(store) = runtime.gateway_grants.as_ref() {
+                    if let (Some(store), Some(view)) = (
+                        runtime.gateway_grants.as_ref(),
+                        runtime.gateway_grant_view.as_ref(),
+                    ) {
                         granted = store
-                            .check_grant_authority(
+                            .check_active_grant(
+                                view,
                                 crate::grants::RequestScope {
                                     agent: identity
                                         .request_agent()
@@ -3721,7 +3730,6 @@ where
                                         credential.binding_id.as_deref(),
                                     )
                                 }),
-                                |_| Ok(()),
                             )
                             .map_err(|error| -> Error { Box::new(error) })?;
                     }
@@ -4409,12 +4417,19 @@ where
         )?;
         return Ok((reply, "admin_port_access".into()));
     }
-    // Only the supported Codex token endpoint needs a bounded JSON credential
-    // view. Other requests keep their original streaming body and trailers.
+    // Codex refresh and MCP startup recognition need a bounded JSON view.
+    // Other requests keep their original streaming body and trailers.
     let codex_endpoint = crate::credential_guard::codex::refresh_endpoint(
         &destination.scheme,
         &destination.host,
         destination.port,
+        &destination.path,
+    );
+    let codex_mcp_endpoint = crate::credential_guard::codex::mcp_endpoint(
+        &destination.scheme,
+        &destination.policy_host,
+        destination.port,
+        request.method().as_str(),
         &destination.path,
     );
     let length = request.body().size_hint().exact();
@@ -4422,7 +4437,7 @@ where
     let prepared = request_body::prepare_limited(
         body,
         length,
-        !codex_endpoint,
+        !(codex_endpoint || codex_mcp_endpoint),
         crate::credential_guard::codex::RESPONSE_LIMIT,
     )
     .await?;
@@ -4432,6 +4447,11 @@ where
             .then(|| crate::credential_guard::codex::Refresh::parse(&parts.headers, body))
             .flatten()
     });
+    let codex_mcp_bootstrap = codex_mcp_endpoint
+        && !codex_request_trailers
+        && prepared.unvalidated_content.as_ref().is_some_and(|body| {
+            crate::credential_guard::codex::mcp_bootstrap(&parts.headers, body)
+        });
     let mut request = Request::from_parts(parts, prepared.body);
     // Only imported Codex authentication needs the convenience vault here.
     // Unlock on the blocking pool so independent traffic remains serviceable.
@@ -4468,6 +4488,7 @@ where
         trace.as_ref(),
         codex_vault.as_ref(),
         codex_refresh.as_ref(),
+        codex_mcp_bootstrap,
     )
     .await?
     {

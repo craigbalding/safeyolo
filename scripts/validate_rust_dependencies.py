@@ -972,6 +972,23 @@ def _cargo_test_args(
     return args
 
 
+def _product_parser_completion_args() -> list[str]:
+    return _cargo_test_args(
+        ROOT / "proxy/runtime/Cargo.toml",
+        target="runtime_http",
+        extra=[
+            "--",
+            "request_completion_h1::",
+            "request_completion_h2::",
+            "response_completion_h1::",
+            "response_completion_h2::",
+            "response_head_capture::",
+            "--test-threads=1",
+            "--nocapture",
+        ],
+    )
+
+
 def _cargo_check_args(
     manifest: Path,
     *,
@@ -1292,8 +1309,8 @@ def main(argv: list[str] | None = None) -> int:
         runner.cargo(
             "product-inspection-focused",
             _cargo_test_args(
-                product_manifest,
-                target="inspection",
+                ROOT / "proxy/src/inspection/Cargo.toml",
+                lib=True,
                 extra=["--", "--test-threads=1"],
             ),
             kind="product-focused-tests",
@@ -1302,24 +1319,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         runner.cargo(
             "product-parser-completion",
-            _cargo_test_args(
-                product_manifest,
-                extra=[
-                    "--test",
-                    "request_completion_h1",
-                    "--test",
-                    "request_completion_h2",
-                    "--test",
-                    "response_completion_h1",
-                    "--test",
-                    "response_completion_h2",
-                    "--test",
-                    "response_head_capture",
-                    "--",
-                    "--test-threads=1",
-                    "--nocapture",
-                ],
-            ),
+            _product_parser_completion_args(),
             kind="product-parser-completion-tests",
             require_tests=True,
             locked=True,

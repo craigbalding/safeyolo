@@ -16,26 +16,24 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_focused_guest_tests_finish_before_helper_staging():
     workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
-    steps = workflow["jobs"]["focused-pr"]["steps"]
-    staging = next(i for i, step in enumerate(steps) if step.get("id") == "linux_guest_inputs")
-    guest_checks = [(i, step) for i, step in enumerate(steps)
-                    if "--manifest-path guest/command/Cargo.toml" in step.get("run", "")]
+    build_steps = workflow["jobs"]["focused-pr-build"]["steps"]
+    test_steps = workflow["jobs"]["focused-pr-rust-tests"]["steps"]
+    staging = next(step for step in build_steps if step.get("id") == "linux_guest_inputs")
+    assert staging["if"] == "needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'"
+    # Guest GNU tests run in their own isolated runner so they never overwrite
+    # the musl producer's sidecars in focused-pr-build.
+    assert not any("guest/command/check-ci.sh" in step.get("run", "") for step in build_steps)
+    guest_checks = [step for step in test_steps if "guest/command/check-ci.sh" in step.get("run", "")]
     assert len(guest_checks) == 1
-    index, check = guest_checks[0]
-    # GNU integration tests rebuild the ordinary release binary without
-    # updating the musl producer's sidecars. The last writer must be staging.
-    assert index < staging
-    assert check["if"] == "needs.native-changes.outputs.guest == 'true'"
-    assert check["run"].splitlines() == [
-        "scripts/cargo_with_space.sh test --release --manifest-path guest/command/Cargo.toml --locked",
-        "scripts/cargo_with_space.sh clippy --release --manifest-path guest/command/Cargo.toml --locked --all-targets -- -D warnings",
-    ]
+    check = guest_checks[0]
+    assert check["if"] == "needs.native-changes.outputs.guest_command_tests == 'true'"
+    assert check["run"].strip() == "bash guest/command/check-ci.sh"
 
 
 @pytest.mark.parametrize("require_host_bundle", [True, False])
 def test_focused_guest_staging_uses_only_consumed_outputs(tmp_path, require_host_bundle):
     workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-rust.yml").read_text())
-    step = next(step for step in workflow["jobs"]["focused-pr"]["steps"] if step.get("id") == "linux_guest_inputs")
+    step = next(step for step in workflow["jobs"]["focused-pr-build"]["steps"] if step.get("id") == "linux_guest_inputs")
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     producer = scripts / "build_guest_command.sh"

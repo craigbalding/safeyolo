@@ -423,15 +423,17 @@ async fn collect(
         sources.push(audit.unwrap_or(json!({"source":"audit","status":"unavailable","rows":[],"limitations":["audit reader worker unavailable"]})));
     }
     if scope.runtime {
-        let agents = crate::host_agents::list().ok();
+        let policy = super::current_policy(state).ok();
         for subject in &grant.targets {
-            let agent = agents.as_ref().and_then(|agents| {
-                crate::host_agents::by_id(agents, &subject.agent_id)
+            let agent = policy.as_ref().and_then(|policy| {
+                policy
+                    .agent_metadata(&subject.name)
                     .ok()
                     .flatten()
+                    .filter(|agent| agent.id == subject.agent_id)
             });
             let result = match agent {
-                Some(agent) => crate::host_commands::diagnostics(agent)
+                Some(agent) => crate::host_commands::diagnostics(&agent)
                     .await
                     .map(|v| super::operations::inspection(&v)),
                 None => Err("selected subject configuration unavailable".into()),
@@ -442,7 +444,7 @@ async fn collect(
             });
         }
     }
-    let client = state.read().ok().map(|s| s.coord.clone());
+    let client = state.read().ok().map(|s| s.coord.with_runtime(Some(state)));
     if !scope.rooms.is_empty() || scope.system_categories.iter().any(|s| s == "coord_health") {
         if let Some(client) = client {
             sources.extend(client.diagnostic_evidence(grant).await);
@@ -647,7 +649,7 @@ pub(crate) async fn query(
         .copied()
         .collect::<Vec<_>>();
     let end = offset + page.len();
-    let current = authorize(&super::current_policy(state)?, run, &input.grant)?;
+    let current = authorize(super::current_policy(state)?.as_ref(), run, &input.grant)?;
     if current.revision() != grant.revision() {
         return Err(super::refuse(
             403,

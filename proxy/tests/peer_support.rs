@@ -555,7 +555,17 @@ async fn local_metadata_requires_explicit_current_reader_and_never_executes() {
         403
     );
     let saved = f.source();
-    fs::write(f.root.path().join("policy.toml"), format!("{saved}\n[[authority_readers]]\ninstance_id='{INSTANCE}'\nagent_id='{HELPER_ID}'\nall_agents=false\nagent_ids=['{WORKER_ID}']\n")).unwrap();
+    let candidate = format!(
+        "{saved}\n[[authority_readers]]\ninstance_id='{INSTANCE}'\nagent_id='{HELPER_ID}'\nall_agents=false\nagent_ids=['{WORKER_ID}']\n"
+    );
+    fs::write(f.root.path().join("policy.toml"), &candidate).unwrap();
+    assert_eq!(
+        f.agent("helper", "POST", path, Some(json!({})))
+            .await
+            .status,
+        403
+    );
+    f.apply(&candidate).await;
     let source = fs::read(f.root.path().join("policy.toml")).unwrap();
     let read = f.agent("helper", "POST", path, Some(json!({}))).await;
     assert_eq!(read.status, 200, "{}", read.json());
@@ -571,7 +581,14 @@ async fn local_metadata_requires_explicit_current_reader_and_never_executes() {
         WORKER_ID
     );
     assert_eq!(fs::read(f.root.path().join("policy.toml")).unwrap(), source);
-    fs::write(f.root.path().join("policy.toml"), saved).unwrap();
+    fs::write(f.root.path().join("policy.toml"), &saved).unwrap();
+    assert_eq!(
+        f.agent("helper", "POST", path, Some(json!({})))
+            .await
+            .status,
+        200
+    );
+    f.apply(&saved).await;
     assert_eq!(
         f.agent("helper", "POST", path, Some(json!({})))
             .await
@@ -595,6 +612,174 @@ fn lock_target_setup(fixture: &Fixture) -> fs::File {
         .unwrap();
     assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX) }, 0);
     lock
+}
+
+#[test]
+fn support_reads_keep_active_authority_without_saved_source() {
+    if std::env::var_os("SAFEYOLO_SUPPORT_POLICY_TEST_CHILD").is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "support_reads_keep_active_authority_without_saved_source",
+                "--nocapture",
+            ])
+            .env("SAFEYOLO_SUPPORT_POLICY_TEST_CHILD", "1")
+            .output()
+            .unwrap();
+        print!("{}", String::from_utf8_lossy(&output.stdout));
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(check_support_reads_without_saved_source());
+}
+
+async fn check_support_reads_without_saved_source() {
+    // The existing #2098 instrumented build can also run this exact target.
+    // Setup must produce known read and compile events before zero-read phases.
+    let accounting = std::env::var_os("SAFEYOLO_POLICY_ACCOUNTING_LOG");
+    for diagnostic in [false, true] {
+        let f = fixture().await;
+        let _support = support_run(&f, RUN);
+        if accounting.is_some() {
+            // This test runs alone in its child process.
+            unsafe {
+                std::env::set_var(
+                    "SAFEYOLO_POLICY_ACCOUNTING_SOURCE",
+                    f.root.path().join("policy.toml"),
+                );
+            }
+        }
+        let mut selected = proposal();
+        if diagnostic {
+            selected["grant"]["diagnostics"] = json!({"audit":false,"runtime":true,
+                "rooms":[],"system_categories":[],"snapshot":false,
+                "history":{"since":null,"until":null,"future":true}});
+        }
+        grant(&f, selected).await;
+        let source = format!(
+            "{}\n[[authority_readers]]\ninstance_id='{INSTANCE}'\nagent_id='{HELPER_ID}'\nall_agents=true\nagent_ids=[]\n",
+            f.source()
+        );
+        f.apply(&source).await;
+        if !diagnostic {
+            let result = f
+                .agent(
+                    "helper",
+                    "POST",
+                    "/support/operations",
+                    Some(inspect("active-read")),
+                )
+                .await;
+            assert_eq!(result.status, 200, "{}", result.json());
+            assert_eq!(result.json()["state"], "completed", "{}", result.json());
+        }
+        for phase in ["active", "rejected", "missing"] {
+            if phase == "rejected" {
+                // This invalid removal cannot replace the last working generation.
+                fs::write(f.root.path().join("policy.toml"), "support_grants = [").unwrap();
+                assert_eq!(
+                    f.admin(
+                        "PUT",
+                        "/admin/policy/baseline",
+                        Some(json!({"source":"support_grants = ["}))
+                    )
+                    .await
+                    .status,
+                    400
+                );
+            } else if phase == "missing" {
+                fs::remove_file(f.root.path().join("policy.toml")).unwrap();
+            }
+            let before = accounting
+                .as_ref()
+                .map(|path| fs::read_to_string(path).unwrap());
+            if let Some(before) = &before {
+                for kind in ["read", "parse", "compile"] {
+                    assert!(
+                        before
+                            .lines()
+                            .any(|line| line.split('\t').nth(2) == Some(kind)),
+                        "missing known {kind} control"
+                    );
+                }
+            }
+            for _ in 0..3 {
+                for path in ["/support/grants", "/support/diagnostics"] {
+                    let result = f.agent("helper", "GET", path, None).await;
+                    assert_eq!(result.status, 200, "{phase}: {}", result.json());
+                }
+                assert_eq!(
+                    f.admin("GET", "/admin/support-grants", None).await.status,
+                    200
+                );
+                let metadata = f
+                    .agent(
+                        "helper",
+                        "POST",
+                        "/support/authority/metadata",
+                        Some(json!({})),
+                    )
+                    .await;
+                assert_eq!(metadata.status, 200, "{phase}: {}", metadata.json());
+                if diagnostic {
+                    let result = f
+                        .agent(
+                            "helper",
+                            "POST",
+                            "/support/diagnostics/query",
+                            Some(json!({"operation_id":"active-read","grant":"incident"})),
+                        )
+                        .await;
+                    assert_eq!(result.status, 200, "{phase}: {}", result.json());
+                } else {
+                    let result = f
+                        .agent("helper", "GET", "/support/operations/active-read", None)
+                        .await;
+                    assert_eq!(result.status, 200, "{phase}: {}", result.json());
+                    let detail = f
+                        .admin(
+                            "POST",
+                            "/admin/support-operations/read",
+                            Some(json!({"operation_id":"active-read","current":true})),
+                        )
+                        .await;
+                    assert_eq!(detail.status, 200, "{phase}: {}", detail.json());
+                    assert_ne!(
+                        detail.json()["current_target"]["availability"],
+                        "unavailable"
+                    );
+                }
+            }
+            if let (Some(path), Some(before)) = (&accounting, before) {
+                let after = fs::read_to_string(path).unwrap();
+                assert!(after.starts_with(&before));
+                let events: Vec<_> = after[before.len()..]
+                    .lines()
+                    .filter(|line| {
+                        matches!(line.split('\t').nth(2), Some("read" | "parse" | "compile"))
+                    })
+                    .collect();
+                assert!(
+                    events.is_empty(),
+                    "{phase}: authorization policy I/O or compilation: {events:?}"
+                );
+                println!(
+                    "support authorization: diagnostics={diagnostic}, phase={phase}, \
+                     read=0, parse=0, compile=0; positive read/parse/compile controls passed"
+                );
+            }
+        }
+        f.stop().await;
+    }
 }
 
 #[tokio::test]
@@ -974,7 +1159,14 @@ fn support_inspection_keeps_the_blocking_pool_available() {
 
 #[tokio::test]
 async fn current_authority_and_target_are_checked_after_the_lifecycle_lock() {
-    for change in ["narrow", "revoke", "expire", "rebind"] {
+    for change in [
+        "narrow",
+        "revoke",
+        "expire",
+        "rebind",
+        "saved-revoke",
+        "missing-source",
+    ] {
         let f = fixture().await;
         let _backend = support_run(&f, RUN);
         let mut input = proposal();
@@ -990,7 +1182,10 @@ async fn current_authority_and_target_are_checked_after_the_lifecycle_lock() {
         let target = f.root.path().join("agents/worker");
         let lock = lock_target_setup(&f);
         let mut operation = inspect("queued-operation");
-        operation["operation"] = json!({"action":"lifecycle","operation":"stop_sandbox"});
+        let saved_only = matches!(change, "saved-revoke" | "missing-source");
+        if !saved_only {
+            operation["operation"] = json!({"action":"lifecycle","operation":"stop_sandbox"});
+        }
         let response = {
             let pending = f.agent("helper", "POST", "/support/operations", Some(operation));
             tokio::pin!(pending);
@@ -1015,6 +1210,14 @@ async fn current_authority_and_target_are_checked_after_the_lifecycle_lock() {
                 );
             }
             match change {
+                "saved-revoke" => {
+                    let mut source = f.source().parse::<toml_edit::DocumentMut>().unwrap();
+                    source.remove("support_grants");
+                    fs::write(f.root.path().join("policy.toml"), source.to_string()).unwrap();
+                }
+                "missing-source" => {
+                    fs::remove_file(f.root.path().join("policy.toml")).unwrap();
+                }
                 "narrow" => {
                     let mut next =
                         json!({"expected_revision":applied["revision"],"grant":applied["after"]});
@@ -1054,11 +1257,11 @@ async fn current_authority_and_target_are_checked_after_the_lifecycle_lock() {
         assert_eq!(response.status, 200, "{}", response.json());
         assert_eq!(
             response.json()["state"],
-            "refused",
+            if saved_only { "completed" } else { "refused" },
             "{change}: {}",
             response.json()
         );
-        assert_eq!(response.json()["completion_verified"], false);
+        assert_eq!(response.json()["completion_verified"], saved_only);
         assert!(
             !target.join("runtime.json").exists(),
             "{change} caused a runtime mutation"

@@ -1002,6 +1002,7 @@ fn fixture(jobs: u64, output_bytes: u64) -> Fixture {
             bubblewrap,
             cgroup: cgroup.clone(),
             executable_bytes: 32 * 1024 * 1024,
+            rust_build: None,
         }),
         #[cfg(target_os = "macos")]
         native: NativeRuntime::Macos(MacRuntime {

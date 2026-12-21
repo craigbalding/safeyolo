@@ -25,6 +25,33 @@ pub enum NativeRuntime {
     Windows(crate::windows::WindowsRuntime),
 }
 impl NativeRuntime {
+    pub(crate) fn queues(&self, operation: &str) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            let Self::Linux(runtime) = self;
+            runtime
+                .rust_build
+                .as_ref()
+                .is_some_and(|build| build.operation_id == operation)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = operation;
+            false
+        }
+    }
+
+    pub(crate) fn artifact_roots(&self, receipt: &Receipt) -> Result<Option<Vec<String>>, Refusal> {
+        #[cfg(target_os = "linux")]
+        {
+            let Self::Linux(runtime) = self;
+            if let Some(build) = &runtime.rust_build {
+                return build.artifact_roots(receipt);
+            }
+        }
+        let _ = receipt;
+        Ok(None)
+    }
     pub(crate) fn network_enforcement(&self, operation: &Operation) -> Vec<String> {
         #[cfg(unix)]
         if crate::endpoints::validate(operation).unwrap_or(false) {
@@ -154,6 +181,16 @@ pub(crate) fn execute_job(
             }
         }
     };
+    execute_started(target, ledger, receipt, run)
+}
+
+pub(crate) fn execute_started(
+    target: &Target,
+    ledger: Arc<Mutex<Ledger>>,
+    receipt: Receipt,
+    run: impl FnOnce(&Operation, &Receipt, &Arc<Mutex<Ledger>>) -> Result<NativeObservation, Refusal>,
+) -> Result<(), Refusal> {
+    let id = &receipt.job_id;
     match run(
         &target.package.operations[&receipt.prepared.invocation.operation_id],
         &receipt,

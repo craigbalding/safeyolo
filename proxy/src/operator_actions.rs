@@ -82,15 +82,10 @@ pub(crate) fn configuration_current(state: &RuntimeState, action: &Value) -> boo
 }
 
 fn requester(policy: &Policy, caller: &str) -> Result<host_agents::Agent> {
-    let agents = host_agents::list().map_err(|_| invalid("host agent registry unavailable"))?;
-    let id = policy
-        .evidence_agent_id(caller)
-        .ok_or_else(|| invalid("requesting agent identity unavailable"))?;
-    let agent = host_agents::by_id(&agents, id)
+    policy
+        .agent_metadata(caller)
         .map_err(|_| invalid("host agent identity is ambiguous"))?
-        .filter(|agent| agent.name == caller)
-        .ok_or_else(|| invalid("requesting agent was removed or replaced"))?;
-    Ok(agent.clone())
+        .ok_or_else(|| invalid("requesting agent was removed or replaced"))
 }
 
 pub(crate) async fn discover(state: &RuntimeState, policy: &Policy, caller: &str) -> Result<Value> {
@@ -255,7 +250,7 @@ pub(crate) async fn request(
                 "instance_id":desktop_present::instance_id().map_err(|_| invalid("host instance unavailable"))?,
                 "agent_id":agent.id,"run":run,"parameters":parameters,"process_identity":pin,
                 "configuration_revision":pending::digest(&json!(host_inspect::ACTION))}),
-                format!("Inspect {} · {lifetime}",parameters.subject()))
+                format!("Inspect {} · {lifetime}",parameters.subject(policy)))
         } else if health {
             let parameters = host_health::Parameters::parse(input.parameters)?;
             if !host_health::available() {
@@ -428,9 +423,20 @@ pub(crate) fn resolve(
             }
             let delegated = reviewer.map(|(run, name)| pending::delegation::authorize(&policy, record, run, name, option.unwrap_or("once"))).transpose()?;
             if record.status != "pending" { return Ok(()); }
-            if let Some((run, name)) = reviewer {
-                let saved = pending::saved_policy(state, &policy)?;
-                pending::delegation::authorize(&saved, record, run, name, option.unwrap_or("once"))?;
+            if matches!(decision, Decision::Approve) {
+                let receipt = match record.committed(&policy)? {
+                    Some(receipt) => Some(receipt),
+                    None => record.committed(&pending::saved_policy(state, &policy)?)?,
+                };
+                if let Some(receipt) = receipt {
+                    record.status = "approved".into();
+                    record.option = receipt["option"].as_str().map(str::to_owned);
+                    record.result = receipt["result"].clone();
+                    if !triage {
+                        mark_execution_interrupted(&mut record.result);
+                    }
+                    return Ok(());
+                }
             }
             let current = pending::current_view(writer, &policy, record, Some(state))?;
             if current["status"] != "pending" {
@@ -482,8 +488,13 @@ pub(crate) fn resolve(
                 let policy_path=state.read().map_err(|_| invalid("runtime unavailable"))?.config.policy_file.clone().ok_or_else(|| invalid("policy path unavailable"))?;
                 crate::edit_native_policy(state,true, |source| {
                     let saved=policy.reload_native_source(source,&policy_path).map_err(|e| invalid(e.to_string()))?;
-                    if !issued.active_snapshot(&saved) || !configuration_current(state,&issued.action) {
-                        return Err(invalid("operator action authority changed before activation"));
+                    // The active generation owns eligibility. The saved
+                    // target must still match before adding its grant.
+                    let active = crate::active_policy(state).map_err(|error| invalid(error.to_string()))?;
+                    if !issued.active_snapshot(&active)
+                        || pending::revision(&saved, &issued.action).as_deref() != Some(issued.policy_revision.as_str())
+                        || !configuration_current(state,&issued.action) {
+                        return Err(invalid("operator action target changed before activation"));
                     }
                     let (mut document,context)=crate::policy::parse_toml_for_edit(source).map_err(|e| invalid(e.to_string()))?;
                     let collection = if triage { service_triage::COLLECTION } else { "desktop_grants" };
@@ -533,12 +544,13 @@ pub(crate) fn resolve(
                 let parameters =
                     serde_json::from_value(record.authority.action["parameters"].clone())
                         .map_err(|_| desktop_present::web::invalid_parameters())?;
-                desktop_present::web::present(agent_id, &parameters, Some(authority)).await
+                desktop_present::web::present(state, agent_id, &parameters, Some(authority)).await
             } else {
                 let parameters: Parameters =
                     serde_json::from_value(record.authority.action["parameters"].clone())
                         .map_err(|_| desktop_present::web::invalid_parameters())?;
                 desktop_present::present_action(
+                    state,
                     agent_id,
                     &parameters,
                     route,

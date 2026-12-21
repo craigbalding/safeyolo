@@ -69,8 +69,7 @@ pub(super) async fn arm_stop(root: &Path, state: &Value, at: i64) -> Result<(), 
     .await
 }
 
-async fn reconcile(root: &Path) -> Result<(), Error> {
-    let agents = crate::host_agents::list()?;
+async fn reconcile(root: &Path, agents: &[Agent]) -> Result<(), Error> {
     let lifecycle: Vec<_> = agents.iter().filter(|a| a.lifecycle.is_some()).collect();
     let conn = coord_rooms::open(root)?;
     let retired=conn.prepare("SELECT agent_id FROM coord_lifecycle WHERE json_extract(document_json,'$.schedule_status') IS NOT NULL")?
@@ -189,8 +188,7 @@ impl Follow {
             .parent()
             .ok_or("lifecycle configuration has no instance root")?
             .to_owned();
-        let agents =
-            host_platform::in_config(config.clone(), async { crate::host_agents::list() }).await?;
+        let agents = crate::active_policy(&runtime)?.configured_agents()?;
         let has_active =
             host_platform::in_config(config.clone(), async { active_receipts(&root) }).await?;
         if agents.iter().all(|a| a.lifecycle.is_none()) && !has_active {
@@ -205,7 +203,7 @@ impl Follow {
                 run(root.clone(), runtime.clone()),
             )));
         }
-        let result = host_platform::in_config(config, reconcile(&root)).await;
+        let result = host_platform::in_config(config, reconcile(&root, &agents)).await;
         match result {
             Ok(()) => {
                 self.last_error = None;
@@ -223,6 +221,22 @@ impl Follow {
     }
 }
 
+pub(super) fn cutoff_agent(root: &Path, agent_id: &str) -> Result<Option<Agent>, Error> {
+    retained(root, agent_id)?
+        .map(|receipt| {
+            let name = receipt["name"]
+                .as_str()
+                .ok_or("cutoff worker name missing")?;
+            // These fields belong to the admitted activation. A separate serialized
+            // Agent is unnecessary, including when a retained receipt contains one.
+            Agent::from_active(
+                name,
+                &json!({"agent_id":agent_id,"lifecycle":receipt["configuration"]}),
+            )
+        })
+        .transpose()
+}
+
 async fn run(root: std::path::PathBuf, runtime: RuntimeState) -> Result<(), Error> {
     let stream = stream(&root).await?;
     let consumer = stream
@@ -238,7 +252,7 @@ async fn run(root: std::path::PathBuf, runtime: RuntimeState) -> Result<(), Erro
         .await?;
     let mut messages = consumer.messages().await?;
     let mut jobs = JoinSet::new();
-    for agent in crate::host_agents::list()? {
+    for agent in crate::active_policy(&runtime)?.configured_agents()? {
         if let Some(receipt) = retained(&root, &agent.id)?
             && receipt["stop_request"]["status"] == "checking"
         {
@@ -257,7 +271,14 @@ async fn run(root: std::path::PathBuf, runtime: RuntimeState) -> Result<(), Erro
                 let scheduler = headers.get("Nats-Scheduler").ok_or("native schedule provenance missing")?.as_str();
                 let next = headers.get("Nats-Schedule-Next").map(|h| h.as_str().to_owned());
                 let agent_id = event["agent_id"].as_str().ok_or("schedule worker missing")?;
-                let agent = crate::host_agents::list()?.into_iter().find(|a| a.id==agent_id);
+                let agent = if event["action"] == "start" {
+                    let policy = crate::active_policy(&runtime)?;
+                    policy.agent_name(agent_id).map(|name| policy.agent_metadata(name)).transpose()?.flatten()
+                } else {
+                    // A mandatory stop belongs to the admitted activation even
+                    // after its definition is changed or removed from policy.
+                    cutoff_agent(&root, agent_id)?
+                };
                 if let Some(agent) = agent {
                     let expected = if event["action"] == "start" {activation_subject(agent_id)}
                         else {format!("{PREFIX}.schedule.{agent_id}.{}", event["activation_id"].as_str().ok_or("cutoff activation missing")?)};
@@ -282,18 +303,17 @@ async fn run(root: std::path::PathBuf, runtime: RuntimeState) -> Result<(), Erro
                     jobs.spawn(host_platform::in_config(job_config, async move {
                         let result = if event["action"] == "start" {
                             let guard=||{
-                                let current=active.read().map_err(|_|"runtime policy unavailable")?;
-                                let policy=current.policy.as_ref().ok_or("runtime policy unavailable")?;
-                                if policy.baseline_files_changed()? || policy.evidence_agent_id(&agent.name)!=Some(agent.id.as_str()){
-                                    return Err("saved policy is not the current active lifecycle authority".into());
+                                let current = PolicySource::Active(&active).agent(&agent)?;
+                                if event["configuration_revision"] != revision(&current)? {
+                                    return Err("active lifecycle schedule changed before execution".into());
                                 }
                                 Ok(())
                             };
                             activate(&agent,"start",None,None,false,&guard,Some(Occurrence {
                                 sequence,at,revision:event["configuration_revision"].as_str().ok_or("schedule revision missing")?.into(),next,
-                            })).await
+                            }),PolicySource::Active(&active)).await
                         } else {
-                            mandatory_stop(agent.clone(),&event).await
+                            mandatory_stop(agent.clone(),&event,PolicySource::Active(&active)).await
                         };
                         message.ack().await.map_err(|e|e.to_string())?;
                         if let Err(error) = result {
@@ -328,7 +348,7 @@ async fn run(root: std::path::PathBuf, runtime: RuntimeState) -> Result<(), Erro
             _ = tokio::time::sleep(Duration::from_millis(250)) => {
                 // Typed self-stop requests are retained in the lifecycle receipt,
                 // rather than converted into a second Work queue.
-                for agent in crate::host_agents::list()? {
+                for agent in crate::active_policy(&runtime)?.configured_agents()? {
                     if let Some(receipt) = retained(&root,&agent.id)?
                         && receipt["stop_request"]["status"]=="accepted"
                     {
@@ -354,6 +374,10 @@ async fn run(root: std::path::PathBuf, runtime: RuntimeState) -> Result<(), Erro
 mod tests {
     use super::*;
     use futures_util::FutureExt;
+
+    async fn reconcile_saved(root: &Path) -> Result<(), Error> {
+        reconcile(root, &crate::host_agents::list()?).await
+    }
 
     #[tokio::test]
     #[ignore = "requires the pinned native NATS binary"]
@@ -381,7 +405,7 @@ mod tests {
         let result = std::panic::AssertUnwindSafe(host_platform::in_instance(
             root.path().to_owned(),
             async {
-                reconcile(root.path()).await.unwrap();
+                reconcile_saved(root.path()).await.unwrap();
                 let stream = stream(root.path()).await.unwrap();
                 let subject = activation_subject("ag-worker");
                 let event_subject = format!("{PREFIX}.event.ag-worker.start");
@@ -407,7 +431,7 @@ mod tests {
                     ["schedule_observation"]
                     .is_null());
                 for _ in 0..3 {
-                    reconcile(root.path()).await.unwrap();
+                    reconcile_saved(root.path()).await.unwrap();
                     assert_eq!(
                         stream.get_last_raw_message_by_subject(&subject).await.unwrap_err().kind(),
                         stream::LastRawMessageErrorKind::NoMessageFound
@@ -424,7 +448,7 @@ mod tests {
                     // Retire an already re-armed source as well as refusing a new one.
                     publish(root.path(),subject.clone(),event_subject.clone(),
                         "@at 2099-01-01T00:00:00Z",None,&event).await.unwrap();
-                    reconcile(root.path()).await.unwrap();
+                    reconcile_saved(root.path()).await.unwrap();
                     assert_eq!(
                         stream.get_last_raw_message_by_subject(&subject).await.unwrap_err().kind(),
                         stream::LastRawMessageErrorKind::NoMessageFound
@@ -434,7 +458,7 @@ mod tests {
                 coord_rooms::stop(root.path()).await.unwrap();
                 coord_rooms::start(root.path(), Some(Path::new(&binary)), None, None)
                     .await.unwrap();
-                reconcile(root.path()).await.unwrap();
+                reconcile_saved(root.path()).await.unwrap();
                 let stream = super::stream(root.path()).await.unwrap();
                 assert_eq!(
                     stream.get_last_raw_message_by_subject(&subject).await.unwrap_err().kind(),
@@ -448,10 +472,10 @@ mod tests {
                 // A changed one-shot revision and a recurring schedule can arm.
                 for schedule in ["@at 2099-01-01T00:00:00Z", "@every 1s"] {
                     std::fs::write(root.path().join("policy.toml"), source(schedule)).unwrap();
-                    reconcile(root.path()).await.unwrap();
+                    reconcile_saved(root.path()).await.unwrap();
                     let armed = stream.get_last_raw_message_by_subject(&subject).await.unwrap();
                     assert_eq!(armed.headers.get("Nats-Schedule").unwrap().as_str(),schedule);
-                    reconcile(root.path()).await.unwrap();
+                    reconcile_saved(root.path()).await.unwrap();
                     assert_eq!(stream.get_last_raw_message_by_subject(&subject).await.unwrap().sequence,
                         armed.sequence);
                 }
@@ -490,10 +514,10 @@ mod tests {
             .await
             .unwrap();
         let result=std::panic::AssertUnwindSafe(host_platform::in_instance(root.path().to_owned(),async{
-            reconcile(root.path()).await.unwrap();
+            reconcile_saved(root.path()).await.unwrap();
             let stream=stream(root.path()).await.unwrap();
             let original=stream.get_last_raw_message_by_subject(&activation_subject("ag-worker")).await.unwrap();
-            reconcile(root.path()).await.unwrap();
+            reconcile_saved(root.path()).await.unwrap();
             assert_eq!(stream.get_last_raw_message_by_subject(&activation_subject("ag-worker")).await.unwrap().sequence,original.sequence);
             let consumer=stream.get_or_create_consumer("calendar-proof",consumer::pull::Config{
                 durable_name:Some("calendar-proof".into()),filter_subject:format!("{PREFIX}.event.>"),
@@ -506,7 +530,7 @@ mod tests {
             assert!(timestamp(next).unwrap()>0);
             message.ack().await.unwrap();
             std::fs::write(root.path().join("policy.toml"),source("*/2 * * * * *",Some("Europe/Budapest"))).unwrap();
-            reconcile(root.path()).await.unwrap();
+            reconcile_saved(root.path()).await.unwrap();
             let updated=stream.get_last_raw_message_by_subject(&activation_subject("ag-worker")).await.unwrap();
             assert!(updated.sequence>original.sequence);
             assert_eq!(updated.headers.get("Nats-Schedule-Time-Zone").unwrap().as_str(),"Europe/Budapest");
@@ -524,7 +548,7 @@ mod tests {
                 }
             }
             std::fs::write(root.path().join("policy.toml"),source("* * * * * *",Some("Missing/Zone"))).unwrap();
-            assert!(reconcile(root.path()).await.is_err());
+            assert!(reconcile_saved(root.path()).await.is_err());
         })).catch_unwind().await;
         coord_rooms::stop(root.path()).await.unwrap();
         if let Err(panic) = result {

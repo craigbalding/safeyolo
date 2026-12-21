@@ -243,31 +243,30 @@ pub(crate) fn local_snapshot(policy: &Policy) -> Result<Snapshot, Error> {
 }
 
 pub(crate) fn snapshot(
-    state: &RuntimeState,
+    runtime: &crate::Runtime,
     policy: &Policy,
     disclosure: Option<&crate::policy::authority::Disclosure>,
 ) -> Result<Snapshot, Error> {
     let mut snapshot = policy.authority_snapshot(disclosure)?;
-    let store = state
-        .read()
-        .map_err(|_| "runtime unavailable")?
-        .gateway_grants
-        .clone();
-    if let Some(store) = store {
-        let listed = match store.current_grants_for_report(time::OffsetDateTime::now_utc()) {
-            Ok(listed) => listed,
-            Err(_) => {
+    if let Some(store) = &runtime.gateway_grants {
+        let listed = match runtime
+            .gateway_grant_view
+            .as_ref()
+            .map(|view| store.published_and_session_grants(view))
+        {
+            Some(Ok(listed)) => listed,
+            _ => {
                 snapshot.truncated = true;
                 snapshot.identify();
                 return Ok(snapshot);
             }
         };
-        for listed in listed {
+        let now = time::OffsetDateTime::now_utc();
+        for grant in listed.into_iter().take(MAX_FACTS + 1) {
             if snapshot.facts.len() >= MAX_FACTS {
                 snapshot.truncated = true;
                 break;
             }
-            let grant = listed.grant;
             let Some(id) = policy.evidence_agent_id(&grant.agent) else {
                 continue;
             };
@@ -281,7 +280,7 @@ pub(crate) fn snapshot(
                 .as_object_mut()
                 .expect("grant")
                 .shift_remove("delegated");
-            let mut current = !listed.expired;
+            let mut current = !grant.is_expired(now);
             if let Some(encoded) = &grant.delegated {
                 match serde_json::from_str::<crate::policy::delegation::IssuedAccess>(encoded)
                     .ok()
@@ -311,28 +310,6 @@ pub(crate) fn snapshot(
     }
     snapshot.identify();
     Ok(snapshot)
-}
-
-pub(crate) fn read_policy(state: &RuntimeState) -> Result<Policy, Error> {
-    use std::io::Read;
-    let runtime = state.read().map_err(|_| "runtime unavailable")?;
-    let policy = runtime.policy.as_ref().ok_or("policy unavailable")?;
-    let path = runtime
-        .config
-        .policy_file
-        .as_ref()
-        .ok_or("policy path unavailable")?;
-    let mut source = String::new();
-    std::fs::File::open(path)?
-        .take(4 * 1024 * 1024 + 1)
-        .read_to_string(&mut source)?;
-    if source.len() > 4 * 1024 * 1024 {
-        return Err(super::refuse(
-            413,
-            "authority metadata policy exceeds the read budget",
-        ));
-    }
-    Ok(policy.reload_native_source(&source, path)?)
 }
 
 /// Build the same report for support and approval previews. A missing selection
@@ -495,6 +472,7 @@ pub(crate) async fn delegation_report(
     )
 }
 
+/// Compare active authority with the report, not with a saved edit candidate.
 pub(crate) fn local_current(policy: &Policy, report: &Report) -> bool {
     let Ok(instance) = super::instance_id() else {
         return false;

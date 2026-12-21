@@ -167,9 +167,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         };
         let mut activate = crate::native_policy_activation(state, path.clone());
         store
-            .extend_expiring_access(&runtime, policy, &extension, |source| {
-                activate(source, crate::approvals::PolicyActivation::Candidate)
-            })
+            .extend_expiring_access(&runtime, policy, &extension, &mut activate)
             .map_err(|error| error.to_string())
     } else if let Some(id) = extension
         .id

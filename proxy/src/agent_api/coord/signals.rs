@@ -85,18 +85,33 @@ pub(super) async fn respond(
         caller
             .bound_current()
             .map_err(|_| SignalError(403, "requester run changed".into()))?;
+        let policy = caller
+            .current_policy()
+            .map_err(|_| SignalError(503, "signal policy unavailable".into()))?;
         let mut conn = open_db(&db, mutation.is_some())
             .map_err(|_| SignalError(503, "signal store unavailable".into()))?;
         let actor = remote
             .as_ref()
             .map_or(Actor::Agent(&principal), Actor::Remote);
         match mutation {
-            Some((mutation, operation)) => {
-                signals::mutate(&mut conn, &room, actor, mutation, operation.as_deref())
-            }
+            Some((mutation, operation)) => signals::mutate_with_policy(
+                &mut conn,
+                &room,
+                actor,
+                mutation,
+                operation.as_deref(),
+                policy.as_deref(),
+            ),
             None => match id {
-                Some(id) => signals::read(&mut conn, &room, actor, &id, revision),
-                None => signals::list(
+                Some(id) => signals::read_with_policy(
+                    &mut conn,
+                    &room,
+                    actor,
+                    &id,
+                    revision,
+                    policy.as_deref(),
+                ),
+                None => signals::list_with_policy(
                     &mut conn,
                     &room,
                     actor,
@@ -104,6 +119,7 @@ pub(super) async fn respond(
                     limit,
                     state.as_deref(),
                     needs,
+                    policy.as_deref(),
                 ),
             },
         }

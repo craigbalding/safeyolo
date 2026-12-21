@@ -36,8 +36,20 @@ pub(crate) fn list(
     after_version: i64,
     limit: usize,
 ) -> Result<Value, WorkError> {
+    list_with_policy(conn, room, actor, work_id, after_version, limit, None)
+}
+
+pub(crate) fn list_with_policy(
+    conn: &mut Connection,
+    room: &str,
+    actor: Actor<'_>,
+    work_id: &str,
+    after_version: i64,
+    limit: usize,
+    policy: Option<&crate::policy::Policy>,
+) -> Result<Value, WorkError> {
     let tx = conn.transaction()?;
-    let room_id = authorize(&tx, room, actor, false)?;
+    let room_id = authorize_with_policy(&tx, room, actor, false, policy)?;
     current(&tx, &room_id, work_id)?;
     if after_version < 0 || !(1..=MAX_PAGE).contains(&limit) {
         return Err(invalid(

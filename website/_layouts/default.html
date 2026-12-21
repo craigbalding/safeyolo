@@ -20,11 +20,16 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/css/site.css">
+<script type="module" src="/assets/js/search.js"></script>
 </head>
 <body>
 <header class="top">
   <div class="wrap top-inner">
     <a class="brand" href="/"><img src="/assets/img/safeyolo-mark.svg" alt="" width="40" height="20"><span>{{ site.brand }}</span></a>
+    <button id="open-search" type="button" aria-haspopup="dialog" hidden>
+      <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m13 13 5 5"/></svg>
+      Search <kbd>/</kbd>
+    </button>
     <nav class="nav" aria-label="Main">
       <a href="/how-it-works/">How it works</a>
       <a href="/journey/">Journey</a>
@@ -35,17 +40,27 @@
     </nav>
   </div>
 </header>
+{% include search.html %}
 {% if page.agent_text %}
 <aside class="wrap agent-text" aria-label="Agent-readable page">
   <p>Sharing with an agent? <a href="{{ markdown_url | escape }}">Share this page as Markdown</a> or use the <a href="{{ agent_index | escape }}">agent documentation index</a>.</p>
 </aside>
 {% endif %}
-<main id="page-content">
+<main id="page-content"{% unless page.url == '/dispatch/' %} data-pagefind-body{% endunless %}>
+{% comment %}Give plain HTML headings links like those Kramdown creates for Markdown.{% endcomment %}
+{% assign sections = content | split: '<h2>' %}
+{% capture linked_content %}
+  {{ sections.first }}
+  {% for section in sections offset:1 %}
+    {% assign heading = section | split: '</h2>' | first %}
+    <h2 id="{{ heading | strip_html | slugify }}">{{ section }}
+  {% endfor %}
+{% endcapture %}
 {% if page.full_width or layout.full_width %}
-{{ content }}
+{{ linked_content }}
 {% else %}
-<article class="wrap prose">
-{{ content }}
+<article class="wrap prose{% if page.url == '/dispatch/' or page.dispatch_schema == 'safeyolo.dispatch/v1' %} dispatch-prose{% endif %}">
+{{ linked_content }}
 </article>
 {% endif %}
 </main>

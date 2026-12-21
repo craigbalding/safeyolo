@@ -22,6 +22,20 @@ Each grant binds the owning instance, one durable support identity and explicit
 durable targets. Recreating an agent with the same name does not transfer a
 grant. Ordinary restarts preserve the durable identity.
 
+Support execution, discovery, authority metadata, diagnostic disclosure and
+receipt reads use the successfully activated policy. Saving an edit does not
+change authority. A rejected update leaves the last working generation in force,
+including permissions that the rejected edit tried to remove. An unavailable
+saved document does not remove that active authority. Ordinary authorization
+does not read or compile the saved policy.
+
+At existing checks after waits and before disclosure, SafeYOLO reacquires the
+active generation. Expiry still applies at decision time. Live run identity,
+target identity and peer trust checks still apply. Saved data remains available
+for deliberate edits, offline inspection and explicitly selected diagnostics.
+Permission to disclose diagnostic data comes from active authority; the saved
+data being inspected does not grant access.
+
 | Permission | Effect |
 |---|---|
 | Inspection, always included | Read selected host-observed runtime, control, harness, terminal and proxy attachment facts. Read launch/run identities and exit status. No caller command, host secret or unrelated worker record is returned. |
@@ -268,8 +282,8 @@ same optional owner inventory in their proposal's `authority` field.
 
 Collection permits at most 16 selected owners, 64 page requests, 32 facts per
 page, 64 KiB per page, 2 seconds per remote page and 10 seconds overall.
-Metadata reads accept at most 4 MiB of policy source and 32 KiB per definition;
-a definition or collection budget overflow produces partial coverage. It retains
+Metadata reads use active policy and permit at most 32 KiB per definition;
+a definition or collection budget overflow produces partial coverage. Collection retains
 at most 2,048 facts. Traversal visits qualified identities, with at most 50,000
 steps and 32 control hops per before/after view. Output retains at most 128
 effects and 64 common-control relationships per view, within a 512 KiB report.
@@ -515,6 +529,10 @@ safeyolo --instance-dir "$ROOT" support revoke incident --file revoke.json --jso
 Authority is checked at execution, including after setup, launch and guest-control
 waits. The current authorized target must still match the captured name and
 durable ID. Command and probe checks also retain their verified runtime binding.
+These checks use the then-active generation under the
+[policy lifecycle contract](policy-lifecycle.md), with live target and trust
+checks. Deliberate edits and explicit saved-state inspection retain source
+access.
 Narrowing, revocation or expiry prevents newly unauthorized operations and
 reads. Already-started commands can continue; earlier file changes, repairs
 and disclosure remain. Inspect the actual target before deciding what to do

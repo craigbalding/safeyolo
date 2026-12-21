@@ -84,6 +84,81 @@ fn publication(work: &Value) -> Value {
 }
 
 #[tokio::test]
+async fn online_factory_selection_keeps_active_identities_until_activation() {
+    let (root, conn, reference) = approved().await;
+    let path = root.path().join("policy.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    let mut config: crate::Config = serde_json::from_value(json!({
+        "native_product":true, "policy_file":path, "data_dir":root.path().join("data"),
+        "listeners":[], "admin_port":0, "audit_log_path":root.path().join("audit.jsonl"),
+        "readiness_file":root.path().join("ready.json"),
+        "flow_store_enabled":false, "circuit_breaker_enabled":false
+    }))
+    .unwrap();
+    config.native_config_dir = Some(root.path().to_owned());
+    let mut proxy = crate::Proxy::start(config).await.unwrap();
+
+    // Saving an invalid document cannot change the approved role identities.
+    fs::write(&path, "[invalid").unwrap();
+    assert!(proxy.reload_policy_if_changed().await.is_err());
+    let created = automatic::mutate(
+        &proxy.runtime,
+        root.path(),
+        "owned",
+        Actor::Operator,
+        serde_json::from_value(
+            json!({"action":"create","title":"Active factory identities","factory":reference}),
+        )
+        .unwrap(),
+        Some("active-factory-identities"),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        created["work"]["factory"]["checks"][0]["reviewer"]["id"],
+        "bob"
+    );
+
+    // A successful activation changes the same role's configured durable ID.
+    conn.execute("INSERT INTO memberships(room_id,principal_kind,principal_id,permissions,granted_at) VALUES('rm-owned','agent','new-reviewer','send,receive',2)", []).unwrap();
+    fs::write(
+        &path,
+        original.replace("agent_id='bob'", "agent_id='new-reviewer'"),
+    )
+    .unwrap();
+    assert!(proxy.reload_policy_if_changed().await.unwrap());
+    let created = automatic::mutate(
+        &proxy.runtime,
+        root.path(),
+        "owned",
+        Actor::Operator,
+        serde_json::from_value(
+            json!({"action":"create","title":"Activated factory identities","factory":reference}),
+        )
+        .unwrap(),
+        Some("activated-factory-identities"),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        created["work"]["factory"]["checks"][0]["reviewer"]["id"],
+        "new-reviewer"
+    );
+    // Offline administration still deliberately loads the selected saved policy.
+    assert_eq!(
+        automatic::configuration(Some((root.path(), &path)), None)
+            .unwrap()
+            .policy
+            .unwrap()
+            .evidence_agent_id("bob"),
+        Some("new-reviewer")
+    );
+    proxy.shutdown().await;
+}
+
+#[tokio::test]
 async fn selected_context_preserves_factory_check_regeneration_and_authority() {
     let (root, mut conn, reference) = approved().await;
     let work = submit(

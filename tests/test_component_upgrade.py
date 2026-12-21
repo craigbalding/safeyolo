@@ -1180,6 +1180,157 @@ def test_guided_activation_failure_reports_selected_pair_and_retained_rollback(
 
 
 
+@pytest.mark.parametrize("mode", ["redirected", "terminal"])
+def test_explicit_human_activation_failure_leads_with_result(
+        native_cli, host_pair, registry, guest_store, tmp_path, mode, _binary_cache):
+    first, target = host_pair
+    contents, _requests, _faults, environment = registry
+    contents.update(release(compressed_archive()))
+    root = tmp_path / "i"
+    installation(native_cli, root, first, guest_store, environment)
+    environment = {**environment, "SAFEYOLO_NATS_TEST_INSTANCE": f"activation-failure-{mode}"}
+    arguments = [str(native_cli), "--instance-dir", str(root), "upgrade",
+                 "--bundle", str(target), "--activate"]
+    try:
+        prepared = command(native_cli, root, environment, "coord", "start", "--binary", str(_binary_cache))
+        assert prepared.returncode == 0, prepared.stderr
+        if mode == "terminal":
+            instance = SimpleNamespace(root=root, environment=environment)
+            with terminal(instance, command=arguments) as (process, fd, _until):
+                captured = bytearray()
+                assert wait_terminal_exit(process, fd, captured, timeout=30) != 0
+                output = captured.decode()
+        else:
+            result = subprocess.run(arguments, env=environment, capture_output=True, text=True, timeout=30)
+            assert result.returncode != 0
+            output = result.stdout
+        assert output.startswith("Host upgrade incomplete.")
+        assert "Host upgrade succeeded" not in output
+        assert "not verified as the running proxy" in output
+        assert str(root) in output
+        assert "upgrade status" in output
+        assert "Agent stop/start commands completed: none." in output
+        # Inspect the reached selection; do not repeat the failed activation.
+        status = upgrade(native_cli, root, environment, "status")
+        assert status["current"]["host"]["source_commit"] == "b" * 40
+        assert status["observed"]["proxy"]["state"] != "running"
+    finally:
+        assert command(native_cli, root, environment, "stop").returncode == 0
+
+
+@pytest.fixture(scope="module")
+def activation_host_release():
+    bundle = os.environ.get("SAFEYOLO_NATIVE_BUNDLE")
+    if not bundle:
+        pytest.skip("set SAFEYOLO_NATIVE_BUNDLE to a verified host package for activation")
+    contents = {}
+    published, _archive_key = publish_host(contents, Path(bundle))
+    return contents, published
+
+
+@pytest.mark.parametrize("host_pair", ["production"], indirect=True)
+@pytest.mark.parametrize("mode", ["redirected", "terminal", "json", "restarted", "incomplete"])
+def test_explicit_activation_reports_verified_result(
+        native_cli, host_pair, registry, guest_store, tmp_path, activation_host_release, mode, _binary_cache):
+    """Verify a real proxy; control selected agent commands without booting guests."""
+    first, _target = host_pair
+    contents, _requests, _faults, environment = registry
+    contents.update(release(compressed_archive()))
+    root = tmp_path.parent / f"activation-{mode}"
+    environment = {**environment, "HOME": str(guest_store.parents[3]),
+                   "SAFEYOLO_NATS_TEST_INSTANCE": f"activation-output-{mode}", "TERM": "xterm-256color",
+                   "XDG_CACHE_HOME": str(tmp_path / "cache"),
+                   "CURL_CA_BUNDLE": environment["SSL_CERT_FILE"]}
+    installation(native_cli, root, first, guest_store, environment)
+    config = root / "config.toml"
+    config.write_text(config.read_text().replace("admin_port = 9090", "admin_port = 0"))
+    created = command(native_cli, root, environment, "agent", "create", "unobserved",
+                      "--workspace", str(tmp_path))
+    assert created.returncode == 0, created.stderr
+    (root / "agents/unobserved/runtime.json").write_text("{damaged observation")
+    host_contents, published = activation_host_release
+    contents.update(host_contents)
+    options = []
+    if mode == "redirected":
+        changed = release(compressed_archive(content=b"new guest"), version="guest-2026-10-12.2")
+        index_bytes = changed["manifests/compat-v1"]
+        index = digest(index_bytes)
+        contents.update(changed)
+        contents["manifests/" + index] = index_bytes
+        options += ["--guest-index", index]
+    if mode in {"restarted", "incomplete"}:
+        # Only the agent stop/start commands are controlled. Package checks,
+        # selection and running-proxy verification use their ordinary owners.
+        target = tmp_path / "restart-target"
+        shutil.copytree(os.environ["SAFEYOLO_NATIVE_BUNDLE"], target, symlinks=True)
+        metadata = dict(line.split("=", 1) for line in (target / "package-info").read_text().splitlines())
+        executable(target / "bin/safeyolo",
+                   f"safeyolo 0.1.0 commit={metadata['source_commit']} profile={metadata['profile']}")
+        checksums(target)
+        published, _archive_key = publish_host(contents, target)
+        environment["PACKAGE_AGENT_COMMANDS"] = str(tmp_path / "agent-commands")
+        if mode == "incomplete":
+            environment["PACKAGE_AGENT_START_FAILURE"] = "omega"
+        for name in ("alpha", "omega"):
+            created = command(native_cli, root, environment, "agent", "create", name,
+                              "--workspace", str(tmp_path))
+            assert created.returncode == 0, created.stderr
+            options += ["--restart-agent", name]
+    release_id = published["tag_name"]
+    arguments = [str(native_cli), "--instance-dir", str(root), "upgrade",
+                 "--release", release_id, "--activate", *options]
+    try:
+        prepared = command(native_cli, root, environment, "coord", "start", "--binary", str(_binary_cache))
+        assert prepared.returncode == 0, prepared.stderr
+        if mode == "json":
+            result = command(native_cli, root, environment, "upgrade", "--release", release_id, "--activate")
+            assert result.returncode == 0, result.stderr
+            activated = json.loads(result.stdout)
+            assert set(activated) == {"root", "selected", "observed", "outcome",
+                                      "agent_restart_commands_completed", "agent_activation"}
+            assert activated["outcome"] == "proxy_activated"
+            assert activated["observed"]["proxy"]["matches_selected_host"] is True
+            assert activated["agent_restart_commands_completed"] == []
+        else:
+            if mode == "terminal":
+                instance = SimpleNamespace(root=root, environment=environment)
+                with terminal(instance, command=arguments) as (process, fd, _until):
+                    captured = bytearray()
+                    assert wait_terminal_exit(process, fd, captured, timeout=30) == 0
+                    output = captured.decode()
+            else:
+                result = subprocess.run(arguments, env=environment, capture_output=True, text=True, timeout=30)
+                assert (result.returncode == 0) == (mode != "incomplete"), result.stderr
+                output = result.stdout
+            if mode == "incomplete":
+                assert output.startswith("Host upgrade incomplete.")
+                assert "The proxy is running the selected release. The remaining upgrade steps did not complete." in output
+                assert "Host upgrade succeeded" not in output
+                assert "Agent stop/start commands completed: alpha." in output
+                assert "agent start omega failed" in output
+                assert "Inspect this instance before retrying:" in output
+            else:
+                assert output.startswith("Host upgrade succeeded. The proxy is running the selected release.")
+                assert "Host upgrade incomplete" not in output
+                completed = "alpha, omega" if mode == "restarted" else "none"
+                assert f"Agent stop/start commands completed: {completed}." in output
+            assert str(root) in output
+            assert release_id[:17] in output
+            change = "changed" if mode == "redirected" else "unchanged"
+            assert f"Guest selection: {change}" in output
+            assert "Agent unobserved: runtime observation unavailable; input match unknown." in output
+            assert "restart required" not in output
+            if mode in {"restarted", "incomplete"}:
+                assert (tmp_path / "agent-commands").read_text().splitlines() == [
+                    "stop alpha", "start alpha", "stop omega", "start omega"]
+        observed = upgrade(native_cli, root, environment, "status")["observed"]
+        assert observed["proxy"]["matches_selected_host"] is True
+        assert observed["agents"][0]["running_inputs"]["state"] == "unknown"
+    finally:
+        assert command(native_cli, root, environment, "stop").returncode == 0
+        assert command(native_cli, root, environment, "coord", "stop").returncode == 0
+
+
 @pytest.mark.parametrize("host_pair", ["production"], indirect=True)
 def test_terminal_upgrade_can_defer_activation_after_choosing_a_release(
         native_cli, host_pair, registry, guest_store, tmp_path):
