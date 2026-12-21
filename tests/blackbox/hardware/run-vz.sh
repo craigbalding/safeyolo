@@ -60,7 +60,6 @@ finish() {
     printf '%s\n' "$status" > "$attempt/exit"
     exit "$status"
 }
-trap finish EXIT
 check_ports() {
     local command
     printf -v command '%q ' "$VZ_PYTHON" -I -B "$remote/tests/blackbox/hardware/publish_results.py" ports
@@ -85,6 +84,39 @@ test -z "$changes"' \
         "${VZ_HOSTNAME:?Set the verified Bristol short hostname}" "$controller"
     "${ssh_command[@]}" "$command"
 }
+collect_reports() {
+    local destination=$1 log=$2 report_paths name command failed=0
+    report_paths=$("$python" "$publisher" report-paths --lane vz) || return
+    mkdir -p "$destination" || return
+    : > "$log" || return
+    while IFS= read -r name; do
+        mkdir -p "$destination/$(dirname "$name")" || return
+        printf 'Report: %s\n' "$name" >> "$log" || return
+        printf -v command '%q ' "$VZ_PYTHON" -I -B -c \
+            'import os,stat,sys; fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK); info=os.fstat(fd); assert stat.S_ISREG(info.st_mode) and info.st_size<=8388608; data=os.fdopen(fd,"rb").read(8388609); assert len(data)<=8388608; sys.stdout.buffer.write(data)' \
+            "$work/reports/$name"
+        if "${ssh_command[@]}" "$command" > "$destination/$name.tmp" 2>> "$log"; then
+            mv "$destination/$name.tmp" "$destination/$name" || return
+        else
+            rm -f "$destination/$name.tmp" || return
+            failed=1
+        fi
+    done <<< "$report_paths"
+    return "$failed"
+}
+if [[ $trigger = collect && $(jq -r .finished_at "$attempt/attempt.json") != null ]]; then
+    # Read-only target collection must not finalize or overwrite a finished result.
+    collection=$(mktemp -d "$attempt/collection.XXXXXX")
+    check_target > "$collection/target-private.log" 2>&1
+    cmp "$attempt/target-preflight-private.log" "$collection/target-private.log"
+    status=$(jq -er '.exit | select(type == "number" and . >= 0 and . <= 255 and . == floor)' "$attempt/attempt.json")
+    if ! collect_reports "$collection/reports" "$collection/fetch-private.log"; then
+        if [[ $status = 0 ]]; then status=2; fi
+    fi
+    printf 'Retained reports: %s; original finished result is unchanged.\n' "$collection"
+    exit "$status"
+fi
+trap finish EXIT
 if [[ $trigger != collect ]]; then
     "$python" "$trusted/scripts/select_blackbox_artifacts.py" --platform darwin-arm64 \
         --output "$attempt/inputs" --download-guest-archive "${selection[@]}" > "$attempt/selection-private.log" 2>&1
@@ -97,8 +129,8 @@ if [[ $trigger != collect ]]; then
     # Test dependencies are preinstalled separately; Tart is not a nightly builder.
     git -C "$trusted" bundle create "$attempt/controller.bundle" HEAD
     tar -C "$attempt/inputs" -cf "$attempt/inputs.tar" selection.json safeyolo-darwin-arm64-production.tar.gz guest.tar.zst
-    printf -v command 'set -euo pipefail; mkdir -p %q %q; mkdir -m 700 %q %q %q %q; printf %%s %q > %q; cat > %q' \
-        "$(dirname "$work")" "$(dirname "$states")" "$work" "$states" "$work/source" "$work/inputs" "$run_id" "$work/owner" "$work/controller.bundle"
+    printf -v command 'set -euo pipefail; mkdir -p %q %q; mkdir -m 700 %q %q %q %q %q; printf %%s %q > %q; cat > %q' \
+        "$(dirname "$work")" "$(dirname "$states")" "$work" "$states" "$work/source" "$work/inputs" "$work/tmp" "$run_id" "$work/owner" "$work/controller.bundle"
     stage=transfer
     "${ssh_command[@]}" "$command" < "$attempt/controller.bundle" > "$attempt/transfer-private.log" 2>&1
     # Guests mount only source. Publish the copied public dependencies without
@@ -108,7 +140,7 @@ if [[ $trigger != collect ]]; then
         "${VZ_TEST_ENV:?Set the verified offline development Python environment}" "$work/source/.venv" \
         "${VZ_OFFLINE_TEST_INPUTS:?Set the verified architecture-matched guest test dependencies}/." "$work/source/offline" "$work/source/offline" "$work/source/.git/info/exclude"
     "${ssh_command[@]}" "$command" < "$attempt/inputs.tar" >> "$attempt/transfer-private.log" 2>&1
-    env_options=(HOME=/Users/sy-agent USER=sy-agent PATH="${VZ_RUNTIME_PATH:?Set the verified offline runtime PATH}" LANG=C LC_ALL=C BASH_ENV=/dev/null
+    env_options=(HOME=/Users/sy-agent USER=sy-agent PATH="${VZ_RUNTIME_PATH:?Set the verified offline runtime PATH}" LANG=C LC_ALL=C BASH_ENV=/dev/null TMPDIR="$work/tmp"
         SAFEYOLO_BLACKBOX_STATE_PARENT="$states" SAFEYOLO_GUEST_TEST_INPUTS=/workspace/offline
         SAFEYOLO_COORD_NATS_BINARY="${VZ_NATS_BINARY:?Set the verified offline NATS executable}"
         SAFEYOLO_VZ_TEST_RUNNER=/Users/sy-agent/bin/run-vz-test SAFEYOLO_VZ_TEST_TIMEOUT_SECONDS="${VZ_HELPER_TIMEOUT:-120}")
@@ -150,16 +182,14 @@ done
 test -f "$attempt/observed-exit"
 stage=cleanup; cleanup=failed
 printf -v command '%q ' "$VZ_PYTHON" -I -B "$remote/tests/blackbox/harness/macos_process_argv.py" --owned-roots 502 "$work" "$states"
-"${ssh_command[@]}" "$command" > "$attempt/process-check-private.json" 2> "$attempt/process-check-private.log"
-check_ports > "$attempt/port-check-private.log" 2>&1
-cleanup=verified; stage=report
-report_paths=$("$python" "$publisher" report-paths --lane vz)
-while IFS= read -r name; do
-    mkdir -p "$attempt/reports/$(dirname "$name")"
-    printf -v command '%q ' "$VZ_PYTHON" -I -B -c \
-        'import os,stat,sys; fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK); info=os.fstat(fd); assert stat.S_ISREG(info.st_mode) and info.st_size<=8388608; data=os.read(fd,8388609); assert len(data)<=8388608; sys.stdout.buffer.write(data)' \
-        "$work/reports/$name"
-    "${ssh_command[@]}" "$command" > "$attempt/reports/$name" 2> "$attempt/fetch-private.log"
-done <<< "$report_paths"
+if "${ssh_command[@]}" "$command" > "$attempt/process-check-private.json" 2> "$attempt/process-check-private.log"; then
+    if check_ports > "$attempt/port-check-private.log" 2>&1; then cleanup=verified; fi
+fi
+if [[ $cleanup != verified && $status = 0 ]]; then status=2; fi
+stage=report
+if ! collect_reports "$attempt/reports" "$attempt/fetch-private.log"; then
+    if [[ $status = 0 ]]; then status=2; fi
+    exit "$status"
+fi
 stage=complete
 exit "$status"

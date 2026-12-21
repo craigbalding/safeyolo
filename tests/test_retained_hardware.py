@@ -56,6 +56,8 @@ def make_hardware_reports(tmp_path, lane):
             "guest/installed-sections.json": sections}
     for section in hardware.SECTIONS[lane]:
         (reports / "guest" / section).mkdir()
+        if section == "continuity":
+            data[f"guest/{section}/installed-continuity.json"] = {"cleanup": "stopped", "cleanup_failures": []}
         context = {"platform": lane, "agent": "bbtest", "pid": 123, "start_token": "birth"}
         if section in {"isolation", "ingress", "workloads", "access", "lifecycle"}:
             data[f"guest/{section}/platform.json"] = context
@@ -215,12 +217,15 @@ def test_hardware_entry_filters_credentials_and_uses_retained_inputs(tmp_path, l
     (checkout / ".gitignore").write_text("/.venv\n")
     (checkout / ".venv").symlink_to(sys.prefix, target_is_directory=True)
     consumer = checkout / "tests/blackbox/retained_inputs.py"
-    consumer.write_text('''import json, os, pathlib, sys
+    consumer.write_text('''import json, os, pathlib, subprocess, sys, tempfile
 assert 'GH_TOKEN' not in os.environ and 'GITHUB_TOKEN' not in os.environ
 assert os.environ['SSL_CERT_FILE'] == 'public-ca-marker'
 assert os.environ['SAFEYOLO_MOUNT_HOLDER_PROBE'] == '/owned/mount holder'
 assert os.environ['SAFEYOLO_JOB_OBSERVER_PROBE'] == '/owned/job observer'
 assert os.environ['BASH_ENV'] == '/dev/null'
+temporary = pathlib.Path(subprocess.check_output(['bash', '-c', 'mktemp -d'], text=True).strip())
+assert temporary.parent == pathlib.Path(os.environ['TMPDIR']) == pathlib.Path(tempfile.gettempdir())
+temporary.rmdir()
 assert '--guest-archive' in sys.argv and '--selection' in sys.argv
 pathlib.Path(sys.argv[sys.argv.index('--artifacts')+1]).write_text(json.dumps(sys.argv[1:]))
 ''')
@@ -234,7 +239,9 @@ pathlib.Path(sys.argv[sys.argv.index('--artifacts')+1]).write_text(json.dumps(sy
     digest = hashlib.sha256((inputs / "selection.json").read_bytes()).hexdigest()
     command = ["bash", str(ROOT / "tests/blackbox/hardware/run-hardware-lane.sh"), str(checkout), revision,
                lane, str(inputs), digest, str(tmp_path / "handoff.json")]
-    environment = dict(os.environ, GH_TOKEN="private-test-marker", GITHUB_TOKEN="private-test-marker",
+    temporary = tmp_path / "private temporary directory"
+    temporary.mkdir(mode=0o700)
+    environment = dict(os.environ, TMPDIR=str(temporary), GH_TOKEN="private-test-marker", GITHUB_TOKEN="private-test-marker",
                        SSL_CERT_FILE="public-ca-marker", SAFEYOLO_MOUNT_HOLDER_PROBE="/owned/mount holder",
                        SAFEYOLO_JOB_OBSERVER_PROBE="/owned/job observer")
     run = subprocess.run(command, env=environment, capture_output=True, text=True, check=False)
@@ -271,7 +278,7 @@ def test_vz_preflight_checks_the_pinned_physical_ssh_target(tmp_path, system, ar
     if source == "wrong-revision":
         revision = "0" * 40
     wrapper = (ROOT / "tests/blackbox/hardware/run-vz.sh").read_text()
-    preflight = wrapper[wrapper.index("check_target() {"):wrapper.index("if [[ $trigger != collect ]]; then\n    \"$python\"")]
+    preflight = wrapper[wrapper.index("check_target() {"):wrapper.index("collect_reports() {")]
     remote_prologue = '''set -euo pipefail
 uname() {
     if [[ $1 = -s ]]; then printf '%s\\n' "$VZ_TEST_SYSTEM";
@@ -315,14 +322,14 @@ def test_vz_remote_commands_use_staged_paths_and_keep_publication_on_control(tmp
     interpreter.write_text(f'''#!{sys.executable}
 import json, os, sys
 with open({str(calls)!r}, "a") as stream:
-    stream.write(json.dumps({{"argv":sys.argv[1:], "credential":os.environ.get("GH_TOKEN")}}) + "\\n")
+    stream.write(json.dumps({{"argv":sys.argv[1:], "credential":os.environ.get("GH_TOKEN"), "temporary":os.environ.get("TMPDIR")}}) + "\\n")
 ''')
     interpreter.chmod(0o755)
     wrapper = (ROOT / "tests/blackbox/hardware/run-vz.sh").read_text()
     ports = wrapper[wrapper.index("check_ports() {"):wrapper.index("check_target() {")]
     launch = wrapper[wrapper.index("    env_options=("):wrapper.index("else\n    launched=1; cleanup=unverified")]
     observe = wrapper[wrapper.index("printf -v command", wrapper.index("limit=$((SECONDS")):wrapper.index("while (( SECONDS")]
-    cleanup = wrapper[wrapper.index("printf -v command", wrapper.index("stage=cleanup; cleanup=failed")):wrapper.index("cleanup=verified; stage=report")]
+    cleanup = wrapper[wrapper.index("printf -v command", wrapper.index("stage=cleanup; cleanup=failed")):wrapper.index("if [[ $cleanup != verified")]
     prologue = '''set -euo pipefail
 trusted=/control/checkout; remote='/bristol/staged controller $literal'
 VZ_PYTHON=$1; attempt=$2; work=/owned/work; states=/owned/states
@@ -342,6 +349,7 @@ ssh_command=(bash -c)
     assert launch_args[:3] == ["-I", "-B", "-c"]
     assert launch_args[4:9] == [f"{remote}/tests/blackbox/harness", "/owned/work", "/bin/bash", f"{remote}/tests/blackbox/hardware/run-vz.sh", "__execute"]
     assert records[1]["credential"] is None
+    assert records[1]["temporary"] == "/owned/work/tmp"
     assert records[2]["argv"] == ["-I", "-B", f"{remote}/tests/blackbox/hardware/vz_watchdog.py", "observe", "/owned/work"]
     assert records[3]["argv"] == ["-I", "-B", f"{remote}/tests/blackbox/harness/macos_process_argv.py", "--owned-roots", "502", "/owned/work", "/owned/states"]
     assert "/control/checkout" not in calls.read_text()
@@ -365,6 +373,7 @@ def test_vz_launcher_carries_explicit_linux_guest_probe_paths(tmp_path):
     wrapper = (ROOT / "tests/blackbox/hardware/run-vz.sh").read_text()
     block = wrapper[wrapper.index("    env_options=("):wrapper.index("    printf -v command '%q ' env -i")]
     prologue = '''set -euo pipefail
+work=/owned/work
 states=/owned/states
 VZ_RUNTIME_PATH=/usr/bin:/bin
 VZ_NATS_BINARY=/owned/nats
@@ -377,6 +386,106 @@ VZ_CA_BUNDLE=/owned/ca.pem
     assert result.returncode == 0, result.stderr
     assert "SAFEYOLO_MOUNT_HOLDER_PROBE=/owned/mount holder" in result.stdout.splitlines()
     assert "SAFEYOLO_JOB_OBSERVER_PROBE=/owned/job observer" in result.stdout.splitlines()
+
+
+@pytest.mark.parametrize("finished,code", [(False, 2), (True, 2), (True, 0)])
+@pytest.mark.parametrize("unreadable", ["missing", "symlink", "fifo", "oversized"])
+def test_vz_collection_keeps_later_reports_and_finished_attempts(tmp_path, finished, code, unreadable):
+    run_id = "a" * 32
+    work = tmp_path / "remote runs" / run_id[:8]
+    reports, selection, data, _ = make_hardware_reports(work, "vz")
+    private = tmp_path / "private"
+    attempt = private / run_id
+    (attempt / "inputs").mkdir(parents=True)
+    (attempt / "inputs/selection.json").write_bytes((reports / "selection.json").read_bytes())
+    attempt_record = {"run_id": run_id, "lane": "vz", "controller_revision": selection["controller_revision"],
+                      "finished_at": "2026-12-21T20:01:55+00:00" if finished else None, "exit": code}
+    original = json.dumps(attempt_record).encode()
+    (attempt / "attempt.json").write_bytes(original)
+    (attempt / "target-preflight-private.log").write_text("recorded-target\n")
+    (attempt / "vz-supervision-private.json").write_text("original private observation")
+    if finished:
+        (attempt / "reports").mkdir()
+        (attempt / "reports/retained-run.json").write_text("original report")
+    record = {"run_id": run_id, "controller_revision": selection["controller_revision"],
+              "input_selection_sha256": hashlib.sha256((attempt / "inputs/selection.json").read_bytes()).hexdigest(),
+              "state": "failed", "exit": 2, "cleanup": "failed"}
+    refused = reports / "selection.json"  # An early absence must not hide later sidecars.
+    refused.unlink()
+    if unreadable == "symlink":
+        refused.symlink_to(attempt / "inputs/selection.json")
+    elif unreadable == "fifo":
+        os.mkfifo(refused)
+    elif unreadable == "oversized":
+        with refused.open("wb") as stream:
+            stream.truncate(hardware.MAX_REPORT_BYTES + 1)
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    remote_python = tools / "remote-python"
+    remote_python.write_text(f'''#!{sys.executable}
+import json, os, sys
+args = sys.argv[1:]
+if args[:3] == ['-I', '-B', '-c']:
+    os.execv(sys.executable, [sys.executable, *args])
+if args[2].endswith('vz_watchdog.py'):
+    assert args[3] == 'observe'
+    print(json.dumps({record!r}))
+elif args[2].endswith('macos_process_argv.py'):
+    raise SystemExit(2)  # Cleanup failure must still allow report collection.
+else:
+    assert args[2].endswith('publish_results.py') and args[3] == 'ports'
+''')
+    control_python = tools / "control-python"
+    finalization = tmp_path / "finalized.json"
+    control_python.write_text(f'''#!{sys.executable}
+import json, os, pathlib, sys
+if sys.argv[2] == 'finish':
+    pathlib.Path({str(finalization)!r}).write_text(json.dumps(sys.argv[3:]))
+else:
+    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
+''')
+    ssh = tools / "ssh"
+    ssh.write_text(f'''#!{sys.executable}
+import os, sys
+command = sys.argv[-1]
+if 'host=$(hostname -s)' in command:
+    print('recorded-target')
+else:
+    os.execv('/bin/bash', ['bash', '-c', command])
+''')
+    for tool in (ssh, remote_python, control_python):
+        tool.chmod(0o755)
+    deployment = tmp_path / "deployment.env"
+    deployment.write_text("\n".join(f"{key}={shlex.quote(str(value))}" for key, value in {
+        "HARDWARE_PYTHON": control_python, "VZ_ATTEMPTS": private, "VZ_SSH_CONFIG": tmp_path / "ssh-config",
+        "VZ_CONTROLLER": tmp_path / "staged-controller", "VZ_PYTHON": remote_python,
+        "VZ_RUNTIME_PATH": os.environ["PATH"], "VZ_HOSTNAME": "bristol", "VZ_RUNS": work.parent,
+    }.items()) + "\n")
+    run = subprocess.run(["bash", str(ROOT / "tests/blackbox/hardware/run-vz.sh"), "collect", str(attempt)],
+                         env=dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}", VZ_DEPLOYMENT_ENV=str(deployment)),
+                         capture_output=True, text=True, timeout=15, check=False)
+    assert run.returncode == 2, run.stdout + run.stderr
+    if finished:
+        collection, = attempt.glob("collection.*")
+        assert not finalization.exists()
+        assert (attempt / "vz-supervision-private.json").read_text() == "original private observation"
+        assert (attempt / "reports/retained-run.json").read_text() == "original report"
+        assert "original finished result is unchanged" in run.stdout
+    else:
+        collection = attempt
+        arguments = json.loads(finalization.read_bytes())
+        assert arguments[arguments.index("--exit") + 1] == "2"
+        assert arguments[arguments.index("--cleanup") + 1] == "failed"
+        assert arguments[arguments.index("--stage") + 1] == "report"
+    assert (attempt / "attempt.json").read_bytes() == original
+    for name in data:
+        target = collection / "reports" / name
+        if name == "selection.json":
+            assert not target.exists()
+        else:
+            assert target.read_bytes() == (reports / name).read_bytes()
+        assert not target.with_name(target.name + ".tmp").exists()
+        assert f"Report: {name}\n" in (collection / "fetch-private.log").read_text()
 
 
 @pytest.mark.parametrize("member", [False, True])
@@ -458,10 +567,7 @@ def test_vz_transfer_copies_guest_readable_offline_files(tmp_path, missing, supp
     subprocess.run(["git", "-C", str(producer), "add", "."], check=True)
     subprocess.run(["git", "-C", str(producer), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "controller"], check=True)
     work = tmp_path / "work $literal"
-    work.mkdir(mode=0o700)
-    for name in ("source", "inputs"):
-        (work / name).mkdir(parents=True)
-    subprocess.run(["git", "-C", str(producer), "bundle", "create", str(work / "controller.bundle"), "HEAD"], check=True)
+    subprocess.run(["git", "-C", str(producer), "bundle", "create", str(tmp_path / "controller.bundle"), "HEAD"], check=True)
     archive = tmp_path / "inputs.tar"
     subprocess.run(["tar", "-cf", str(archive), "-C", str(producer), "tracked"], check=True)
     supplier = tmp_path / "supplier"
@@ -485,8 +591,8 @@ def test_vz_transfer_copies_guest_readable_offline_files(tmp_path, missing, supp
         inputs.symlink_to(supplier, target_is_directory=True)
     # Execute the actual SSH transfer block locally; no product or VM runs.
     wrapper = (ROOT / "tests/blackbox/hardware/run-vz.sh").read_text()
-    transfer = wrapper[wrapper.index("    printf -v command 'set -euo pipefail; export PATH=%q; tar -xf"):wrapper.index("    env_options=(")]
-    setup = 'umask 077; work=$1; VZ_TEST_ENV=$2; VZ_OFFLINE_TEST_INPUTS=$3; attempt=$4; VZ_RUNTIME_PATH=$5; ssh_command=(bash -c)\n'
+    transfer = wrapper[wrapper.index("    printf -v command 'set -euo pipefail; mkdir -p"):wrapper.index("    env_options=(")]
+    setup = 'umask 077; work=$1; states="$work.states"; run_id=owned-attempt; VZ_TEST_ENV=$2; VZ_OFFLINE_TEST_INPUTS=$3; attempt=$4; VZ_RUNTIME_PATH=$5; ssh_command=(bash -c)\n'
     verified_tools = tmp_path / "verified tools"
     incoming_tools = tmp_path / "incoming-tools"
     verified_tools.mkdir()
@@ -500,7 +606,6 @@ def test_vz_transfer_copies_guest_readable_offline_files(tmp_path, missing, supp
     (incoming_tools / "git").write_text('#!/bin/bash\ntouch ' + shlex.quote(str(unexpected_git)) + '\nexit 72\n')
     for path in (verified_tools / "git", incoming_tools / "git"):
         path.chmod(0o755)
-    private_mode = work.stat().st_mode
     result = subprocess.run(["bash", "-c", setup + transfer, "transfer", str(work), sys.prefix, str(inputs), str(tmp_path),
                              f"{verified_tools}:{os.environ['PATH']}"],
                             env=dict(os.environ, PATH=f"{incoming_tools}:{os.environ['PATH']}"),
@@ -512,7 +617,8 @@ def test_vz_transfer_copies_guest_readable_offline_files(tmp_path, missing, supp
         return
     assert result.returncode == 0, result.stdout + result.stderr
     assert supplier.stat().st_mode & 0o777 == supplier_mode
-    assert work.stat().st_mode == private_mode
+    assert work.stat().st_mode & 0o777 == 0o700
+    assert (work / "tmp").stat().st_mode & 0o777 == 0o700
     staged = work / "source/offline"
     assert staged.is_dir() and not staged.is_symlink()
     assert not any(path.is_symlink() for path in staged.rglob("*"))
@@ -735,7 +841,7 @@ time.sleep(60)
 
 
 @pytest.mark.parametrize("failure", ["watchdog", "cleanup", "unknown-birth"])
-def test_vz_supervisor_failures_retain_a_blocking_result(vz_attempt, monkeypatch, failure):
+def test_vz_supervisor_failures_retain_a_blocking_result(vz_attempt, monkeypatch, capsys, failure):
     command, work, lock = vz_attempt(body="raise SystemExit(7)\n")
     args = Namespace(work=work, lock=lock, controller=command[6], digest=command[7],
                      states=work / "states", timeout=10, grace=1)
@@ -750,6 +856,9 @@ def test_vz_supervisor_failures_retain_a_blocking_result(vz_attempt, monkeypatch
     else:
         monkeypatch.setattr(watchdog, "inspect_owned", fail)
     assert watchdog.VZAttempt(args).run() == 2
+    error = capsys.readouterr().err
+    assert "Traceback (most recent call last)" in error
+    assert "RuntimeError: controlled observation failure" in error
     record = hardware.read_json(work / "supervision.json")
     assert record["state"] == "failed" and record["cleanup"] == "failed" and record["exit"] == 2
     if failure == "cleanup":

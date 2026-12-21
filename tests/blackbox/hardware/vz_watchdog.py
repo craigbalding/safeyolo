@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import time
+import traceback
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -347,6 +348,9 @@ class VZAttempt:
                 self.record.update(finished_at=now(), watchdog_error=type(exc).__name__)
                 save(self.work, self.record)
             print(f"Bristol attempt held: {exc}", file=sys.stderr)
+            # The detached launcher directs stderr to the private runner log.
+            # Keep the failing operation there; the public result omits this log.
+            traceback.print_exc(file=sys.stderr)
             return 2
 
 

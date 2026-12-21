@@ -159,7 +159,7 @@ def finish(directory: Path, code: int, cleanup: str, stage: str, reports: Path |
 
 
 def report_paths(lane: str) -> list[str]:
-    """Fetch only the trusted controller's inputs to installed_result."""
+    """Fetch the trusted result inputs and the continuity cleanup diagnostic."""
     paths = ["retained-run.json", "selection.json", "installed-inputs.json", "guest/installed-sections.json"]
     for section in SECTIONS[lane]:
         prefix = f"guest/{section}/"
@@ -169,6 +169,8 @@ def report_paths(lane: str) -> list[str]:
             paths.append(prefix + phase_report(phase))
             if observer := containment_report(phase):
                 paths.append(prefix + observer)
+        if section == "continuity":
+            paths.append(prefix + "installed-continuity.json")
     return paths
 
 

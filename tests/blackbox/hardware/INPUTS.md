@@ -198,7 +198,10 @@ It retains the observed hostname, platform, model, `kern.hv_support`, controller
 path and revision in `target-preflight-private.log`. Collection checks the same
 target record before reading the attempt. The supervisor uses the protected
 local lock. The entry preserves
-the CA variables. Default run/state parents are short
+the CA variables. It creates a private `tmp` directory in each remote attempt
+and sets `TMPDIR` for the supervisor, installed runner and their children.
+Certificate setup and other temporary files use that writable confined path.
+Default run/state parents are short
 `/Users/sy-agent/hw` and `/Users/sy-agent/s`; optional `VZ_RUNS` and `VZ_STATES`
 must keep maintained Unix socket paths within macOS's 104-byte limit.
 
@@ -217,6 +220,17 @@ the public projection. Missing or inconsistent supervision cannot produce a
 complete hardware result. Keep the remote attempt directory until its cleanup
 is verified; a nonterminal or cleanup-failed record blocks fixture reuse even
 after the kernel releases a dead supervisor's lock.
+
+Collection fetches every allowed report, including the continuity cleanup
+diagnostic, even after a missing report or failed cleanup check.
+Missing or unreadable reports remain failures; partial
+downloads are removed. `fetch-private.log` names each report and retains its
+transfer error. Watchdog exceptions retain their traceback in `runner-private.log`.
+Both logs stay private. If `collect` reads an already finished attempt, it saves
+reports and collection logs in a new `collection.*` directory inside that private
+attempt. It keeps the original result, reports and supervision record unchanged.
+It does not publish or finalize the attempt again, and it preserves the failed
+attempt's exit status. Missing reports also make collection exit nonzero.
 
 The protected lock is a required deployment input. A file in `sy-agent`'s
 replaceable writable home is insufficient. Verify a usable existing inode and
