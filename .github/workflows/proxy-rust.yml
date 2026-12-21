@@ -1472,11 +1472,18 @@ jobs:
 
       - name: Free unused Android SDK space for native checks
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'
-        run: |
+        run: &free_android_sdk_async |
           df -Pk .
-          # This job uses Rust, Python and musl, but no Android tools.
-          sudo -n rm -rf -- /usr/local/lib/android
-          df -Pk .
+          # Delete the same unused SDK while independent setup steps run.
+          cleanup_dir="$RUNNER_TEMP/android-sdk-cleanup"
+          mkdir -p "$cleanup_dir"
+          nohup bash -c '
+            status=0
+            sudo -n rm -rf -- /usr/local/lib/android || status=$?
+            printf "%s\n" "$status" > "$1/status.tmp"
+            mv -- "$1/status.tmp" "$1/status"
+          ' _ "$cleanup_dir" > "$cleanup_dir/cleanup.log" 2>&1 </dev/null &
+          printf '%s\n' "$!" > "$cleanup_dir/pid"
 
       - name: Install uv
         if: needs.native-changes.outputs.rust == 'true'
@@ -1568,6 +1575,24 @@ jobs:
         run: |
           rustup show active-toolchain
           printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+
+      - name: Wait for unused Android SDK cleanup
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'
+        run: &wait_android_sdk_cleanup |
+          cleanup_dir="$RUNNER_TEMP/android-sdk-cleanup"
+          pid="$(cat "$cleanup_dir/pid")"
+          while [ ! -f "$cleanup_dir/status" ] && kill -0 "$pid" 2>/dev/null &&
+            [[ "$(ps -p "$pid" -o stat=)" != *Z* ]]; do
+            sleep 1
+          done
+          status="$(cat "$cleanup_dir/status" 2>/dev/null || echo 1)"
+          if [ -s "$cleanup_dir/cleanup.log" ]; then
+            cat "$cleanup_dir/cleanup.log"
+          fi
+          if [ "$status" != 0 ]; then
+            exit "$status"
+          fi
+          df -Pk .
 
       - name: Restore Rust dependency cache
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'
@@ -1863,11 +1888,7 @@ jobs:
 
       - name: Free unused Android SDK space for native checks
         if: needs.native-changes.outputs.rust == 'true'
-        run: |
-          df -Pk .
-          # This job uses Rust, Python and Node, but no Android tools.
-          sudo -n rm -rf -- /usr/local/lib/android
-          df -Pk .
+        run: *free_android_sdk_async
 
       - name: Install uv
         if: needs.native-changes.outputs.rust == 'true'
@@ -1932,6 +1953,10 @@ jobs:
         run: |
           rustup show active-toolchain
           printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+
+      - name: Wait for unused Android SDK cleanup
+        if: needs.native-changes.outputs.rust == 'true'
+        run: *wait_android_sdk_cleanup
 
       - name: Restore Rust dependency cache
         if: needs.native-changes.outputs.rust == 'true'
@@ -2083,11 +2108,7 @@ jobs:
 
       - name: Free unused Android SDK space for native checks
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true'
-        run: |
-          df -Pk .
-          # This job uses Rust and Python, but no Android tools.
-          sudo -n rm -rf -- /usr/local/lib/android
-          df -Pk .
+        run: *free_android_sdk_async
 
       - name: Install uv
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.proxy_dependency_tests == 'true'
@@ -2132,6 +2153,10 @@ jobs:
         run: |
           rustup show active-toolchain
           printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+
+      - name: Wait for unused Android SDK cleanup
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true'
+        run: *wait_android_sdk_cleanup
 
       - name: Restore Rust dependency cache
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true'
@@ -2393,11 +2418,7 @@ jobs:
 
       - name: Free unused Android SDK space for native checks
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest_command_tests == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'
-        run: |
-          df -Pk .
-          # This job uses Rust and Python, but no Android tools.
-          sudo -n rm -rf -- /usr/local/lib/android
-          df -Pk .
+        run: *free_android_sdk_async
 
       - name: Install uv
         if: needs.native-changes.outputs.rust == 'true'
@@ -2418,6 +2439,10 @@ jobs:
         run: |
           rustup show active-toolchain
           printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+
+      - name: Wait for unused Android SDK cleanup
+        if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest_command_tests == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'
+        run: *wait_android_sdk_cleanup
 
       - name: Restore Rust dependency cache
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest_command_tests == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || needs.native-changes.outputs.component_tests == 'true'
@@ -3120,14 +3145,13 @@ jobs:
           SAFEYOLO_NATIVE_ARTIFACTS: ${{ github.workspace }}/proxy/target/release
         run: uv run --frozen pytest -q tests/proxy_contracts/test_work_timeline.py --basetemp /tmp/safeyolo-coord-work
 
-  focused-pr-accounting:
-    name: Native authorization accounting (Ubuntu)
-    needs: [native-changes, recheck-ubuntu, focused-pr-build]
+  focused-pr-accounting-build:
+    name: Build native authorization accounting (Ubuntu)
+    needs: [native-changes, recheck-ubuntu]
     if: >-
       !cancelled() && needs.native-changes.result == 'success' &&
       needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' &&
       (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.scheduler_accounting == 'true') &&
-      needs.focused-pr-build.result == 'success' &&
       (github.event_name == 'push' ||
       (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
     runs-on: ubuntu-latest
@@ -3144,10 +3168,7 @@ jobs:
           fetch-depth: 0
 
       - name: Free unused Android SDK space for native checks
-        run: |
-          df -Pk .
-          sudo -n rm -rf -- /usr/local/lib/android
-          df -Pk .
+        run: *free_android_sdk_async
 
       - name: Install uv
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
@@ -3161,6 +3182,7 @@ jobs:
           uv sync --frozen --group dev --python 3.12
 
       - name: Install preview test system dependency
+        if: needs.native-changes.outputs.scheduler_accounting == 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends socat tmux uidmap zstd
@@ -3168,6 +3190,7 @@ jobs:
           getsubids -g "$USER"
 
       - name: Prepare the pinned NATS test binary
+        if: needs.native-changes.outputs.scheduler_accounting == 'true'
         env:
           SAFEYOLO_NATS_TEST_INSTANCE: quick-inputs
           SAFEYOLO_COORD_DATA_DIR: ${{ runner.temp }}/nats-inputs
@@ -3182,22 +3205,14 @@ jobs:
               environment.write(f'SAFEYOLO_NATS_TLS_TEST_BINARY={binary}\n')
           PYTHON
 
-      - name: Download built Linux production inputs
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: linux-host-amd64-production
-          path: ${{ runner.temp }}/production-host
-
-      - name: Restore Linux executable permissions
-        run: |
-          chmod +x "$RUNNER_TEMP/production-host/safeyolo" "$RUNNER_TEMP/production-host/safeyolo-coord" "$RUNNER_TEMP/production-host/safeyolo-proxy"
-          printf 'SAFEYOLO_COORD_TEST_BINARY=%s/production-host/safeyolo-coord\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
-
       - name: Install the pinned Rust toolchain
         working-directory: proxy
         run: |
           rustup show active-toolchain
           printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+
+      - name: Wait for unused Android SDK cleanup
+        run: *wait_android_sdk_cleanup
 
       - name: Restore Rust dependency cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -3213,9 +3228,9 @@ jobs:
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: proxy/target
-          key: native-linux-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/cargo_cache_source_times.py', 'scripts/build_guest_command.sh') }}
+          key: native-linux-focused-pr-accounting-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/cargo_cache_source_times.py', 'scripts/build_guest_command.sh') }}
           restore-keys: |
-            native-linux-${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-
+            native-linux-focused-pr-accounting-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-
 
       - name: Record runner resources and enable incremental compilation
         run: |
@@ -3256,102 +3271,14 @@ jobs:
             -p safeyolo-proxy --bin safeyolo-proxy
           cp proxy/target/release/safeyolo-proxy "$accounting_build/safeyolo-proxy"
 
-      - name: Count gateway authorization reads and compilations
-        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'
-        env:
-          SAFEYOLO_NATIVE_ARTIFACTS: ${{ runner.temp }}/authorization-accounting-build
-          SAFEYOLO_NATIVE_CLI: ${{ runner.temp }}/authorization-accounting-build/safeyolo
-          SAFEYOLO_POLICY_ACCOUNTING_EXPECT: '1'
-        run: |
-          accounting_build="$RUNNER_TEMP/authorization-accounting-build"
-          accounting_results="$RUNNER_TEMP/gateway-accounting-results"
-          mkdir -p "$accounting_results"
-          cp "$accounting_build/accounting-hooks.patch" "$accounting_results/accounting-hooks.patch"
-          cp "$RUNNER_TEMP/production-host"/{safeyolo,safeyolo-coord} "$accounting_build/"
-          export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"
-          uv run --frozen pytest -q -s \
-            tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py::test_gateway_grant_hits_and_misses_use_active_state \
-            --basetemp "$accounting_results/tests"
-
-      - name: Retain gateway authorization accounting
-        if: ${{ always() && needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true' }}
+      - name: Upload built authorization accounting proxy
+        if: ${{ !cancelled() && needs.native-changes.outputs.rust == 'true' }}
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: gateway-grant-accounting
-          path: |
-            ${{ runner.temp }}/gateway-accounting-results/accounting-hooks.patch
-            ${{ runner.temp }}/gateway-accounting-results/tests/**/gateway-grants-accounting.json
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Count approval authorization reads and compilations
-        if: needs.native-changes.outputs.rust == 'true'
-        env:
-          SAFEYOLO_NATIVE_ARTIFACTS: ${{ runner.temp }}/authorization-accounting-build
-          SAFEYOLO_NATIVE_CLI: ${{ runner.temp }}/authorization-accounting-build/safeyolo
-          SAFEYOLO_POLICY_ACCOUNTING_EXPECT: '1'
-        run: |
-          set -euo pipefail
-          accounting_build="$RUNNER_TEMP/authorization-accounting-build"
-          accounting_results="$RUNNER_TEMP/approval-accounting-results"
-          mkdir -p "$accounting_results"
-          cp "$accounting_build/accounting-hooks.patch" "$accounting_results/accounting-hooks.patch"
-          cp "$RUNNER_TEMP/production-host"/{safeyolo,safeyolo-coord} "$accounting_build/"
-          export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"
-          uv run --frozen pytest -q -s \
-            tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py \
-            --basetemp "$accounting_results/tests"
-
-      - name: Retain approval authorization accounting
-        if: ${{ always() && needs.native-changes.outputs.rust == 'true' }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: approval-policy-accounting
-          path: |
-            ${{ runner.temp }}/approval-accounting-results/accounting-hooks.patch
-            ${{ runner.temp }}/approval-accounting-results/tests/**/approval-policy-accounting.json
-            ${{ runner.temp }}/approval-accounting-results/tests/**/process.log
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Count Coord authorization reads and compilations
-        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_policy_tests == 'true'
-        env:
-          SAFEYOLO_NATIVE_ARTIFACTS: ${{ runner.temp }}/authorization-accounting-build
-          SAFEYOLO_NATIVE_CLI: ${{ runner.temp }}/authorization-accounting-build/safeyolo
-          SAFEYOLO_POLICY_ACCOUNTING_EXPECT: '1'
-        run: |
-          set -euo pipefail
-          accounting_build="$RUNNER_TEMP/authorization-accounting-build"
-          accounting_results="$RUNNER_TEMP/coord-accounting-results"
-          mkdir -p "$accounting_results"
-          cp "$accounting_build/accounting-hooks.patch" "$accounting_results/"
-          cp "$RUNNER_TEMP/production-host"/{safeyolo,safeyolo-coord} "$accounting_build/"
-          printf 'Source: %s\nProfile: production\n' "$SAFEYOLO_BUILD_REVISION" > "$accounting_results/build.txt"
-          rustc -vV >> "$accounting_results/build.txt"
-          sha256sum "$accounting_build"/{safeyolo,safeyolo-coord,safeyolo-proxy} > "$accounting_results/SHA256SUMS"
-          export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"
-          uv run --frozen pytest -q -s \
-            tests/proxy_contracts/fixtures/policy_accounting/test_coord_policy.py \
-            tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py \
-            --basetemp "$accounting_results/tests"
-
-      - name: Retain Coord authorization accounting
-        if: ${{ always() && needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_policy_tests == 'true' }}
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
-        with:
-          name: coord-policy-accounting
-          path: |
-            ${{ runner.temp }}/coord-accounting-results/accounting-hooks.patch
-            ${{ runner.temp }}/coord-accounting-results/build.txt
-            ${{ runner.temp }}/coord-accounting-results/SHA256SUMS
-            ${{ runner.temp }}/coord-accounting-results/tests/**/coord-policy-accounting.json
-            ${{ runner.temp }}/coord-accounting-results/tests/**/coord-metadata-accounting.json
-            ${{ runner.temp }}/coord-accounting-results/tests/**/work-page-accounting.json
-            ${{ runner.temp }}/coord-accounting-results/tests/**/work-regression-accounting.json
-            ${{ runner.temp }}/coord-accounting-results/tests/**/process.log
-          if-no-files-found: warn
-          retention-days: 7
+          name: linux-accounting-proxy-${{ env.SAFEYOLO_BUILD_REVISION }}
+          path: ${{ runner.temp }}/authorization-accounting-build/
+          retention-days: 1
+          if-no-files-found: error
 
       - name: Count scheduler policy reads and compilations
         if: needs.native-changes.outputs.scheduler_accounting == 'true'
@@ -3462,9 +3389,186 @@ jobs:
           path: proxy/target
           key: ${{ steps.linux_rust_cache.outputs.cache-primary-key }}
 
+  focused-pr-accounting:
+    name: Native authorization accounting (Ubuntu)
+    needs: [native-changes, recheck-ubuntu, focused-pr-build, focused-pr-accounting-build]
+    if: >-
+      !cancelled() && needs.native-changes.result == 'success' &&
+      needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' &&
+      needs.native-changes.outputs.rust == 'true' &&
+      needs.focused-pr-build.result == 'success' &&
+      needs.focused-pr-accounting-build.result == 'success' &&
+      (github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.12.8"
+          prune-cache: true
+
+      - name: Install the native CLI test environment
+        run: |
+          uv python install 3.12
+          uv sync --frozen --group dev --python 3.12
+
+      - name: Install preview test system dependency
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends socat tmux uidmap zstd
+          getsubids "$USER"
+          getsubids -g "$USER"
+
+      - name: Prepare the pinned NATS test binary
+        env:
+          SAFEYOLO_NATS_TEST_INSTANCE: quick-inputs
+          SAFEYOLO_COORD_DATA_DIR: ${{ runner.temp }}/nats-inputs
+        run: |
+          PYTHONPATH=tests/reference uv run --frozen python - <<'PYTHON'
+          import os
+          from safeyolo.coord.nats_runtime import ensure_binary
+
+          binary = ensure_binary()
+          with open(os.environ['GITHUB_ENV'], 'a') as environment:
+              environment.write(f'SAFEYOLO_COORD_NATS_BINARY={binary}\n')
+              environment.write(f'SAFEYOLO_NATS_TLS_TEST_BINARY={binary}\n')
+          PYTHON
+
+      - name: Install the pinned Rust toolchain
+        if: needs.native-changes.outputs.coord_policy_tests == 'true'
+        working-directory: proxy
+        run: |
+          rustup show active-toolchain
+          printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+
+      - name: Download built Linux production inputs
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: linux-host-amd64-production
+          path: ${{ runner.temp }}/production-host
+
+      - name: Download built authorization accounting proxy
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: linux-accounting-proxy-${{ env.SAFEYOLO_BUILD_REVISION }}
+          path: ${{ runner.temp }}/authorization-accounting-build
+
+      - name: Restore Linux executable permissions
+        run: |
+          chmod +x "$RUNNER_TEMP/production-host/safeyolo" "$RUNNER_TEMP/production-host/safeyolo-coord" "$RUNNER_TEMP/production-host/safeyolo-proxy" "$RUNNER_TEMP/authorization-accounting-build/safeyolo-proxy"
+          printf 'SAFEYOLO_COORD_TEST_BINARY=%s/production-host/safeyolo-coord\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Count gateway authorization reads and compilations
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true'
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ runner.temp }}/authorization-accounting-build
+          SAFEYOLO_NATIVE_CLI: ${{ runner.temp }}/authorization-accounting-build/safeyolo
+          SAFEYOLO_POLICY_ACCOUNTING_EXPECT: '1'
+        run: |
+          accounting_build="$RUNNER_TEMP/authorization-accounting-build"
+          accounting_results="$RUNNER_TEMP/gateway-accounting-results"
+          mkdir -p "$accounting_results"
+          cp "$accounting_build/accounting-hooks.patch" "$accounting_results/accounting-hooks.patch"
+          cp "$RUNNER_TEMP/production-host"/{safeyolo,safeyolo-coord} "$accounting_build/"
+          export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"
+          uv run --frozen pytest -q -s \
+            tests/proxy_contracts/fixtures/policy_accounting/test_policy_accounting.py::test_gateway_grant_hits_and_misses_use_active_state \
+            --basetemp "$accounting_results/tests"
+
+      - name: Retain gateway authorization accounting
+        if: ${{ always() && needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.policy_tests == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: gateway-grant-accounting
+          path: |
+            ${{ runner.temp }}/gateway-accounting-results/accounting-hooks.patch
+            ${{ runner.temp }}/gateway-accounting-results/tests/**/gateway-grants-accounting.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Count approval authorization reads and compilations
+        if: needs.native-changes.outputs.rust == 'true'
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ runner.temp }}/authorization-accounting-build
+          SAFEYOLO_NATIVE_CLI: ${{ runner.temp }}/authorization-accounting-build/safeyolo
+          SAFEYOLO_POLICY_ACCOUNTING_EXPECT: '1'
+        run: |
+          set -euo pipefail
+          accounting_build="$RUNNER_TEMP/authorization-accounting-build"
+          accounting_results="$RUNNER_TEMP/approval-accounting-results"
+          mkdir -p "$accounting_results"
+          cp "$accounting_build/accounting-hooks.patch" "$accounting_results/accounting-hooks.patch"
+          cp "$RUNNER_TEMP/production-host"/{safeyolo,safeyolo-coord} "$accounting_build/"
+          export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"
+          uv run --frozen pytest -q -s \
+            tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py \
+            --basetemp "$accounting_results/tests"
+
+      - name: Retain approval authorization accounting
+        if: ${{ always() && needs.native-changes.outputs.rust == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: approval-policy-accounting
+          path: |
+            ${{ runner.temp }}/approval-accounting-results/accounting-hooks.patch
+            ${{ runner.temp }}/approval-accounting-results/tests/**/approval-policy-accounting.json
+            ${{ runner.temp }}/approval-accounting-results/tests/**/process.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Count Coord authorization reads and compilations
+        if: needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_policy_tests == 'true'
+        env:
+          SAFEYOLO_NATIVE_ARTIFACTS: ${{ runner.temp }}/authorization-accounting-build
+          SAFEYOLO_NATIVE_CLI: ${{ runner.temp }}/authorization-accounting-build/safeyolo
+          SAFEYOLO_POLICY_ACCOUNTING_EXPECT: '1'
+        run: |
+          set -euo pipefail
+          accounting_build="$RUNNER_TEMP/authorization-accounting-build"
+          accounting_results="$RUNNER_TEMP/coord-accounting-results"
+          mkdir -p "$accounting_results"
+          cp "$accounting_build/accounting-hooks.patch" "$accounting_results/"
+          cp "$RUNNER_TEMP/production-host"/{safeyolo,safeyolo-coord} "$accounting_build/"
+          printf 'Source: %s\nProfile: production\n' "$SAFEYOLO_BUILD_REVISION" > "$accounting_results/build.txt"
+          rustc -vV >> "$accounting_results/build.txt"
+          sha256sum "$accounting_build"/{safeyolo,safeyolo-coord,safeyolo-proxy} > "$accounting_results/SHA256SUMS"
+          export SAFEYOLO_RUST_PROXY="$accounting_build/safeyolo-proxy"
+          uv run --frozen pytest -q -s \
+            tests/proxy_contracts/fixtures/policy_accounting/test_coord_policy.py \
+            tests/proxy_contracts/fixtures/policy_accounting/test_work_page.py \
+            --basetemp "$accounting_results/tests"
+
+      - name: Retain Coord authorization accounting
+        if: ${{ always() && needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_policy_tests == 'true' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: coord-policy-accounting
+          path: |
+            ${{ runner.temp }}/coord-accounting-results/accounting-hooks.patch
+            ${{ runner.temp }}/coord-accounting-results/build.txt
+            ${{ runner.temp }}/coord-accounting-results/SHA256SUMS
+            ${{ runner.temp }}/coord-accounting-results/tests/**/coord-policy-accounting.json
+            ${{ runner.temp }}/coord-accounting-results/tests/**/coord-metadata-accounting.json
+            ${{ runner.temp }}/coord-accounting-results/tests/**/work-page-accounting.json
+            ${{ runner.temp }}/coord-accounting-results/tests/**/work-regression-accounting.json
+            ${{ runner.temp }}/coord-accounting-results/tests/**/process.log
+          if-no-files-found: warn
+          retention-days: 7
+
   focused-pr:
     name: Native platform validation (Ubuntu)
-    needs: [native-changes, recheck-ubuntu, focused-pr-build, focused-pr-rust-tests, focused-pr-runtime-tests, focused-pr-component-tests, focused-pr-cli-contracts, focused-pr-installed-contracts, focused-pr-feature-contracts, focused-pr-accounting]
+    needs: [native-changes, recheck-ubuntu, focused-pr-build, focused-pr-rust-tests, focused-pr-runtime-tests, focused-pr-component-tests, focused-pr-cli-contracts, focused-pr-installed-contracts, focused-pr-feature-contracts, focused-pr-accounting-build, focused-pr-accounting]
     if: >-
       !cancelled() && needs.native-changes.result == 'success' &&
       needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' &&
@@ -3487,7 +3591,8 @@ jobs:
           CLI_CONTRACTS_EXPECTED: ${{ needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true' }}
           INSTALLED_CONTRACTS_EXPECTED: ${{ needs.native-changes.outputs.rust == 'true' }}
           FEATURE_CONTRACTS_EXPECTED: ${{ needs.native-changes.outputs.rust == 'true' }}
-          ACCOUNTING_EXPECTED: ${{ needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.scheduler_accounting == 'true' }}
+          ACCOUNTING_BUILD_EXPECTED: ${{ needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.scheduler_accounting == 'true' }}
+          ACCOUNTING_EXPECTED: ${{ needs.native-changes.outputs.rust == 'true' }}
           BUILD_RESULT: ${{ needs.focused-pr-build.result }}
           RUST_TESTS_RESULT: ${{ needs.focused-pr-rust-tests.result }}
           RUNTIME_TESTS_RESULT: ${{ needs.focused-pr-runtime-tests.result }}
@@ -3495,6 +3600,7 @@ jobs:
           CLI_CONTRACTS_RESULT: ${{ needs.focused-pr-cli-contracts.result }}
           INSTALLED_CONTRACTS_RESULT: ${{ needs.focused-pr-installed-contracts.result }}
           FEATURE_CONTRACTS_RESULT: ${{ needs.focused-pr-feature-contracts.result }}
+          ACCOUNTING_BUILD_RESULT: ${{ needs.focused-pr-accounting-build.result }}
           ACCOUNTING_RESULT: ${{ needs.focused-pr-accounting.result }}
         run: |
           failed=0
@@ -3518,6 +3624,7 @@ jobs:
           check_lane focused-pr-cli-contracts "$CLI_CONTRACTS_EXPECTED" "$CLI_CONTRACTS_RESULT"
           check_lane focused-pr-installed-contracts "$INSTALLED_CONTRACTS_EXPECTED" "$INSTALLED_CONTRACTS_RESULT"
           check_lane focused-pr-feature-contracts "$FEATURE_CONTRACTS_EXPECTED" "$FEATURE_CONTRACTS_RESULT"
+          check_lane focused-pr-accounting-build "$ACCOUNTING_BUILD_EXPECTED" "$ACCOUNTING_BUILD_RESULT"
           check_lane focused-pr-accounting "$ACCOUNTING_EXPECTED" "$ACCOUNTING_RESULT"
           exit "$failed"
 

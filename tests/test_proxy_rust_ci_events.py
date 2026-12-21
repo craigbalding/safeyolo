@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
+import time
 import tomllib
 import xml.etree.ElementTree as ET
+from functools import lru_cache
 from pathlib import Path
 
 import pytest
@@ -41,8 +45,31 @@ WORK_POLICY_WITNESSES = (
 MAC_TEST_CONFIG = "${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0' || '' }}"
 
 
+@lru_cache(maxsize=16)
+def _parsed_rust_workflow(source: bytes) -> dict:
+    return select_ci_checks.parse_workflow_yaml(source)
+
+
 def rust_workflow() -> dict:
-    return select_ci_checks.parse_workflow_yaml(WORKFLOW.read_text(encoding="utf-8"))
+    return copy.deepcopy(_parsed_rust_workflow(WORKFLOW.read_bytes()))
+
+
+def test_rust_workflow_returns_private_copies():
+    expected = select_ci_checks.parse_workflow_yaml(WORKFLOW.read_bytes())
+    first = rust_workflow()
+    assert first == expected
+    job = next(job for job in first["jobs"].values() if "steps" in job)
+    job["steps"][0]["run"] = "private case"
+    assert rust_workflow() == expected
+
+
+def test_rust_workflow_reads_current_source(tmp_path, monkeypatch):
+    path = tmp_path / "workflow.yml"
+    monkeypatch.setattr(sys.modules[__name__], "WORKFLOW", path)
+    path.write_text("jobs: {first: {}}\n")
+    assert rust_workflow() == {"jobs": {"first": {}}}
+    path.write_text("jobs: {fresh: {}}\n")
+    assert rust_workflow() == {"jobs": {"fresh": {}}}
 
 
 def test_native_workflow_contracts_use_required_general_ci_without_a_native_duplicate():
@@ -569,20 +596,21 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     cli_job = jobs["focused-pr-cli-contracts"]
     installed_job = jobs["focused-pr-installed-contracts"]
     feature_job = jobs["focused-pr-feature-contracts"]
+    accounting_build_job = jobs["focused-pr-accounting-build"]
     accounting_job = jobs["focused-pr-accounting"]
     assert "github.event_name == 'push'" in job["if"]
     assert "github.event.action != 'ready_for_review'" in job["if"]
     for changed in ("rust", "guest", "linux"):
         assert f"needs.native-changes.outputs.{changed} == 'true'" in job["if"]
-    for lane in (build_job, rust_tests_job, runtime_tests_job, component_tests_job, accounting_job):
+    for lane in (build_job, rust_tests_job, runtime_tests_job, component_tests_job, accounting_build_job, accounting_job):
         assert "CARGO_BUILD_JOBS" not in lane["env"]
     assert job["needs"] == [
         "native-changes", "recheck-ubuntu", "focused-pr-build", "focused-pr-rust-tests",
         "focused-pr-runtime-tests", "focused-pr-component-tests",
         "focused-pr-cli-contracts", "focused-pr-installed-contracts",
-        "focused-pr-feature-contracts", "focused-pr-accounting",
+        "focused-pr-feature-contracts", "focused-pr-accounting-build", "focused-pr-accounting",
     ]
-    for lane in (build_job, rust_tests_job, runtime_tests_job, component_tests_job, cli_job, installed_job, feature_job, accounting_job):
+    for lane in (build_job, rust_tests_job, runtime_tests_job, component_tests_job, cli_job, installed_job, feature_job, accounting_build_job, accounting_job):
         checkout = lane["steps"][0]
         assert checkout["with"]["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
     classification = jobs["native-changes"]
@@ -1459,13 +1487,14 @@ def test_quick_native_runner_preparation_preserves_cargo_admission(tmp_path, fai
     job = rust_workflow()["jobs"]["focused-pr-component-tests"]
     steps = job["steps"]
     prepare = next(step for step in steps if step.get("name") == "Free unused Android SDK space for native checks")
+    wait = next(step for step in steps if step.get("name") == "Wait for unused Android SDK cleanup")
     cache = next(step for step in steps if step.get("name") == "Restore Rust dependency cache")
     lint = next(step for step in steps if step.get("name") == "Check Rust formatting and lint")
-    assert steps.index(prepare) < steps.index(cache) < steps.index(lint)
-    assert prepare["if"] == cache["if"]
+    assert steps.index(prepare) < steps.index(wait) < steps.index(cache) < steps.index(lint)
+    assert prepare["if"] == wait["if"] == cache["if"]
     assert "SAFEYOLO_CARGO_RESERVE_GIB" not in job["env"]
     assert "SAFEYOLO_CARGO_RESERVE_GIB" not in lint.get("env", {})
-    assert "shell" not in prepare and "shell" not in lint
+    assert "shell" not in prepare and "shell" not in wait and "shell" not in lint
     commands = tmp_path / "commands"
     commands.mkdir()
     sdk = tmp_path / "android-sdk"
@@ -1502,34 +1531,107 @@ def test_quick_native_runner_preparation_preserves_cargo_admission(tmp_path, fai
     for command in (sudo, df, cargo):
         command.chmod(0o755)
     env = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", BASH_ENV=os.devnull,
+               RUNNER_TEMP=str(tmp_path),
                FIXTURE_FAILURE=failure or "", FIXTURE_SDK=str(sdk), FIXTURE_CARGO_CALLS=str(calls),
                CARGO_TARGET_DIR=str(target), SAFEYOLO_CARGO_SPACE_POLL_SECONDS="1",
                RUST_SOURCE="true", COMPONENT_TESTS="false", RUNTIME_PRIVATE_TESTS="false")
     env.pop("SAFEYOLO_CARGO_RESERVE_GIB", None)
     # Unspecified Linux Actions steps run Bash -e, without pipefail or nounset.
     preparation = subprocess.run(["bash", "-e", "-c", prepare["run"]], cwd=tmp_path,
-                                 capture_output=True, text=True, env=env, check=False)
-    if failure in {"cleanup", "df"}:
-        assert preparation.returncode == {"cleanup": 23, "df": 27}[failure]
+                                 capture_output=True, text=True, env=env, check=False, timeout=10)
+    if failure == "df":
+        assert preparation.returncode == 27
         assert sdk.is_dir()
         assert not calls.exists()
     else:
         assert preparation.returncode == 0, preparation.stderr
-        assert not sdk.exists()
         assert "15868284" in preparation.stdout
-        result = subprocess.run(["bash", "-e", "-c", lint["run"]], cwd=tmp_path / "proxy",
-                                capture_output=True, text=True, env=env, check=False)
-        if failure == "space":
-            assert result.returncode == 75, result.stderr
-            assert "below 20 GiB reserve" in result.stderr
+        waited = subprocess.run(["bash", "-e", "-c", wait["run"]], cwd=tmp_path,
+                                capture_output=True, text=True, env=env, check=False, timeout=10)
+        if failure == "cleanup":
+            assert waited.returncode == 23
+            assert sdk.is_dir()
             assert not calls.exists()
         else:
-            assert result.returncode == 0, result.stderr
-            assert "29360128" in result.stdout
-            assert calls.read_text().splitlines() == [
-                "fmt --all -- --check", "clippy --release --locked --all-targets -- -D warnings"
-            ]
+            assert waited.returncode == 0, waited.stderr
+            assert not sdk.exists()
+            result = subprocess.run(["bash", "-e", "-c", lint["run"]], cwd=tmp_path / "proxy",
+                                    capture_output=True, text=True, env=env, check=False)
+            if failure == "space":
+                assert result.returncode == 75, result.stderr
+                assert "below 20 GiB reserve" in result.stderr
+                assert not calls.exists()
+            else:
+                assert result.returncode == 0, result.stderr
+                assert "29360128" in result.stdout
+                assert calls.read_text().splitlines() == [
+                    "fmt --all -- --check", "clippy --release --locked --all-targets -- -D warnings"
+                ]
     assert dependency.read_text() == "useful Rust cache"
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure", "worker-killed", "wait-cancelled"])
+def test_android_cleanup_overlaps_setup_and_preserves_failure(tmp_path, outcome):
+    steps = rust_workflow()["jobs"]["focused-pr-build"]["steps"]
+    prepare = next(step for step in steps if step.get("name") == "Free unused Android SDK space for native checks")
+    wait = next(step for step in steps if step.get("name") == "Wait for unused Android SDK cleanup")
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    sudo = commands / "sudo"
+    sudo.write_text(
+        f"#!{sys.executable}\nimport os, sys, time\nfrom pathlib import Path\n"
+        "assert sys.argv[1:] == ['-n', 'rm', '-rf', '--', '/usr/local/lib/android']\n"
+        "root = Path(os.environ['RUNNER_TEMP'])\n"
+        "(root / 'cleanup-started').touch()\n"
+        "while not (root / 'release-cleanup').exists(): time.sleep(0.01)\n"
+        "print('cleanup diagnostic')\n"
+        "raise SystemExit(int(os.environ['FIXTURE_CLEANUP_EXIT']))\n"
+    )
+    sudo.chmod(0o755)
+    env = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", BASH_ENV=os.devnull,
+               RUNNER_TEMP=str(tmp_path), FIXTURE_CLEANUP_EXIT="23" if outcome == "failure" else "0")
+    cleanup_dir = tmp_path / "android-sdk-cleanup"
+    # Separate sessions let the fixture stop every child, as Actions does at job cleanup.
+    with subprocess.Popen(["bash", "-e", "-c", prepare["run"]], cwd=tmp_path, env=env,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          start_new_session=True) as preparation:
+        try:
+            stdout, stderr = preparation.communicate(timeout=10)
+            assert preparation.returncode == 0, stdout + stderr
+            deadline = time.monotonic() + 5
+            while not (tmp_path / "cleanup-started").exists():
+                assert time.monotonic() < deadline, "cleanup did not start"
+                time.sleep(0.01)
+            assert not (cleanup_dir / "status").exists()
+            with subprocess.Popen(["bash", "-e", "-c", wait["run"]], cwd=tmp_path, env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                  start_new_session=True) as waiting:
+                try:
+                    with pytest.raises(subprocess.TimeoutExpired):
+                        waiting.wait(timeout=0.1)
+                    if outcome == "wait-cancelled":
+                        os.killpg(waiting.pid, signal.SIGTERM)
+                    elif outcome == "worker-killed":
+                        os.killpg(preparation.pid, signal.SIGKILL)
+                    else:
+                        (tmp_path / "release-cleanup").touch()
+                    stdout, stderr = waiting.communicate(timeout=10)
+                    if outcome in ("worker-killed", "wait-cancelled"):
+                        assert waiting.returncode != 0, stdout + stderr
+                        assert not (cleanup_dir / "status").exists()
+                    else:
+                        assert waiting.returncode == (23 if outcome == "failure" else 0), stdout + stderr
+                        assert "cleanup diagnostic" in stdout
+                finally:
+                    if waiting.poll() is None:
+                        os.killpg(waiting.pid, signal.SIGKILL)
+                        waiting.communicate(timeout=10)
+        finally:
+            try:
+                os.killpg(preparation.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                # The completed worker has already left the fixture's session.
+                pass
 
 
 def test_native_producers_and_consumers_share_the_existing_compatible_dependency_cache():
@@ -1560,7 +1662,7 @@ def test_native_producers_and_consumers_share_the_existing_compatible_dependency
                 assert options["shared-key"] == expected
                 assert "key" not in options  # The pinned action ignores key when shared-key is set.
                 workspaces = ["proxy -> target"]
-                if not focused and job_id not in {"native-process-contracts", "focused-pr-accounting", "focused-pr-rust-tests", "focused-pr-runtime-tests"}:
+                if not focused and job_id not in {"native-process-contracts", "focused-pr-accounting-build", "focused-pr-rust-tests", "focused-pr-runtime-tests"}:
                     workspaces += ["guest/command -> target"]
                 if workflow is shared:
                     workspaces += ["jobs/hyperlight-host -> target", "jobs/hyperlight-guest -> target"]
@@ -1737,7 +1839,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert "install.sh" not in runs and "bootstrap" not in runs
 
 
-@pytest.mark.parametrize("job_name", ["macos-pr-build", "macos-pr-runtime-tests", "contracts", "focused-pr-build", "focused-pr-rust-tests", "focused-pr-runtime-tests", "focused-pr-component-tests", "focused-pr-accounting", "host-executor"])
+@pytest.mark.parametrize("job_name", ["macos-pr-build", "macos-pr-runtime-tests", "contracts", "focused-pr-build", "focused-pr-rust-tests", "focused-pr-runtime-tests", "focused-pr-component-tests", "focused-pr-accounting-build", "host-executor"])
 def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, job_name):
     executor = job_name == "host-executor"
     workflow = executor_workflow() if executor else rust_workflow()
@@ -1760,7 +1862,7 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
     assert prune["if"] == save["if"]
     target = '"$CARGO_TARGET_DIR"' if executor else "proxy/target"
     host_adapter_target = ["jobs/hyperlight-host/target"] if job_name == "contracts" else []
-    shared_targets = (["proxy/target"] if job_name in {"focused-pr-accounting", "focused-pr-rust-tests", "focused-pr-runtime-tests"}
+    shared_targets = (["proxy/target"] if job_name in {"focused-pr-accounting-build", "focused-pr-rust-tests", "focused-pr-runtime-tests"}
                       else ["proxy/target", "guest/command/target", *host_adapter_target])
     assert prune["run"].splitlines() == [
         "python3 scripts/prune_ci_cargo_cache.py " + (
@@ -1799,9 +1901,11 @@ def test_native_incremental_outputs_survive_dependency_cache_cleanup(tmp_path, j
         )
         assert names.index("Build the Python-free target archive") < names.index(save["name"])
     else:
+        # Moving the accounting producer keeps its existing workspace cache.
+        cache_job = "focused-pr-accounting" if job_name == "focused-pr-accounting-build" else "${{ github.job }}"
         assert restore_keys[0] == (
             f"native-{'linux' if platform == 'Linux' else 'macos'}-"
-            "${{ github.job }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-"
+            + cache_job + "-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-"
         )
     assert "cache-primary-key" in save["with"]["key"]
     # An earlier failed check must still save useful compiler outputs; a skipped
@@ -1835,7 +1939,7 @@ def test_native_build_jobs_use_available_cpus():
     shared = select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("guest-test-inputs.yml").read_text())
     for job in [executor_workflow()["jobs"]["host-executor"], jobs["focused-pr-build"],
                 jobs["focused-pr-rust-tests"], jobs["focused-pr-runtime-tests"],
-                jobs["focused-pr-component-tests"], jobs["focused-pr-accounting"],
+                jobs["focused-pr-component-tests"], jobs["focused-pr-accounting-build"],
                 jobs["macos-pr-build"], jobs["macos-pr-runtime-tests"],
                 jobs["contracts"], shared["jobs"]["macos-host"]]:
         assert "CARGO_BUILD_JOBS" not in job["env"]
@@ -2998,17 +3102,18 @@ def test_publish_verifies_all_assets_before_making_release_latest(tmp_path, monk
 
 
 @pytest.mark.parametrize("selection,results,expected_exit", [
-    ("full", dict.fromkeys(("BUILD", "RUST_TESTS", "RUNTIME_TESTS", "COMPONENT_TESTS", "CLI_CONTRACTS", "INSTALLED_CONTRACTS", "FEATURE_CONTRACTS", "ACCOUNTING"), "success"), 0),
-    ("full", {"BUILD": "success", "RUST_TESTS": "failure", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING": "success"}, 1),
-    ("full", {"BUILD": "success", "RUST_TESTS": "success", "RUNTIME_TESTS": "failure", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING": "success"}, 1),
-    ("full", {"BUILD": "success", "RUST_TESTS": "success", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "failure", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING": "success"}, 1),
-    ("full", {"BUILD": "success", "RUST_TESTS": "success", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "cancelled", "FEATURE_CONTRACTS": "success", "ACCOUNTING": "success"}, 1),
-    ("full", {"BUILD": "success", "RUST_TESTS": "success", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING": "skipped"}, 1),
-    ("linux_only", {"BUILD": "skipped", "RUST_TESTS": "skipped", "RUNTIME_TESTS": "skipped", "COMPONENT_TESTS": "skipped", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING": "skipped"}, 0),
-    ("linux_only", {"BUILD": "skipped", "RUST_TESTS": "failure", "RUNTIME_TESTS": "skipped", "COMPONENT_TESTS": "skipped", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING": "skipped"}, 1),
-    ("private_only", {"BUILD": "skipped", "RUST_TESTS": "skipped", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "skipped", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING": "skipped"}, 0),
-    ("private_only", {"BUILD": "skipped", "RUST_TESTS": "skipped", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "failure", "CLI_CONTRACTS": "skipped", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING": "skipped"}, 1),
-    ("component_only", {"BUILD": "skipped", "RUST_TESTS": "skipped", "RUNTIME_TESTS": "skipped", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "skipped", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING": "skipped"}, 0),
+    ("full", dict.fromkeys(("BUILD", "RUST_TESTS", "RUNTIME_TESTS", "COMPONENT_TESTS", "CLI_CONTRACTS", "INSTALLED_CONTRACTS", "FEATURE_CONTRACTS", "ACCOUNTING_BUILD", "ACCOUNTING"), "success"), 0),
+    ("full", {"BUILD": "success", "RUST_TESTS": "failure", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING_BUILD": "success", "ACCOUNTING": "success"}, 1),
+    ("full", {"BUILD": "success", "RUST_TESTS": "success", "RUNTIME_TESTS": "failure", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING_BUILD": "success", "ACCOUNTING": "success"}, 1),
+    ("full", {"BUILD": "success", "RUST_TESTS": "success", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "failure", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING_BUILD": "success", "ACCOUNTING": "success"}, 1),
+    ("full", {"BUILD": "success", "RUST_TESTS": "success", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "cancelled", "FEATURE_CONTRACTS": "success", "ACCOUNTING_BUILD": "success", "ACCOUNTING": "success"}, 1),
+    ("full", {"BUILD": "success", "RUST_TESTS": "success", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING_BUILD": "success", "ACCOUNTING": "skipped"}, 1),
+    ("linux_only", {"BUILD": "skipped", "RUST_TESTS": "skipped", "RUNTIME_TESTS": "skipped", "COMPONENT_TESTS": "skipped", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING_BUILD": "skipped", "ACCOUNTING": "skipped"}, 0),
+    ("linux_only", {"BUILD": "skipped", "RUST_TESTS": "failure", "RUNTIME_TESTS": "skipped", "COMPONENT_TESTS": "skipped", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING_BUILD": "skipped", "ACCOUNTING": "skipped"}, 1),
+    ("private_only", {"BUILD": "skipped", "RUST_TESTS": "skipped", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "skipped", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING_BUILD": "skipped", "ACCOUNTING": "skipped"}, 0),
+    ("private_only", {"BUILD": "skipped", "RUST_TESTS": "skipped", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "failure", "CLI_CONTRACTS": "skipped", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING_BUILD": "skipped", "ACCOUNTING": "skipped"}, 1),
+    ("component_only", {"BUILD": "skipped", "RUST_TESTS": "skipped", "RUNTIME_TESTS": "skipped", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "skipped", "INSTALLED_CONTRACTS": "skipped", "FEATURE_CONTRACTS": "skipped", "ACCOUNTING_BUILD": "skipped", "ACCOUNTING": "skipped"}, 0),
+    ("full", {"BUILD": "success", "RUST_TESTS": "success", "RUNTIME_TESTS": "success", "COMPONENT_TESTS": "success", "CLI_CONTRACTS": "success", "INSTALLED_CONTRACTS": "success", "FEATURE_CONTRACTS": "success", "ACCOUNTING_BUILD": "failure", "ACCOUNTING": "skipped"}, 1),
 ])
 def test_ubuntu_parallel_dag_eliminates_duplicate_release_compile_and_gates_required_check(selection, results, expected_exit):
     jobs = rust_workflow()["jobs"]
@@ -3016,16 +3121,35 @@ def test_ubuntu_parallel_dag_eliminates_duplicate_release_compile_and_gates_requ
     rust_tests_job = jobs["focused-pr-rust-tests"]
     runtime_tests_job = jobs["focused-pr-runtime-tests"]
     component_tests_job = jobs["focused-pr-component-tests"]
+    accounting_build_job = jobs["focused-pr-accounting-build"]
     accounting_job = jobs["focused-pr-accounting"]
     gate_job = jobs["focused-pr"]
     assert gate_job["name"] == "Native platform validation (Ubuntu)"
     for lane in (rust_tests_job, runtime_tests_job, component_tests_job):
         assert lane["needs"] == ["native-changes", "recheck-ubuntu"]
+    assert accounting_build_job["needs"] == ["native-changes", "recheck-ubuntu"]
+    assert accounting_job["needs"] == ["native-changes", "recheck-ubuntu", "focused-pr-build", "focused-pr-accounting-build"]
+    upload = next(step for step in accounting_build_job["steps"]
+                  if step.get("name") == "Upload built authorization accounting proxy")
+    download = next(step for step in accounting_job["steps"]
+                    if step.get("name") == "Download built authorization accounting proxy")
+    assert upload["with"]["name"] == download["with"]["name"] == "linux-accounting-proxy-${{ env.SAFEYOLO_BUILD_REVISION }}"
+    assert upload["with"]["path"] == download["with"]["path"] + "/"
+    assert upload["with"]["if-no-files-found"] == "error"
+    for lane in (build_job, rust_tests_job, runtime_tests_job, component_tests_job, accounting_build_job):
+        steps = lane["steps"]
+        prepare = next(step for step in steps if step.get("name") == "Free unused Android SDK space for native checks")
+        wait = next(step for step in steps if step.get("name") == "Wait for unused Android SDK cleanup")
+        cache = next(step for step in steps if step.get("name") == "Restore Rust dependency cache")
+        assert steps.index(prepare) < steps.index(wait) < steps.index(cache)
+        assert prepare.get("if") == wait.get("if") == cache.get("if")
     # Production build lane never runs cargo test so safeyolo-proxy-runtime compiles once in --release.
     assert not any("cargo_with_space.sh test" in step.get("run", "") for step in build_job["steps"])
-    # Accounting builds the instrumented proxy in --release (avoiding opt-level=0 Tokio stack bloat),
+    # Downstream accounting execution lane runs only pytest against downloaded artifacts (no Cargo compile).
+    assert not any("cargo_with_space.sh" in step.get("run", "") for step in accounting_job["steps"])
+    # Accounting build lane builds the instrumented proxy in --release at t=0 in parallel with focused-pr-build,
     # while isolated runtime unit/expiry tests keep runtime opt-level=0 with warm release dependencies.
-    accounting_build = next(step for step in accounting_job["steps"]
+    accounting_build = next(step for step in accounting_build_job["steps"]
                             if step.get("name") == "Build proxy for gateway and approval accounting")
     assert "scripts/cargo_with_space.sh build --release --locked" in accounting_build["run"]
     assert "opt-level=0" not in accounting_build["run"]
@@ -3037,10 +3161,10 @@ def test_ubuntu_parallel_dag_eliminates_duplicate_release_compile_and_gates_requ
         assert "profile.release.package.safeyolo-proxy-runtime.opt-level=0" in step["run"]
 
     expected_flags = {
-        "full": dict.fromkeys(("BUILD", "RUST_TESTS", "RUNTIME_TESTS", "COMPONENT_TESTS", "CLI_CONTRACTS", "INSTALLED_CONTRACTS", "FEATURE_CONTRACTS", "ACCOUNTING"), "true"),
-        "linux_only": {"BUILD": "false", "RUST_TESTS": "false", "RUNTIME_TESTS": "false", "COMPONENT_TESTS": "false", "CLI_CONTRACTS": "true", "INSTALLED_CONTRACTS": "false", "FEATURE_CONTRACTS": "false", "ACCOUNTING": "false"},
-        "private_only": {"BUILD": "false", "RUST_TESTS": "false", "RUNTIME_TESTS": "true", "COMPONENT_TESTS": "true", "CLI_CONTRACTS": "false", "INSTALLED_CONTRACTS": "false", "FEATURE_CONTRACTS": "false", "ACCOUNTING": "false"},
-        "component_only": {"BUILD": "false", "RUST_TESTS": "false", "RUNTIME_TESTS": "false", "COMPONENT_TESTS": "true", "CLI_CONTRACTS": "false", "INSTALLED_CONTRACTS": "false", "FEATURE_CONTRACTS": "false", "ACCOUNTING": "false"},
+        "full": dict.fromkeys(("BUILD", "RUST_TESTS", "RUNTIME_TESTS", "COMPONENT_TESTS", "CLI_CONTRACTS", "INSTALLED_CONTRACTS", "FEATURE_CONTRACTS", "ACCOUNTING_BUILD", "ACCOUNTING"), "true"),
+        "linux_only": {"BUILD": "false", "RUST_TESTS": "false", "RUNTIME_TESTS": "false", "COMPONENT_TESTS": "false", "CLI_CONTRACTS": "true", "INSTALLED_CONTRACTS": "false", "FEATURE_CONTRACTS": "false", "ACCOUNTING_BUILD": "false", "ACCOUNTING": "false"},
+        "private_only": {"BUILD": "false", "RUST_TESTS": "false", "RUNTIME_TESTS": "true", "COMPONENT_TESTS": "true", "CLI_CONTRACTS": "false", "INSTALLED_CONTRACTS": "false", "FEATURE_CONTRACTS": "false", "ACCOUNTING_BUILD": "false", "ACCOUNTING": "false"},
+        "component_only": {"BUILD": "false", "RUST_TESTS": "false", "RUNTIME_TESTS": "false", "COMPONENT_TESTS": "true", "CLI_CONTRACTS": "false", "INSTALLED_CONTRACTS": "false", "FEATURE_CONTRACTS": "false", "ACCOUNTING_BUILD": "false", "ACCOUNTING": "false"},
     }[selection]
     env = dict(os.environ, BASH_ENV=os.devnull)
     for key, value in expected_flags.items():

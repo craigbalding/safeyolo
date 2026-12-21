@@ -129,6 +129,7 @@ LINUX_LANE_JOBS = (
     "Native CLI and host contracts (Ubuntu)",
     "Installed native contracts (Ubuntu)",
     "Native desktop and feature contracts (Ubuntu)",
+    "Build native authorization accounting (Ubuntu)",
     "Native authorization accounting (Ubuntu)",
 )
 MACOS_LANE_JOBS = (
