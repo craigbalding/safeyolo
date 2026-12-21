@@ -14,6 +14,36 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
+PANIC_FRAME = re.compile(
+    r"(?m)^[ \t]*[0-9]+: (?:version::)?controlled_panic\n"
+    r"[ \t]+at .*tests/fixtures/build_identity_panic\.rs:[1-9][0-9]*(?::[1-9][0-9]*)?[ \t]*$"
+)
+
+
+class PanicBacktraceFrameTests(unittest.TestCase):
+    def test_accepts_qualified_and_unqualified_fixture_frames(self):
+        for function in ("version::controlled_panic", "controlled_panic"):
+            with self.subTest(function=function):
+                self.assertRegex(
+                    f"   2: {function}\n             at ./tests/fixtures/build_identity_panic.rs:3:5\n",
+                    PANIC_FRAME,
+                )
+
+    def test_rejects_missing_or_unrelated_fixture_frames(self):
+        frame = "   2: controlled_panic\n             at ./tests/fixtures/build_identity_panic.rs:3:5\n"
+        for stderr in (
+            "panicked at ./tests/fixtures/build_identity_panic.rs:3:5\n",
+            frame.replace("controlled_panic", "main"),
+            frame.replace("controlled_panic", "unrelated::controlled_panic"),
+            frame.replace("controlled_panic", "uncontrolled_panic"),
+            frame.replace("build_identity_panic.rs", "unrelated.rs"),
+            frame.replace(":3:5", ":0:5"),
+            frame.replace(":3:5", ":3unrelated"),
+            frame.replace("   2: ", ""),
+            frame.replace("\n             at", "\n   3: main\n             at"),
+        ):
+            with self.subTest(stderr=stderr):
+                self.assertNotRegex(stderr, PANIC_FRAME)
 
 
 @pytest.mark.parametrize("coord_only", [False, True])
@@ -147,7 +177,7 @@ class RustBuildIdentityTests(unittest.TestCase):
             self.assertEqual(result.returncode, 101)
             self.assertRegex(
                 result.stderr,
-                r"(?m)version::controlled_panic\n\s+at .*tests/fixtures/build_identity_panic\.rs:[1-9][0-9]*",
+                PANIC_FRAME,
             )
 
 
