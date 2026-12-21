@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-21",
+    "end": "2026-12-21"
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Use scoped GitHub access",
+          "title": "Manage issues in one approved repository",
+          "body": "Operators can select the new manage_issues capability for a caller and bind it to one GitHub owner and repository. The six REST operations list issues, read an issue, list comments, create an issue, update an issue and add a comment. Updating an issue can close it. The contract checks allowed fields, types and repository scope. Existing read-only and comment-only capabilities keep their permissions. Adoption still needs the operator\u2019s binding and the provider\u2019s Issues read/write permission. GitHub shares its issue and pull-request namespace: this capability can also edit issue fields and close pull requests where provider permissions allow. It does not guarantee issue-only writes.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Repository-bound GitHub issue management",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2166"
+            }
+          ]
+        },
+        {
+          "theme": "Choose a verified host release",
+          "title": "Find nightly host packages through the existing upgrade command",
+          "body": "The scheduled production build now publishes a regular host release after Linux AMD64, Linux ARM64 and Apple Silicon packages are ready. The publisher verifies their source, production profile, producer and checksums, uploads a draft, then verifies uploaded bytes before marking the release Latest. An interrupted upload resumes the same draft. A night that builds the version already marked Latest skips publication. Operators can discover the release with safeyolo upgrade; publication does not install it. The first exercised release retained all 11 assets with matching hashes. Guest promotion keeps its separate checks and schedule.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Regular nightly host releases",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2159"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
