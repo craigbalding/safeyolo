@@ -358,8 +358,8 @@
     "proxy/vendor/testcontainers/tests/host_port_exposure.rs": "9817a35a7cea2cfedc2f265bdc065063b3b085a21bd155ae62da88300b4a3517",
     "proxy/vendor/testcontainers/tests/sync_runner.rs": "cc9c6c6cc3e925a75d584f76490a1913d82d1e181ada26bb851154bcdff556e2",
     "proxy/vendor/testcontainers/tests/test-compose.yml": "f1e2950974765d1ae6ceaa8d1cc7e6059e66952790711de402368bc342237dc9",
-    "pyproject.toml": "475c86bfedeab131b23700ec7a41cb439a286c4d465bede4316b49762daab269",
-    "uv.lock": "1a2a3384b143d3cbd43bfd7ee56261d32d9278cbd4724fd09ea8d09a98e99cf5",
+    "pyproject.toml": "53c7b96a0c67b21a2781824a019ff956a7550a58a758cb93590b33e468ae5d53",
+    "uv.lock": "5e0c3a3389f43639a1f8340aa1f598076e5fe119fd449876a909e64e3d4f30b3",
     "vm/Package.swift": "cacd73db22ee6e881da5cbbcdd9de7f8d56a920951b6feca6ac65d637bcbc47b",
     "vm/Sources/SafeYoloVM/BuildIdentity.swift": "9669b535f8eb6fb60c7d4b001282570b30e030c9ed5cd1a4e9dcc3ee6f2c7d62",
     "vm/Sources/SafeYoloVM/ExtraDirectories.swift": "588dbbdc62504b0a8707f17b34aca5416ceb6c9e54e00854c16dcc073f4ead5e",
@@ -376,7 +376,7 @@
     "vm/Sources/SafeYoloVM/VSockTerminal.swift": "88d9a6a365509301570c1d6cc0b62a3205c06c68c082a41a64ef5e59f668cd74",
     "vm/Sources/SafeYoloVM/main.swift": "07a2352036c051baeafc953292f8f26a6d12f085875da8e1c1991b11f0703079"
   },
-  "map_sha256": "3862f225caae4a0b86b2bf4291054b3ed24cdb9a8aece17cd81773836d83d505",
+  "map_sha256": "86e44e7c2555e05b9fd337b0e1f7e7ad1df91371ceccc152faee3f1028f6e88e",
   "mapped_functions": {
     "proxy/src/admin_api.rs::authenticate": "6b1b4b8147fcd19036433f57078c8d3fa55f99552c7ab7aee4e763d5abb74795",
     "proxy/src/admin_api.rs::respond_with_context": "3a883cdedbfecdb4d69396214a199e2c55357dccbb450174f005820fc3211c13",
@@ -17476,7 +17476,7 @@
     "proxy/src/websocket.rs",
     "proxy/src/websocket_relay.rs"
   ],
-  "source_revision": "a6debdc7674533ee97ced7034a86bcd7841635d0",
+  "source_revision": "0fdd45e6d0b016921f8bb6a134a9b90d11a7a440",
   "stale_symbols": [],
   "tool_lock_sha256": "a6bb3e631413c453a1545d2c3444b7a910ae9768c84f19762dc0ad5d3fba32b8",
   "workflow_sha256": "a3cb3225046c55bd312efd64c1e4ac56aad03b26aa1141dbc4b2255c919b0f7c"
