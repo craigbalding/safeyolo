@@ -30,9 +30,8 @@ git -C "$upstream" apply "${patches[@]}"
 unset ANDROID_HOME ANDROID_SDK_ROOT
 cd -- "$upstream"
 bazel test --config="$configuration" --compilation_mode=opt \
-  //runsc/boot/portforward:portforward_test --test_arg=-test.v
-bazel test --config="$configuration" --compilation_mode=opt \
-  //runsc/gofer/fs:host_uds_paths_test --test_arg=-test.v
+  //runsc/boot/portforward:portforward_test //runsc/gofer/fs:host_uds_paths_test \
+  --test_arg=-test.v --test_output=errors
 targets=(//runsc:runsc //runsc/cmd/sentry:gvisor_sentry \
   //runsc/prewarmer:prewarmer_binary //runsc/fdparking:fdparking_binary //runsc/procumounter:procumounter_binary)
 names=(runsc gvisor-bin/gvisor_sentry gvisor-bin/gvisor-sentry-prewarmer gvisor-bin/runsc-fd-parking gvisor-bin/gvisor-proc-umounter)

@@ -369,7 +369,7 @@ index 296f7b2..3cec19f 100644
  func (r *fileDescriptionConn) Close(ctx context.Context) {
  	r.once.Do(func() {
 diff --git a/runsc/boot/portforward/portforward_fd_rw_test.go b/runsc/boot/portforward/portforward_fd_rw_test.go
-index bbefb96..a451a95 100644
+index bbefb96..66551be 100644
 --- a/runsc/boot/portforward/portforward_fd_rw_test.go
 +++ b/runsc/boot/portforward/portforward_fd_rw_test.go
 @@ -24,6 +24,7 @@ import (
@@ -436,6 +436,17 @@ index bbefb96..a451a95 100644
  // +checklocksexclude:b.mu
  func (b *blockingConn) Close(ctx context.Context) {
  	b.mu.Lock()
+@@ -501,8 +544,8 @@ func TestFileDescriptionConnPartialWrite(t *testing.T) {
+ 			close(cancel)
+ 			<-done
+
+-			if err != io.EOF {
+-				t.Errorf("Write error = %v, want %v", err, io.EOF)
++			if err != errProxyClosed {
++				t.Errorf("Write error = %v, want %v", err, errProxyClosed)
+ 			}
+ 			if n != 5 {
+ 				t.Errorf("Write returned %d, want 5", n)
 diff --git a/runsc/boot/portforward/portforward_hostinet.go b/runsc/boot/portforward/portforward_hostinet.go
 index 9df5be1..1c5583a 100644
 --- a/runsc/boot/portforward/portforward_hostinet.go
