@@ -91,9 +91,7 @@ impl State {
             .idle
             .iter()
             .filter_map(|(key, entries)| {
-                entries
-                    .first()
-                    .map(|entry| (entry.idle_since, key.clone()))
+                entries.first().map(|entry| (entry.idle_since, key.clone()))
             })
             .min_by_key(|(since, _)| *since)
             .map(|(_, key)| key);
@@ -181,10 +179,7 @@ impl Pool {
 
     #[cfg(test)]
     pub(super) fn idle_len(&self) -> usize {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .total
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).total
     }
 }
 
@@ -294,4 +289,3 @@ mod tests {
         assert_eq!(pool.idle_len(), 0);
     }
 }
-

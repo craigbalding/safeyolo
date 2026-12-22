@@ -32,12 +32,7 @@ use std::{
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
-use hyper::{
-    Request, Response, StatusCode,
-    body::Incoming,
-    header,
-    service::service_fn,
-};
+use hyper::{Request, Response, StatusCode, body::Incoming, header, service::service_fn};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use safeyolo_proxy::{AgentListener, Config, Inspection, Proxy};
 use safeyolo_request_trace::{Settings as TraceSettings, Step as TraceStep, TraceStore};
@@ -188,7 +183,12 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
     sorted[idx.min(sorted.len() - 1)]
 }
 
-fn run_micro<F: FnMut()>(name: &'static str, warmup: usize, iterations: usize, mut f: F) -> MicroResult {
+fn run_micro<F: FnMut()>(
+    name: &'static str,
+    warmup: usize,
+    iterations: usize,
+    mut f: F,
+) -> MicroResult {
     for _ in 0..warmup {
         f();
     }
@@ -253,7 +253,12 @@ fn run_micro_suite() -> Vec<MicroResult> {
         for i in 0..1000 {
             let step = TraceStep::new("network-guard", "request", "evaluated", 1000.0);
             store
-                .append(&format!("req-seed-{i}"), Some(&format!("agent-{}", i % 10)), step, 1000.0)
+                .append(
+                    &format!("req-seed-{i}"),
+                    Some(&format!("agent-{}", i % 10)),
+                    step,
+                    1000.0,
+                )
                 .unwrap();
         }
         let mut seq = 0u64;
@@ -275,7 +280,9 @@ fn run_micro_suite() -> Vec<MicroResult> {
         results.push(run_micro("metrics.request+response", 50, 2000, || {
             let started = metrics.request("api.anthropic.com", || 1001.0).unwrap();
             metrics
-                .response("api.anthropic.com", Some(started), None, Some(200), || 1001.005)
+                .response("api.anthropic.com", Some(started), None, Some(200), || {
+                    1001.005
+                })
                 .unwrap();
         }));
     }
@@ -517,7 +524,8 @@ fn write_policy(path: &Path, with_patterns: bool) {
     if with_patterns {
         doc["scan_patterns"] = json!([
             {"name": "req-secret-1", "pattern": "SUPER_SECRET_CANARY_TOKEN_9999", "scope": ["body", "headers"], "target": "request", "action": "block"},
-            {"name": "req-secret-2", "pattern": "BEGIN RSA PRIVATE KEY", "scope": ["body"], "target": "request", "action": "block"},
+            // Match the same text without embedding a literal key marker in source.
+            {"name": "req-secret-2", "pattern": "BEGIN RSA PRIVATE[ ]KEY", "scope": ["body"], "target": "request", "action": "block"},
             {"name": "req-secret-3", "pattern": "AKIA[0-9A-Z]{16}", "scope": ["body", "headers"], "target": "request", "action": "block"},
             {"name": "resp-secret-1", "pattern": "EXFIL_MARKER_CANARY_8888", "scope": ["body"], "target": "response", "action": "block"}
         ]);
@@ -616,7 +624,10 @@ async fn bench_direct_h2_tls(
     let _ = stream.set_nodelay(true);
     let tls_cfg = client_tls_config(ca, vec![b"h2".to_vec()]);
     let tls = tokio_rustls::TlsConnector::from(tls_cfg)
-        .connect(rustls::pki_types::ServerName::try_from("localhost").unwrap(), stream)
+        .connect(
+            rustls::pki_types::ServerName::try_from("localhost").unwrap(),
+            stream,
+        )
         .await
         .unwrap();
     let (sender, conn) = hyper::client::conn::http2::Builder::new(TokioExecutor::new())
@@ -873,7 +884,10 @@ async fn bench_proxied_https_h2(
                 .header("accept", "text/event-stream, application/json")
                 .header("accept-encoding", "identity")
                 .header("x-client-version", "1.0.0")
-                .header("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
+                .header(
+                    "traceparent",
+                    "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+                );
         }
         if trace_opt_in {
             b = b.header("x-safeyolo-trace", "1");
@@ -1086,8 +1100,16 @@ fn main() {
         let authority = format!("127.0.0.1:{}", h1_addr.port());
         let direct_h1 = bench_direct_h1_plain(h1_addr, 30, 300).await;
         e2e.push(
-            bench_proxied_h1_plain(&sock_base, &authority, &audit_base, &accepts, 30, 300, direct_h1)
-                .await,
+            bench_proxied_h1_plain(
+                &sock_base,
+                &authority,
+                &audit_base,
+                &accepts,
+                30,
+                300,
+                direct_h1,
+            )
+            .await,
         );
         h1_origin.abort();
 

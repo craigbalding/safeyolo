@@ -5544,16 +5544,17 @@ where
                 if let Some(live) = &live {
                     live.send_started();
                 }
-                let response = guard
-                    .sender_mut()
-                    .send_request(request)
-                    .await
-                    .inspect_err(|error| {
-                        recording.failure("http_send_or_headers", "http_error", None);
-                        if let Some(network) = &sender_network {
-                            network.http_error(error);
-                        }
-                    })?;
+                let response =
+                    guard
+                        .sender_mut()
+                        .send_request(request)
+                        .await
+                        .inspect_err(|error| {
+                            recording.failure("http_send_or_headers", "http_error", None);
+                            if let Some(network) = &sender_network {
+                                network.http_error(error);
+                            }
+                        })?;
                 let driver = completion.clone().observe();
                 let connection = HttpTask {
                     task: upgrades.spawn(async move {
