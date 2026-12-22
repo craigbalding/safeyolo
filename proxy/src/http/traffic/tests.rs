@@ -456,12 +456,16 @@ async fn metrics_count_reached_hooks_and_classify_upstream_statuses() {
             )
         })
         .collect();
-    assert_eq!(
-        rows.iter()
-            .filter(|row| row["event"] == "traffic.request")
-            .count(),
-        6
-    );
+    let starts: Vec<_> = rows
+        .iter()
+        .filter(|row| row["event"] == "traffic.request")
+        .collect();
+    // Pre-egress durability records every start before completed-body decoding.
+    assert_eq!(starts.len(), 7);
+    for start in starts {
+        assert_eq!(start["details"]["phase"], "start");
+        assert!(start["details"]["size"].is_null());
+    }
     assert_eq!(
         rows.iter()
             .filter(|row| row["event"] == "traffic.response")

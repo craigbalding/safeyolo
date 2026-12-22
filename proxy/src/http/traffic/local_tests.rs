@@ -412,7 +412,14 @@ async fn circuit_request_exception_skips_later_request_hooks_but_allows_response
         assert_eq!(recorder["recorded"], if invalid { 0 } else { 1 });
         proxy.shutdown().await;
         let rows = events(directory.path());
-        assert_eq!(rows.len(), if invalid { 4 } else { 7 });
+        assert_eq!(rows.len(), if invalid { 5 } else { 7 });
+        let starts: Vec<_> = rows
+            .iter()
+            .filter(|row| row["event"] == "traffic.request")
+            .collect();
+        assert_eq!(starts.len(), 1);
+        assert_eq!(starts[0]["details"]["phase"], "start");
+        assert!(starts[0]["details"]["size"].is_null());
         let transitions: Vec<_> = rows
             .iter()
             .filter(|row| row["event"] == "ops.circuit_breaker.reopen")

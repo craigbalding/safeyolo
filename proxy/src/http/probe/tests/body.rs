@@ -21,6 +21,16 @@ fn logger(fixture: &Fixture) -> Value {
         .json()
         .unwrap()
 }
+fn assert_durable_request_start(audit: &[Value]) {
+    let starts: Vec<_> = audit
+        .iter()
+        .filter(|row| row["event"] == "traffic.request")
+        .collect();
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0]["details"]["phase"], "start");
+    assert!(starts[0]["details"]["size"].is_null());
+    assert!(starts[0]["request_id"].is_string());
+}
 fn memory(fixture: &Fixture) -> Value {
     fixture
         .runtime
@@ -183,12 +193,7 @@ async fn chunked_small_body_applies_once_only_after_terminal() {
         contexts[1]["details"]["response_body_snippet"],
         std::str::from_utf8(body(&reply)).unwrap()
     );
-    let requests: Vec<_> = audit
-        .iter()
-        .filter(|r| r["event"] == "traffic.request")
-        .collect();
-    assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0]["details"]["size"], 10);
+    assert_durable_request_start(&audit);
     let closed: Vec<_> = audit
         .iter()
         .filter(|r| r["event"] == "ops.memory.conn_closed")
@@ -253,9 +258,10 @@ async fn chunked_crossing_existing_threshold_refuses_without_terminal_or_drain()
             .count(),
         1
     );
+    assert_durable_request_start(&audit);
     assert!(!audit.iter().any(|r| matches!(
         r["event"].as_str(),
-        Some("security.test_context" | "traffic.request" | "traffic.response")
+        Some("security.test_context" | "traffic.response")
     )));
 }
 
@@ -356,11 +362,8 @@ async fn reached_logger_configuration_error_cannot_publish_sink_success() {
             .count(),
         1
     );
-    assert!(
-        !audit
-            .iter()
-            .any(|r| r["event"] == "traffic.request" || r["event"] == "traffic.response")
-    );
+    assert_durable_request_start(&audit);
+    assert!(!audit.iter().any(|r| r["event"] == "traffic.response"));
     assert_eq!(
         audit
             .iter()
@@ -414,11 +417,7 @@ async fn contained_memory_decode_error_preserves_later_valid_hooks() {
             .count(),
         2
     );
-    let request = audit
-        .iter()
-        .find(|r| r["event"] == "traffic.request")
-        .unwrap();
-    assert_eq!(request["details"]["size"], payload.len());
+    assert_durable_request_start(&audit);
     let closed = audit
         .iter()
         .find(|r| r["event"] == "ops.memory.conn_closed")
