@@ -1,0 +1,6 @@
+#!/safeyolo/.investigator investigate
+"""Compatibility for guests whose installed guide still calls this through Python."""
+import os
+import sys
+
+os.execv("/safeyolo/.investigator", ["/safeyolo/.investigator", "investigate", __file__, *sys.argv[1:]])

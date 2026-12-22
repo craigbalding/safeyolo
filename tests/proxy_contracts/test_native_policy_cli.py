@@ -547,7 +547,7 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
         # removed. Cover installation/startup failures too; retain diagnostics
         # and artifact identity sidecars, not repeated executable copies.
         if platform_assets is None:
-            for binary in (*HOST_BINARIES, "tmux", "watch-backlog-factory"):
+            for binary in (*HOST_BINARIES, "safeyolo-troubleshoot", "tmux", "watch-backlog-factory"):
                 (root / "bin" / binary).unlink(missing_ok=True)
             (root / "libexec/tmux").unlink(missing_ok=True)
         # Proxy-only fixtures have no guest that could still use these bytes.

@@ -723,7 +723,7 @@ def test_linux_input_retention_requires_successful_producers_after_test_failure(
     guest_build = producers["linux_guest_inputs"]
     assert (
         "scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked "
-        "--bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy"
+        "--bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy --bin safeyolo-troubleshoot"
     ) in host_build["run"]
     assert "pytest" not in host_build["run"]
     assert guest_build["env"]["REQUIRE_HOST_BUNDLE"] == "${{ needs.native-changes.outputs.rust }}"

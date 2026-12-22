@@ -64,6 +64,7 @@ pub(super) fn owner(handler: Handler) -> Owner {
         | Stop
         | Status
         | Doctor
+        | Troubleshoot
         | AgentLifecycleConfigure
         | AgentLifecycleStatus
         | AgentLifecyclePause

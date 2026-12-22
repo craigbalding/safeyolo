@@ -1678,7 +1678,7 @@ jobs:
             --compiler "$(rustc -vV)" --profile production \
             --target "$(rustc -vV | sed -n 's/^host: //p')" \
             -- bash -ec '
-              scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy
+              scripts/cargo_with_space.sh build --release --manifest-path proxy/Cargo.toml --locked --bin safeyolo --bin safeyolo-coord --bin safeyolo-proxy --bin safeyolo-troubleshoot
               cp proxy/target/release/safeyolo "$RUNNER_TEMP/review-evidence/safeyolo"
             '
 
@@ -1736,6 +1736,7 @@ jobs:
             proxy/target/release/safeyolo
             proxy/target/release/safeyolo-coord
             proxy/target/release/safeyolo-proxy
+            proxy/target/release/safeyolo-troubleshoot
           retention-days: 7
           if-no-files-found: error
 
@@ -2650,7 +2651,7 @@ jobs:
       - name: Restore Linux executable permissions
         if: needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true'
         run: |
-          for binary in proxy/target/release/safeyolo proxy/target/release/safeyolo-coord proxy/target/release/safeyolo-proxy guest/command/target/release/safeyolo-guest guest/command/target/release/safeyolo-coord; do
+          for binary in proxy/target/release/safeyolo proxy/target/release/safeyolo-coord proxy/target/release/safeyolo-proxy proxy/target/release/safeyolo-troubleshoot guest/command/target/release/safeyolo-guest guest/command/target/release/safeyolo-coord; do
             if [ -f "$binary" ]; then chmod +x "$binary"; fi
           done
 
@@ -2806,7 +2807,7 @@ jobs:
         id: linux_host_inputs
         shell: bash
         run: |
-          chmod +x proxy/target/release/safeyolo proxy/target/release/safeyolo-coord proxy/target/release/safeyolo-proxy
+          chmod +x proxy/target/release/safeyolo proxy/target/release/safeyolo-coord proxy/target/release/safeyolo-proxy proxy/target/release/safeyolo-troubleshoot
           chmod +x guest/command/target/release/safeyolo-guest guest/command/target/release/safeyolo-coord
           chmod +x "$RUNNER_TEMP/gvisor-runtime/runsc" "$RUNNER_TEMP/gvisor-runtime/gvisor-bin/"*
           (cd "$RUNNER_TEMP/gvisor-runtime"; sha256sum --check --strict SHA256SUMS)
@@ -3025,7 +3026,7 @@ jobs:
 
       - name: Restore Linux executable permissions
         run: |
-          chmod +x proxy/target/release/safeyolo proxy/target/release/safeyolo-coord proxy/target/release/safeyolo-proxy
+          chmod +x proxy/target/release/safeyolo proxy/target/release/safeyolo-coord proxy/target/release/safeyolo-proxy proxy/target/release/safeyolo-troubleshoot
           chmod +x guest/command/target/release/safeyolo-guest guest/command/target/release/safeyolo-coord
 
       - name: Test native desktop and approval process contracts

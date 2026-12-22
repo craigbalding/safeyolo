@@ -7757,6 +7757,21 @@
       ]
     },
     {
+      "path": "troubleshoot",
+      "args": "AGENT",
+      "purpose": "Investigate this instance with a running agent.",
+      "options": [],
+      "aliases": [],
+      "example": "troubleshoot adviser",
+      "json": true,
+      "handler": "Troubleshoot",
+      "positionals": [
+        1,
+        1
+      ],
+      "effects": "Let a running agent investigate instance-wide operational state. Describe the failure in its existing chat. Press Ctrl-C to close. Use safeyolo-troubleshoot if the main CLI cannot start."
+    },
+    {
       "path": "diagnose",
       "args": "[--agent NAME] [--json]",
       "purpose": "Check saved policy and audit availability for the selected instance.",

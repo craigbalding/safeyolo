@@ -502,7 +502,9 @@ pub(crate) async fn stage_with_policy(
         )
         .into());
     }
-    staged
+    let staged = staged?;
+    crate::host_commands::clear_troubleshooting_sessions(&share, &status, run_id)?;
+    Ok(staged)
 }
 
 #[cfg(target_os = "linux")]

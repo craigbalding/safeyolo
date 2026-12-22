@@ -421,23 +421,24 @@ fn scan(source: &str) -> Vec<(usize, String)> {
     check.findings
 }
 
-fn walk(path: &Path, issues: &mut Vec<String>) {
+fn walk(root: &Path, path: &Path, issues: &mut Vec<String>) {
     for entry in fs::read_dir(path).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
             if !matches!(path.file_name().unwrap().to_str(), Some("tests" | "target")) {
-                walk(&path, issues);
+                walk(root, &path, issues);
             }
         } else if path.extension().is_some_and(|ext| ext == "rs") {
-            let source = fs::read_to_string(&path).unwrap();
+            let relative = path.strip_prefix(root).unwrap();
             // The operator contract owns safeyolo. Other executables have their own interfaces.
-            if path.components().any(|c| c.as_os_str() == "bin")
-                && !path
+            if let Ok(in_bin) = relative.strip_prefix("bin")
+                && !in_bin
                     .components()
                     .any(|c| c.as_os_str() == "safeyolo" || c.as_os_str() == "safeyolo.rs")
             {
                 continue;
             }
+            let source = fs::read_to_string(&path).unwrap();
             for (line, message) in scan(&source) {
                 issues.push(format!("{}:{line}: {message}", path.display()));
             }
@@ -448,10 +449,8 @@ fn walk(path: &Path, issues: &mut Vec<String>) {
 #[test]
 fn operator_help_comes_from_the_contract() {
     let mut issues = Vec::new();
-    walk(
-        Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(),
-        &mut issues,
-    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    walk(root, root, &mut issues);
     assert!(issues.is_empty(), "{}", issues.join("\n"));
 }
 

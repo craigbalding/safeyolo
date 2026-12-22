@@ -60,6 +60,10 @@ supersede training-data guesses.
 
 Triggers include, non-exhaustively:
 
+- An operator reporting a SafeYOLO command or instance failure, even in plain
+  language such as “I can’t list approvals.” Use the `safeyolo` skill to
+  check for an open investigation or help the operator open one.
+
 - SafeYOLO blocks: `X-Blocked-By`, HTTP 403 / 428 / 429 / 503 / 508 from a
   request that would normally succeed, `wait_for_approval`, `type:` /
   `action:` / `reflection:` JSON block bodies.
