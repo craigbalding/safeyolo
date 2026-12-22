@@ -4,7 +4,26 @@ use crate::{Error, approvals::pending};
 use serde_json::{Value, json};
 pub(super) const PAGE_SIZE: u32 = 100;
 
-const ROOTS: &[&str] = &["proxy/process", "agents", "policy/support", "approvals"];
+const ROOTS: &[&str] = &[
+    "proxy/process",
+    "agents",
+    "policy/support",
+    "approvals",
+    "activity",
+    "flows",
+];
+
+pub(super) fn request_id(id: &str) -> bool {
+    crate::agent_api::valid_request_id(id) && !id.ends_with('\n')
+}
+
+pub(super) fn request_links(id: &str) -> Vec<String> {
+    vec![
+        format!("approvals/{id}"),
+        format!("activity/{id}"),
+        format!("flows/{id}"),
+    ]
+}
 
 pub(super) fn hex_identity(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -37,11 +56,34 @@ fn recorded_approvals(
         if let Some(id) = row["approval_id"].as_str() {
             row["reference"] = json!(format!("approvals/{id}"));
         }
-        let mut links = Vec::new();
+        // Equivalent submissions can have a different request ID from the
+        // original row. Follow the request the agent actually asked about.
+        let request = key
+            .filter(|id| request_id(id))
+            .or_else(|| row["request_id"].as_str());
+        let mut links = request
+            .filter(|id| request_id(id))
+            .map(request_links)
+            .unwrap_or_default();
         if let Some(id) = row["agent_id"].as_str() {
             links.push(format!("agents/{id}"));
         }
         row["references"] = json!(links);
+    }
+    Ok((json!(rows), next))
+}
+
+fn recorded_flows(
+    config: &crate::Config,
+    key: Option<&str>,
+    after: i64,
+) -> Result<(Value, Option<i64>), Error> {
+    let (mut rows, next) =
+        crate::flow_store::recorded_metadata(&config.flow_store_db_path, key, after, PAGE_SIZE)?;
+    for row in &mut rows {
+        if let Some(id) = row["request_id"].as_str() {
+            row["references"] = json!(request_links(id));
+        }
     }
     Ok((json!(rows), next))
 }
@@ -53,7 +95,9 @@ async fn read(reference: &str) -> Result<Value, Error> {
     let (source, key) = path.split_once('/').unwrap_or((path, ""));
     let selected = (!key.is_empty()).then_some(key);
     let config = || crate::native_config::read(&host_platform::config_path());
-    if cursor.is_some() && !(source == "approvals" && key.is_empty()) {
+    if cursor.is_some()
+        && !(source == "activity" || (matches!(source, "approvals" | "flows") && key.is_empty()))
+    {
         return Ok(unknown());
     }
     let after = || -> Result<i64, Error> { Ok(cursor.unwrap_or("0").parse::<u64>()?.try_into()?) };
@@ -97,7 +141,14 @@ async fn read(reference: &str) -> Result<Value, Error> {
                     if !observed_id.is_some_and(hex_identity) {
                         runtime["run_id"] = Value::Null;
                     }
-                    let links = vec![format!("agents/{id}/coord"), "policy/support".into()];
+                    let mut links = vec![
+                        format!("agents/{id}/coord"),
+                        format!("activity/{id}"),
+                        "policy/support".into(),
+                    ];
+                    if let Some(id) = launch["launch_id"].as_str() {
+                        links.push(format!("activity/{id}"));
+                    }
                     let data = json!({
                         "name":agent.name, "agent_id":id,
                         "runtime":runtime,
@@ -117,6 +168,22 @@ async fn read(reference: &str) -> Result<Value, Error> {
             let (rows, more) = recorded_approvals(&config()?, selected, after()?)?;
             next = more.map(|id| id.to_string());
             ("recorded", rows)
+        }
+        ("activity", _)
+            if selected.is_none_or(|id| {
+                request_id(id)
+                    || safeyolo_host_executor::valid_agent_id(id)
+                    || crate::host_lifecycle::valid_launch_id(id)
+            }) =>
+        {
+            let (rows, more) = super::activity::page(&config()?, selected, cursor)?;
+            next = more;
+            ("retained", rows)
+        }
+        ("flows", _) if selected.is_none_or(request_id) => {
+            let (rows, more) = recorded_flows(&config()?, selected, after()?)?;
+            next = more.map(|id| id.to_string());
+            ("retained", rows)
         }
         _ => return Ok(unknown()),
     };
@@ -145,5 +212,9 @@ pub(super) async fn answer(query: &str) -> Value {
 }
 
 #[cfg(test)]
-#[path = "inventory_tests.rs"]
+#[path = "state_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "inventory_tests.rs"]
+mod inventory_tests;

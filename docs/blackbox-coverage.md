@@ -4488,6 +4488,7 @@ Harness, presentation, reporting or diagnostic behavior; no additional BB contro
 - [`tests/proxy_contracts/test_doctor_cli.py`](../tests/proxy_contracts/test_doctor_cli.py)
 - [`tests/proxy_contracts/test_native_human_cli.py`](../tests/proxy_contracts/test_native_human_cli.py)
 - [`tests/proxy_contracts/test_native_help.py`](../tests/proxy_contracts/test_native_help.py)
+- [`tests/proxy_contracts/test_native_troubleshoot.py`](../tests/proxy_contracts/test_native_troubleshoot.py)
 
 Host CLI selection, ingress reload, lab recovery and ephemeral-instance process cleanup. These tests do not create an agent sandbox or assert an additional BB control.
 
