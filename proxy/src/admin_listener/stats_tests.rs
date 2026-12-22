@@ -455,6 +455,7 @@ async fn resources_command_entry_reports_measurements_and_read_failures() {
     const BEGIN: &str = "[resources command output]\n";
     const END: &str = "[resources command end]";
     if let Some(config) = std::env::var_os(CONFIG) {
+        safeyolo_operator_output::install();
         let args: Vec<String> = serde_json::from_str(&std::env::var(ARGS).unwrap()).unwrap();
         println!("{BEGIN}");
         let result = crate::operator_commands::run(Path::new(&config), &args).await;

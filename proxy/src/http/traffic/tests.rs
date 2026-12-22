@@ -1675,6 +1675,7 @@ async fn latency_separates_upstream_headers_and_buffered_body_from_proxy_work() 
         timeout(LIMIT, peer).await.unwrap().unwrap();
         assert_eq!(runtime.active_requests.snapshot(10)["count"], 0);
         let latency = runtime.proxy_latency.json();
+        println!("latency with durable_start={durable_start}: {latency}");
         for stage in ["request_overhead", "upstream_ttfb", "response_overhead"] {
             assert_eq!(latency[stage]["count"], 1, "{stage}: {latency}");
         }
@@ -1701,7 +1702,22 @@ async fn latency_separates_upstream_headers_and_buffered_body_from_proxy_work() 
             rows.iter()
                 .filter(|row| row["event"] == "traffic.flow")
                 .count(),
-            usize::from(!durable_start)
+            1,
+            "terminal flow with durable_start={durable_start}: {rows:?}"
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| {
+                    row["event"] == "traffic.request" && row["details"]["phase"] == "start"
+                })
+                .count(),
+            usize::from(durable_start),
+            "durable request start: {rows:?}"
+        );
+        assert_eq!(
+            rows.iter().any(|row| row["event"] == "traffic.response"),
+            durable_start,
+            "verbose response record: {rows:?}"
         );
     }
 }
