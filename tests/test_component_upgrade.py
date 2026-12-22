@@ -86,7 +86,7 @@ def host_pair(tmp_path, tmp_path_factory, monkeypatch, request, host_pair_templa
         source_revision = inputs[5]
         revision = "b" * 40
         (second / "package-info").write_text(metadata.replace(source_revision, revision))
-        for name in ("safeyolo", "safeyolo-proxy", "safeyolo-coord"):
+        for name in ("safeyolo", "safeyolo-proxy", "safeyolo-coord", "safeyolo-troubleshoot"):
             executable(second / "bin" / name, f"{name} 0.1.0 commit={revision} profile={profile}")
         for name in ("safeyolo-guest", "safeyolo-coord"):
             path = second / "assets/guest" / name
