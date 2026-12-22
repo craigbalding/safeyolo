@@ -9,6 +9,78 @@ use tokio::{
 
 const LIMIT: Duration = Duration::from_secs(5);
 
+#[tokio::test]
+async fn production_connection_events_queue_directly_encoded_records() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("audit.jsonl");
+    let writer = Arc::new(audit::Writer::new(path.clone(), audit::Settings::default()));
+    let events = ConnectionEvents::new(
+        &config(directory.path()),
+        "runtime-1",
+        writer.clone(),
+        &crate::metrics::Metrics::new(|| 0.0),
+    )
+    .unwrap();
+    let identity = ConnectionIdentity {
+        agent_id: "alice".into(),
+        authorization_principal: None,
+        policy_checks: Vec::new(),
+        run: None,
+        connection_id: "C1".into(),
+        source_id: None,
+        ingress_binding: None,
+    };
+    let lock =
+        safeyolo_audit_log::host_state_lock(&path.with_extension("jsonl.lock"), false).unwrap();
+    writer
+        .emit(audit::Event::new(
+            "ops.encoding_blocker",
+            audit::Kind::Ops,
+            audit::Severity::Low,
+            "owned test",
+        ))
+        .unwrap();
+    timeout(LIMIT, async {
+        while writer.resources()["queued_records"] != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut event = audit::Event::new(
+        "traffic.flow",
+        audit::Kind::Traffic,
+        audit::Severity::Low,
+        "Production flow",
+    );
+    event.request_id = Some("F1".into());
+    events.emit(
+        &identity,
+        event,
+        json!({"client_connection_id":"C1", "prepared_status":200, "upstream_status":200}),
+    );
+    // Encoded records account for their JSON string bytes. Legacy records
+    // account for CircuitValue containers and have a different size.
+    let queued = writer.resources();
+    assert_eq!(queued["queued_records"], 1);
+    let bytes = queued["queued_owned_bytes_estimate"].as_u64().unwrap();
+    drop(lock);
+    assert!(writer.wait_for_drain(LIMIT).unwrap());
+    assert!(writer.shutdown(LIMIT).unwrap());
+    let lines = std::fs::read_to_string(path).unwrap();
+    let line = lines
+        .lines()
+        .find(|line| line.contains("traffic.flow"))
+        .unwrap();
+    assert_eq!(
+        bytes,
+        line.len() as u64,
+        "the production producer must select direct JSON"
+    );
+    let row = audit::parse_record(line).unwrap();
+    assert_eq!(row["details"]["attribution"]["evidence_owner"], "alice");
+}
+
 pub(crate) fn config(directory: &Path) -> Config {
     let policy = directory.join("policy.json");
     std::fs::write(

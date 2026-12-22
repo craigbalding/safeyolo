@@ -66,6 +66,7 @@ pub(super) struct Recording {
     state: Mutex<State>,
     connections: Mutex<Option<crate::connection_events::Flow>>,
     pub(super) progress: std::sync::OnceLock<Arc<super::response_progress::Progress>>,
+    active: Mutex<Option<crate::active_requests::ActiveRequestGuard>>,
 }
 
 /// The service future owns this guard until a connection driver takes over.
@@ -92,11 +93,36 @@ impl Recording {
             enabled_exchange,
             connections: Mutex::new(None),
             progress: Default::default(),
+            active: Mutex::new(None),
             state: Mutex::new(State {
                 record: Some(Record::default()),
                 deferred: false,
             }),
         })
+    }
+
+    pub(super) fn track_active(&self, guard: crate::active_requests::ActiveRequestGuard) {
+        *self.active.lock().unwrap_or_else(|e| e.into_inner()) = Some(guard);
+    }
+
+    pub(super) fn active_stage(&self, stage: &'static str) {
+        if let Some(guard) = self
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            guard.set_stage(stage);
+        }
+    }
+
+    pub(super) fn response_body(self: &Arc<Self>, body: super::Body) -> super::Body {
+        use http_body_util::BodyExt;
+        RecordedBody {
+            body,
+            _recording: self.clone(),
+        }
+        .boxed()
     }
 
     pub(super) fn observe_connections(&self, runtime: &crate::Runtime) {
@@ -573,6 +599,41 @@ impl Recording {
             request_body,
             response_body,
         }))
+    }
+}
+
+impl Drop for Recording {
+    fn drop(&mut self) {
+        if let Some(progress) = self.progress.get() {
+            self.with_flow(|flow| flow.response_progress = Some(progress.terminal_details()));
+        }
+    }
+}
+
+/// Keep the existing exchange owner through downstream EOF, error or release.
+/// Drop the nested body first so its terminal counters reach the flow record.
+struct RecordedBody {
+    body: super::Body,
+    _recording: Arc<Recording>,
+}
+
+impl hyper::body::Body for RecordedBody {
+    type Data = bytes::Bytes;
+    type Error = super::Error;
+
+    fn poll_frame(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<Self::Data>, Self::Error>>> {
+        let this = self.get_mut();
+        std::pin::Pin::new(&mut this.body).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.body.size_hint()
     }
 }
 

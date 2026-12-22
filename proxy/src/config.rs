@@ -165,6 +165,8 @@ pub struct Config {
     /// Opt-in pre-egress request logging (`traffic.request`) for environments
     /// that require durable audit records before forwarding begins. By default,
     /// healthy requests emit one consolidated completion record (`traffic.flow`).
+    /// Request starts are synced even for quiet hosts. An unavailable audit
+    /// sink prevents forwarding in this mode; the default remains asynchronous.
     #[serde(default)]
     pub audit_log_request_start: bool,
     /// Deserialize old generated settings without retaining or using a path.

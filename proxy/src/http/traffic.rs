@@ -39,6 +39,7 @@ pub(super) struct Traffic {
     identity: ConnectionIdentity,
     prompt_content: crate::prompt_injection::Content,
     model_request: AtomicBool,
+    durable_start: AtomicBool,
     observation: Option<Arc<crate::observations::Application>>,
 }
 
@@ -87,6 +88,7 @@ impl Traffic {
             identity: identity.clone(),
             prompt_content: crate::prompt_injection::Content::from_headers(request.headers()),
             model_request: AtomicBool::new(false),
+            durable_start: AtomicBool::new(false),
             observation: request
                 .extensions()
                 .get::<Arc<crate::observations::Application>>()
@@ -259,6 +261,24 @@ impl Traffic {
         }
     }
 
+    pub(super) async fn persist_request_start(
+        &self,
+        runtime: &crate::Runtime,
+    ) -> Result<(), super::Error> {
+        if !runtime.config.audit_log_request_start || self.durable_start.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let event = {
+            let hooks = self.hooks.lock().unwrap_or_else(|e| e.into_inner());
+            // The request ID and trusted attribution exist before the body is
+            // read. Use the same producer as ordinary request logging.
+            logger::request_start_event(&hooks.exchange, &self.request_facts(Some(0.0)))?
+        };
+        runtime.audit.emit_durable(event).await?;
+        self.durable_start.store(true, Ordering::Release);
+        Ok(())
+    }
+
     pub(super) fn request(&self, decoded_size: impl FnOnce() -> Result<u64, Error>) -> bool {
         let mut hooks = self.hooks.lock().unwrap_or_else(|error| error.into_inner());
         if hooks.requested {
@@ -276,7 +296,7 @@ impl Traffic {
             &facts,
             decoded_size,
             &runtime.audit,
-            runtime.config.audit_log_request_start,
+            runtime.config.audit_log_request_start && !self.durable_start.load(Ordering::Acquire),
         );
         if let Err(error) = logged {
             return report(Err(error));

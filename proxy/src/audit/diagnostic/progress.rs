@@ -72,6 +72,8 @@ pub(super) fn evaluate(rows: &[&Value], mut conflict: bool) -> Option<Value> {
         }
     }
     // The audit reader can visit rotated files in reverse order.
+    let consolidated = flow.filter(|row| row["phase"] == "terminal");
+    let end = end.or(consolidated);
     let row = end.or(waiting)?;
     if let (Some(first), Some(last)) = (waiting, end) {
         conflict |= ["elapsed_ms", "upstream_body_bytes", "downstream_body_bytes"]

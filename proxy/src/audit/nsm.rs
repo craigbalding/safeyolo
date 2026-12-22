@@ -235,6 +235,8 @@ struct Flow {
     _ms: Option<f64>,
     #[serde(default, rename = "response_bytes")]
     _response_bytes: Option<u64>,
+    #[serde(default)]
+    response_progress: Option<ResponseProgress>,
 }
 
 fn http_status(status: Option<u16>) -> bool {
@@ -459,6 +461,15 @@ pub(super) fn validate(record: &Value) -> Result<()> {
                 )
                 && http_status(flow.upstream_status)
                 && http_status(flow.prepared_status)
+                && flow.response_progress.as_ref().is_none_or(|progress| {
+                    progress.valid()
+                        && progress.phase == "terminal"
+                        && progress.instance_id == flow.instance_id
+                        && progress.runtime_id == flow.runtime_id
+                        && progress.client_connection_id == flow.client_connection_id
+                        && Some(progress.upstream_status) == flow.upstream_status
+                        && progress.prepared_status == flow.prepared_status
+                })
                 && flow.first_failure.is_none_or(|failure| {
                     failure.component == "proxy"
                         && http_status(failure.hop_status)

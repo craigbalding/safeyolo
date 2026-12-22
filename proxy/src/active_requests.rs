@@ -146,7 +146,13 @@ mod tests {
     fn tracks_stage_transitions_and_clears_on_drop() {
         let active = Arc::new(ActiveRequests::default());
         assert_eq!(active.snapshot(10)["count"], 0);
-        let guard = active.track("req-1", Some("alice"), "POST", "api.example.invalid", "policy");
+        let guard = active.track(
+            "req-1",
+            Some("alice"),
+            "POST",
+            "api.example.invalid",
+            "policy",
+        );
         assert_eq!(active.snapshot(10)["count"], 1);
         assert_eq!(active.snapshot(10)["requests"][0]["stage"], "policy");
         guard.set_stage("upstream_wait");

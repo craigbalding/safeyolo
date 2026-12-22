@@ -722,7 +722,7 @@ pub(crate) struct Flow {
     pub(crate) method: Option<String>,
     pub(crate) host: Option<String>,
     pub(crate) path: Option<String>,
-    pub(crate) response_bytes: Option<u64>,
+    pub(crate) response_progress: Option<Value>,
     started: std::time::Instant,
     first_failure: Option<Value>,
 }
@@ -745,7 +745,7 @@ impl Flow {
             method: None,
             host: None,
             path: None,
-            response_bytes: None,
+            response_progress: None,
             started: std::time::Instant::now(),
             first_failure: None,
         })
@@ -799,8 +799,9 @@ impl Drop for Flow {
         if let Some(path) = &self.path {
             details["path"] = json!(path);
         }
-        if let Some(bytes) = self.response_bytes {
-            details["response_bytes"] = json!(bytes);
+        if let Some(progress) = &self.response_progress {
+            details["response_bytes"] = progress["upstream_body_bytes"].clone();
+            details["response_progress"] = progress.clone();
         }
         self.events.emit(&self.identity, event, details);
     }

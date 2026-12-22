@@ -88,10 +88,18 @@ impl Progress {
         ObservedBody::wrap(self, body, false)
     }
 
-    fn snapshot(&self, phase: &'static str) {
+    pub(super) fn terminal_details(&self) -> serde_json::Value {
+        let scope = self.events.request_scope(&self.identity);
+        let mut details = self.details("terminal");
+        details["instance_id"] = json!(scope.instance_id);
+        details["runtime_id"] = json!(scope.runtime_id);
+        details
+    }
+
+    fn details(&self, phase: &'static str) -> serde_json::Value {
         let s = self.state();
         let elapsed = self.started.elapsed().as_millis() as u64;
-        let details = json!({
+        json!({
             "phase":phase, "client_connection_id":self.identity.connection_id,
             "upstream_status":self.upstream_status, "prepared_status":s.prepared_status,
             "headers_unix_ms":self.headers_unix_ms, "first_data_ms":s.first_ms, "last_data_ms":s.last_ms,
@@ -99,8 +107,10 @@ impl Progress {
             "upstream_body_bytes":s.upstream_bytes, "downstream_body_bytes":s.downstream_bytes,
             "upstream_protocol":match s.protocol {Some(true)=>"complete",Some(false)=>"aborted",None=>"unconfirmed"},
             "downstream_body":s.downstream.unwrap_or("unobserved"), "client_receipt":"unknown",
-        });
-        drop(s);
+        })
+    }
+
+    fn snapshot(&self, phase: &'static str) {
         let event = self.identity.request_event(
             "traffic.response_progress",
             audit::Kind::Traffic,
@@ -108,7 +118,7 @@ impl Progress {
             "HTTP response body progress",
             serde_json::Value::Object(Default::default()),
         );
-        self.events.emit(&self.identity, event, details);
+        self.events.emit(&self.identity, event, self.details(phase));
     }
 }
 

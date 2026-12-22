@@ -283,11 +283,7 @@ impl RequestLogger {
                 state.stats.responses_total += 1;
             }
         }
-        if !emit_healthy
-            && blocked.is_none()
-            && status < 400
-            && !response.attribution_quarantined
-        {
+        if !emit_healthy && blocked.is_none() && status < 400 && !response.attribution_quarantined {
             return Ok(());
         }
         let duration = duration(response.start_time, response.now);
@@ -347,6 +343,36 @@ fn emit(writer: &Writer, event: Event) -> Result<(), Error> {
         .emit(event)
         .map(|_| ())
         .map_err(|_| Error(ErrorKind::Audit))
+}
+
+/// A pre-egress record cannot claim a decoded size for an unread body.
+pub(crate) fn request_start_event(
+    exchange: &Exchange,
+    request: &Request<'_>,
+) -> Result<Event, Error> {
+    let parsed = request.parsed?;
+    let mut event = event(
+        exchange,
+        request,
+        parsed,
+        "traffic.request",
+        Kind::Traffic,
+        Severity::Low,
+        format!(
+            "{} {}{}",
+            request.method,
+            sanitize(parsed.host),
+            sanitize(parsed.path)
+        ),
+    );
+    event.details = object([
+        ("phase", text("start")),
+        ("method", text(request.method)),
+        ("path", text(parsed.path)),
+        ("size", C::Other(Value::Null)),
+        ("client", request.client.map_or(C::Other(Value::Null), text)),
+    ]);
+    Ok(event)
 }
 fn event(
     exchange: &Exchange,

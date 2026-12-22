@@ -919,7 +919,11 @@ impl Runtime {
                 h2.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
                 Arc::new(h2)
             });
-            let upstream_h1 = Arc::new(http::upstream_h1::Pool::new());
+            let upstream_h1 = Arc::new(
+                previous.map_or_else(http::upstream_h1::Pool::new, |runtime| {
+                    http::upstream_h1::Pool::after_reload(&runtime.upstream_h1)
+                }),
+            );
             if previous.is_none()
                 && let Some(path) = circuit_runtime::state_path(&config)
             {
@@ -1110,7 +1114,7 @@ fn prepare_policy_runtime(previous: &Runtime, policy: policy::Policy) -> Result<
         config,
         operator_modes,
         scanner,
-        upstream_h1: Arc::new(http::upstream_h1::Pool::new()),
+        upstream_h1: Arc::new(http::upstream_h1::Pool::after_reload(&previous.upstream_h1)),
         ..previous.clone()
     })
 }
@@ -1598,7 +1602,7 @@ pub(crate) fn activate_registered_task(
     let runtime = Arc::new(Runtime {
         policy: Some(Arc::new(candidate)),
         credential_guard: Some(credential_guard),
-        upstream_h1: Arc::new(http::upstream_h1::Pool::new()),
+        upstream_h1: Arc::new(http::upstream_h1::Pool::after_reload(&current.upstream_h1)),
         ..current.as_ref().clone()
     });
     runtime
@@ -1637,7 +1641,7 @@ pub(crate) fn resume_host_task(
     let runtime = Arc::new(Runtime {
         policy: Some(Arc::new(candidate)),
         credential_guard: Some(credential_guard),
-        upstream_h1: Arc::new(http::upstream_h1::Pool::new()),
+        upstream_h1: Arc::new(http::upstream_h1::Pool::after_reload(&current.upstream_h1)),
         ..current.as_ref().clone()
     });
     runtime.configure_declarations()?;
@@ -1681,7 +1685,7 @@ pub(crate) fn clear_registered_task(
     let runtime = Arc::new(Runtime {
         policy: Some(Arc::new(candidate)),
         credential_guard: Some(credential_guard),
-        upstream_h1: Arc::new(http::upstream_h1::Pool::new()),
+        upstream_h1: Arc::new(http::upstream_h1::Pool::after_reload(&current.upstream_h1)),
         ..current.as_ref().clone()
     });
     runtime
@@ -2995,12 +2999,15 @@ impl Proxy {
                 eprintln!("listener shutdown failed: {error}");
             }
         }
-        // Clear again in case an in-flight request returned an idle socket while draining.
-        self.runtime
+        // Include sockets returned during drain and drivers from retained
+        // pre-reload runtimes. Await their destructors before audit admission closes.
+        let upstream_h1 = self
+            .runtime
             .read()
             .unwrap_or_else(|error| error.into_inner())
             .upstream_h1
-            .clear();
+            .clone();
+        upstream_h1.shutdown().await;
         if let Some(capture) = self.capture.take() {
             capture.stop().await;
         }

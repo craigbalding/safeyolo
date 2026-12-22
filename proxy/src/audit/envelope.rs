@@ -183,40 +183,36 @@ impl Event {
         ))
     }
 
-    /// Fast direct JSON serialization path when `details`, `approval.scope_hint`,
-    /// and `attribution.provenance` are plain `serde_json::Value::Object`s (or empty)
-    /// without Python `CircuitValue::Temporal` or `BigInt` operands.
+    /// Encode ordinary producer objects directly. Typed temporal operands keep
+    /// the model-normalization path and its validation.
     fn try_fast_record(
         &self,
         now: OffsetDateTime,
         named_controls: bool,
     ) -> Option<Result<Zeroizing<String>>> {
-        let is_plain_object = |value: &CircuitValue| match value {
-            CircuitValue::Other(Value::Object(_)) => true,
-            CircuitValue::Object(map) => map.is_empty(),
-            _ => false,
+        let details = plain_object_json(&self.details)?;
+        let scope = match &self.approval {
+            Some(approval) => Some(plain_object_json(&approval.scope_hint)?),
+            None => None,
         };
-        if !is_plain_object(&self.details) {
-            return None;
-        }
-        if let Some(approval) = &self.approval
-            && !is_plain_object(&approval.scope_hint)
+        let provenance = match self
+            .attribution
+            .as_ref()
+            .and_then(|a| a.provenance.as_ref())
         {
-            return None;
-        }
-        if let Some(attribution) = &self.attribution
-            && let Some(provenance) = &attribution.provenance
-            && !is_plain_object(provenance)
-        {
-            return None;
-        }
-        Some(self.encode_fast_json(now, named_controls))
+            Some(value) => Some(plain_object_json(value)?),
+            None => None,
+        };
+        Some(self.encode_fast_json(now, named_controls, details, scope, provenance))
     }
 
     fn encode_fast_json(
         &self,
         now: OffsetDateTime,
         named_controls: bool,
+        mut details: serde_json::Map<String, Value>,
+        scope: Option<serde_json::Map<String, Value>>,
+        provenance: Option<serde_json::Map<String, Value>>,
     ) -> Result<Zeroizing<String>> {
         let invalid = || Error(ErrorKind::Encoding);
         let kind_str = self.kind.as_str();
@@ -261,16 +257,15 @@ impl Event {
             }
         }
         if let Some(decision) = self.decision {
-            fields.insert("decision".into(), Value::String(decision.as_str().to_owned()));
+            fields.insert(
+                "decision".into(),
+                Value::String(decision.as_str().to_owned()),
+            );
         }
         if let Some(host) = self.host.as_deref() {
             fields.insert("host".into(), Value::String(host.to_owned()));
         }
         if let Some(approval) = &self.approval {
-            let scope = match &approval.scope_hint {
-                CircuitValue::Other(Value::Object(map)) => Value::Object(map.clone()),
-                _ => Value::Object(serde_json::Map::new()),
-            };
             let mut app = serde_json::Map::with_capacity(5);
             app.insert("required".into(), Value::Bool(approval.required));
             app.insert(
@@ -279,13 +274,12 @@ impl Event {
             );
             app.insert("key".into(), Value::String(approval.key.clone()));
             app.insert("target".into(), Value::String(approval.target.clone()));
-            app.insert("scope_hint".into(), scope);
+            app.insert(
+                "scope_hint".into(),
+                Value::Object(scope.expect("checked approval scope")),
+            );
             fields.insert("approval".into(), Value::Object(app));
         }
-        let mut details = match &self.details {
-            CircuitValue::Other(Value::Object(map)) => map.clone(),
-            _ => serde_json::Map::new(),
-        };
         if let Some(Value::Object(nested)) = details.get_mut("attribution") {
             for name in [
                 "evidence_owner",
@@ -320,12 +314,8 @@ impl Event {
                     Value::String(v.as_str().to_owned()),
                 );
             }
-            if let Some(provenance) = &attribution.provenance {
-                let prov = match provenance {
-                    CircuitValue::Other(Value::Object(map)) => Value::Object(map.clone()),
-                    _ => Value::Object(serde_json::Map::new()),
-                };
-                nested.insert("attribution_provenance".into(), prov);
+            if let Some(provenance) = provenance {
+                nested.insert("attribution_provenance".into(), Value::Object(provenance));
             }
             if !nested.is_empty() {
                 let mut prior = match details.get_mut("attribution") {
@@ -337,7 +327,10 @@ impl Event {
             }
         }
         if let Some(scope) = &self.request_scope {
-            details.insert("instance_id".into(), Value::String(scope.instance_id.clone()));
+            details.insert(
+                "instance_id".into(),
+                Value::String(scope.instance_id.clone()),
+            );
             details.insert("runtime_id".into(), Value::String(scope.runtime_id.clone()));
             details.insert(
                 "client_connection_id".into(),
@@ -349,16 +342,20 @@ impl Event {
             }
         }
         fields.insert("details".into(), Value::Object(details));
-        let value = Value::Object(fields);
-        if self.kind == Kind::Network
-            || super::nsm::is_event(&self.event)
-            || (super::nsm::is_request_decision(&self.event) && super::nsm::is_scoped(&value))
-        {
-            super::nsm::validate(&value)?;
-        }
-        serde_json::to_string(&value)
-            .map(Zeroizing::new)
-            .map_err(|_| invalid())
+        let mut value = Value::Object(fields);
+        let result = (|| {
+            if self.kind == Kind::Network
+                || super::nsm::is_event(&self.event)
+                || (super::nsm::is_request_decision(&self.event) && super::nsm::is_scoped(&value))
+            {
+                super::nsm::validate(&value)?;
+            }
+            serde_json::to_string(&value)
+                .map(Zeroizing::new)
+                .map_err(|_| invalid())
+        })();
+        super::wipe_json(&mut value);
+        result
     }
 
     fn envelope(&self, now: OffsetDateTime) -> Result<CircuitValue> {
@@ -485,6 +482,43 @@ impl Event {
             super::nsm::validate(&value.json().map_err(|_| invalid())?)?;
         }
         Ok(value)
+    }
+}
+
+fn plain_object_json(value: &CircuitValue) -> Option<serde_json::Map<String, Value>> {
+    match plain_json(value, 0)? {
+        Value::Object(values) => Some(values),
+        _ => None,
+    }
+}
+
+fn plain_json(value: &CircuitValue, depth: usize) -> Option<Value> {
+    if depth > 255 {
+        return None;
+    }
+    match value {
+        CircuitValue::Temporal(_) => None,
+        CircuitValue::Object(values) => values
+            .iter()
+            .map(|(key, value)| Some((key.clone(), plain_json(value, depth + 1)?)))
+            .collect::<Option<serde_json::Map<_, _>>>()
+            .map(Value::Object),
+        CircuitValue::Array(values) => values
+            .iter()
+            .map(|value| plain_json(value, depth + 1))
+            .collect::<Option<Vec<_>>>()
+            .map(Value::Array),
+        CircuitValue::Other(Value::Object(_) | Value::Array(_) | Value::Number(_)) => {
+            plain_json(&CircuitValue::from(value.json().ok()?), depth)
+        }
+        CircuitValue::Float(value) if !value.is_finite() => Some(Value::Null),
+        // Keep arbitrary-size integers on the typed path, including its
+        // existing decimal conversion limit and encoding-failure behavior.
+        CircuitValue::Integer(value) => i64::try_from(value)
+            .ok()
+            .map(Value::from)
+            .or_else(|| u64::try_from(value).ok().map(Value::from)),
+        _ => value.json().ok(),
     }
 }
 

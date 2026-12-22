@@ -277,14 +277,21 @@ impl Writer {
     /// specific event has been written and closed at the configured audit path.
     /// This does not promise fsync or make unrelated emissions synchronous.
     pub async fn emit_confirmed(&self, event: Event) -> Result<()> {
+        self.emit_with_receipt(event, false).await
+    }
+
+    /// Retain the event and sync the file and containing directories before
+    /// returning. Failed admission, fallback and timeouts are not durability.
+    pub async fn emit_durable(&self, event: Event) -> Result<()> {
+        self.emit_with_receipt(event, true).await
+    }
+
+    async fn emit_with_receipt(&self, event: Event, durable: bool) -> Result<()> {
         let (send, receipt) = oneshot::channel();
         match self.enqueue(
             event,
             OffsetDateTime::now_utc(),
-            Some(Receipt {
-                send,
-                durable: false,
-            }),
+            Some(Receipt { send, durable }),
         )? {
             Submission::Queued => {}
             Submission::QueueFull | Submission::Stopped => return Err(Error(ErrorKind::Io)),
@@ -348,7 +355,7 @@ impl Writer {
                         while let Some((batch, receipts, stop)) = queue.next() {
                             let reservation = ActiveBatch(&queue, batch.len());
                             let durable = receipts.iter().any(|receipt| receipt.durable);
-                            let write = sink.flush_batch(&batch, durable);
+                            let write = sink.flush_batch(&batch, durable, !receipts.is_empty());
                             for receipt in receipts {
                                 let _ = receipt.send.send(matches!(write, Ok(true)));
                             }
@@ -361,7 +368,7 @@ impl Writer {
                                 break;
                             }
                         }
-                        sink.close_quietly();
+                        healthy &= sink.finish();
                         let _ = send.send(healthy);
                     })
                     .map_err(|_| Error(ErrorKind::ThreadStart))?;
@@ -574,9 +581,11 @@ struct OpenSink {
     settings: Settings,
     instance_directory: Option<PathBuf>,
     file: Option<fs::File>,
+    close_failed: bool,
+    #[cfg(test)]
+    close_file: fn(fs::File) -> Result<()>,
     #[cfg(unix)]
     file_inode: Option<(u64, u64)>,
-    last_stat: Instant,
     bytes_written: u64,
     buf: Zeroizing<String>,
 }
@@ -588,38 +597,46 @@ impl OpenSink {
             settings,
             instance_directory,
             file: None,
+            close_failed: false,
+            #[cfg(test)]
+            close_file: close,
             #[cfg(unix)]
             file_inode: None,
-            last_stat: Instant::now(),
             bytes_written: 0,
             buf: Zeroizing::new(String::with_capacity(8192)),
         }
     }
 
-    fn close_quietly(&mut self) {
-        if let Some(file) = self.file.take() {
-            let _ = close(file);
-        }
+    fn close(&mut self) -> Result<()> {
         #[cfg(unix)]
         {
             self.file_inode = None;
         }
+        #[cfg(not(test))]
+        let close_file = close;
+        #[cfg(test)]
+        let close_file = self.close_file;
+        let result = self.file.take().map_or(Ok(()), close_file);
+        self.close_failed |= result.is_err();
+        result
     }
 
-    fn path_rotated_externally(&mut self) -> bool {
+    fn finish(&mut self) -> bool {
+        self.close().is_ok() && !self.close_failed
+    }
+
+    fn current_file(&self) -> bool {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
             let Some(expected) = self.file_inode else {
                 return false;
             };
-            if self.last_stat.elapsed() < Duration::from_secs(1) {
-                return false;
-            }
-            self.last_stat = Instant::now();
             match fs::metadata(&self.path) {
-                Ok(meta) => (meta.dev(), meta.ino()) != expected,
-                Err(_) => true,
+                Ok(meta) => {
+                    (meta.dev(), meta.ino()) == expected && meta.len() == self.bytes_written
+                }
+                Err(_) => false,
             }
         }
         #[cfg(not(unix))]
@@ -628,12 +645,14 @@ impl OpenSink {
         }
     }
 
-    fn flush_batch(&mut self, batch: &[Record], durable: bool) -> Result<bool> {
+    fn flush_batch(&mut self, batch: &[Record], durable: bool, confirmed: bool) -> Result<bool> {
         if batch.is_empty() {
             return Ok(true);
         }
-        if let Err(error) = self.write_batch(batch, durable) {
-            self.close_quietly();
+        if let Err(error) = self.write_batch(batch, durable, confirmed) {
+            // A failed append must reopen and recover on its next batch.
+            // Preserve a close failure even if stderr fallback succeeds.
+            let closed = self.close();
             writeln!(
                 io::stderr().lock(),
                 "[safeyolo] audit writer flush failed ({} entries): {error}",
@@ -643,36 +662,31 @@ impl OpenSink {
             for record in batch {
                 fallback(record, "Event")?;
             }
+            closed?;
             return Ok(false);
         }
         Ok(true)
     }
 
-    fn write_batch(&mut self, batch: &[Record], durable: bool) -> Result<()> {
-        let needs_rotation =
-            self.file.is_some() && BigInt::from(self.bytes_written) >= self.settings.max_bytes;
-        if durable || needs_rotation || self.path_rotated_externally() {
-            self.close_quietly();
+    fn write_batch(&mut self, batch: &[Record], durable: bool, confirmed: bool) -> Result<()> {
+        if let Some(parent) = self.path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            fs::create_dir_all(parent).map_err(|_| Error(ErrorKind::Io))?;
+        }
+        // Host commands and other proxy writers use this same lock. Validate
+        // the cached descriptor and the shared size while holding it.
+        let mut lock_path = self.path.as_os_str().to_os_string();
+        lock_path.push(".lock");
+        let _lock = crate::host_state_lock(Path::new(&lock_path), false)
+            .map_err(|_| Error(ErrorKind::Io))?;
+        if self.file.is_some()
+            && (!self.current_file() || BigInt::from(self.bytes_written) >= self.settings.max_bytes)
+        {
+            self.close()?;
         }
         if self.file.is_none() {
-            if let Some(parent) = self
-                .path
-                .parent()
-                .filter(|parent| !parent.as_os_str().is_empty())
-            {
-                fs::create_dir_all(parent).map_err(|_| Error(ErrorKind::Io))?;
-            }
-            let mut lock_path = self.path.as_os_str().to_os_string();
-            lock_path.push(".lock");
-            let _lock = crate::host_state_lock(Path::new(&lock_path), false)
-                .map_err(|_| Error(ErrorKind::Io))?;
             recover_incomplete_tail(&self.path)?;
             rotate(&self.path, &self.settings).map_err(|_| Error(ErrorKind::Io))?;
-            self.buf.clear();
-            for record in batch {
-                record.write_line(&mut self.buf)?;
-            }
-            let mut file = OpenOptions::new()
+            let file = OpenOptions::new()
                 .create(true)
                 .append(true)
                 .open(&self.path)
@@ -680,48 +694,45 @@ impl OpenSink {
             let meta = file.metadata().ok();
             let is_regular = meta.as_ref().is_some_and(fs::Metadata::is_file);
             let initial_len = meta.as_ref().map_or(0, fs::Metadata::len);
-            let written = file
-                .write_all(self.buf.as_bytes())
-                .map_err(|_| Error(ErrorKind::Io));
-            let synced = if durable {
-                sync_coord_append(
-                    &file,
-                    &self.path,
-                    self.instance_directory.as_deref(),
-                    fs::File::sync_all,
-                )
-                .map_err(|_| Error(ErrorKind::Io))
-            } else {
-                Ok(())
-            };
-            written.and(synced)?;
-            self.bytes_written = initial_len.saturating_add(self.buf.len() as u64);
-            // Keep the handle open for subsequent fast-path appends only for regular
-            // files when neither durable sync nor per-batch rotation is requested.
-            // FIFOs/pipes must close so readers observe EOF.
-            if durable || !is_regular || self.settings.max_bytes <= BigInt::from(0) {
-                close(file)?;
-            } else {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::MetadataExt;
-                    self.file_inode = meta.map(|m| (m.dev(), m.ino()));
-                }
-                self.last_stat = Instant::now();
-                self.file = Some(file);
+            #[cfg(unix)]
+            if is_regular {
+                use std::os::unix::fs::MetadataExt;
+                self.file_inode = meta.map(|m| (m.dev(), m.ino()));
             }
-            return Ok(());
+            self.bytes_written = initial_len;
+            self.file = Some(file);
         }
-        // Fast path: persistent open file descriptor, single write() syscall.
         self.buf.clear();
         for record in batch {
             record.write_line(&mut self.buf)?;
         }
         let file = self.file.as_mut().expect("open audit log handle");
-        file.write_all(self.buf.as_bytes())
-            .map_err(|_| Error(ErrorKind::Io))?;
+        let written = file
+            .write_all(self.buf.as_bytes())
+            .map_err(|_| Error(ErrorKind::Io));
+        let synced = if durable && written.is_ok() {
+            sync_coord_append(
+                file,
+                &self.path,
+                self.instance_directory.as_deref(),
+                fs::File::sync_all,
+            )
+            .map_err(|_| Error(ErrorKind::Io))
+        } else {
+            Ok(())
+        };
         self.bytes_written = self.bytes_written.saturating_add(self.buf.len() as u64);
-        Ok(())
+        // Confirmations retain their existing write-and-close contract. Pipes
+        // close for EOF; only ordinary regular-file batches retain a handle.
+        if confirmed
+            || !self.current_file()
+            || self.settings.max_bytes <= BigInt::from(0)
+            || written.is_err()
+            || synced.is_err()
+        {
+            self.close()?;
+        }
+        written.and(synced)
     }
 }
 

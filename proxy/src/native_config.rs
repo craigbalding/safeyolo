@@ -106,8 +106,9 @@ pub struct Audit {
     pub queue_max: i64,
     pub max_bytes: i64,
     pub backups: i64,
-    /// Emit pre-egress `traffic.request` and per-response `traffic.response`
-    /// records for healthy requests. Default false: emit one completion record
+    /// Sync pre-egress `traffic.request` records, including quiet hosts. Failed
+    /// persistence prevents forwarding. Also enable per-response traffic logs.
+    /// Default false: emit one completion record
     /// (`traffic.flow`) per healthy request while keeping all security, block,
     /// error, and stall events immediate.
     pub log_request_start: bool,

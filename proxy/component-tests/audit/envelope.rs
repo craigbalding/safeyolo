@@ -57,8 +57,19 @@ fn current_ordinary_families_round_trip_their_owned_fields() {
             status: Some(AttributionStatus::Resolved),
             ..Default::default()
         });
-        let bytes = event.record(OffsetDateTime::UNIX_EPOCH).encode().unwrap();
+        let legacy = event
+            .envelope(OffsetDateTime::UNIX_EPOCH)
+            .unwrap()
+            .json()
+            .unwrap();
+        let record = event.record(OffsetDateTime::UNIX_EPOCH);
+        assert!(
+            matches!(record, Record::Encoded(_)),
+            "ordinary typed producer objects must select direct JSON"
+        );
+        let bytes = record.encode().unwrap();
         let row = crate::parse_record(&bytes).unwrap();
+        assert_eq!(row, legacy);
         assert_eq!(row["schema_version"], 2);
         assert_eq!(row["kind"], kind.as_str());
         assert_eq!(row["request_id"], "request-1");

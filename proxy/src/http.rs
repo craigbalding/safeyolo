@@ -4169,13 +4169,13 @@ where
             "stale_agent_run".into(),
         ));
     }
-    let active_guard = runtime.active_requests.track(
+    recording.track_active(runtime.active_requests.track(
         request_id,
         identity.request_agent(),
         request.method().as_str(),
         &destination.policy_host,
         "policy",
-    );
+    ));
     let pipeline_probe = probe::is_host(&destination.host);
     let client_version = request.version();
     let docker_service = runtime
@@ -4949,6 +4949,12 @@ where
     context.attach_stop(upgrades.stop.clone());
     let traffic = traffic.expect("CONNECT returned before ordinary HTTP hooks");
     traffic.request_headers(&request, destination);
+    traffic
+        .persist_request_start(&runtime)
+        .await
+        .inspect_err(|_| {
+            recording.failure("audit_request_start", "audit_unavailable", None);
+        })?;
     context.attach_traffic(traffic.clone());
     let response_traffic = traffic;
     context.attach_live(live.clone());
@@ -5222,7 +5228,7 @@ where
         }
         docker_project = project;
     }
-    active_guard.set_stage("upstream_wait");
+    recording.active_stage("upstream_wait");
     let h1_pool_key = (websocket.is_none()
         && docker_upgrade.is_none()
         && !(client_version == hyper::Version::HTTP_2 && tunnel.is_some()))
@@ -5537,15 +5543,14 @@ where
             let sender_network = outbound.network.clone();
             if let Some(pool_key) = h1_pool_key {
                 let conn_network = outbound.network.clone();
-                let bg_driver = tokio::spawn(async move {
+                let bg_driver = runtime.upstream_h1.spawn_driver(async move {
                     if let Err(error) = connection.await {
                         if let Some(network) = conn_network {
                             network.http_error(&error);
                         }
                         eprintln!("upstream HTTP connection: {error}");
                     }
-                })
-                .abort_handle();
+                })?;
                 let pooled = upstream_h1::PooledConnection::new(
                     sender,
                     outbound.observation,
@@ -5651,7 +5656,7 @@ where
             }
         }
     };
-    active_guard.set_stage("response");
+    recording.active_stage("response");
     recording.with_flow(|flow| flow.upstream_status = Some(upstream.status().as_u16()));
     completion.headers_received();
     selected_ip::record(
@@ -6320,12 +6325,7 @@ pub(crate) fn serve_request(
             );
             let method = request.method().as_str().to_owned();
             let host = destination.policy_host.clone();
-            let path = destination
-                .path
-                .split('?')
-                .next()
-                .unwrap_or("")
-                .to_owned();
+            let path = destination.path.split('?').next().unwrap_or("").to_owned();
             recording.with_flow(|flow| {
                 flow.method = Some(method);
                 flow.host = Some(host);
@@ -6674,6 +6674,7 @@ pub(crate) fn serve_request(
         if let Some(progress) = recording.progress.get() {
             reply = reply.map(|body| progress.downstream(body, status));
         }
+        reply = reply.map(|body| recording.response_body(body));
         Ok(reply)
     })
 }
@@ -7217,7 +7218,10 @@ mod tests {
                 })
                 .collect::<Vec<_>>();
             assert_eq!(egress.len(), 1);
-            assert_eq!(egress[0]["details"]["requested_target"], "unrelated.invalid:443");
+            assert_eq!(
+                egress[0]["details"]["requested_target"],
+                "unrelated.invalid:443"
+            );
             assert_eq!(egress[0]["details"]["route"], "parent");
             proxy.shutdown().await;
         }
