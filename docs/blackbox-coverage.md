@@ -3035,7 +3035,7 @@ Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI); [focused
 <a id="witness-tests-test-component-upgrade-py"></a>
 ### [`tests/test_component_upgrade.py`](../tests/test_component_upgrade.py)
 
-Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI); [focused-pr-installed-contracts](../.github/workflows/proxy-rust.yml) (conditional CI).
+Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI); [runsc-build](../.github/workflows/installed-arm64.yml) (conditional CI); [focused-pr-installed-contracts](../.github/workflows/proxy-rust.yml) (conditional CI).
 
 - [`tests/test_component_upgrade.py::test_controlled_host_pair_copies_do_not_change_templates`](../tests/test_component_upgrade.py)
 - [`tests/test_component_upgrade.py::test_previous_installed_pair_status_upgrade_and_rollback`](../tests/test_component_upgrade.py)
@@ -3069,9 +3069,10 @@ Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI); [focused
 <a id="witness-tests-test-linux-host-py"></a>
 ### [`tests/test_linux_host.py`](../tests/test_linux_host.py)
 
-Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI); [focused-pr-installed-contracts](../.github/workflows/proxy-rust.yml) (conditional CI).
+Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI); [runsc-build](../.github/workflows/installed-arm64.yml) (conditional CI); [focused-pr-installed-contracts](../.github/workflows/proxy-rust.yml) (conditional CI).
 
 - [`tests/test_linux_host.py::test_retained_systrap_caller_remaps_only_its_private_copy`](../tests/test_linux_host.py)
+- [`tests/test_linux_host.py::test_prebuilt_runtime_selection`](../tests/test_linux_host.py)
 - [`tests/test_linux_host.py::test_runtime_input_fails_before_host_changes`](../tests/test_linux_host.py)
 - [`tests/test_linux_host.py::test_bundled_runtime_access_preview_covers_new_paths_before_consent`](../tests/test_linux_host.py)
 - [`tests/test_linux_host.py::test_namespace_failure_keeps_original_result_and_observes_only_its_audit`](../tests/test_linux_host.py)

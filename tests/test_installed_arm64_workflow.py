@@ -164,6 +164,7 @@ def runsc_inputs(tmp_path):
         "PATH": f"{tools}:{os.environ['PATH']}", "RUNNER_TEMP": str(tmp_path),
         "RUNSC_WORK": str(tmp_path / "runsc-build"), "GITHUB_ENV": str(tmp_path / "github-env"),
         "GITHUB_SHA": "a" * 40, "TEST_RUNNER_MACHINE": "x86_64", "RUNSC_ARCHITECTURE": "amd64",
+        "RUNSC_COMPONENTS": "false", "BUILD_RUN": "",
     }
 
 
@@ -195,6 +196,47 @@ def test_runsc_selection_binds_native_runner_and_compiler(
         reports = Path(env["RUNSC_WORK"]) / "reports"
         assert (reports / "portforward.patch").read_bytes() == (ROOT / "scripts/gvisor/portforward.patch").read_bytes()
         assert f"Runtime architecture: {architecture}" in (reports / "inputs.log").read_text()
+
+
+@pytest.mark.parametrize("build_run", ["", "not-a-run", "42"])
+def test_runsc_components_requires_an_existing_build_without_repeating_runtime_proof(tmp_path, runsc_inputs, build_run):
+    inputs = WORKFLOW.get("on", WORKFLOW.get(True))["workflow_dispatch"]["inputs"]
+    assert "runsc-components" in inputs["mode"]["options"]
+    assert "inputs.mode == 'runsc-components'" in RUNSC_JOB["if"]
+    env = {**runsc_inputs, "RUNSC_COMPONENTS": "true", "BUILD_RUN": build_run}
+    result = execute("Verify the native runner and pinned build inputs", tmp_path, env, RUNSC_JOB)
+    assert (result.returncode == 0) == (build_run == "42"), result.stdout + result.stderr
+    if build_run != "42":
+        assert "runsc-components requires runsc_build_run" in (Path(env["RUNSC_WORK"]) / "reports/inputs.log").read_text()
+    for name in ("Acquire the pinned upstream source and compiler", "Run the focused upstream tests and build all five runtime files",
+                 "Qualify the selected runtime on both guest filesystems", "Qualify the selected runtime host Unix-socket paths"):
+        assert "inputs.mode == 'runsc-build'" in step(name, RUNSC_JOB)["if"]
+
+
+@pytest.mark.parametrize("exit_code", [0, 19])
+def test_runsc_component_result_retains_the_original_failure(tmp_path, runsc_inputs, exit_code):
+    work = Path(runsc_inputs["RUNSC_WORK"])
+    work.mkdir()
+    recorder = tmp_path / "tools/review_evidence.py"
+    recorder.write_text('''import json, os, sys
+from pathlib import Path
+Path('component-command.json').write_text(json.dumps(sys.argv[1:]))
+output = Path(sys.argv[sys.argv.index('--output') + 1])
+output.with_suffix('.log').write_text('original component result\\n')
+sys.exit(int(os.environ['COMPONENT_EXIT']))
+''')
+    recorder.chmod(0o755)
+    result = execute("Qualify runtime selection and component packages", tmp_path,
+                     {**runsc_inputs, "COMPONENT_EXIT": str(exit_code), "GITHUB_JOB": "runsc-build"}, RUNSC_JOB)
+    assert result.returncode == exit_code, result.stdout + result.stderr
+    assert "original component result" in result.stdout
+    arguments = json.loads((tmp_path / "component-command.json").read_text())
+    assert arguments[arguments.index("--binary-env") + 1] == "SAFEYOLO_NATIVE_CLI"
+    assert "tests/test_linux_host.py" in arguments and "tests/test_component_upgrade.py" in arguments
+    upload = RUNSC_JOB["steps"][-1]
+    assert upload["if"] == "always()"
+    for path in ("bin/safeyolo", "build.json", "*evidence.json", "*evidence.log"):
+        assert "${{ env.RUNSC_WORK }}/" + path in upload["with"]["path"]
 
 
 @pytest.mark.parametrize("architecture", ["arm64", "amd64"])
