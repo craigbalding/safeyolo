@@ -108,7 +108,7 @@ def test_platform_client_uses_only_selected_proxy_and_strict_guest_tls(witness, 
 @pytest.mark.parametrize("client", ["platform", "unikraft", "core"])
 @pytest.mark.parametrize("allowed", [False, True])
 def test_redirect_clients_actually_follow_one_location(witness, tmp_path, monkeypatch, capsys, client, allowed):
-    from tests.test_hyperlight_proxy_client import ProxyBytes, head, run_client
+    from tests.test_hyperlight_proxy_client import ProxyBytes, certificates, head, run_client
 
     class RedirectProxy(ProxyBytes):
         def respond(self, stream):
@@ -139,6 +139,8 @@ def test_redirect_clients_actually_follow_one_location(witness, tmp_path, monkey
             runpy.run_path(str(checker))
             result = json.loads(capsys.readouterr().out)
         else:
+            ca, _ = certificates(tmp_path)
+            (tmp_path / "ca.pem").write_text(ca)
             with socket.socket() as listener:
                 listener.bind(("127.0.0.1", 0))
                 listener.listen()
@@ -644,6 +646,7 @@ def test_complete_driver_runs_only_selected_calls_and_retains_separate_contacts(
 
         def __init__(self, _args):
             self.args, self.scratch = _args, _args.scratch
+            self.environment = dict(os.environ)
             self.policy = None
             self.audit = []
 
@@ -797,6 +800,7 @@ def test_lifetime_continuation_skips_completed_authority_and_transport_cases(
     class Instance:
         def __init__(self, _args):
             self.args, self.scratch = _args, _args.scratch
+            self.environment = dict(os.environ)
 
         def command(self, *arguments):
             assert arguments == ("init",), arguments
