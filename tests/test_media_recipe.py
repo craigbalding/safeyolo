@@ -113,7 +113,7 @@ def native_jobs(monkeypatch, host, config, change=None):
     def run(argv, **kwargs):
         if argv[0] == "curl":
             return download(argv, **kwargs)
-        control = "validate" if "validate-job.json" in argv[5] else "scan"
+        control = "validate" if "validate-job.json" in argv[6] else "scan"
         directory = Path(argv[-1])
         calls.append(control)
         response = job_response(host, control, directory, config)
@@ -621,7 +621,7 @@ def test_failed_checker_diagnostics_reach_saved_native_result(modules, selected,
     def run(argv, **kwargs):
         if argv[0] == "curl":
             return download(argv, **kwargs)
-        control = "validate" if "validate-job.json" in argv[5] else "scan"
+        control = "validate" if "validate-job.json" in argv[6] else "scan"
         directory = Path(argv[-1])
         response = job_response(host, control, directory, selected)
         if control == "scan":
