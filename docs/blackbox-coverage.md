@@ -4094,6 +4094,7 @@ Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::http1_parser_ranges_exclude_read_ahead_and_include_body_framing -- --exact`](../proxy/src/observations/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::operational_metrics_have_fixed_labels_and_no_encoded_or_payload_bytes -- --exact`](../proxy/src/observations/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::fast_path_subscribe_transition_preserves_parent_and_produces_no_gaps -- --exact`](../proxy/src/observations/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::drain_reconciles_fast_path_progress_without_hiding_real_loss -- --exact`](../proxy/src/observations/tests.rs)
 
 <a id="witness-proxy-src-packet-capture-tests-rs"></a>
 ### [`proxy/src/packet_capture/tests.rs`](../proxy/src/packet_capture/tests.rs)

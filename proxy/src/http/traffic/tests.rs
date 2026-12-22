@@ -1690,12 +1690,17 @@ async fn latency_separates_upstream_headers_and_buffered_body_from_proxy_work() 
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
-        assert!(rows.iter().any(|row| {
-            row["event"] == "security.pattern_scanner"
-                && row["details"]["direction"] == "response"
-        }), "response body scanner was not reached: {rows:?}");
+        assert!(
+            rows.iter().any(|row| {
+                row["event"] == "security.pattern_scanner"
+                    && row["details"]["direction"] == "response"
+            }),
+            "response body scanner was not reached: {rows:?}"
+        );
         assert_eq!(
-            rows.iter().filter(|row| row["event"] == "traffic.flow").count(),
+            rows.iter()
+                .filter(|row| row["event"] == "traffic.flow")
+                .count(),
             usize::from(!durable_start)
         );
     }

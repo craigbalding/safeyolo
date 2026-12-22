@@ -590,8 +590,6 @@ impl ObservationBus {
                     let Some(bus) = weak.upgrade() else {
                         return;
                     };
-                    expected =
-                        expected.max(bus.dispatched.load(Ordering::Acquire).saturating_add(1));
                     bus.drain(&mut expected);
                     bus.dispatched
                         .fetch_max(expected.saturating_sub(1), Ordering::Release);
@@ -843,6 +841,10 @@ impl ObservationBus {
                 self.wake.notify_one();
                 return;
             };
+            // emit_fast advances dispatched while it holds this queue lock.
+            // Reconcile here so a fast emission after the worker wakes cannot
+            // be reported as a missing canonical record.
+            *expected = (*expected).max(self.dispatched.load(Ordering::Acquire).saturating_add(1));
             let record = queue.pop();
             let next = record.as_ref().map_or_else(
                 || self.sequence.load(Ordering::Acquire),

@@ -364,10 +364,7 @@ fn audit_writer_stays_inert_until_emit_and_proxy_shutdown_joins_it() {
                         assert_eq!(row["event"], "ops.owned_lifecycle");
                         assert_eq!(row["details"]["index"], index);
                     }
-                    assert_eq!(
-                        runtime.request_logger.stats().unwrap().requests_total,
-                        1
-                    );
+                    assert_eq!(runtime.request_logger.stats().unwrap().requests_total, 1);
                 });
         },
     );
