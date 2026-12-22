@@ -37,9 +37,15 @@ jobs:
       - name: Verify performance gate script tests
         run: python3 -m unittest -v tests/test_check_proxy_perf.py
 
+      - name: Install the pinned Rust toolchain
+        working-directory: proxy
+        run: |
+          rustup show active-toolchain
+          printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
+          cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
           workspaces: proxy
           cache-on-failure: true
 
