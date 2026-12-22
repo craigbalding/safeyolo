@@ -263,7 +263,7 @@ GENERAL_TEST_FILES = {
     "scripts/check_agent_token_argv.py", "scripts/check_blackbox_cadence.py",
     "scripts/check_doc_cli_flags.py", "scripts/check_doc_constants.py",
     "scripts/check_doc_forbidden.py", "scripts/check_doc_links.py",
-    "scripts/check_gvisor_pin.py",
+    "scripts/check_gvisor_pin.py", "scripts/check_proxy_perf.py",
     "scripts/check_scope.py", "scripts/check_skill_markers.py",
     "scripts/check_test_assurance.py", "scripts/check_website_claims.py",
     "scripts/claude_access_binding.sh", "scripts/claude_blackbox_events.py",
@@ -279,11 +279,15 @@ GENERAL_TEST_FILES = {
     "scripts/upload_guest_profile_layout.sh", "scripts/validate_rust_dependencies.py",
     "scripts/verify_guest_profile.py", "scripts/watch_backlog_factory.sh",
 }
+PROXY_PERF_INPUTS = {
+    "proxy/perf-baseline.json",
+    "scripts/check_proxy_perf.py",
+}
 # These workflow controls have general lint, packaging or workflow-test consumers.
 GENERAL_WORKFLOWS = {
     "assurance-map-checksum", "blackbox-changes", "cflite_batch", "cflite_pr", "ci",
     "dispatch-publication", "guest-oci", "gvisor-pin", "installed-arm64", "pages",
-    "proxy-assurance", "scorecard",
+    "proxy-assurance", "proxy-perf", "scorecard",
 }
 # Only these inputs reach the native selector's build and contract consumers.
 # General-only inputs must not disable focused routing in a mixed change.
@@ -2416,7 +2420,7 @@ def is_general_test_input(path: str) -> bool:
 def general_addon_tests_for_path(path: str) -> set[str]:
     """Match the retained quick suites to changed tests and their shared inputs."""
     groups = {name for name, tests in GENERAL_ADDON_TESTS.items() if path in tests}
-    if path == "tools/publish_nightly_host.py":
+    if path == "tools/publish_nightly_host.py" or path in PROXY_PERF_INPUTS:
         groups.add("workflow_tests")
     if path in PACKAGE_TEST_INPUTS:
         groups.update(("package_tests", "workflow_tests"))
