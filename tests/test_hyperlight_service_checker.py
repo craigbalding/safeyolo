@@ -805,7 +805,7 @@ def test_remaining_window_skips_completed_phases_and_reports_its_actual_scope(
     for name in ("runtime.json", "cli", "proxy"):
         (tmp_path / name).write_text(name)
     calls = []
-    instance = SimpleNamespace(prepare=lambda port: calls.append("prepare"))
+    instance = SimpleNamespace(prepare=lambda port: calls.append("prepare"), environment=dict(host_driver.os.environ))
     monkeypatch.setattr(host_driver, "Instance", lambda actual: instance)
     monkeypatch.setattr(host_driver.subprocess, "Popen", lambda *_args, **_options: object())
     monkeypatch.setattr(host_driver, "wait_ready", lambda *_args: calls.append("ready"))
