@@ -669,6 +669,10 @@ impl OpenSink {
     }
 
     fn write_batch(&mut self, batch: &[Record], durable: bool, confirmed: bool) -> Result<()> {
+        self.buf.clear();
+        for record in batch {
+            record.write_line(&mut self.buf)?;
+        }
         if let Some(parent) = self.path.parent().filter(|p| !p.as_os_str().is_empty()) {
             fs::create_dir_all(parent).map_err(|_| Error(ErrorKind::Io))?;
         }
@@ -701,10 +705,6 @@ impl OpenSink {
             }
             self.bytes_written = initial_len;
             self.file = Some(file);
-        }
-        self.buf.clear();
-        for record in batch {
-            record.write_line(&mut self.buf)?;
         }
         let file = self.file.as_mut().expect("open audit log handle");
         let written = file

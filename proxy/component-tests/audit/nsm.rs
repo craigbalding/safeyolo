@@ -140,6 +140,7 @@ fn response_and_socket_progress_preserve_metadata_without_accepting_content() {
 #[test]
 fn consolidated_flow_validates_nested_terminal_facts_and_scope() {
     let mut event = flow("F1");
+    event.agent = Some("alice".into());
     let mut details = event.details.json().unwrap();
     details["upstream_status"] = json!(200);
     details["prepared_status"] = json!(200);

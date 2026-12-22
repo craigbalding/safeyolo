@@ -290,15 +290,25 @@ impl Traffic {
             Err(_) => return report(Err(Error(ErrorKind::Poisoned))),
         };
         let facts = self.request_facts(hooks.started);
+        let mut decoded_size = Some(decoded_size);
         let logged = runtime.request_logger.request_with_emit(
             runtime.policy.as_deref(),
             &mut hooks.exchange,
             &facts,
-            decoded_size,
+            || decoded_size.take().expect("request size is read once")(),
             &runtime.audit,
             runtime.config.audit_log_request_start && !self.durable_start.load(Ordering::Acquire),
         );
         if let Err(error) = logged {
+            return report(Err(error));
+        }
+        // A persisted start replaces the ordinary request record, but the
+        // completed-body hook still validates its size before metrics advance.
+        if runtime.config.audit_log_request_start
+            && !hooks.exchange.quieted
+            && let Some(decoded_size) = decoded_size
+            && let Err(error) = decoded_size()
+        {
             return report(Err(error));
         }
         match runtime

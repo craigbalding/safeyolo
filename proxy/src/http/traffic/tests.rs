@@ -536,7 +536,7 @@ async fn streamed_upload_and_sse_response_use_absent_content_size_zero() {
 }
 
 #[tokio::test]
-async fn early_response_before_upload_eom_has_no_request_id_or_start_time() {
+async fn early_response_retains_durable_start_without_completed_request_hooks() {
     let directory = tempfile::tempdir().unwrap();
     let proxy = Proxy::start(config(directory.path(), false)).await.unwrap();
     let runtime = proxy.runtime.read().unwrap().clone();
@@ -581,13 +581,21 @@ async fn early_response_before_upload_eom_has_no_request_id_or_start_time() {
         super::metrics_stats(&runtime),
         json!({"requests_total":0,"requests_success":1,"requests_blocked":0,"blocks_by_source":{},"domains_tracked":1})
     );
-    let rows: Vec<_> = records(directory.path())
+    let rows = records(directory.path());
+    let starts: Vec<_> = rows
+        .iter()
+        .filter(|row| row["event"] == "traffic.request" && row["details"]["phase"] == "start")
+        .collect();
+    assert_eq!(starts.len(), 1);
+    assert!(starts[0]["request_id"].as_str().is_some());
+    assert!(starts[0]["details"]["size"].is_null());
+    let rows: Vec<_> = rows
         .into_iter()
         .filter(|row| {
             matches!(
                 row["event"].as_str(),
                 Some("traffic.request" | "traffic.response")
-            )
+            ) && row["details"]["phase"] != "start"
         })
         .collect();
     assert_eq!(rows.len(), 1);
