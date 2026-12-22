@@ -138,7 +138,17 @@ def stage_controlled_codex(home: Path, *, completion: bool = False) -> None:
     payload = imported / "payload"
     for directory in ("bin", "codex-path", "codex-resources"):
         (payload / directory).mkdir(parents=True, exist_ok=True)
-    version = "0.0.0"
+    helper = Path(__file__).resolve().parents[2] / "contrib/lib/harness-version.sh"
+    environment = {key: value for key, value in os.environ.items()
+                   if not key.startswith(("MISE_", "__MISE_", "SAFEYOLO_CODEX_", "SAFEYOLO_HARNESS_"))
+                   and key != "BASH_ENV"}
+    environment.update(HOME=str(home), MISE_CONFIG_DIR=str(home / ".mise"))
+    version = subprocess.check_output(
+        ["bash", "-c", '. "$1"; sy_harness_initialize codex; printf "%s" "$SY_HARNESS_DEFAULT"',
+         "demo-codex-default", str(helper)],
+        env=environment,
+        text=True, timeout=10,
+    )
     machine = os.uname()
     architecture = {"arm64": "aarch64", "amd64": "x86_64"}.get(machine.machine, machine.machine)
     platform = "apple-darwin" if machine.sysname == "Darwin" else "unknown-linux-musl"

@@ -158,7 +158,7 @@ jobs:
     needs: [ci-changes, guest-inputs]
     # Keep available platform inputs usable after another producer fails.
     if: ${{ !cancelled() }}
-    name: Test Addons (Python ${{ matrix.python-version || '3.12' }})${{ matrix.os && matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}
+    name: Test Addons (Python ${{ matrix.python-version || '3.12' }})${{ matrix.os && matrix.os != 'ubuntu-24.04' && format(' ({0})', matrix.os) || '' }}
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -170,7 +170,7 @@ jobs:
       fail-fast: false
       matrix:
         # Normal PRs and pushes use quick checks. Full retained tests run overnight.
-        os: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
+        os: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["ubuntu-24.04", "macos-latest"]') || fromJSON('["ubuntu-24.04"]') }}
         python-version: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["3.12", "3.13"]') || fromJSON('["3.12"]') }}
 
     steps:
@@ -226,6 +226,19 @@ jobs:
       - name: Set up Python ${{ matrix.python-version }}
         if: needs.ci-changes.outputs.addons == 'true' || needs.ci-changes.outputs.codeql_tests == 'true' || needs.ci-changes.outputs.selector_controls == 'true'
         run: uv python install ${{ matrix.python-version }}
+
+      - name: Install Linux coding-client fixture dependency
+        if: needs.ci-changes.outputs.addons == 'true' && (runner.os == 'Linux') && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        env:
+          MISE_VERSION: "2026.12.4"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export SAFEYOLO_GUEST_SRC_DIR="$PWD/guest"
+          source guest/install-guest-common.sh
+          mkdir -p "$RUNNER_TEMP/fixture-tools"
+          install_safeyolo_mise "$RUNNER_TEMP/fixture-tools" amd64
+          echo "$RUNNER_TEMP/fixture-tools/usr/local/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/fixture-tools/usr/local/bin/mise" --version
 
       - name: Install Mac package, archive and coding-client fixture dependencies
         if: needs.ci-changes.outputs.addons == 'true' && (runner.os == 'macOS')
@@ -503,10 +516,23 @@ jobs:
             exit "$apt_status"
           fi
 
+      - name: Install Linux coding-client fixture dependency
+        if: needs.ci-changes.outputs.cli == 'true' && (needs.ci-changes.outputs.shell_contract_tests == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (runner.os == 'Linux')
+        env:
+          MISE_VERSION: "2026.12.4"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export SAFEYOLO_GUEST_SRC_DIR="$PWD/guest"
+          source guest/install-guest-common.sh
+          mkdir -p "$RUNNER_TEMP/fixture-tools"
+          install_safeyolo_mise "$RUNNER_TEMP/fixture-tools" amd64
+          echo "$RUNNER_TEMP/fixture-tools/usr/local/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/fixture-tools/usr/local/bin/mise" --version
+
       - name: Install Mac CLI test dependencies
         if: needs.ci-changes.outputs.cli == 'true' && (needs.ci-changes.outputs.shell_contract_tests == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && (runner.os == 'macOS')
         run: |
-          brew install socat tmux coreutils bash
+          brew install socat tmux coreutils bash mise
           printf '%s\n' "$(brew --prefix bash)/bin" \
             "$(brew --prefix coreutils)/libexec/gnubin" >> "$GITHUB_PATH"
 

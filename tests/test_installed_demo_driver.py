@@ -62,6 +62,12 @@ def test_controlled_codex_selected_offline_by_shipped_wrapper(tmp_path, completi
     assert mise, "the native Codex package selection needs mise"
     home = tmp_path / "home"
     demo.stage_controlled_codex(home)
+    # Normal host setup stages this helper before the shipped wrapper runs.
+    shutil.copyfile(Path(__file__).resolve().parents[1] / "contrib/lib/harness-version.sh",
+                    home / ".safeyolo/harness-version.sh")
+    native = Path(os.environ.get("SAFEYOLO_NATIVE_ARTIFACTS",
+                                 Path(__file__).resolve().parents[1] / "proxy/target/release"))
+    shutil.copy2(native / "safeyolo-coord", home / ".safeyolo/safeyolo-coord")
     tools = tmp_path / "tools"
     tools.mkdir()
     # Use real mise for local selection. Refuse remote resolution and client
@@ -69,7 +75,7 @@ def test_controlled_codex_selected_offline_by_shipped_wrapper(tmp_path, completi
     (tools / "mise").write_text(
         '#!/bin/sh\nprintf "%s\\n" "$*" >> "$MISE_CALLS"\n'
         'case "$1" in\n'
-        '  link|where|settings) exec "$REAL_MISE" "$@";;\n'
+        '  link|where|settings|config) exec "$REAL_MISE" "$@";;\n'
         '  latest) [ "$2" = --installed ] && exec "$REAL_MISE" "$@";;\n'
         '  use) [ "$*" = "use -g python@3.12" ] && exit 0;;\n'
         'esac\nexit 97\n'
@@ -96,14 +102,16 @@ def test_controlled_codex_selected_offline_by_shipped_wrapper(tmp_path, completi
     result = subprocess.run([str(wrapper), "exec", "-C", str(tmp_path)], env=environment,
                             capture_output=True, text=True, timeout=15)
     assert result.returncode == (0 if completion else 41), result.stderr
-    assert "codex-host-setup: codex 0.0.0" in result.stderr
+    version = (home / ".safeyolo/codex-package/version").read_text()
     imported = home / ".safeyolo/codex-package/payload"
-    selected = home / ".mise/installs/github-openai-codex/0.0.0"
+    selected = home / f".mise/installs/github-openai-codex/{version}"
+    assert f"codex-host-setup: codex {version}" in result.stderr
     assert selected.samefile(imported)
     assert (home / ".local/bin/codex").samefile(selected / "bin/codex")
     calls = (tmp_path / "mise-calls").read_text().splitlines()
-    assert calls[0].startswith("link --force github:openai/codex[asset_pattern=codex-package-")
-    assert calls[0].endswith(f"]@0.0.0 {imported}")
+    linked, = [call for call in calls if call.startswith("link ")]
+    assert linked.startswith("link --force github:openai/codex[asset_pattern=codex-package-")
+    assert linked.endswith(f"]@{version} {imported}")
     assert not any(call.startswith(("install ", "use ")) and call != "use -g python@3.12" for call in calls)
     if completion:
         assert result.stdout.strip() == "controlled-python-workload"
