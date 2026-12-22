@@ -146,7 +146,7 @@ def runsc_inputs(tmp_path):
     scripts.mkdir()
     for source in ("build_runsc.sh", "native_package.sh", "gvisor/portforward.patch",
                    "gvisor/host-uds-paths.patch",
-                   "probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh", "check_runsc_sentry.py"):
+                   "probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh", "qualify_runsc_host_uds.sh", "check_runsc_sentry.py"):
         target = scripts / source
         target.parent.mkdir(exist_ok=True)
         shutil.copy2(ROOT / "scripts" / source, target)
@@ -164,12 +164,13 @@ def runsc_inputs(tmp_path):
         "PATH": f"{tools}:{os.environ['PATH']}", "RUNNER_TEMP": str(tmp_path),
         "RUNSC_WORK": str(tmp_path / "runsc-build"), "GITHUB_ENV": str(tmp_path / "github-env"),
         "GITHUB_SHA": "a" * 40, "TEST_RUNNER_MACHINE": "x86_64", "RUNSC_ARCHITECTURE": "amd64",
+        "RUNSC_COMPONENTS": "false", "BUILD_RUN": "",
     }
 
 
 @pytest.mark.parametrize("architecture,machine,bazel_architecture,bazel_sha256", [
-    ("arm64", "aarch64", "arm64", "10ba9cb76d4ee748d274dcc2981992bb12b74a203dc41a9c2eceeb8f29359366"),
-    ("amd64", "x86_64", "x86_64", "7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c"),
+    ("arm64", "aarch64", "arm64", "41349440c343005f0531ad128df3d3da58e39d5b50bda3eb495e186c2e0bd23b"),
+    ("amd64", "x86_64", "x86_64", "24f30faa845410547a4fdeaa8d083e2eb9e95438b996ca76a0102ff8ef171334"),
     ("arm64", "x86_64", None, None), ("amd64", "aarch64", None, None),
     ("unknown", "x86_64", None, None),
 ])
@@ -197,10 +198,51 @@ def test_runsc_selection_binds_native_runner_and_compiler(
         assert f"Runtime architecture: {architecture}" in (reports / "inputs.log").read_text()
 
 
+@pytest.mark.parametrize("build_run", ["", "not-a-run", "42"])
+def test_runsc_components_requires_an_existing_build_without_repeating_runtime_proof(tmp_path, runsc_inputs, build_run):
+    inputs = WORKFLOW.get("on", WORKFLOW.get(True))["workflow_dispatch"]["inputs"]
+    assert "runsc-components" in inputs["mode"]["options"]
+    assert "inputs.mode == 'runsc-components'" in RUNSC_JOB["if"]
+    env = {**runsc_inputs, "RUNSC_COMPONENTS": "true", "BUILD_RUN": build_run}
+    result = execute("Verify the native runner and pinned build inputs", tmp_path, env, RUNSC_JOB)
+    assert (result.returncode == 0) == (build_run == "42"), result.stdout + result.stderr
+    if build_run != "42":
+        assert "runsc-components requires runsc_build_run" in (Path(env["RUNSC_WORK"]) / "reports/inputs.log").read_text()
+    for name in ("Acquire the pinned upstream source and compiler", "Run the focused upstream tests and build all five runtime files",
+                 "Qualify the selected runtime on both guest filesystems", "Qualify the selected runtime host Unix-socket paths"):
+        assert "inputs.mode == 'runsc-build'" in step(name, RUNSC_JOB)["if"]
+
+
+@pytest.mark.parametrize("exit_code", [0, 19])
+def test_runsc_component_result_retains_the_original_failure(tmp_path, runsc_inputs, exit_code):
+    work = Path(runsc_inputs["RUNSC_WORK"])
+    work.mkdir()
+    recorder = tmp_path / "tools/review_evidence.py"
+    recorder.write_text('''import json, os, sys
+from pathlib import Path
+Path('component-command.json').write_text(json.dumps(sys.argv[1:]))
+output = Path(sys.argv[sys.argv.index('--output') + 1])
+output.with_suffix('.log').write_text('original component result\\n')
+sys.exit(int(os.environ['COMPONENT_EXIT']))
+''')
+    recorder.chmod(0o755)
+    result = execute("Qualify runtime selection and component packages", tmp_path,
+                     {**runsc_inputs, "COMPONENT_EXIT": str(exit_code), "GITHUB_JOB": "runsc-build"}, RUNSC_JOB)
+    assert result.returncode == exit_code, result.stdout + result.stderr
+    assert "original component result" in result.stdout
+    arguments = json.loads((tmp_path / "component-command.json").read_text())
+    assert arguments[arguments.index("--binary-env") + 1] == "SAFEYOLO_NATIVE_CLI"
+    assert "tests/test_linux_host.py" in arguments and "tests/test_component_upgrade.py" in arguments
+    upload = RUNSC_JOB["steps"][-1]
+    assert upload["if"] == "always()"
+    for path in ("bin/safeyolo", "build.json", "*evidence.json", "*evidence.log"):
+        assert "${{ env.RUNSC_WORK }}/" + path in upload["with"]["path"]
+
+
 @pytest.mark.parametrize("architecture", ["arm64", "amd64"])
 @pytest.mark.parametrize("damage", [
     None, "build_runsc.sh", "native_package.sh", "portforward.patch", "host-uds-paths.patch",
-    "probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh", "check_runsc_sentry.py", "architecture", "checksum",
+    "probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh", "qualify_runsc_host_uds.sh", "check_runsc_sentry.py", "architecture", "checksum",
 ])
 def test_runsc_reuse_requires_architecture_complete_inputs_and_output_hashes(tmp_path, runsc_inputs, architecture, damage):
     env = {**runsc_inputs, "RUNSC_ARCHITECTURE": architecture,
@@ -243,7 +285,7 @@ else:
     env.update(BUILD_RUN="42", GITHUB_REPOSITORY="craigbalding/safeyolo",
                TEST_ARTIFACT_NAME=f"runsc-{artifact_architecture}-{'b' * 40}-42-2")
     result = execute("Reuse the matching complete runtime without rebuilding", tmp_path, env, RUNSC_JOB)
-    qualification_only = ("probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh", "check_runsc_sentry.py")
+    qualification_only = ("probe_runsc_nofollow.py", "qualify_runsc_nofollow.sh", "qualify_runsc_host_uds.sh", "check_runsc_sentry.py")
     reusable = damage is None or damage in qualification_only
     assert (result.returncode == 0) == reusable, result.stdout + result.stderr
     assert (work / "reports/reused-run.json").is_file()
@@ -317,16 +359,16 @@ def test_runsc_acquisition_failure_retains_download_diagnostic_and_acquired_inpu
     work = Path(env["RUNSC_WORK"])
     source = work / "source"
     source.mkdir()
-    for name, content in {".bazelversion": "9.3.1\n", "go.mod": "go 1.27.3\n",
+    for name, content in {".bazelversion": "9.3.3\n", "go.mod": "go 1.27.4\n",
                           ".bazelrc": "controlled config\n", "MODULE.bazel": "controlled module\n", "go.sum": "controlled sum\n"}.items():
         (source / name).write_text(content)
-    (tmp_path / "tools/git").write_text('#!/bin/sh\n[ "$3" != rev-parse ] || echo a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9\nexit 0\n')
+    (tmp_path / "tools/git").write_text('#!/bin/sh\n[ "$3" != rev-parse ] || echo ad09b3fb59c2dfa9574bed3ca29a35f730816a5e\nexit 0\n')
     curl = tmp_path / "tools/curl"
     curl.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > download-args\nprintf partial > "$RUNSC_WORK/tools/bazel"\necho "controlled acquisition failure" >&2\nexit 22\n')
     curl.chmod(0o755)
     result = execute("Acquire the pinned upstream source and compiler", tmp_path, env, RUNSC_JOB)
     assert result.returncode == 22, result.stdout + result.stderr
-    assert "bazel-9.3.1-linux-x86_64" in (tmp_path / "download-args").read_text()
+    assert "bazel-9.3.3-linux-x86_64" in (tmp_path / "download-args").read_text()
     assert "controlled acquisition failure" in (work / "reports/inputs.log").read_text()
     for name in (".bazelversion", ".bazelrc", "MODULE.bazel", "go.mod", "go.sum"):
         assert (work / "reports" / name).read_bytes() == (source / name).read_bytes()

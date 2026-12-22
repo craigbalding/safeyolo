@@ -17,6 +17,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import tomlkit
 
 from tests import test_guest_acquisition as acquisition
 from tests.blackbox import retained_inputs
@@ -137,10 +138,75 @@ def test_retained_systrap_caller_remaps_only_its_private_copy(native_cli, owned_
 
 def payload(path):
     (path / "gvisor-bin").mkdir(parents=True)
-    executable(path / "runsc", "runsc version release-20261109.0-safeyolo.1")
+    executable(path / "runsc", "runsc version release-20261222.0-safeyolo.1")
     for name in FILES[1:]:
         shutil.copy2(path / "runsc", path / name)
     return path / "runsc"
+
+
+def test_prebuilt_runtime_selection(native_cli, tmp_path, monkeypatch):
+    """Check real runtime bytes through the CLI without changing host preparation."""
+    selected = os.environ.get("SAFEYOLO_RUNSC_ARTIFACTS")
+    if not selected:
+        pytest.skip("select the complete compiled runtime with SAFEYOLO_RUNSC_ARTIFACTS")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    root = tmp_path / "instance"
+    initialized = command(native_cli, "--json", "--instance-dir", root, "init")
+    assert initialized.returncode == 0, initialized.stderr
+    library = root / "libexec"
+    shutil.copytree(selected, library)
+    sums = []
+    for name in FILES:
+        path = library / name
+        path.chmod(0o755)
+        with path.open("rb") as stream:
+            sums.append(f"{hashlib.file_digest(stream, 'sha256').hexdigest()}  ./libexec/{name}\n")
+    (root / "SHA256SUMS").write_text("".join(sums))
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    ambient = tools / "runsc"
+    ambient.write_text("#!/bin/sh\necho 'unrelated PATH runtime executed' >&2\nexit 97\n")
+    ambient.chmod(0o755)
+
+    def inspect():
+        result = command(native_cli, "--json", "--instance-dir", root, "doctor",
+                         env={**os.environ, "PATH": str(tools)})
+        assert "unrelated PATH runtime executed" not in result.stderr
+        return next(check["details"] for check in json.loads(result.stdout)["checks"]
+                    if check["name"] == "Linux runtime and namespaces")
+
+    valid = inspect()
+    assert valid["origin"] == "bundled" and valid["path"] == str(library / "runsc")
+    assert valid["version"] == "release-20261222.0-safeyolo.1"
+    for name in FILES:
+        path = library / name
+        size = path.stat().st_size
+        with path.open("ab") as stream:
+            stream.write(b"altered after packaging")
+        changed = inspect()
+        assert changed["state"] == "unavailable" and "checksum differs" in changed["error"]
+        with path.open("r+b") as stream:
+            stream.truncate(size)
+        saved = tmp_path / "missing-runtime-file"
+        path.rename(saved)
+        try:
+            missing = inspect()
+            assert missing["state"] == "unavailable"
+            assert "reinstall the complete SafeYolo host package" in missing["error"]
+        finally:
+            saved.rename(path)
+
+    # The explicit system choice uses its saved absolute path, even when the
+    # default bundle is absent. Host preparation's flag has separate controls.
+    configuration = root / "config.toml"
+    settings = tomlkit.parse(configuration.read_text())
+    settings["linux"] = {"runsc": str(Path(selected).resolve() / "runsc"), "runsc_origin": "system",
+                         "host_uid": os.getuid(), "host_gid": os.getgid(), "uid_base": 100000, "gid_base": 100000}
+    configuration.write_text(tomlkit.dumps(settings))
+    (library / "runsc").unlink()
+    override = inspect()
+    assert override["origin"] == "system" and override["path"] == str(Path(selected).resolve() / "runsc")
+    assert override["version"] == "release-20261222.0-safeyolo.1"
 
 
 @pytest.mark.parametrize("component,fault", [
@@ -555,7 +621,7 @@ def test_doctor_keeps_selected_system_identity_when_runtime_disappears(native_cl
     assert first.returncode == json.loads(first.stdout)["exit_code"], first.stderr
     observed = next(check["details"] for check in json.loads(first.stdout)["checks"] if check["name"] == "Linux runtime and namespaces")
     assert observed["path"] == str(runtime) and observed["origin"] == "system"
-    assert observed["version"] == "release-20261109.0-safeyolo.1"
+    assert observed["version"] == "release-20261222.0-safeyolo.1"
     tools = parent / "tools"
     tools.mkdir()
     (tools / "getent").symlink_to(shutil.which("getent"))
@@ -567,7 +633,7 @@ def test_doctor_keeps_selected_system_identity_when_runtime_disappears(native_cl
     assert "newuidmap" in observed["error"] and "newgidmap" in observed["error"]
     assert "zstd" not in observed["error"]
     assert observed["path"] == str(runtime) and observed["origin"] == "system"
-    assert observed["version"] == "release-20261109.0-safeyolo.1"
+    assert observed["version"] == "release-20261222.0-safeyolo.1"
     for name in ("newuidmap", "newgidmap", "setfacl", "getfacl", "unshare",
                  "nsenter", "setpriv", "ip", "ssh", "curl", "tar", "true", "aa-exec"):
         path = shutil.which(name)

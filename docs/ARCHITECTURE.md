@@ -199,8 +199,8 @@ runtime and never silently selects a system or `PATH` copy. Operators can select
 a complete tested runtime explicitly with `--system-runsc`. Missing or invalid
 required bundled bytes stop the launch with a host-package repair action.
 The runtime is built from the pinned upstream release
-`release-20261109.0` with two patches. The runtime reports
-`release-20261109.0-safeyolo.1`, and the installer verifies its files against
+`release-20261222.0` with two patches. The runtime reports
+`release-20261222.0-safeyolo.1`, and the installer verifies its files against
 the bundle's checksums.
 
 | Patch | What it changes | Why SafeYOLO carries it | Upstream |

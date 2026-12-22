@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Retained smoke, public bootstrap, published updates, or patched runtime build
+        description: Retained smoke, public bootstrap, published updates, runtime build, or component qualification
         type: choice
         default: retained
         options:
@@ -17,8 +17,9 @@ on:
           - clean-public-install
           - installed-update
           - runsc-build
+          - runsc-components
       runsc_architecture:
-        description: Native runner and runtime architecture for runsc-build only
+        description: Native runner and runtime architecture for runsc-build or runsc-components
         type: choice
         default: arm64
         options:
@@ -66,7 +67,7 @@ env:
 
 jobs:
   runsc-build:
-    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'runsc-build'
+    if: github.event_name == 'workflow_dispatch' && (inputs.mode == 'runsc-build' || inputs.mode == 'runsc-components')
     runs-on: ${{ inputs.runsc_architecture == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 90
     concurrency:
@@ -77,6 +78,8 @@ jobs:
       actions: read
     env:
       RUNSC_ARCHITECTURE: ${{ inputs.runsc_architecture || 'arm64' }}
+      RUNSC_COMPONENTS: ${{ inputs.mode == 'runsc-components' }}
+      BUILD_RUN: ${{ inputs.runsc_build_run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,18 +92,22 @@ jobs:
           printf 'RUNSC_WORK=%s\n' "$RUNSC_WORK" >> "$GITHUB_ENV"
           mkdir -p "$RUNSC_WORK/reports" "$RUNSC_WORK/tools"
           exec > >(tee "$RUNSC_WORK/reports/inputs.log") 2>&1
+          if [[ $RUNSC_COMPONENTS == true && ! $BUILD_RUN =~ ^[0-9]+$ ]]; then
+            echo 'runsc-components requires runsc_build_run; no runtime build was selected' >&2
+            exit 2
+          fi
           date -u --iso-8601=seconds
           uname -a
           case "$RUNSC_ARCHITECTURE" in
             arm64)
               test "$(uname -m)" = aarch64
               bazel_architecture=arm64
-              bazel_sha256=10ba9cb76d4ee748d274dcc2981992bb12b74a203dc41a9c2eceeb8f29359366
+              bazel_sha256=41349440c343005f0531ad128df3d3da58e39d5b50bda3eb495e186c2e0bd23b
               ;;
             amd64)
               test "$(uname -m)" = x86_64
               bazel_architecture=x86_64
-              bazel_sha256=7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c
+              bazel_sha256=24f30faa845410547a4fdeaa8d083e2eb9e95438b996ca76a0102ff8ef171334
               ;;
             *) echo "Unsupported runsc architecture: $RUNSC_ARCHITECTURE" >&2; exit 2;;
           esac
@@ -110,24 +117,24 @@ jobs:
           git rev-parse HEAD
           df -Pk "$RUNSC_WORK"
           test "$(df -Pk "$RUNSC_WORK" | awk 'NR == 2 {print $4}')" -ge 10485760
-          sha256sum scripts/build_runsc.sh scripts/native_package.sh scripts/gvisor/portforward.patch scripts/gvisor/host-uds-paths.patch scripts/probe_runsc_nofollow.py scripts/qualify_runsc_nofollow.sh scripts/check_runsc_sentry.py
-          cp scripts/build_runsc.sh scripts/native_package.sh scripts/gvisor/portforward.patch scripts/gvisor/host-uds-paths.patch scripts/probe_runsc_nofollow.py scripts/qualify_runsc_nofollow.sh scripts/check_runsc_sentry.py "$RUNSC_WORK/reports/"
+          sha256sum scripts/build_runsc.sh scripts/native_package.sh scripts/gvisor/portforward.patch scripts/gvisor/host-uds-paths.patch scripts/probe_runsc_nofollow.py scripts/qualify_runsc_nofollow.sh scripts/qualify_runsc_host_uds.sh scripts/check_runsc_sentry.py
+          cp scripts/build_runsc.sh scripts/native_package.sh scripts/gvisor/portforward.patch scripts/gvisor/host-uds-paths.patch scripts/probe_runsc_nofollow.py scripts/qualify_runsc_nofollow.sh scripts/qualify_runsc_host_uds.sh scripts/check_runsc_sentry.py "$RUNSC_WORK/reports/"
       - name: Acquire the pinned upstream source and compiler
-        if: inputs.runsc_build_run == ''
+        if: inputs.mode == 'runsc-build' && inputs.runsc_build_run == ''
         shell: bash
         run: |
           set -euo pipefail
           exec > >(tee -a "$RUNSC_WORK/reports/inputs.log") 2>&1
           git init "$RUNSC_WORK/source"
           git -C "$RUNSC_WORK/source" remote add origin https://github.com/google/gvisor.git
-          git -C "$RUNSC_WORK/source" fetch --depth=1 origin a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9
+          git -C "$RUNSC_WORK/source" fetch --depth=1 origin ad09b3fb59c2dfa9574bed3ca29a35f730816a5e
           git -C "$RUNSC_WORK/source" checkout --detach FETCH_HEAD
-          test "$(git -C "$RUNSC_WORK/source" rev-parse HEAD)" = a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9
-          test "$(cat "$RUNSC_WORK/source/.bazelversion")" = 9.3.1
-          grep -Fx 'go 1.27.3' "$RUNSC_WORK/source/go.mod"
+          test "$(git -C "$RUNSC_WORK/source" rev-parse HEAD)" = ad09b3fb59c2dfa9574bed3ca29a35f730816a5e
+          test "$(cat "$RUNSC_WORK/source/.bazelversion")" = 9.3.3
+          grep -Fx 'go 1.27.4' "$RUNSC_WORK/source/go.mod"
           cp "$RUNSC_WORK/source/"{.bazelversion,.bazelrc,MODULE.bazel,go.mod,go.sum} "$RUNSC_WORK/reports/"
           curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-            "https://github.com/bazelbuild/bazel/releases/download/9.3.1/bazel-9.3.1-linux-$BAZEL_ARCHITECTURE" \
+            "https://github.com/bazelbuild/bazel/releases/download/9.3.3/bazel-9.3.3-linux-$BAZEL_ARCHITECTURE" \
             --output "$RUNSC_WORK/tools/bazel"
           printf '%s  %s/tools/bazel\n' "$BAZEL_SHA256" "$RUNSC_WORK" | sha256sum --check --strict -
           chmod +x "$RUNSC_WORK/tools/bazel"
@@ -150,7 +157,7 @@ jobs:
           test -r /usr/include/bpf/bpf_helpers.h
           dpkg-query -W "${compiler_packages[@]}" clang libbpf-dev
       - name: Run the focused upstream tests and build all five runtime files
-        if: inputs.runsc_build_run == ''
+        if: inputs.mode == 'runsc-build' && inputs.runsc_build_run == ''
         shell: bash
         run: |
           set -euo pipefail
@@ -216,12 +223,91 @@ jobs:
           (cd "$RUNSC_WORK/runtime"; sha256sum --check --strict ../reused/reports/SHA256SUMS)
           chmod +x "$RUNSC_WORK/runtime/runsc" "$RUNSC_WORK/runtime/gvisor-bin/"*
           mv "$RUNSC_WORK/reused/reports" "$RUNSC_WORK/reports/reused-build"
+      - name: Install the component test tools
+        if: inputs.mode == 'runsc-components'
+        uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          version: "0.9.24"
+          prune-cache: true
+      - name: Prepare the component controls
+        if: inputs.mode == 'runsc-components'
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec > >(tee "$RUNSC_WORK/reports/component-inputs.log") 2>&1
+          uv sync --frozen --group dev --python 3.12
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y --no-install-recommends build-essential zstd acl
+          printf 'CARGO_TARGET_DIR=%s/proxy/target\nCARGO_BUILD_JOBS=%s\nCARGO_INCREMENTAL=1\n' "$GITHUB_WORKSPACE" "$(nproc)" >> "$GITHUB_ENV"
+          printf 'SAFEYOLO_CARGO_RESERVE_GIB=10\nSAFEYOLO_CARGO_HARD_STOP=1\n' >> "$GITHUB_ENV"
+      - name: Install the pinned Rust toolchain
+        if: inputs.mode == 'runsc-components'
+        working-directory: proxy
+        run: |
+          rustup show active-toolchain
+          printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+      - name: Restore native CLI dependencies
+        if: inputs.mode == 'runsc-components'
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
+          workspaces: proxy -> target
+          shared-key: production-focused-pr
+          cache-bin: false
+      - name: Build and record the matching native CLI
+        if: inputs.mode == 'runsc-components'
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec > >(tee "$RUNSC_WORK/reports/cli-build.log") 2>&1
+          mkdir -p "$RUNSC_WORK/bin"
+          rustc -vV
+          python3 tools/review_evidence.py build --binary "$RUNSC_WORK/bin/safeyolo" \
+            --output "$RUNSC_WORK/build.json" --compiler "$(rustc -vV)" --profile production \
+            --target "$(rustc -vV | sed -n 's/^host: //p')" -- bash -euo pipefail -c '
+              scripts/cargo_with_space.sh build --release --locked --manifest-path proxy/Cargo.toml --bin safeyolo
+              install -m 0755 "$CARGO_TARGET_DIR/release/safeyolo" "$RUNSC_WORK/bin/safeyolo"
+            '
+          "$RUNSC_WORK/bin/safeyolo" --version | tee "$RUNSC_WORK/reports/cli-version.txt"
+          grep -Fx "safeyolo 0.1.0 commit=$GITHUB_SHA profile=production" "$RUNSC_WORK/reports/cli-version.txt"
+          sha256sum "$RUNSC_WORK/bin/safeyolo"
+      - name: Check the recorded CLI identity
+        if: inputs.mode == 'runsc-components'
+        shell: bash
+        run: |
+          python3 tools/review_evidence.py test --build "$RUNSC_WORK/build.json" \
+            --output "$RUNSC_WORK/review-evidence.json" --actions-job "$GITHUB_JOB" \
+            --actions-test-step 'Check the recorded CLI identity' -- '{binary}' --version
+      - name: Qualify runtime selection and component packages
+        if: inputs.mode == 'runsc-components'
+        shell: bash
+        env:
+          SAFEYOLO_RUNSC_ARTIFACTS: ${{ env.RUNSC_WORK }}/runtime
+          SAFEYOLO_BUILD_REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # Keep the original result visible even when the recorder returns failure.
+          trap 'test ! -f "$RUNSC_WORK/component-evidence.log" || cat "$RUNSC_WORK/component-evidence.log"' EXIT
+          python3 tools/review_evidence.py test --build "$RUNSC_WORK/build.json" \
+            --output "$RUNSC_WORK/component-evidence.json" --binary-env SAFEYOLO_NATIVE_CLI \
+            --actions-job "$GITHUB_JOB" --actions-test-step 'Qualify runtime selection and component packages' -- \
+            .venv/bin/python -m pytest -q --basetemp "$RUNSC_WORK/pytest" \
+            tests/test_linux_host.py tests/test_component_upgrade.py \
+            -k 'prebuilt_runtime or runtime_input or runsc_pin or shell_verifier_distinguishes_installed_and_target_runsc or shell_installed_previous_runtime'
       - name: Qualify the selected runtime on both guest filesystems
+        if: inputs.mode == 'runsc-build'
         shell: bash
         run: |
           set -euo pipefail
           bash scripts/qualify_runsc_nofollow.sh "$RUNSC_WORK/runtime" "$RUNSC_WORK/qualification" \
             2>&1 | tee "$RUNSC_WORK/reports/qualification.log"
+      - name: Qualify the selected runtime host Unix-socket paths
+        if: inputs.mode == 'runsc-build'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/qualify_runsc_host_uds.sh "$RUNSC_WORK/runtime" "$RUNSC_WORK/host-uds" \
+            2>&1 | tee "$RUNSC_WORK/reports/host-uds.log"
       - name: Retain runtime files and the reached build result
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
@@ -232,9 +318,14 @@ jobs:
             ${{ env.RUNSC_WORK }}/reports/
             ${{ env.RUNSC_WORK }}/reused/
             ${{ env.RUNSC_WORK }}/tools/bazel
+            ${{ env.RUNSC_WORK }}/bin/safeyolo
+            ${{ env.RUNSC_WORK }}/build.json
+            ${{ env.RUNSC_WORK }}/*evidence.json
+            ${{ env.RUNSC_WORK }}/*evidence.log
             ${{ env.RUNSC_WORK }}/qualification/reports/
-            ${{ env.RUNSC_WORK }}/source/bazel-testlogs/pkg/sentry/vfs/vfs_test/test.log
-            ${{ env.RUNSC_WORK }}/source/bazel-testlogs/pkg/sentry/vfs/vfs_test/test.xml
+            ${{ env.RUNSC_WORK }}/host-uds/reports/
+            ${{ env.RUNSC_WORK }}/source/bazel-testlogs/runsc/gofer/fs/host_uds_paths_test/test.log
+            ${{ env.RUNSC_WORK }}/source/bazel-testlogs/runsc/gofer/fs/host_uds_paths_test/test.xml
             ${{ env.RUNSC_WORK }}/source/bazel-testlogs/runsc/boot/portforward/portforward_test/test.log
             ${{ env.RUNSC_WORK }}/source/bazel-testlogs/runsc/boot/portforward/portforward_test/test.xml
           include-hidden-files: true

@@ -7,8 +7,8 @@ source "$script_dir/native_package.sh"
 upstream=$(cd -- "$1" && pwd)
 mkdir -p "$(dirname -- "$2")"
 output=$(cd -- "$(dirname -- "$2")" && pwd)/$(basename -- "$2")
-revision=a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9
-version=release-20261109.0-safeyolo.1
+revision=ad09b3fb59c2dfa9574bed3ca29a35f730816a5e
+version=release-20261222.0-safeyolo.1
 platform=$(host_platform)
 case "$platform" in
   linux-amd64) configuration=x86_64;;
@@ -30,9 +30,8 @@ git -C "$upstream" apply "${patches[@]}"
 unset ANDROID_HOME ANDROID_SDK_ROOT
 cd -- "$upstream"
 bazel test --config="$configuration" --compilation_mode=opt \
-  //runsc/boot/portforward:portforward_test --test_arg=-test.v
-bazel test --config="$configuration" --compilation_mode=opt \
-  //runsc/gofer/fs:host_uds_paths_test --test_arg=-test.v
+  //runsc/boot/portforward:portforward_test //runsc/gofer/fs:host_uds_paths_test \
+  --test_arg=-test.v --test_output=errors
 targets=(//runsc:runsc //runsc/cmd/sentry:gvisor_sentry \
   //runsc/prewarmer:prewarmer_binary //runsc/fdparking:fdparking_binary //runsc/procumounter:procumounter_binary)
 names=(runsc gvisor-bin/gvisor_sentry gvisor-bin/gvisor-sentry-prewarmer gvisor-bin/runsc-fd-parking gvisor-bin/gvisor-proc-umounter)

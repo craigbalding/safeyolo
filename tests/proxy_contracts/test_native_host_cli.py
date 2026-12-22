@@ -1422,7 +1422,7 @@ def test_runtime_selection_checks_bundled_bytes_with_an_unrelated_runsc_on_path(
             shutil.rmtree(root / "libexec")
         install_runtime(root, "#!/bin/sh\nexit 0\n")
         valid = inspect()
-        assert valid["version"] == "release-20261109.0-safeyolo.1"
+        assert valid["version"] == "release-20261222.0-safeyolo.1"
         assert valid["origin"] == "bundled"
         path = root / "libexec" / name
         with path.open("ab") as stream:

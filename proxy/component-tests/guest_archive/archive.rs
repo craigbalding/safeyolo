@@ -168,13 +168,19 @@ fn package_guest_allows_only_known_installed_runsc_pins() {
     let previous_version = "release-20261005.0-safeyolo.2";
     let previous_source =
         "https://github.com/google/gvisor/commit/97e8e896904cb364319cd9758241d3f0bd27a6f4";
-    let patched_version = "release-20261109.0-safeyolo.1";
+    let patched_version = "release-20261222.0-safeyolo.1";
     let patched_source =
-        "https://github.com/google/gvisor/commit/a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9";
+        "https://github.com/google/gvisor/commit/ad09b3fb59c2dfa9574bed3ca29a35f730816a5e";
     let current_only_version = "release-20261005.0-safeyolo.1";
     for (version, source, target_allowed, installed_allowed) in [
         (current_only_version, previous_source, false, false),
         (previous_version, previous_source, false, true),
+        (
+            "release-20261109.0-safeyolo.1",
+            "https://github.com/google/gvisor/commit/a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9",
+            false,
+            true,
+        ),
         (patched_version, patched_source, true, true),
     ] {
         let metadata =

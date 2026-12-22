@@ -102,14 +102,20 @@ impl PackageGuest {
             // New targets must use the current build with its exact source.
             let known_runtime = runtime
                 == (
-                    "release-20261109.0-safeyolo.1",
-                    "https://github.com/google/gvisor/commit/a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9",
+                    "release-20261222.0-safeyolo.1",
+                    "https://github.com/google/gvisor/commit/ad09b3fb59c2dfa9574bed3ca29a35f730816a5e",
                 )
                 || (usage != PackageUse::NewTarget
                     && runtime
                         == (
                             "release-20261005.0-safeyolo.2",
                             "https://github.com/google/gvisor/commit/97e8e896904cb364319cd9758241d3f0bd27a6f4",
+                        ))
+                || (usage != PackageUse::NewTarget
+                    && runtime
+                        == (
+                            "release-20261109.0-safeyolo.1",
+                            "https://github.com/google/gvisor/commit/a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9",
                         ))
                 || current_only_runtime;
             if platform == ConsumerPlatform::DarwinArm64

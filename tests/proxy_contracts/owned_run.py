@@ -114,7 +114,7 @@ def install_runtime(root, script_source):
 #include <unistd.h>
 int main(int argc, char **argv) {
   if (argc == 2 && strcmp(argv[1], "--version") == 0) {
-    puts("runsc version release-20261109.0-safeyolo.1");
+    puts("runsc version release-20261222.0-safeyolo.1");
     return 0;
   }
   execv(''' + json.dumps(str(script)) + ''', argv);

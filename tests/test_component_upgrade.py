@@ -143,16 +143,23 @@ def shell_bundle(tmp_path, shell_bundle_template):
 def previous_runsc(bundle, version="release-20261005.0-safeyolo.2"):
     """Use the exact preceding bundled pin with controlled executable identities."""
     metadata = bundle / "package-info"
+    outgoing = version == "release-20261109.0-safeyolo.1"
+    source = ("a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9" if outgoing else
+              "97e8e896904cb364319cd9758241d3f0bd27a6f4")
     metadata.write_text(metadata.read_text().replace(
-        "release-20261109.0-safeyolo.1", version,
+        "release-20261222.0-safeyolo.1", version,
     ).replace(
-        "https://github.com/google/gvisor/commit/a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9",
-        "https://github.com/google/gvisor/commit/97e8e896904cb364319cd9758241d3f0bd27a6f4",
+        "https://github.com/google/gvisor/commit/ad09b3fb59c2dfa9574bed3ca29a35f730816a5e",
+        "https://github.com/google/gvisor/commit/" + source,
     ))
     executable(bundle / "libexec/runsc", f"runsc version {version}")
     for name in ("gvisor_sentry", "gvisor-sentry-prewarmer", "runsc-fd-parking"):
         shutil.copy2(bundle / "libexec/runsc", bundle / "libexec/gvisor-bin" / name)
-    (bundle / "libexec/gvisor-bin/gvisor-proc-umounter").unlink()
+    companion = bundle / "libexec/gvisor-bin/gvisor-proc-umounter"
+    if outgoing:
+        shutil.copy2(bundle / "libexec/runsc", companion)
+    else:
+        companion.unlink()
     checksums(bundle)
 
 
@@ -192,7 +199,7 @@ def test_previous_installed_pair_status_upgrade_and_rollback(
     tree_identity = tree.stat().st_ino, tree.stat().st_uid, tree.stat().st_gid
     before = len(requests)
     selected = upgrade(native_cli, root, environment, "--bundle", target)
-    assert selected["current"]["host"]["runsc_version"] == "release-20261109.0-safeyolo.1"
+    assert selected["current"]["host"]["runsc_version"] == "release-20261222.0-safeyolo.1"
     assert selected["previous"] == original["current"]
     assert selected["current"]["guest"] == original["current"]["guest"]
     assert_upgrade_status(native_cli, root, environment, selected)
@@ -228,7 +235,7 @@ def test_current_only_host_forward_selection_retains_files_without_rollback(
     assert "Component rollback to that runtime is unavailable" in preview["effect"]["rollback"]
     assert_upgrade_status(native_cli, root, environment, original)
     selected = upgrade(native_cli, root, environment, "--bundle", target)
-    assert selected["current"]["host"]["runsc_version"] == "release-20261109.0-safeyolo.1"
+    assert selected["current"]["host"]["runsc_version"] == "release-20261222.0-safeyolo.1"
     assert selected["current"]["guest"] == original["current"]["guest"]
     assert selected["previous"] is None
     assert not (root / "current/previous").is_symlink()
@@ -316,7 +323,7 @@ def test_runsc_pin_refusals_preserve_current_and_state(
     elif fault == "current-missing":
         (package / "libexec/gvisor-bin/gvisor_sentry").unlink()
     elif fault.endswith("runtime"):
-        version = "release-20261109.0-safeyolo.1" if fault.startswith("current-") else "release-20261005.0-safeyolo.2"
+        version = "release-20261222.0-safeyolo.1" if fault.startswith("current-") else "release-20261005.0-safeyolo.2"
         executable(package / "libexec/runsc", f"runsc version {version}")
         checksums(package)
     else:
@@ -362,7 +369,7 @@ def test_bad_retained_previous_runtime_cannot_replace_current_on_rollback(
         with (previous / "libexec/runsc").open("ab") as stream:
             stream.write(b"tampered")
     else:
-        executable(previous / "libexec/runsc", "runsc version release-20261109.0-safeyolo.1")
+        executable(previous / "libexec/runsc", "runsc version release-20261222.0-safeyolo.1")
         checksums(previous)
     # Record the deliberately changed receipt before checking refusal effects.
     selected = upgrade(native_cli, root, environment, "status")
@@ -451,25 +458,28 @@ def test_rollback_checks_retained_coord_before_selection(
 
 
 @pytest.mark.parametrize("version", [
-    "release-20261109.0-safeyolo.1", "release-20261005.0-safeyolo.2", "release-20261005.0-safeyolo.1",
+    "release-20261222.0-safeyolo.1", "release-20261109.0-safeyolo.1",
+    "release-20261005.0-safeyolo.2", "release-20261005.0-safeyolo.1",
 ])
 @pytest.mark.parametrize("mode", ["", "--installed", "--current-host"])
 def test_shell_verifier_distinguishes_installed_and_target_runsc_pins(shell_bundle, version, mode):
     bundle = shell_bundle
-    if version != "release-20261109.0-safeyolo.1":
+    if version != "release-20261222.0-safeyolo.1":
         previous_runsc(bundle, version)
     result = packages.run(
         "bash", "-c", 'source "$1"; verify_native_package "$2" "${3:-}"',
         "verify", str(packages.REPO / "scripts/native_package.sh"), str(bundle),
         mode,
     )
-    allowed = (version == "release-20261109.0-safeyolo.1"
+    allowed = (version == "release-20261222.0-safeyolo.1"
                or mode == "--current-host"
-               or (version == "release-20261005.0-safeyolo.2" and mode == "--installed"))
+               or (version in {"release-20261109.0-safeyolo.1", "release-20261005.0-safeyolo.2"}
+                   and mode == "--installed"))
     assert (result.returncode == 0) == allowed, result.stderr
 
 
 @pytest.mark.parametrize("version,mode", [
+    ("release-20261109.0-safeyolo.1", "--installed"),
     ("release-20261005.0-safeyolo.2", "--installed"),
     ("release-20261005.0-safeyolo.1", "--current-host"),
 ])
@@ -481,12 +491,13 @@ def test_shell_installed_previous_runtime_keeps_integrity_checks(shell_bundle, f
         with (bundle / "libexec/gvisor-bin/gvisor_sentry").open("ab") as stream:
             stream.write(b"tampered")
     elif fault == "runtime":
-        executable(bundle / "libexec/runsc", "runsc version release-20261109.0-safeyolo.1")
+        executable(bundle / "libexec/runsc", "runsc version release-20261222.0-safeyolo.1")
         checksums(bundle)
     elif fault in ("source", "origin"):
         metadata = bundle / "package-info"
         text = metadata.read_text()
         metadata.write_text(text.replace("commit/97e8e896904cb364319cd9758241d3f0bd27a6f4", "commit/unknown")
+                            .replace("commit/a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9", "commit/unknown")
                             if fault == "source" else text.replace("runsc_origin=bundled", "runsc_origin=system"))
         checksums(bundle)
     elif fault == "missing":
