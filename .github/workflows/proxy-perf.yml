@@ -1,0 +1,75 @@
+name: Proxy performance gate
+
+on:
+  pull_request:
+    paths:
+      - "proxy/**"
+      - "scripts/check_proxy_perf.py"
+      - "tests/test_check_proxy_perf.py"
+      - ".github/workflows/proxy-perf.yml"
+  push:
+    branches: [master, main]
+    paths:
+      - "proxy/**"
+      - "scripts/check_proxy_perf.py"
+      - "tests/test_check_proxy_perf.py"
+      - ".github/workflows/proxy-perf.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proxy-perf-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  perf-gate:
+    name: Proxy baseline budgets (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Verify performance gate script tests
+        run: python3 -m unittest -v tests/test_check_proxy_perf.py
+
+      - name: Install the pinned Rust toolchain
+        working-directory: proxy
+        run: |
+          rustup show active-toolchain
+          printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          cmd-format: bash "${{ github.workspace }}/scripts/rust_cache_command.sh" {0}
+          workspaces: proxy
+          cache-on-failure: true
+
+      - name: Run release proxy_baseline benchmark
+        working-directory: proxy
+        run: |
+          git rev-parse HEAD
+          rustc -vV
+          cargo run --release --locked --example proxy_baseline -- --json > ../proxy-perf-current.tmp.json
+          sha256sum target/release/examples/proxy_baseline
+          mv ../proxy-perf-current.tmp.json ../proxy-perf-current.json
+
+      - name: Enforce deterministic performance budgets
+        run: |
+          python3 scripts/check_proxy_perf.py \
+            --baseline proxy/perf-baseline.json \
+            --current proxy-perf-current.json \
+            --markdown-out "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload benchmark JSON artifact for historical tracking
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: proxy-perf-baseline-${{ github.event.pull_request.head.sha || github.sha }}
+          path: proxy-perf-current.json
+          if-no-files-found: ignore
+          retention-days: ${{ github.event_name == 'push' && 90 || 14 }}
