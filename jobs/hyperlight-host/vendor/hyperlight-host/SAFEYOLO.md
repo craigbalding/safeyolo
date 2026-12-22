@@ -18,6 +18,11 @@ compiler, target, profile and available Git metadata still use the existing
 build script. A local checkout can supply Git metadata from its containing
 repository; a source archive can have no Git metadata.
 
+Both manifests select the local `../built-0.8.1` patch. That patch updates
+built's optional git2 constraint to 0.22 for RUSTSEC-2026-0706. The build script
+and metadata features are unchanged. The helper, smoke experiment and standalone
+lockfiles select git2 0.22.0 and libgit2-sys 0.19.0+2.0.0.
+
 Optional crashdump filenames use Jiff's local clock and retain the
 `hl_core_YYYYMMDD_THHMMSS.mmm.elf` form. Development tracing selects the local
 `../tracing-forest` patch, which retains timestamped context trees using

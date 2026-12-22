@@ -305,6 +305,8 @@ class SemgrepPathDependencies(unittest.TestCase):
 from semgrep.target_manager import TargetManager
 assert not TargetManager._globmatch('/' + '_' * 255, '**/*_*_*_*_*.csv')
 assert TargetManager._globmatch('/nested/.hidden.py', '**/*.py')
+assert TargetManager._globmatch('/repo/src/core/test/unit/example.py', '**/src/**/test/**/*.py')
+assert not TargetManager._globmatch('/repo/src/core/docs/unit/example.py', '**/src/**/test/**/*.py')
 """
         run = subprocess.run([sys.executable, "-I", "-c", probe],
                              capture_output=True, text=True, timeout=20)

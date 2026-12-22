@@ -380,6 +380,7 @@ features = ["prettyplease"]
 
 [build-dependencies.built]
 version = "0.8.1"
+path = "../built-0.8.1"
 features = [
     "git2",
 ]
