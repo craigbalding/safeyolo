@@ -2,16 +2,60 @@
 
 ## Live operator events
 
+| Event name or condition | `/admin/events` selection |
+| --- | --- |
+| `coord.signal_created`, `coord.signal_resolved`, `coord.signal_superseded` | Include signal metadata. |
+| Any record with `approval.required: true` | Include, regardless of event name or severity, including the HTTP 200 case below. |
+| `agent.api_response` with `details.status` equal to the integer JSON number `200` | Exclude unless approval is required, even if severity is high or critical. |
+| All other `agent.*` records, such as `agent.started` | Include. For `agent.api_response`, this includes other statuses, a missing status, or a status stored as a string. |
+| `admin.approval_added`, `admin.approval_decided`, `admin.policy_snapshot_decided`, `admin.policy_change_decided`, `admin.denial` | Include. |
+| `admin.host_allowed`, `admin.host_denied`, `admin.host_rate_updated`, `admin.host_bypass_added` | Include. |
+| `admin.mode_change`, `admin.baseline_update`, `admin.task_policy_update`, `admin.task_policy_clear` | Include. |
+| `admin.agent_service_authorized`, `admin.agent_service_revoked`, `admin.gateway_grant`, `admin.gateway_grant_revoked`, `admin.contract_binding_approved` | Include. |
+| `admin.desktop_presented`, `admin.desktop_presentation_failed` | Include. |
+| `coord.message_allowed`, `coord.message_flagged`, `coord.message_blocked`, `coord.message_scan_failed` | Include. |
+| `ops.command_centre_tailnet_exited`, `ops.command_centre_tailnet_failed`, `ops.command_centre_tailnet_started`, `ops.command_centre_tailnet_stopped` | Include. |
+| `ops.circuit_breaker.open`, `ops.proxy_start`, `ops.proxy_stop`, `ops.proxy_start_failed` | Include. |
+| Any remaining record with `kind` equal to `security` or `gateway`, and `severity` equal to `high` or `critical` | Include. |
+| Any record that matches no rule above | Exclude. Other `admin.*`, `coord.*` and `ops.*` names are not automatically included. |
+
+Read the table from top to bottom; the first matching row applies. Names and
+field values are case-sensitive. `agent.*` means any event name that starts
+with `agent.`. The host omits records outside these rules from the feed.
+Commander display filters apply separately to received records. Changing a
+search, time, agent or severity filter cannot recover a record the host omitted.
+
+To look for recorded events outside the feed, use the native CLI on the selected
+host with the same SafeYOLO root. The existing JSON Lines (JSONL) reader uses the
+configured `audit_log_path`. For example, this read-only command searches the
+last 1000 retained rows for event names that start with `agent.api_response`:
+
+```sh
+safeyolo logs --event agent.api_response --lines 1000 --json
+```
+
+The result contains matching retained records, or an empty list if no records
+match that window. A read failure reports an error. To inspect retained rotations
+or copied logs, use explicit `--file` inputs as described in
+[offline audit-log inspection](operator-guide.md#follow-local-nsm-evidence).
+Feed exclusion does not mean that a record was never written. It also does not
+prove that a record was written or is still retained. Recording and history-gap
+limits below still apply.
+
+These rules come from `is_signal` and `is_operator_event` in
+[`proxy/src/operator_events.rs`](../proxy/src/operator_events.rs).
+When server selection changes, update this table in the same change. Keep the
+`#live-operator-events` anchor: Android Commander's Events help links directly
+here.
+
 The authenticated `/admin/events` WebSocket serves Commander and native
 `safeyolo watch`. Event records come from complete records in the shared
-canonical JSON Lines (JSONL) audit log. The host follows the audit writer's
+canonical JSONL audit log. The host follows the audit writer's
 effective destination and rotation settings. Host commands and the proxy use
 that same writer. These operator consumers do not subscribe to NATS.
 
-The stream selects approval-required events, agent events, selected Admin and
-operations events, Coord signal metadata, and high or critical security and
-gateway events. Ordinary traffic bodies and credentials are not selected.
-Signal prose comes from the canonical Admin API, with trusted author attribution.
+Ordinary traffic bodies and credentials are not selected. Signal prose comes
+from the canonical Admin API, with trusted author attribution.
 
 Messages with `type: "operator_state"` are current-state controls. They have no
 `event` field and are not audit records. `signals` and `approvals` report whether
