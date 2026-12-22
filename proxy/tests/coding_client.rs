@@ -151,7 +151,10 @@ fn ordinary_client_authentication_launches_without_gateway_lookup() {
         .unwrap();
     assert!(output.status.success());
     assert_eq!(output.stdout, b"ORDINARY_CLIENT");
-    assert!(output.stderr.is_empty());
+    assert_eq!(
+        output.stderr,
+        b"SafeYolo claude: setup verified; opening the client (login and provider readiness are not yet observed) (0s).\n"
+    );
 }
 
 #[test]
@@ -238,7 +241,10 @@ fn codex_api_key_launch_uses_api_endpoint_without_changing_saved_choices() {
             String::from_utf8(output.stdout).unwrap().trim_end(),
             expected.join("\n")
         );
-        assert!(output.stderr.is_empty());
+        assert_eq!(
+            output.stderr,
+            b"SafeYolo codex: setup verified; opening the client (login and provider readiness are not yet observed) (0s).\n"
+        );
         assert_eq!(fs::read_to_string(&auth).unwrap(), login);
         assert_eq!(fs::read_to_string(&config).unwrap(), settings);
     }
