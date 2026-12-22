@@ -30,6 +30,7 @@ fn config(directory: &Path, quiet: bool) -> Config {
                      {"agent_id":"bob","socket_path":directory.join("bob.sock")}],
         "policy_file":policy,"data_dir":directory.join("data"),"readiness_file":directory.join("ready"),
         "audit_log_path":directory.join("audit.jsonl"),
+        "audit_log_request_start":true,
         "flow_store_enabled":false,"flow_store_db_path":directory.join("flows.sqlite3"),
         "circuit_breaker_enabled":false,"circuit_state_file":""
     }))
@@ -1328,15 +1329,15 @@ async fn ordinary_h2_inside_owned_tls_logs_inner_exchange_only() {
         session["leaf_certificate"]["spki_sha256"],
         expected_spki_hash
     );
-    // One client hello, one origin server hello and one upstream TLS session,
-    // independent of application streams. Terminal records retain the facts.
+    // One client hello and one upstream TLS session (server_hello is folded into
+    // terminal close record rather than emitting an extra intermediate update).
     assert_eq!(
         rows.iter()
             .filter(
                 |row| row["event"] == "network.connection" && row["details"]["state"] == "updated"
             )
             .count(),
-        3
+        2
     );
     if host.parse::<std::net::IpAddr>().is_ok() {
         assert!(servers[0]["tls_server_name"].is_null());
@@ -1535,3 +1536,66 @@ async fn network_security_events_precede_traffic_and_use_trusted_uds_identity() 
         assert!(!encoded.contains("forged") && !encoded.contains("private=query"));
     }
 }
+
+#[tokio::test]
+async fn consolidated_default_emits_single_flow_completion_without_verbose_request_records() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut cfg = config(directory.path(), false);
+    cfg.audit_log_request_start = false;
+    let proxy = Proxy::start(cfg).await.unwrap();
+    let runtime = proxy.runtime.read().unwrap().clone();
+    let (origin, address) = listener().await;
+    let peer = tokio::spawn(async move {
+        let (mut stream, _) = timeout(LIMIT, origin.accept()).await.unwrap().unwrap();
+        assert_eq!(origin_request(&mut stream).await, b"hi");
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await
+            .unwrap();
+    });
+    let reply = send(
+        &directory.path().join("alice.sock"),
+        address,
+        "/consolidated?secret=excluded",
+        b"hi",
+        "identity",
+    )
+    .await;
+    assert!(reply.starts_with(b"HTTP/1.1 200"));
+    assert!(reply.ends_with(b"ok"));
+    timeout(LIMIT, peer).await.unwrap().unwrap();
+    assert_eq!(runtime.active_requests.snapshot(10)["count"], 0);
+    proxy.shutdown().await;
+    cleanup(directory.path());
+    assert_eq!(stats(&runtime), expected_stats(1, 0, 1));
+    let rows: Vec<Value> = std::fs::read_to_string(directory.path().join("audit.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let flows: Vec<_> = rows
+        .iter()
+        .filter(|row| row["event"] == "traffic.flow")
+        .collect();
+    assert_eq!(flows.len(), 1);
+    assert_eq!(flows[0]["details"]["method"], "POST");
+    assert_eq!(flows[0]["details"]["path"], "/consolidated");
+    assert_eq!(flows[0]["details"]["prepared_status"], 200);
+    assert_eq!(flows[0]["details"]["upstream_status"], 200);
+    assert!(flows[0]["details"]["ms"].is_number());
+    for suppressed in [
+        "traffic.request",
+        "traffic.response",
+        "traffic.request_outcome",
+        "traffic.response_progress",
+        "traffic.egress",
+        "security.network_guard.evaluated",
+        "security.credential_guard.evaluated",
+    ] {
+        assert!(
+            !rows.iter().any(|row| row["event"] == suppressed),
+            "unexpected verbose record {suppressed} emitted in consolidated default mode"
+        );
+    }
+}
+

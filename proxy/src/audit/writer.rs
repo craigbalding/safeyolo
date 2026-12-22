@@ -5,7 +5,11 @@ use std::{
     fs::{self, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Condvar, Mutex, mpsc},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread::JoinHandle,
     time::{Duration, Instant},
 };
@@ -173,6 +177,7 @@ pub struct Writer {
     settings: Settings,
     queue: Arc<Queue>,
     worker: Arc<Mutex<Worker>>,
+    worker_started: AtomicBool,
 }
 impl Writer {
     pub fn path(&self) -> &Path {
@@ -237,6 +242,7 @@ impl Writer {
             }),
             settings,
             worker,
+            worker_started: AtomicBool::new(false),
         }
     }
 
@@ -314,53 +320,55 @@ impl Writer {
         at: OffsetDateTime,
         receipt: Option<Receipt>,
     ) -> Result<Submission> {
-        self.enqueue_record(event.record(at), receipt)
+        self.enqueue_record(event.record_with_controls(at, self.named_controls), receipt)
     }
     fn enqueue_record(&self, mut record: Record, receipt: Option<Receipt>) -> Result<Submission> {
         if self.named_controls {
             record.name_control();
         }
-        let mut worker = self.worker.lock().map_err(|_| Error(ErrorKind::Poisoned))?;
-        if worker.stopped {
-            return Ok(Submission::Stopped);
+        if self.worker.is_poisoned() {
+            return Err(Error(ErrorKind::Poisoned));
         }
-        if worker.task.is_none() {
-            let queue = self.queue.clone();
-            let path = self.path.clone();
-            let settings = self.settings.clone();
-            let instance_directory = self.instance_directory.clone();
-            let (send, done) = mpsc::channel();
-            let task = std::thread::Builder::new()
-                .name("safeyolo-audit-writer".into())
-                .spawn(move || {
-                    let mut healthy = true;
-                    while let Some((batch, receipts, stop)) = queue.next() {
-                        let reservation = ActiveBatch(&queue, batch.len());
-                        let durable = receipts.iter().any(|receipt| receipt.durable);
-                        let write = flush_batch(
-                            &path,
-                            &settings,
-                            &batch,
-                            durable,
-                            instance_directory.as_deref(),
-                        );
-                        for receipt in receipts {
-                            let _ = receipt.send.send(matches!(write, Ok(true)));
+        if !self.worker_started.load(Ordering::Acquire) {
+            let mut worker = self.worker.lock().map_err(|_| Error(ErrorKind::Poisoned))?;
+            if worker.stopped {
+                return Ok(Submission::Stopped);
+            }
+            if worker.task.is_none() {
+                let queue = self.queue.clone();
+                let path = self.path.clone();
+                let settings = self.settings.clone();
+                let instance_directory = self.instance_directory.clone();
+                let (send, done) = mpsc::channel();
+                let task = std::thread::Builder::new()
+                    .name("safeyolo-audit-writer".into())
+                    .spawn(move || {
+                        let mut healthy = true;
+                        let mut sink = OpenSink::new(path, settings, instance_directory);
+                        while let Some((batch, receipts, stop)) = queue.next() {
+                            let reservation = ActiveBatch(&queue, batch.len());
+                            let durable = receipts.iter().any(|receipt| receipt.durable);
+                            let write = sink.flush_batch(&batch, durable);
+                            for receipt in receipts {
+                                let _ = receipt.send.send(matches!(write, Ok(true)));
+                            }
+                            drop(reservation);
+                            healthy &= write.is_ok();
+                            // A failed sink and stderr fallback fail this batch's
+                            // receipts, but must not strand later events in a
+                            // queue whose worker has exited. Do not replay it.
+                            if stop {
+                                break;
+                            }
                         }
-                        drop(reservation);
-                        healthy &= write.is_ok();
-                        // A failed sink and stderr fallback fail this batch's
-                        // receipts, but must not strand later events in a
-                        // queue whose worker has exited. Do not replay it.
-                        if stop {
-                            break;
-                        }
-                    }
-                    let _ = send.send(healthy);
-                })
-                .map_err(|_| Error(ErrorKind::ThreadStart))?;
-            worker.task = Some(task);
-            worker.done = Some(done);
+                        sink.close_quietly();
+                        let _ = send.send(healthy);
+                    })
+                    .map_err(|_| Error(ErrorKind::ThreadStart))?;
+                worker.task = Some(task);
+                worker.done = Some(done);
+            }
+            self.worker_started.store(true, Ordering::Release);
         }
         let owned_bytes = record.owned_bytes();
         let mut pending = self
@@ -368,12 +376,14 @@ impl Writer {
             .pending
             .lock()
             .map_err(|_| Error(ErrorKind::Poisoned))?;
+        if pending.closed {
+            return Ok(Submission::Stopped);
+        }
         // The same lock covers reservation/admission/observation, so a drain
         // cannot mistake an in-progress enqueue for an empty writer.
         if self.queue.full(&pending) {
             pending.dropped += 1;
             drop(pending);
-            drop(worker);
             // The idle resource sampler coalesces drop observations. A slow
             // stderr reader must not block an already failed queue admission.
             return Ok(Submission::QueueFull);
@@ -450,15 +460,17 @@ impl Writer {
             return Ok(worker.outcome.unwrap_or(true));
         }
         worker.stopped = true;
-        if worker.task.is_none() {
-            return Ok(true);
-        }
+        self.worker_started.store(false, Ordering::Release);
         let started = Instant::now();
         let mut pending = self
             .queue
             .pending
             .lock()
             .map_err(|_| Error(ErrorKind::Poisoned))?;
+        pending.closed = true;
+        if worker.task.is_none() {
+            return Ok(true);
+        }
         while self.queue.full(&pending) {
             let Some(remaining) = timeout.checked_sub(started.elapsed()) else {
                 let records: Vec<_> = pending
@@ -557,10 +569,167 @@ pub fn backup(path: &Path, index: &BigInt) -> PathBuf {
         path.with_extension(format!("jsonl.{index}"))
     }
 }
+struct OpenSink {
+    path: PathBuf,
+    settings: Settings,
+    instance_directory: Option<PathBuf>,
+    file: Option<fs::File>,
+    #[cfg(unix)]
+    file_inode: Option<(u64, u64)>,
+    last_stat: Instant,
+    bytes_written: u64,
+    buf: Zeroizing<String>,
+}
+
+impl OpenSink {
+    fn new(path: PathBuf, settings: Settings, instance_directory: Option<PathBuf>) -> Self {
+        Self {
+            path,
+            settings,
+            instance_directory,
+            file: None,
+            #[cfg(unix)]
+            file_inode: None,
+            last_stat: Instant::now(),
+            bytes_written: 0,
+            buf: Zeroizing::new(String::with_capacity(8192)),
+        }
+    }
+
+    fn close_quietly(&mut self) {
+        if let Some(file) = self.file.take() {
+            let _ = close(file);
+        }
+        #[cfg(unix)]
+        {
+            self.file_inode = None;
+        }
+    }
+
+    fn path_rotated_externally(&mut self) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let Some(expected) = self.file_inode else {
+                return false;
+            };
+            if self.last_stat.elapsed() < Duration::from_secs(1) {
+                return false;
+            }
+            self.last_stat = Instant::now();
+            match fs::metadata(&self.path) {
+                Ok(meta) => (meta.dev(), meta.ino()) != expected,
+                Err(_) => true,
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            false
+        }
+    }
+
+    fn flush_batch(&mut self, batch: &[Record], durable: bool) -> Result<bool> {
+        if batch.is_empty() {
+            return Ok(true);
+        }
+        if let Err(error) = self.write_batch(batch, durable) {
+            self.close_quietly();
+            writeln!(
+                io::stderr().lock(),
+                "[safeyolo] audit writer flush failed ({} entries): {error}",
+                batch.len()
+            )
+            .map_err(|_| Error(ErrorKind::Io))?;
+            for record in batch {
+                fallback(record, "Event")?;
+            }
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn write_batch(&mut self, batch: &[Record], durable: bool) -> Result<()> {
+        let needs_rotation =
+            self.file.is_some() && BigInt::from(self.bytes_written) >= self.settings.max_bytes;
+        if durable || needs_rotation || self.path_rotated_externally() {
+            self.close_quietly();
+        }
+        if self.file.is_none() {
+            if let Some(parent) = self
+                .path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+            {
+                fs::create_dir_all(parent).map_err(|_| Error(ErrorKind::Io))?;
+            }
+            let mut lock_path = self.path.as_os_str().to_os_string();
+            lock_path.push(".lock");
+            let _lock = crate::host_state_lock(Path::new(&lock_path), false)
+                .map_err(|_| Error(ErrorKind::Io))?;
+            recover_incomplete_tail(&self.path)?;
+            rotate(&self.path, &self.settings).map_err(|_| Error(ErrorKind::Io))?;
+            self.buf.clear();
+            for record in batch {
+                record.write_line(&mut self.buf)?;
+            }
+            let mut file = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.path)
+                .map_err(|_| Error(ErrorKind::Io))?;
+            let meta = file.metadata().ok();
+            let is_regular = meta.as_ref().is_some_and(fs::Metadata::is_file);
+            let initial_len = meta.as_ref().map_or(0, fs::Metadata::len);
+            let written = file
+                .write_all(self.buf.as_bytes())
+                .map_err(|_| Error(ErrorKind::Io));
+            let synced = if durable {
+                sync_coord_append(
+                    &file,
+                    &self.path,
+                    self.instance_directory.as_deref(),
+                    fs::File::sync_all,
+                )
+                .map_err(|_| Error(ErrorKind::Io))
+            } else {
+                Ok(())
+            };
+            written.and(synced)?;
+            self.bytes_written = initial_len.saturating_add(self.buf.len() as u64);
+            // Keep the handle open for subsequent fast-path appends only for regular
+            // files when neither durable sync nor per-batch rotation is requested.
+            // FIFOs/pipes must close so readers observe EOF.
+            if durable || !is_regular || self.settings.max_bytes <= BigInt::from(0) {
+                close(file)?;
+            } else {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    self.file_inode = meta.map(|m| (m.dev(), m.ino()));
+                }
+                self.last_stat = Instant::now();
+                self.file = Some(file);
+            }
+            return Ok(());
+        }
+        // Fast path: persistent open file descriptor, single write() syscall.
+        self.buf.clear();
+        for record in batch {
+            record.write_line(&mut self.buf)?;
+        }
+        let file = self.file.as_mut().expect("open audit log handle");
+        file.write_all(self.buf.as_bytes())
+            .map_err(|_| Error(ErrorKind::Io))?;
+        self.bytes_written = self.bytes_written.saturating_add(self.buf.len() as u64);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 fn append(path: &Path, settings: &Settings, batch: &[Record]) -> Result<()> {
     append_batch(path, settings, batch, false, None)
 }
+#[cfg(test)]
 fn append_batch(
     path: &Path,
     settings: &Settings,
@@ -587,8 +756,7 @@ fn append_batch(
     rotate(path, settings).map_err(|_| Error(ErrorKind::Io))?;
     let mut lines = Zeroizing::new(String::new());
     for record in batch {
-        lines.push_str(&record.encode()?);
-        lines.push('\n');
+        record.write_line(&mut lines)?;
     }
     let mut file = OpenOptions::new()
         .create(true)
@@ -660,27 +828,6 @@ pub(super) fn close(file: std::fs::File) -> Result<()> {
     } else {
         Err(Error(ErrorKind::Io))
     }
-}
-fn flush_batch(
-    path: &Path,
-    settings: &Settings,
-    batch: &[Record],
-    durable: bool,
-    instance_directory: Option<&Path>,
-) -> Result<bool> {
-    if let Err(error) = append_batch(path, settings, batch, durable, instance_directory) {
-        writeln!(
-            io::stderr().lock(),
-            "[safeyolo] audit writer flush failed ({} entries): {error}",
-            batch.len()
-        )
-        .map_err(|_| Error(ErrorKind::Io))?;
-        for record in batch {
-            fallback(record, "Event")?;
-        }
-        return Ok(false);
-    }
-    Ok(true)
 }
 fn fallback(record: &Record, label: &str) -> Result<()> {
     let encoded = record.encode()?;

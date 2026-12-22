@@ -210,18 +210,18 @@ async fn reused_http1_ingress_quieting_real_peers_and_flow_links() {
         address.to_string()
     };
     let peer = tokio::spawn(async move {
+        let (mut socket, _) = origin.accept().await.unwrap();
         for _ in 0..2 {
-            let (mut socket, _) = origin.accept().await.unwrap();
             assert!(head(&mut socket).await.starts_with(b"GET /"));
             socket
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
                 .await
                 .unwrap();
-            assert_eq!(
-                socket.read_u8().await.unwrap_err().kind(),
-                std::io::ErrorKind::UnexpectedEof
-            );
         }
+        assert_eq!(
+            socket.read_u8().await.unwrap_err().kind(),
+            std::io::ErrorKind::UnexpectedEof
+        );
     });
     let proxy = Proxy::start(config(directory.path())).await.unwrap();
     let runtime = proxy.runtime.read().unwrap().clone();
@@ -236,16 +236,16 @@ async fn reused_http1_ingress_quieting_real_peers_and_flow_links() {
     assert_eq!(connections(&open_rows, "client_to_proxy", "open").len(), 1);
     assert!(connections(&open_rows, "client_to_proxy", "closed").is_empty());
     drop(client);
-    timeout(LIMIT, peer).await.unwrap().unwrap();
     proxy.shutdown().await;
+    timeout(LIMIT, peer).await.unwrap().unwrap();
     let rows = records(&runtime, directory.path());
     assert_pairs(&rows);
     let clients = connections(&rows, "client_to_proxy", "open");
     let servers = connections(&rows, "proxy_to_upstream", "open");
     assert_eq!(clients.len(), 1);
-    // The current H1 implementation opens two actual upstream sockets. Only
-    // the ingress is reused; telemetry must describe that existing behavior.
-    assert_eq!(servers.len(), 2);
+    // Scoped HTTP/1.1 upstream pooling reuses one persistent upstream socket
+    // for identical (agent, run, scheme, host, port) exchanges.
+    assert_eq!(servers.len(), 1);
     assert_eq!(clients[0]["transport"], "unix");
     assert!(clients[0]["resolved_peer"].is_null());
     assert_eq!(clients[0]["local_endpoint"]["type"], "unix");

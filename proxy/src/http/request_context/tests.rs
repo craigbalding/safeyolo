@@ -40,6 +40,7 @@ impl Fixture {
             "readiness_file":directory.path().join("ready"),
             "flow_store_enabled": false,
             "audit_log_path": directory.path().join("audit.jsonl"),
+            "audit_log_request_start": true,
             "test_context_block":block,
         }))
         .unwrap();

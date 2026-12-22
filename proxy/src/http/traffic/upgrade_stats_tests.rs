@@ -30,6 +30,7 @@ fn config(directory: &Path) -> Config {
         "listeners":[{"agent_id":"alice","socket_path":directory.join("alice.sock")}],
         "policy_file":policy,"data_dir":directory.join("data"),"readiness_file":directory.join("ready"),
         "audit_log_path":directory.join("audit.jsonl"),
+        "audit_log_request_start":true,
         "flow_store_enabled":false,"flow_store_db_path":directory.join("flows.sqlite3"),
         "circuit_breaker_enabled":false,"circuit_state_file":""
     }))

@@ -49,7 +49,7 @@ impl Fixture {
         let configuration: Config = serde_json::from_value(json!({
             "listeners":[{"agent_id":"alice","source_id":"192.0.2.10","socket_path":directory.path().join("alice.sock")},
                 {"agent_id":"bob","source_id":"192.0.2.11","socket_path":directory.path().join("bob.sock")}],
-            "policy_file":directory.path().join("policy.json"), "data_dir":directory.path().join("data"), "readiness_file":directory.path().join("ready"), "audit_log_path":directory.path().join("audit.jsonl"),
+            "policy_file":directory.path().join("policy.json"), "data_dir":directory.path().join("data"), "readiness_file":directory.path().join("ready"), "audit_log_path":directory.path().join("audit.jsonl"), "audit_log_request_start":true,
             "flow_store_enabled":true, "flow_store_db_path":directory.path().join("flows.sqlite3"),
             "circuit_breaker_enabled":true, "circuit_state_file":"", "sse_stream_json":stream_json,
         })).unwrap();

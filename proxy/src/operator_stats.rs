@@ -117,6 +117,10 @@ fn document_with_memory(
             CircuitValue::Other(events.observations.operator_source()),
         );
     }
+    report.insert(
+        "active_requests".into(),
+        CircuitValue::Other(runtime.active_requests.snapshot(64)),
+    );
     if runtime.config.native_product {
         report = report
             .into_iter()
@@ -260,7 +264,8 @@ mod tests {
                 "request-logger",
                 "metrics",
                 "observations",
-                "observation_source"
+                "observation_source",
+                "active_requests"
             ]
         );
         assert!(!directory.path().join("audit.jsonl").exists());

@@ -227,6 +227,14 @@ struct Flow {
     upstream_status: Option<u16>,
     prepared_status: Option<u16>,
     first_failure: Option<FlowFailure>,
+    #[serde(default, rename = "method")]
+    _method: Option<String>,
+    #[serde(default, rename = "path")]
+    _path: Option<String>,
+    #[serde(default, rename = "ms")]
+    _ms: Option<f64>,
+    #[serde(default, rename = "response_bytes")]
+    _response_bytes: Option<u64>,
 }
 
 fn http_status(status: Option<u16>) -> bool {

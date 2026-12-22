@@ -175,6 +175,18 @@ impl RequestLogger {
         decoded_size: impl FnOnce() -> Result<u64, Error>,
         writer: &Writer,
     ) -> Result<(), Error> {
+        self.request_with_emit(policy, exchange, request, decoded_size, writer, true)
+    }
+
+    pub fn request_with_emit(
+        &self,
+        policy: Option<&Policy>,
+        exchange: &mut Exchange,
+        request: &Request<'_>,
+        decoded_size: impl FnOnce() -> Result<u64, Error>,
+        writer: &Writer,
+        emit_event: bool,
+    ) -> Result<(), Error> {
         self.state
             .lock()
             .map_err(|_| Error(ErrorKind::Poisoned))?
@@ -189,6 +201,9 @@ impl RequestLogger {
                 exchange.quieted = true;
                 return Ok(());
             }
+        }
+        if !emit_event {
+            return Ok(());
         }
         let size = decoded_size()?;
         let mut event = event(
@@ -220,6 +235,18 @@ impl RequestLogger {
         response: &Response<'_>,
         decoded_size: impl FnOnce() -> Result<u64, Error>,
         writer: &Writer,
+    ) -> Result<(), Error> {
+        self.response_with_emit(exchange, request, response, decoded_size, writer, true)
+    }
+
+    pub fn response_with_emit(
+        &self,
+        exchange: &Exchange,
+        request: &Request<'_>,
+        response: &Response<'_>,
+        decoded_size: impl FnOnce() -> Result<u64, Error>,
+        writer: &Writer,
+        emit_healthy: bool,
     ) -> Result<(), Error> {
         let blocked = response.blocked_by.filter(|value| value.truthy());
         if exchange.quieted && blocked.is_none() {
@@ -255,6 +282,13 @@ impl RequestLogger {
             } else {
                 state.stats.responses_total += 1;
             }
+        }
+        if !emit_healthy
+            && blocked.is_none()
+            && status < 400
+            && !response.attribution_quarantined
+        {
+            return Ok(());
         }
         let duration = duration(response.start_time, response.now);
         let parsed = request.parsed?;

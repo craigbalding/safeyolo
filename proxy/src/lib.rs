@@ -1,6 +1,7 @@
 //! SafeYolo proxy: trusted per-agent UDS ingress, HTTP/TLS and admitted CONNECT
 //! streams. Policy, credential and content controls run natively in this process.
 
+pub(crate) mod active_requests;
 pub mod admin_api;
 mod admin_listener;
 pub mod admin_shield;
@@ -538,6 +539,7 @@ pub(crate) struct Runtime {
     traffic_view: Arc<traffic_view::TrafficView>,
     audit: Arc<audit::Writer>,
     connection_events: Option<Arc<connection_events::ConnectionEvents>>,
+    active_requests: Arc<active_requests::ActiveRequests>,
     prompt_exposure: Arc<prompt_injection::Exposure>,
     request_logger: Arc<request_logger::RequestLogger>,
     agent_activity: Arc<agent_activity::AgentActivity>,
@@ -986,6 +988,10 @@ impl Runtime {
                         &metrics,
                     ),
                 },
+                active_requests: previous.map_or_else(
+                    || Arc::new(active_requests::ActiveRequests::default()),
+                    |previous| previous.active_requests.clone(),
+                ),
                 prompt_exposure: previous.map_or_else(
                     || Arc::new(prompt_injection::Exposure::default()),
                     |previous| previous.prompt_exposure.clone(),
@@ -2979,11 +2985,22 @@ impl Proxy {
             let (task, _) = binding.stop();
             self.draining.push(task);
         }
+        self.runtime
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .upstream_h1
+            .clear();
         for task in self.draining.drain(..) {
             if let Err(error) = task.await {
                 eprintln!("listener shutdown failed: {error}");
             }
         }
+        // Clear again in case an in-flight request returned an idle socket while draining.
+        self.runtime
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .upstream_h1
+            .clear();
         if let Some(capture) = self.capture.take() {
             capture.stop().await;
         }

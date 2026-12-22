@@ -580,7 +580,12 @@ impl Connection {
     }
 
     pub(crate) fn server_hello(&self, hello: crate::tls_identity::ServerHelloObservation) {
-        self.update_tls(None, |details| details["tls_server_hello"] = json!(hello));
+        let mut facts = self
+            .0
+            .facts
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        facts.details["tls_server_hello"] = json!(hello);
     }
 
     fn update_tls(
@@ -714,6 +719,10 @@ pub(crate) struct Flow {
     pub(crate) route: Option<&'static str>,
     pub(crate) upstream_status: Option<u16>,
     pub(crate) prepared_status: Option<u16>,
+    pub(crate) method: Option<String>,
+    pub(crate) host: Option<String>,
+    pub(crate) path: Option<String>,
+    pub(crate) response_bytes: Option<u64>,
     started: std::time::Instant,
     first_failure: Option<Value>,
 }
@@ -733,6 +742,10 @@ impl Flow {
             route: None,
             upstream_status: None,
             prepared_status: None,
+            method: None,
+            host: None,
+            path: None,
+            response_bytes: None,
             started: std::time::Instant::now(),
             first_failure: None,
         })
@@ -754,23 +767,42 @@ impl Flow {
 
 impl Drop for Flow {
     fn drop(&mut self) {
+        let elapsed_ms = (self.started.elapsed().as_secs_f64() * 10000.0).round() / 10.0;
+        let summary = match (&self.method, &self.host, &self.path, self.prepared_status) {
+            (Some(method), Some(host), Some(path), Some(status)) => {
+                format!(
+                    "{method} {}{} -> {status}",
+                    crate::network_guard::sanitize(host),
+                    crate::network_guard::sanitize(path),
+                )
+            }
+            _ => "Flow connection correlation".to_owned(),
+        };
         let mut event = audit::Event::new(
             "traffic.flow",
             audit::Kind::Traffic,
             audit::Severity::Low,
-            "Flow connection correlation",
+            summary,
         );
         event.request_id = Some(self.request_id.clone());
-        self.events.emit(
-            &self.identity,
-            event,
-            json!({
-                "client_connection_id":self.identity.connection_id,
-                "server_connection_id":self.server_connection_id,
-                "connect_request_id":self.connect_request_id, "route":self.route,
-                "prepared_status":self.prepared_status, "upstream_status":self.upstream_status, "first_failure":self.first_failure,
-            }),
-        );
+        event.host = self.host.clone();
+        let mut details = json!({
+            "client_connection_id":self.identity.connection_id,
+            "server_connection_id":self.server_connection_id,
+            "connect_request_id":self.connect_request_id, "route":self.route,
+            "prepared_status":self.prepared_status, "upstream_status":self.upstream_status, "first_failure":self.first_failure,
+            "ms":elapsed_ms,
+        });
+        if let Some(method) = &self.method {
+            details["method"] = json!(method);
+        }
+        if let Some(path) = &self.path {
+            details["path"] = json!(path);
+        }
+        if let Some(bytes) = self.response_bytes {
+            details["response_bytes"] = json!(bytes);
+        }
+        self.events.emit(&self.identity, event, details);
     }
 }
 

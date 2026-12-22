@@ -270,12 +270,13 @@ impl Traffic {
             Err(_) => return report(Err(Error(ErrorKind::Poisoned))),
         };
         let facts = self.request_facts(hooks.started);
-        let logged = runtime.request_logger.request(
+        let logged = runtime.request_logger.request_with_emit(
             runtime.policy.as_deref(),
             &mut hooks.exchange,
             &facts,
             decoded_size,
             &runtime.audit,
+            runtime.config.audit_log_request_start,
         );
         if let Err(error) = logged {
             return report(Err(error));
@@ -318,7 +319,9 @@ impl Traffic {
             Ok(runtime) => runtime.clone(),
             Err(_) => return report(Err(Error(ErrorKind::Poisoned))),
         };
-        let logged = runtime.request_logger.response(
+        let emit_healthy =
+            runtime.config.audit_log_request_start || runtime.connection_events.is_none();
+        let logged = runtime.request_logger.response_with_emit(
             &hooks.exchange,
             &self.request_facts(hooks.started),
             &logger::Response {
@@ -332,6 +335,7 @@ impl Traffic {
             },
             decoded_size,
             &runtime.audit,
+            emit_healthy,
         );
         if let Err(error) = logged {
             return report(Err(error));

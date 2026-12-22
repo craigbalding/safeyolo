@@ -136,35 +136,229 @@ impl Event {
     }
 
     /// Invalid event fields produce a diagnostic through the same writer.
+    #[cfg(test)]
     pub(super) fn record(self, now: OffsetDateTime) -> Record {
+        self.record_with_controls(now, false)
+    }
+
+    pub(super) fn record_with_controls(self, now: OffsetDateTime, named_controls: bool) -> Record {
+        if let Some(result) = self.try_fast_record(now, named_controls) {
+            return match result {
+                Ok(line) => Record::Encoded(line),
+                Err(_) => self.validation_error_record(now),
+            };
+        }
         match self.envelope(now) {
-            Ok(value) => Record(value),
-            Err(_) => {
-                let _ = writeln!(
-                    std::io::stderr().lock(),
-                    "[safeyolo] audit event validation failed"
+            Ok(value) => {
+                let mut record = Record::Legacy(value);
+                if named_controls {
+                    record.name_control();
+                }
+                record
+            }
+            Err(_) => self.validation_error_record(now),
+        }
+    }
+
+    fn validation_error_record(&self, now: OffsetDateTime) -> Record {
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "[safeyolo] audit event validation failed"
+        );
+        let fallback = serde_json::json!({
+            "schema_version": super::SCHEMA_VERSION,
+            "ts": timestamp(now),
+            "event": "ops.audit_validation_failed",
+            "kind": "ops",
+            "severity": self.severity.as_str(),
+            "summary": "Audit event validation failed",
+            "details": {
+                "event": self.event,
+                "kind": self.kind.as_str(),
+                "summary": self.summary,
+            },
+        });
+        Record::Encoded(Zeroizing::new(
+            serde_json::to_string(&fallback).expect("fixed fallback JSON"),
+        ))
+    }
+
+    /// Fast direct JSON serialization path when `details`, `approval.scope_hint`,
+    /// and `attribution.provenance` are plain `serde_json::Value::Object`s (or empty)
+    /// without Python `CircuitValue::Temporal` or `BigInt` operands.
+    fn try_fast_record(
+        &self,
+        now: OffsetDateTime,
+        named_controls: bool,
+    ) -> Option<Result<Zeroizing<String>>> {
+        let is_plain_object = |value: &CircuitValue| match value {
+            CircuitValue::Other(Value::Object(_)) => true,
+            CircuitValue::Object(map) => map.is_empty(),
+            _ => false,
+        };
+        if !is_plain_object(&self.details) {
+            return None;
+        }
+        if let Some(approval) = &self.approval
+            && !is_plain_object(&approval.scope_hint)
+        {
+            return None;
+        }
+        if let Some(attribution) = &self.attribution
+            && let Some(provenance) = &attribution.provenance
+            && !is_plain_object(provenance)
+        {
+            return None;
+        }
+        Some(self.encode_fast_json(now, named_controls))
+    }
+
+    fn encode_fast_json(
+        &self,
+        now: OffsetDateTime,
+        named_controls: bool,
+    ) -> Result<Zeroizing<String>> {
+        let invalid = || Error(ErrorKind::Encoding);
+        let kind_str = self.kind.as_str();
+        if self.validation_failed
+            || self.summary.is_empty()
+            || !self.event.starts_with(kind_str)
+            || !self.event[kind_str.len()..].starts_with('.')
+            || self
+                .event_id
+                .as_ref()
+                .is_some_and(|id| !(1..=128).contains(&id.chars().count()))
+        {
+            return Err(invalid());
+        }
+        let mut fields = serde_json::Map::with_capacity(14);
+        fields.insert("schema_version".into(), Value::from(super::SCHEMA_VERSION));
+        if let Some(id) = self.event_id.as_deref() {
+            fields.insert("event_id".into(), Value::String(id.to_owned()));
+        }
+        fields.insert("ts".into(), Value::String(timestamp(now)));
+        fields.insert("event".into(), Value::String(self.event.clone()));
+        fields.insert("kind".into(), Value::String(kind_str.to_owned()));
+        fields.insert(
+            "severity".into(),
+            Value::String(self.severity.as_str().to_owned()),
+        );
+        fields.insert("summary".into(), Value::String(self.summary.clone()));
+        if let Some(id) = self.request_id.as_deref() {
+            fields.insert("request_id".into(), Value::String(id.to_owned()));
+        }
+        if let Some(agent) = self.agent.as_deref() {
+            fields.insert("agent".into(), Value::String(agent.to_owned()));
+        }
+        if let Some(addon) = self.addon.as_deref() {
+            if named_controls {
+                fields.insert(
+                    "control".into(),
+                    Value::String(crate::control_label(addon).to_owned()),
                 );
-                Record(CircuitValue::Object(IndexMap::from([
-                    (
-                        "schema_version".into(),
-                        CircuitValue::Integer(super::SCHEMA_VERSION.into()),
-                    ),
-                    ("ts".into(), text(timestamp(now))),
-                    ("event".into(), text("ops.audit_validation_failed")),
-                    ("kind".into(), text("ops")),
-                    ("severity".into(), text(self.severity.as_str())),
-                    ("summary".into(), text("Audit event validation failed")),
-                    (
-                        "details".into(),
-                        CircuitValue::Object(IndexMap::from([
-                            ("event".into(), text(self.event.clone())),
-                            ("kind".into(), text(self.kind.as_str())),
-                            ("summary".into(), text(self.summary.clone())),
-                        ])),
-                    ),
-                ])))
+            } else {
+                fields.insert("addon".into(), Value::String(addon.to_owned()));
             }
         }
+        if let Some(decision) = self.decision {
+            fields.insert("decision".into(), Value::String(decision.as_str().to_owned()));
+        }
+        if let Some(host) = self.host.as_deref() {
+            fields.insert("host".into(), Value::String(host.to_owned()));
+        }
+        if let Some(approval) = &self.approval {
+            let scope = match &approval.scope_hint {
+                CircuitValue::Other(Value::Object(map)) => Value::Object(map.clone()),
+                _ => Value::Object(serde_json::Map::new()),
+            };
+            let mut app = serde_json::Map::with_capacity(5);
+            app.insert("required".into(), Value::Bool(approval.required));
+            app.insert(
+                "approval_type".into(),
+                Value::String(approval.approval_type.as_str().to_owned()),
+            );
+            app.insert("key".into(), Value::String(approval.key.clone()));
+            app.insert("target".into(), Value::String(approval.target.clone()));
+            app.insert("scope_hint".into(), scope);
+            fields.insert("approval".into(), Value::Object(app));
+        }
+        let mut details = match &self.details {
+            CircuitValue::Other(Value::Object(map)) => map.clone(),
+            _ => serde_json::Map::new(),
+        };
+        if let Some(Value::Object(nested)) = details.get_mut("attribution") {
+            for name in [
+                "evidence_owner",
+                "trusted_transport_identity",
+                "initiator",
+                "attribution_status",
+                "attribution_provenance",
+            ] {
+                nested.shift_remove(name);
+            }
+            if nested.is_empty() {
+                details.shift_remove("attribution");
+            }
+        }
+        if let Some(attribution) = &self.attribution {
+            let mut nested = serde_json::Map::with_capacity(5);
+            if let Some(v) = attribution.evidence_owner.as_deref() {
+                nested.insert("evidence_owner".into(), Value::String(v.to_owned()));
+            }
+            if let Some(v) = attribution.trusted_transport_identity.as_deref() {
+                nested.insert(
+                    "trusted_transport_identity".into(),
+                    Value::String(v.to_owned()),
+                );
+            }
+            if let Some(v) = attribution.initiator {
+                nested.insert("initiator".into(), Value::String(v.as_str().to_owned()));
+            }
+            if let Some(v) = attribution.status {
+                nested.insert(
+                    "attribution_status".into(),
+                    Value::String(v.as_str().to_owned()),
+                );
+            }
+            if let Some(provenance) = &attribution.provenance {
+                let prov = match provenance {
+                    CircuitValue::Other(Value::Object(map)) => Value::Object(map.clone()),
+                    _ => Value::Object(serde_json::Map::new()),
+                };
+                nested.insert("attribution_provenance".into(), prov);
+            }
+            if !nested.is_empty() {
+                let mut prior = match details.get_mut("attribution") {
+                    Some(Value::Object(map)) => std::mem::take(map),
+                    _ => serde_json::Map::new(),
+                };
+                prior.extend(nested);
+                details.insert("attribution".into(), Value::Object(prior));
+            }
+        }
+        if let Some(scope) = &self.request_scope {
+            details.insert("instance_id".into(), Value::String(scope.instance_id.clone()));
+            details.insert("runtime_id".into(), Value::String(scope.runtime_id.clone()));
+            details.insert(
+                "client_connection_id".into(),
+                Value::String(scope.client_connection_id.clone()),
+            );
+            details.shift_remove("sandbox_run");
+            if let Some(run) = &scope.sandbox_run {
+                details.insert("sandbox_run".into(), serde_json::json!(run));
+            }
+        }
+        fields.insert("details".into(), Value::Object(details));
+        let value = Value::Object(fields);
+        if self.kind == Kind::Network
+            || super::nsm::is_event(&self.event)
+            || (super::nsm::is_request_decision(&self.event) && super::nsm::is_scoped(&value))
+        {
+            super::nsm::validate(&value)?;
+        }
+        serde_json::to_string(&value)
+            .map(Zeroizing::new)
+            .map_err(|_| invalid())
     }
 
     fn envelope(&self, now: OffsetDateTime) -> Result<CircuitValue> {
@@ -444,37 +638,45 @@ fn timestamp(now: OffsetDateTime) -> String {
     text
 }
 
-pub struct Record(CircuitValue);
+pub enum Record {
+    Encoded(Zeroizing<String>),
+    Legacy(CircuitValue),
+}
 impl Record {
     pub(super) fn owned_bytes(&self) -> u64 {
-        use std::mem::size_of;
-        let mut bytes = 0;
-        let mut pending = vec![&self.0];
-        while let Some(value) = pending.pop() {
-            match value {
-                CircuitValue::Other(value) => bytes += crate::json_owned_bytes(value),
-                CircuitValue::Integer(value) => bytes += (value.bits() / 8) as usize,
-                CircuitValue::Array(values) => {
-                    bytes += values.capacity() * size_of::<CircuitValue>();
-                    pending.extend(values);
-                }
-                CircuitValue::Object(values) => {
-                    bytes += values.capacity() * size_of::<(String, CircuitValue)>();
-                    for (key, value) in values {
-                        bytes += key.capacity();
-                        pending.push(value);
+        match self {
+            Self::Encoded(line) => line.len() as u64,
+            Self::Legacy(root) => {
+                use std::mem::size_of;
+                let mut bytes = 0;
+                let mut pending = vec![root];
+                while let Some(value) = pending.pop() {
+                    match value {
+                        CircuitValue::Other(value) => bytes += crate::json_owned_bytes(value),
+                        CircuitValue::Integer(value) => bytes += (value.bits() / 8) as usize,
+                        CircuitValue::Array(values) => {
+                            bytes += values.capacity() * size_of::<CircuitValue>();
+                            pending.extend(values);
+                        }
+                        CircuitValue::Object(values) => {
+                            bytes += values.capacity() * size_of::<(String, CircuitValue)>();
+                            for (key, value) in values {
+                                bytes += key.capacity();
+                                pending.push(value);
+                            }
+                        }
+                        _ => {}
                     }
                 }
-                _ => {}
+                bytes as u64
             }
         }
-        bytes as u64
     }
     pub(super) fn from_json(line: &str) -> Result<Self> {
-        Ok(Self(super::parse_record(line)?.into()))
+        Ok(Self::Legacy(super::parse_record(line)?.into()))
     }
     pub(super) fn name_control(&mut self) {
-        if let CircuitValue::Object(fields) = &mut self.0
+        if let Self::Legacy(CircuitValue::Object(fields)) = self
             && let Some(value) = fields.shift_remove("addon")
         {
             let mut value = value;
@@ -484,29 +686,50 @@ impl Record {
             fields.insert("control".into(), value);
         }
     }
-    pub(super) fn encode(&self) -> Result<Zeroizing<String>> {
-        let mut pending = vec![&self.0];
-        while let Some(value) = pending.pop() {
-            match value {
-                CircuitValue::Integer(value)
-                    if value.to_string().trim_start_matches('-').len() > 4300 =>
-                {
-                    return Err(Error(ErrorKind::Encoding));
-                }
-                CircuitValue::Array(values) => pending.extend(values),
-                CircuitValue::Object(values) => pending.extend(values.values()),
-                _ => {}
+    pub(super) fn write_line(&self, out: &mut String) -> Result<()> {
+        match self {
+            Self::Encoded(line) => {
+                out.push_str(line.as_str());
+                out.push('\n');
+                Ok(())
+            }
+            Self::Legacy(_) => {
+                let encoded = self.encode()?;
+                out.push_str(encoded.as_str());
+                out.push('\n');
+                Ok(())
             }
         }
-        self.0
-            .render_json(false)
-            .map(Zeroizing::new)
-            .map_err(|_| Error(ErrorKind::Encoding))
+    }
+    pub(super) fn encode(&self) -> Result<Zeroizing<String>> {
+        match self {
+            Self::Encoded(line) => Ok(line.clone()),
+            Self::Legacy(root) => {
+                let mut pending = vec![root];
+                while let Some(value) = pending.pop() {
+                    match value {
+                        CircuitValue::Integer(value)
+                            if value.to_string().trim_start_matches('-').len() > 4300 =>
+                        {
+                            return Err(Error(ErrorKind::Encoding));
+                        }
+                        CircuitValue::Array(values) => pending.extend(values),
+                        CircuitValue::Object(values) => pending.extend(values.values()),
+                        _ => {}
+                    }
+                }
+                root.render_json(false)
+                    .map(Zeroizing::new)
+                    .map_err(|_| Error(ErrorKind::Encoding))
+            }
+        }
     }
 }
 impl Drop for Record {
     fn drop(&mut self) {
-        wipe(&mut self.0);
+        if let Self::Legacy(value) = self {
+            wipe(value);
+        }
     }
 }
 pub fn wipe(value: &mut CircuitValue) {

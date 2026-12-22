@@ -1201,6 +1201,12 @@ async fn open_egress_for_flow(
         live.upstream_connection(observation.clone());
     }
     let record_egress = || {
+        if runtime.connection_events.is_some()
+            && destination.selected_ip.is_none()
+            && !runtime.config.audit_log_request_start
+        {
+            return;
+        }
         let mut details = json!({
             "host": destination.host, "port": destination.port, "route": route_name,
         });
@@ -1913,30 +1919,39 @@ async fn decide(
             }
         }
         // Keep guard evaluation metadata without copying canonical audit intents.
-        // URL queries and application bytes stay excluded.
-        let mut event = identity.request_event(
-            "security.network_guard.evaluated",
-            crate::audit::Kind::Security,
-            request.request_id,
-            "Network guard evaluated request",
-            json!({
-            "host": request.host,
-            "port": request.port,
-            "method": request.method,
-            "scheme": request.scheme,
-            "outcome": outcome.kind,
-            "trace": outcome.trace,
-            "trace_requested": request.trace_requested,
-            "metadata": outcome.metadata,
-            "pdp": outcome.pdp,
-            "approval_id": (outcome.kind == OutcomeKind::Allowed).then(||
-                policy.network_approval(identity.request_agent(), request.host, request.port)).flatten()
-            }),
-        );
-        if let Some(events) = &runtime.connection_events {
-            events.bind_request(identity, &mut event);
+        // URL queries and application bytes stay excluded. On ordinary allows,
+        // traffic.flow records the request completion; detailed guard evaluation
+        // is emitted on non-allow outcomes, pending approvals, trace requests, or
+        // when audit_log_request_start is enabled.
+        if outcome.kind != OutcomeKind::Allowed
+            || request.trace_requested
+            || pending.is_some()
+            || runtime.config.audit_log_request_start
+        {
+            let mut event = identity.request_event(
+                "security.network_guard.evaluated",
+                crate::audit::Kind::Security,
+                request.request_id,
+                "Network guard evaluated request",
+                json!({
+                "host": request.host,
+                "port": request.port,
+                "method": request.method,
+                "scheme": request.scheme,
+                "outcome": outcome.kind,
+                "trace": outcome.trace,
+                "trace_requested": request.trace_requested,
+                "metadata": outcome.metadata,
+                "pdp": outcome.pdp,
+                "approval_id": (outcome.kind == OutcomeKind::Allowed).then(||
+                    policy.network_approval(identity.request_agent(), request.host, request.port)).flatten()
+                }),
+            );
+            if let Some(events) = &runtime.connection_events {
+                events.bind_request(identity, &mut event);
+            }
+            runtime.audit.emit(event)?;
         }
-        runtime.audit.emit(event)?;
         let allow = outcome.kind != OutcomeKind::Blocked;
         let (status, headers, body) = match outcome.response {
             Some(response) => {
@@ -3286,26 +3301,32 @@ where
         if let Some(record) = pending.as_ref() {
             crate::approvals::pending::delegation::notify(runtime, record).await;
         }
-        let mut event = identity.request_event(
-            "security.credential_guard.evaluated",
-            crate::audit::Kind::Security,
-            request_id,
-            "Credential guard evaluated request",
-            json!({
-            "host": destination.policy_host,
-            "port": destination.port,
-            "outcome": outcome.kind,
-            "trace": outcome.trace,
-            "metadata": outcome.metadata,
-            "evaluations": outcome.evaluations,
-            "body_scope": if codex_refresh.is_some() { "codex_refresh_token" } else { "headers_only" },
-            "query_scope": "policy_context_only"
-            }),
-        );
-        if let Some(events) = &runtime.connection_events {
-            events.bind_request(identity, &mut event);
+        if outcome.kind != crate::credential_guard::OutcomeKind::NoDetection
+            || pending.is_some()
+            || trace.is_some()
+            || runtime.config.audit_log_request_start
+        {
+            let mut event = identity.request_event(
+                "security.credential_guard.evaluated",
+                crate::audit::Kind::Security,
+                request_id,
+                "Credential guard evaluated request",
+                json!({
+                "host": destination.policy_host,
+                "port": destination.port,
+                "outcome": outcome.kind,
+                "trace": outcome.trace,
+                "metadata": outcome.metadata,
+                "evaluations": outcome.evaluations,
+                "body_scope": if codex_refresh.is_some() { "codex_refresh_token" } else { "headers_only" },
+                "query_scope": "policy_context_only"
+                }),
+            );
+            if let Some(events) = &runtime.connection_events {
+                events.bind_request(identity, &mut event);
+            }
+            runtime.audit.emit(event)?;
         }
-        runtime.audit.emit(event)?;
         if codex_routing::routing_discovery(request.method(), &destination.path)
             && let Some(record) = pending.as_ref()
             && codex_routing::wait_for_decision(state, &record.approval_id, upgrades.stop.clone())
@@ -4148,6 +4169,13 @@ where
             "stale_agent_run".into(),
         ));
     }
+    let active_guard = runtime.active_requests.track(
+        request_id,
+        identity.request_agent(),
+        request.method().as_str(),
+        &destination.policy_host,
+        "policy",
+    );
     let pipeline_probe = probe::is_host(&destination.host);
     let client_version = request.version();
     let docker_service = runtime
@@ -4774,26 +4802,32 @@ where
         if let Some(record) = pending.as_ref() {
             crate::approvals::pending::delegation::notify(&runtime, record).await;
         }
-        let mut event = identity.request_event(
-            "security.credential_guard.evaluated",
-            crate::audit::Kind::Security,
-            request_id,
-            "Credential guard evaluated request",
-            json!({
-            "host": destination.policy_host,
-            "port": destination.port,
-            "outcome": outcome.kind,
-            "trace": outcome.trace,
-            "metadata": outcome.metadata,
-            "evaluations": outcome.evaluations,
-            "body_scope": "headers_only",
-            "query_scope": "policy_context_only"
-            }),
-        );
-        if let Some(events) = &runtime.connection_events {
-            events.bind_request(identity, &mut event);
+        if outcome.kind != crate::credential_guard::OutcomeKind::NoDetection
+            || pending.is_some()
+            || trace.is_some()
+            || runtime.config.audit_log_request_start
+        {
+            let mut event = identity.request_event(
+                "security.credential_guard.evaluated",
+                crate::audit::Kind::Security,
+                request_id,
+                "Credential guard evaluated request",
+                json!({
+                "host": destination.policy_host,
+                "port": destination.port,
+                "outcome": outcome.kind,
+                "trace": outcome.trace,
+                "metadata": outcome.metadata,
+                "evaluations": outcome.evaluations,
+                "body_scope": "headers_only",
+                "query_scope": "policy_context_only"
+                }),
+            );
+            if let Some(events) = &runtime.connection_events {
+                events.bind_request(identity, &mut event);
+            }
+            runtime.audit.emit(event)?;
         }
-        runtime.audit.emit(event)?;
         if let Some(enforcement) = outcome.response {
             let body = enforcement.body_bytes();
             let mut blocked = Response::builder()
@@ -5188,6 +5222,7 @@ where
         }
         docker_project = project;
     }
+    active_guard.set_stage("upstream_wait");
     let h1_pool_key = (websocket.is_none()
         && docker_upgrade.is_none()
         && !(client_version == hyper::Version::HTTP_2 && tunnel.is_some()))
@@ -5616,6 +5651,7 @@ where
             }
         }
     };
+    active_guard.set_stage("response");
     recording.with_flow(|flow| flow.upstream_status = Some(upstream.status().as_u16()));
     completion.headers_received();
     selected_ip::record(
@@ -5758,11 +5794,12 @@ where
         && let Some(events) = &runtime.connection_events
     {
         let progress = recording.progress.get_or_init(|| {
-            response_progress::Progress::new(
+            response_progress::Progress::new_with_mode(
                 events.clone(),
                 identity,
                 request_id,
                 upstream.status().as_u16(),
+                runtime.config.audit_log_request_start,
             )
         });
         // A short response can have reached parser EOM before header handling.
@@ -6281,6 +6318,19 @@ pub(crate) fn serve_request(
                     .as_ref()
                     .map(|tunnel| tunnel.connect_request_id.as_str()),
             );
+            let method = request.method().as_str().to_owned();
+            let host = destination.policy_host.clone();
+            let path = destination
+                .path
+                .split('?')
+                .next()
+                .unwrap_or("")
+                .to_owned();
+            recording.with_flow(|flow| {
+                flow.method = Some(method);
+                flow.host = Some(host);
+                flow.path = Some(path);
+            });
         }
         let live = destination.as_ref().ok().and_then(|destination| {
             live_view::begin(&runtime, &identity, &request_id, &request, destination)
@@ -6541,57 +6591,70 @@ pub(crate) fn serve_request(
         recording.with_flow(|flow| flow.prepared_status = Some(reply.status().as_u16()));
         // Upstream response headers cannot classify a local enforcement action.
         let admin_blocked = decision == "admin_port_access";
-        let mut record = json!({
-            "host": destination.as_ref().ok().map(|d| &d.policy_host),
-            "port": destination.as_ref().ok().map(|d| d.port),
-            "status": reply.status().as_u16(),
-            "decision": if admin_blocked { "deny" } else { &decision },
-            "coverage": if admin_blocked {
-                "admin_shield_only"
-            } else if destination.as_ref().is_ok_and(|d| is_reserved(&d.host)) {
-                "local_endpoint"
-            } else if runtime.policy.is_some() && !connect {
-                "native_network_guard_circuits_and_test_context"
-            } else if runtime.policy.is_some() {
-                "native_network_guard_only"
-            } else {
-                "temporary_network_policy_only"
-            },
-        });
-        if reply
+        let prepared_status = reply.status().as_u16();
+        let policy_unresolved = reply
             .extensions()
             .get::<policy_checks::Unresolved>()
-            .is_some()
-        {
-            record["policy_unresolved"] = json!(true);
-        }
-        if let Some(refusal) = reply.extensions().get::<GatewayRefusal>() {
-            record["gateway_code"] = json!(refusal.0);
-        }
-        if admin_blocked {
-            record["blocked_by"] = json!(crate::admin_shield::REJECTION.blocked_by);
-            record["block_reason"] = json!(crate::admin_shield::REJECTION.block_reason);
-        }
-        let mut event = identity.request_event(
-            "traffic.request_outcome",
-            crate::audit::Kind::Traffic,
-            &request_id,
-            "Proxy response prepared",
-            record,
-        );
-        event.decision = match if admin_blocked { "deny" } else { &decision } {
-            "allow" => Some(crate::audit::Decision::Allow),
-            "deny" => Some(crate::audit::Decision::Deny),
-            _ => None,
-        };
-        if let Some(events) = &runtime.connection_events {
-            events.bind_request(&identity, &mut event);
-        }
-        if let Err(error) = runtime.audit.emit(event) {
-            eprintln!("request evidence write failed: {error}");
-            reply
-                .headers_mut()
-                .insert("x-safeyolo-evidence-error", "true".parse().unwrap());
+            .is_some();
+        let gateway_code = reply.extensions().get::<GatewayRefusal>().map(|r| r.0);
+        let local_endpoint = destination.as_ref().is_ok_and(|d| is_reserved(&d.host));
+        let emit_outcome = runtime.config.audit_log_request_start
+            || runtime.connection_events.is_none()
+            || admin_blocked
+            || decision != "allow"
+            || prepared_status >= 400
+            || policy_unresolved
+            || gateway_code.is_some()
+            || local_endpoint;
+        if emit_outcome {
+            let mut record = json!({
+                "host": destination.as_ref().ok().map(|d| &d.policy_host),
+                "port": destination.as_ref().ok().map(|d| d.port),
+                "status": prepared_status,
+                "decision": if admin_blocked { "deny" } else { &decision },
+                "coverage": if admin_blocked {
+                    "admin_shield_only"
+                } else if local_endpoint {
+                    "local_endpoint"
+                } else if runtime.policy.is_some() && !connect {
+                    "native_network_guard_circuits_and_test_context"
+                } else if runtime.policy.is_some() {
+                    "native_network_guard_only"
+                } else {
+                    "temporary_network_policy_only"
+                },
+            });
+            if policy_unresolved {
+                record["policy_unresolved"] = json!(true);
+            }
+            if let Some(code) = gateway_code {
+                record["gateway_code"] = json!(code);
+            }
+            if admin_blocked {
+                record["blocked_by"] = json!(crate::admin_shield::REJECTION.blocked_by);
+                record["block_reason"] = json!(crate::admin_shield::REJECTION.block_reason);
+            }
+            let mut event = identity.request_event(
+                "traffic.request_outcome",
+                crate::audit::Kind::Traffic,
+                &request_id,
+                "Proxy response prepared",
+                record,
+            );
+            event.decision = match if admin_blocked { "deny" } else { &decision } {
+                "allow" => Some(crate::audit::Decision::Allow),
+                "deny" => Some(crate::audit::Decision::Deny),
+                _ => None,
+            };
+            if let Some(events) = &runtime.connection_events {
+                events.bind_request(&identity, &mut event);
+            }
+            if let Err(error) = runtime.audit.emit(event) {
+                eprintln!("request evidence write failed: {error}");
+                reply
+                    .headers_mut()
+                    .insert("x-safeyolo-evidence-error", "true".parse().unwrap());
+            }
         }
         reply
             .headers_mut()
@@ -7147,11 +7210,14 @@ mod tests {
                 .unwrap()
                 .lines()
                 .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-                .filter(|event| event["event"] == "traffic.egress")
+                .filter(|event| {
+                    event["event"] == "network.connection"
+                        && event["details"]["leg"] == "proxy_to_upstream"
+                        && event["details"]["state"] == "open"
+                })
                 .collect::<Vec<_>>();
             assert_eq!(egress.len(), 1);
-            assert_eq!(egress[0]["host"], "unrelated.invalid");
-            assert_eq!(egress[0]["details"]["port"], 443);
+            assert_eq!(egress[0]["details"]["requested_target"], "unrelated.invalid:443");
             assert_eq!(egress[0]["details"]["route"], "parent");
             proxy.shutdown().await;
         }

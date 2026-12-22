@@ -119,6 +119,13 @@ impl Pool {
         Self::default()
     }
 
+    /// Close and drop all idle pooled connections (called on proxy shutdown).
+    pub(crate) fn clear(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.idle.clear();
+        state.total = 0;
+    }
+
     /// Checkout a ready, non-closed keep-alive connection for `key`.
     /// Stale or peer-closed connections are silently discarded.
     pub(super) async fn checkout(&self, key: &Key) -> Option<PooledConnection> {
