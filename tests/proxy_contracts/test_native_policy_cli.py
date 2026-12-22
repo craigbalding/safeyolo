@@ -37,7 +37,7 @@ from tests.proxy_contracts.scenarios import origin_server
 REPO = Path(__file__).resolve().parents[2]
 DENY = 'budget = 12000\n[hosts]\n"*" = {egress="deny", unknown_creds="prompt"}\n'
 AGENT_TOKEN = "synthetic-native-policy-fixture-agent-token"
-HOST_BINARIES = ("safeyolo", "safeyolo-coord", "safeyolo-proxy")
+HOST_BINARIES = ("safeyolo", "safeyolo-coord", "safeyolo-proxy", "safeyolo-troubleshoot")
 GUEST_BINARIES = ("safeyolo-guest", "safeyolo-coord")
 pytestmark = pytest.mark.skipif(
     os.uname().sysname != "Linux", reason="#816 selects Ubuntu; host/platform suites have separate owners",

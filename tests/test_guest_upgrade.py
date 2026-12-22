@@ -358,7 +358,7 @@ def test_verified_bundle_guest_updates_preserve_running_proxy_host_and_restart_s
     g1 = json.loads((root / "share/guest-selection.json").read_bytes())
 
     def host_digests():
-        paths = [root / "bin" / name for name in ("safeyolo", "safeyolo-proxy", "safeyolo-coord")]
+        paths = [root / "bin" / name for name in ("safeyolo", "safeyolo-proxy", "safeyolo-coord", "safeyolo-troubleshoot")]
         paths.extend(root / "assets/guest" / name for name in ("safeyolo-guest", "safeyolo-coord"))
         values = []
         for path in paths:
