@@ -127,6 +127,7 @@ impl Drop for Lease {
 
 pub(super) enum Selected {
     Http2(Lease),
+    Http1Pooled(Box<upstream_h1::PooledConnection>),
     Unshared(Box<Outbound>),
 }
 
@@ -134,6 +135,7 @@ impl Selected {
     pub(super) fn observation(&self) -> &crate::traffic_view::UpstreamConnectionObservation {
         match self {
             Self::Http2(lease) => &lease.0.observation,
+            Self::Http1Pooled(pooled) => &pooled.observation,
             Self::Unshared(outbound) => &outbound.observation,
         }
     }
@@ -144,6 +146,7 @@ impl Selected {
     pub(super) fn h1_request_form(&self) -> H1RequestForm {
         match self {
             Self::Http2(_) => H1RequestForm::Origin,
+            Self::Http1Pooled(pooled) => pooled.h1_request_form,
             Self::Unshared(outbound) => outbound.h1_request_form,
         }
     }

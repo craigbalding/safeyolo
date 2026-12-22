@@ -111,6 +111,7 @@ async fn read(
             }),
             completion: None,
             _session: None,
+            h1_return: None,
         };
         let mut request = hyper::Request::builder()
             .method("GET")

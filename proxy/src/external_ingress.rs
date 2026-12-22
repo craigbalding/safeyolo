@@ -251,6 +251,7 @@ impl Running {
                     _ = stopping.changed() => break,
                     accepted = socket.accept() => match accepted {
                         Ok((client, _)) => {
+                            let _ = client.set_nodelay(true);
                             let target = selected.clone();
                             let name = name.clone();
                             let peers = peers.clone();

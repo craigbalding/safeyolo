@@ -496,6 +496,8 @@ pub(crate) struct Runtime {
     config: Config,
     parent: Option<config::ParentProxy>,
     tls: Option<Arc<rustls::ClientConfig>>,
+    tls_h2: Option<Arc<rustls::ClientConfig>>,
+    upstream_h1: Arc<http::upstream_h1::Pool>,
     certificate_authority: Option<Arc<tls::CertificateAuthority>>,
     /// Live operator updates replace this set without rebuilding listeners.
     /// A connection copies its match before relaying, so later updates do not
@@ -910,6 +912,12 @@ impl Runtime {
             } else {
                 None
             };
+            let tls_h2 = tls.as_ref().map(|base| {
+                let mut h2 = (**base).clone();
+                h2.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+                Arc::new(h2)
+            });
+            let upstream_h1 = Arc::new(http::upstream_h1::Pool::new());
             if previous.is_none()
                 && let Some(path) = circuit_runtime::state_path(&config)
             {
@@ -928,6 +936,8 @@ impl Runtime {
             let runtime = Self {
                 parent,
                 tls,
+                tls_h2,
+                upstream_h1,
                 certificate_authority,
                 passthrough,
                 scanner,
@@ -1094,6 +1104,7 @@ fn prepare_policy_runtime(previous: &Runtime, policy: policy::Policy) -> Result<
         config,
         operator_modes,
         scanner,
+        upstream_h1: Arc::new(http::upstream_h1::Pool::new()),
         ..previous.clone()
     })
 }
@@ -1581,6 +1592,7 @@ pub(crate) fn activate_registered_task(
     let runtime = Arc::new(Runtime {
         policy: Some(Arc::new(candidate)),
         credential_guard: Some(credential_guard),
+        upstream_h1: Arc::new(http::upstream_h1::Pool::new()),
         ..current.as_ref().clone()
     });
     runtime
@@ -1619,6 +1631,7 @@ pub(crate) fn resume_host_task(
     let runtime = Arc::new(Runtime {
         policy: Some(Arc::new(candidate)),
         credential_guard: Some(credential_guard),
+        upstream_h1: Arc::new(http::upstream_h1::Pool::new()),
         ..current.as_ref().clone()
     });
     runtime.configure_declarations()?;
@@ -1662,6 +1675,7 @@ pub(crate) fn clear_registered_task(
     let runtime = Arc::new(Runtime {
         policy: Some(Arc::new(candidate)),
         credential_guard: Some(credential_guard),
+        upstream_h1: Arc::new(http::upstream_h1::Pool::new()),
         ..current.as_ref().clone()
     });
     runtime

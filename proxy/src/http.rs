@@ -58,6 +58,7 @@ mod test_context;
 mod trace_tests;
 mod traffic;
 mod traffic_url;
+pub(crate) mod upstream_h1;
 mod upstream_h2;
 
 pub(crate) type Body = BoxBody<Bytes, Error>;
@@ -68,6 +69,7 @@ struct HttpTask {
     task: tokio::task::AbortHandle,
     completion: Option<Arc<circuit_completion::Completion>>,
     _session: Option<Arc<upstream_h2::Lease>>,
+    h1_return: Option<upstream_h1::ReturnGuard>,
 }
 
 impl HttpTask {
@@ -76,6 +78,22 @@ impl HttpTask {
             task,
             completion: None,
             _session: None,
+            h1_return: None,
+        }
+    }
+
+    fn try_return_h1(&mut self) {
+        if self.h1_return.is_none() {
+            return;
+        }
+        let reusable = if let Some(completion) = &self.completion {
+            let _ = completion.try_finish();
+            completion.response_complete() && completion.request_complete()
+        } else {
+            false
+        };
+        if let Some(mut guard) = self.h1_return.take() {
+            guard.return_if_reusable(reusable);
         }
     }
 }
@@ -85,6 +103,7 @@ impl Drop for HttpTask {
         if let Some(completion) = &self.completion {
             let _ = completion.try_finish();
         }
+        self.try_return_h1();
         self.task.abort();
     }
 }
@@ -197,18 +216,20 @@ where
         {
             live.response_trailers(live_view::header_map(trailers));
         }
-        if matches!(&frame, Poll::Ready(None))
-            && !this.incomplete_reported
-            && this
-                .completion
-                .as_ref()
-                .is_some_and(|completion| completion.response_incomplete())
-        {
-            this.incomplete_reported = true;
-            return Poll::Ready(Some(Err(Box::new(std::io::Error::new(
-                std::io::ErrorKind::UnexpectedEof,
-                "upstream response ended before protocol completion",
-            )))));
+        if matches!(&frame, Poll::Ready(None)) {
+            if !this.incomplete_reported
+                && this
+                    .completion
+                    .as_ref()
+                    .is_some_and(|completion| completion.response_incomplete())
+            {
+                this.incomplete_reported = true;
+                return Poll::Ready(Some(Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "upstream response ended before protocol completion",
+                )))));
+            }
+            this._connection.try_return_h1();
         }
         frame.map(|frame| frame.map(|result| result.map_err(Into::into)))
     }
@@ -1240,7 +1261,9 @@ async fn open_egress_for_flow(
                 )
                 .await?;
             }
-            TcpStream::connect(address).await.map_err(Into::into)
+            let stream = TcpStream::connect(address).await?;
+            let _ = stream.set_nodelay(true);
+            Ok(stream)
         },
         |address| {
             // Reload can add an ingress while DNS is pending. Consult the
@@ -1650,23 +1673,31 @@ async fn open_outbound(
     let mut stream = connection.stream;
     let mut http2 = false;
     if destination.scheme == "https" {
-        let config = runtime.tls.as_ref().ok_or_else(|| {
+        let base_config = if offer_http2 {
+            runtime.tls_h2.as_ref().or(runtime.tls.as_ref())
+        } else {
+            runtime.tls.as_ref()
+        };
+        let base_config = base_config.ok_or_else(|| {
             if let Some(network) = &connection.network {
                 network.failed("origin_tls_unavailable");
             }
             "upstream TLS trust is not configured"
         })?;
-        let mut config = (**config).clone();
         let handshake = connection
             .network
             .as_ref()
             .and_then(|network| network.source().key_log());
-        if let Some(handshake) = &handshake {
-            config.key_log = handshake.logger();
-        }
-        if offer_http2 {
-            config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-        }
+        let config = if let Some(handshake) = &handshake {
+            let mut cloned = (**base_config).clone();
+            cloned.key_log = handshake.logger();
+            if offer_http2 {
+                cloned.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+            }
+            Arc::new(cloned)
+        } else {
+            base_config.clone()
+        };
         let name = ServerName::try_from(destination.host.clone())?;
         if destination.selected_ip.is_some() {
             connection.observation.target["tls_verification_name"] = json!(destination.host);
@@ -1685,7 +1716,7 @@ async fn open_outbound(
         // the outer parent handshake as origin ServerHello evidence.
         stream = crate::tls_identity::observe_server(stream, connection.network.clone());
         let tls = refresh_origin_tls_phase(phase_timeout, async {
-            TlsConnector::from(Arc::new(config))
+            TlsConnector::from(config)
                 .connect(name, stream)
                 .await
                 .map_err(Into::into)
@@ -3014,13 +3045,21 @@ where
                     };
                     recording.failure("client_tls", category, None);
                 })?;
-                let handshake=descendants.ingress.get().and_then(|network|network.source().key_log());
-                let mut config=(*config).clone();
-                if let Some(handshake)=&handshake {config.key_log=handshake.logger();}
+                let handshake = descendants
+                    .ingress
+                    .get()
+                    .and_then(|network| network.source().key_log());
+                let config = if let Some(handshake) = &handshake {
+                    let mut cloned = (*config).clone();
+                    cloned.key_log = handshake.logger();
+                    Arc::new(cloned)
+                } else {
+                    config
+                };
                 selected_ip::record(&runtime, &identity, &request_id, &destination, "client_tls", "pending", json!({"verification_name": destination.host}));
                 let tls = tokio::select! {
                     _ = stop.changed() => Err("client TLS cancelled".into()),
-                    result = TlsAcceptor::from(Arc::new(config)).accept(client) => result.map_err(|error| -> Error { error.into() }),
+                    result = TlsAcceptor::from(config).accept(client) => result.map_err(|error| -> Error { error.into() }),
                 };
                 drop(handshake);
                 let tls = match tls {
@@ -5149,6 +5188,18 @@ where
         }
         docker_project = project;
     }
+    let h1_pool_key = (websocket.is_none()
+        && docker_upgrade.is_none()
+        && !(client_version == hyper::Version::HTTP_2 && tunnel.is_some()))
+    .then(|| upstream_h1::Key {
+        agent: identity.request_agent().map(str::to_owned),
+        run_id: identity.current_agent_run().map(|run| run.run_id.clone()),
+        scheme: destination.scheme.clone(),
+        host: destination.host.clone(),
+        port: destination.port,
+        selected_ip: destination.selected_ip.as_ref().map(|target| target.ip),
+        provider: provider.map(str::to_owned),
+    });
     let outbound = if client_version == hyper::Version::HTTP_2
         && let Some(tunnel) = tunnel
     {
@@ -5156,6 +5207,13 @@ where
             .sessions
             .select(&runtime, &allowed, provider, tunnel, live.as_deref())
             .await?
+    } else if let Some(key) = h1_pool_key.as_ref()
+        && let Some(pooled) = runtime.upstream_h1.checkout(key).await
+    {
+        if let Some(live) = live.as_deref() {
+            live.upstream_connection(pooled.observation.clone());
+        }
+        upstream_h2::Selected::Http1Pooled(Box::new(pooled))
     } else {
         upstream_h2::Selected::Unshared(Box::new(
             open_outbound(
@@ -5321,6 +5379,7 @@ where
                 }),
                 completion: Some(completion.clone()),
                 _session: Some(session),
+                h1_return: None,
             };
             policy_checks::enforce(
                 &runtime,
@@ -5353,6 +5412,68 @@ where
                 connection,
             )
         }
+        upstream_h2::Selected::Http1Pooled(pooled) => {
+            let pooled = *pooled;
+            let request = if progressive {
+                let (parts, body) = request.into_parts();
+                let prepared = request_body::prepare(body, content_length, false).await?;
+                Request::from_parts(parts, prepared.body.boxed())
+            } else {
+                request.map(BodyExt::boxed)
+            };
+            let mut request = request;
+            *request.version_mut() = hyper::Version::HTTP_11;
+            let sender_network = pooled.network.clone();
+            let mut guard = upstream_h1::ReturnGuard::new(
+                runtime.upstream_h1.clone(),
+                h1_pool_key.expect("pooled H1 key"),
+                pooled,
+            );
+            policy_checks::enforce(
+                &runtime,
+                &state,
+                identity,
+                request_id,
+                crate::policy::checks::Stage::Request,
+                &policy_checks::request(
+                    identity,
+                    &forwarding_destination,
+                    request.method().as_str(),
+                    check_peer,
+                    true,
+                ),
+            )
+            .await?;
+            if named_checks_apply {
+                policy_checks::current(&runtime, &state, identity)?;
+            }
+            if let Some(transport) = upgrades.publication_transport.get() {
+                transport.dispatch();
+            }
+            if let Some(live) = &live {
+                live.send_started();
+            }
+            let response = guard
+                .sender_mut()
+                .send_request(request)
+                .await
+                .inspect_err(|error| {
+                    recording.failure("http_send_or_headers", "http_error", None);
+                    if let Some(network) = &sender_network {
+                        network.http_error(error);
+                    }
+                })?;
+            let driver = completion.clone().observe();
+            let connection = HttpTask {
+                task: upgrades.spawn(async move {
+                    let _ = driver.await;
+                }),
+                completion: Some(completion.clone()),
+                _session: None,
+                h1_return: Some(guard),
+            };
+            (response, connection)
+        }
         upstream_h2::Selected::Unshared(outbound) => {
             let outbound = *outbound;
             let request = if progressive {
@@ -5378,53 +5499,121 @@ where
                         network.failed("http_handshake_failed");
                     }
                 })?;
-            let driver = completion.clone().drive(connection.with_upgrades());
             let sender_network = outbound.network.clone();
-            let connection = HttpTask {
-                task: upgrades.spawn(async move {
-                    if let Err(error) = driver.await {
-                        if let Some(network) = outbound.network {
+            if let Some(pool_key) = h1_pool_key {
+                let conn_network = outbound.network.clone();
+                let bg_driver = tokio::spawn(async move {
+                    if let Err(error) = connection.await {
+                        if let Some(network) = conn_network {
                             network.http_error(&error);
                         }
                         eprintln!("upstream HTTP connection: {error}");
                     }
-                }),
-                completion: Some(completion.clone()),
-                _session: None,
-            };
-            policy_checks::enforce(
-                &runtime,
-                &state,
-                identity,
-                request_id,
-                crate::policy::checks::Stage::Request,
-                &policy_checks::request(
+                })
+                .abort_handle();
+                let pooled = upstream_h1::PooledConnection::new(
+                    sender,
+                    outbound.observation,
+                    outbound.h1_request_form,
+                    outbound.network,
+                    bg_driver,
+                );
+                let mut guard =
+                    upstream_h1::ReturnGuard::new(runtime.upstream_h1.clone(), pool_key, pooled);
+                policy_checks::enforce(
+                    &runtime,
+                    &state,
                     identity,
-                    &forwarding_destination,
-                    request.method().as_str(),
-                    check_peer,
-                    true,
-                ),
-            )
-            .await?;
-            if named_checks_apply {
-                policy_checks::current(&runtime, &state, identity)?;
+                    request_id,
+                    crate::policy::checks::Stage::Request,
+                    &policy_checks::request(
+                        identity,
+                        &forwarding_destination,
+                        request.method().as_str(),
+                        check_peer,
+                        true,
+                    ),
+                )
+                .await?;
+                if named_checks_apply {
+                    policy_checks::current(&runtime, &state, identity)?;
+                }
+                if let Some(transport) = upgrades.publication_transport.get() {
+                    transport.dispatch();
+                }
+                if let Some(live) = &live {
+                    live.send_started();
+                }
+                let response =
+                    guard
+                        .sender_mut()
+                        .send_request(request)
+                        .await
+                        .inspect_err(|error| {
+                            recording.failure("http_send_or_headers", "http_error", None);
+                            if let Some(network) = &sender_network {
+                                network.http_error(error);
+                            }
+                        })?;
+                let driver = completion.clone().observe();
+                let connection = HttpTask {
+                    task: upgrades.spawn(async move {
+                        let _ = driver.await;
+                    }),
+                    completion: Some(completion.clone()),
+                    _session: None,
+                    h1_return: Some(guard),
+                };
+                (response, connection)
+            } else {
+                let driver = completion.clone().drive(connection.with_upgrades());
+                let connection = HttpTask {
+                    task: upgrades.spawn(async move {
+                        if let Err(error) = driver.await {
+                            if let Some(network) = outbound.network {
+                                network.http_error(&error);
+                            }
+                            eprintln!("upstream HTTP connection: {error}");
+                        }
+                    }),
+                    completion: Some(completion.clone()),
+                    _session: None,
+                    h1_return: None,
+                };
+                policy_checks::enforce(
+                    &runtime,
+                    &state,
+                    identity,
+                    request_id,
+                    crate::policy::checks::Stage::Request,
+                    &policy_checks::request(
+                        identity,
+                        &forwarding_destination,
+                        request.method().as_str(),
+                        check_peer,
+                        true,
+                    ),
+                )
+                .await?;
+                if named_checks_apply {
+                    policy_checks::current(&runtime, &state, identity)?;
+                }
+                if let Some(transport) = upgrades.publication_transport.get() {
+                    transport.dispatch();
+                }
+                if let Some(live) = &live {
+                    live.send_started();
+                }
+                (
+                    sender.send_request(request).await.inspect_err(|error| {
+                        recording.failure("http_send_or_headers", "http_error", None);
+                        if let Some(network) = &sender_network {
+                            network.http_error(error);
+                        }
+                    })?,
+                    connection,
+                )
             }
-            if let Some(transport) = upgrades.publication_transport.get() {
-                transport.dispatch();
-            }
-            if let Some(live) = &live {
-                live.send_started();
-            }
-            (
-                sender.send_request(request).await.inspect_err(|error| {
-                    recording.failure("http_send_or_headers", "http_error", None);
-                    if let Some(network) = &sender_network {
-                        network.http_error(error);
-                    }
-                })?,
-                connection,
-            )
         }
     };
     recording.with_flow(|flow| flow.upstream_status = Some(upstream.status().as_u16()));
@@ -6431,6 +6620,7 @@ mod tests {
     use super::*;
     use rustls::RootCertStore;
     use serde_json::{Value, json};
+    use std::sync::atomic::AtomicUsize;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::{TcpListener, TcpStream, UnixStream},
@@ -7157,5 +7347,371 @@ mod tests {
                 assert!(destination.uri_authority.is_ascii());
             }
         }
+    }
+
+    fn h1_pool_test_config(directory: &std::path::Path, policy_body: &str) -> crate::Config {
+        let policy = directory.join("policy.toml");
+        std::fs::write(&policy, policy_body).unwrap();
+        std::fs::write(directory.join("operator-token"), "h1-pool-test-token").unwrap();
+        serde_json::from_value(json!({
+            "listeners": [
+                {
+                    "agent_id": "alice",
+                    "socket_path": directory.join("alice.sock")
+                },
+                {
+                    "agent_id": "bob",
+                    "socket_path": directory.join("bob.sock")
+                }
+            ],
+            "policy_file": policy,
+            "data_dir": directory.join("data"),
+            "agent_api_enabled": false,
+            "admin_port": 0,
+            "admin_api_token_file": directory.join("operator-token"),
+            "readiness_file": directory.join("ready.json"),
+            "flow_store_enabled": false,
+            "audit_log_path": directory.join("audit.jsonl")
+        }))
+        .unwrap()
+    }
+
+    async fn send_proxied_h1_get(
+        socket: &std::path::Path,
+        authority: &str,
+        path: &str,
+    ) -> (u16, String) {
+        let mut stream = UnixStream::connect(socket).await.unwrap();
+        let request = format!(
+            "GET http://{authority}{path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut response))
+            .await
+            .expect("proxied HTTP/1 response timed out")
+            .unwrap();
+        let split = response
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .expect("HTTP response header terminator");
+        let head = std::str::from_utf8(&response[..split]).unwrap();
+        let status = head
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u16>()
+            .unwrap();
+        let body = String::from_utf8(response[split + 4..].to_vec()).unwrap();
+        (status, body)
+    }
+
+    #[tokio::test]
+    async fn upstream_h1_forwarding_reuses_within_scope_and_separates_across_agents_and_reloads() {
+        let directory = tempfile::tempdir().unwrap();
+        let initial_policy =
+            "[[permissions]]\naction = \"network:request\"\nresource = \"*\"\neffect = \"allow\"\n";
+        let config = h1_pool_test_config(directory.path(), initial_policy);
+        let mut proxy = crate::Proxy::start(config.clone()).await.unwrap();
+
+        let origin = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let origin_addr = origin.local_addr().unwrap();
+        let authority = origin_addr.to_string();
+        let accepts = Arc::new(AtomicUsize::new(0));
+        let origin_accepts = accepts.clone();
+
+        let origin_task = tokio::spawn(async move {
+            while let Ok((stream, _)) = origin.accept().await {
+                let conn_id = origin_accepts.fetch_add(1, Ordering::SeqCst) + 1;
+                tokio::spawn(async move {
+                    let req_seq = Arc::new(AtomicUsize::new(0));
+                    let service = hyper::service::service_fn(
+                        move |request: Request<hyper::body::Incoming>| {
+                            let seq = req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+                            let path = request.uri().path().to_owned();
+                            async move {
+                                let body = format!("conn={conn_id} seq={seq} path={path}");
+                                Ok::<_, std::convert::Infallible>(
+                                    Response::builder()
+                                        .status(200)
+                                        .header(header::CONTENT_LENGTH, body.len())
+                                        .body(Full::new(Bytes::from(body)))
+                                        .unwrap(),
+                                )
+                            }
+                        },
+                    );
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .keep_alive(true)
+                        .serve_connection(TokioIo::new(stream), service)
+                        .await;
+                });
+            }
+        });
+
+        let alice = directory.path().join("alice.sock");
+        let bob = directory.path().join("bob.sock");
+
+        // 1. Same-scope HTTP/1 reuse across separate client connections.
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/a1").await,
+            (200, "conn=1 seq=1 path=/a1".into())
+        );
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/a2").await,
+            (200, "conn=1 seq=2 path=/a2".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 1);
+
+        // 2. Scope separation across agents (bob must not reuse alice's idle upstream socket).
+        assert_eq!(
+            send_proxied_h1_get(&bob, &authority, "/b1").await,
+            (200, "conn=2 seq=1 path=/b1".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/a3").await,
+            (200, "conn=1 seq=3 path=/a3".into())
+        );
+        assert_eq!(
+            send_proxied_h1_get(&bob, &authority, "/b2").await,
+            (200, "conn=2 seq=2 path=/b2".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 2);
+
+        // 3. Separation after a live policy reload (new Runtime owns a fresh pool).
+        let updated_policy = format!("{initial_policy}\n# reload generation 2\n");
+        std::fs::write(directory.path().join("policy.toml"), updated_policy).unwrap();
+        assert!(
+            proxy.reload_policy_if_changed().await.unwrap(),
+            "policy file change must trigger live policy reload"
+        );
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/a4").await,
+            (200, "conn=3 seq=1 path=/a4".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 3);
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/a5").await,
+            (200, "conn=3 seq=2 path=/a5".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 3);
+
+        // 4. Separation after a live configuration reload.
+        proxy.reload(config.clone()).await.unwrap();
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/a6").await,
+            (200, "conn=4 seq=1 path=/a6".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 4);
+
+        origin_task.abort();
+        proxy.shutdown().await;
+    }
+
+    async fn read_raw_http_head(stream: &mut TcpStream) -> Option<String> {
+        let mut buf = Vec::new();
+        let mut byte = [0u8; 1];
+        loop {
+            match stream.read(&mut byte).await {
+                Ok(0) | Err(_) => return None,
+                Ok(_) => {
+                    buf.push(byte[0]);
+                    if buf.ends_with(b"\r\n\r\n") {
+                        return Some(String::from_utf8_lossy(&buf).into_owned());
+                    }
+                    if buf.len() > 16_384 {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn upstream_h1_forwarding_disposes_incomplete_exchanges_and_bypasses_upgrades() {
+        let directory = tempfile::tempdir().unwrap();
+        let policy =
+            "[[permissions]]\naction = \"network:request\"\nresource = \"*\"\neffect = \"allow\"\n";
+        let config = h1_pool_test_config(directory.path(), policy);
+        let proxy = crate::Proxy::start(config).await.unwrap();
+
+        let origin = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let origin_addr = origin.local_addr().unwrap();
+        let authority = origin_addr.to_string();
+        let accepts = Arc::new(AtomicUsize::new(0));
+        let slow_closed = Arc::new(tokio::sync::Notify::new());
+        let origin_accepts = accepts.clone();
+        let origin_slow_closed = slow_closed.clone();
+
+        let origin_task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = origin.accept().await {
+                let conn_id = origin_accepts.fetch_add(1, Ordering::SeqCst) + 1;
+                let slow_closed = origin_slow_closed.clone();
+                tokio::spawn(async move {
+                    while let Some(head) = read_raw_http_head(&mut stream).await {
+                        let path = head
+                            .lines()
+                            .next()
+                            .and_then(|line| line.split_whitespace().nth(1))
+                            .unwrap_or("/");
+                        if path == "/truncated" {
+                            let _ = stream
+                                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\npartial")
+                                .await;
+                            // Close immediately mid-body so response never completes.
+                            return;
+                        } else if path == "/slow-incomplete" {
+                            let _ = stream
+                                .write_all(
+                                    b"HTTP/1.1 200 OK\r\nContent-Length: 65536\r\n\r\nhead-bytes",
+                                )
+                                .await;
+                            // Keep upstream open mid-body until the proxy disposes of it.
+                            let mut probe = [0u8; 16];
+                            let _ = stream.read(&mut probe).await;
+                            slow_closed.notify_one();
+                            return;
+                        } else if path == "/upgrade" {
+                            let _ = stream
+                                .write_all(
+                                    b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n",
+                                )
+                                .await;
+                            // Valid RFC 6455 unmasked server text frame ("upgraded-ok") + close (1000).
+                            let _ = stream
+                                .write_all(b"\x81\x0bupgraded-ok\x88\x02\x03\xe8")
+                                .await;
+                            return;
+                        } else {
+                            let body = format!("conn={conn_id} path={path}");
+                            let resp = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                                body.len()
+                            );
+                            if stream.write_all(resp.as_bytes()).await.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+
+        let alice = directory.path().join("alice.sock");
+
+        // 1. Warm the pool with two healthy keep-alive requests on conn=1.
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/ok1").await,
+            (200, "conn=1 path=/ok1".into())
+        );
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/ok2").await,
+            (200, "conn=1 path=/ok2".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 1);
+
+        // 2. Upstream-truncated response: conn=1 is disposed, next request opens conn=2.
+        let mut trunc_client = UnixStream::connect(&alice).await.unwrap();
+        trunc_client
+            .write_all(
+                format!(
+                    "GET http://{authority}/truncated HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut trunc_buf = Vec::new();
+        let _ = tokio::time::timeout(
+            Duration::from_secs(5),
+            trunc_client.read_to_end(&mut trunc_buf),
+        )
+        .await;
+        drop(trunc_client);
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/after-trunc").await,
+            (200, "conn=2 path=/after-trunc".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 2);
+
+        // 3. Client-aborted incomplete response while upstream stays open mid-body:
+        // proxy must dispose of conn=2 (not return a mid-body socket to the pool).
+        let mut abort_client = UnixStream::connect(&alice).await.unwrap();
+        abort_client
+            .write_all(
+                format!(
+                    "GET http://{authority}/slow-incomplete HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut partial = Vec::new();
+        let mut chunk = [0u8; 256];
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !partial.windows(10).any(|w| w == b"head-bytes") {
+                let n = abort_client.read(&mut chunk).await.unwrap();
+                assert!(n > 0, "expected partial body before abort");
+                partial.extend_from_slice(&chunk[..n]);
+            }
+        })
+        .await
+        .expect("received headers and initial body bytes before aborting");
+        drop(abort_client);
+        tokio::time::timeout(Duration::from_secs(5), slow_closed.notified())
+            .await
+            .expect("proxy must close aborted mid-body upstream connection instead of pooling it");
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/after-abort").await,
+            (200, "conn=3 path=/after-abort".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 3);
+
+        // 4. Upgrade requests bypass the pool (do not check out idle conn=3; conn=3 remains reusable).
+        let mut upgrade_client = UnixStream::connect(&alice).await.unwrap();
+        upgrade_client
+            .write_all(
+                format!(
+                    "GET http://{authority}/upgrade HTTP/1.1\r\nHost: {authority}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut upgrade_resp = Vec::new();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            upgrade_client.read_to_end(&mut upgrade_resp),
+        )
+        .await
+        .expect("upgrade response timed out")
+        .unwrap();
+        assert!(
+            upgrade_resp.starts_with(b"HTTP/1.1 101 "),
+            "expected 101 Switching Protocols, got: {:?}",
+            String::from_utf8_lossy(&upgrade_resp)
+        );
+        assert!(
+            upgrade_resp.windows(11).any(|w| w == b"upgraded-ok"),
+            "expected upgraded WebSocket frame payload, got: {:?}",
+            String::from_utf8_lossy(&upgrade_resp)
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 4);
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/after-upgrade").await,
+            (200, "conn=3 path=/after-upgrade".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 4);
+
+        origin_task.abort();
+        proxy.shutdown().await;
     }
 }
