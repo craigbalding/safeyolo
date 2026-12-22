@@ -13,6 +13,9 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{Error, guest_oci::Descriptor};
 
+// Keep the first-launch selection aligned with contrib/lib/harness-version.sh.
+const REVIEWED_CODEX_VERSION: &str = "0.163.0";
+
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
@@ -171,12 +174,13 @@ pub async fn prefetch(output: &Path) -> Result<(), Error> {
         .collect::<Result<Vec<_>, _>>()?;
     let target = target()?;
     let now = OffsetDateTime::now_utc();
-    // GitHub lists by creation time and includes prereleases. Pick the newest
-    // eligible stable version. The guest reuses this selection only under the
-    // matching default policy, after checking installed selections and payload.
+    let reviewed_tag = format!("rust-v{REVIEWED_CODEX_VERSION}");
+    // Prefetch only the reviewed default. Upstream discovery and qualification
+    // are explicit operations outside the launch path.
     let Some((index, release, _, asset)) = releases
         .iter()
         .enumerate()
+        .filter(|(_, release)| release.tag_name == reviewed_tag)
         .filter_map(|(index, release)| {
             candidate(release, target, now).map(|(numbers, asset)| (index, release, numbers, asset))
         })

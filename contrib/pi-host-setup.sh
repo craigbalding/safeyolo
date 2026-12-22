@@ -113,6 +113,12 @@ export MISE_OVERRIDE_CONFIG_FILENAMES="/etc/safeyolo/mise-project-config-disable
 export MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES="none"
 export PATH="$SAFEYOLO_PI_PREFIX/bin:$HOME/.local/bin:$MISE_DATA_DIR/shims:${PATH}"
 
+# shellcheck source=lib/harness-version.sh
+. "$HOME/.safeyolo/harness-version.sh"
+sy_harness_initialize pi "$@"
+PI_VERSION="$SY_HARNESS_VERSION"
+if [ "$PI_VERSION" != 1.10.0 ]; then PI_INTEGRITY=""; fi
+
 sy_setup() {
     "$HOME/.safeyolo/safeyolo-coord" client-setup pi "$@"
 }
@@ -318,6 +324,12 @@ if ! pi_identity_is_healthy; then
     fi
     [ -f "$pi_tarball" ] || pi_fail "the reviewed Pi package tarball is unavailable"
     pi_digest_file="$pi_tmp_dir/digest.bin"
+    if [ -z "$PI_INTEGRITY" ]; then
+        PI_INTEGRITY="$(sy_setup lookup -- npm view "$PI_PACKAGE@$PI_VERSION" dist.integrity)" ||
+            pi_fail "cannot read the selected package integrity; saved version is unchanged"
+        [[ "$PI_INTEGRITY" =~ ^sha512-[A-Za-z0-9+/]+=*$ ]] ||
+            pi_fail "the selected package has no supported integrity value; saved version is unchanged"
+    fi
     sy_setup integrity -- openssl dgst -sha512 -binary "$pi_tarball" > "$pi_digest_file" ||
         pi_fail "cannot verify the reviewed Pi package integrity"
     pi_actual_integrity="sha512-$(openssl base64 -A -in "$pi_digest_file" 2>/dev/null)" ||
@@ -331,12 +343,14 @@ if ! pi_identity_is_healthy; then
     fi
     pi_tarball=""
 
-    sy_setup install -- npm install --global --prefix "$pi_prefix" --ignore-scripts "$pi_cached_tarball" >/dev/null ||
-        pi_fail "could not install the reviewed Pi package into the persistent agent home"
+    sy_setup install -- npm install --global --prefix "$pi_prefix" --engine-strict --ignore-scripts "$pi_cached_tarball" >/dev/null ||
+        pi_fail "could not install Pi $PI_VERSION; check its Node engine requirement and the selected runtime, then verify or rollback an exact version"
     sy_setup readiness
     pi_identity_is_healthy ||
         pi_fail "Pi installation identity or executable verification failed"
 fi
+
+sy_harness_finish
 
 sy_setup gateway
 pi_path_is_safe "$HOME/.safeyolo" || pi_fail "unsafe SafeYolo baseline path"

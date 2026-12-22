@@ -321,41 +321,95 @@ missing required executables and reuses a healthy selected version.
 
 During public installation with `--launch --harness codex`, SafeYOLO can fetch,
 verify and extract the complete Linux client while acquiring the host and guest.
-Apple Silicon hosts acquire the Linux ARM64 package. After setup consent, launch
-moves this payload into the new agent home. A healthy installed selection keeps
-precedence. With the default native spec and `24h` age setting, the guest reuses
-the host-selected version after checking its platform, version, required
-executables and resources. It runs the complete payload in place and records it
-with `mise link`. This avoids another version lookup, `mise use`, client download
-and extraction on first launch. Unless `MISE_INSTALLS_DIR` is set, the guest also
-skips installed-version queries for absent native installation namespaces.
-The guest probes mise's release-age support only when a repair or update notice
-needs a remote lookup; the imported default already passed the host's 24-hour
-selection policy.
-Host mise is not required.
-Prefetch applies to the fresh default with the default release-age setting.
-It checks the first 30 upstream releases and acquires the newest stable version
-at least 24 hours old with a complete package and digest for the guest platform.
-This can select an older eligible release when the latest release is too young.
-Pins, custom age settings and unavailable or invalid prefetch use the ordinary
-guest resolver and installer. After resolving a custom age setting, the guest
-can still reuse the payload if its version matches. Reentry reuses a healthy
-payload and checks for newer supported versions without automatically upgrading.
-The harness and its child commands receive the payload on `PATH`. An explicit
-mise installation takes precedence on the next launch.
-Existing agent state, login, approval and interactive retry controls still apply.
+Apple Silicon hosts acquire the Linux ARM64 package. Prefetch selects only the
+reviewed Codex default, `0.163.0`, from the first 30 upstream releases. It requires
+a stable release at least 24 hours old, a complete package and a published digest.
+If that release is absent, launch uses the guest installer for the same exact pin.
+The guest checks the imported platform, version, required executables and resources.
+It runs the complete payload in place and records it with `mise link`.
+Host mise is not required. Explicit pins and custom release-age settings use the
+guest installer. An imported package with another version does not change the pin.
+The harness and its children receive the selected payload on `PATH`.
 
-To pin a native version, set `SAFEYOLO_CLAUDE_NATIVE_SPEC` to
-`aqua:anthropics/claude-code@VERSION`, or `SAFEYOLO_CODEX_NATIVE_SPEC` to
-`aqua:openai/codex@VERSION`, in the guest launch environment. Replace `VERSION`
-with an upstream release version. The defaults select `latest`. Update notices
-show the exact `mise use -g` command to run inside the guest; launch does not
-upgrade a healthy selection. Claude's background updater is disabled by default
-on this path to preserve mise's selection. An explicit `DISABLE_AUTOUPDATER`
-value is retained.
-Codex native pins need the complete `codex-package` layout. Older Claude pins
-that Aqua downloads directly from the vendor bucket can lack the GitHub asset
-digest check. Existing npm pins remain available through the legacy routes.
+### Inspect and change a harness version
+
+The bundled Codex, Claude Code and Pi adapters use reviewed defaults: Codex
+`0.163.0`, Claude Code `2.1.306` and Pi `1.10.0`. Native Codex and Claude need no
+Node/npm runtime. Pi needs Node `>=22.19.0`; its package can require a newer runtime.
+The default Pi package retains its fixed published SHA-512 integrity. Other Pi
+versions use the exact package's registry integrity and npm's engine check.
+Native and legacy npm installations keep their existing installer integrity checks.
+Integrity identifies publisher bytes; it does not establish interactive or Coord
+compatibility. Older Claude Aqua releases from the vendor bucket can lack the
+GitHub asset digest check. An intentional older selection retains that limit.
+
+From the operator's terminal, use the existing `agent shell -c` interface. The example
+assumes `dev` is an existing Codex agent with the current bundled setup staged.
+Use your selected instance options and agent name. `show` reads local state.
+`check` asks npm or mise for upstream availability. Their metadata cache can
+affect freshness; the result records the local check time. The `harness-version` command is also available directly inside the selected
+agent. Both read commands support `--json`; unavailable observations remain distinct from an installed version.
+
+```sh
+safeyolo agent shell dev -c 'harness-version show'
+safeyolo agent shell dev -c 'harness-version check --json'
+```
+
+The result shows installed and selected versions, the selection source, the
+reviewed default and available upstream information. `not_checked` means no
+upstream lookup was made. Launch does not check for a newer release.
+
+For this Codex agent, the following commands select the reviewed release or
+return to the default. Replace `VERSION` with an exact upstream release, such as
+`0.163.0`, before using `upgrade` or `rollback`. These commands download when
+needed, check the selected executable and required companions, then save the
+choice in the agent's existing global mise configuration. They do not start a
+model session or restart an active client. The next launch uses the saved choice.
+Sessions, authentication and settings remain in their current locations.
+
+```sh
+safeyolo agent shell dev -c 'harness-version select 0.163.0'
+safeyolo agent shell dev -c 'harness-version upgrade VERSION'
+safeyolo agent shell dev -c 'harness-version rollback VERSION'
+safeyolo agent shell dev -c 'harness-version default'
+```
+
+`rollback` names the exact older release; it does not guess a prior version.
+The source is `environment`, `agent_configuration`, `mise_selection` or
+`reviewed_default`. An explicit guest launch environment spec takes precedence
+over the saved choice. The saved choice takes precedence over a native tool
+selection in global mise configuration. `default` selects the reviewed default
+without deleting other mise tools. Remove an environment override to use that
+saved default. Claude's native background updater stays disabled unless the
+operator explicitly sets `DISABLE_AUTOUPDATER`.
+
+For a temporary native selection, use `SAFEYOLO_CLAUDE_NATIVE_SPEC` with
+`aqua:anthropics/claude-code@VERSION`, or `SAFEYOLO_CODEX_NATIVE_SPEC` with
+`aqua:openai/codex@VERSION`. Codex requires the complete `codex-package` layout.
+Dynamic specs reuse an exact installed selection. A bare official package or
+`latest` with no installed selection uses the reviewed default. An unresolved
+version prefix requires an exact selection; launch does not resolve it upstream.
+Custom host scripts keep their own installation and version behavior.
+
+If verification or installation fails, the saved harness choice stays unchanged.
+Pi replaces code in its existing prefix. Change versions before starting Pi or
+after stopping it; a running Pi can read that code. An interrupted or failed npm install can
+leave the executable incomplete even though the choice was not saved. Inspect
+`show`, then use `verify` to repair the saved exact version, or `rollback VERSION`
+to install another exact release. `verify` performs installation and package
+checks without changing the saved choice. Keep the same agent and home; no
+session or settings reset is needed. A Node engine refusal needs a compatible
+runtime, selected through the existing guest package or mise controls, before
+verification can succeed. If saving fails after verification, the package can
+already be installed. Inspect local state before retrying the same selection.
+
+Maintainers detect releases with `check` outside launch, then follow the
+[harness-authoring qualification workflow](../cli/src/safeyolo/agent_context/skills/harness-authoring/SKILL.md).
+Retain package identity, runtime requirements, configuration changes and actual
+interactive, task/resume and Coord results at their tested scope. Fixture results
+and `--version` checks do not qualify installed model or Factory behavior.
+Update reviewed pins and the Codex prefetch pin together after ordinary review.
+Do not change a default from an upstream availability result alone.
 
 An explicit `SAFEYOLO_CLAUDE_NPM_SPEC` or `SAFEYOLO_CLAUDE_NPM_PACKAGE` selects
 Claude's legacy npm route instead. The corresponding `SAFEYOLO_CODEX_NPM_SPEC`
@@ -379,7 +433,7 @@ supports `minimum_release_age`. The launcher reports when mise lacks that
 setting. `SAFEYOLO_CODEX_NPM_PACKAGE` selects the Alpine package and version;
 `SAFEYOLO_CODEX_NPM_SPEC` selects the non-Alpine mise spec. If only one is set,
 it also supplies the other platform's selection. A healthy Codex installation
-is reused. A missing or broken installation is repaired at the selected version.
+is reused. A missing, broken or drifting installation is repaired at the selected exact version.
 
 This `sudo` is guest-only. On rootless Linux, SafeYOLO's compatibility helper
 uses `setpriv` to reach namespace uid 0, which maps to a subordinate host uid;
