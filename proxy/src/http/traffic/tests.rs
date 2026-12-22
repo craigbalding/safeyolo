@@ -1697,7 +1697,7 @@ async fn consolidated_empty_response_keeps_measured_diagnosis_without_verbose_re
     timeout(LIMIT, peer).await.unwrap().unwrap();
     proxy.shutdown().await;
     let rows = std::fs::read_to_string(directory.path().join("audit.jsonl")).unwrap();
-    let mut observations = crate::audit::diagnostic::Observations::default();
+    let mut observations = safeyolo_audit_log::diagnostic::Observations::default();
     let mut flows = 0;
     for line in rows.lines() {
         let row = crate::audit::parse_record(line).unwrap();
