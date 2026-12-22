@@ -247,9 +247,33 @@ async fn authenticated_stats_share_counters_and_reached_read_effects_across_relo
             "request-logger",
             "metrics",
             "observations",
-            "observation_source"
+            "observation_source",
+            "active_requests",
+            "proxy_latency"
         ]
     );
+    let (status, _) = exchange(
+        TcpStream::connect(runtime.admin_address.unwrap())
+            .await
+            .unwrap(),
+        b"GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert_eq!(status, 401);
+    let auth_metrics = format!(
+        "GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {TOKEN}\r\nConnection: close\r\n\r\n"
+    );
+    let (status, metrics_bytes) = exchange(
+        TcpStream::connect(runtime.admin_address.unwrap())
+            .await
+            .unwrap(),
+        auth_metrics.as_bytes(),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let metrics_body = std::str::from_utf8(&metrics_bytes).unwrap();
+    assert!(metrics_body.contains("safeyolo_proxy_request_overhead_seconds_count"));
+    assert!(metrics_body.contains("safeyolo_upstream_pool_hits_total"));
     assert_eq!(
         first["network-guard"],
         json!({"enabled":true,"checks":1,"allowed":0,"blocked":1,"warned":0,"rate_limited":0})

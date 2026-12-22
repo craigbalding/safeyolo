@@ -737,7 +737,7 @@ mod tests {
             // The failed canonical submission does not publish the staged
             // circuit state; memory bytes were already committed before it.
             assert_eq!(fixture.failures(), (completed && !poison).then(|| json!(1)), "{name}");
-            assert_eq!(runtime.request_logger.stats().unwrap().responses_total, num_bigint::BigInt::from(u64::from(completed && !poison)), "{name}");
+            assert_eq!(runtime.request_logger.stats().unwrap().responses_total, u64::from(completed && !poison), "{name}");
             if !poison {
                 assert!(runtime.audit.wait_for_drain(LIMIT).unwrap());
             }

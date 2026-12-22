@@ -7,14 +7,10 @@ use std::{
 };
 
 use indexmap::IndexMap;
-use num_bigint::BigInt;
 use serde_json::Value;
 use zeroize::Zeroize;
 
-use crate::{
-    circuits::{CircuitValue as C, ErrorKind as NumericError},
-    network_guard::sanitize_with_limit,
-};
+use crate::{circuits::CircuitValue as C, network_guard::sanitize_with_limit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorKind {
@@ -40,68 +36,64 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Default)]
 struct Domain {
-    requests: BigInt,
-    successes: BigInt,
-    credential: BigInt,
-    yara: BigInt,
-    pattern: BigInt,
-    injection: BigInt,
-    upstream_429: BigInt,
-    upstream_5xx: BigInt,
-    timeouts: BigInt,
-    // None is the source's initial integer 0, despite its float annotations.
+    requests: u64,
+    successes: u64,
+    credential: u64,
+    yara: u64,
+    pattern: u64,
+    injection: u64,
+    upstream_429: u64,
+    upstream_5xx: u64,
+    timeouts: u64,
     latency_sum: Option<f64>,
-    latency_count: BigInt,
+    latency_count: u64,
     latency_max: Option<f64>,
 }
 impl Domain {
-    fn success_rate(&self) -> Result<f64> {
-        if self.requests == BigInt::from(0) {
-            Ok(1.0)
+    fn success_rate(&self) -> f64 {
+        if self.requests == 0 {
+            1.0
         } else {
-            ratio(&self.successes, &self.requests)
+            self.successes as f64 / self.requests as f64
         }
     }
-    fn average(&self) -> Result<C> {
-        if self.latency_count == BigInt::from(0) {
-            Ok(0.into())
+    fn average(&self) -> C {
+        if self.latency_count == 0 {
+            0u64.into()
         } else {
-            divide(
-                C::Float(self.latency_sum.unwrap_or(0.0)),
-                &self.latency_count,
-            )
+            C::Float(self.latency_sum.unwrap_or(0.0) / self.latency_count as f64)
         }
     }
     fn document(&self) -> Result<C> {
         Ok(object([
-            ("requests", self.requests.clone().into()),
-            ("successes", self.successes.clone().into()),
-            ("success_rate", C::Float(rounded(self.success_rate()?, 3))),
+            ("requests", self.requests.into()),
+            ("successes", self.successes.into()),
+            ("success_rate", C::Float(rounded(self.success_rate(), 3))),
             (
                 "blocked",
                 object([
-                    ("credential", self.credential.clone().into()),
-                    ("yara", self.yara.clone().into()),
-                    ("pattern", self.pattern.clone().into()),
-                    ("injection", self.injection.clone().into()),
+                    ("credential", self.credential.into()),
+                    ("yara", self.yara.into()),
+                    ("pattern", self.pattern.into()),
+                    ("injection", self.injection.into()),
                 ]),
             ),
             (
                 "upstream_errors",
                 object([
-                    ("429s", self.upstream_429.clone().into()),
-                    ("5xx", self.upstream_5xx.clone().into()),
-                    ("timeouts", self.timeouts.clone().into()),
+                    ("429s", self.upstream_429.into()),
+                    ("5xx", self.upstream_5xx.into()),
+                    ("timeouts", self.timeouts.into()),
                 ]),
             ),
             (
                 "latency_ms",
                 object([
-                    ("avg", round_value(self.average()?, 1)),
+                    ("avg", round_value(self.average(), 1)),
                     (
                         "max",
                         self.latency_max
-                            .map_or(0.into(), |n| C::Float(rounded(n, 1))),
+                            .map_or(0u64.into(), |n| C::Float(rounded(n, 1))),
                     ),
                 ]),
             ),
@@ -111,11 +103,11 @@ impl Domain {
 
 struct State {
     started: f64,
-    total: BigInt,
-    success: BigInt,
-    blocked: BigInt,
-    error: BigInt,
-    sources: IndexMap<String, BigInt>,
+    total: u64,
+    success: u64,
+    blocked: u64,
+    error: u64,
+    sources: IndexMap<String, u64>,
     domains: IndexMap<String, Domain>,
 }
 impl Drop for State {
@@ -131,6 +123,7 @@ impl Drop for State {
 
 pub struct Metrics {
     pub(crate) observations: OnceLock<Arc<crate::observations::Counters>>,
+    pub(crate) proxy_latency: OnceLock<Arc<crate::proxy_latency::ProxyLatency>>,
     state: Mutex<State>,
 }
 impl Metrics {
@@ -138,12 +131,13 @@ impl Metrics {
     pub fn new(clock: impl FnOnce() -> f64) -> Self {
         Self {
             observations: OnceLock::new(),
+            proxy_latency: OnceLock::new(),
             state: Mutex::new(State {
                 started: clock(),
-                total: 0.into(),
-                success: 0.into(),
-                blocked: 0.into(),
-                error: 0.into(),
+                total: 0,
+                success: 0,
+                blocked: 0,
+                error: 0,
                 sources: IndexMap::new(),
                 domains: IndexMap::new(),
             }),
@@ -157,8 +151,12 @@ impl Metrics {
     /// clock value replaces this exchange's previous metrics_start_time.
     pub fn request(&self, host: &str, clock: impl FnOnce() -> f64) -> Result<f64> {
         let mut state = self.lock()?;
-        state.total += 1;
-        state.domains.entry(host.into()).or_default().requests += 1;
+        state.total = state.total.saturating_add(1);
+        let domain = match state.domains.get_mut(host) {
+            Some(domain) => domain,
+            None => state.domains.entry(host.into()).or_default(),
+        };
+        domain.requests = domain.requests.saturating_add(1);
         drop(state);
         Ok(clock())
     }
@@ -173,15 +171,15 @@ impl Metrics {
         status: Option<u16>,
         clock: impl FnOnce() -> f64,
     ) -> Result<()> {
-        let mut state = self.lock()?;
-        state.domains.entry(host.into()).or_default();
-        drop(state);
         let elapsed = start
             .filter(|start| *start != 0.0)
             .map_or(0.0, |start| (clock() - start) * 1000.0);
         let mut state = self.lock()?;
+        if !state.domains.contains_key(host) {
+            state.domains.insert(host.into(), Domain::default());
+        }
         if let Some(blocked) = blocked_by.filter(|value| value.truthy()) {
-            state.blocked += 1;
+            state.blocked = state.blocked.saturating_add(1);
             let source = match blocked {
                 C::Other(Value::String(source)) => source,
                 C::Array(_) | C::Object(_) | C::Other(Value::Array(_) | Value::Object(_)) => {
@@ -194,33 +192,38 @@ impl Metrics {
             };
             let stats = state.domains.get_mut(host).expect("inserted domain");
             match source.as_str() {
-                "credential-guard" => stats.credential += 1,
-                "yara-scanner" => stats.yara += 1,
-                "pattern-scanner" => stats.pattern += 1,
-                "prompt-injection" => stats.injection += 1,
+                "credential-guard" => stats.credential = stats.credential.saturating_add(1),
+                "yara-scanner" => stats.yara = stats.yara.saturating_add(1),
+                "pattern-scanner" => stats.pattern = stats.pattern.saturating_add(1),
+                "prompt-injection" => stats.injection = stats.injection.saturating_add(1),
                 _ => {}
             }
-            *state.sources.entry(source.clone()).or_default() += 1;
+            let entry = match state.sources.get_mut(source.as_str()) {
+                Some(entry) => entry,
+                None => state.sources.entry(source.clone()).or_default(),
+            };
+            *entry = entry.saturating_add(1);
             return Ok(());
         }
         let Some(status) = status else {
             return Ok(());
         };
         if status == 429 {
-            state.domains.get_mut(host).unwrap().upstream_429 += 1;
+            let stats = state.domains.get_mut(host).unwrap();
+            stats.upstream_429 = stats.upstream_429.saturating_add(1);
         } else if status >= 500 {
             let stats = state.domains.get_mut(host).unwrap();
-            stats.upstream_5xx += 1;
+            stats.upstream_5xx = stats.upstream_5xx.saturating_add(1);
             if status == 504 {
-                stats.timeouts += 1;
-                state.error += 1;
+                stats.timeouts = stats.timeouts.saturating_add(1);
+                state.error = state.error.saturating_add(1);
             }
         } else if status < 400 {
-            state.success += 1;
+            state.success = state.success.saturating_add(1);
             let stats = state.domains.get_mut(host).unwrap();
-            stats.successes += 1;
+            stats.successes = stats.successes.saturating_add(1);
             stats.latency_sum = Some(stats.latency_sum.unwrap_or(0.0) + elapsed);
-            stats.latency_count += 1;
+            stats.latency_count = stats.latency_count.saturating_add(1);
             // Python max(old, new) retains the first operand on equal/NaN.
             if elapsed > stats.latency_max.unwrap_or(0.0) {
                 stats.latency_max = Some(elapsed);
@@ -233,16 +236,15 @@ impl Metrics {
     pub fn get_stats(&self) -> Result<C> {
         let state = self.lock()?;
         Ok(object([
-            ("requests_total", state.total.clone().into()),
-            ("requests_success", state.success.clone().into()),
-            ("requests_blocked", state.blocked.clone().into()),
+            ("requests_total", state.total.into()),
+            ("requests_success", state.success.into()),
+            ("requests_blocked", state.blocked.into()),
             ("blocks_by_source", sources(&state)),
-            ("domains_tracked", BigInt::from(state.domains.len()).into()),
+            ("domains_tracked", (state.domains.len() as u64).into()),
         ]))
     }
 
-    /// Full source JSON rendering remains available to an explicit caller;
-    /// this component installs no HTTP endpoint.
+    /// Full source JSON rendering remains available to an explicit caller.
     pub fn get_json(&self, clock: impl FnOnce() -> f64) -> Result<C> {
         let now = clock();
         let state = self.lock()?;
@@ -251,14 +253,14 @@ impl Metrics {
         let mut problems = Vec::new();
         for (host, stats) in &domains {
             let mut issues = Vec::new();
-            let rate = stats.success_rate()?;
-            if rate < 0.9 && stats.requests > BigInt::from(10) {
+            let rate = stats.success_rate();
+            if rate < 0.9 && stats.requests > 10 {
                 issues.push(text(&format!(
                     "low_success_rate:{}%",
                     fixed(rate * 100.0, 1)
                 )));
             }
-            if stats.upstream_429 > BigInt::from(5) {
+            if stats.upstream_429 > 5 {
                 issues.push(text(&format!("upstream_429s:{}", stats.upstream_429)));
             }
             if !issues.is_empty() {
@@ -268,22 +270,22 @@ impl Metrics {
                 ]));
             }
         }
-        let denominator = state.total.clone().max(1.into());
+        let denominator = state.total.max(1);
         Ok(object([
             ("uptime_seconds", C::Float(rounded(now - state.started, 1))),
             (
                 "summary",
                 object([
-                    ("requests_total", state.total.clone().into()),
-                    ("requests_success", state.success.clone().into()),
-                    ("requests_blocked", state.blocked.clone().into()),
-                    ("requests_error", state.error.clone().into()),
+                    ("requests_total", state.total.into()),
+                    ("requests_success", state.success.into()),
+                    ("requests_blocked", state.blocked.into()),
+                    ("requests_error", state.error.into()),
                     ("blocks_by_source", sources(&state)),
                     (
                         "success_rate",
-                        C::Float(rounded(ratio(&state.success, &denominator)?, 3)),
+                        C::Float(rounded(state.success as f64 / denominator as f64, 3)),
                     ),
-                    ("domains_tracked", BigInt::from(state.domains.len()).into()),
+                    ("domains_tracked", (state.domains.len() as u64).into()),
                 ]),
             ),
             ("problem_domains", C::Array(problems)),
@@ -328,7 +330,7 @@ impl Metrics {
             for (source, count) in sources {
                 lines.push(format!(
                     "safeyolo_blocks_by_source{{source=\"{}\"}} {count}",
-                    sanitize_with_limit(source, 64)
+                    prometheus_label(&sanitize_with_limit(source, 64))
                 ));
             }
         }
@@ -340,7 +342,7 @@ impl Metrics {
         for (host, stats) in &state.domains {
             lines.push(format!(
                 "safeyolo_domain_requests_total{{domain=\"{}\"}} {}",
-                sanitize_with_limit(host, 253),
+                prometheus_label(&sanitize_with_limit(host, 253)),
                 stats.requests
             ));
         }
@@ -352,8 +354,8 @@ impl Metrics {
         for (host, stats) in &state.domains {
             lines.push(format!(
                 "safeyolo_domain_success_rate{{domain=\"{}\"}} {}",
-                sanitize_with_limit(host, 253),
-                fixed(stats.success_rate()?, 3)
+                prometheus_label(&sanitize_with_limit(host, 253)),
+                fixed(stats.success_rate(), 3)
             ));
         }
         lines.extend([
@@ -362,17 +364,21 @@ impl Metrics {
             "# TYPE safeyolo_domain_latency_avg_ms gauge".into(),
         ]);
         for (host, stats) in &state.domains {
-            let value = match stats.average()? {
+            let value = match stats.average() {
                 C::Float(value) => value,
                 _ => 0.0,
             };
             lines.push(format!(
                 "safeyolo_domain_latency_avg_ms{{domain=\"{}\"}} {}",
-                sanitize_with_limit(host, 253),
+                prometheus_label(&sanitize_with_limit(host, 253)),
                 fixed(value, 1)
             ));
         }
+        drop(state);
         let mut output = lines.join("\n") + "\n";
+        if let Some(proxy_latency) = self.proxy_latency.get() {
+            output += &proxy_latency.prometheus();
+        }
         if let Some(observations) = self.observations.get() {
             output += &observations.prometheus();
         }
@@ -380,23 +386,19 @@ impl Metrics {
     }
 }
 
-fn divide(numerator: C, denominator: &BigInt) -> Result<C> {
-    numerator
-        .divide(&C::Integer(denominator.clone()))
-        .map_err(|error| {
-            Error(match crate::circuits::ErrorKind::from(error.kind()) {
-                NumericError::Type => ErrorKind::Type,
-                NumericError::Overflow => ErrorKind::Overflow,
-                _ => ErrorKind::Compatibility,
-            })
-        })
+fn prometheus_label(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '\n' => escaped.push_str("\\n"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
 }
-fn ratio(numerator: &BigInt, denominator: &BigInt) -> Result<f64> {
-    let C::Float(value) = divide(numerator.clone().into(), denominator)? else {
-        unreachable!("true division")
-    };
-    Ok(value)
-}
+
 fn rounded(value: f64, places: usize) -> f64 {
     if value.is_finite() {
         format!("{value:.places$}")
@@ -436,7 +438,7 @@ fn sources(state: &State) -> C {
         state
             .sources
             .iter()
-            .map(|(key, count)| (key.clone(), count.clone().into()))
+            .map(|(key, count)| (key.clone(), (*count).into()))
             .collect(),
     )
 }

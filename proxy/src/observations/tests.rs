@@ -1057,3 +1057,51 @@ async fn operational_metrics_have_fixed_labels_and_no_encoded_or_payload_bytes()
         0
     );
 }
+
+#[tokio::test]
+async fn fast_path_subscribe_transition_preserves_parent_and_produces_no_gaps() {
+    let bus = bus(Limits::default());
+    assert!(bus.fast_path_active());
+    let source = Source::new(
+        bus.clone(),
+        &identity(),
+        "conn-fast",
+        Point::AgentUds,
+        Layer::TransportStream,
+        Transport::Unix,
+        None,
+    );
+    // Emit fast-path ParsedHead before any consumer subscribes.
+    let application = source.application("req-fast-1", None, None, true, false);
+    assert_eq!(bus.next_sequence(), 2);
+    assert_eq!(bus.counters.gaps.load(Ordering::Relaxed), 0);
+
+    // Subscribe while the request is in flight, then complete the application.
+    let mut consumer = bus.subscribe(ConsumerKind::Metrics, Limits::default());
+    assert!(!bus.fast_path_active());
+    assert_eq!(consumer.session.first_sequence, 2);
+    application.complete(Some(42), false);
+
+    let record = receive(&mut consumer).await;
+    let Record::Observation(obs) = record.as_ref() else {
+        panic!(
+            "expected observation without fabricated gap, got range {:?}",
+            record.range()
+        );
+    };
+    assert_eq!(obs.id.sequence, 2);
+    assert_eq!(obs.layer, Layer::ApplicationContent);
+    assert_eq!(
+        obs.parent_observation.as_ref().map(|p| p.sequence),
+        Some(1),
+        "parent_observation must carry the fast-path ParsedHead sequence across subscribe"
+    );
+    assert_eq!(bus.counters.gaps.load(Ordering::Relaxed), 0);
+
+    // Dropping the consumer restores fast path cleanly with zero fabricated gaps.
+    drop(consumer);
+    assert!(bus.fast_path_active());
+    source.connection_state(State::Closed);
+    assert_eq!(bus.next_sequence(), 4);
+    assert_eq!(bus.counters.gaps.load(Ordering::Relaxed), 0);
+}

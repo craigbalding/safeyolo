@@ -9,7 +9,6 @@ mod tests;
 use std::{fmt, sync::Mutex};
 
 use indexmap::IndexMap;
-use num_bigint::BigInt;
 use serde_json::Value;
 use zeroize::Zeroize;
 
@@ -42,18 +41,18 @@ impl std::error::Error for Error {}
 /// Counters belong to the reached hooks, not successful decoding or disk writes.
 #[derive(Clone, Default)]
 pub struct Stats {
-    pub requests_total: BigInt,
-    pub requests_quieted: BigInt,
-    pub responses_total: BigInt,
-    pub blocks_total: BigInt,
+    pub requests_total: u64,
+    pub requests_quieted: u64,
+    pub responses_total: u64,
+    pub blocks_total: u64,
 }
 impl Stats {
     pub fn document(&self) -> C {
         object([
-            ("requests_total", self.requests_total.clone().into()),
-            ("requests_quieted", self.requests_quieted.clone().into()),
-            ("responses_total", self.responses_total.clone().into()),
-            ("blocks_total", self.blocks_total.clone().into()),
+            ("requests_total", self.requests_total.into()),
+            ("requests_quieted", self.requests_quieted.into()),
+            ("responses_total", self.responses_total.into()),
+            ("blocks_total", self.blocks_total.into()),
         ])
     }
 }
@@ -187,17 +186,29 @@ impl RequestLogger {
         writer: &Writer,
         emit_event: bool,
     ) -> Result<(), Error> {
-        self.state
-            .lock()
-            .map_err(|_| Error(ErrorKind::Poisoned))?
-            .stats
-            .requests_total += 1;
-        self.refresh(policy, writer)?;
-        let parsed = request.parsed?;
-        {
+        let policy_hash = policy.map(|p| p.request_logger_settings());
+        let needs_refresh = {
+            let mut state = self.state.lock().map_err(|_| Error(ErrorKind::Poisoned))?;
+            state.stats.requests_total = state.stats.requests_total.saturating_add(1);
+            let stale = policy_hash
+                .as_ref()
+                .is_some_and(|view| state.hash != view.hash());
+            if !stale {
+                let parsed = request.parsed?;
+                if state.quiet.matches(parsed.host, parsed.path)? {
+                    state.stats.requests_quieted = state.stats.requests_quieted.saturating_add(1);
+                    exchange.quieted = true;
+                    return Ok(());
+                }
+            }
+            stale
+        };
+        if needs_refresh {
+            self.refresh(policy, writer)?;
+            let parsed = request.parsed?;
             let mut state = self.state.lock().map_err(|_| Error(ErrorKind::Poisoned))?;
             if state.quiet.matches(parsed.host, parsed.path)? {
-                state.stats.requests_quieted += 1;
+                state.stats.requests_quieted = state.stats.requests_quieted.saturating_add(1);
                 exchange.quieted = true;
                 return Ok(());
             }
@@ -205,6 +216,7 @@ impl RequestLogger {
         if !emit_event {
             return Ok(());
         }
+        let parsed = request.parsed?;
         let size = decoded_size()?;
         let mut event = event(
             exchange,

@@ -189,7 +189,7 @@ async fn memory_original_decode_failure_does_not_skip_reached_test_context() {
             .stats()
             .unwrap()
             .requests_total,
-        num_bigint::BigInt::from(1)
+        1
     );
     let stats = memory_stats(&fixture.runtime);
     assert_eq!(stats["total_flows"], 1);
@@ -1145,7 +1145,7 @@ fn canonical_test_context_events_and_submission_effects_match_source_hooks() {
                     .stats()
                     .unwrap()
                     .responses_total,
-                num_bigint::BigInt::from(usize::from(!failed))
+                u64::from(!failed)
             );
         }
         // The drain uses the queue's independent lock, so a request accepted
@@ -1260,7 +1260,7 @@ async fn canonical_sink_fallback_keeps_context_counters_and_response_children() 
             .stats()
             .unwrap()
             .responses_total,
-        1.into()
+        1
     );
     assert!(fixture.runtime.audit.wait_for_drain(LIMIT).unwrap());
 }

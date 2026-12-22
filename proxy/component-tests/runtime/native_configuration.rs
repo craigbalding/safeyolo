@@ -1038,6 +1038,6 @@ mod request_logger {
             rows.iter()
                 .all(|row| row["event"] == "network.connection" && row["schema_version"] == 2)
         );
-        assert_eq!(logger.stats().unwrap().requests_quieted, 1.into());
+        assert_eq!(logger.stats().unwrap().requests_quieted, 1);
     }
 }

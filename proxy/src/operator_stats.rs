@@ -121,6 +121,10 @@ fn document_with_memory(
         "active_requests".into(),
         CircuitValue::Other(runtime.active_requests.snapshot(64)),
     );
+    report.insert(
+        "proxy_latency".into(),
+        CircuitValue::Other(runtime.proxy_latency.json()),
+    );
     if runtime.config.native_product {
         report = report
             .into_iter()
@@ -265,7 +269,8 @@ mod tests {
                 "metrics",
                 "observations",
                 "observation_source",
-                "active_requests"
+                "active_requests",
+                "proxy_latency"
             ]
         );
         assert!(!directory.path().join("audit.jsonl").exists());

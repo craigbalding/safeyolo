@@ -366,7 +366,7 @@ fn audit_writer_stays_inert_until_emit_and_proxy_shutdown_joins_it() {
                     }
                     assert_eq!(
                         runtime.request_logger.stats().unwrap().requests_total,
-                        1.into()
+                        1
                     );
                 });
         },
@@ -403,7 +403,7 @@ fn reload_preserves_queued_audit_startup_sink_and_logger_state() {
                 let current = proxy.runtime.read().unwrap().clone();
                 assert!(Arc::ptr_eq(&initial.audit, &current.audit));
                 assert!(Arc::ptr_eq(&initial.request_logger, &current.request_logger));
-                assert_eq!(current.request_logger.stats().unwrap().requests_total, 1.into());
+                assert_eq!(current.request_logger.stats().unwrap().requests_total, 1);
                 assert!(logger_request(&current, "quiet.invalid", || panic!("quiet request decoded a body")));
                 assert_eq!(current.audit.pending_count().unwrap(), 5);
 
@@ -462,10 +462,10 @@ fn reload_preserves_queued_audit_startup_sink_and_logger_state() {
                 assert_eq!(rows[6]["event"], "ops.owned_lifecycle");
                 assert_eq!(rows[6]["details"]["index"], 2);
                 let stats = retained.request_logger.stats().unwrap();
-                assert_eq!(stats.requests_total, 3.into());
-                assert_eq!(stats.requests_quieted, 1.into());
-                assert_eq!(stats.responses_total, 0.into());
-                assert_eq!(stats.blocks_total, 0.into());
+                assert_eq!(stats.requests_total, 3);
+                assert_eq!(stats.requests_quieted, 1);
+                assert_eq!(stats.responses_total, 0);
+                assert_eq!(stats.blocks_total, 0);
                 assert!(!later_path.exists());
         });
         },

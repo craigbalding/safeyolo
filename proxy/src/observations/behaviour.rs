@@ -18,20 +18,13 @@ struct Labels {
     direction: Direction,
 }
 impl Labels {
+    #[cfg(test)]
     fn of(o: &Observation) -> Self {
         Self {
             point: o.point,
             layer: o.layer,
             transport: o.transport,
             direction: o.direction,
-        }
-    }
-    fn input(o: &Observation, span: &InputSpan) -> Self {
-        Self {
-            point: span.point,
-            layer: span.layer,
-            transport: o.transport,
-            direction: span.direction,
         }
     }
     fn prometheus(self) -> String {
@@ -130,15 +123,6 @@ struct ConnectionKey {
     runtime: String,
     connection: String,
 }
-impl ConnectionKey {
-    fn of(o: &Observation) -> Self {
-        Self {
-            instance: o.id.instance_id.clone(),
-            runtime: o.id.runtime_id.clone(),
-            connection: o.connection_id.clone(),
-        }
-    }
-}
 struct Chunk {
     sequence: u64,
     start: u64,
@@ -149,15 +133,43 @@ struct Stream {
     last: Option<u64>,
     chunks: VecDeque<Chunk>,
 }
+#[derive(Clone, Copy)]
+pub(super) struct FastSpan {
+    pub(super) point: Point,
+    pub(super) layer: Layer,
+    pub(super) direction: Direction,
+    pub(super) from_seq: u64,
+    pub(super) through_seq: u64,
+    pub(super) start_offset: u64,
+    pub(super) end_offset: u64,
+    pub(super) parser_consumed: bool,
+}
+
+pub(super) struct FastObservation<'a> {
+    pub(super) instance_id: &'a str,
+    pub(super) runtime_id: &'a str,
+    pub(super) sequence: u64,
+    pub(super) connection_id: &'a str,
+    pub(super) point: Point,
+    pub(super) layer: Layer,
+    pub(super) direction: Direction,
+    pub(super) transport: Transport,
+    pub(super) state: State,
+    pub(super) monotonic_ns: u64,
+    pub(super) stream_offset: Option<u64>,
+    pub(super) observed_length: Option<u64>,
+    pub(super) input_span: Option<FastSpan>,
+}
+
 impl Stream {
-    fn message_chunks(&mut self, span: &InputSpan, retained: &mut usize) -> Option<u64> {
+    fn message_chunks(&mut self, span: FastSpan, retained: &mut usize) -> Option<u64> {
         let mut through = span.start_offset;
         let mut count = 0;
         for chunk in &self.chunks {
             if chunk.end <= span.start_offset
                 || chunk.start >= span.end_offset
-                || chunk.sequence < span.observed_from.sequence
-                || chunk.sequence > span.observed_through.sequence
+                || chunk.sequence < span.from_seq
+                || chunk.sequence > span.through_seq
             {
                 continue;
             }
@@ -177,9 +189,11 @@ impl Stream {
             self.chunks.pop_front();
             *retained -= 1;
         }
-        // A completed large message must release its backing allocation too.
-        // Otherwise many idle connections can each keep an old full cache.
-        self.chunks.shrink_to_fit();
+        // Release unusually large backing allocations after large messages,
+        // without reallocating on every ordinary single-chunk request.
+        if self.chunks.is_empty() && self.chunks.capacity() > 64 {
+            self.chunks.shrink_to_fit();
+        }
         (through >= span.end_offset && span.end_offset > span.start_offset).then_some(count)
     }
 }
@@ -220,10 +234,51 @@ impl TransportMetrics {
         }
     }
     fn observation(&mut self, o: &Observation) {
+        let input_span = o
+            .input_span
+            .as_ref()
+            .filter(|s| {
+                s.observed_from.instance_id == o.id.instance_id
+                    && s.observed_through.instance_id == o.id.instance_id
+                    && s.observed_from.runtime_id == o.id.runtime_id
+                    && s.observed_through.runtime_id == o.id.runtime_id
+            })
+            .map(|s| FastSpan {
+                point: s.point,
+                layer: s.layer,
+                direction: s.direction,
+                from_seq: s.observed_from.sequence,
+                through_seq: s.observed_through.sequence,
+                start_offset: s.start_offset,
+                end_offset: s.end_offset,
+                parser_consumed: s.parser_consumed,
+            });
+        self.record_fast(&FastObservation {
+            instance_id: &o.id.instance_id,
+            runtime_id: &o.id.runtime_id,
+            sequence: o.id.sequence,
+            connection_id: &o.connection_id,
+            point: o.point,
+            layer: o.layer,
+            direction: o.direction,
+            transport: o.transport,
+            state: o.state,
+            monotonic_ns: o.timestamp.monotonic_ns,
+            stream_offset: o.stream_offset,
+            observed_length: o.observed_length,
+            input_span,
+        });
+    }
+    pub(super) fn record_fast(&mut self, o: &FastObservation<'_>) {
         if o.layer == Layer::WirePacket {
             return; // Transport metrics use stream boundaries, never packet segmentation.
         }
-        let labels = Labels::of(o);
+        let labels = Labels {
+            point: o.point,
+            layer: o.layer,
+            transport: o.transport,
+            direction: o.direction,
+        };
         let values = self.series.entry(labels).or_default();
         match o.state {
             State::Chunk => {
@@ -244,7 +299,11 @@ impl TransportMetrics {
             }
             _ => {}
         }
-        let key = ConnectionKey::of(o);
+        let key = ConnectionKey {
+            instance: o.instance_id.to_owned(),
+            runtime: o.runtime_id.to_owned(),
+            connection: o.connection_id.to_owned(),
+        };
         if matches!(o.state, State::Closed | State::Failed) {
             if let Some(connection) = self.connections.remove(&key) {
                 self.retained_chunks -= connection
@@ -253,7 +312,7 @@ impl TransportMetrics {
                     .map(|s| s.chunks.len())
                     .sum::<usize>();
                 if let Some((labels, start)) = connection.started
-                    && let Some(ns) = o.timestamp.monotonic_ns.checked_sub(start)
+                    && let Some(ns) = o.monotonic_ns.checked_sub(start)
                 {
                     self.series
                         .entry(labels)
@@ -280,11 +339,11 @@ impl TransportMetrics {
         }
         let connection = self.connections.entry(key).or_default();
         match o.state {
-            State::Connected => connection.started = Some((labels, o.timestamp.monotonic_ns)),
+            State::Connected => connection.started = Some((labels, o.monotonic_ns)),
             State::Chunk => {
                 let stream = connection.streams.entry(labels).or_default();
                 if let Some(last) = stream.last
-                    && let Some(ns) = o.timestamp.monotonic_ns.checked_sub(last)
+                    && let Some(ns) = o.monotonic_ns.checked_sub(last)
                 {
                     self.series
                         .entry(labels)
@@ -292,13 +351,13 @@ impl TransportMetrics {
                         .interval
                         .observe(ns as f64 / 1e9, &TIME_BUCKETS);
                 }
-                stream.last = Some(o.timestamp.monotonic_ns);
+                stream.last = Some(o.monotonic_ns);
                 if o.direction == Direction::ToProxy
                     && let (Some(start), Some(length)) = (o.stream_offset, o.observed_length)
                 {
                     if self.retained_chunks < MAX_CHUNKS {
                         stream.chunks.push_back(Chunk {
-                            sequence: o.id.sequence,
+                            sequence: o.sequence,
                             start,
                             end: start.saturating_add(length),
                         });
@@ -309,24 +368,19 @@ impl TransportMetrics {
                 }
             }
             State::Complete if o.layer == Layer::ApplicationContent => {
-                let relation = o
-                    .input_span
-                    .as_ref()
-                    .filter(|s| {
-                        s.parser_consumed
-                            && s.observed_from.instance_id == o.id.instance_id
-                            && s.observed_through.instance_id == o.id.instance_id
-                            && s.observed_from.runtime_id == o.id.runtime_id
-                            && s.observed_through.runtime_id == o.id.runtime_id
-                    })
-                    .and_then(|span| {
-                        let input = Labels::input(o, span);
-                        connection
-                            .streams
-                            .get_mut(&input)?
-                            .message_chunks(span, &mut self.retained_chunks)
-                            .map(|count| (input, count))
-                    });
+                let relation = o.input_span.filter(|s| s.parser_consumed).and_then(|span| {
+                    let input = Labels {
+                        point: span.point,
+                        layer: span.layer,
+                        transport: o.transport,
+                        direction: span.direction,
+                    };
+                    connection
+                        .streams
+                        .get_mut(&input)?
+                        .message_chunks(span, &mut self.retained_chunks)
+                        .map(|count| (input, count))
+                });
                 if let Some((input, count)) = relation {
                     self.series
                         .entry(input)

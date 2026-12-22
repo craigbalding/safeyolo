@@ -9,12 +9,13 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 pub(crate) struct Source {
     bus: Arc<ObservationBus>,
     identity: ConnectionIdentity,
+    attribution: crate::audit::Attribution,
     connection_id: String,
     pub(crate) point: Point,
     layer: Layer,
     transport: Transport,
     parent: Option<Arc<Source>>,
-    prefixes: Mutex<[Option<InputSpan>; 2]>,
+    prefixes: Mutex<[Option<behaviour::FastSpan>; 2]>,
     prefixes_current: [AtomicBool; 2],
     parser_error_reported: AtomicBool,
     tls_secrets: std::sync::OnceLock<Option<Arc<crate::packet_capture::secrets::Secrets>>>,
@@ -31,6 +32,7 @@ impl Source {
     ) -> Arc<Self> {
         Arc::new(Self {
             bus,
+            attribution: identity.audit_attribution(),
             identity: identity.clone(),
             connection_id: connection_id.into(),
             point,
@@ -54,15 +56,27 @@ impl Source {
             Some(self.clone()),
         )
     }
-    fn prefix(&self, direction: Direction) -> Option<InputSpan> {
+    fn fast_prefix(&self, direction: Direction) -> Option<behaviour::FastSpan> {
         let prefixes = self.prefixes.try_lock().ok()?;
         if !self.prefixes_current[direction as usize].load(Ordering::Acquire) {
             return None;
         }
-        prefixes[direction as usize].clone()
+        prefixes[direction as usize]
     }
-    fn request_input_span(&self, consumed: Option<(u64, u64)>) -> Option<InputSpan> {
-        let mut prefix = self.prefix(Direction::ToProxy)?;
+    fn prefix(&self, direction: Direction) -> Option<InputSpan> {
+        self.fast_prefix(direction).map(|span| InputSpan {
+            point: span.point,
+            layer: span.layer,
+            direction: span.direction,
+            observed_from: self.bus.id(span.from_seq),
+            observed_through: self.bus.id(span.through_seq),
+            start_offset: span.start_offset,
+            end_offset: span.end_offset,
+            parser_consumed: span.parser_consumed,
+        })
+    }
+    fn fast_request_input_span(&self, consumed: Option<(u64, u64)>) -> Option<behaviour::FastSpan> {
+        let mut prefix = self.fast_prefix(Direction::ToProxy)?;
         if let Some((start, end)) = consumed {
             if start < prefix.start_offset || end > prefix.end_offset || start > end {
                 return None;
@@ -73,8 +87,23 @@ impl Source {
         }
         Some(prefix)
     }
+    fn request_input_span(&self, consumed: Option<(u64, u64)>) -> Option<InputSpan> {
+        let span = self.fast_request_input_span(consumed)?;
+        Some(InputSpan {
+            point: span.point,
+            layer: span.layer,
+            direction: span.direction,
+            observed_from: self.bus.id(span.from_seq),
+            observed_through: self.bus.id(span.through_seq),
+            start_offset: span.start_offset,
+            end_offset: span.end_offset,
+            parser_consumed: span.parser_consumed,
+        })
+    }
     #[cfg(test)]
-    pub(super) fn prefix_lock_for_test(&self) -> std::sync::MutexGuard<'_, [Option<InputSpan>; 2]> {
+    pub(super) fn prefix_lock_for_test(
+        &self,
+    ) -> std::sync::MutexGuard<'_, [Option<behaviour::FastSpan>; 2]> {
         self.prefixes.lock().unwrap()
     }
     fn record(
@@ -99,7 +128,7 @@ impl Source {
             request_id: None,
             protocol_stream_id: None,
             agent: self.identity.request_agent().map(str::to_owned),
-            attribution: self.identity.audit_attribution(),
+            attribution: self.attribution.clone(),
             // Inbound TLS consumes ciphertext. Outbound cleartext is observed
             // before encryption; it must not claim already-written ciphertext.
             input_span: if direction == Direction::ToProxy {
@@ -155,22 +184,46 @@ impl Source {
         // A skipped update must not leave the previous IDs available to a later parser.
         self.prefixes_current[direction as usize].store(false, Ordering::Release);
         let length = bytes.len();
-        let record = self.record(direction, Some(offset), Some(length as u64), State::Chunk);
-        let Some(id) = self.bus.emit_payload(record, bytes) else {
-            return;
+        let sequence = if self.bus.fast_path_active() {
+            match self.bus.emit_fast(
+                self.point,
+                self.layer,
+                direction,
+                self.transport,
+                &self.connection_id,
+                State::Chunk,
+                Some(offset),
+                Some(length as u64),
+                None,
+            ) {
+                super::FastEmit::Emitted(seq) => seq,
+                super::FastEmit::Exhausted => return,
+                super::FastEmit::Fallback => {
+                    let record =
+                        self.record(direction, Some(offset), Some(length as u64), State::Chunk);
+                    let Some(id) = self.bus.emit_payload(record, bytes) else {
+                        return;
+                    };
+                    id.sequence
+                }
+            }
+        } else {
+            let record = self.record(direction, Some(offset), Some(length as u64), State::Chunk);
+            let Some(id) = self.bus.emit_payload(record, bytes) else {
+                return;
+            };
+            id.sequence
         };
         if let Ok(mut prefixes) = self.prefixes.try_lock() {
             let slot = &mut prefixes[direction as usize];
-            let first = slot
-                .as_ref()
-                .map_or_else(|| id.clone(), |prefix| prefix.observed_from.clone());
-            let start_offset = slot.as_ref().map_or(offset, |prefix| prefix.start_offset);
-            *slot = Some(InputSpan {
+            let from_seq = slot.map_or(sequence, |prefix| prefix.from_seq);
+            let start_offset = slot.map_or(offset, |prefix| prefix.start_offset);
+            *slot = Some(behaviour::FastSpan {
                 point: self.point,
                 layer: self.layer,
                 direction,
-                observed_from: first,
-                observed_through: id,
+                from_seq,
+                through_seq: sequence,
                 start_offset,
                 end_offset: offset + length as u64,
                 parser_consumed: false,
@@ -179,6 +232,24 @@ impl Source {
         }
     }
     fn terminal(&self, direction: Direction, offset: u64, state: State) {
+        if self.bus.fast_path_active()
+            && !matches!(
+                self.bus.emit_fast(
+                    self.point,
+                    self.layer,
+                    direction,
+                    self.transport,
+                    &self.connection_id,
+                    state,
+                    Some(offset),
+                    Some(0),
+                    None,
+                ),
+                super::FastEmit::Fallback
+            )
+        {
+            return;
+        }
         self.bus
             .emit(self.record(direction, Some(offset), Some(0), state));
     }
@@ -186,6 +257,24 @@ impl Source {
         let mut root = self;
         while let Some(parent) = &root.parent {
             root = parent;
+        }
+        if root.bus.fast_path_active()
+            && !matches!(
+                root.bus.emit_fast(
+                    root.point,
+                    root.layer,
+                    Direction::Both,
+                    root.transport,
+                    &root.connection_id,
+                    state,
+                    None,
+                    Some(0),
+                    None,
+                ),
+                super::FastEmit::Fallback
+            )
+        {
+            return;
         }
         root.bus
             .emit(root.record(Direction::Both, None, Some(0), state));
@@ -219,6 +308,24 @@ impl Source {
         if self.parser_error_reported.swap(true, Ordering::AcqRel) {
             return true;
         }
+        if self.bus.fast_path_active()
+            && !matches!(
+                self.bus.emit_fast(
+                    Point::RequestParser,
+                    Layer::ProtocolMessage,
+                    Direction::ToProxy,
+                    self.transport,
+                    &self.connection_id,
+                    state,
+                    None,
+                    None,
+                    self.fast_prefix(Direction::ToProxy),
+                ),
+                super::FastEmit::Fallback
+            )
+        {
+            return true;
+        }
         let mut record = self.record(Direction::ToProxy, None, None, state);
         record.layer = Layer::ProtocolMessage;
         record.point = Point::RequestParser;
@@ -227,6 +334,24 @@ impl Source {
         true
     }
     pub(crate) fn http2_stream_parse_error(&self, stream_id: u32) {
+        if self.bus.fast_path_active()
+            && !matches!(
+                self.bus.emit_fast(
+                    Point::RequestParser,
+                    Layer::ProtocolMessage,
+                    Direction::ToProxy,
+                    self.transport,
+                    &self.connection_id,
+                    State::ParseError,
+                    None,
+                    None,
+                    self.fast_prefix(Direction::ToProxy),
+                ),
+                super::FastEmit::Fallback
+            )
+        {
+            return;
+        }
         // Each receiver rejection is independent of the connection's terminal
         // parser error latch. No live stream IDs or payloads are retained here.
         let mut record = self.record(Direction::ToProxy, None, None, State::ParseError);
@@ -244,26 +369,59 @@ impl Source {
         content_expected: bool,
         parser_offsets_match_source: bool,
     ) -> Arc<Application> {
-        let mut head = self.record(Direction::ToProxy, None, None, State::ParsedHead);
-        head.point = Point::RequestParser;
-        head.layer = Layer::ProtocolMessage;
-        head.input_span = self.request_input_span(
-            byte_range
+        let fast_parent = if self.bus.fast_path_active() {
+            let span = self.fast_request_input_span(
+                byte_range
+                    .as_ref()
+                    .filter(|_| parser_offsets_match_source)
+                    .map(|range| (range.start(), range.head_end())),
+            );
+            let observed_length = byte_range
                 .as_ref()
-                .filter(|_| parser_offsets_match_source)
-                .map(|range| (range.start(), range.head_end())),
-        );
-        head.observed_length = byte_range
-            .as_ref()
-            .map(|range| range.head_end() - range.start());
-        head.request_id = Some(request_id.into());
-        head.protocol_stream_id = protocol_stream_id;
-        let parent = self.bus.emit(head);
+                .map(|range| range.head_end() - range.start());
+            match self.bus.emit_fast(
+                Point::RequestParser,
+                Layer::ProtocolMessage,
+                Direction::ToProxy,
+                self.transport,
+                &self.connection_id,
+                State::ParsedHead,
+                None,
+                observed_length,
+                span,
+            ) {
+                super::FastEmit::Emitted(seq) => Some(Some(seq)),
+                super::FastEmit::Exhausted => Some(None),
+                super::FastEmit::Fallback => None,
+            }
+        } else {
+            None
+        };
+        let parent_seq = match fast_parent {
+            Some(seq) => seq,
+            None => {
+                let mut head = self.record(Direction::ToProxy, None, None, State::ParsedHead);
+                head.point = Point::RequestParser;
+                head.layer = Layer::ProtocolMessage;
+                head.input_span = self.request_input_span(
+                    byte_range
+                        .as_ref()
+                        .filter(|_| parser_offsets_match_source)
+                        .map(|range| (range.start(), range.head_end())),
+                );
+                head.observed_length = byte_range
+                    .as_ref()
+                    .map(|range| range.head_end() - range.start());
+                head.request_id = Some(request_id.into());
+                head.protocol_stream_id = protocol_stream_id;
+                self.bus.emit(head).map(|id| id.sequence)
+            }
+        };
         let application = Arc::new(Application {
             source: self.clone(),
             request_id: request_id.into(),
             protocol_stream_id,
-            parent,
+            parent_seq,
             completed: AtomicBool::new(false),
             byte_range,
             parser_offsets_match_source,
@@ -279,7 +437,7 @@ pub(crate) struct Application {
     source: Arc<Source>,
     request_id: String,
     protocol_stream_id: Option<u32>,
-    parent: Option<ObservationId>,
+    parent_seq: Option<u64>,
     completed: AtomicBool,
     byte_range: Option<hyper::ext::RequestByteRange>,
     parser_offsets_match_source: bool,
@@ -292,12 +450,36 @@ impl Application {
         self.emit(length, transformed, State::Complete);
     }
     fn emit(&self, length: Option<u64>, transformed: bool, state: State) {
+        if self.source.bus.fast_path_active() {
+            let span = self.source.fast_request_input_span(
+                self.byte_range
+                    .as_ref()
+                    .filter(|_| self.parser_offsets_match_source)
+                    .map(|range| (range.start(), range.end())),
+            );
+            if !matches!(
+                self.source.bus.emit_fast(
+                    Point::RequestContent,
+                    Layer::ApplicationContent,
+                    Direction::ToProxy,
+                    self.source.transport,
+                    &self.source.connection_id,
+                    state,
+                    None,
+                    length,
+                    span,
+                ),
+                super::FastEmit::Fallback
+            ) {
+                return;
+            }
+        }
         let mut record = self.source.record(Direction::ToProxy, None, length, state);
         record.layer = Layer::ApplicationContent;
         record.point = Point::RequestContent;
         record.request_id = Some(self.request_id.clone());
         record.protocol_stream_id = self.protocol_stream_id;
-        record.parent_observation = self.parent.clone();
+        record.parent_observation = self.parent_seq.map(|seq| self.source.bus.id(seq));
         record.input_span = self.source.request_input_span(
             self.byte_range
                 .as_ref()
