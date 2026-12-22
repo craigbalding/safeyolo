@@ -3820,7 +3820,8 @@ def test_policy_builds_for_changed_inputs_or_an_explicit_production_request(even
                 condition = condition.replace(f"steps.{key}.outputs.{name}", repr(value))
             if "outcome" in settings:
                 condition = condition.replace(f"steps.{key}.outcome", repr(settings["outcome"]))
-        condition = condition.replace("github.event_name", repr(event))
+        condition = condition.replace("github.event_name", repr("workflow_dispatch" if event == "pull_request" else event))
+        condition = condition.replace("inputs.pull_request", repr("123" if event == "pull_request" else ""))
         condition = condition.replace("!inputs.policy_proxy_only", repr(not policy_proxy)).replace("inputs.policy_proxy_only", repr(policy_proxy))
         condition = condition.replace("github.ref_name", "'master'").replace("github.event.repository.default_branch", "'master'")
         for key in ("PROCESS_TESTS", "HOST_TESTS", "HOST_JOURNEY_TESTS", "DESKTOP_TESTS"):
