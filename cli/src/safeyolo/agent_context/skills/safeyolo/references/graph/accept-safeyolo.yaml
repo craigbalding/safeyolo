@@ -278,7 +278,7 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: d9a56f3160b15cd92bc64bf10df17ff6ad6261d12a048dbba7885a33ab502151
+          sha256: 295af5dab212567e50ad8deadc893388723fa2b30327d04d3829138d6e869e51
         - path: proxy/Cargo.lock
           sha256: 36aa277fb420453256ae584662b8ba9705d45077cb1cf9463cd5bbbce8491878
         - path: proxy/src/lib.rs
@@ -387,7 +387,7 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: d9a56f3160b15cd92bc64bf10df17ff6ad6261d12a048dbba7885a33ab502151
+          sha256: 295af5dab212567e50ad8deadc893388723fa2b30327d04d3829138d6e869e51
         - path: proxy/Cargo.lock
           sha256: 36aa277fb420453256ae584662b8ba9705d45077cb1cf9463cd5bbbce8491878
         - path: proxy/src/lib.rs

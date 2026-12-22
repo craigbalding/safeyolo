@@ -37,7 +37,7 @@ from tests.proxy_contracts.scenarios import origin_server
 REPO = Path(__file__).resolve().parents[2]
 DENY = 'budget = 12000\n[hosts]\n"*" = {egress="deny", unknown_creds="prompt"}\n'
 AGENT_TOKEN = "synthetic-native-policy-fixture-agent-token"
-HOST_BINARIES = ("safeyolo", "safeyolo-coord", "safeyolo-proxy", "safeyolo-troubleshoot")
+HOST_BINARIES = ("safeyolo", "safeyolo-coord", "safeyolo-proxy")
 GUEST_BINARIES = ("safeyolo-guest", "safeyolo-coord")
 pytestmark = pytest.mark.skipif(
     os.uname().sysname != "Linux", reason="#816 selects Ubuntu; host/platform suites have separate owners",
@@ -547,7 +547,7 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
         # removed. Cover installation/startup failures too; retain diagnostics
         # and artifact identity sidecars, not repeated executable copies.
         if platform_assets is None:
-            for binary in (*HOST_BINARIES, "tmux", "watch-backlog-factory"):
+            for binary in (*HOST_BINARIES, "safeyolo-troubleshoot", "tmux", "watch-backlog-factory"):
                 (root / "bin" / binary).unlink(missing_ok=True)
             (root / "libexec/tmux").unlink(missing_ok=True)
         # Proxy-only fixtures have no guest that could still use these bytes.
