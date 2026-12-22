@@ -3011,6 +3011,7 @@ dependencies = [
  "safeyolo-host-executor",
  "safeyolo-inspection",
  "safeyolo-operator-cli",
+ "safeyolo-operator-output",
  "safeyolo-policy",
  "safeyolo-project",
  "safeyolo-python-json",

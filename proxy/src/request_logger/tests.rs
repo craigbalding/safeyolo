@@ -430,7 +430,7 @@ fn parse_error_consumption_and_immediate_config_submission_preserve_effect_order
         Err(Error(ErrorKind::Value))
     );
     assert_eq!(sink.records().len(), 1);
-    assert_eq!(logger.stats().unwrap().requests_total, 1.into());
+    assert_eq!(logger.stats().unwrap().requests_total, 1);
     assert_eq!(
         logger.response(
             &exchange,
@@ -441,7 +441,7 @@ fn parse_error_consumption_and_immediate_config_submission_preserve_effect_order
         ),
         Err(Error(ErrorKind::Value))
     );
-    assert_eq!(logger.stats().unwrap().responses_total, 1.into());
+    assert_eq!(logger.stats().unwrap().responses_total, 1);
     assert_eq!(
         logger.response(
             &exchange,
@@ -455,7 +455,7 @@ fn parse_error_consumption_and_immediate_config_submission_preserve_effect_order
         ),
         Err(Error(ErrorKind::Value))
     );
-    assert_eq!(logger.stats().unwrap().responses_total, 1.into());
+    assert_eq!(logger.stats().unwrap().responses_total, 1);
     let next = quiet_policy(json!({"hosts":2}));
     let reached = Cell::new(false);
     logger
@@ -513,6 +513,6 @@ fn stable_owner_early_response_and_trusted_block_metadata() {
             &sink.writer,
         )
         .unwrap();
-    assert_eq!(logger.stats().unwrap().responses_total, 2.into());
-    assert_eq!(logger.stats().unwrap().blocks_total, 0.into());
+    assert_eq!(logger.stats().unwrap().responses_total, 2);
+    assert_eq!(logger.stats().unwrap().blocks_total, 0);
 }

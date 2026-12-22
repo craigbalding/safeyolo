@@ -1626,6 +1626,103 @@ async fn consolidated_default_emits_single_flow_completion_without_verbose_reque
 }
 
 #[tokio::test]
+async fn latency_separates_upstream_headers_and_buffered_body_from_proxy_work() {
+    for durable_start in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut cfg = config(directory.path(), false);
+        cfg.audit_log_request_start = durable_start;
+        let policy_path = directory.path().join("policy.json");
+        let mut policy: Value =
+            serde_json::from_slice(&std::fs::read(&policy_path).unwrap()).unwrap();
+        policy["scan_patterns"] = json!([{
+            "name":"response-marker", "pattern":"ok", "scope":["body"],
+            "target":"response", "action":"log"
+        }]);
+        std::fs::write(&policy_path, policy.to_string()).unwrap();
+        cfg.inspection = Some(crate::Inspection {
+            policy_file: policy_path,
+            block_request: false,
+            block_response: false,
+            block_websocket_request: false,
+            block_websocket_response: false,
+        });
+        let proxy = Proxy::start(cfg).await.unwrap();
+        let runtime = proxy.runtime.read().unwrap().clone();
+        assert_eq!(runtime.proxy_latency.json()["request_overhead"]["count"], 0);
+        let (origin, address) = listener().await;
+        let delay = Duration::from_millis(400);
+        let peer = tokio::spawn(async move {
+            let (mut stream, _) = timeout(LIMIT, origin.accept()).await.unwrap().unwrap();
+            assert_eq!(origin_request(&mut stream).await, b"hi");
+            tokio::time::sleep(delay).await;
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            tokio::time::sleep(delay).await;
+            stream.write_all(b"ok").await.unwrap();
+        });
+        let reply = send(
+            &directory.path().join("alice.sock"),
+            address,
+            "/latency",
+            b"hi",
+            "identity",
+        )
+        .await;
+        assert!(reply.starts_with(b"HTTP/1.1 200"));
+        assert!(reply.ends_with(b"ok"));
+        timeout(LIMIT, peer).await.unwrap().unwrap();
+        assert_eq!(runtime.active_requests.snapshot(10)["count"], 0);
+        let latency = runtime.proxy_latency.json();
+        println!("latency with durable_start={durable_start}: {latency}");
+        for stage in ["request_overhead", "upstream_ttfb", "response_overhead"] {
+            assert_eq!(latency[stage]["count"], 1, "{stage}: {latency}");
+        }
+        let delay_ms = delay.as_secs_f64() * 1000.;
+        assert!(latency["upstream_ttfb"]["max_ms"].as_f64().unwrap() >= delay_ms);
+        assert!(latency["request_overhead"]["max_ms"].as_f64().unwrap() < delay_ms);
+        assert!(latency["response_overhead"]["max_ms"].as_f64().unwrap() < delay_ms);
+        proxy.shutdown().await;
+        cleanup(directory.path());
+        assert_eq!(stats(&runtime), expected_stats(1, 0, 1));
+        let rows: Vec<Value> = std::fs::read_to_string(directory.path().join("audit.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert!(
+            rows.iter().any(|row| {
+                row["event"] == "security.pattern_scanner"
+                    && row["details"]["direction"] == "response"
+            }),
+            "response body scanner was not reached: {rows:?}"
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| row["event"] == "traffic.flow")
+                .count(),
+            1,
+            "terminal flow with durable_start={durable_start}: {rows:?}"
+        );
+        assert_eq!(
+            rows.iter()
+                .filter(|row| {
+                    row["event"] == "traffic.request" && row["details"]["phase"] == "start"
+                })
+                .count(),
+            usize::from(durable_start),
+            "durable request start: {rows:?}"
+        );
+        assert_eq!(
+            rows.iter().any(|row| row["event"] == "traffic.response"),
+            durable_start,
+            "verbose response record: {rows:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn durable_request_start_precedes_origin_headers_and_failed_sink_prevents_forwarding() {
     for failed in [false, true] {
         let directory = tempfile::tempdir().unwrap();

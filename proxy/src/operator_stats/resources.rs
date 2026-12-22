@@ -26,6 +26,7 @@ pub struct Settings {
     pub nats_pending_bytes: u64,
     pub cpu_percent_one_core: u64,
     pub memory_percent: u64,
+    pub proxy_overhead_p95_ms: u64,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -39,6 +40,7 @@ impl Default for Settings {
             nats_pending_bytes: 8 * 1024 * 1024,
             cpu_percent_one_core: 90,
             memory_percent: 90,
+            proxy_overhead_p95_ms: 50,
         }
     }
 }
@@ -52,6 +54,7 @@ pub(crate) struct History {
     incidents: std::collections::BTreeMap<&'static str, Incident>,
     baseline: Option<u64>,
     nats_start: Option<String>,
+    last_overhead_buckets: Option<[u64; crate::proxy_latency::BUCKET_COUNT]>,
 }
 #[derive(Default)]
 struct Incident {
@@ -218,6 +221,7 @@ fn current(
         "proxy_process":process,"host_context":super::process::context(),"retained_traffic":traffic,
         "storage":runtime.config.data_dir.as_deref().or(runtime.config.native_config_dir.as_deref()).map(super::process::storage),
         "capture_writer":runtime.flow_recorder.resources(),"audit_queue":runtime.audit.resources(),"connection_records":runtime.memory_monitor.resource_counts(),"coord_queues":runtime.coord.resource_queues(),
+        "proxy_latency":runtime.proxy_latency.json(),"active_requests":runtime.active_requests.snapshot(64),
         "temporary":{"decode":DECODE.report(),"export":EXPORT.report(),"http_buffer":HTTP_BUFFER.report()},"settings":runtime.config.resource_diagnostics,
         "interpretation":["Start with ranked retained_traffic contributors, capture_writer queue and temporary work. RSS, allocator storage, application capacity and disk bytes overlap and must not be summed.",
             "Unattributed residency is unresolved, not proven fragmentation, overhead or a leak. Allocator-free storage may not be immediately reclaimable. Use stats?allocator=true only for an explicit expensive allocator walk.",
@@ -565,6 +569,15 @@ fn sample(runtime: &Runtime, broker: Value, started: Instant) {
             incident.recovery_since = None;
         }
     }
+    let current_overhead_buckets = runtime.proxy_latency.request_overhead.bucket_snapshot();
+    let interval_overhead_p95 = history.last_overhead_buckets.as_ref().and_then(|previous| {
+        crate::proxy_latency::LatencyHistogram::interval_p95_ms(
+            previous,
+            &current_overhead_buckets,
+            10,
+        )
+    });
+    history.last_overhead_buckets = Some(current_overhead_buckets);
     let mut conditions = vec![
         (
             "memory_pressure",
@@ -609,6 +622,13 @@ fn sample(runtime: &Runtime, broker: Value, started: Instant) {
                 .filter(|v| v.is_finite() && *v >= 0.)
                 .map(|v| v as u64),
             settings.cpu_percent_one_core,
+            false,
+        ),
+        (
+            "proxy_overhead_latency",
+            "proxy",
+            interval_overhead_p95,
+            settings.proxy_overhead_p95_ms,
             false,
         ),
         (

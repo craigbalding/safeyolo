@@ -247,9 +247,33 @@ async fn authenticated_stats_share_counters_and_reached_read_effects_across_relo
             "request-logger",
             "metrics",
             "observations",
-            "observation_source"
+            "observation_source",
+            "active_requests",
+            "proxy_latency"
         ]
     );
+    let (status, _) = exchange(
+        TcpStream::connect(runtime.admin_address.unwrap())
+            .await
+            .unwrap(),
+        b"GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert_eq!(status, 401);
+    let auth_metrics = format!(
+        "GET /metrics HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {TOKEN}\r\nConnection: close\r\n\r\n"
+    );
+    let (status, metrics_bytes) = exchange(
+        TcpStream::connect(runtime.admin_address.unwrap())
+            .await
+            .unwrap(),
+        auth_metrics.as_bytes(),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let metrics_body = std::str::from_utf8(&metrics_bytes).unwrap();
+    assert!(metrics_body.contains("safeyolo_proxy_request_overhead_seconds_count"));
+    assert!(metrics_body.contains("safeyolo_upstream_pool_hits_total"));
     assert_eq!(
         first["network-guard"],
         json!({"enabled":true,"checks":1,"allowed":0,"blocked":1,"warned":0,"rate_limited":0})
@@ -422,4 +446,114 @@ async fn expiring_access_api_renews_a_declaration_and_audits_without_exposing_it
     assert_eq!(audit["details"]["extension"], updated["extension"]);
     assert!(!audit.to_string().contains("run=live"));
     proxy.shutdown().await;
+}
+
+#[tokio::test]
+async fn resources_command_entry_reports_measurements_and_read_failures() {
+    const CONFIG: &str = "SAFEYOLO_TEST_RESOURCES_CONFIG";
+    const ARGS: &str = "SAFEYOLO_TEST_RESOURCES_ARGS";
+    const BEGIN: &str = "[resources command output]\n";
+    const END: &str = "[resources command end]";
+    if let Some(config) = std::env::var_os(CONFIG) {
+        safeyolo_operator_output::install();
+        let args: Vec<String> = serde_json::from_str(&std::env::var(ARGS).unwrap()).unwrap();
+        println!("{BEGIN}");
+        let result = crate::operator_commands::run(Path::new(&config), &args).await;
+        println!("{END}");
+        if let Err(error) = result {
+            eprintln!("resources command error: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    async fn command(config: &Path, args: &[&str], success: bool) -> (String, String) {
+        // A subprocess captures the production stdout without changing the
+        // process-wide descriptors of parallel tests. It calls the same public
+        // entry point as the native CLI, not a second command implementation.
+        let output = timeout(
+            WAIT,
+            tokio::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "admin_listener::stats_tests::resources_command_entry_reports_measurements_and_read_failures",
+                    "--nocapture",
+                ])
+                .env(CONFIG, config)
+                .env(ARGS, serde_json::to_string(args).unwrap())
+                .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        println!(
+            "resources entry {args:?}, status {}:\n{stdout}\n{stderr}",
+            output.status
+        );
+        assert_eq!(output.status.success(), success, "{stdout}\n{stderr}");
+        let body = stdout
+            .split_once(BEGIN)
+            .unwrap()
+            .1
+            .split_once(END)
+            .unwrap()
+            .0
+            .trim()
+            .to_owned();
+        (body, stderr)
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let configuration = config(directory.path());
+    let config_path = directory.path().join("config.toml");
+    std::fs::write(
+        &config_path,
+        "policy_file='policy.toml'\nreadiness_file='ready'\nadmin_api_token_file='token'\nadmin_port=0\n",
+    )
+    .unwrap();
+    let proxy = Proxy::start(configuration).await.unwrap();
+    let runtime = proxy.runtime.read().unwrap().clone();
+    for measured in [false, true] {
+        if measured {
+            runtime.proxy_latency.request_overhead.observe_us(1_000);
+            runtime.proxy_latency.upstream_ttfb.observe_us(20_000);
+            runtime.proxy_latency.record_pool_hit();
+            runtime.proxy_latency.record_pool_miss();
+        }
+        let (summary, _) = command(&config_path, &["resources"], true).await;
+        assert!(summary.contains("Proxy latency: overhead"));
+        assert!(summary.contains("upstream TTFB"));
+        assert!(summary.contains("in-flight requests=0"));
+        assert_eq!(summary.contains("none measured yet"), !measured);
+        assert!(summary.contains(if measured { "reuse 50%" } else { "reuse n/a" }));
+        let (deep, _) = command(&config_path, &["resources", "--deep"], true).await;
+        for label in [
+            "Proxy request overhead:",
+            "Upstream TTFB:",
+            "Proxy response overhead:",
+            "TLS handshakes:",
+            "Pipeline stages:",
+        ] {
+            assert!(deep.contains(label), "{deep}");
+        }
+        let (structured, _) = command(&config_path, &["resources", "--json"], true).await;
+        let document: Value = serde_json::from_str(&structured).unwrap();
+        assert_eq!(document["proxy_latency"], runtime.proxy_latency.json());
+        assert_eq!(document["active_requests"]["count"], 0);
+        assert_eq!(document["runtime_id"], runtime.instance_id);
+    }
+    std::fs::write(directory.path().join("token"), "incorrect-fixture-token").unwrap();
+    let (body, error) = command(&config_path, &["resources", "--json"], false).await;
+    assert!(body.is_empty());
+    assert!(error.contains("401"), "{error}");
+    std::fs::write(directory.path().join("token"), TOKEN).unwrap();
+    let (body, error) = command(&config_path, &["resources", "unexpected"], false).await;
+    assert!(body.is_empty());
+    assert!(error.contains("resources"), "{error}");
+    proxy.shutdown().await;
+    let (body, error) = command(&config_path, &["resources", "--json"], false).await;
+    assert!(body.is_empty());
+    assert!(error.contains("resources command error:"), "{error}");
 }

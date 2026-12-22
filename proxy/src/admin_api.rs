@@ -2974,6 +2974,25 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             .map_err(|error| Error::CircuitOperation(error.kind().into()))?;
         return Ok(encoded(StatusCode::OK, "application/json", body, false));
     }
+    if method == Method::GET && path == "/metrics" {
+        let Some(state) = task_state else {
+            return Ok(response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"error":"metrics runtime unavailable"}),
+            ));
+        };
+        let runtime = state.read().map_err(|_| Error::StatsReporting)?.clone();
+        let body = runtime
+            .metrics
+            .get_prometheus(crate::circuit_runtime::now)
+            .map_err(|_| Error::StatsReporting)?;
+        return Ok(encoded(
+            StatusCode::OK,
+            "text/plain; version=0.0.4; charset=utf-8",
+            body,
+            false,
+        ));
+    }
     if method == Method::POST && path == "/admin/circuit-breaker/reset" {
         return reset_circuit(request, circuits).await;
     }

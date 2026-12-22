@@ -117,6 +117,51 @@ pub(super) fn summary(value: &Value) {
             cli_spec::template("resources", "boundary", &[("scope", scope)])
         );
     }
+    show_proxy_latency_summary(&value["proxy_latency"], &value["active_requests"]);
+}
+fn format_ms_pair(hist: &Value) -> String {
+    let Some(count) = hist["count"].as_u64() else {
+        return "unavailable".into();
+    };
+    if count == 0 {
+        return "none measured yet".into();
+    }
+    let p50 = hist["p50_ms"]
+        .as_f64()
+        .map_or("?".into(), |v| format!("{v:.2}"));
+    let p95 = hist["p95_ms"]
+        .as_f64()
+        .map_or("?".into(), |v| format!("{v:.2}"));
+    let p99 = hist["p99_ms"]
+        .as_f64()
+        .map_or("?".into(), |v| format!("{v:.2}"));
+    format!("p50={p50}ms p95={p95}ms p99={p99}ms (n={count})")
+}
+fn format_connections_line(latency: &Value, active: &Value) -> String {
+    let reuse = latency["upstream_pool"]["reuse_ratio"]
+        .as_f64()
+        .map_or_else(|| "n/a".into(), |r| format!("{:.0}%", r * 100.0));
+    let hits = latency["upstream_pool"]["hits"]
+        .as_u64()
+        .map_or_else(|| "unavailable".into(), |n| n.to_string());
+    let misses = latency["upstream_pool"]["misses"]
+        .as_u64()
+        .map_or_else(|| "unavailable".into(), |n| n.to_string());
+    let inflight = active["count"]
+        .as_u64()
+        .map_or_else(|| "unavailable".into(), |n| n.to_string());
+    format!(
+        "Connections: upstream reuse {reuse} (hits={hits}, misses={misses}) | in-flight requests={inflight}"
+    )
+}
+fn show_proxy_latency_summary(latency: &Value, active: &Value) {
+    if !latency.is_object() {
+        return;
+    }
+    let req = format_ms_pair(&latency["request_overhead"]);
+    let ttfb = format_ms_pair(&latency["upstream_ttfb"]);
+    println!("Proxy latency: overhead {req} | upstream TTFB {ttfb}");
+    println!("{}", format_connections_line(latency, active));
 }
 pub(super) fn show(value: &Value) {
     use crate::operator_output::field;
@@ -145,6 +190,32 @@ pub(super) fn show(value: &Value) {
         "Proxy CPU (last observed interval, percent of one core)",
         &value["last_observed_interval"]["proxy_cpu_percent_one_core"],
     );
+    if value["proxy_latency"].is_object() {
+        let lat = &value["proxy_latency"];
+        println!(
+            "Proxy request overhead: {}",
+            format_ms_pair(&lat["request_overhead"])
+        );
+        println!("Upstream TTFB: {}", format_ms_pair(&lat["upstream_ttfb"]));
+        println!(
+            "Proxy response overhead: {}",
+            format_ms_pair(&lat["response_overhead"])
+        );
+        println!(
+            "TLS handshakes: client {} | origin {}",
+            format_ms_pair(&lat["tls_handshake"]["client"]),
+            format_ms_pair(&lat["tls_handshake"]["origin"])
+        );
+        println!(
+            "Pipeline stages: policy {} | scanner {}",
+            format_ms_pair(&lat["stages"]["policy"]),
+            format_ms_pair(&lat["stages"]["scanner"])
+        );
+        println!(
+            "{}",
+            format_connections_line(lat, &value["active_requests"])
+        );
+    }
     show_size(
         "Instance filesystem available",
         &value["storage"]["available_bytes"],
@@ -207,4 +278,32 @@ pub(super) fn show(value: &Value) {
     println!(
         "Use --json for supporting measurements, settings, deltas and bounded recent history. Use --deep for bounded duplicate and NATS detail."
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn latency_and_connections_distinguish_unavailable_from_zero() {
+        assert_eq!(format_ms_pair(&Value::Null), "unavailable");
+        assert_eq!(format_ms_pair(&json!({})), "unavailable");
+        assert_eq!(format_ms_pair(&json!({"count": 0})), "none measured yet");
+        assert_eq!(
+            format_ms_pair(&json!({"count": 5, "p50_ms": 0.4, "p95_ms": 1.2, "p99_ms": 2.5})),
+            "p50=0.40ms p95=1.20ms p99=2.50ms (n=5)"
+        );
+        assert_eq!(
+            format_connections_line(&json!({}), &Value::Null),
+            "Connections: upstream reuse n/a (hits=unavailable, misses=unavailable) | in-flight requests=unavailable"
+        );
+        assert_eq!(
+            format_connections_line(
+                &json!({"upstream_pool": {"hits": 3, "misses": 1, "reuse_ratio": 0.75}}),
+                &json!({"count": 2})
+            ),
+            "Connections: upstream reuse 75% (hits=3, misses=1) | in-flight requests=2"
+        );
+    }
 }

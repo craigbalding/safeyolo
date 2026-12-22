@@ -12,6 +12,7 @@ pub mod approvals;
 pub mod audit;
 mod circuit_runtime;
 pub mod circuits;
+pub mod proxy_latency;
 pub use safeyolo_operator_cli::cli_spec;
 mod client_observations;
 pub mod codex_package;
@@ -540,6 +541,7 @@ pub(crate) struct Runtime {
     audit: Arc<audit::Writer>,
     connection_events: Option<Arc<connection_events::ConnectionEvents>>,
     active_requests: Arc<active_requests::ActiveRequests>,
+    proxy_latency: Arc<proxy_latency::ProxyLatency>,
     prompt_exposure: Arc<prompt_injection::Exposure>,
     request_logger: Arc<request_logger::RequestLogger>,
     agent_activity: Arc<agent_activity::AgentActivity>,
@@ -996,6 +998,14 @@ impl Runtime {
                     || Arc::new(active_requests::ActiveRequests::default()),
                     |previous| previous.active_requests.clone(),
                 ),
+                proxy_latency: {
+                    let latency = previous.map_or_else(
+                        || Arc::new(proxy_latency::ProxyLatency::default()),
+                        |previous| previous.proxy_latency.clone(),
+                    );
+                    let _ = metrics.proxy_latency.set(latency.clone());
+                    latency
+                },
                 prompt_exposure: previous.map_or_else(
                     || Arc::new(prompt_injection::Exposure::default()),
                     |previous| previous.prompt_exposure.clone(),

@@ -1057,3 +1057,112 @@ async fn operational_metrics_have_fixed_labels_and_no_encoded_or_payload_bytes()
         0
     );
 }
+
+#[tokio::test]
+async fn fast_path_subscribe_transition_preserves_parent_and_produces_no_gaps() {
+    let bus = bus(Limits::default());
+    assert!(bus.fast_path_active());
+    let source = Source::new(
+        bus.clone(),
+        &identity(),
+        "conn-fast",
+        Point::AgentUds,
+        Layer::TransportStream,
+        Transport::Unix,
+        None,
+    );
+    // Emit fast-path ParsedHead before any consumer subscribes.
+    let application = source.application("req-fast-1", None, None, true, false);
+    assert_eq!(bus.next_sequence(), 2);
+    assert_eq!(bus.counters.gaps.load(Ordering::Relaxed), 0);
+
+    // Subscribe while the request is in flight, then complete the application.
+    let mut consumer = bus.subscribe(ConsumerKind::Metrics, Limits::default());
+    assert!(!bus.fast_path_active());
+    assert_eq!(consumer.session.first_sequence, 2);
+    application.complete(Some(42), false);
+
+    let record = receive(&mut consumer).await;
+    let Record::Observation(obs) = record.as_ref() else {
+        panic!(
+            "expected observation without fabricated gap, got range {:?}",
+            record.range()
+        );
+    };
+    assert_eq!(obs.id.sequence, 2);
+    assert_eq!(obs.layer, Layer::ApplicationContent);
+    assert_eq!(
+        obs.parent_observation.as_ref().map(|p| p.sequence),
+        Some(1),
+        "parent_observation must carry the fast-path ParsedHead sequence across subscribe"
+    );
+    assert_eq!(bus.counters.gaps.load(Ordering::Relaxed), 0);
+
+    // Dropping the consumer restores fast path cleanly with zero fabricated gaps.
+    drop(consumer);
+    assert!(bus.fast_path_active());
+    source.connection_state(State::Closed);
+    assert_eq!(bus.next_sequence(), 4);
+    assert_eq!(bus.counters.gaps.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn drain_reconciles_fast_path_progress_without_hiding_real_loss() {
+    // No executor runs the worker. Pause it before the queue lock, then let
+    // the fast path publish a record before resuming the real drain method.
+    let bus = bus(Limits::default());
+    let mut expected = bus.dispatched.load(Ordering::Acquire) + 1;
+    assert!(matches!(
+        bus.emit_fast(
+            Point::AgentUds,
+            Layer::TransportStream,
+            Direction::Both,
+            Transport::Unix,
+            "conn-fast",
+            State::Connected,
+            None,
+            None,
+            None,
+        ),
+        FastEmit::Emitted(1)
+    ));
+    let before = bus.counters.json()["behaviour"].clone();
+    bus.drain(&mut expected);
+    assert_eq!(expected, 2);
+    assert_eq!(bus.counters.gaps.load(Ordering::Relaxed), 0);
+    assert_eq!(bus.counters.json()["behaviour"], before);
+
+    // A genuinely lost slow-path record must still reach a later subscriber.
+    let consumer = bus.subscribe(ConsumerKind::Metrics, Limits::default());
+    let queue = bus.queue.lock().unwrap();
+    let lost = bus.emit(sample(&bus)).unwrap();
+    assert_eq!(lost.sequence, 2);
+    drop(queue);
+    bus.drain(&mut expected);
+    let record = consumer.inner.queue.lock().unwrap().pop().unwrap();
+    let Record::Gap(gap) = record.as_ref() else {
+        panic!("expected the actual canonical loss")
+    };
+    assert_eq!(
+        (gap.first_sequence, gap.last_sequence, gap.count),
+        (2, 2, 1)
+    );
+    assert!(matches!(
+        gap.reason,
+        LossReason::CanonicalAdmissionUnavailable
+    ));
+    assert_eq!(bus.counters.gaps.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        bus.counters.json()["behaviour"]["observation_loss_total"]["canonical_admission_unavailable"],
+        1
+    );
+
+    let next = bus.emit(sample(&bus)).unwrap();
+    bus.drain(&mut expected);
+    let record = consumer.inner.queue.lock().unwrap().pop().unwrap();
+    assert!(matches!(record.as_ref(), Record::Observation(_)));
+    assert_eq!(record.range(), (next.sequence, next.sequence));
+    assert_eq!(next.sequence, 3);
+    assert_eq!(expected, 4);
+    assert_eq!(bus.counters.gaps.load(Ordering::Relaxed), 1);
+}

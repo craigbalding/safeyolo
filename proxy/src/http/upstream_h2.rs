@@ -191,8 +191,10 @@ impl Sessions {
             if let Some(live) = live {
                 live.upstream_connection(session.observation.clone());
             }
+            runtime.proxy_latency.record_pool_hit();
             return Ok(Selected::Http2(lease));
         }
+        runtime.proxy_latency.record_pool_miss();
         let outbound =
             open_outbound(runtime, allowed, provider, true, Some(tunnel), live, None).await?;
         if !outbound.http2 {

@@ -1721,6 +1721,7 @@ async fn open_outbound(
         // After parent CONNECT, these are the inner TLS bytes. Do not observe
         // the outer parent handshake as origin ServerHello evidence.
         stream = crate::tls_identity::observe_server(stream, connection.network.clone());
+        let origin_tls_started = std::time::Instant::now();
         let tls = refresh_origin_tls_phase(phase_timeout, async {
             TlsConnector::from(config)
                 .connect(name, stream)
@@ -1728,6 +1729,10 @@ async fn open_outbound(
                 .map_err(Into::into)
         })
         .await;
+        runtime
+            .proxy_latency
+            .tls_origin_handshake
+            .observe(origin_tls_started.elapsed());
         drop(handshake);
         let tls = match tls {
             Ok(tls) => tls,
@@ -3072,10 +3077,15 @@ where
                     config
                 };
                 selected_ip::record(&runtime, &identity, &request_id, &destination, "client_tls", "pending", json!({"verification_name": destination.host}));
+                let client_tls_started = std::time::Instant::now();
                 let tls = tokio::select! {
                     _ = stop.changed() => Err("client TLS cancelled".into()),
                     result = TlsAcceptor::from(config).accept(client) => result.map_err(|error| -> Error { error.into() }),
                 };
+                runtime
+                    .proxy_latency
+                    .tls_client_handshake
+                    .observe(client_tls_started.elapsed());
                 drop(handshake);
                 let tls = match tls {
                     Ok(tls) => tls,
@@ -4169,6 +4179,7 @@ where
             "stale_agent_run".into(),
         ));
     }
+    let forward_started = std::time::Instant::now();
     recording.track_active(runtime.active_requests.track(
         request_id,
         identity.request_agent(),
@@ -5086,21 +5097,37 @@ where
     request
         .headers_mut()
         .append(header::VIA, format!("1.1 {}", runtime.via_token).parse()?);
+    runtime
+        .proxy_latency
+        .stage_policy
+        .observe(forward_started.elapsed());
     let (parts, body) = request.into_parts();
+    let buffer_started = std::time::Instant::now();
     let (body, context) = if progressive {
         context.stream(body, content_length)?
     } else {
         context.buffer(body, content_length).await?
     };
+    let mut excluded_io_elapsed = if progressive {
+        Duration::ZERO
+    } else {
+        buffer_started.elapsed()
+    };
     let mut request = Request::from_parts(parts, body);
-    if let Some(blocked) = enforce_request_inspection(
+    let scanner_started = std::time::Instant::now();
+    let scan_blocked = enforce_request_inspection(
         &runtime,
         identity,
         request_id,
         destination,
         &context,
         &response_traffic,
-    )? {
+    )?;
+    runtime
+        .proxy_latency
+        .stage_scanner
+        .observe(scanner_started.elapsed());
+    if let Some(blocked) = scan_blocked {
         return Ok((blocked, "deny".into()));
     }
     let allowed = AllowedRequest {
@@ -5115,6 +5142,7 @@ where
     let mut docker_forward_path = None;
     let mut docker_project = None;
     if let Some((access, mut inspection)) = docker_inspection {
+        let docker_started = std::time::Instant::now();
         let endpoint = docker_service
             .expect("Docker service")
             .docker
@@ -5227,7 +5255,14 @@ where
             }
         }
         docker_project = project;
+        excluded_io_elapsed = excluded_io_elapsed.saturating_add(docker_started.elapsed());
     }
+    runtime.proxy_latency.request_overhead.observe(
+        forward_started
+            .elapsed()
+            .saturating_sub(excluded_io_elapsed),
+    );
+    let upstream_started = std::time::Instant::now();
     recording.active_stage("upstream_wait");
     let h1_pool_key = (websocket.is_none()
         && docker_upgrade.is_none()
@@ -5251,11 +5286,15 @@ where
     } else if let Some(key) = h1_pool_key.as_ref()
         && let Some(pooled) = runtime.upstream_h1.checkout(key).await
     {
+        runtime.proxy_latency.record_pool_hit();
         if let Some(live) = live.as_deref() {
             live.upstream_connection(pooled.observation.clone());
         }
         upstream_h2::Selected::Http1Pooled(Box::new(pooled))
     } else {
+        if h1_pool_key.is_some() {
+            runtime.proxy_latency.record_pool_miss();
+        }
         upstream_h2::Selected::Unshared(Box::new(
             open_outbound(
                 &runtime,
@@ -5656,6 +5695,41 @@ where
             }
         }
     };
+    runtime
+        .proxy_latency
+        .upstream_ttfb
+        .observe(upstream_started.elapsed());
+    struct ResponseLatencyGuard {
+        latency: Arc<crate::proxy_latency::ProxyLatency>,
+        started: std::time::Instant,
+        excluded_io: Duration,
+        body_wait: Option<std::time::Instant>,
+    }
+    impl ResponseLatencyGuard {
+        fn start_body_wait(&mut self) {
+            self.body_wait = Some(std::time::Instant::now());
+        }
+        fn finish_body_wait(&mut self) {
+            if let Some(started) = self.body_wait.take() {
+                self.excluded_io = self.excluded_io.saturating_add(started.elapsed());
+            }
+        }
+    }
+    impl Drop for ResponseLatencyGuard {
+        fn drop(&mut self) {
+            // Cancellation can drop this guard while an origin body is pending.
+            self.finish_body_wait();
+            self.latency
+                .response_overhead
+                .observe(self.started.elapsed().saturating_sub(self.excluded_io));
+        }
+    }
+    let mut response_latency = ResponseLatencyGuard {
+        latency: Arc::clone(&runtime.proxy_latency),
+        started: std::time::Instant::now(),
+        excluded_io: Duration::ZERO,
+        body_wait: None,
+    };
     recording.active_stage("response");
     recording.with_flow(|flow| flow.upstream_status = Some(upstream.status().as_u16()));
     completion.headers_received();
@@ -5815,7 +5889,8 @@ where
         }
     }
     let upstream = if let Some(project) = docker_project {
-        match project
+        response_latency.start_body_wait();
+        let response = project
             .response(
                 &runtime,
                 &allowed,
@@ -5823,8 +5898,9 @@ where
                 forward_headers.as_ref().expect("project headers"),
                 upstream,
             )
-            .await
-        {
+            .await;
+        response_latency.finish_body_wait();
+        match response {
             Ok(response) => response,
             Err(_) => {
                 return Ok((
@@ -5912,13 +5988,16 @@ where
         .filter(|_| parts.status == StatusCode::OK && !has_non_chunked_transfer_coding);
     let observes_codex = codex_exchange.is_some();
     let body = if ghcr_exchange.is_some() || observes_codex {
+        response_latency.start_body_wait();
         let prepared = request_body::prepare_limited(
             body,
             response_length,
             false,
             crate::credential_guard::ghcr::RESPONSE_LIMIT,
         )
-        .await?;
+        .await;
+        response_latency.finish_body_wait();
+        let prepared = prepared?;
         let mut codex_recorded = false;
         if let Some(content) = &prepared.unvalidated_content {
             // Body EOF alone is insufficient (notably H2 NO_ERROR reset).
@@ -5997,7 +6076,10 @@ where
         }
     }
     if response_buffering {
-        let prepared = request_body::prepare(body, response_length, false).await?;
+        response_latency.start_body_wait();
+        let prepared = request_body::prepare(body, response_length, false).await;
+        response_latency.finish_body_wait();
+        let prepared = prepared?;
         if prepared.unvalidated_content.is_some() && completion.response_incomplete() {
             // A NO_ERROR reset can look like clean EOF to Hyper's H2 Incoming.
             // Never hand that captured prefix to the scanner or release it as

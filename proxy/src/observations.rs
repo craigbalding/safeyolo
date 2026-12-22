@@ -413,6 +413,7 @@ pub struct Consumer {
     inner: Arc<ConsumerQueue>,
     next: u64,
     counters: Arc<Counters>,
+    active_consumers: Arc<std::sync::atomic::AtomicUsize>,
 }
 impl Consumer {
     fn delivered(&self, record: Arc<Record>) -> Option<Arc<Record>> {
@@ -470,6 +471,7 @@ impl Consumer {
 }
 impl Drop for Consumer {
     fn drop(&mut self) {
+        self.active_consumers.fetch_sub(1, Ordering::Release);
         self.counters.consumer_disconnects[self.inner.kind.index()].fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -484,6 +486,12 @@ fn gap(session: &Session, first: u64, last: u64, reason: LossReason) -> Gap {
     }
 }
 
+enum FastEmit {
+    Emitted(u64),
+    Fallback,
+    Exhausted,
+}
+
 pub struct ObservationBus {
     session: Session,
     payload_layers: Vec<Layer>,
@@ -493,6 +501,8 @@ pub struct ObservationBus {
     queue: Mutex<Queue>,
     limits: Limits,
     consumers: Mutex<Vec<Weak<ConsumerQueue>>>,
+    active_consumers: Arc<std::sync::atomic::AtomicUsize>,
+    fast_gate: std::sync::RwLock<()>,
     wake: Arc<Notify>,
     origin: Instant,
     worker_started: AtomicBool,
@@ -550,6 +560,8 @@ impl ObservationBus {
             queue: Mutex::new(Queue::new()),
             limits,
             consumers: Mutex::new(Vec::new()),
+            active_consumers: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            fast_gate: std::sync::RwLock::new(()),
             wake: Arc::new(Notify::new()),
             origin: Instant::now(),
             worker_started: AtomicBool::new(false),
@@ -579,7 +591,8 @@ impl ObservationBus {
                         return;
                     };
                     bus.drain(&mut expected);
-                    bus.dispatched.store(expected - 1, Ordering::Release);
+                    bus.dispatched
+                        .fetch_max(expected.saturating_sub(1), Ordering::Release);
                     drop(bus);
                     tokio::task::yield_now().await;
                 }
@@ -590,8 +603,96 @@ impl ObservationBus {
         self.sequence.load(Ordering::Acquire)
     }
 
+    #[inline]
+    pub(crate) fn fast_path_active(&self) -> bool {
+        self.active_consumers.load(Ordering::Acquire) == 0
+            && self.payload_layers.is_empty()
+            && self.wire.get().is_none()
+    }
+
+    /// Zero-consumer fast path when no capture/metrics consumer is subscribed,
+    /// no payload layer capture is enabled, and no wire capture is attached.
+    /// Serializes against `subscribe()` via `fast_gate` and verifies the
+    /// canonical queue is empty before skipping fan-out so slow- and fast-path
+    /// sequences never interleave out of order.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_fast(
+        &self,
+        point: Point,
+        layer: Layer,
+        direction: Direction,
+        transport: Transport,
+        connection_id: &str,
+        state: State,
+        stream_offset: Option<u64>,
+        observed_length: Option<u64>,
+        input_span: Option<behaviour::FastSpan>,
+    ) -> FastEmit {
+        let Ok(_fast_guard) = self.fast_gate.try_read() else {
+            return FastEmit::Fallback;
+        };
+        if !self.fast_path_active() {
+            return FastEmit::Fallback;
+        }
+        let Some(queue) = try_queue(&self.queue) else {
+            return FastEmit::Fallback;
+        };
+        if !queue.records.is_empty() {
+            return FastEmit::Fallback;
+        }
+        // Only enter fast path when no slow-path sequences are undrained before
+        // the current sequence watermark.
+        let cur_seq = self.sequence.load(Ordering::Acquire);
+        if cur_seq != self.dispatched.load(Ordering::Acquire).saturating_add(1) {
+            return FastEmit::Fallback;
+        }
+        let Ok(sequence) =
+            self.sequence
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |next| {
+                    next.checked_add(1)
+                })
+        else {
+            self.counters.exhausted.fetch_add(1, Ordering::Relaxed);
+            return FastEmit::Exhausted;
+        };
+        let layer_idx = layer.index();
+        self.counters.total[layer_idx].fetch_add(1, Ordering::Relaxed);
+        self.counters.metadata[layer_idx].fetch_add(
+            (std::mem::size_of::<Observation>() + 2048 + connection_id.len()) as u64,
+            Ordering::Relaxed,
+        );
+        let monotonic_ns = self.origin.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+        self.counters
+            .behaviour
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .record_fast(&behaviour::FastObservation {
+                instance_id: &self.session.instance_id,
+                runtime_id: &self.session.runtime_id,
+                sequence,
+                connection_id,
+                point,
+                layer,
+                direction,
+                transport,
+                state,
+                monotonic_ns,
+                stream_offset,
+                observed_length,
+                input_span,
+            });
+        self.dispatched.fetch_max(sequence, Ordering::Release);
+        drop(queue);
+        FastEmit::Emitted(sequence)
+    }
+
     pub fn subscribe(self: &Arc<Self>, kind: ConsumerKind, limits: Limits) -> Consumer {
         self.start_worker();
+        // Serialize with in-flight emit_fast calls: increment active_consumers
+        // under the exclusive gate before sampling `first` so no fast-path
+        // record can allocate sequence >= first and skip fan-out.
+        let _fast_barrier = self.fast_gate.write().unwrap_or_else(|e| e.into_inner());
+        self.active_consumers.fetch_add(1, Ordering::AcqRel);
         let mut consumers = self.consumers.lock().unwrap_or_else(|e| e.into_inner());
         let first = self.sequence.load(Ordering::Acquire);
         let inner = Arc::new(ConsumerQueue {
@@ -612,6 +713,7 @@ impl ObservationBus {
             inner,
             next: first,
             counters: self.counters.clone(),
+            active_consumers: self.active_consumers.clone(),
         }
     }
     fn id(&self, sequence: u64) -> ObservationId {
@@ -739,6 +841,10 @@ impl ObservationBus {
                 self.wake.notify_one();
                 return;
             };
+            // emit_fast advances dispatched while it holds this queue lock.
+            // Reconcile here so a fast emission after the worker wakes cannot
+            // be reported as a missing canonical record.
+            *expected = (*expected).max(self.dispatched.load(Ordering::Acquire).saturating_add(1));
             let record = queue.pop();
             let next = record.as_ref().map_or_else(
                 || self.sequence.load(Ordering::Acquire),
@@ -758,7 +864,7 @@ impl ObservationBus {
             let Some(record) = record else {
                 return;
             };
-            *expected = record.range().1 + 1;
+            *expected = (*expected).max(record.range().1 + 1);
             self.dispatch(record);
         }
         self.wake.notify_one();
