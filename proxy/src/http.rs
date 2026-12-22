@@ -5699,16 +5699,37 @@ where
         .proxy_latency
         .upstream_ttfb
         .observe(upstream_started.elapsed());
-    struct ResponseLatencyGuard(Arc<crate::proxy_latency::ProxyLatency>, std::time::Instant);
-    impl Drop for ResponseLatencyGuard {
-        fn drop(&mut self) {
-            self.0.response_overhead.observe(self.1.elapsed());
+    struct ResponseLatencyGuard {
+        latency: Arc<crate::proxy_latency::ProxyLatency>,
+        started: std::time::Instant,
+        excluded_io: Duration,
+        body_wait: Option<std::time::Instant>,
+    }
+    impl ResponseLatencyGuard {
+        fn start_body_wait(&mut self) {
+            self.body_wait = Some(std::time::Instant::now());
+        }
+        fn finish_body_wait(&mut self) {
+            if let Some(started) = self.body_wait.take() {
+                self.excluded_io = self.excluded_io.saturating_add(started.elapsed());
+            }
         }
     }
-    let _response_latency_guard = ResponseLatencyGuard(
-        Arc::clone(&runtime.proxy_latency),
-        std::time::Instant::now(),
-    );
+    impl Drop for ResponseLatencyGuard {
+        fn drop(&mut self) {
+            // Cancellation can drop this guard while an origin body is pending.
+            self.finish_body_wait();
+            self.latency
+                .response_overhead
+                .observe(self.started.elapsed().saturating_sub(self.excluded_io));
+        }
+    }
+    let mut response_latency = ResponseLatencyGuard {
+        latency: Arc::clone(&runtime.proxy_latency),
+        started: std::time::Instant::now(),
+        excluded_io: Duration::ZERO,
+        body_wait: None,
+    };
     recording.active_stage("response");
     recording.with_flow(|flow| flow.upstream_status = Some(upstream.status().as_u16()));
     completion.headers_received();
@@ -5868,7 +5889,8 @@ where
         }
     }
     let upstream = if let Some(project) = docker_project {
-        match project
+        response_latency.start_body_wait();
+        let response = project
             .response(
                 &runtime,
                 &allowed,
@@ -5876,8 +5898,9 @@ where
                 forward_headers.as_ref().expect("project headers"),
                 upstream,
             )
-            .await
-        {
+            .await;
+        response_latency.finish_body_wait();
+        match response {
             Ok(response) => response,
             Err(_) => {
                 return Ok((
@@ -5965,13 +5988,16 @@ where
         .filter(|_| parts.status == StatusCode::OK && !has_non_chunked_transfer_coding);
     let observes_codex = codex_exchange.is_some();
     let body = if ghcr_exchange.is_some() || observes_codex {
+        response_latency.start_body_wait();
         let prepared = request_body::prepare_limited(
             body,
             response_length,
             false,
             crate::credential_guard::ghcr::RESPONSE_LIMIT,
         )
-        .await?;
+        .await;
+        response_latency.finish_body_wait();
+        let prepared = prepared?;
         let mut codex_recorded = false;
         if let Some(content) = &prepared.unvalidated_content {
             // Body EOF alone is insufficient (notably H2 NO_ERROR reset).
@@ -6050,7 +6076,10 @@ where
         }
     }
     if response_buffering {
-        let prepared = request_body::prepare(body, response_length, false).await?;
+        response_latency.start_body_wait();
+        let prepared = request_body::prepare(body, response_length, false).await;
+        response_latency.finish_body_wait();
+        let prepared = prepared?;
         if prepared.unvalidated_content.is_some() && completion.response_incomplete() {
             // A NO_ERROR reset can look like clean EOF to Hyper's H2 Incoming.
             // Never hand that captured prefix to the scanner or release it as
