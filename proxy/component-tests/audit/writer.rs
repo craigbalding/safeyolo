@@ -20,6 +20,142 @@ fn values(path: &Path) -> Vec<Value> {
 }
 
 #[test]
+fn cached_sink_observes_other_writers_rotation_and_incomplete_tails() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("audit.jsonl");
+    let settings = Settings {
+        max_bytes: 1.into(),
+        backups: 3.into(),
+        ..Settings::default()
+    };
+    let mut first = OpenSink::new(path.clone(), settings.clone(), None);
+    let mut second = OpenSink::new(path.clone(), settings, None);
+    for index in 0..3 {
+        let sink = if index == 1 { &mut second } else { &mut first };
+        assert!(
+            sink.flush_batch(
+                &[event(index).record(OffsetDateTime::UNIX_EPOCH)],
+                false,
+                false
+            )
+            .unwrap()
+        );
+    }
+    assert_eq!(values(&path)[0]["details"]["index"], 2);
+    assert_eq!(values(&backup(&path, &1.into()))[0]["details"]["index"], 1);
+    assert_eq!(values(&backup(&path, &2.into()))[0]["details"]["index"], 0);
+    assert!(first.finish() && second.finish());
+
+    let path = directory.path().join("recovery.jsonl");
+    let mut sink = OpenSink::new(path.clone(), Settings::default(), None);
+    assert!(
+        sink.flush_batch(&[event(3).record(OffsetDateTime::UNIX_EPOCH)], false, false)
+            .unwrap()
+    );
+    {
+        let lock_path = path.with_extension("jsonl.lock");
+        let _lock = crate::host_state_lock(&lock_path, false).unwrap();
+        OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(b"partial other writer")
+            .unwrap();
+    }
+    assert!(
+        sink.flush_batch(&[event(4).record(OffsetDateTime::UNIX_EPOCH)], false, false)
+            .unwrap()
+    );
+    assert!(sink.finish());
+    assert_eq!(
+        values(&path)
+            .iter()
+            .map(|row| row["details"]["index"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [3, 4]
+    );
+}
+
+#[test]
+fn cached_sink_accounts_for_other_writers_size_before_rotation() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("audit.jsonl");
+    let record = event(0).record(OffsetDateTime::UNIX_EPOCH);
+    let settings = Settings {
+        max_bytes: (record.encode().unwrap().len() * 2 + 2).into(),
+        ..Settings::default()
+    };
+    let mut first = OpenSink::new(path.clone(), settings.clone(), None);
+    let mut second = OpenSink::new(path.clone(), settings, None);
+    first
+        .flush_batch(&[event(0).record(OffsetDateTime::UNIX_EPOCH)], false, false)
+        .unwrap();
+    second
+        .flush_batch(&[event(1).record(OffsetDateTime::UNIX_EPOCH)], false, false)
+        .unwrap();
+    first
+        .flush_batch(&[event(2).record(OffsetDateTime::UNIX_EPOCH)], false, false)
+        .unwrap();
+    assert_eq!(values(&path).len(), 1);
+    assert_eq!(values(&path)[0]["details"]["index"], 2);
+    assert_eq!(values(&backup(&path, &1.into())).len(), 2);
+    assert!(first.finish() && second.finish());
+}
+
+#[test]
+fn confirmed_batches_close_before_success_and_close_failures_reach_shutdown() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut sink = OpenSink::new(
+        directory.path().join("audit.jsonl"),
+        Settings::default(),
+        None,
+    );
+    let batch = || vec![event(0).record(OffsetDateTime::UNIX_EPOCH)];
+    assert!(sink.flush_batch(&batch(), false, true).unwrap());
+    assert!(sink.file.is_none());
+    assert!(sink.flush_batch(&batch(), false, false).unwrap());
+    assert!(sink.file.is_some());
+    sink.close_file = |file| {
+        drop(file);
+        Err(Error(ErrorKind::Io))
+    };
+    assert!(!sink.flush_batch(&batch(), false, true).unwrap());
+    assert!(
+        !sink.finish(),
+        "a failed confirmation cannot become successful shutdown"
+    );
+
+    let mut sink = OpenSink::new(
+        directory.path().join("final.jsonl"),
+        Settings::default(),
+        None,
+    );
+    sink.flush_batch(&batch(), false, false).unwrap();
+    sink.close_file = |file| {
+        drop(file);
+        Err(Error(ErrorKind::Io))
+    };
+    assert!(
+        !sink.finish(),
+        "final descriptor close failure must fail shutdown"
+    );
+}
+
+#[tokio::test]
+async fn durable_events_reject_fallback_and_stopped_admission() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("audit.jsonl");
+    fs::create_dir(&path).unwrap();
+    let writer = Writer::new(path.clone(), Settings::default());
+    assert!(writer.emit_durable(event(0)).await.is_err());
+    fs::remove_dir(&path).unwrap();
+    writer.emit_durable(event(1)).await.unwrap();
+    assert_eq!(values(&path)[0]["details"]["index"], 1);
+    assert!(writer.shutdown(Duration::from_secs(2)).unwrap());
+    assert!(writer.emit_durable(event(2)).await.is_err());
+}
+
+#[test]
 fn lazy_file_creation_order_and_close_drain() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("created/deep/events.jsonl");

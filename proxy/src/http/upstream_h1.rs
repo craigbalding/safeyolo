@@ -7,7 +7,7 @@
 use std::{
     collections::HashMap,
     net::IpAddr,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -74,6 +74,12 @@ struct State {
     total: usize,
 }
 
+#[derive(Default)]
+struct Drivers {
+    closed: bool,
+    tasks: tokio::task::JoinSet<()>,
+}
+
 impl State {
     fn prune_expired(&mut self, now: Instant) {
         let mut removed = 0usize;
@@ -112,11 +118,61 @@ impl State {
 #[derive(Default)]
 pub(crate) struct Pool {
     state: Mutex<State>,
+    drivers: Arc<Mutex<Drivers>>,
 }
 
 impl Pool {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// Reload keeps idle sockets isolated while retaining every driver in the
+    /// process shutdown barrier, including drivers from old runtime snapshots.
+    pub(crate) fn after_reload(previous: &Self) -> Self {
+        Self {
+            state: Mutex::default(),
+            drivers: previous.drivers.clone(),
+        }
+    }
+
+    pub(super) fn spawn_driver(
+        &self,
+        driver: impl std::future::Future<Output = ()> + Send + 'static,
+    ) -> Result<tokio::task::AbortHandle, super::Error> {
+        let mut drivers = self.drivers.lock().unwrap_or_else(|e| e.into_inner());
+        if drivers.closed {
+            return Err("upstream HTTP/1 pool is shutting down".into());
+        }
+        while drivers.tasks.try_join_next().is_some() {}
+        Ok(drivers.tasks.spawn(driver))
+    }
+
+    pub(crate) async fn shutdown(&self) {
+        self.clear();
+        {
+            let mut drivers = self.drivers.lock().unwrap_or_else(|e| e.into_inner());
+            drivers.closed = true;
+            drivers.tasks.abort_all();
+        }
+        // Join completion follows destruction of the future and observed
+        // socket. ConnectionEnd::drop therefore submits before audit shutdown.
+        while std::future::poll_fn(|cx| {
+            self.drivers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .tasks
+                .poll_join_next(cx)
+        })
+        .await
+        .is_some()
+        {}
+    }
+
+    /// Close and drop all idle pooled connections (called on proxy shutdown).
+    pub(crate) fn clear(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.idle.clear();
+        state.total = 0;
     }
 
     /// Checkout a ready, non-closed keep-alive connection for `key`.
@@ -219,15 +275,16 @@ mod tests {
     use super::*;
     use hyper_util::rt::TokioIo;
 
-    async fn make_pair() -> (PooledConnection, tokio::io::DuplexStream) {
+    async fn make_pair(pool: &Pool) -> (PooledConnection, tokio::io::DuplexStream) {
         let (client, server) = tokio::io::duplex(4096);
         let (sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(client))
             .await
             .unwrap();
-        let driver = tokio::spawn(async move {
-            let _ = conn.await;
-        })
-        .abort_handle();
+        let driver = pool
+            .spawn_driver(async move {
+                let _ = conn.await;
+            })
+            .unwrap();
         let obs = crate::traffic_view::UpstreamConnectionObservation::new(
             "upstream-test".into(),
             crate::traffic_view::UpstreamRoute::Direct,
@@ -254,7 +311,7 @@ mod tests {
     #[tokio::test]
     async fn pool_isolates_agents_runs_and_hosts_and_returns_only_when_reusable() {
         let pool = std::sync::Arc::new(Pool::new());
-        let (conn, _server) = make_pair().await;
+        let (conn, _server) = make_pair(&pool).await;
         let k_alice_r1 = key(Some("alice"), Some("run-1"), "api.example.invalid");
         let mut guard = ReturnGuard::new(pool.clone(), k_alice_r1.clone(), conn);
         guard.return_if_reusable(true);
@@ -287,5 +344,50 @@ mod tests {
         let mut guard = ReturnGuard::new(pool.clone(), k_alice_r1, checked_out.unwrap());
         guard.return_if_reusable(false);
         assert_eq!(pool.idle_len(), 0);
+    }
+
+    #[tokio::test]
+    async fn shutdown_joins_prior_runtime_drivers_and_connections_returned_during_drain() {
+        struct Closed(Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for Closed {
+            fn drop(&mut self) {
+                self.0.store(true, std::sync::atomic::Ordering::Release);
+            }
+        }
+        let old = Arc::new(Pool::new());
+        let current = Pool::after_reload(&old);
+        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let close = Closed(closed.clone());
+        let (started, ready) = tokio::sync::oneshot::channel();
+        old.spawn_driver(async move {
+            let _close = close;
+            started.send(()).unwrap();
+            std::future::pending::<()>().await;
+        })
+        .unwrap();
+        ready.await.unwrap();
+        let (conn, _server) = make_pair(&old).await;
+        let mut returning = ReturnGuard::new(
+            old.clone(),
+            key(Some("alice"), None, "origin.invalid"),
+            conn,
+        );
+        current.clear();
+        returning.return_if_reusable(true);
+        assert_eq!(old.idle_len(), 1);
+        current.shutdown().await;
+        assert!(
+            closed.load(std::sync::atomic::Ordering::Acquire),
+            "shutdown must await future destructors"
+        );
+        assert!(
+            old.spawn_driver(std::future::pending()).is_err(),
+            "retained runtimes cannot start a driver after shutdown"
+        );
+        assert!(
+            old.checkout(&key(Some("alice"), None, "origin.invalid"))
+                .await
+                .is_none()
+        );
     }
 }

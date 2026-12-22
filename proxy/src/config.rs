@@ -162,6 +162,13 @@ pub struct Config {
     /// Development override for the process audit path. Without it, startup
     /// uses SAFEYOLO_LOG_PATH and the production default.
     pub audit_log_path: Option<PathBuf>,
+    /// Opt-in pre-egress request logging (`traffic.request`) for environments
+    /// that require durable audit records before forwarding begins. By default,
+    /// healthy requests emit one consolidated completion record (`traffic.flow`).
+    /// Request starts are synced even for quiet hosts. An unavailable audit
+    /// sink prevents forwarding in this mode; the default remains asynchronous.
+    #[serde(default)]
+    pub audit_log_request_start: bool,
     /// Deserialize old generated settings without retaining or using a path.
     #[serde(default, rename = "event_log", skip_serializing)]
     pub retired_event_log: serde::de::IgnoredAny,

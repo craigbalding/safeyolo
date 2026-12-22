@@ -39,6 +39,7 @@ pub(super) struct Traffic {
     identity: ConnectionIdentity,
     prompt_content: crate::prompt_injection::Content,
     model_request: AtomicBool,
+    durable_start: AtomicBool,
     observation: Option<Arc<crate::observations::Application>>,
 }
 
@@ -87,6 +88,7 @@ impl Traffic {
             identity: identity.clone(),
             prompt_content: crate::prompt_injection::Content::from_headers(request.headers()),
             model_request: AtomicBool::new(false),
+            durable_start: AtomicBool::new(false),
             observation: request
                 .extensions()
                 .get::<Arc<crate::observations::Application>>()
@@ -259,6 +261,24 @@ impl Traffic {
         }
     }
 
+    pub(super) async fn persist_request_start(
+        &self,
+        runtime: &crate::Runtime,
+    ) -> Result<(), super::Error> {
+        if !runtime.config.audit_log_request_start || self.durable_start.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let event = {
+            let hooks = self.hooks.lock().unwrap_or_else(|e| e.into_inner());
+            // The request ID and trusted attribution exist before the body is
+            // read. Use the same producer as ordinary request logging.
+            logger::request_start_event(&hooks.exchange, &self.request_facts(Some(0.0)))?
+        };
+        runtime.audit.emit_durable(event).await?;
+        self.durable_start.store(true, Ordering::Release);
+        Ok(())
+    }
+
     pub(super) fn request(&self, decoded_size: impl FnOnce() -> Result<u64, Error>) -> bool {
         let mut hooks = self.hooks.lock().unwrap_or_else(|error| error.into_inner());
         if hooks.requested {
@@ -270,14 +290,25 @@ impl Traffic {
             Err(_) => return report(Err(Error(ErrorKind::Poisoned))),
         };
         let facts = self.request_facts(hooks.started);
-        let logged = runtime.request_logger.request(
+        let mut decoded_size = Some(decoded_size);
+        let logged = runtime.request_logger.request_with_emit(
             runtime.policy.as_deref(),
             &mut hooks.exchange,
             &facts,
-            decoded_size,
+            || decoded_size.take().expect("request size is read once")(),
             &runtime.audit,
+            runtime.config.audit_log_request_start && !self.durable_start.load(Ordering::Acquire),
         );
         if let Err(error) = logged {
+            return report(Err(error));
+        }
+        // A persisted start replaces the ordinary request record, but the
+        // completed-body hook still validates its size before metrics advance.
+        if runtime.config.audit_log_request_start
+            && !hooks.exchange.quieted()
+            && let Some(decoded_size) = decoded_size
+            && let Err(error) = decoded_size()
+        {
             return report(Err(error));
         }
         match runtime
@@ -318,7 +349,9 @@ impl Traffic {
             Ok(runtime) => runtime.clone(),
             Err(_) => return report(Err(Error(ErrorKind::Poisoned))),
         };
-        let logged = runtime.request_logger.response(
+        let emit_healthy =
+            runtime.config.audit_log_request_start || runtime.connection_events.is_none();
+        let logged = runtime.request_logger.response_with_emit(
             &hooks.exchange,
             &self.request_facts(hooks.started),
             &logger::Response {
@@ -332,6 +365,7 @@ impl Traffic {
             },
             decoded_size,
             &runtime.audit,
+            emit_healthy,
         );
         if let Err(error) = logged {
             return report(Err(error));

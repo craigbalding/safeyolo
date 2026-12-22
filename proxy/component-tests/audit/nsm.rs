@@ -138,6 +138,48 @@ fn response_and_socket_progress_preserve_metadata_without_accepting_content() {
 }
 
 #[test]
+fn consolidated_flow_validates_nested_terminal_facts_and_scope() {
+    let mut event = flow("F1");
+    event.agent = Some("alice".into());
+    let mut details = event.details.json().unwrap();
+    details["upstream_status"] = json!(200);
+    details["prepared_status"] = json!(200);
+    details["response_progress"] = json!({
+        "instance_id":"instance-a", "runtime_id":"runtime-1", "client_connection_id":"C1",
+        "phase":"terminal", "upstream_status":200, "prepared_status":200,
+        "headers_unix_ms":1700000000000_i64, "first_data_ms":null, "last_data_ms":null,
+        "elapsed_ms":5, "last_progress_age_ms":5,
+        "upstream_body_bytes":0, "downstream_body_bytes":0,
+        "upstream_protocol":"complete", "downstream_body":"complete", "client_receipt":"unknown"
+    });
+    event.details = details.into();
+    let row = record(event);
+    for (field, value) in [
+        ("runtime_id", json!("other-runtime")),
+        ("client_connection_id", json!("other-client")),
+        ("phase", json!("waiting_for_upstream_data")),
+        ("prepared_status", json!(403)),
+        ("upstream_body_bytes", json!(1)),
+        ("downstream_body_bytes", json!(-1)),
+        ("client_receipt", json!("complete")),
+        (
+            "headers",
+            json!({"authorization":"synthetic-private-header"}),
+        ),
+    ] {
+        let mut changed = row.clone();
+        changed["details"]["response_progress"][field] = value;
+        assert!(
+            parse_record(&changed.to_string()).is_err(),
+            "accepted {field}"
+        );
+    }
+    let mut observations = crate::diagnostic::Observations::default();
+    observations.push(&row);
+    assert_eq!(observations.diagnoses()[0]["id"], "response.empty");
+}
+
+#[test]
 fn writer_and_reader_preserve_namespace_and_many_to_one_correlation() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("audit.jsonl");

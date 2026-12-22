@@ -9,6 +9,78 @@ use tokio::{
 
 const LIMIT: Duration = Duration::from_secs(5);
 
+#[tokio::test]
+async fn production_connection_events_queue_directly_encoded_records() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("audit.jsonl");
+    let writer = Arc::new(audit::Writer::new(path.clone(), audit::Settings::default()));
+    let events = ConnectionEvents::new(
+        &config(directory.path()),
+        "runtime-1",
+        writer.clone(),
+        &crate::metrics::Metrics::new(|| 0.0),
+    )
+    .unwrap();
+    let identity = ConnectionIdentity {
+        agent_id: "alice".into(),
+        authorization_principal: None,
+        policy_checks: Vec::new(),
+        run: None,
+        connection_id: "C1".into(),
+        source_id: None,
+        ingress_binding: None,
+    };
+    let lock =
+        safeyolo_audit_log::host_state_lock(&path.with_extension("jsonl.lock"), false).unwrap();
+    writer
+        .emit(audit::Event::new(
+            "ops.encoding_blocker",
+            audit::Kind::Ops,
+            audit::Severity::Low,
+            "owned test",
+        ))
+        .unwrap();
+    timeout(LIMIT, async {
+        while writer.resources()["queued_records"] != 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let mut event = audit::Event::new(
+        "traffic.flow",
+        audit::Kind::Traffic,
+        audit::Severity::Low,
+        "Production flow",
+    );
+    event.request_id = Some("F1".into());
+    events.emit(
+        &identity,
+        event,
+        json!({"client_connection_id":"C1", "prepared_status":200, "upstream_status":200}),
+    );
+    // Encoded records account for their JSON string bytes. Legacy records
+    // account for CircuitValue containers and have a different size.
+    let queued = writer.resources();
+    assert_eq!(queued["queued_records"], 1);
+    let bytes = queued["queued_owned_bytes_estimate"].as_u64().unwrap();
+    drop(lock);
+    assert!(writer.wait_for_drain(LIMIT).unwrap());
+    assert!(writer.shutdown(LIMIT).unwrap());
+    let lines = std::fs::read_to_string(path).unwrap();
+    let line = lines
+        .lines()
+        .find(|line| line.contains("traffic.flow"))
+        .unwrap();
+    assert_eq!(
+        bytes,
+        line.len() as u64,
+        "the production producer must select direct JSON"
+    );
+    let row = audit::parse_record(line).unwrap();
+    assert_eq!(row["details"]["attribution"]["evidence_owner"], "alice");
+}
+
 pub(crate) fn config(directory: &Path) -> Config {
     let policy = directory.join("policy.json");
     std::fs::write(
@@ -210,18 +282,18 @@ async fn reused_http1_ingress_quieting_real_peers_and_flow_links() {
         address.to_string()
     };
     let peer = tokio::spawn(async move {
+        let (mut socket, _) = origin.accept().await.unwrap();
         for _ in 0..2 {
-            let (mut socket, _) = origin.accept().await.unwrap();
             assert!(head(&mut socket).await.starts_with(b"GET /"));
             socket
                 .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
                 .await
                 .unwrap();
-            assert_eq!(
-                socket.read_u8().await.unwrap_err().kind(),
-                std::io::ErrorKind::UnexpectedEof
-            );
         }
+        assert_eq!(
+            socket.read_u8().await.unwrap_err().kind(),
+            std::io::ErrorKind::UnexpectedEof
+        );
     });
     let proxy = Proxy::start(config(directory.path())).await.unwrap();
     let runtime = proxy.runtime.read().unwrap().clone();
@@ -236,16 +308,16 @@ async fn reused_http1_ingress_quieting_real_peers_and_flow_links() {
     assert_eq!(connections(&open_rows, "client_to_proxy", "open").len(), 1);
     assert!(connections(&open_rows, "client_to_proxy", "closed").is_empty());
     drop(client);
-    timeout(LIMIT, peer).await.unwrap().unwrap();
     proxy.shutdown().await;
+    timeout(LIMIT, peer).await.unwrap().unwrap();
     let rows = records(&runtime, directory.path());
     assert_pairs(&rows);
     let clients = connections(&rows, "client_to_proxy", "open");
     let servers = connections(&rows, "proxy_to_upstream", "open");
     assert_eq!(clients.len(), 1);
-    // The current H1 implementation opens two actual upstream sockets. Only
-    // the ingress is reused; telemetry must describe that existing behavior.
-    assert_eq!(servers.len(), 2);
+    // Scoped HTTP/1.1 upstream pooling reuses one persistent upstream socket
+    // for identical (agent, run, scheme, host, port) exchanges.
+    assert_eq!(servers.len(), 1);
     assert_eq!(clients[0]["transport"], "unix");
     assert!(clients[0]["resolved_peer"].is_null());
     assert_eq!(clients[0]["local_endpoint"]["type"], "unix");

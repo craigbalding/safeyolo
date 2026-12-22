@@ -88,6 +88,21 @@ pub fn project(row: &Value) -> Option<Value> {
             if let Some(status) = d.get("upstream_status") {
                 item["upstream_status"] = status.clone();
             }
+            let progress = &d["response_progress"];
+            if progress["phase"] == "terminal" {
+                for field in [
+                    "phase",
+                    "upstream_protocol",
+                    "downstream_body",
+                    "upstream_body_bytes",
+                    "downstream_body_bytes",
+                    "headers_unix_ms",
+                    "elapsed_ms",
+                    "last_progress_age_ms",
+                ] {
+                    item[field] = progress[field].clone();
+                }
+            }
             let finding = if failure.is_object() {
                 if let Some(route @ ("direct" | "parent" | "provider")) = d["route"].as_str() {
                     item["route"] = json!(route);

@@ -23,7 +23,7 @@ fn config(directory: &Path) -> Config {
     .unwrap();
     serde_json::from_value(json!({
         "listeners":[{"agent_id":"alice","socket_path":directory.join("alice.sock"),"source_id":"192.0.2.10"}],
-        "policy_file":policy,"data_dir":directory.join("data"),"readiness_file":directory.join("ready"),"audit_log_path":directory.join("audit.jsonl"),
+        "policy_file":policy,"data_dir":directory.join("data"),"readiness_file":directory.join("ready"),"audit_log_path":directory.join("audit.jsonl"),"audit_log_request_start":true,
         "flow_store_enabled":false,"test_context_block":true,
         "circuit_breaker_enabled":false,"via_token":"owned-loop-marker",
     })).unwrap()
@@ -412,7 +412,14 @@ async fn circuit_request_exception_skips_later_request_hooks_but_allows_response
         assert_eq!(recorder["recorded"], if invalid { 0 } else { 1 });
         proxy.shutdown().await;
         let rows = events(directory.path());
-        assert_eq!(rows.len(), if invalid { 4 } else { 7 });
+        assert_eq!(rows.len(), if invalid { 5 } else { 7 });
+        let starts: Vec<_> = rows
+            .iter()
+            .filter(|row| row["event"] == "traffic.request")
+            .collect();
+        assert_eq!(starts.len(), 1);
+        assert_eq!(starts[0]["details"]["phase"], "start");
+        assert!(starts[0]["details"]["size"].is_null());
         let transitions: Vec<_> = rows
             .iter()
             .filter(|row| row["event"] == "ops.circuit_breaker.reopen")

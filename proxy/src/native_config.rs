@@ -106,6 +106,12 @@ pub struct Audit {
     pub queue_max: i64,
     pub max_bytes: i64,
     pub backups: i64,
+    /// Sync pre-egress `traffic.request` records, including quiet hosts. Failed
+    /// persistence prevents forwarding. Also enable per-response traffic logs.
+    /// Default false: emit one completion record
+    /// (`traffic.flow`) per healthy request while keeping all security, block,
+    /// error, and stall events immediate.
+    pub log_request_start: bool,
 }
 impl Default for Audit {
     fn default() -> Self {
@@ -113,6 +119,7 @@ impl Default for Audit {
             queue_max: 10000,
             max_bytes: 50_000_000,
             backups: 5,
+            log_request_start: false,
         }
     }
 }
@@ -349,6 +356,7 @@ pub(crate) fn from_source(path: &Path, source: &str) -> Result<Config, Error> {
     }
     let mut config: Config = serde_json::from_value(value)?;
     config.native_product = true;
+    config.audit_log_request_start |= settings.audit.log_request_start;
     config.native_settings = Some(settings);
     config.native_config_dir = Some(root.canonicalize()?);
     config.native_config_path = Some(path);

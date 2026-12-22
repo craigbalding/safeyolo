@@ -84,7 +84,8 @@ fn memory_is_first_in_the_native_lane_and_reports_the_shared_owner() {
                 "request-logger",
                 "metrics",
                 "observations",
-                "observation_source"
+                "observation_source",
+                "active_requests"
             ]
         );
         assert_eq!(

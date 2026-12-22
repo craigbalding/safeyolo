@@ -22,6 +22,7 @@ struct State {
     protocol: Option<bool>,
     downstream: Option<&'static str>,
     prepared_status: Option<u16>,
+    reported_quiet: bool,
 }
 
 pub(super) struct Progress {
@@ -31,15 +32,27 @@ pub(super) struct Progress {
     upstream_status: u16,
     headers_unix_ms: i64,
     started: Instant,
+    always_emit_terminal: bool,
     state: Mutex<State>,
 }
 
 impl Progress {
+    #[cfg(test)]
     pub(super) fn new(
         events: Arc<ConnectionEvents>,
         identity: &ConnectionIdentity,
         request_id: &str,
         status: u16,
+    ) -> Arc<Self> {
+        Self::new_with_mode(events, identity, request_id, status, false)
+    }
+
+    pub(super) fn new_with_mode(
+        events: Arc<ConnectionEvents>,
+        identity: &ConnectionIdentity,
+        request_id: &str,
+        status: u16,
+        always_emit_terminal: bool,
     ) -> Arc<Self> {
         Arc::new(Self {
             events,
@@ -49,6 +62,7 @@ impl Progress {
             headers_unix_ms: (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000)
                 as i64,
             started: Instant::now(),
+            always_emit_terminal,
             state: Mutex::new(State::default()),
         })
     }
@@ -74,10 +88,18 @@ impl Progress {
         ObservedBody::wrap(self, body, false)
     }
 
-    fn snapshot(&self, phase: &'static str) {
+    pub(super) fn terminal_details(&self) -> serde_json::Value {
+        let scope = self.events.request_scope(&self.identity);
+        let mut details = self.details("terminal");
+        details["instance_id"] = json!(scope.instance_id);
+        details["runtime_id"] = json!(scope.runtime_id);
+        details
+    }
+
+    fn details(&self, phase: &'static str) -> serde_json::Value {
         let s = self.state();
         let elapsed = self.started.elapsed().as_millis() as u64;
-        let details = json!({
+        json!({
             "phase":phase, "client_connection_id":self.identity.connection_id,
             "upstream_status":self.upstream_status, "prepared_status":s.prepared_status,
             "headers_unix_ms":self.headers_unix_ms, "first_data_ms":s.first_ms, "last_data_ms":s.last_ms,
@@ -85,8 +107,10 @@ impl Progress {
             "upstream_body_bytes":s.upstream_bytes, "downstream_body_bytes":s.downstream_bytes,
             "upstream_protocol":match s.protocol {Some(true)=>"complete",Some(false)=>"aborted",None=>"unconfirmed"},
             "downstream_body":s.downstream.unwrap_or("unobserved"), "client_receipt":"unknown",
-        });
-        drop(s);
+        })
+    }
+
+    fn snapshot(&self, phase: &'static str) {
         let event = self.identity.request_event(
             "traffic.response_progress",
             audit::Kind::Traffic,
@@ -94,13 +118,24 @@ impl Progress {
             "HTTP response body progress",
             serde_json::Value::Object(Default::default()),
         );
-        self.events.emit(&self.identity, event, details);
+        self.events.emit(&self.identity, event, self.details(phase));
     }
 }
 
 impl Drop for Progress {
     fn drop(&mut self) {
-        self.snapshot("terminal");
+        let emit_terminal = self.always_emit_terminal || {
+            let s = self.state();
+            let healthy_complete = self.upstream_status < 400
+                && s.prepared_status.is_none_or(|status| status < 400)
+                && s.protocol == Some(true)
+                && s.downstream == Some("complete")
+                && !s.reported_quiet;
+            !healthy_complete
+        };
+        if emit_terminal {
+            self.snapshot("terminal");
+        }
     }
 }
 
@@ -159,6 +194,7 @@ impl HttpBody for ObservedBody {
                     .get_or_insert_with(|| Box::pin(tokio::time::sleep(QUIET)));
                 if quiet.as_mut().poll(cx).is_ready() {
                     self.reported_quiet = true;
+                    self.progress.state().reported_quiet = true;
                     self.progress.snapshot("waiting_for_upstream_data");
                 }
             }

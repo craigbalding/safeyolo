@@ -88,6 +88,11 @@ impl Group {
         match name {
             "traffic.flow" => {
                 self.conflict |= decision.is_some();
+                if d["response_progress"]["phase"] == "terminal" {
+                    if let Some(status) = d["upstream_status"].as_u64() {
+                        self.conflict |= *self.upstream.get_or_insert(status) != status;
+                    }
+                }
                 // Only a recorded route can contradict a route-specific stage.
                 if let Some(route) = d["route"].as_str() {
                     self.conflict |= match d["first_failure"]["stage"].as_str() {

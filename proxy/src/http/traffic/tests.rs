@@ -30,6 +30,7 @@ fn config(directory: &Path, quiet: bool) -> Config {
                      {"agent_id":"bob","socket_path":directory.join("bob.sock")}],
         "policy_file":policy,"data_dir":directory.join("data"),"readiness_file":directory.join("ready"),
         "audit_log_path":directory.join("audit.jsonl"),
+        "audit_log_request_start":true,
         "flow_store_enabled":false,"flow_store_db_path":directory.join("flows.sqlite3"),
         "circuit_breaker_enabled":false,"circuit_state_file":""
     }))
@@ -212,7 +213,11 @@ fn check_event(
         };
         json!({"path":path,"status":200,"size":size,"ms":ms,"attribution":attribution(agent)})
     } else {
-        json!({"method":"POST","path":path,"size":size,"client":null,"attribution":attribution(agent)})
+        if row["details"]["phase"] == "start" {
+            json!({"phase":"start","method":"POST","path":path,"size":null,"client":null,"attribution":attribution(agent)})
+        } else {
+            json!({"method":"POST","path":path,"size":size,"client":null,"attribution":attribution(agent)})
+        }
     };
     let details = &row["details"];
     assert_eq!(details["instance_id"], details["runtime_id"]);
@@ -356,12 +361,22 @@ async fn quiet_invalid_coding_is_never_decoded_on_either_leg() {
         super::metrics_stats(&runtime),
         json!({"requests_total":1,"requests_success":1,"requests_blocked":0,"blocks_by_source":{},"domains_tracked":1})
     );
-    assert!(records(directory.path()).iter().all(|row| {
-        !matches!(
-            row["event"].as_str(),
-            Some("traffic.request" | "traffic.response")
-        )
-    }));
+    assert!(
+        records(directory.path())
+            .iter()
+            .all(|row| { !matches!(row["event"].as_str(), Some("traffic.response")) })
+    );
+    let starts: Vec<_> = records(directory.path())
+        .into_iter()
+        .filter(|row| row["event"] == "traffic.request")
+        .collect();
+    assert_eq!(
+        starts.len(),
+        1,
+        "explicit durability retains request starts for quiet hosts"
+    );
+    assert_eq!(starts[0]["details"]["phase"], "start");
+    assert!(starts[0]["details"]["size"].is_null());
     owned_egress(directory.path(), &host, port, 1);
 }
 
@@ -441,12 +456,16 @@ async fn metrics_count_reached_hooks_and_classify_upstream_statuses() {
             )
         })
         .collect();
-    assert_eq!(
-        rows.iter()
-            .filter(|row| row["event"] == "traffic.request")
-            .count(),
-        6
-    );
+    let starts: Vec<_> = rows
+        .iter()
+        .filter(|row| row["event"] == "traffic.request")
+        .collect();
+    // Pre-egress durability records every start before completed-body decoding.
+    assert_eq!(starts.len(), 7);
+    for start in starts {
+        assert_eq!(start["details"]["phase"], "start");
+        assert!(start["details"]["size"].is_null());
+    }
     assert_eq!(
         rows.iter()
             .filter(|row| row["event"] == "traffic.response")
@@ -521,7 +540,7 @@ async fn streamed_upload_and_sse_response_use_absent_content_size_zero() {
 }
 
 #[tokio::test]
-async fn early_response_before_upload_eom_has_no_request_id_or_start_time() {
+async fn early_response_retains_durable_start_without_completed_request_hooks() {
     let directory = tempfile::tempdir().unwrap();
     let proxy = Proxy::start(config(directory.path(), false)).await.unwrap();
     let runtime = proxy.runtime.read().unwrap().clone();
@@ -566,13 +585,21 @@ async fn early_response_before_upload_eom_has_no_request_id_or_start_time() {
         super::metrics_stats(&runtime),
         json!({"requests_total":0,"requests_success":1,"requests_blocked":0,"blocks_by_source":{},"domains_tracked":1})
     );
-    let rows: Vec<_> = records(directory.path())
+    let rows = records(directory.path());
+    let starts: Vec<_> = rows
+        .iter()
+        .filter(|row| row["event"] == "traffic.request" && row["details"]["phase"] == "start")
+        .collect();
+    assert_eq!(starts.len(), 1);
+    assert!(starts[0]["request_id"].as_str().is_some());
+    assert!(starts[0]["details"]["size"].is_null());
+    let rows: Vec<_> = rows
         .into_iter()
         .filter(|row| {
             matches!(
                 row["event"].as_str(),
                 Some("traffic.request" | "traffic.response")
-            )
+            ) && row["details"]["phase"] != "start"
         })
         .collect();
     assert_eq!(rows.len(), 1);
@@ -1328,15 +1355,15 @@ async fn ordinary_h2_inside_owned_tls_logs_inner_exchange_only() {
         session["leaf_certificate"]["spki_sha256"],
         expected_spki_hash
     );
-    // One client hello, one origin server hello and one upstream TLS session,
-    // independent of application streams. Terminal records retain the facts.
+    // One client hello and one upstream TLS session (server_hello is folded into
+    // terminal close record rather than emitting an extra intermediate update).
     assert_eq!(
         rows.iter()
             .filter(
                 |row| row["event"] == "network.connection" && row["details"]["state"] == "updated"
             )
             .count(),
-        3
+        2
     );
     if host.parse::<std::net::IpAddr>().is_ok() {
         assert!(servers[0]["tls_server_name"].is_null());
@@ -1534,4 +1561,298 @@ async fn network_security_events_precede_traffic_and_use_trusted_uds_identity() 
         let encoded = std::fs::read_to_string(directory.path().join("audit.jsonl")).unwrap();
         assert!(!encoded.contains("forged") && !encoded.contains("private=query"));
     }
+}
+
+#[tokio::test]
+async fn consolidated_default_emits_single_flow_completion_without_verbose_request_records() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut cfg = config(directory.path(), false);
+    cfg.audit_log_request_start = false;
+    let proxy = Proxy::start(cfg).await.unwrap();
+    let runtime = proxy.runtime.read().unwrap().clone();
+    let (origin, address) = listener().await;
+    let peer = tokio::spawn(async move {
+        let (mut stream, _) = timeout(LIMIT, origin.accept()).await.unwrap().unwrap();
+        assert_eq!(origin_request(&mut stream).await, b"hi");
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+            .await
+            .unwrap();
+    });
+    let reply = send(
+        &directory.path().join("alice.sock"),
+        address,
+        "/consolidated?secret=excluded",
+        b"hi",
+        "identity",
+    )
+    .await;
+    assert!(reply.starts_with(b"HTTP/1.1 200"));
+    assert!(reply.ends_with(b"ok"));
+    timeout(LIMIT, peer).await.unwrap().unwrap();
+    assert_eq!(runtime.active_requests.snapshot(10)["count"], 0);
+    proxy.shutdown().await;
+    cleanup(directory.path());
+    assert_eq!(stats(&runtime), expected_stats(1, 0, 1));
+    let rows: Vec<Value> = std::fs::read_to_string(directory.path().join("audit.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let flows: Vec<_> = rows
+        .iter()
+        .filter(|row| row["event"] == "traffic.flow")
+        .collect();
+    assert_eq!(flows.len(), 1);
+    assert_eq!(flows[0]["details"]["method"], "POST");
+    assert_eq!(flows[0]["details"]["path"], "/consolidated");
+    assert_eq!(flows[0]["details"]["prepared_status"], 200);
+    assert_eq!(flows[0]["details"]["upstream_status"], 200);
+    assert!(flows[0]["details"]["ms"].is_number());
+    for suppressed in [
+        "traffic.request",
+        "traffic.response",
+        "traffic.request_outcome",
+        "traffic.response_progress",
+        "traffic.egress",
+        "security.network_guard.evaluated",
+        "security.credential_guard.evaluated",
+    ] {
+        assert!(
+            !rows.iter().any(|row| row["event"] == suppressed),
+            "unexpected verbose record {suppressed} emitted in consolidated default mode"
+        );
+    }
+}
+
+#[tokio::test]
+async fn durable_request_start_precedes_origin_headers_and_failed_sink_prevents_forwarding() {
+    for failed in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let cfg = config(directory.path(), false);
+        if failed {
+            std::fs::create_dir(directory.path().join("audit.jsonl")).unwrap();
+        }
+        let proxy = Proxy::start(cfg).await.unwrap();
+        let (origin, address) = listener().await;
+        let path = directory.path().join("audit.jsonl");
+        let peer = tokio::spawn(async move {
+            if failed {
+                assert!(
+                    timeout(Duration::from_millis(100), origin.accept())
+                        .await
+                        .is_err(),
+                    "failed durable logging must prevent upstream contact"
+                );
+            } else {
+                let (mut stream, _) = timeout(LIMIT, origin.accept()).await.unwrap().unwrap();
+                read_head(&mut stream).await;
+                let rows = std::fs::read_to_string(path).unwrap();
+                let start: Value = rows
+                    .lines()
+                    .map(|line| crate::audit::parse_record(line).unwrap())
+                    .find(|row| row["event"] == "traffic.request")
+                    .unwrap();
+                assert_eq!(start["details"]["phase"], "start");
+                assert!(start["request_id"].as_str().unwrap().starts_with("req-"));
+                stream
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await
+                    .unwrap();
+            }
+        });
+        let reply = send(
+            &directory.path().join("alice.sock"),
+            address,
+            "/durable",
+            b"",
+            "identity",
+        )
+        .await;
+        assert!(reply.starts_with(if failed {
+            b"HTTP/1.1 502"
+        } else {
+            b"HTTP/1.1 200"
+        }));
+        timeout(LIMIT, peer).await.unwrap().unwrap();
+        proxy.shutdown().await;
+        cleanup(directory.path());
+    }
+}
+
+#[tokio::test]
+async fn consolidated_empty_response_keeps_measured_diagnosis_without_verbose_records() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut cfg = config(directory.path(), false);
+    cfg.audit_log_request_start = false;
+    let proxy = Proxy::start(cfg).await.unwrap();
+    let (origin, address) = listener().await;
+    let peer = tokio::spawn(async move {
+        let (mut stream, _) = origin.accept().await.unwrap();
+        assert!(origin_request(&mut stream).await.is_empty());
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+    });
+    assert!(
+        send(
+            &directory.path().join("alice.sock"),
+            address,
+            "/empty",
+            b"",
+            "identity"
+        )
+        .await
+        .starts_with(b"HTTP/1.1 200")
+    );
+    timeout(LIMIT, peer).await.unwrap().unwrap();
+    proxy.shutdown().await;
+    let rows = std::fs::read_to_string(directory.path().join("audit.jsonl")).unwrap();
+    let mut observations = safeyolo_audit_log::diagnostic::Observations::default();
+    let mut flows = 0;
+    for line in rows.lines() {
+        let row = crate::audit::parse_record(line).unwrap();
+        assert_ne!(row["event"], "traffic.response_progress");
+        if row["event"] == "traffic.flow" {
+            flows += 1;
+            assert_eq!(row["details"]["response_bytes"], 0);
+            assert_eq!(
+                row["details"]["response_progress"]["upstream_protocol"],
+                "complete"
+            );
+            assert_eq!(
+                row["details"]["response_progress"]["downstream_body"],
+                "complete"
+            );
+        }
+        observations.push(&row);
+    }
+    assert_eq!(flows, 1);
+    let diagnoses = observations.diagnoses();
+    let empty = diagnoses
+        .iter()
+        .find(|row| row["id"] == "response.empty")
+        .unwrap();
+    assert_eq!(empty["client_receipt"], "unknown");
+    assert_eq!(empty["application_completion"], "unknown");
+}
+
+#[tokio::test]
+async fn active_stream_survives_headers_and_clears_on_eof_error_or_cancellation() {
+    for ending in ["complete", "truncated", "cancel"] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut cfg = config(directory.path(), false);
+        cfg.audit_log_request_start = false;
+        let proxy = Proxy::start(cfg).await.unwrap();
+        let runtime = proxy.runtime.read().unwrap().clone();
+        let (origin, address) = listener().await;
+        let (release, released) = tokio::sync::oneshot::channel();
+        let peer = tokio::spawn(async move {
+            let (mut stream, _) = origin.accept().await.unwrap();
+            assert!(origin_request(&mut stream).await.is_empty());
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nfi")
+                .await
+                .unwrap();
+            released.await.unwrap();
+            if ending == "complete" {
+                stream.write_all(b"nal").await.unwrap();
+            }
+            if ending == "cancel" {
+                let mut rest = Vec::new();
+                timeout(LIMIT, stream.read_to_end(&mut rest))
+                    .await
+                    .unwrap()
+                    .unwrap();
+            }
+        });
+        let mut client = start_request(
+            &directory.path().join("alice.sock"),
+            address,
+            "/active",
+            0,
+            "identity",
+        )
+        .await;
+        assert!(read_head(&mut client).await.starts_with(b"HTTP/1.1 200"));
+        let mut first = [0; 2];
+        client.read_exact(&mut first).await.unwrap();
+        let active = runtime.active_requests.snapshot(10);
+        assert_eq!(
+            active["count"], 1,
+            "a live response must remain visible after headers"
+        );
+        assert_eq!(active["requests"][0]["stage"], "response");
+        if ending == "cancel" {
+            drop(client);
+            release.send(()).unwrap();
+        } else {
+            release.send(()).unwrap();
+            let mut rest = Vec::new();
+            let result = timeout(LIMIT, client.read_to_end(&mut rest)).await.unwrap();
+            if ending == "complete" {
+                result.unwrap();
+                assert_eq!(rest, b"nal");
+            }
+        }
+        timeout(LIMIT, peer).await.unwrap().unwrap();
+        timeout(LIMIT, async {
+            while runtime.active_requests.snapshot(1)["count"] != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        proxy.shutdown().await;
+        cleanup(directory.path());
+    }
+}
+
+#[tokio::test]
+async fn pooled_shutdown_submits_terminal_network_records_before_audit_stops() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut cfg = config(directory.path(), false);
+    cfg.audit_log_request_start = false;
+    let proxy = Proxy::start(cfg).await.unwrap();
+    let runtime = proxy.runtime.read().unwrap().clone();
+    let (origin, address) = listener().await;
+    let peer = tokio::spawn(async move {
+        let (mut stream, _) = origin.accept().await.unwrap();
+        assert!(origin_request(&mut stream).await.is_empty());
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            .await
+            .unwrap();
+        let mut rest = Vec::new();
+        timeout(LIMIT, stream.read_to_end(&mut rest))
+            .await
+            .unwrap()
+            .unwrap();
+    });
+    assert!(
+        send(
+            &directory.path().join("alice.sock"),
+            address,
+            "/pooled",
+            b"",
+            "identity"
+        )
+        .await
+        .ends_with(b"ok")
+    );
+    assert_eq!(runtime.upstream_h1.idle_len(), 1);
+    proxy.shutdown().await;
+    timeout(LIMIT, peer).await.unwrap().unwrap();
+    let rows: Vec<Value> = std::fs::read_to_string(directory.path().join("audit.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| crate::audit::parse_record(line).unwrap())
+        .collect();
+    crate::connection_events::tests::assert_pairs(&rows);
+    assert_eq!(
+        crate::connection_events::tests::connections(&rows, "proxy_to_upstream", "terminal").len(),
+        1
+    );
+    assert_eq!(runtime.audit.pending_count().unwrap(), 0);
 }

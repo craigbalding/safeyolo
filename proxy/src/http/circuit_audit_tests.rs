@@ -24,7 +24,7 @@ fn config(directory: &Path) -> Config {
     serde_json::from_value(json!({
         "listeners":[{"agent_id":"alice","socket_path":directory.join("alice.sock")},
                      {"agent_id":"bob","socket_path":directory.join("bob.sock")}],
-        "policy_file":policy,"data_dir":directory.join("data"),"readiness_file":directory.join("ready"),"audit_log_path":directory.join("audit.jsonl"),
+        "policy_file":policy,"data_dir":directory.join("data"),"readiness_file":directory.join("ready"),"audit_log_path":directory.join("audit.jsonl"),"audit_log_request_start":true,
         "flow_store_enabled":false,"flow_store_db_path":directory.join("flows.sqlite3"),
         "circuit_breaker_enabled":true,"circuit_state_file":"",
     })).unwrap()
@@ -362,6 +362,18 @@ async fn early_response_open_omits_unreached_source_correlation() {
     );
     assert_eq!(logger_stats(&runtime)["responses_total"], 1);
     let rows = records(directory.path());
+    let starts: Vec<_> = rows
+        .iter()
+        .filter(|row| row["event"] == "traffic.request")
+        .collect();
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0]["details"]["phase"], "start");
+    assert!(starts[0]["details"]["size"].is_null());
+    assert!(starts[0]["request_id"].is_string());
+    let rows: Vec<_> = rows
+        .iter()
+        .filter(|row| row["event"] != "traffic.request")
+        .collect();
     assert_eq!(rows.len(), 4);
     assert_eq!(rows[0]["event"], "ops.policy_reload");
     check_open(&rows[1], &address.ip().to_string());
