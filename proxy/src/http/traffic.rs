@@ -305,7 +305,7 @@ impl Traffic {
         // A persisted start replaces the ordinary request record, but the
         // completed-body hook still validates its size before metrics advance.
         if runtime.config.audit_log_request_start
-            && !hooks.exchange.quieted
+            && !hooks.exchange.quieted()
             && let Some(decoded_size) = decoded_size
             && let Err(error) = decoded_size()
         {
