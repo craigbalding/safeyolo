@@ -607,7 +607,7 @@ impl OpenSink {
         }
     }
 
-    fn close(&mut self) -> Result<()> {
+    fn close_file(&mut self) -> Result<()> {
         #[cfg(unix)]
         {
             self.file_inode = None;
@@ -622,7 +622,7 @@ impl OpenSink {
     }
 
     fn finish(&mut self) -> bool {
-        self.close().is_ok() && !self.close_failed
+        self.close_file().is_ok() && !self.close_failed
     }
 
     fn current_file(&self) -> bool {
@@ -652,7 +652,7 @@ impl OpenSink {
         if let Err(error) = self.write_batch(batch, durable, confirmed) {
             // A failed append must reopen and recover on its next batch.
             // Preserve a close failure even if stderr fallback succeeds.
-            let closed = self.close();
+            let closed = self.close_file();
             writeln!(
                 io::stderr().lock(),
                 "[safeyolo] audit writer flush failed ({} entries): {error}",
@@ -685,7 +685,7 @@ impl OpenSink {
         if self.file.is_some()
             && (!self.current_file() || BigInt::from(self.bytes_written) >= self.settings.max_bytes)
         {
-            self.close()?;
+            self.close_file()?;
         }
         if self.file.is_none() {
             recover_incomplete_tail(&self.path)?;
@@ -730,7 +730,7 @@ impl OpenSink {
             || written.is_err()
             || synced.is_err()
         {
-            self.close()?;
+            self.close_file()?;
         }
         written.and(synced)
     }
