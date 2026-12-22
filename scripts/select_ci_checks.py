@@ -859,7 +859,7 @@ def process_proof_reuse_change(old: dict, new: dict) -> bool:
             "REUSE": "${{ " + outputs + "[matrix.os == 'ubuntu-latest' && 'reuse_process_linux' || 'reuse_process_macos'] }}",
             "DEFERRED_VALIDATION": "${{ " + pending + " }}",
             "VALIDATION_JOB": "${{ matrix.os == 'ubuntu-latest' && 'process_linux' || 'process_macos' }}",
-            "BASE": "${{ github.event.pull_request.base.sha || github.event.before }}",
+            "BASE": "${{ needs.native-changes.outputs.comparison_base }}",
             "EXPECTED_HEAD": "${{ github.event.pull_request.head.sha || github.sha }}",
             "EVENT": "${{ github.event_name }}",
             "NATIVE_SELECTION": "${{ toJSON(needs.native-changes.outputs) }}",
@@ -1343,20 +1343,20 @@ def known_policy_proxy_dispatch_headers(before: dict, after: dict) -> bool:
     try:
         inputs = expected["on"]["workflow_dispatch"]["inputs"]
         if "policy_proxy_only" in inputs or inputs["source_revision"]["description"] != (
-            "Required full default-branch source SHA for packages_only"
+            "Required full source SHA for PR selection or packages_only"
         ):
             return False
         inputs["policy_proxy_only"] = {
             "description": "Build and verify only the Linux AMD64 policy proxy without the CLI renderer",
             "type": "boolean", "default": False,
         }
-        inputs["source_revision"]["description"] += " or policy_proxy_only"
-        scope = "${{ inputs.packages_only && inputs.package_architecture || '' }}"
+        inputs["source_revision"]["description"] = "Required full source SHA for PR selection, packages_only or policy_proxy_only"
+        scope = "${{ inputs.pull_request && github.sha || (inputs.packages_only && inputs.package_architecture || '') }}"
         group = expected["concurrency"]["group"]
         if not isinstance(group, str) or scope not in group:
             return False
         expected["concurrency"]["group"] = group.replace(
-            scope, "${{ inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '') }}",
+            scope, "${{ inputs.pull_request && github.sha || (inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '')) }}",
         )
     except (KeyError, TypeError):
         # A missing or differently shaped header is not this maintained change.
@@ -2039,6 +2039,108 @@ def macos_coord_fallback_matches(jobs: dict, *, reuse: bool) -> bool:
     }
 
 
+NATIVE_PR_SELECTION_STEP = {
+    "name": "Verify the selected PR and commit", "id": "selected-pr",
+    "if": "inputs.pull_request != ''",
+    "env": {
+        "GH_TOKEN": "${{ secrets.GITHUB_TOKEN }}",
+        "PR_NUMBER": "${{ inputs.pull_request }}",
+        "SOURCE_REVISION": "${{ inputs.source_revision }}",
+        "PACKAGES_ONLY": "${{ inputs.packages_only }}",
+        "POLICY_PROXY_ONLY": "${{ inputs.policy_proxy_only }}",
+    },
+    "run": r'''if [[ ! "$PR_NUMBER" =~ ^[1-9][0-9]*$ || ! "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ || "$SOURCE_REVISION" != "$GITHUB_SHA" ]]; then
+  echo '::error::Select a PR number and its full head SHA, and dispatch a ref at that commit.'
+  exit 1
+fi
+if [[ "$PACKAGES_ONLY" == true || "$POLICY_PROXY_ONLY" == true ]]; then
+  echo '::error::PR selection cannot be combined with a package or policy-only dispatch.'
+  exit 1
+fi
+pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '[.base.repo.full_name, .base.sha, .head.sha] | @tsv')
+IFS=$'\t' read -r repository base head <<< "$pr"
+if [[ "$repository" != "$GITHUB_REPOSITORY" || "$head" != "$SOURCE_REVISION" || ! "$base" =~ ^[0-9a-f]{40}$ ]]; then
+  echo '::error::The PR does not match the selected repository and commit. Read its current head and select it again.'
+  exit 1
+fi
+printf 'base=%s\n' "$base" >> "$GITHUB_OUTPUT"
+printf 'Selected PR #%s at `%s`, compared with `%s`.\n' "$PR_NUMBER" "$head" "$base" >> "$GITHUB_STEP_SUMMARY"
+''',
+}
+NATIVE_PR_WAIT_JOB = {
+    "name": "Native validation awaits selection",
+    "if": "github.event_name == 'pull_request'",
+    "runs-on": "ubuntu-latest",
+    "steps": [{
+        "name": "Show how to select this commit",
+        "env": {
+            "PR_NUMBER": "${{ github.event.pull_request.number }}",
+            "EXPECTED_HEAD": "${{ github.event.pull_request.head.sha }}",
+            "PR_BRANCH": "${{ github.event.pull_request.head.ref }}",
+        },
+        "run": r'''{
+  printf 'Long native validation awaits selection for PR #%s at `%s`.\n\n' "$PR_NUMBER" "$EXPECTED_HEAD"
+  echo 'Run affected local checks first. A maintainer can then select this exact head:'
+  echo '```sh'
+  printf 'gh workflow run proxy-rust.yml --ref %q -f pull_request=%q -f source_revision=%q\n' "$PR_BRANCH" "$PR_NUMBER" "$EXPECTED_HEAD"
+  echo '```'
+  echo 'The dispatch ref must contain this exact commit in this repository. A later push needs a new selection.'
+  echo 'Ordinary required PR checks still apply. This notice does not establish native validation.'
+} >> "$GITHUB_STEP_SUMMARY"
+''',
+    }],
+}
+
+
+def selected_native_pr_workflow(workflow: dict) -> dict:
+    """Recognize the exact admission change without changing build recipes."""
+    workflow = copy.deepcopy(workflow)
+    inputs = workflow["on"]["workflow_dispatch"]["inputs"]
+    inputs["pull_request"] = {"description": "PR number to validate at source_revision after affected local checks pass", "type": "string"}
+    inputs["source_revision"]["description"] = "Required full source SHA for PR selection, packages_only or policy_proxy_only"
+    concurrency = workflow["concurrency"]
+    concurrency["group"] = concurrency["group"].replace(
+        "${{ inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '') }}",
+        "${{ inputs.pull_request && github.sha || (inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '')) }}",
+    )
+    jobs = workflow["jobs"]
+    jobs["await-selection"] = copy.deepcopy(NATIVE_PR_WAIT_JOB)
+    for job in jobs.values():
+        if "if" in job:
+            job["if"] = job["if"].replace(
+                "(github.event_name == 'pull_request' && github.event.action != 'ready_for_review')",
+                "(github.event_name == 'workflow_dispatch' && inputs.pull_request != '')",
+            )
+    for key in ("package-inputs", "guest-inputs", "contracts"):
+        jobs[key]["if"] = jobs[key]["if"].replace("!inputs.policy_proxy_only", "!inputs.policy_proxy_only && !inputs.pull_request")
+    jobs["host-executor"]["if"] = jobs["host-executor"]["if"].replace(
+        "github.event_name == 'workflow_dispatch'", "(github.event_name == 'workflow_dispatch' && !inputs.pull_request)",
+    )
+    selection = jobs["native-changes"]
+    selection["if"] = "github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.policy_proxy_only || inputs.pull_request != ''))"
+    selection["outputs"]["comparison_base"] = "${{ steps.selected-pr.outputs.base || github.event.pull_request.base.sha || github.event.before }}"
+    selection["steps"].insert(2, copy.deepcopy(NATIVE_PR_SELECTION_STEP))
+    steps = {step.get("id"): step for step in selection["steps"]}
+    steps["classify-trusted"]["if"] = "github.event_name == 'pull_request' || inputs.pull_request != ''"
+    steps["classify-trusted"]["env"]["HEAD"] = "${{ github.event.pull_request.head.sha || github.sha }}"
+    for key in ("workflow-parser", "pr-validation"):
+        steps[key]["if"] = "github.event_name != 'workflow_dispatch' || inputs.pull_request != ''"
+    for key in ("workflow-parser", "changes"):
+        steps[key]["env"]["EVENT"] = "${{ inputs.pull_request && 'pull_request' || github.event_name }}"
+    for key in ("classify-trusted", "workflow-parser", "changes", "pr-validation"):
+        steps[key]["env"]["BASE"] = "${{ steps.selected-pr.outputs.base || github.event.pull_request.base.sha || github.event.before }}"
+    steps["pr-validation"]["env"]["PR_NUMBER"] = "${{ inputs.pull_request || github.event.pull_request.number }}"
+    proofs = {key: {step.get("id"): step for step in jobs[key]["steps"]}["proof"]
+              for key in ("native-process-contracts", "policy-control", "project-contracts")}
+    for step in proofs.values():
+        step["env"]["BASE"] = "${{ needs.native-changes.outputs.comparison_base }}"
+    proofs["policy-control"]["if"] = "github.event_name != 'workflow_dispatch' || inputs.pull_request != ''"
+    relay = {step.get("name"): step for step in jobs["focused-pr-installed-contracts"]["steps"]}["Verify stock installed Linux guest proxy relay"]
+    relay["if"] = "inputs.pull_request != '' && needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.guest == 'true'"
+    relay["env"]["RELAY_BASE"] = "${{ needs.native-changes.outputs.comparison_base }}"
+    return workflow
+
+
 def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
     """Exercise changed consumers; shared setup keeps full native qualification."""
     if event == "pull_request":
@@ -2046,6 +2148,11 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
     workflows = [read_native_workflow(revision, ".github/workflows/proxy-rust.yml") for revision in (base, head)]
     full = dict.fromkeys(FULL_NATIVE_CHECKS, True)
     before, after = workflows
+    # Admission and exact-commit selection run in the general workflow tests.
+    # Normalize only this known change; recipe changes still select their jobs.
+    dispatch_inputs = [workflow.get("on", workflow.get(True, {})).get("workflow_dispatch", {}).get("inputs", {}) for workflow in workflows]
+    if "pull_request" in dispatch_inputs[1] and "pull_request" not in dispatch_inputs[0]:
+        before = selected_native_pr_workflow(before)
     unshared = linux_job_without_shared_coord(before["jobs"], after["jobs"])
     if unshared is not None:
         after = after | {"jobs": after["jobs"] | unshared}

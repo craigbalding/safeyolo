@@ -331,7 +331,30 @@ artifact records and discovered test names before execution. The pinned NATS
 TLS case keeps its explicit ignored-test run. Scheduled and release selections
 retain the complete workspace tests and platform checks.
 
-An isolated `proxy/src/policy/budgets.rs` or `evaluation.rs` edit runs the
+Ordinary pull-request (PR) pushes run the existing required checks. The native
+workflow shows **Native validation awaits selection**. Opening a PR, pushing
+another commit or marking it ready does not start a long native run.
+
+Run the affected checks locally before selecting hosted native validation.
+From a developer checkout with authenticated `gh` and Actions write access,
+read the PR number and current head. Dispatch `proxy-rust.yml` on a repository
+branch or tag at that exact commit. For example, for PR 123 on `feature/example`:
+
+```sh
+head=$(gh pr view 123 --json headRefOid --jq .headRefOid)
+gh workflow run proxy-rust.yml --ref feature/example \
+  -f pull_request=123 -f source_revision="$head"
+```
+
+The dispatch checks the current PR head before it runs the existing native
+selectors. A stale selection fails with instructions to read and select the
+current head. For a fork, a maintainer must first put the selected commit on a
+branch or tag in this repository. Do not combine PR selection with package or
+policy-only dispatch. Results stay bound to the selected commit. A later push
+keeps its required checks and needs a new native selection. Existing proof
+reuse still requires matching build, test and comparison inputs.
+
+An isolated `proxy/src/policy/budgets.rs` or `evaluation.rs` edit selects the
 policy component's private tests, builds only the production proxy, and runs
 the Agent API and CONNECT budget contracts. It does not compile the proxy's
 unit-test executable, Coord, the guest command or guest packages.
@@ -362,7 +385,7 @@ classification before execution.
 Affected budget and direct MCP tests still run when shared code requires that
 wider build. They use its matching executables. Coord changes also retain the
 applicable macOS checks. Scheduled
-and manual integration runs keep the full contract coverage. A Linux guest
+and manual integration runs without PR selection keep the full contract coverage. A Linux guest
 Coord build can use `scripts/build_guest_command.sh --coord-only`. Coord test-only
 edits keep the host wire and supervision tests without preparing musl or building
 guest Coord. Coord source and manifest edits retain that guest build. The guest

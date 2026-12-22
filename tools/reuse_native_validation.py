@@ -276,7 +276,7 @@ def same_comparison(context: dict, jobs: list[dict], run: dict, cutoff: str, pr_
     if missing:
         capture("git", "fetch", "--no-tags", "origin", *missing)
     effective_base = capture("git", "merge-base", original_base, run["head_sha"]).decode().strip()
-    if context.get("event", "push") == "pull_request":
+    if context.get("event", "push") in {"pull_request", "workflow_dispatch"}:
         return effective_base == capture("git", "merge-base", context["base"], context["head"]).decode().strip()
     if capture("git", "rev-parse", f"{pr_head}^{{tree}}") != capture("git", "rev-parse", "HEAD^{tree}"):
         return False
@@ -444,7 +444,7 @@ def reusable_validation(
             or current["head_repository"]["full_name"] != REPOSITORY
             or current["run_attempt"] != int(context["attempt"])):
         return {}, {}
-    if event == "pull_request":
+    if event == "pull_request" or (event == "workflow_dispatch" and workflow == HOST_WORKFLOW):
         pr = gh(f"pulls/{context['pr_number']}")
         if (pr["head"]["sha"] != context["head"] or pr["base"]["ref"] != context["branch"]
                 or pr["head"]["repo"]["full_name"] != REPOSITORY or pr["base"]["repo"]["full_name"] != REPOSITORY):
@@ -461,8 +461,12 @@ def reusable_validation(
         candidates = [deferred]
     else:
         scope = f"branch={quote(pr['head']['ref'], safe='')}"
-        runs = gh(f"actions/workflows/{workflow.rsplit('/', 1)[-1]}/runs?event=pull_request&{scope}&per_page=10")
-        candidates = runs["workflow_runs"][:10]
+        candidates = []
+        events = ("pull_request", "workflow_dispatch") if workflow == HOST_WORKFLOW else ("pull_request",)
+        for candidate_event in events:
+            runs = gh(f"actions/workflows/{workflow.rsplit('/', 1)[-1]}/runs?event={candidate_event}&{scope}&per_page=10")
+            candidates.extend(runs["workflow_runs"][:10])
+        candidates.sort(key=lambda run: run["id"], reverse=True)
     return reuse_matching_attempts(context, selection, current, pr, candidates, platforms, deferred_platform)
 
 
@@ -490,7 +494,7 @@ def reuse_matching_attempts(context: dict, selection: dict, current: dict, pr: d
             return {}, {}
         eligible = {platform for platform in platforms - result.keys() if same_proof_inputs(context, run, platform)}
         proved, waiting = validation_results(jobs, selection, cutoff, run, eligible)
-        if event == "pull_request" or run["head_sha"] != pr["head"]["sha"]:
+        if event != "push" or run["head_sha"] != pr["head"]["sha"]:
             # A correction does not wait for an older head. Only an already
             # successful job can replace its current proof.
             waiting = {}
@@ -505,11 +509,19 @@ def reuse_matching_attempts(context: dict, selection: dict, current: dict, pr: d
 
 
 def matching_attempt(current: dict, run: dict, candidate: dict, pr: dict) -> bool:
-    if (run["event"] != "pull_request" or run["path"] != current["path"]
+    events = {"pull_request", "workflow_dispatch"} if current["path"] == HOST_WORKFLOW else {"pull_request"}
+    if (run["event"] not in events or run["path"] != current["path"]
             or run["workflow_id"] != current["workflow_id"] or run["head_repository"]["full_name"] != REPOSITORY
             or run["run_attempt"] != candidate["run_attempt"] or run["id"] != candidate["id"]):
         return False
-    if current["event"] == "pull_request":
+    if run["event"] == "workflow_dispatch":
+        # A dispatch has no pull_requests envelope. Bind it through GitHub's
+        # commit association; same_comparison also requires its PR selector log.
+        associated = gh(f"commits/{run['head_sha']}/pulls?per_page=100")
+        return any(item["number"] == pr["number"]
+                   and item["base"]["repo"]["full_name"] == REPOSITORY
+                   and item["base"]["ref"] == pr["base"]["ref"] for item in associated)
+    if current["event"] in {"pull_request", "workflow_dispatch"}:
         return (run["head_branch"] == pr["head"]["ref"]
                 and [item["number"] for item in run["pull_requests"]] == [pr["number"]])
     if run["head_sha"] == pr["head"]["sha"]:

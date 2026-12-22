@@ -454,12 +454,16 @@ def native_producers(native, event, selector_failed=False, *, recheck_result="sk
                      macos_result="skipped", macos_coord_proof="", recheck_macos_coord="", head="candidate-head",
                      policy_proxy=False, include_linux_lanes=False, include_macos_lanes=False, build_result="success",
                      accounting_build_result=None):
+    # PR comparisons reach native jobs only after explicit head selection.
+    selected_pr = event == "pull_request" and action != "ready_for_review"
+    if selected_pr:
+        event = "workflow_dispatch"
     admitted = []
     jobs = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]
     native = native_schedule_outputs(native)
     rechecks = dict.fromkeys(("recheck-ubuntu", "recheck-macos"), (recheck_result, recheck_reuse)) | (rechecks or {})
     for name, job in jobs.items():
-        if name == "native-changes":
+        if name in {"native-changes", "await-selection"}:
             continue
         if not include_linux_lanes and name in select_ci_checks.LINUX_VALIDATION_LANE_JOBS:
             continue
@@ -494,6 +498,8 @@ def native_producers(native, event, selector_failed=False, *, recheck_result="sk
         condition = condition.replace("github.event_name", repr(event)).replace("github.event.action", repr(action))
         condition = condition.replace("!inputs.packages_only", "True")
         condition = condition.replace("!inputs.policy_proxy_only", repr(not policy_proxy))
+        condition = condition.replace("!inputs.pull_request", repr(not selected_pr))
+        condition = condition.replace("inputs.pull_request", repr("123" if selected_pr else ""))
         if eval("(" + condition.replace("&&", "and").replace("||", "or") + ")", {"__builtins__": {}}, {}):
             admitted.append(name)
     return admitted
@@ -535,7 +541,7 @@ def test_policy_proxy_dispatch_selects_only_the_existing_verified_producer(
     assert selected == {"policy": "true", "policy_tests": "true"}
     assert native_producers(selected, "workflow_dispatch", policy_proxy=True) == ["policy-control"]
     for skipped in ("workflow-parser", "pr-validation"):
-        assert next(step for step in selector["steps"] if step.get("id") == skipped)["if"] == "github.event_name != 'workflow_dispatch'"
+        assert next(step for step in selector["steps"] if step.get("id") == skipped)["if"] == "github.event_name != 'workflow_dispatch' || inputs.pull_request != ''"
 
 
 def coord_runners(native, event, **primary):
@@ -1614,10 +1620,10 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
     if change.startswith("policy-dispatch"):
         inputs = workflow[True]["workflow_dispatch"]["inputs"]
         inputs.pop("policy_proxy_only")
-        inputs["source_revision"]["description"] = "Required full default-branch source SHA for packages_only"
+        inputs["source_revision"]["description"] = "Required full source SHA for PR selection or packages_only"
         workflow["concurrency"]["group"] = workflow["concurrency"]["group"].replace(
-            "${{ inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '') }}",
-            "${{ inputs.packages_only && inputs.package_architecture || '' }}",
+            "${{ inputs.pull_request && github.sha || (inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '')) }}",
+            "${{ inputs.pull_request && github.sha || (inputs.packages_only && inputs.package_architecture || '') }}",
         )
         job = workflow["jobs"]["host-executor"]
         job["if"] = job["if"].replace(" && !inputs.policy_proxy_only", "")
@@ -3814,7 +3820,8 @@ def test_policy_builds_for_changed_inputs_or_an_explicit_production_request(even
                 condition = condition.replace(f"steps.{key}.outputs.{name}", repr(value))
             if "outcome" in settings:
                 condition = condition.replace(f"steps.{key}.outcome", repr(settings["outcome"]))
-        condition = condition.replace("github.event_name", repr(event))
+        condition = condition.replace("github.event_name", repr("workflow_dispatch" if event == "pull_request" else event))
+        condition = condition.replace("inputs.pull_request", repr("123" if event == "pull_request" else ""))
         condition = condition.replace("!inputs.policy_proxy_only", repr(not policy_proxy)).replace("inputs.policy_proxy_only", repr(policy_proxy))
         condition = condition.replace("github.ref_name", "'master'").replace("github.event.repository.default_branch", "'master'")
         for key in ("PROCESS_TESTS", "HOST_TESTS", "HOST_JOURNEY_TESTS", "DESKTOP_TESTS"):

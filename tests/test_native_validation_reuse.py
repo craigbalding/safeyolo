@@ -157,6 +157,7 @@ def push(tmp_path):
         "actions/workflows/proxy-rust.yml/runs?event=pull_request&branch=feature%2Fproof&per_page=10": {
             "workflow_runs": [prior]
         },
+        "actions/workflows/proxy-rust.yml/runs?event=workflow_dispatch&branch=feature%2Fproof&per_page=10": {"workflow_runs": []},
         "actions/runs/20/attempts/2": prior,
         "actions/runs/20/attempts/2/jobs?per_page=100": [{"jobs": jobs}],
     }
@@ -307,7 +308,7 @@ def test_unproved_validation_keeps_normal_jobs(push, case):
     elif case == "workflow-id":
         prior["workflow_id"] = 31
     elif case == "event":
-        prior["event"] = "workflow_dispatch"
+        prior["event"] = "schedule"
     elif case == "run-head":
         prior["head_sha"] = "e" * 40
     elif case == "run-repository":
@@ -516,7 +517,7 @@ def test_reuse_wiring_keeps_producers_and_unknown_diff_refusal():
     reuse_step = next(step for step in steps if step.get("id") == "pr-validation")
     comparison = next(step for step in steps if step.get("id") == "changes")
     assert steps.index(comparison) < steps.index(reuse_step)
-    assert reuse_step["if"] == "github.event_name != 'workflow_dispatch'"
+    assert reuse_step["if"] == "github.event_name != 'workflow_dispatch' || inputs.pull_request != ''"
     assert reuse_step["env"]["EVENT"] == "${{ github.event_name }}"
     assert reuse_step["env"]["EXPECTED_HEAD"] == "${{ github.event.pull_request.head.sha || github.sha }}"
     assert not reuse_step.get("continue-on-error")
@@ -1090,3 +1091,46 @@ def test_general_reuse_cannot_substitute_an_unrelated_successful_suite(group):
     assert not reuse.matching_witness_selection([job], {"quick_addons": "true"}, "general")
     for other in {"package_tests", "harness_tests", "workflow_tests"} - {group}:
         assert not reuse.matching_witness_selection([job], {other: "true"}, "general")
+
+
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
+@pytest.mark.parametrize("defect", [None, "wrong-pr", "missing-selector"])
+def test_selected_dispatch_proof_reuses_only_equivalent_commit_inputs(push, event, defect):
+    prior, pr, current = push["prior"], push["pr"], push["current"]
+    prior["event"] = "workflow_dispatch"
+    push["routes"]["actions/workflows/proxy-rust.yml/runs?event=pull_request&branch=feature%2Fproof&per_page=10"]["workflow_runs"] = []
+    push["routes"]["actions/workflows/proxy-rust.yml/runs?event=workflow_dispatch&branch=feature%2Fproof&per_page=10"]["workflow_runs"] = [prior]
+    association = copy.deepcopy(pr)
+    if defect == "wrong-pr":
+        association["number"] += 1
+    push["routes"][f"commits/{prior['head_sha']}/pulls?per_page=100"] = [association]
+    if defect == "missing-selector":
+        push["routes"]["actions/jobs/40/logs"] = push["routes"]["actions/jobs/40/logs"].replace("EVENT: pull_request", "EVENT: workflow_dispatch")
+    if event == "workflow_dispatch":
+        current.update(event=event, head_sha=pr["head"]["sha"], head_branch="feature/proof", created_at="2026-12-11T00:03:00Z")
+        push["environment"].update(EVENT=event, PR_NUMBER=str(pr["number"]), GITHUB_SHA=current["head_sha"])
+        push["git"]("update-ref", "HEAD", current["head_sha"])
+        push["routes"][f"pulls/{pr['number']}"] = pr
+    selected, result = push["run"]()
+    assert (selected["reuse_linux"] == "true") == (defect is None), result.stdout
+    assert not any(key.startswith("pending_") for key in selected)
+
+
+@pytest.mark.parametrize("changed", ["tests/test_ci_selection.py", "control.rs"])
+def test_later_selected_head_reuses_only_unchanged_native_inputs(push, changed):
+    prior, pr, current = push["prior"], push["pr"], push["current"]
+    push["git"]("update-ref", "HEAD", prior["head_sha"])
+    source = Path(push["git"]("rev-parse", "--show-toplevel"))
+    path = source / changed
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("changed comparison input\n")
+    push["git"]("add", ".")
+    push["git"]("commit", "-qm", "later PR head")
+    pr["head"]["sha"] = push["git"]("rev-parse", "HEAD")
+    current.update(event="workflow_dispatch", head_sha=pr["head"]["sha"], head_branch="feature/proof", created_at="2026-12-11T00:03:00Z")
+    prior["pull_requests"] = [{"number": pr["number"]}]
+    push["routes"][f"pulls/{pr['number']}"] = pr
+    push["environment"].update(EVENT="workflow_dispatch", PR_NUMBER=str(pr["number"]), GITHUB_SHA=current["head_sha"])
+    selected, result = push["run"]()
+    assert (selected["reuse_linux"] == "true") == changed.startswith("tests/"), result.stdout
+    assert not any(key.startswith("pending_") for key in selected)
