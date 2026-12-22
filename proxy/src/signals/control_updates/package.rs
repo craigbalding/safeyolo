@@ -262,13 +262,15 @@ fn without_nulls(value: &mut Value) {
         _ => {}
     }
 }
-fn item(value: &impl Serialize) -> Result<toml_edit::Item, Error> {
+fn set_entry(
+    document: &mut toml_edit::DocumentMut,
+    path: &[&str],
+    value: &impl Serialize,
+) -> Result<(), Error> {
     let mut value = serde_json::to_value(value)?;
     without_nulls(&mut value);
-    Ok(toml_edit::Item::Value(
-        crate::admin_api::json_toml_value(&value)
-            .map_err(|_| "native update cannot be represented as TOML")?,
-    ))
+    crate::policy::toml_format::set_json_table_entry(document, path, &value)
+        .map_err(|()| "native update cannot be represented as TOML".into())
 }
 pub(super) fn materialize(
     root: &Path,
@@ -316,7 +318,7 @@ pub(super) fn materialize(
             .parent()
             .unwrap()
             .join(&*spec);
-        document["checks"][name] = item(check)?;
+        set_entry(&mut document, &["checks", name], check)?;
     }
     if original["route_challenges"].get(name_).is_some() && previous.is_null() {
         return Err("update would replace an independently owned challenge".into());
@@ -328,7 +330,7 @@ pub(super) fn materialize(
         .unwrap_or(0)
         .checked_add(1)
         .ok_or("control update activation generation exhausted")?;
-    document["route_challenges"][name_] = item(&challenge)?;
+    set_entry(&mut document, &["route_challenges", name_], &challenge)?;
     let receipt = json!({"sha256":target.sha256,"publisher":target.bundle.publisher,"revision":target.bundle.revision,
         "generation":challenge.generation,
         "previous":if previous["sha256"].is_string(){previous["sha256"].clone()}else{target.bundle.previous.clone().map(Value::String).unwrap_or(Value::Null)},

@@ -634,11 +634,15 @@ pub(crate) async fn command(config_path: &Path, args: &[String]) -> Result<i32, 
                 config.paused = operation == "pause";
                 config
             };
-            let mut document: toml_edit::DocumentMut = std::fs::read_to_string(&path)?.parse()?;
-            document["jobs"][name] = toml_edit::Item::Value(crate::admin_api::json_toml_value(&serde_json::to_value(&config)?)
-                .map_err(|_| "job schedule cannot be represented in TOML")?);
-            crate::policy::Policy::from_native_path(&path)?.reload_native_source(&document.to_string(), &path)?;
-            crate::coord_supervisor::atomic_write(&path, document.to_string().as_bytes(), 0o600)?;
+            let (mut document, context) =
+                crate::policy::parse_toml_for_edit(&std::fs::read_to_string(&path)?)?;
+            let json = serde_json::to_value(&config)?;
+            crate::policy::toml_format::set_json_table_entry(&mut document, &["jobs", name], &json)
+                .map_err(|()| "job schedule cannot be represented in TOML")?;
+            let rendered =
+                crate::policy::restore_large_toml_integers(&document.to_string(), &context);
+            crate::policy::Policy::from_native_path(&path)?.reload_native_source(&rendered, &path)?;
+            crate::coord_supervisor::atomic_write(&path, rendered.as_bytes(), 0o600)?;
             json!({"name":name,"saved_configuration":config,"activation":"Saved. The running proxy reconciles native NATS schedules; status reports adoption or validation errors. Pause disables future runs. Active jobs retain their captured limits."})
         };
         if crate::operator_output::json_requested() {

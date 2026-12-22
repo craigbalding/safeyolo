@@ -69,23 +69,22 @@ async fn synchronous_audit_submission_failure_commits_mutations_then_closes_conn
                 let source = std::fs::read_to_string(policy_path).unwrap();
                 let document: toml_edit::DocumentMut = source.parse().unwrap();
                 assert_eq!(document["budget"].as_integer(), Some(17));
-                let permissions = document["permissions"].as_array().unwrap();
+                let permissions = document["permissions"].as_array_of_tables().unwrap();
                 assert_eq!(permissions.len(), 1);
-                let permission = permissions.get(0).unwrap().as_inline_table().unwrap();
+                let permission = permissions.get(0).unwrap();
                 assert_eq!(
-                    permission.get("action").and_then(toml_edit::Value::as_str),
+                    permission.get("action").and_then(toml_edit::Item::as_str),
                     Some("network:request")
                 );
                 assert_eq!(
-                    permission
-                        .get("resource")
-                        .and_then(toml_edit::Value::as_str),
+                    permission.get("resource").and_then(toml_edit::Item::as_str),
                     Some("replacement.example")
                 );
                 assert_eq!(
-                    permission.get("effect").and_then(toml_edit::Value::as_str),
+                    permission.get("effect").and_then(toml_edit::Item::as_str),
                     Some("allow")
                 );
+                assert!(source.contains("[[permissions]]"), "{source}");
                 assert!(!source.contains("resource = \"*\""));
             }
             "mode" => assert!(
@@ -262,4 +261,88 @@ async fn raw_admin_request(port: u16, method: &str, path: &str, body: &[u8]) -> 
         .unwrap()
         .unwrap();
     response
+}
+
+#[tokio::test]
+async fn put_baseline_preserves_operator_comments_and_multiline_tables_and_rejects_invalid_updates()
+{
+    let directory = TempDir::new().unwrap();
+    let cfg = config(directory.path());
+    let policy_path = cfg.policy_file.as_ref().unwrap();
+    let commented_policy = r#"# SafeYOLO operator policy
+version = "2.0"
+# Global request budget
+budget = 12000 # operator cap
+
+# Host rules
+[hosts]
+"*" = { egress = "allow", rate = 600 }
+# OpenAI rule
+"api.openai.com" = { allow = ["openai:*"] }
+
+# Baseline permission
+[[permissions]]
+action = "network:request"
+resource = "*"
+effect = "allow"
+"#;
+    fs::write(policy_path, commented_policy).unwrap();
+
+    let proxy = Proxy::start(cfg.clone()).await.unwrap();
+    let port = proxy.admin.as_ref().unwrap().address().port();
+
+    // 1. Valid baseline update preserves comments, compact host rows, and multi-line sections.
+    let body = serde_json::to_vec(&json!({
+        "policy": {
+            "version": "2.0",
+            "budget": 9000,
+            "hosts": {
+                "*": { "egress": "allow", "rate": 600 },
+                "api.openai.com": { "allow": ["openai:*"], "rate": 300 },
+                "api.anthropic.com": { "allow": ["anthropic:*"] }
+            },
+            "permissions": [
+                { "action": "network:request", "resource": "api.openai.com", "effect": "allow" }
+            ]
+        }
+    }))
+    .unwrap();
+    let response = raw_admin_request(port, "PUT", "/admin/policy/baseline", &body).await;
+    let response_text = String::from_utf8_lossy(&response);
+    assert!(
+        response_text.starts_with("HTTP/1.1 200 "),
+        "expected 200 OK, got:\n{response_text}"
+    );
+    let saved = fs::read_to_string(policy_path).unwrap();
+    assert!(saved.contains("# SafeYOLO operator policy"), "{saved}");
+    assert!(saved.contains("# Global request budget"), "{saved}");
+    assert!(saved.contains("budget = 9000 # operator cap"), "{saved}");
+    assert!(saved.contains("# Host rules\n[hosts]"), "{saved}");
+    assert!(saved.contains("# OpenAI rule"), "{saved}");
+    assert!(
+        saved.contains("# Baseline permission\n[[permissions]]"),
+        "{saved}"
+    );
+    assert!(!saved.contains("hosts = {"), "{saved}");
+    assert!(!saved.contains("permissions = ["), "{saved}");
+    assert!(saved.contains("[hosts.\"api.anthropic.com\"]"), "{saved}");
+
+    // 2. Invalid baseline updates (TOML-incompatible null or invalid schema) are rejected
+    //    with 400 and leave policy.toml untouched on disk.
+    for bad_payload in [
+        json!({ "policy": { "version": "2.0", "budget": null } }),
+        json!({ "policy": { "version": "2.0", "permissions": [{ "action": "network:request", "resource": "*", "effect": "bogus" }] } }),
+    ] {
+        let bad_body = serde_json::to_vec(&bad_payload).unwrap();
+        let bad_response =
+            raw_admin_request(port, "PUT", "/admin/policy/baseline", &bad_body).await;
+        let bad_text = String::from_utf8_lossy(&bad_response);
+        assert!(
+            bad_text.starts_with("HTTP/1.1 400 "),
+            "expected 400 Bad Request for {bad_payload}, got:\n{bad_text}"
+        );
+        assert_eq!(fs::read_to_string(policy_path).unwrap(), saved);
+    }
+
+    proxy.shutdown().await;
 }
