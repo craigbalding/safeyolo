@@ -442,8 +442,8 @@ This establishes the provider defect without excluding further Docker defects.
 
 The current [runtime builder](../../scripts/build_runsc.sh) applies
 [`portforward.patch`](../../scripts/gvisor/portforward.patch) and
-[`host-uds-paths.patch`](../../scripts/gvisor/host-uds-paths.patch) to gVisor `release-20261109.0` at
-`a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9`. The upstream release includes the
+[`host-uds-paths.patch`](../../scripts/gvisor/host-uds-paths.patch) to gVisor `release-20261222.0` at
+`ad09b3fb59c2dfa9574bed3ca29a35f730816a5e`. The upstream release includes the
 nofollow fix. The portforward patch keeps the reverse copy alive after
 orderly EOF and cancels both copies on a real error or shutdown. Its focused upstream
 tests include response after EOF in either direction, buffered final bytes,
@@ -494,7 +494,7 @@ commands from `scripts/build_runsc.sh`. Keep its architecture configuration,
 `runsc`, `gvisor-bin/gvisor_sentry`, `gvisor-bin/gvisor-sentry-prewarmer` and
 `gvisor-bin/runsc-fd-parking` and `gvisor-bin/gvisor-proc-umounter` from that build.
 
-The runtime version marker is `release-20261109.0-safeyolo.1`. Record the actual
+The runtime version marker is `release-20261222.0-safeyolo.1`. Record the actual
 SafeYOLO source, both patch inputs and all five output hashes; the version string alone does not establish
 the patch inputs or executing bytes. Acquisition binds both patches and the
 builder in one aggregate cache digest. Do not relabel an unmodified runtime as

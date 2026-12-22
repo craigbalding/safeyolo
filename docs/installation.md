@@ -470,7 +470,7 @@ and guest inputs.
 
 An installed Linux package can use the preceding bundled gVisor
 `release-20261005.0-safeyolo.2` pin. A newly selected bundle must use
-`release-20261109.0-safeyolo.1`. Upgrade validates each package against its exact
+`release-20261222.0-safeyolo.1`. Upgrade validates each package against its exact
 runtime pin and source. Rollback validates the
 retained previous package against its own pin before selecting the complete
 prior pair. Both packages require the complete checksummed runtime payload.
@@ -622,7 +622,7 @@ Alpine host qualification is separate from the accepted Alpine guest images.
 ## Linux host preparation in new source bundles
 
 The Linux host-package producer selects the required patched
-gVisor `release-20261109.0-safeyolo.1` payload for the bundle's architecture.
+gVisor `release-20261222.0-safeyolo.1` payload for the bundle's architecture.
 The installer checks the required files' checksums, architecture, executable
 permissions and runtime version. It uses that private runtime;
 it does not replace a system `runsc` or add a package repository.

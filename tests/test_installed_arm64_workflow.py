@@ -168,8 +168,8 @@ def runsc_inputs(tmp_path):
 
 
 @pytest.mark.parametrize("architecture,machine,bazel_architecture,bazel_sha256", [
-    ("arm64", "aarch64", "arm64", "10ba9cb76d4ee748d274dcc2981992bb12b74a203dc41a9c2eceeb8f29359366"),
-    ("amd64", "x86_64", "x86_64", "7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c"),
+    ("arm64", "aarch64", "arm64", "41349440c343005f0531ad128df3d3da58e39d5b50bda3eb495e186c2e0bd23b"),
+    ("amd64", "x86_64", "x86_64", "24f30faa845410547a4fdeaa8d083e2eb9e95438b996ca76a0102ff8ef171334"),
     ("arm64", "x86_64", None, None), ("amd64", "aarch64", None, None),
     ("unknown", "x86_64", None, None),
 ])
@@ -317,16 +317,16 @@ def test_runsc_acquisition_failure_retains_download_diagnostic_and_acquired_inpu
     work = Path(env["RUNSC_WORK"])
     source = work / "source"
     source.mkdir()
-    for name, content in {".bazelversion": "9.3.1\n", "go.mod": "go 1.27.3\n",
+    for name, content in {".bazelversion": "9.3.3\n", "go.mod": "go 1.27.4\n",
                           ".bazelrc": "controlled config\n", "MODULE.bazel": "controlled module\n", "go.sum": "controlled sum\n"}.items():
         (source / name).write_text(content)
-    (tmp_path / "tools/git").write_text('#!/bin/sh\n[ "$3" != rev-parse ] || echo a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9\nexit 0\n')
+    (tmp_path / "tools/git").write_text('#!/bin/sh\n[ "$3" != rev-parse ] || echo ad09b3fb59c2dfa9574bed3ca29a35f730816a5e\nexit 0\n')
     curl = tmp_path / "tools/curl"
     curl.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > download-args\nprintf partial > "$RUNSC_WORK/tools/bazel"\necho "controlled acquisition failure" >&2\nexit 22\n')
     curl.chmod(0o755)
     result = execute("Acquire the pinned upstream source and compiler", tmp_path, env, RUNSC_JOB)
     assert result.returncode == 22, result.stdout + result.stderr
-    assert "bazel-9.3.1-linux-x86_64" in (tmp_path / "download-args").read_text()
+    assert "bazel-9.3.3-linux-x86_64" in (tmp_path / "download-args").read_text()
     assert "controlled acquisition failure" in (work / "reports/inputs.log").read_text()
     for name in (".bazelversion", ".bazelrc", "MODULE.bazel", "go.mod", "go.sum"):
         assert (work / "reports" / name).read_bytes() == (source / name).read_bytes()

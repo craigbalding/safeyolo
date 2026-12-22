@@ -7,8 +7,8 @@ source "$script_dir/native_package.sh"
 upstream=$(cd -- "$1" && pwd)
 mkdir -p "$(dirname -- "$2")"
 output=$(cd -- "$(dirname -- "$2")" && pwd)/$(basename -- "$2")
-revision=a0e6be6fb5e03d8ebea13592f36a097c7e9a41b9
-version=release-20261109.0-safeyolo.1
+revision=ad09b3fb59c2dfa9574bed3ca29a35f730816a5e
+version=release-20261222.0-safeyolo.1
 platform=$(host_platform)
 case "$platform" in
   linux-amd64) configuration=x86_64;;

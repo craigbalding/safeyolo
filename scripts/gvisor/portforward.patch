@@ -1,8 +1,8 @@
 diff --git a/runsc/boot/portforward/BUILD b/runsc/boot/portforward/BUILD
-index 1c82e09..84ad08e 100644
+index 44ae838..97a6c00 100644
 --- a/runsc/boot/portforward/BUILD
 +++ b/runsc/boot/portforward/BUILD
-@@ -37,6 +37,7 @@ go_library(
+@@ -38,6 +38,7 @@ go_library(
  go_test(
      name = "portforward_test",
      srcs = [
@@ -10,27 +10,19 @@ index 1c82e09..84ad08e 100644
          "portforward_fd_rw_test.go",
          "portforward_hostinet_test.go",
          "portforward_netstack_test.go",
-@@ -58,5 +59,6 @@ go_test(
-         "//pkg/usermem",
-         "//pkg/waiter",
-         "@org_golang_x_sync//errgroup:go_default_library",
-+        "@org_golang_x_sys//unix:go_default_library",
-     ],
- )
 diff --git a/runsc/boot/portforward/portforward.go b/runsc/boot/portforward/portforward.go
-index 0170ddd..98276a6 100644
+index 8a2f9d1..b5a436d 100644
 --- a/runsc/boot/portforward/portforward.go
 +++ b/runsc/boot/portforward/portforward.go
-@@ -16,13 +16,17 @@
+@@ -16,6 +16,7 @@
  package portforward
 
  import (
 +	"errors"
  	"fmt"
-+	"io"
+ 	"io"
  	"sync"
-
- 	"gvisor.dev/gvisor/pkg/cleanup"
+@@ -24,6 +25,8 @@ import (
  	"gvisor.dev/gvisor/pkg/context"
  )
 
@@ -39,7 +31,7 @@ index 0170ddd..98276a6 100644
  // proxyConn is a port forwarding connection. It is used to manage the
  // lifecycle of the connection and clean it up if necessary.
  type proxyConn interface {
-@@ -34,6 +38,8 @@ type proxyConn interface {
+@@ -35,6 +38,8 @@ type proxyConn interface {
  	// Read performs a read on this connection. Read should block on ErrWouldBlock by the underlying
  	// connection, but it must listen to `cancel` to interrupt blocked calls.
  	Read(ctx context.Context, buf []byte, cancel <-chan struct{}) (int, error)
@@ -48,7 +40,7 @@ index 0170ddd..98276a6 100644
  	// Close cleans up all resources owned by this proxyConn.
  	Close(ctx context.Context)
  }
-@@ -76,6 +82,9 @@ func (pf *Proxy) readFrom(ctx context.Context) error {
+@@ -77,6 +82,9 @@ func (pf *Proxy) readFrom(ctx context.Context) error {
  	buf := make([]byte, 16384 /* 16kb buffer size */)
  	for ctx.Err() == nil {
  		if err := doCopy(ctx, pf.to, pf.from, buf, pf.cancelFrom); err != nil {
@@ -58,7 +50,7 @@ index 0170ddd..98276a6 100644
  			return fmt.Errorf("readFrom failed on container %q: %v", pf.cid, err)
  		}
  	}
-@@ -87,6 +96,9 @@ func (pf *Proxy) readTo(ctx context.Context) error {
+@@ -88,6 +96,9 @@ func (pf *Proxy) readTo(ctx context.Context) error {
  	buf := make([]byte, 16384 /* 16kb buffer size */)
  	for ctx.Err() == nil {
  		if err := doCopy(ctx, pf.from, pf.to, buf, pf.cancelTo); err != nil {
@@ -68,38 +60,33 @@ index 0170ddd..98276a6 100644
  			return fmt.Errorf("readTo failed on container %q: %v", pf.cid, err)
  		}
  	}
-@@ -95,14 +107,23 @@ func (pf *Proxy) readTo(ctx context.Context) error {
+@@ -96,10 +107,8 @@ func (pf *Proxy) readTo(ctx context.Context) error {
 
  // doCopy is the shared copy code for each of 'readFrom' and 'readTo'.
  func doCopy(ctx context.Context, dst, src proxyConn, buf []byte, cancel chan struct{}) error {
 -	n, err := src.Read(ctx, buf, cancel)
 -	if err != nil {
 -		return fmt.Errorf("failed to read from %q: err %v", src.Name(), err)
+-	}
 +	n, readErr := src.Read(ctx, buf, cancel)
 +	// A read may return final bytes together with EOF. Forward them first.
-+	for written := 0; written < n; {
-+		count, err := dst.Write(ctx, buf[written:n], cancel)
-+		if err != nil {
-+			return fmt.Errorf("failed to write to %q: %w", dst.Name(), err)
-+		}
-+		if count == 0 {
-+			return io.ErrShortWrite
-+		}
-+		written += count
+
+ 	// Write may accept fewer bytes than requested (e.g. when the destination's
+ 	// send buffer is nearly full), so keep writing until the whole chunk has
+@@ -114,6 +123,12 @@ func doCopy(ctx context.Context, dst, src proxyConn, buf []byte, cancel chan str
+ 		}
+ 		written += m
  	}
--
--	_, err = dst.Write(ctx, buf[0:n], cancel)
--	if err != nil {
--		return fmt.Errorf("failed to write to %q: err %v", src.Name(), err)
 +	if readErr != nil {
 +		if errors.Is(readErr, io.EOF) {
 +			return io.EOF
 +		}
 +		return fmt.Errorf("failed to read from %q: %w", src.Name(), readErr)
- 	}
++	}
  	return nil
  }
-@@ -115,20 +136,31 @@ func (pf *Proxy) Start(ctx context.Context) {
+
+@@ -125,20 +140,31 @@ func (pf *Proxy) Start(ctx context.Context) {
  		pf.from.Close(ctx)
  	})
 
@@ -328,7 +315,7 @@ index 0000000..aa05d6c
 +	}
 +}
 diff --git a/runsc/boot/portforward/portforward_fd_rw.go b/runsc/boot/portforward/portforward_fd_rw.go
-index 5ab9caf..d7acae7 100644
+index 296f7b2..3cec19f 100644
 --- a/runsc/boot/portforward/portforward_fd_rw.go
 +++ b/runsc/boot/portforward/portforward_fd_rw.go
 @@ -15,9 +15,11 @@
@@ -354,18 +341,19 @@ index 5ab9caf..d7acae7 100644
  		}
  		n, err = r.file.Read(ctx, usermem.BytesIOSequence(buf), vfs.ReadOptions{})
  	}
-@@ -88,13 +92,24 @@ func (r *fileDescriptionConn) Write(ctx context.Context, buf []byte, cancel <-ch
+@@ -90,7 +94,9 @@ func (r *fileDescriptionConn) Write(ctx context.Context, buf []byte, cancel <-ch
  		select {
  		case <-notifyCh:
  		case <-cancel:
--			return 0, io.EOF
-+			return 0, errProxyClosed
+-			return int(written), io.EOF
++			return int(written), errProxyClosed
 +		case <-ctx.Done():
-+			return 0, ctx.Err()
++			return int(written), ctx.Err()
  		}
- 		n, err = r.file.Write(ctx, usermem.BytesIOSequence(buf), vfs.WriteOptions{})
- 	}
- 	return int(n), err
+ 		var n int64
+ 		n, err = r.file.Write(ctx, usermem.BytesIOSequence(buf[written:]), vfs.WriteOptions{})
+@@ -99,6 +105,15 @@ func (r *fileDescriptionConn) Write(ctx context.Context, buf []byte, cancel <-ch
+ 	return int(written), err
  }
 
 +// CloseWrite implements proxyConn.CloseWrite for the donated host socket.
@@ -381,7 +369,7 @@ index 5ab9caf..d7acae7 100644
  func (r *fileDescriptionConn) Close(ctx context.Context) {
  	r.once.Do(func() {
 diff --git a/runsc/boot/portforward/portforward_fd_rw_test.go b/runsc/boot/portforward/portforward_fd_rw_test.go
-index 8095b47..3dbb814 100644
+index bbefb96..a451a95 100644
 --- a/runsc/boot/portforward/portforward_fd_rw_test.go
 +++ b/runsc/boot/portforward/portforward_fd_rw_test.go
 @@ -24,6 +24,7 @@ import (
@@ -449,7 +437,7 @@ index 8095b47..3dbb814 100644
  func (b *blockingConn) Close(ctx context.Context) {
  	b.mu.Lock()
 diff --git a/runsc/boot/portforward/portforward_hostinet.go b/runsc/boot/portforward/portforward_hostinet.go
-index 7271b98..3e8d619 100644
+index 9df5be1..1c5583a 100644
 --- a/runsc/boot/portforward/portforward_hostinet.go
 +++ b/runsc/boot/portforward/portforward_hostinet.go
 @@ -119,12 +119,15 @@ func (s *hostInetConn) Read(ctx context.Context, buf []byte, cancel <-chan struc
@@ -469,16 +457,16 @@ index 7271b98..3e8d619 100644
  	return n, err
  }
 
-@@ -144,7 +147,7 @@ func (s *hostInetConn) Write(ctx context.Context, buf []byte, cancel <-chan stru
+@@ -147,7 +150,7 @@ func (s *hostInetConn) Write(ctx context.Context, buf []byte, cancel <-chan stru
  		select {
  		case <-ch:
  		case <-cancel:
--			return 0, io.EOF
-+			return 0, errProxyClosed
+-			return written, io.EOF
++			return written, errProxyClosed
  		case <-ctx.Done():
- 			return 0, ctx.Err()
+ 			return written, ctx.Err()
  		}
-@@ -163,6 +166,11 @@ func (s *hostInetConn) eventUnregister(e *waiter.Entry) {
+@@ -168,6 +171,11 @@ func (s *hostInetConn) eventUnregister(e *waiter.Entry) {
  	fdnotifier.UpdateFD(int32(s.fd.FD()))
  }
 
@@ -491,18 +479,10 @@ index 7271b98..3e8d619 100644
  func (s *hostInetConn) Close(_ context.Context) {
  	s.once.Do(func() {
 diff --git a/runsc/boot/portforward/portforward_hostinet_test.go b/runsc/boot/portforward/portforward_hostinet_test.go
-index 5cb80c6..d7948ec 100644
+index 87fa3e2..2a8359b 100644
 --- a/runsc/boot/portforward/portforward_hostinet_test.go
 +++ b/runsc/boot/portforward/portforward_hostinet_test.go
-@@ -16,6 +16,7 @@ package portforward
-
- import (
- 	"fmt"
-+	"io"
- 	"net"
- 	"slices"
- 	"strings"
-@@ -28,6 +29,47 @@ import (
+@@ -31,6 +31,47 @@ import (
  	"gvisor.dev/gvisor/pkg/errors/linuxerr"
  )
 
@@ -551,10 +531,10 @@ index 5cb80c6..d7948ec 100644
  	ctx := context.Background()
  	clientData := append(
 diff --git a/runsc/boot/portforward/portforward_netstack.go b/runsc/boot/portforward/portforward_netstack.go
-index 50c77f5..a8603f6 100644
+index 4a10b9b..6142e1f 100644
 --- a/runsc/boot/portforward/portforward_netstack.go
 +++ b/runsc/boot/portforward/portforward_netstack.go
-@@ -112,13 +112,22 @@ func (n *netstackConn) Read(ctx context.Context, buf []byte, cancel <-chan struc
+@@ -113,13 +113,22 @@ func (n *netstackConn) Read(ctx context.Context, buf []byte, cancel <-chan struc
  		select {
  		case <-ch:
  		case <-cancel:
@@ -579,7 +559,7 @@ index 50c77f5..a8603f6 100644
  		return 0, io.EOF
  	}
  	return res.Total, nil
-@@ -142,18 +151,29 @@ func (n *netstackConn) Write(ctx context.Context, buf []byte, cancel <-chan stru
+@@ -143,18 +152,29 @@ func (n *netstackConn) Write(ctx context.Context, buf []byte, cancel <-chan stru
  		select {
  		case <-ch:
  		case <-cancel:
