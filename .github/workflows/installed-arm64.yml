@@ -227,9 +227,9 @@ jobs:
         if: inputs.mode == 'runsc-components'
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
-          version: "0.12.8"
+          version: "0.9.24"
           prune-cache: true
-      - name: Prepare the native CLI compiler and component controls
+      - name: Prepare the component controls
         if: inputs.mode == 'runsc-components'
         shell: bash
         run: |
@@ -238,10 +238,14 @@ jobs:
           uv sync --frozen --group dev --python 3.12
           sudo -n apt-get update -qq
           sudo -n apt-get install -y --no-install-recommends build-essential zstd acl
-          (cd proxy; rustup show active-toolchain)
-          printf 'RUSTUP_TOOLCHAIN=%s\n' "$(cd proxy; rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
           printf 'CARGO_TARGET_DIR=%s/proxy/target\nCARGO_BUILD_JOBS=%s\nCARGO_INCREMENTAL=1\n' "$GITHUB_WORKSPACE" "$(nproc)" >> "$GITHUB_ENV"
           printf 'SAFEYOLO_CARGO_RESERVE_GIB=10\nSAFEYOLO_CARGO_HARD_STOP=1\n' >> "$GITHUB_ENV"
+      - name: Install the pinned Rust toolchain
+        if: inputs.mode == 'runsc-components'
+        working-directory: proxy
+        run: |
+          rustup show active-toolchain
+          printf 'RUSTUP_TOOLCHAIN=%s\n' "$(rustup show active-toolchain | awk '{print $1}')" >> "$GITHUB_ENV"
       - name: Restore native CLI dependencies
         if: inputs.mode == 'runsc-components'
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
