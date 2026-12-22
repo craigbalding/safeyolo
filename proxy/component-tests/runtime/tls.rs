@@ -370,3 +370,23 @@ fn existing_ec_ca_formats_preserve_import_results_and_file() {
     std::fs::write(&path, combined).unwrap();
     assert_load_preserves_file(&path);
 }
+
+#[test]
+fn server_config_caches_valid_leaves_and_reissues_near_expiry() {
+    let now = OffsetDateTime::now_utc();
+    let (pem, _) = ca_pem(now - Duration::days(1), now + Duration::days(365), true);
+    let ca = CertificateAuthority::from_pem(pem.as_bytes()).unwrap();
+
+    let first = ca.server_config("api.example.invalid", now).unwrap();
+    let second = ca.server_config("API.EXAMPLE.INVALID.", now + Duration::hours(1)).unwrap();
+    assert!(Arc::ptr_eq(&first, &second), "expected cached Arc<ServerConfig> hit");
+
+    // Near leaf expiry (within 1 day of 197-day leaf not_after), re-issue fresh config.
+    let near_expiry = now + Duration::days(197);
+    let refreshed = ca.server_config("api.example.invalid", near_expiry).unwrap();
+    assert!(!Arc::ptr_eq(&first, &refreshed), "expected re-issue near leaf expiry");
+
+    // Expired CA must still be refused even if host was previously cached.
+    assert!(ca.server_config("api.example.invalid", now + Duration::days(400)).is_err());
+}
+

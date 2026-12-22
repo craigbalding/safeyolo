@@ -58,6 +58,7 @@ mod test_context;
 mod trace_tests;
 mod traffic;
 mod traffic_url;
+pub(crate) mod upstream_h1;
 mod upstream_h2;
 
 pub(crate) type Body = BoxBody<Bytes, Error>;
@@ -68,6 +69,7 @@ struct HttpTask {
     task: tokio::task::AbortHandle,
     completion: Option<Arc<circuit_completion::Completion>>,
     _session: Option<Arc<upstream_h2::Lease>>,
+    h1_return: Option<upstream_h1::ReturnGuard>,
 }
 
 impl HttpTask {
@@ -76,6 +78,22 @@ impl HttpTask {
             task,
             completion: None,
             _session: None,
+            h1_return: None,
+        }
+    }
+
+    fn try_return_h1(&mut self) {
+        if self.h1_return.is_none() {
+            return;
+        }
+        let reusable = if let Some(completion) = &self.completion {
+            let _ = completion.try_finish();
+            completion.response_complete() && completion.request_complete()
+        } else {
+            false
+        };
+        if let Some(mut guard) = self.h1_return.take() {
+            guard.return_if_reusable(reusable);
         }
     }
 }
@@ -85,6 +103,7 @@ impl Drop for HttpTask {
         if let Some(completion) = &self.completion {
             let _ = completion.try_finish();
         }
+        self.try_return_h1();
         self.task.abort();
     }
 }
@@ -197,18 +216,20 @@ where
         {
             live.response_trailers(live_view::header_map(trailers));
         }
-        if matches!(&frame, Poll::Ready(None))
-            && !this.incomplete_reported
-            && this
-                .completion
-                .as_ref()
-                .is_some_and(|completion| completion.response_incomplete())
-        {
-            this.incomplete_reported = true;
-            return Poll::Ready(Some(Err(Box::new(std::io::Error::new(
-                std::io::ErrorKind::UnexpectedEof,
-                "upstream response ended before protocol completion",
-            )))));
+        if matches!(&frame, Poll::Ready(None)) {
+            if !this.incomplete_reported
+                && this
+                    .completion
+                    .as_ref()
+                    .is_some_and(|completion| completion.response_incomplete())
+            {
+                this.incomplete_reported = true;
+                return Poll::Ready(Some(Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "upstream response ended before protocol completion",
+                )))));
+            }
+            this._connection.try_return_h1();
         }
         frame.map(|frame| frame.map(|result| result.map_err(Into::into)))
     }
@@ -1240,7 +1261,9 @@ async fn open_egress_for_flow(
                 )
                 .await?;
             }
-            TcpStream::connect(address).await.map_err(Into::into)
+            let stream = TcpStream::connect(address).await?;
+            let _ = stream.set_nodelay(true);
+            Ok(stream)
         },
         |address| {
             // Reload can add an ingress while DNS is pending. Consult the
@@ -1650,23 +1673,31 @@ async fn open_outbound(
     let mut stream = connection.stream;
     let mut http2 = false;
     if destination.scheme == "https" {
-        let config = runtime.tls.as_ref().ok_or_else(|| {
+        let base_config = if offer_http2 {
+            runtime.tls_h2.as_ref().or(runtime.tls.as_ref())
+        } else {
+            runtime.tls.as_ref()
+        };
+        let base_config = base_config.ok_or_else(|| {
             if let Some(network) = &connection.network {
                 network.failed("origin_tls_unavailable");
             }
             "upstream TLS trust is not configured"
         })?;
-        let mut config = (**config).clone();
         let handshake = connection
             .network
             .as_ref()
             .and_then(|network| network.source().key_log());
-        if let Some(handshake) = &handshake {
-            config.key_log = handshake.logger();
-        }
-        if offer_http2 {
-            config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-        }
+        let config = if let Some(handshake) = &handshake {
+            let mut cloned = (**base_config).clone();
+            cloned.key_log = handshake.logger();
+            if offer_http2 {
+                cloned.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+            }
+            Arc::new(cloned)
+        } else {
+            base_config.clone()
+        };
         let name = ServerName::try_from(destination.host.clone())?;
         if destination.selected_ip.is_some() {
             connection.observation.target["tls_verification_name"] = json!(destination.host);
@@ -1685,7 +1716,7 @@ async fn open_outbound(
         // the outer parent handshake as origin ServerHello evidence.
         stream = crate::tls_identity::observe_server(stream, connection.network.clone());
         let tls = refresh_origin_tls_phase(phase_timeout, async {
-            TlsConnector::from(Arc::new(config))
+            TlsConnector::from(config)
                 .connect(name, stream)
                 .await
                 .map_err(Into::into)
@@ -3014,13 +3045,21 @@ where
                     };
                     recording.failure("client_tls", category, None);
                 })?;
-                let handshake=descendants.ingress.get().and_then(|network|network.source().key_log());
-                let mut config=(*config).clone();
-                if let Some(handshake)=&handshake {config.key_log=handshake.logger();}
+                let handshake = descendants
+                    .ingress
+                    .get()
+                    .and_then(|network| network.source().key_log());
+                let config = if let Some(handshake) = &handshake {
+                    let mut cloned = (*config).clone();
+                    cloned.key_log = handshake.logger();
+                    Arc::new(cloned)
+                } else {
+                    config
+                };
                 selected_ip::record(&runtime, &identity, &request_id, &destination, "client_tls", "pending", json!({"verification_name": destination.host}));
                 let tls = tokio::select! {
                     _ = stop.changed() => Err("client TLS cancelled".into()),
-                    result = TlsAcceptor::from(Arc::new(config)).accept(client) => result.map_err(|error| -> Error { error.into() }),
+                    result = TlsAcceptor::from(config).accept(client) => result.map_err(|error| -> Error { error.into() }),
                 };
                 drop(handshake);
                 let tls = match tls {
@@ -5149,6 +5188,18 @@ where
         }
         docker_project = project;
     }
+    let h1_pool_key = (websocket.is_none()
+        && docker_upgrade.is_none()
+        && !(client_version == hyper::Version::HTTP_2 && tunnel.is_some()))
+    .then(|| upstream_h1::Key {
+        agent: identity.request_agent().map(str::to_owned),
+        run_id: identity.current_agent_run().map(|run| run.run_id.clone()),
+        scheme: destination.scheme.clone(),
+        host: destination.host.clone(),
+        port: destination.port,
+        selected_ip: destination.selected_ip.as_ref().map(|target| target.ip),
+        provider: provider.map(str::to_owned),
+    });
     let outbound = if client_version == hyper::Version::HTTP_2
         && let Some(tunnel) = tunnel
     {
@@ -5156,6 +5207,13 @@ where
             .sessions
             .select(&runtime, &allowed, provider, tunnel, live.as_deref())
             .await?
+    } else if let Some(key) = h1_pool_key.as_ref()
+        && let Some(pooled) = runtime.upstream_h1.checkout(key).await
+    {
+        if let Some(live) = live.as_deref() {
+            live.upstream_connection(pooled.observation.clone());
+        }
+        upstream_h2::Selected::Http1Pooled(Box::new(pooled))
     } else {
         upstream_h2::Selected::Unshared(Box::new(
             open_outbound(
@@ -5321,6 +5379,7 @@ where
                 }),
                 completion: Some(completion.clone()),
                 _session: Some(session),
+                h1_return: None,
             };
             policy_checks::enforce(
                 &runtime,
@@ -5353,6 +5412,68 @@ where
                 connection,
             )
         }
+        upstream_h2::Selected::Http1Pooled(pooled) => {
+            let pooled = *pooled;
+            let request = if progressive {
+                let (parts, body) = request.into_parts();
+                let prepared = request_body::prepare(body, content_length, false).await?;
+                Request::from_parts(parts, prepared.body.boxed())
+            } else {
+                request.map(BodyExt::boxed)
+            };
+            let mut request = request;
+            *request.version_mut() = hyper::Version::HTTP_11;
+            let sender_network = pooled.network.clone();
+            let mut guard = upstream_h1::ReturnGuard::new(
+                runtime.upstream_h1.clone(),
+                h1_pool_key.expect("pooled H1 key"),
+                pooled,
+            );
+            policy_checks::enforce(
+                &runtime,
+                &state,
+                identity,
+                request_id,
+                crate::policy::checks::Stage::Request,
+                &policy_checks::request(
+                    identity,
+                    &forwarding_destination,
+                    request.method().as_str(),
+                    check_peer,
+                    true,
+                ),
+            )
+            .await?;
+            if named_checks_apply {
+                policy_checks::current(&runtime, &state, identity)?;
+            }
+            if let Some(transport) = upgrades.publication_transport.get() {
+                transport.dispatch();
+            }
+            if let Some(live) = &live {
+                live.send_started();
+            }
+            let response = guard
+                .sender_mut()
+                .send_request(request)
+                .await
+                .inspect_err(|error| {
+                    recording.failure("http_send_or_headers", "http_error", None);
+                    if let Some(network) = &sender_network {
+                        network.http_error(error);
+                    }
+                })?;
+            let driver = completion.clone().observe();
+            let connection = HttpTask {
+                task: upgrades.spawn(async move {
+                    let _ = driver.await;
+                }),
+                completion: Some(completion.clone()),
+                _session: None,
+                h1_return: Some(guard),
+            };
+            (response, connection)
+        }
         upstream_h2::Selected::Unshared(outbound) => {
             let outbound = *outbound;
             let request = if progressive {
@@ -5378,53 +5499,120 @@ where
                         network.failed("http_handshake_failed");
                     }
                 })?;
-            let driver = completion.clone().drive(connection.with_upgrades());
             let sender_network = outbound.network.clone();
-            let connection = HttpTask {
-                task: upgrades.spawn(async move {
-                    if let Err(error) = driver.await {
-                        if let Some(network) = outbound.network {
+            if let Some(pool_key) = h1_pool_key {
+                let conn_network = outbound.network.clone();
+                let bg_driver = tokio::spawn(async move {
+                    if let Err(error) = connection.await {
+                        if let Some(network) = conn_network {
                             network.http_error(&error);
                         }
                         eprintln!("upstream HTTP connection: {error}");
                     }
-                }),
-                completion: Some(completion.clone()),
-                _session: None,
-            };
-            policy_checks::enforce(
-                &runtime,
-                &state,
-                identity,
-                request_id,
-                crate::policy::checks::Stage::Request,
-                &policy_checks::request(
+                })
+                .abort_handle();
+                let pooled = upstream_h1::PooledConnection::new(
+                    sender,
+                    outbound.observation,
+                    outbound.h1_request_form,
+                    outbound.network,
+                    bg_driver,
+                );
+                let mut guard =
+                    upstream_h1::ReturnGuard::new(runtime.upstream_h1.clone(), pool_key, pooled);
+                policy_checks::enforce(
+                    &runtime,
+                    &state,
                     identity,
-                    &forwarding_destination,
-                    request.method().as_str(),
-                    check_peer,
-                    true,
-                ),
-            )
-            .await?;
-            if named_checks_apply {
-                policy_checks::current(&runtime, &state, identity)?;
+                    request_id,
+                    crate::policy::checks::Stage::Request,
+                    &policy_checks::request(
+                        identity,
+                        &forwarding_destination,
+                        request.method().as_str(),
+                        check_peer,
+                        true,
+                    ),
+                )
+                .await?;
+                if named_checks_apply {
+                    policy_checks::current(&runtime, &state, identity)?;
+                }
+                if let Some(transport) = upgrades.publication_transport.get() {
+                    transport.dispatch();
+                }
+                if let Some(live) = &live {
+                    live.send_started();
+                }
+                let response = guard
+                    .sender_mut()
+                    .send_request(request)
+                    .await
+                    .inspect_err(|error| {
+                        recording.failure("http_send_or_headers", "http_error", None);
+                        if let Some(network) = &sender_network {
+                            network.http_error(error);
+                        }
+                    })?;
+                let driver = completion.clone().observe();
+                let connection = HttpTask {
+                    task: upgrades.spawn(async move {
+                        let _ = driver.await;
+                    }),
+                    completion: Some(completion.clone()),
+                    _session: None,
+                    h1_return: Some(guard),
+                };
+                (response, connection)
+            } else {
+                let driver = completion.clone().drive(connection.with_upgrades());
+                let connection = HttpTask {
+                    task: upgrades.spawn(async move {
+                        if let Err(error) = driver.await {
+                            if let Some(network) = outbound.network {
+                                network.http_error(&error);
+                            }
+                            eprintln!("upstream HTTP connection: {error}");
+                        }
+                    }),
+                    completion: Some(completion.clone()),
+                    _session: None,
+                    h1_return: None,
+                };
+                policy_checks::enforce(
+                    &runtime,
+                    &state,
+                    identity,
+                    request_id,
+                    crate::policy::checks::Stage::Request,
+                    &policy_checks::request(
+                        identity,
+                        &forwarding_destination,
+                        request.method().as_str(),
+                        check_peer,
+                        true,
+                    ),
+                )
+                .await?;
+                if named_checks_apply {
+                    policy_checks::current(&runtime, &state, identity)?;
+                }
+                if let Some(transport) = upgrades.publication_transport.get() {
+                    transport.dispatch();
+                }
+                if let Some(live) = &live {
+                    live.send_started();
+                }
+                (
+                    sender.send_request(request).await.inspect_err(|error| {
+                        recording.failure("http_send_or_headers", "http_error", None);
+                        if let Some(network) = &sender_network {
+                            network.http_error(error);
+                        }
+                    })?,
+                    connection,
+                )
             }
-            if let Some(transport) = upgrades.publication_transport.get() {
-                transport.dispatch();
-            }
-            if let Some(live) = &live {
-                live.send_started();
-            }
-            (
-                sender.send_request(request).await.inspect_err(|error| {
-                    recording.failure("http_send_or_headers", "http_error", None);
-                    if let Some(network) = &sender_network {
-                        network.http_error(error);
-                    }
-                })?,
-                connection,
-            )
         }
     };
     recording.with_flow(|flow| flow.upstream_status = Some(upstream.status().as_u16()));

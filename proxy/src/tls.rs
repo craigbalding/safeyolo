@@ -3,8 +3,13 @@
 //! Import never rewrites or rotates an operator's trust root. Legacy RSA
 //! PKCS#1 material is wrapped in PKCS#8 only in memory for the ring signer.
 
-use std::{io::Cursor, path::Path, sync::Arc};
+use std::{
+    io::Cursor,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
+use indexmap::IndexMap;
 use pkcs8::{AlgorithmIdentifierRef, ObjectIdentifier, PrivateKeyInfo, der::Encode};
 use rcgen::{CertificateParams, DnType, ExtendedKeyUsagePurpose, Issuer, KeyPair, KeyUsagePurpose};
 use rustls::{
@@ -19,12 +24,21 @@ use time::{Duration, OffsetDateTime};
 
 use crate::Error;
 
+const MAX_CACHED_LEAVES: usize = 256;
+
+struct CachedServerConfig {
+    config: Arc<rustls::ServerConfig>,
+    not_before: OffsetDateTime,
+    not_after: OffsetDateTime,
+}
+
 /// Holds CA signing material without exposing it through Debug or serialization.
 pub struct CertificateAuthority {
     certificate: CertificateDer<'static>,
     issuer: Issuer<'static, KeyPair>,
     not_before: OffsetDateTime,
     not_after: OffsetDateTime,
+    leaf_cache: Mutex<IndexMap<String, CachedServerConfig>>,
 }
 
 impl CertificateAuthority {
@@ -114,6 +128,7 @@ impl CertificateAuthority {
             issuer,
             not_before,
             not_after,
+            leaf_cache: Mutex::new(IndexMap::new()),
         })
     }
 
@@ -127,6 +142,29 @@ impl CertificateAuthority {
         host: &str,
         now: OffsetDateTime,
     ) -> Result<Arc<rustls::ServerConfig>, Error> {
+        ServerName::try_from(host)?;
+        if !self.valid_at(now) {
+            return Err("configured CA is not currently valid".into());
+        }
+        let cache_key = host.trim_end_matches('.').to_ascii_lowercase();
+        {
+            let mut cache = self.leaf_cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(index) = cache.get_index_of(&cache_key) {
+                let valid = cache.get_index(index).is_some_and(|(_, entry)| {
+                    now >= entry.not_before && now + Duration::days(1) < entry.not_after
+                });
+                if valid {
+                    let last = cache.len() - 1;
+                    if index != last {
+                        cache.move_index(index, last);
+                    }
+                    return Ok(cache.get_index(last).unwrap().1.config.clone());
+                }
+                cache.shift_remove_index(index);
+            }
+        }
+        let not_before = now - Duration::days(2);
+        let not_after = (now + Duration::days(197)).min(self.not_after);
         let resolver = PinnedCertificate {
             host: host.to_owned(),
             key: self.issue(host, now)?,
@@ -138,7 +176,22 @@ impl CertificateAuthority {
         .with_no_client_auth()
         .with_cert_resolver(Arc::new(resolver));
         config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-        Ok(Arc::new(config))
+        let config = Arc::new(config);
+        {
+            let mut cache = self.leaf_cache.lock().unwrap_or_else(|e| e.into_inner());
+            if cache.len() >= MAX_CACHED_LEAVES && !cache.contains_key(&cache_key) {
+                cache.shift_remove_index(0);
+            }
+            cache.insert(
+                cache_key,
+                CachedServerConfig {
+                    config: config.clone(),
+                    not_before,
+                    not_after,
+                },
+            );
+        }
+        Ok(config)
     }
 
     pub(crate) fn valid_at(&self, now: OffsetDateTime) -> bool {

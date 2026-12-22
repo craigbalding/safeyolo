@@ -302,6 +302,7 @@ async fn accept(
             _ = stop.changed() => break,
             accepted = prepared.listener.accept() => match accepted {
                 Ok((socket, peer)) => {
+                    let _ = socket.set_nodelay(true);
                     connections.spawn(serve_connection(
                         socket,
                         peer,
@@ -333,6 +334,7 @@ async fn accept(
                 }
             } => match accepted {
                 Ok((socket, peer)) => {
+                    let _ = socket.set_nodelay(true);
                     connections.spawn(serve_connection(
                         socket,
                         peer,
