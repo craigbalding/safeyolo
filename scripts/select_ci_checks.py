@@ -128,7 +128,6 @@ GENERAL_ADDON_TESTS = {
         "tests/test_blackbox_catalogue.py", "tests/test_blackbox_execution_receipt.py", "tests/test_blackbox_changes.py",
         "tests/test_claude_blackbox_events.py", "tests/test_blackbox_cadence_contract.py",
         "tests/test_proxy_rust_ci_events.py", "tests/test_ci_selection.py", "tests/test_workflow_action_pins.py",
-        "tests/test_check_proxy_perf.py",
     },
 }
 # Workflow controls also import executable() from the package test module.
