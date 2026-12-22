@@ -5,6 +5,9 @@ on:
     - cron: "23 3 * * *"
   workflow_dispatch:
     inputs:
+      pull_request:
+        description: PR number to validate at source_revision after affected local checks pass
+        type: string
       packages_only:
         description: Retain production packages without running the contract matrix
         type: boolean
@@ -14,7 +17,7 @@ on:
         type: boolean
         default: false
       source_revision:
-        description: Required full default-branch source SHA for packages_only or policy_proxy_only
+        description: Required full source SHA for PR selection, packages_only or policy_proxy_only
         type: string
       package_architecture:
         description: 'Package group: amd64 is Linux; arm64 is Linux and macOS'
@@ -95,22 +98,43 @@ env:
 
 concurrency:
   # Keep scheduled and manual contracts independent of quick branch/PR updates.
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '') }}
-  # A feature PR's ready transition has no job; keep its in-flight focused check.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.pull_request && github.sha || (inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '')) }}
+  # Selected commits have separate groups. PR pushes cannot cancel their runs.
   cancel-in-progress: ${{ github.event.action != 'ready_for_review' }}
 
 jobs:
+  await-selection:
+    name: Native validation awaits selection
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Show how to select this commit
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          {
+            printf 'Long native validation awaits selection for PR #%s at `%s`.\n\n' "$PR_NUMBER" "$EXPECTED_HEAD"
+            echo 'Run affected local checks first. A maintainer can then select this exact head:'
+            echo '```sh'
+            printf 'gh workflow run proxy-rust.yml --ref %q -f pull_request=%q -f source_revision=%q\n' "$PR_BRANCH" "$PR_NUMBER" "$EXPECTED_HEAD"
+            echo '```'
+            echo 'The dispatch ref must contain this exact commit in this repository. A later push needs a new selection.'
+            echo 'Ordinary required PR checks still apply. This notice does not establish native validation.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   host-executor:
     name: Standalone executor
     needs: native-changes
     # Scheduled and manual runs still qualify every target when selection skips.
     if: >-
       !cancelled() && !failure() && github.event.action != 'ready_for_review' && !inputs.packages_only && !inputs.policy_proxy_only &&
-      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || needs.native-changes.outputs.executor == 'true')
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.pull_request) || needs.native-changes.outputs.executor == 'true')
     uses: ./.github/workflows/host-executor.yml
 
   package-inputs:
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.policy_proxy_only)
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.policy_proxy_only && !inputs.pull_request)
     runs-on: ubuntu-latest
     outputs:
       architectures: ${{ steps.select.outputs.architectures }}
@@ -142,7 +166,7 @@ jobs:
           printf 'architectures=%s\n' "$architectures" >> "$GITHUB_OUTPUT"
 
   guest-inputs:
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.policy_proxy_only)
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.policy_proxy_only && !inputs.pull_request)
     permissions:
       contents: read
       actions: read
@@ -186,15 +210,14 @@ jobs:
   native-changes:
     name: Select affected native builds and tests
     if: >-
-      github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review') ||
-      (github.event_name == 'workflow_dispatch' && inputs.policy_proxy_only)
+      github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.policy_proxy_only || inputs.pull_request != ''))
     runs-on: ubuntu-latest
     permissions:
       contents: read
       actions: read
       pull-requests: read
     outputs:
+      comparison_base: ${{ steps.selected-pr.outputs.base || github.event.pull_request.base.sha || github.event.before }}
       macos: ${{ steps.changes.outputs.macos }}
       linux: ${{ steps.changes.outputs.linux }}
       rust: ${{ steps.changes.outputs.rust }}
@@ -282,12 +305,39 @@ jobs:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: test -n "$EXPECTED_HEAD" && test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
 
+      - name: Verify the selected PR and commit
+        id: selected-pr
+        if: inputs.pull_request != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ inputs.pull_request }}
+          SOURCE_REVISION: ${{ inputs.source_revision }}
+          PACKAGES_ONLY: ${{ inputs.packages_only }}
+          POLICY_PROXY_ONLY: ${{ inputs.policy_proxy_only }}
+        run: |
+          if [[ ! "$PR_NUMBER" =~ ^[1-9][0-9]*$ || ! "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ || "$SOURCE_REVISION" != "$GITHUB_SHA" ]]; then
+            echo '::error::Select a PR number and its full head SHA, and dispatch a ref at that commit.'
+            exit 1
+          fi
+          if [[ "$PACKAGES_ONLY" == true || "$POLICY_PROXY_ONLY" == true ]]; then
+            echo '::error::PR selection cannot be combined with a package or policy-only dispatch.'
+            exit 1
+          fi
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '[.base.repo.full_name, .base.sha, .head.sha] | @tsv')
+          IFS=$'\t' read -r repository base head <<< "$pr"
+          if [[ "$repository" != "$GITHUB_REPOSITORY" || "$head" != "$SOURCE_REVISION" || ! "$base" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::The PR does not match the selected repository and commit. Read its current head and select it again.'
+            exit 1
+          fi
+          printf 'base=%s\n' "$base" >> "$GITHUB_OUTPUT"
+          printf 'Selected PR #%s at `%s`, compared with `%s`.\n' "$PR_NUMBER" "$head" "$base" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Require trusted PR path classification
         id: classify-trusted
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || inputs.pull_request != ''
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ steps.selected-pr.outputs.base || github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -o pipefail
           git show "$BASE:scripts/select_ci_checks.py" |
@@ -295,10 +345,10 @@ jobs:
 
       - name: Check whether native workflow parsing is needed
         id: workflow-parser
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' || inputs.pull_request != ''
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          EVENT: ${{ github.event_name }}
+          BASE: ${{ steps.selected-pr.outputs.base || github.event.pull_request.base.sha || github.event.before }}
+          EVENT: ${{ inputs.pull_request && 'pull_request' || github.event_name }}
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           test -n "$EXPECTED_HEAD" && test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
@@ -321,8 +371,8 @@ jobs:
       - name: Select relevant native and platform checks
         id: changes
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-          EVENT: ${{ github.event_name }}
+          BASE: ${{ steps.selected-pr.outputs.base || github.event.pull_request.base.sha || github.event.before }}
+          EVENT: ${{ inputs.pull_request && 'pull_request' || github.event_name }}
           POLICY_PROXY_ONLY: ${{ inputs.policy_proxy_only }}
           PACKAGES_ONLY: ${{ inputs.packages_only }}
           SOURCE_REVISION: ${{ inputs.source_revision }}
@@ -374,13 +424,13 @@ jobs:
 
       - name: Reuse completed equivalent PR validation
         id: pr-validation
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' || inputs.pull_request != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ steps.selected-pr.outputs.base || github.event.pull_request.base.sha || github.event.before }}
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           EVENT: ${{ github.event_name }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ inputs.pull_request || github.event.pull_request.number }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           NATIVE_SELECTION: ${{ toJSON(steps.changes.outputs) }}
         run: |
@@ -546,7 +596,7 @@ jobs:
           REUSE: ${{ needs.native-changes.outputs[matrix.os == 'ubuntu-latest' && 'reuse_process_linux' || 'reuse_process_macos'] }}
           DEFERRED_VALIDATION: ${{ needs.native-changes.outputs[matrix.os == 'ubuntu-latest' && 'pending_process_linux' || 'pending_process_macos'] }}
           VALIDATION_JOB: ${{ matrix.os == 'ubuntu-latest' && 'process_linux' || 'process_macos' }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ needs.native-changes.outputs.comparison_base }}
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           EVENT: ${{ github.event_name }}
           NATIVE_SELECTION: ${{ toJSON(needs.native-changes.outputs) }}
@@ -761,12 +811,12 @@ jobs:
         fetch-depth: 0
     - name: Check equivalent successful proof
       id: proof
-      if: github.event_name != 'workflow_dispatch'
+      if: github.event_name != 'workflow_dispatch' || inputs.pull_request != ''
       env:
         REUSE: ${{ needs.native-changes.outputs.reuse_policy }}
         DEFERRED_VALIDATION: ${{ needs.native-changes.outputs.pending_policy }}
         VALIDATION_JOB: policy
-        BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        BASE: ${{ needs.native-changes.outputs.comparison_base }}
         EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         EVENT: ${{ github.event_name }}
         NATIVE_SELECTION: ${{ toJSON(needs.native-changes.outputs) }}
@@ -1262,7 +1312,7 @@ jobs:
           REUSE: ${{ needs.native-changes.outputs.reuse_project }}
           DEFERRED_VALIDATION: ${{ needs.native-changes.outputs.pending_project }}
           VALIDATION_JOB: project
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ needs.native-changes.outputs.comparison_base }}
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           EVENT: ${{ github.event_name }}
           NATIVE_SELECTION: ${{ toJSON(needs.native-changes.outputs) }}
@@ -1456,7 +1506,7 @@ jobs:
       needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' &&
       (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true') &&
       (github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
+      (github.event_name == 'workflow_dispatch' && inputs.pull_request != ''))
     runs-on: ${{ needs.native-changes.outputs.shared_linux_coord == 'true' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -1872,7 +1922,7 @@ jobs:
       needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' &&
       needs.native-changes.outputs.rust == 'true' &&
       (github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
+      (github.event_name == 'workflow_dispatch' && inputs.pull_request != ''))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -2092,7 +2142,7 @@ jobs:
       needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' &&
       (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true') &&
       (github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
+      (github.event_name == 'workflow_dispatch' && inputs.pull_request != ''))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -2378,7 +2428,7 @@ jobs:
       needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' &&
       (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || (needs.native-changes.outputs.component_tests == 'true' && needs.native-changes.outputs.storage_components_only != 'true') || needs.native-changes.outputs.guest_command_tests == 'true') &&
       (github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
+      (github.event_name == 'workflow_dispatch' && inputs.pull_request != ''))
     runs-on: ${{ needs.native-changes.outputs.shared_linux_coord == 'true' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -2571,7 +2621,7 @@ jobs:
       (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true') &&
       ((needs.native-changes.outputs.rust != 'true' && needs.native-changes.outputs.guest != 'true') || needs.focused-pr-build.result == 'success') &&
       (github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
+      (github.event_name == 'workflow_dispatch' && inputs.pull_request != ''))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -2728,7 +2778,7 @@ jobs:
       needs.native-changes.outputs.rust == 'true' &&
       needs.focused-pr-build.result == 'success' &&
       (github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
+      (github.event_name == 'workflow_dispatch' && inputs.pull_request != ''))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -2828,9 +2878,9 @@ jobs:
             --runtime-artifacts "$(dirname "$(command -v tmux)")"
 
       - name: Verify stock installed Linux guest proxy relay
-        if: github.event_name == 'pull_request' && needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.guest == 'true'
+        if: inputs.pull_request != '' && needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.guest == 'true'
         env:
-          RELAY_BASE: ${{ github.event.pull_request.base.sha }}
+          RELAY_BASE: ${{ needs.native-changes.outputs.comparison_base }}
         run: |
           set -euo pipefail
           if git diff --quiet "$RELAY_BASE...HEAD" -- guest/command/src/proxy_forwarder.rs guest/command/src/proxy_forwarder/ cli/src/safeyolo/guest-proxy-forwarder.sh proxy/src/host_commands/guest_relay.rs tests/blackbox/installed_guest_proxy_relay.py tests/blackbox/fixtures/relay_h2_client.go; then exit 0; fi
@@ -2965,7 +3015,7 @@ jobs:
       needs.native-changes.outputs.rust == 'true' &&
       needs.focused-pr-build.result == 'success' &&
       (github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
+      (github.event_name == 'workflow_dispatch' && inputs.pull_request != ''))
     runs-on: ${{ needs.native-changes.outputs.shared_linux_coord == 'true' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -3102,7 +3152,7 @@ jobs:
       needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' &&
       (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.scheduler_accounting == 'true') &&
       (github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
+      (github.event_name == 'workflow_dispatch' && inputs.pull_request != ''))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -3348,7 +3398,7 @@ jobs:
       needs.focused-pr-build.result == 'success' &&
       needs.focused-pr-accounting-build.result == 'success' &&
       (github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
+      (github.event_name == 'workflow_dispatch' && inputs.pull_request != ''))
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -3523,7 +3573,7 @@ jobs:
       needs.native-changes.outputs.reuse_linux != 'true' && needs.recheck-ubuntu.outputs.reuse_linux != 'true' &&
       (needs.native-changes.outputs.rust == 'true' || needs.native-changes.outputs.guest == 'true' || needs.native-changes.outputs.linux == 'true' || needs.native-changes.outputs.delegated_expiry_tests == 'true' || needs.native-changes.outputs.runtime_private_tests == 'true' || needs.native-changes.outputs.runtime_integration_tests == 'true' || (needs.native-changes.outputs.component_tests == 'true' && needs.native-changes.outputs.storage_components_only != 'true')) &&
       (github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && github.event.action != 'ready_for_review'))
+      (github.event_name == 'workflow_dispatch' && inputs.pull_request != ''))
     runs-on: ubuntu-latest
     concurrency:
       group: safeyolo-native-ubuntu-${{ github.event.pull_request.head.sha || github.sha }}
@@ -3584,7 +3634,7 @@ jobs:
       SAFEYOLO_BUILD_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
       SAFEYOLO_CONTRACT_TESTS_COMPILED: "false"
     # Scoped production requests do not start full regression.
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only)
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only && !inputs.pull_request)
     strategy:
       fail-fast: false
       matrix:

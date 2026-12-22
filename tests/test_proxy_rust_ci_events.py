@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -88,6 +89,91 @@ def executor_workflow() -> dict:
     return select_ci_checks.parse_workflow_yaml(WORKFLOW.with_name("host-executor.yml").read_text(encoding="utf-8"))
 
 
+@pytest.mark.parametrize("event,action,selected,policy,packages,expected", [
+    ("pull_request", "opened", "", False, False, (False, True, False)),
+    ("pull_request", "synchronize", "", False, False, (False, True, False)),
+    ("pull_request", "ready_for_review", "", False, False, (False, True, False)),
+    ("workflow_dispatch", "", "2151", False, False, (True, False, False)),
+    ("workflow_dispatch", "", "", True, False, (True, False, False)),
+    ("workflow_dispatch", "", "", False, True, (False, False, False)),
+    ("workflow_dispatch", "", "", False, False, (False, False, True)),
+    ("schedule", "", "", False, False, (False, False, True)),
+    ("push", "", "", False, False, (True, False, False)),
+])
+def test_native_admission_keeps_ordinary_pushes_small(event, action, selected, policy, packages, expected):
+    jobs = rust_workflow()["jobs"]
+    values = {
+        "github.event_name": event, "github.event.action": action,
+        "inputs.pull_request": selected, "inputs.policy_proxy_only": policy,
+        "inputs.packages_only": packages,
+    }
+    admitted = []
+    for key in ("native-changes", "await-selection", "contracts"):
+        expression = jobs[key]["if"]
+        for name, value in values.items():
+            expression = expression.replace(name, repr(value))
+        expression = re.sub(r"!(?!=)", "not ", expression.replace("&&", " and ").replace("||", " or "))
+        admitted.append(bool(eval(expression.strip(), {"__builtins__": {}}, {})))
+    assert tuple(admitted) == expected
+    for key in ("package-inputs", "guest-inputs"):
+        assert "!inputs.pull_request" in jobs[key]["if"]
+
+
+@pytest.mark.parametrize("defect", [None, "moved-head", "wrong-ref", "wrong-repo", "base", "number", "injection", "packages", "policy", "api"])
+def test_selected_native_dispatch_refuses_stale_or_ambiguous_inputs(tmp_path, defect):
+    step = next(step for step in rust_workflow()["jobs"]["native-changes"]["steps"] if step.get("id") == "selected-pr")
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    gh = commands / "gh"
+    gh.write_text('#!/bin/sh\n[ "$API_FAIL" != true ] || exit 23\nprintf "%s" "$PR_RECORD"\n')
+    gh.chmod(0o755)
+    head, base = "a" * 40, "b" * 40
+    record = ["craigbalding/safeyolo", base, head]
+    environment = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", BASH_ENV=os.devnull,
+                       PR_NUMBER="2151", SOURCE_REVISION=head, GITHUB_SHA=head, PACKAGES_ONLY="false",
+                       POLICY_PROXY_ONLY="false", GITHUB_REPOSITORY=record[0],
+                       GITHUB_OUTPUT=str(tmp_path / "outputs"), GITHUB_STEP_SUMMARY=str(tmp_path / "summary"))
+    if defect == "moved-head":
+        record[2] = "c" * 40
+    if defect == "wrong-ref":
+        environment["GITHUB_SHA"] = "c" * 40
+    if defect == "wrong-repo":
+        record[0] = "other/repository"
+    if defect == "base":
+        record[1] = "unknown"
+    if defect == "number":
+        environment["PR_NUMBER"] = "0"
+    if defect == "injection":
+        environment["PR_NUMBER"] = '2151; touch injected'
+    if defect == "packages":
+        environment["PACKAGES_ONLY"] = "true"
+    if defect == "policy":
+        environment["POLICY_PROXY_ONLY"] = "true"
+    environment.update(PR_RECORD="\t".join(record), API_FAIL=str(defect == "api").lower())
+    result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path, env=environment,
+                            capture_output=True, text=True, timeout=10)
+    assert (result.returncode == 0) == (defect is None), result.stdout + result.stderr
+    assert not (tmp_path / "injected").exists()
+    if defect is None:
+        assert (tmp_path / "outputs").read_text() == f"base={base}\n"
+        assert head in (tmp_path / "summary").read_text()
+    else:
+        assert not (tmp_path / "outputs").exists()
+
+
+def test_waiting_notice_gives_a_literal_exact_commit_command(tmp_path):
+    step = rust_workflow()["jobs"]["await-selection"]["steps"][0]
+    environment = dict(os.environ, BASH_ENV=os.devnull, PR_NUMBER="2151", EXPECTED_HEAD="a" * 40,
+                       PR_BRANCH="feature/$(touch injected)", GITHUB_STEP_SUMMARY=str(tmp_path / "summary"))
+    subprocess.run(["bash", "-e", "-c", step["run"]], cwd=tmp_path, env=environment, check=True)
+    summary = (tmp_path / "summary").read_text()
+    command = next(line for line in summary.splitlines() if line.startswith("gh workflow run"))
+    assert shlex.split(command) == ["gh", "workflow", "run", "proxy-rust.yml", "--ref", environment["PR_BRANCH"],
+                                    "-f", "pull_request=2151", "-f", "source_revision=" + "a" * 40]
+    assert "does not establish native validation" in summary
+    assert not (tmp_path / "injected").exists()
+
+
 @pytest.mark.parametrize("failure", [None, "read", "parse", "compile", "scope", "guard", "test"])
 def test_scheduler_accounting_refuses_policy_attempts_and_missing_boundaries(tmp_path, monkeypatch, failure):
     from tests.proxy_contracts.fixtures.policy_accounting import test_scheduler_policy
@@ -124,6 +210,7 @@ raise SystemExit(19 if failure == "test" else 0)
 def test_native_workflow_can_be_read_by_the_trusted_assurance_checker():
     helpers = referenced_helpers(WORKFLOW.read_text(encoding="utf-8"), ".github/workflows/proxy-rust.yml")
     assert "tools/reuse_native_validation.py" in helpers
+
 
 
 @pytest.mark.parametrize("job_name,step_name", [
@@ -464,15 +551,15 @@ def test_relevant_pr_updates_and_explicit_integration_checkpoints_trigger_the_wo
         assert path in paths
 
 
-def test_ready_transition_does_not_cancel_the_same_head_focused_run() -> None:
+def test_ready_transition_does_not_cancel_a_selected_run() -> None:
     workflow = rust_workflow()
     assert workflow["concurrency"]["group"] == (
         "${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-"
-        "${{ inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '') }}"
+        "${{ inputs.pull_request && github.sha || (inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '')) }}"
     )
     assert workflow["concurrency"]["cancel-in-progress"] == "${{ github.event.action != 'ready_for_review' }}"
     assert "ready_for_review" in workflow[True]["pull_request"]["types"]
-    assert "github.event.action != 'ready_for_review'" in workflow["jobs"]["focused-pr"]["if"]
+    assert "inputs.pull_request != ''" in workflow["jobs"]["focused-pr"]["if"]
     assert not cancels_run(workflow, "pull_request", "pull_request", "refs/pull/123/merge", "ready_for_review")
     assert cancels_run(workflow, "pull_request", "pull_request", "refs/pull/123/merge", "synchronize")
 
@@ -486,7 +573,7 @@ def cancels_run(workflow: dict, running_event: str, incoming_event: str,
         rendered = concurrency["group"]
         for key, value in (("workflow", workflow["name"]), ("ref", ref), ("event_name", event)):
             rendered = rendered.replace("${{ github." + key + " }}", value)
-        rendered = rendered.replace("${{ inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '') }}", packages)
+        rendered = rendered.replace("${{ inputs.pull_request && github.sha || (inputs.policy_proxy_only && 'policy-proxy' || (inputs.packages_only && inputs.package_architecture || '')) }}", packages)
         assert "${{" not in rendered, rendered
         return rendered
 
@@ -599,7 +686,7 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
     accounting_build_job = jobs["focused-pr-accounting-build"]
     accounting_job = jobs["focused-pr-accounting"]
     assert "github.event_name == 'push'" in job["if"]
-    assert "github.event.action != 'ready_for_review'" in job["if"]
+    assert "inputs.pull_request != ''" in job["if"]
     for changed in ("rust", "guest", "linux"):
         assert f"needs.native-changes.outputs.{changed} == 'true'" in job["if"]
     for lane in (build_job, rust_tests_job, runtime_tests_job, component_tests_job, accounting_build_job, accounting_job):
@@ -615,11 +702,12 @@ def test_focused_pr_job_covers_fast_positive_and_negative_boundaries() -> None:
         assert checkout["with"]["ref"] == "${{ github.event.pull_request.head.sha || github.sha }}"
     classification = jobs["native-changes"]
     assert " ".join(classification["if"].split()) == (
-        "github.event_name == 'push' || "
-        "(github.event_name == 'pull_request' && github.event.action != 'ready_for_review') || "
-        "(github.event_name == 'workflow_dispatch' && inputs.policy_proxy_only)"
+        "github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.policy_proxy_only || inputs.pull_request != ''))"
     )
     assert "git rev-parse HEAD" in classification["steps"][1]["run"]
+    relay = next(step for step in installed_job["steps"] if step.get("name") == "Verify stock installed Linux guest proxy relay")
+    assert "inputs.pull_request != ''" in relay["if"]
+    assert relay["env"]["RELAY_BASE"] == "${{ needs.native-changes.outputs.comparison_base }}"
     feature_steps = {step["name"]: step for step in feature_job["steps"] if "name" in step}
     assert "socat" in feature_steps["Install preview test system dependency"]["run"]
     feature_step_names = list(feature_steps)
@@ -1179,7 +1267,7 @@ def test_coord_input_publisher_uses_the_documented_linux_baseline() -> None:
 def test_full_matrix_is_overnight_or_explicit_and_uses_the_exact_head() -> None:
     job = rust_workflow()["jobs"]["contracts"]
     assert " ".join(job["if"].split()) == (
-        "github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only)"
+        "github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.packages_only && !inputs.policy_proxy_only && !inputs.pull_request)"
     )
     assert job["strategy"]["matrix"]["os"] == ["ubuntu-latest", "macos-latest"]
     checkout = job["steps"][0]
@@ -1815,6 +1903,7 @@ def test_platform_changes_add_relevant_macos_checks_without_full_contract_matrix
     assert "needs.native-changes.outputs.proxy_dependency_tests == 'true'" in runtime_job["if"]
     assert "needs" not in jobs["native-changes"]
     assert set(jobs["native-changes"]["outputs"]) == {
+        "comparison_base",
         "rust", "linux", "macos", "guest", "guest_command_tests", "executor", "hyperlight", "storage_components_only", "storage_callers", "policy",
         "coord", "coord_source", "policy_tests", "policy_unit_tests", "policy_source", "policy_matching_tests", "circuit_tests", "circuit_unit_tests",
         "coord_tests", "coord_policy_tests", "coord_timeline_only", "project", "cli_tests", "host_tests", "host_journey_tests", "desktop_tests", "operator_cli_component_tests", "operator_cli_no_default_tests",
@@ -2026,7 +2115,7 @@ def test_executor_selection_preserves_full_triggers_and_package_only_dispatch(
     for key, value in (("github.event_name", repr(event)), ("github.event.action", "''"),
                        ("needs.native-changes.outputs.executor", repr(selected)),
                        ("inputs.packages_only", str(packages)), ("cancelled()", str(cancelled)),
-                       ("inputs.policy_proxy_only", str(policy_proxy)),
+                       ("inputs.policy_proxy_only", str(policy_proxy)), ("inputs.pull_request", "False"),
                        ("failure()", str(failed))):
         condition = condition.replace(key, value)
     condition = condition.replace("!True", "False").replace("!False", "True")
