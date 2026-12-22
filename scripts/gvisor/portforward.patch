@@ -677,3 +677,17 @@ index c85c6ff..e360a8d 100644
  					}
  					done = true
  				}()
+diff --git a/runsc/boot/portforward/portforward_test.go b/runsc/boot/portforward/portforward_test.go
+index 9b9e100..f03539c 100644
+--- a/runsc/boot/portforward/portforward_test.go
++++ b/runsc/boot/portforward/portforward_test.go
+@@ -49,7 +49,8 @@ func (c *chunkConn) Write(_ context.Context, buf []byte, _ <-chan struct{}) (int
+ 	return n, nil
+ }
+
+-func (c *chunkConn) Close(context.Context) {}
++func (c *chunkConn) CloseWrite(context.Context) error { return nil }
++func (c *chunkConn) Close(context.Context)            {}
+
+ func TestDoCopyPartialWrites(t *testing.T) {
+ 	ctx := context.Background()
