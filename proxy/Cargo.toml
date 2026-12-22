@@ -210,5 +210,9 @@ name = "policy_snapshots"
 path = "tests/policy_snapshots.rs"
 
 [[test]]
+name = "troubleshoot_entry"
+path = "tests/troubleshoot_entry.rs"
+
+[[test]]
 name = "version"
 path = "tests/version.rs"
