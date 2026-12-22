@@ -41,6 +41,7 @@ jobs:
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           workspaces: proxy
+          cache-on-failure: true
 
       - name: Run release proxy_baseline benchmark
         working-directory: proxy
