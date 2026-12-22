@@ -1635,7 +1635,7 @@ async fn latency_separates_upstream_headers_and_buffered_body_from_proxy_work() 
         let mut policy: Value =
             serde_json::from_slice(&std::fs::read(&policy_path).unwrap()).unwrap();
         policy["scan_patterns"] = json!([{
-            "name":"response-marker", "pattern":"ok", "scope":"body",
+            "name":"response-marker", "pattern":"ok", "scope":["body"],
             "target":"response", "action":"log"
         }]);
         std::fs::write(&policy_path, policy.to_string()).unwrap();
