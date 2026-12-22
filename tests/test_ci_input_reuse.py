@@ -1392,7 +1392,10 @@ def test_policy_recipe_matches_the_actual_production_argument_blocks(tmp_path, o
     assert (arguments[0] == arguments[1]) == equivalent
 
 
-@pytest.mark.parametrize("changed", ["toolchain", "environment", "command", "unknown-step", "cache-command", "cache-path", "cache-key"])
+@pytest.mark.parametrize("changed", [
+    "toolchain", "environment", "command", "unknown-step", "cache-command", "cache-path", "cache-key",
+    "proof-condition", "proof-base", "proof-command", "proof-environment",
+])
 def test_effective_policy_recipe_keeps_compiler_and_unknown_inputs(changed):
     from scripts.select_ci_checks import native_job_recipe
 
@@ -1415,6 +1418,16 @@ def test_effective_policy_recipe_keeps_compiler_and_unknown_inputs(changed):
     elif changed == "cache-key":
         step = next(step for step in job["steps"] if step.get("name") == "Save focused workspace outputs")
         step["with"]["key"] = "unqualified-input"
+    elif changed.startswith("proof-"):
+        step = next(step for step in job["steps"] if step.get("id") == "proof")
+        if changed == "proof-condition":
+            step["if"] = "inputs.unqualified"
+        elif changed == "proof-base":
+            step["env"]["BASE"] = "unqualified-base"
+        elif changed == "proof-command":
+            step["run"] += "exit 1\n"
+        else:
+            step["env"]["RUSTFLAGS"] = "--cfg unqualified"
     else:
         step = next(step for step in job["steps"] if step.get("name") == "Install the pinned Rust toolchain")
         step["run"] += "exit 1\n"

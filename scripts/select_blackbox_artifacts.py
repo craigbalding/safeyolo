@@ -449,10 +449,17 @@ def known_policy_consumer(step: dict, *, index: int, job: dict, build_index: int
                          for key in ("policy_tests", "circuit_tests", "policy_matching_tests"))
     policy_matching = {"POLICY_MATCHING": "${{ needs.native-changes.outputs.policy_matching_tests }}"}
     if name == "Check equivalent successful proof":
-        return index < positions.get("policy_runtime", -1) < build_index and condition in {"", "github.event_name != 'workflow_dispatch'"} and script == PROOF_LOOKUP_COMMAND and settings == {"id": "proof", "env": {
+        base = settings.get("env", {}).get("BASE")
+        return index < positions.get("policy_runtime", -1) < build_index and condition in {
+            "", "github.event_name != 'workflow_dispatch'",
+            "github.event_name != 'workflow_dispatch' || inputs.pull_request != ''",
+        } and base in (
+            "${{ github.event.pull_request.base.sha || github.event.before }}",
+            "${{ needs.native-changes.outputs.comparison_base }}",
+        ) and script == PROOF_LOOKUP_COMMAND and settings == {"id": "proof", "env": {
             "REUSE": "${{ needs.native-changes.outputs.reuse_policy }}",
             "DEFERRED_VALIDATION": "${{ needs.native-changes.outputs.pending_policy }}", "VALIDATION_JOB": "policy",
-            "BASE": "${{ github.event.pull_request.base.sha || github.event.before }}",
+            "BASE": base,
             "EXPECTED_HEAD": "${{ github.event.pull_request.head.sha || github.sha }}",
             "EVENT": "${{ github.event_name }}", "NATIVE_SELECTION": "${{ toJSON(needs.native-changes.outputs) }}",
         }}
