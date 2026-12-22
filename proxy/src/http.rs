@@ -6620,6 +6620,7 @@ mod tests {
     use super::*;
     use rustls::RootCertStore;
     use serde_json::{Value, json};
+    use std::sync::atomic::AtomicUsize;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::{TcpListener, TcpStream, UnixStream},
@@ -7346,5 +7347,371 @@ mod tests {
                 assert!(destination.uri_authority.is_ascii());
             }
         }
+    }
+
+    fn h1_pool_test_config(directory: &std::path::Path, policy_body: &str) -> crate::Config {
+        let policy = directory.join("policy.toml");
+        std::fs::write(&policy, policy_body).unwrap();
+        std::fs::write(directory.join("operator-token"), "h1-pool-test-token").unwrap();
+        serde_json::from_value(json!({
+            "listeners": [
+                {
+                    "agent_id": "alice",
+                    "socket_path": directory.join("alice.sock")
+                },
+                {
+                    "agent_id": "bob",
+                    "socket_path": directory.join("bob.sock")
+                }
+            ],
+            "policy_file": policy,
+            "data_dir": directory.join("data"),
+            "agent_api_enabled": false,
+            "admin_port": 0,
+            "admin_api_token_file": directory.join("operator-token"),
+            "readiness_file": directory.join("ready.json"),
+            "flow_store_enabled": false,
+            "audit_log_path": directory.join("audit.jsonl")
+        }))
+        .unwrap()
+    }
+
+    async fn send_proxied_h1_get(
+        socket: &std::path::Path,
+        authority: &str,
+        path: &str,
+    ) -> (u16, String) {
+        let mut stream = UnixStream::connect(socket).await.unwrap();
+        let request = format!(
+            "GET http://{authority}{path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut response))
+            .await
+            .expect("proxied HTTP/1 response timed out")
+            .unwrap();
+        let split = response
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .expect("HTTP response header terminator");
+        let head = std::str::from_utf8(&response[..split]).unwrap();
+        let status = head
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse::<u16>()
+            .unwrap();
+        let body = String::from_utf8(response[split + 4..].to_vec()).unwrap();
+        (status, body)
+    }
+
+    #[tokio::test]
+    async fn upstream_h1_forwarding_reuses_within_scope_and_separates_across_agents_and_reloads() {
+        let directory = tempfile::tempdir().unwrap();
+        let initial_policy =
+            "[[permissions]]\naction = \"network:request\"\nresource = \"*\"\neffect = \"allow\"\n";
+        let config = h1_pool_test_config(directory.path(), initial_policy);
+        let mut proxy = crate::Proxy::start(config.clone()).await.unwrap();
+
+        let origin = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let origin_addr = origin.local_addr().unwrap();
+        let authority = origin_addr.to_string();
+        let accepts = Arc::new(AtomicUsize::new(0));
+        let origin_accepts = accepts.clone();
+
+        let origin_task = tokio::spawn(async move {
+            while let Ok((stream, _)) = origin.accept().await {
+                let conn_id = origin_accepts.fetch_add(1, Ordering::SeqCst) + 1;
+                tokio::spawn(async move {
+                    let req_seq = Arc::new(AtomicUsize::new(0));
+                    let service = hyper::service::service_fn(
+                        move |request: Request<hyper::body::Incoming>| {
+                            let seq = req_seq.fetch_add(1, Ordering::SeqCst) + 1;
+                            let path = request.uri().path().to_owned();
+                            async move {
+                                let body = format!("conn={conn_id} seq={seq} path={path}");
+                                Ok::<_, std::convert::Infallible>(
+                                    Response::builder()
+                                        .status(200)
+                                        .header(header::CONTENT_LENGTH, body.len())
+                                        .body(Full::new(Bytes::from(body)))
+                                        .unwrap(),
+                                )
+                            }
+                        },
+                    );
+                    let _ = hyper::server::conn::http1::Builder::new()
+                        .keep_alive(true)
+                        .serve_connection(TokioIo::new(stream), service)
+                        .await;
+                });
+            }
+        });
+
+        let alice = directory.path().join("alice.sock");
+        let bob = directory.path().join("bob.sock");
+
+        // 1. Same-scope HTTP/1 reuse across separate client connections.
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/a1").await,
+            (200, "conn=1 seq=1 path=/a1".into())
+        );
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/a2").await,
+            (200, "conn=1 seq=2 path=/a2".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 1);
+
+        // 2. Scope separation across agents (bob must not reuse alice's idle upstream socket).
+        assert_eq!(
+            send_proxied_h1_get(&bob, &authority, "/b1").await,
+            (200, "conn=2 seq=1 path=/b1".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/a3").await,
+            (200, "conn=1 seq=3 path=/a3".into())
+        );
+        assert_eq!(
+            send_proxied_h1_get(&bob, &authority, "/b2").await,
+            (200, "conn=2 seq=2 path=/b2".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 2);
+
+        // 3. Separation after a live policy reload (new Runtime owns a fresh pool).
+        let updated_policy = format!("{initial_policy}\n# reload generation 2\n");
+        std::fs::write(directory.path().join("policy.toml"), updated_policy).unwrap();
+        assert!(
+            proxy.reload_policy_if_changed().await.unwrap(),
+            "policy file change must trigger live policy reload"
+        );
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/a4").await,
+            (200, "conn=3 seq=1 path=/a4".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 3);
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/a5").await,
+            (200, "conn=3 seq=2 path=/a5".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 3);
+
+        // 4. Separation after a live configuration reload.
+        proxy.reload(config.clone()).await.unwrap();
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/a6").await,
+            (200, "conn=4 seq=1 path=/a6".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 4);
+
+        origin_task.abort();
+        proxy.shutdown().await;
+    }
+
+    async fn read_raw_http_head(stream: &mut TcpStream) -> Option<String> {
+        let mut buf = Vec::new();
+        let mut byte = [0u8; 1];
+        loop {
+            match stream.read(&mut byte).await {
+                Ok(0) | Err(_) => return None,
+                Ok(_) => {
+                    buf.push(byte[0]);
+                    if buf.ends_with(b"\r\n\r\n") {
+                        return Some(String::from_utf8_lossy(&buf).into_owned());
+                    }
+                    if buf.len() > 16_384 {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn upstream_h1_forwarding_disposes_incomplete_exchanges_and_bypasses_upgrades() {
+        let directory = tempfile::tempdir().unwrap();
+        let policy =
+            "[[permissions]]\naction = \"network:request\"\nresource = \"*\"\neffect = \"allow\"\n";
+        let config = h1_pool_test_config(directory.path(), policy);
+        let proxy = crate::Proxy::start(config).await.unwrap();
+
+        let origin = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let origin_addr = origin.local_addr().unwrap();
+        let authority = origin_addr.to_string();
+        let accepts = Arc::new(AtomicUsize::new(0));
+        let slow_closed = Arc::new(tokio::sync::Notify::new());
+        let origin_accepts = accepts.clone();
+        let origin_slow_closed = slow_closed.clone();
+
+        let origin_task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = origin.accept().await {
+                let conn_id = origin_accepts.fetch_add(1, Ordering::SeqCst) + 1;
+                let slow_closed = origin_slow_closed.clone();
+                tokio::spawn(async move {
+                    while let Some(head) = read_raw_http_head(&mut stream).await {
+                        let path = head
+                            .lines()
+                            .next()
+                            .and_then(|line| line.split_whitespace().nth(1))
+                            .unwrap_or("/");
+                        if path == "/truncated" {
+                            let _ = stream
+                                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\npartial")
+                                .await;
+                            // Close immediately mid-body so response never completes.
+                            return;
+                        } else if path == "/slow-incomplete" {
+                            let _ = stream
+                                .write_all(
+                                    b"HTTP/1.1 200 OK\r\nContent-Length: 65536\r\n\r\nhead-bytes",
+                                )
+                                .await;
+                            // Keep upstream open mid-body until the proxy disposes of it.
+                            let mut probe = [0u8; 16];
+                            let _ = stream.read(&mut probe).await;
+                            slow_closed.notify_one();
+                            return;
+                        } else if path == "/upgrade" {
+                            let _ = stream
+                                .write_all(
+                                    b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n",
+                                )
+                                .await;
+                            // Valid RFC 6455 unmasked server text frame ("upgraded-ok") + close (1000).
+                            let _ = stream
+                                .write_all(b"\x81\x0bupgraded-ok\x88\x02\x03\xe8")
+                                .await;
+                            return;
+                        } else {
+                            let body = format!("conn={conn_id} path={path}");
+                            let resp = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                                body.len()
+                            );
+                            if stream.write_all(resp.as_bytes()).await.is_err() {
+                                return;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+
+        let alice = directory.path().join("alice.sock");
+
+        // 1. Warm the pool with two healthy keep-alive requests on conn=1.
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/ok1").await,
+            (200, "conn=1 path=/ok1".into())
+        );
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/ok2").await,
+            (200, "conn=1 path=/ok2".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 1);
+
+        // 2. Upstream-truncated response: conn=1 is disposed, next request opens conn=2.
+        let mut trunc_client = UnixStream::connect(&alice).await.unwrap();
+        trunc_client
+            .write_all(
+                format!(
+                    "GET http://{authority}/truncated HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut trunc_buf = Vec::new();
+        let _ = tokio::time::timeout(
+            Duration::from_secs(5),
+            trunc_client.read_to_end(&mut trunc_buf),
+        )
+        .await;
+        drop(trunc_client);
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/after-trunc").await,
+            (200, "conn=2 path=/after-trunc".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 2);
+
+        // 3. Client-aborted incomplete response while upstream stays open mid-body:
+        // proxy must dispose of conn=2 (not return a mid-body socket to the pool).
+        let mut abort_client = UnixStream::connect(&alice).await.unwrap();
+        abort_client
+            .write_all(
+                format!(
+                    "GET http://{authority}/slow-incomplete HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut partial = Vec::new();
+        let mut chunk = [0u8; 256];
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !partial.windows(10).any(|w| w == b"head-bytes") {
+                let n = abort_client.read(&mut chunk).await.unwrap();
+                assert!(n > 0, "expected partial body before abort");
+                partial.extend_from_slice(&chunk[..n]);
+            }
+        })
+        .await
+        .expect("received headers and initial body bytes before aborting");
+        drop(abort_client);
+        tokio::time::timeout(Duration::from_secs(5), slow_closed.notified())
+            .await
+            .expect("proxy must close aborted mid-body upstream connection instead of pooling it");
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/after-abort").await,
+            (200, "conn=3 path=/after-abort".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 3);
+
+        // 4. Upgrade requests bypass the pool (do not check out idle conn=3; conn=3 remains reusable).
+        let mut upgrade_client = UnixStream::connect(&alice).await.unwrap();
+        upgrade_client
+            .write_all(
+                format!(
+                    "GET http://{authority}/upgrade HTTP/1.1\r\nHost: {authority}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut upgrade_resp = Vec::new();
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            upgrade_client.read_to_end(&mut upgrade_resp),
+        )
+        .await
+        .expect("upgrade response timed out")
+        .unwrap();
+        assert!(
+            upgrade_resp.starts_with(b"HTTP/1.1 101 "),
+            "expected 101 Switching Protocols, got: {:?}",
+            String::from_utf8_lossy(&upgrade_resp)
+        );
+        assert!(
+            upgrade_resp.windows(11).any(|w| w == b"upgraded-ok"),
+            "expected upgraded WebSocket frame payload, got: {:?}",
+            String::from_utf8_lossy(&upgrade_resp)
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 4);
+        assert_eq!(
+            send_proxied_h1_get(&alice, &authority, "/after-upgrade").await,
+            (200, "conn=3 path=/after-upgrade".into())
+        );
+        assert_eq!(accepts.load(Ordering::SeqCst), 4);
+
+        origin_task.abort();
+        proxy.shutdown().await;
     }
 }

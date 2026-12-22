@@ -1104,6 +1104,7 @@ fn prepare_policy_runtime(previous: &Runtime, policy: policy::Policy) -> Result<
         config,
         operator_modes,
         scanner,
+        upstream_h1: Arc::new(http::upstream_h1::Pool::new()),
         ..previous.clone()
     })
 }
@@ -1591,6 +1592,7 @@ pub(crate) fn activate_registered_task(
     let runtime = Arc::new(Runtime {
         policy: Some(Arc::new(candidate)),
         credential_guard: Some(credential_guard),
+        upstream_h1: Arc::new(http::upstream_h1::Pool::new()),
         ..current.as_ref().clone()
     });
     runtime
@@ -1629,6 +1631,7 @@ pub(crate) fn resume_host_task(
     let runtime = Arc::new(Runtime {
         policy: Some(Arc::new(candidate)),
         credential_guard: Some(credential_guard),
+        upstream_h1: Arc::new(http::upstream_h1::Pool::new()),
         ..current.as_ref().clone()
     });
     runtime.configure_declarations()?;
@@ -1672,6 +1675,7 @@ pub(crate) fn clear_registered_task(
     let runtime = Arc::new(Runtime {
         policy: Some(Arc::new(candidate)),
         credential_guard: Some(credential_guard),
+        upstream_h1: Arc::new(http::upstream_h1::Pool::new()),
         ..current.as_ref().clone()
     });
     runtime
