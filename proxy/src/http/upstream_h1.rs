@@ -437,7 +437,7 @@ mod tests {
         let (conn, _server) = make_pair(&old).await;
         let mut returning = ReturnGuard::new(
             old.clone(),
-            key(Some("alice"), None, "origin.invalid"),
+            std::sync::Arc::new(key(Some("alice"), None, "origin.invalid")),
             conn,
         );
         current.clear();

@@ -346,8 +346,17 @@ fn optional(value: Option<&str>) -> bool {
     value.is_none_or(|value| required(&[value]))
 }
 
-fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
-    serde_json::from_value(value).map_err(|_| invalid())
+fn decode_details<T: serde::de::DeserializeOwned>(
+    details: &serde_json::Map<String, Value>,
+) -> Result<T> {
+    // Shared fields are validated separately. Borrow the remaining entries so
+    // connection and TLS validation does not copy the whole JSON tree.
+    let fields = details
+        .iter()
+        .filter(|(key, _)| !matches!(key.as_str(), "attribution" | "sandbox_run"))
+        .map(|(key, value)| (key.as_str(), value));
+    T::deserialize(serde::de::value::MapDeserializer::<_, serde_json::Error>::new(fields))
+        .map_err(|_| invalid())
 }
 
 impl Connection {
@@ -440,15 +449,15 @@ pub(super) fn validate(record: &Value) -> Result<()> {
     if record["kind"] != expected_kind {
         return Err(invalid());
     }
-    let mut details = record["details"].as_object().ok_or_else(invalid)?.clone();
+    let details = record["details"].as_object().ok_or_else(invalid)?;
     // Attribution has one authority and one wire location.
-    if let Some(attribution) = details.remove("attribution")
+    if let Some(attribution) = details.get("attribution")
         && !attribution.is_object()
     {
         return Err(invalid());
     }
-    if let Some(run) = details.remove("sandbox_run").filter(|run| !run.is_null()) {
-        let run: safeyolo_agent_run::AgentRun = decode(run)?;
+    if let Some(run) = details.get("sandbox_run").filter(|run| !run.is_null()) {
+        let run = safeyolo_agent_run::AgentRun::deserialize(run).map_err(|_| invalid())?;
         if !required(&[&run.agent, &run.agent_id])
             || record["agent"] != run.agent
             || run.run_id.len() != 32
@@ -457,17 +466,16 @@ pub(super) fn validate(record: &Value) -> Result<()> {
             return Err(invalid());
         }
     }
-    let details = Value::Object(details);
     let valid = match name {
         "traffic.response_progress" => {
-            decode::<ResponseProgress>(details)?.valid()
+            decode_details::<ResponseProgress>(details)?.valid()
                 && record["request_id"]
                     .as_str()
                     .is_some_and(|id| required(&[id]))
         }
-        "network.connection" => decode::<Connection>(details)?.valid(),
+        "network.connection" => decode_details::<Connection>(details)?.valid(),
         "traffic.flow" => {
-            let flow: Flow = decode(details)?;
+            let flow: Flow = decode_details(details)?;
             required(&[
                 &flow.instance_id,
                 &flow.runtime_id,
@@ -536,7 +544,7 @@ pub(super) fn validate(record: &Value) -> Result<()> {
                     .is_some_and(|id| required(&[id]))
         }
         "security.indicator" => {
-            let indicator: Indicator = decode(details)?;
+            let indicator: Indicator = decode_details(details)?;
             required(&[
                 &indicator.instance_id,
                 &indicator.runtime_id,

@@ -293,6 +293,33 @@ fn writer_and_reader_preserve_namespace_and_many_to_one_correlation() {
 }
 
 #[test]
+fn shared_nsm_fields_are_validated_without_removing_retained_metadata() {
+    let run = json!({
+        "agent":"alice", "agent_id":"ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "run_id":"0123456789abcdef0123456789abcdef"
+    });
+    for event in [connection("C1", false), flow("F1"), indicator()] {
+        let mut row = record(event);
+        row["agent"] = json!("alice");
+        row["details"]["sandbox_run"] = run.clone();
+        assert_eq!(parse_record(&row.to_string()).unwrap(), row);
+        for (field, value) in [
+            ("attribution", Value::Null),
+            ("sandbox_run", json!({"agent":"alice"})),
+            ("body", json!("private content")),
+        ] {
+            let mut invalid = row.clone();
+            invalid["details"][field] = value;
+            assert!(parse_record(&invalid.to_string()).is_err(), "{field}");
+        }
+        row["details"]["sandbox_run"]["agent"] = json!("bob");
+        assert!(parse_record(&row.to_string()).is_err());
+        row["details"]["sandbox_run"] = Value::Null;
+        assert_eq!(parse_record(&row.to_string()).unwrap(), row);
+    }
+}
+
+#[test]
 fn strict_versions_kinds_payloads_and_content_boundaries() {
     let connection = record(connection("C1", false));
     let upstream = record(self::connection("S1", true));
