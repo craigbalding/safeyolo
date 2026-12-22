@@ -174,8 +174,12 @@ impl Condition {
                 .is_none_or(|ports| context.port.is_some_and(|port| ports.contains(&port)))
             && self.methods.as_ref().is_none_or(|methods| {
                 methods.iter().any(|method| {
-                    safeyolo_python_json::text::uppercase(method)
-                        == safeyolo_python_json::text::uppercase(context.method)
+                    if method.is_ascii() && context.method.is_ascii() {
+                        method.eq_ignore_ascii_case(context.method)
+                    } else {
+                        safeyolo_python_json::text::uppercase(method)
+                            == safeyolo_python_json::text::uppercase(context.method)
+                    }
                 })
             })
             && self

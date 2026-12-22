@@ -154,6 +154,26 @@ pub struct Policy {
     gateway: Option<Arc<crate::services::GatewaySnapshot>>,
     evaluation: Evaluation,
     task: Option<TaskPolicy>,
+    cached_hash: CachedHash,
+}
+
+#[derive(Default)]
+struct CachedHash(std::sync::OnceLock<String>);
+
+impl Clone for CachedHash {
+    fn clone(&self) -> Self {
+        Self(std::sync::OnceLock::new())
+    }
+}
+
+impl CachedHash {
+    fn new() -> Self {
+        Self(std::sync::OnceLock::new())
+    }
+
+    fn get_or_init(&self, init: impl FnOnce() -> String) -> &String {
+        self.0.get_or_init(init)
+    }
 }
 
 type HostListReferences = Vec<(Option<String>, Option<f64>)>;
@@ -251,6 +271,10 @@ pub(crate) fn validate_task_id(task: &str) -> Result<()> {
 }
 
 impl Policy {
+    pub(super) fn invalidate_hash(&mut self) {
+        self.cached_hash = CachedHash::new();
+    }
+
     pub(crate) fn bind_registered_task(&mut self, task_id: &str) {
         if let Some(task) = &mut self.task {
             task.id = Some(task_id.into());
@@ -281,6 +305,7 @@ impl Policy {
         )
         .expect("empty policy matches its schema");
         policy.baseline = None;
+        policy.invalidate_hash();
         policy
     }
 
@@ -322,6 +347,7 @@ impl Policy {
         replacement.baseline_path = self.baseline_path.clone();
         replacement.file_times = self.file_times.clone();
         replacement.task = self.task.clone();
+        replacement.invalidate_hash();
         Ok(replacement)
     }
 
@@ -360,6 +386,7 @@ impl Policy {
             Self::load_baseline_at(path, registry, now_ms, persist_expired_hosts)?;
         replacement.evaluation.retain_state(&self.evaluation);
         replacement.task = self.task.clone();
+        replacement.invalidate_hash();
         Ok(replacement)
     }
 
@@ -378,6 +405,7 @@ impl Policy {
         if let Some(previous) = previous {
             replacement.evaluation.retain_state(&previous.evaluation);
             replacement.task = previous.task.clone();
+            replacement.invalidate_hash();
         }
         Ok(replacement)
     }
@@ -399,6 +427,7 @@ impl Policy {
             evaluation: task.evaluation,
             path: None,
         });
+        replacement.invalidate_hash();
         Ok(replacement)
     }
 
@@ -439,6 +468,7 @@ impl Policy {
     pub fn without_task(&self) -> Self {
         let mut replacement = self.clone();
         replacement.task = None;
+        replacement.invalidate_hash();
         replacement
     }
 
@@ -615,6 +645,7 @@ impl Policy {
             gateway: None,
             evaluation: Evaluation::new(global_budget),
             task: None,
+            cached_hash: CachedHash::new(),
         };
         if let Some(hosts) = document.get("hosts") {
             policy.compile_hosts(
@@ -1048,6 +1079,7 @@ impl Policy {
         replacement.baseline = Some(Arc::new(
             view.finish().expect("previously validated baseline"),
         ));
+        replacement.invalidate_hash();
         replacement
     }
 

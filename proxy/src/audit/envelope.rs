@@ -183,36 +183,36 @@ impl Event {
         ))
     }
 
-    /// Encode ordinary producer objects directly. Typed temporal operands keep
-    /// the model-normalization path and its validation.
+    /// Fast direct JSON serialization path when `details`, `approval.scope_hint`,
+    /// and `attribution.provenance` are plain JSON objects (either `Value::Object`
+    /// or `CircuitValue::Object`) without Python `CircuitValue::Temporal` or
+    /// arbitrary-precision `BigInt` operands outside `i64`/`u64`.
     fn try_fast_record(
         &self,
         now: OffsetDateTime,
         named_controls: bool,
     ) -> Option<Result<Zeroizing<String>>> {
-        let details = plain_object_json(&self.details)?;
-        let scope = match &self.approval {
-            Some(approval) => Some(plain_object_json(&approval.scope_hint)?),
-            None => None,
-        };
-        let provenance = match self
-            .attribution
-            .as_ref()
-            .and_then(|a| a.provenance.as_ref())
+        if !is_fast_object(&self.details) {
+            return None;
+        }
+        if let Some(approval) = &self.approval
+            && !is_fast_object(&approval.scope_hint)
         {
-            Some(value) => Some(plain_object_json(value)?),
-            None => None,
-        };
-        Some(self.encode_fast_json(now, named_controls, details, scope, provenance))
+            return None;
+        }
+        if let Some(attribution) = &self.attribution
+            && let Some(provenance) = &attribution.provenance
+            && !is_fast_object(provenance)
+        {
+            return None;
+        }
+        Some(self.encode_fast_json(now, named_controls))
     }
 
     fn encode_fast_json(
         &self,
         now: OffsetDateTime,
         named_controls: bool,
-        mut details: serde_json::Map<String, Value>,
-        scope: Option<serde_json::Map<String, Value>>,
-        provenance: Option<serde_json::Map<String, Value>>,
     ) -> Result<Zeroizing<String>> {
         let invalid = || Error(ErrorKind::Encoding);
         let kind_str = self.kind.as_str();
@@ -227,135 +227,103 @@ impl Event {
         {
             return Err(invalid());
         }
-        let mut fields = serde_json::Map::with_capacity(14);
-        fields.insert("schema_version".into(), Value::from(super::SCHEMA_VERSION));
-        if let Some(id) = self.event_id.as_deref() {
-            fields.insert("event_id".into(), Value::String(id.to_owned()));
-        }
-        fields.insert("ts".into(), Value::String(timestamp(now)));
-        fields.insert("event".into(), Value::String(self.event.clone()));
-        fields.insert("kind".into(), Value::String(kind_str.to_owned()));
-        fields.insert(
-            "severity".into(),
-            Value::String(self.severity.as_str().to_owned()),
+
+        // Fast-path NSM validation for traffic.flow directly over &Event before
+        // serializing, avoiding any serde_json::Value round-trip.
+        let fast_nsm_checked = if self.event == "traffic.flow" {
+            match super::nsm::validate_traffic_flow_fast(self) {
+                Some(Ok(())) => true,
+                Some(Err(err)) => return Err(err),
+                None => false,
+            }
+        } else {
+            false
+        };
+
+        let mut buf = Zeroizing::new(Vec::<u8>::with_capacity(1024));
+        buf.push(b'{');
+        let mut first = true;
+        write_kv_i64(
+            &mut buf,
+            &mut first,
+            "schema_version",
+            super::SCHEMA_VERSION,
         );
-        fields.insert("summary".into(), Value::String(self.summary.clone()));
+        if let Some(id) = self.event_id.as_deref() {
+            write_kv_str(&mut buf, &mut first, "event_id", id);
+        }
+        write_key(&mut buf, &mut first, "ts");
+        buf.push(b'"');
+        write_timestamp_bytes(now, &mut buf);
+        buf.push(b'"');
+        write_kv_str(&mut buf, &mut first, "event", &self.event);
+        write_kv_str(&mut buf, &mut first, "kind", kind_str);
+        write_kv_str(&mut buf, &mut first, "severity", self.severity.as_str());
+        write_kv_str(&mut buf, &mut first, "summary", &self.summary);
         if let Some(id) = self.request_id.as_deref() {
-            fields.insert("request_id".into(), Value::String(id.to_owned()));
+            write_kv_str(&mut buf, &mut first, "request_id", id);
         }
         if let Some(agent) = self.agent.as_deref() {
-            fields.insert("agent".into(), Value::String(agent.to_owned()));
+            write_kv_str(&mut buf, &mut first, "agent", agent);
         }
         if let Some(addon) = self.addon.as_deref() {
             if named_controls {
-                fields.insert(
-                    "control".into(),
-                    Value::String(crate::control_label(addon).to_owned()),
-                );
+                write_kv_str(&mut buf, &mut first, "control", crate::control_label(addon));
             } else {
-                fields.insert("addon".into(), Value::String(addon.to_owned()));
+                write_kv_str(&mut buf, &mut first, "addon", addon);
             }
         }
         if let Some(decision) = self.decision {
-            fields.insert(
-                "decision".into(),
-                Value::String(decision.as_str().to_owned()),
-            );
+            write_kv_str(&mut buf, &mut first, "decision", decision.as_str());
         }
         if let Some(host) = self.host.as_deref() {
-            fields.insert("host".into(), Value::String(host.to_owned()));
+            write_kv_str(&mut buf, &mut first, "host", host);
         }
         if let Some(approval) = &self.approval {
-            let mut app = serde_json::Map::with_capacity(5);
-            app.insert("required".into(), Value::Bool(approval.required));
-            app.insert(
-                "approval_type".into(),
-                Value::String(approval.approval_type.as_str().to_owned()),
+            write_key(&mut buf, &mut first, "approval");
+            buf.push(b'{');
+            let mut af = true;
+            write_key(&mut buf, &mut af, "required");
+            buf.extend_from_slice(if approval.required { b"true" } else { b"false" });
+            write_kv_str(
+                &mut buf,
+                &mut af,
+                "approval_type",
+                approval.approval_type.as_str(),
             );
-            app.insert("key".into(), Value::String(approval.key.clone()));
-            app.insert("target".into(), Value::String(approval.target.clone()));
-            app.insert(
-                "scope_hint".into(),
-                Value::Object(scope.expect("checked approval scope")),
-            );
-            fields.insert("approval".into(), Value::Object(app));
+            write_kv_str(&mut buf, &mut af, "key", &approval.key);
+            write_kv_str(&mut buf, &mut af, "target", &approval.target);
+            write_key(&mut buf, &mut af, "scope_hint");
+            write_fast_circuit_value(&approval.scope_hint, &mut buf)?;
+            buf.push(b'}');
         }
-        if let Some(Value::Object(nested)) = details.get_mut("attribution") {
-            for name in [
-                "evidence_owner",
-                "trusted_transport_identity",
-                "initiator",
-                "attribution_status",
-                "attribution_provenance",
-            ] {
-                nested.shift_remove(name);
-            }
-            if nested.is_empty() {
-                details.shift_remove("attribution");
-            }
-        }
-        if let Some(attribution) = &self.attribution {
-            let mut nested = serde_json::Map::with_capacity(5);
-            if let Some(v) = attribution.evidence_owner.as_deref() {
-                nested.insert("evidence_owner".into(), Value::String(v.to_owned()));
-            }
-            if let Some(v) = attribution.trusted_transport_identity.as_deref() {
-                nested.insert(
-                    "trusted_transport_identity".into(),
-                    Value::String(v.to_owned()),
-                );
-            }
-            if let Some(v) = attribution.initiator {
-                nested.insert("initiator".into(), Value::String(v.as_str().to_owned()));
-            }
-            if let Some(v) = attribution.status {
-                nested.insert(
-                    "attribution_status".into(),
-                    Value::String(v.as_str().to_owned()),
-                );
-            }
-            if let Some(provenance) = provenance {
-                nested.insert("attribution_provenance".into(), Value::Object(provenance));
-            }
-            if !nested.is_empty() {
-                let mut prior = match details.get_mut("attribution") {
-                    Some(Value::Object(map)) => std::mem::take(map),
-                    _ => serde_json::Map::new(),
-                };
-                prior.extend(nested);
-                details.insert("attribution".into(), Value::Object(prior));
-            }
-        }
-        if let Some(scope) = &self.request_scope {
-            details.insert(
-                "instance_id".into(),
-                Value::String(scope.instance_id.clone()),
-            );
-            details.insert("runtime_id".into(), Value::String(scope.runtime_id.clone()));
-            details.insert(
-                "client_connection_id".into(),
-                Value::String(scope.client_connection_id.clone()),
-            );
-            details.shift_remove("sandbox_run");
-            if let Some(run) = &scope.sandbox_run {
-                details.insert("sandbox_run".into(), serde_json::json!(run));
-            }
-        }
-        fields.insert("details".into(), Value::Object(details));
-        let mut value = Value::Object(fields);
-        let result = (|| {
+
+        write_key(&mut buf, &mut first, "details");
+        write_details_object(
+            &self.details,
+            self.attribution.as_ref(),
+            self.request_scope.as_ref(),
+            &mut buf,
+        )?;
+        buf.push(b'}');
+
+        let line =
+            Zeroizing::new(String::from_utf8(std::mem::take(&mut *buf)).map_err(|_| invalid())?);
+
+        if !fast_nsm_checked
+            && (self.kind == Kind::Network
+                || super::nsm::is_event(&self.event)
+                || super::nsm::is_request_decision(&self.event))
+        {
+            let value: Value = serde_json::from_str(&line).map_err(|_| invalid())?;
             if self.kind == Kind::Network
                 || super::nsm::is_event(&self.event)
-                || (super::nsm::is_request_decision(&self.event) && super::nsm::is_scoped(&value))
+                || super::nsm::is_scoped(&value)
             {
                 super::nsm::validate(&value)?;
             }
-            serde_json::to_string(&value)
-                .map(Zeroizing::new)
-                .map_err(|_| invalid())
-        })();
-        super::wipe_json(&mut value);
-        result
+        }
+        Ok(line)
     }
 
     fn envelope(&self, now: OffsetDateTime) -> Result<CircuitValue> {
@@ -482,43 +450,6 @@ impl Event {
             super::nsm::validate(&value.json().map_err(|_| invalid())?)?;
         }
         Ok(value)
-    }
-}
-
-fn plain_object_json(value: &CircuitValue) -> Option<serde_json::Map<String, Value>> {
-    match plain_json(value, 0)? {
-        Value::Object(values) => Some(values),
-        _ => None,
-    }
-}
-
-fn plain_json(value: &CircuitValue, depth: usize) -> Option<Value> {
-    if depth > 255 {
-        return None;
-    }
-    match value {
-        CircuitValue::Temporal(_) => None,
-        CircuitValue::Object(values) => values
-            .iter()
-            .map(|(key, value)| Some((key.clone(), plain_json(value, depth + 1)?)))
-            .collect::<Option<serde_json::Map<_, _>>>()
-            .map(Value::Object),
-        CircuitValue::Array(values) => values
-            .iter()
-            .map(|value| plain_json(value, depth + 1))
-            .collect::<Option<Vec<_>>>()
-            .map(Value::Array),
-        CircuitValue::Other(Value::Object(_) | Value::Array(_) | Value::Number(_)) => {
-            plain_json(&CircuitValue::from(value.json().ok()?), depth)
-        }
-        CircuitValue::Float(value) if !value.is_finite() => Some(Value::Null),
-        // Keep arbitrary-size integers on the typed path, including its
-        // existing decimal conversion limit and encoding-failure behavior.
-        CircuitValue::Integer(value) => i64::try_from(value)
-            .ok()
-            .map(Value::from)
-            .or_else(|| u64::try_from(value).ok().map(Value::from)),
-        _ => value.json().ok(),
     }
 }
 
@@ -670,6 +601,361 @@ fn timestamp(now: OffsetDateTime) -> String {
         ));
     }
     text
+}
+
+fn write_timestamp_bytes(now: OffsetDateTime, buf: &mut Vec<u8>) {
+    let _ = write!(
+        buf,
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+        now.year(),
+        u8::from(now.month()),
+        now.day(),
+        now.hour(),
+        now.minute(),
+        now.second()
+    );
+    if now.microsecond() != 0 {
+        let _ = write!(buf, ".{:06}", now.microsecond());
+    }
+    let offset = now.offset().whole_seconds();
+    if offset == 0 {
+        buf.push(b'Z');
+    } else {
+        let _ = write!(
+            buf,
+            "{}{:02}:{:02}",
+            if offset < 0 { '-' } else { '+' },
+            offset.abs() / 3600,
+            offset.abs() / 60 % 60
+        );
+    }
+}
+
+fn is_fast_json_value(value: &Value, depth: usize) -> bool {
+    if depth > 250 {
+        return false;
+    }
+    match value {
+        Value::Null | Value::Bool(_) | Value::String(_) => true,
+        Value::Number(n) => n.is_i64() || n.is_u64() || n.is_f64(),
+        Value::Array(items) => items.iter().all(|v| is_fast_json_value(v, depth + 1)),
+        Value::Object(map) => map.values().all(|v| is_fast_json_value(v, depth + 1)),
+    }
+}
+
+fn is_fast_circuit_value(value: &CircuitValue, depth: usize) -> bool {
+    if depth > 250 {
+        return false;
+    }
+    match value {
+        CircuitValue::Bool(_) | CircuitValue::Float(_) => true,
+        CircuitValue::Integer(n) => i64::try_from(n).is_ok() || u64::try_from(n).is_ok(),
+        CircuitValue::Other(v) => is_fast_json_value(v, depth),
+        CircuitValue::Array(items) => items.iter().all(|v| is_fast_circuit_value(v, depth + 1)),
+        CircuitValue::Object(map) => map.values().all(|v| is_fast_circuit_value(v, depth + 1)),
+        CircuitValue::Temporal(_) => false,
+    }
+}
+
+fn is_fast_object(value: &CircuitValue) -> bool {
+    match value {
+        CircuitValue::Other(Value::Object(map)) => map.values().all(|v| is_fast_json_value(v, 1)),
+        CircuitValue::Object(map) => map.values().all(|v| is_fast_circuit_value(v, 1)),
+        _ => false,
+    }
+}
+
+#[inline]
+fn write_key(buf: &mut Vec<u8>, first: &mut bool, key: &str) {
+    if !*first {
+        buf.push(b',');
+    }
+    *first = false;
+    let _ = serde_json::to_writer(&mut *buf, key);
+    buf.push(b':');
+}
+
+#[inline]
+fn write_kv_str(buf: &mut Vec<u8>, first: &mut bool, key: &str, value: &str) {
+    write_key(buf, first, key);
+    let _ = serde_json::to_writer(&mut *buf, value);
+}
+
+#[inline]
+fn write_kv_i64(buf: &mut Vec<u8>, first: &mut bool, key: &str, value: i64) {
+    write_key(buf, first, key);
+    let _ = write!(buf, "{value}");
+}
+
+fn write_fast_json_value(value: &Value, buf: &mut Vec<u8>) -> Result<()> {
+    match value {
+        Value::Null => buf.extend_from_slice(b"null"),
+        Value::Bool(true) => buf.extend_from_slice(b"true"),
+        Value::Bool(false) => buf.extend_from_slice(b"false"),
+        Value::Number(n) => {
+            buf.extend_from_slice(n.as_str().as_bytes());
+        }
+        Value::String(s) => {
+            serde_json::to_writer(&mut *buf, s).map_err(|_| Error(ErrorKind::Encoding))?;
+        }
+        Value::Array(items) => {
+            buf.push(b'[');
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    buf.push(b',');
+                }
+                write_fast_json_value(item, buf)?;
+            }
+            buf.push(b']');
+        }
+        Value::Object(map) => {
+            buf.push(b'{');
+            let mut first = true;
+            for (k, v) in map {
+                write_key(buf, &mut first, k);
+                write_fast_json_value(v, buf)?;
+            }
+            buf.push(b'}');
+        }
+    }
+    Ok(())
+}
+
+fn write_fast_circuit_value(value: &CircuitValue, buf: &mut Vec<u8>) -> Result<()> {
+    match value {
+        CircuitValue::Bool(true) => buf.extend_from_slice(b"true"),
+        CircuitValue::Bool(false) => buf.extend_from_slice(b"false"),
+        CircuitValue::Integer(n) => {
+            if let Ok(i) = i64::try_from(n) {
+                let _ = write!(buf, "{i}");
+            } else if let Ok(u) = u64::try_from(n) {
+                let _ = write!(buf, "{u}");
+            } else {
+                return Err(Error(ErrorKind::Encoding));
+            }
+        }
+        CircuitValue::Float(f) => {
+            if f.is_finite() {
+                serde_json::to_writer(&mut *buf, f).map_err(|_| Error(ErrorKind::Encoding))?;
+            } else {
+                buf.extend_from_slice(b"null");
+            }
+        }
+        CircuitValue::Other(v) => write_fast_json_value(v, buf)?,
+        CircuitValue::Array(items) => {
+            buf.push(b'[');
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    buf.push(b',');
+                }
+                write_fast_circuit_value(item, buf)?;
+            }
+            buf.push(b']');
+        }
+        CircuitValue::Object(map) => {
+            buf.push(b'{');
+            let mut first = true;
+            for (k, v) in map {
+                write_key(buf, &mut first, k);
+                write_fast_circuit_value(v, buf)?;
+            }
+            buf.push(b'}');
+        }
+        CircuitValue::Temporal(_) => return Err(Error(ErrorKind::Encoding)),
+    }
+    Ok(())
+}
+
+const TRUSTED_ATTRIBUTION_KEYS: &[&str] = &[
+    "evidence_owner",
+    "trusted_transport_identity",
+    "initiator",
+    "attribution_status",
+    "attribution_provenance",
+];
+
+fn write_attribution_fields(
+    attribution: &Attribution,
+    buf: &mut Vec<u8>,
+    first: &mut bool,
+) -> Result<()> {
+    if let Some(v) = attribution.evidence_owner.as_deref() {
+        write_kv_str(buf, first, "evidence_owner", v);
+    }
+    if let Some(v) = attribution.trusted_transport_identity.as_deref() {
+        write_kv_str(buf, first, "trusted_transport_identity", v);
+    }
+    if let Some(v) = attribution.initiator {
+        write_kv_str(buf, first, "initiator", v.as_str());
+    }
+    if let Some(v) = attribution.status {
+        write_kv_str(buf, first, "attribution_status", v.as_str());
+    }
+    if let Some(provenance) = &attribution.provenance {
+        write_key(buf, first, "attribution_provenance");
+        write_fast_circuit_value(provenance, buf)?;
+    }
+    Ok(())
+}
+
+fn attribution_has_fields(attribution: &Attribution) -> bool {
+    attribution.evidence_owner.is_some()
+        || attribution.trusted_transport_identity.is_some()
+        || attribution.initiator.is_some()
+        || attribution.status.is_some()
+        || attribution.provenance.is_some()
+}
+
+fn write_details_object(
+    details: &CircuitValue,
+    attribution: Option<&Attribution>,
+    scope: Option<&RequestScope>,
+    buf: &mut Vec<u8>,
+) -> Result<()> {
+    buf.push(b'{');
+    let mut first = true;
+    let has_trusted_attr = attribution.is_some_and(attribution_has_fields);
+    let skip_scope_key = |k: &str| {
+        scope.is_some()
+            && matches!(
+                k,
+                "instance_id" | "runtime_id" | "client_connection_id" | "sandbox_run"
+            )
+    };
+
+    let mut prior_attr_written = false;
+
+    match details {
+        CircuitValue::Other(Value::Object(map)) => {
+            for (k, v) in map {
+                if skip_scope_key(k) {
+                    continue;
+                }
+                if k == "attribution" {
+                    if let Value::Object(nested) = v {
+                        let has_other = nested
+                            .keys()
+                            .any(|nk| !TRUSTED_ATTRIBUTION_KEYS.contains(&nk.as_str()));
+                        if has_other || has_trusted_attr {
+                            write_key(buf, &mut first, "attribution");
+                            buf.push(b'{');
+                            let mut af = true;
+                            for (nk, nv) in nested {
+                                if !TRUSTED_ATTRIBUTION_KEYS.contains(&nk.as_str()) {
+                                    write_key(buf, &mut af, nk);
+                                    write_fast_json_value(nv, buf)?;
+                                }
+                            }
+                            if let Some(attr) = attribution {
+                                write_attribution_fields(attr, buf, &mut af)?;
+                            }
+                            buf.push(b'}');
+                            prior_attr_written = true;
+                        }
+                    } else if !has_trusted_attr {
+                        write_key(buf, &mut first, k);
+                        write_fast_json_value(v, buf)?;
+                        prior_attr_written = true;
+                    }
+                    continue;
+                }
+                write_key(buf, &mut first, k);
+                write_fast_json_value(v, buf)?;
+            }
+        }
+        CircuitValue::Object(map) => {
+            for (k, v) in map {
+                if skip_scope_key(k) {
+                    continue;
+                }
+                if k == "attribution" {
+                    match v {
+                        CircuitValue::Object(nested) => {
+                            let has_other = nested
+                                .keys()
+                                .any(|nk| !TRUSTED_ATTRIBUTION_KEYS.contains(&nk.as_str()));
+                            if has_other || has_trusted_attr {
+                                write_key(buf, &mut first, "attribution");
+                                buf.push(b'{');
+                                let mut af = true;
+                                for (nk, nv) in nested {
+                                    if !TRUSTED_ATTRIBUTION_KEYS.contains(&nk.as_str()) {
+                                        write_key(buf, &mut af, nk);
+                                        write_fast_circuit_value(nv, buf)?;
+                                    }
+                                }
+                                if let Some(attr) = attribution {
+                                    write_attribution_fields(attr, buf, &mut af)?;
+                                }
+                                buf.push(b'}');
+                                prior_attr_written = true;
+                            }
+                        }
+                        CircuitValue::Other(Value::Object(nested)) => {
+                            let has_other = nested
+                                .keys()
+                                .any(|nk| !TRUSTED_ATTRIBUTION_KEYS.contains(&nk.as_str()));
+                            if has_other || has_trusted_attr {
+                                write_key(buf, &mut first, "attribution");
+                                buf.push(b'{');
+                                let mut af = true;
+                                for (nk, nv) in nested {
+                                    if !TRUSTED_ATTRIBUTION_KEYS.contains(&nk.as_str()) {
+                                        write_key(buf, &mut af, nk);
+                                        write_fast_json_value(nv, buf)?;
+                                    }
+                                }
+                                if let Some(attr) = attribution {
+                                    write_attribution_fields(attr, buf, &mut af)?;
+                                }
+                                buf.push(b'}');
+                                prior_attr_written = true;
+                            }
+                        }
+                        _ if !has_trusted_attr => {
+                            write_key(buf, &mut first, k);
+                            write_fast_circuit_value(v, buf)?;
+                            prior_attr_written = true;
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                write_key(buf, &mut first, k);
+                write_fast_circuit_value(v, buf)?;
+            }
+        }
+        _ => return Err(Error(ErrorKind::Encoding)),
+    }
+
+    if has_trusted_attr
+        && !prior_attr_written
+        && let Some(attr) = attribution
+    {
+        write_key(buf, &mut first, "attribution");
+        buf.push(b'{');
+        let mut af = true;
+        write_attribution_fields(attr, buf, &mut af)?;
+        buf.push(b'}');
+    }
+
+    if let Some(scope) = scope {
+        write_kv_str(buf, &mut first, "instance_id", &scope.instance_id);
+        write_kv_str(buf, &mut first, "runtime_id", &scope.runtime_id);
+        write_kv_str(
+            buf,
+            &mut first,
+            "client_connection_id",
+            &scope.client_connection_id,
+        );
+        if let Some(run) = &scope.sandbox_run {
+            write_key(buf, &mut first, "sandbox_run");
+            serde_json::to_writer(&mut *buf, run).map_err(|_| Error(ErrorKind::Encoding))?;
+        }
+    }
+
+    buf.push(b'}');
+    Ok(())
 }
 
 pub enum Record {

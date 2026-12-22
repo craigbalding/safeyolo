@@ -152,7 +152,8 @@ fn consolidated_flow_validates_nested_terminal_facts_and_scope() {
         "upstream_body_bytes":0, "downstream_body_bytes":0,
         "upstream_protocol":"complete", "downstream_body":"complete", "client_receipt":"unknown"
     });
-    event.details = details.into();
+    event.details = safeyolo_python_json::circuit_value::CircuitValue::Other(details);
+    assert!(matches!(validate_traffic_flow_fast(&event), Some(Ok(()))));
     let row = record(event);
     for (field, value) in [
         ("runtime_id", json!("other-runtime")),
@@ -173,6 +174,15 @@ fn consolidated_flow_validates_nested_terminal_facts_and_scope() {
             parse_record(&changed.to_string()).is_err(),
             "accepted {field}"
         );
+        let mut invalid = flow("F1");
+        invalid.agent = Some("alice".into());
+        invalid.details =
+            safeyolo_python_json::circuit_value::CircuitValue::Other(changed["details"].clone());
+        assert!(
+            matches!(validate_traffic_flow_fast(&invalid), Some(Err(_))),
+            "fast validator accepted {field}"
+        );
+        assert_eq!(record(invalid)["event"], "ops.audit_validation_failed");
     }
     let mut observations = crate::diagnostic::Observations::default();
     observations.push(&row);

@@ -245,11 +245,11 @@ fn http_status(status: Option<u16>) -> bool {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ResponseProgress {
-    instance_id: String,
-    runtime_id: String,
-    client_connection_id: String,
-    phase: String,
+pub struct ResponseProgress<S = String> {
+    instance_id: S,
+    runtime_id: S,
+    client_connection_id: S,
+    phase: S,
     upstream_status: u16,
     prepared_status: Option<u16>,
     headers_unix_ms: i64,
@@ -259,19 +259,19 @@ struct ResponseProgress {
     last_progress_age_ms: u64,
     upstream_body_bytes: u64,
     downstream_body_bytes: u64,
-    upstream_protocol: String,
-    downstream_body: String,
-    client_receipt: String,
+    upstream_protocol: S,
+    downstream_body: S,
+    client_receipt: S,
 }
 
-impl ResponseProgress {
+impl<S: AsRef<str>> ResponseProgress<S> {
     fn valid(&self) -> bool {
         required(&[
-            &self.instance_id,
-            &self.runtime_id,
-            &self.client_connection_id,
+            self.instance_id.as_ref(),
+            self.runtime_id.as_ref(),
+            self.client_connection_id.as_ref(),
         ]) && matches!(
-            self.phase.as_str(),
+            self.phase.as_ref(),
             "terminal" | "waiting_for_upstream_data"
         ) && (100..=999).contains(&self.upstream_status)
             && self
@@ -285,14 +285,33 @@ impl ResponseProgress {
             && self.last_progress_age_ms == self.elapsed_ms - self.last_data_ms.unwrap_or(0)
             && (self.downstream_body_bytes == 0 || self.prepared_status.is_some())
             && matches!(
-                self.upstream_protocol.as_str(),
+                self.upstream_protocol.as_ref(),
                 "complete" | "aborted" | "unconfirmed"
             )
             && matches!(
-                self.downstream_body.as_str(),
+                self.downstream_body.as_ref(),
                 "complete" | "body_error" | "released_before_eof" | "unobserved" | "in_progress"
             )
-            && self.client_receipt == "unknown"
+            && self.client_receipt.as_ref() == "unknown"
+    }
+
+    /// Validate the terminal snapshot against its containing flow. The audit
+    /// writer and borrowed event follower use the same schema and invariants.
+    pub fn valid_for_flow(
+        &self,
+        instance: &str,
+        runtime: &str,
+        client: &str,
+        upstream_status: Option<u16>,
+        prepared_status: Option<u16>,
+    ) -> bool {
+        self.valid()
+            && self.phase.as_ref() == "terminal"
+            && self.instance_id.as_ref() == instance
+            && self.runtime_id.as_ref() == runtime
+            && self.client_connection_id.as_ref() == client
+            && Some(self.upstream_status) == upstream_status
+            && self.prepared_status == prepared_status
     }
 }
 
@@ -462,13 +481,13 @@ pub(super) fn validate(record: &Value) -> Result<()> {
                 && http_status(flow.upstream_status)
                 && http_status(flow.prepared_status)
                 && flow.response_progress.as_ref().is_none_or(|progress| {
-                    progress.valid()
-                        && progress.phase == "terminal"
-                        && progress.instance_id == flow.instance_id
-                        && progress.runtime_id == flow.runtime_id
-                        && progress.client_connection_id == flow.client_connection_id
-                        && Some(progress.upstream_status) == flow.upstream_status
-                        && progress.prepared_status == flow.prepared_status
+                    progress.valid_for_flow(
+                        &flow.instance_id,
+                        &flow.runtime_id,
+                        &flow.client_connection_id,
+                        flow.upstream_status,
+                        flow.prepared_status,
+                    )
                 })
                 && flow.first_failure.is_none_or(|failure| {
                     failure.component == "proxy"
@@ -561,6 +580,319 @@ fn evidence_hash(hash: &str) -> bool {
     hash.strip_prefix("sha256:").is_some_and(|digest| {
         digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
     })
+}
+
+/// Fast-path validation for `traffic.flow` directly over `Event` + `CircuitValue`
+/// without cloning or round-tripping through `serde_json::Value`.
+/// Returns `Some(Ok(()))` when definitively valid, `Some(Err(_))` when definitively
+/// invalid, or `None` to defer rare cases (e.g. `first_failure` or raw `sandbox_run`)
+/// to full `validate(&Value)`.
+pub(super) fn validate_traffic_flow_fast(event: &super::Event) -> Option<Result<()>> {
+    use safeyolo_python_json::circuit_value::CircuitValue;
+
+    if event.event != "traffic.flow" {
+        return None;
+    }
+    if event.kind != super::Kind::Traffic {
+        return Some(Err(invalid()));
+    }
+    if !event
+        .request_id
+        .as_deref()
+        .is_some_and(|id| required(&[id]))
+    {
+        return Some(Err(invalid()));
+    }
+    if let Some(scope) = &event.request_scope
+        && let Some(run) = &scope.sandbox_run
+    {
+        if !required(&[&run.agent, &run.agent_id])
+            || event.agent.as_deref() != Some(run.agent.as_str())
+            || run.run_id.len() != 32
+            || !run.run_id.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Some(Err(invalid()));
+        }
+    }
+
+    enum Field<'a> {
+        Val(&'a Value),
+        Cv(&'a CircuitValue),
+    }
+    impl<'a> Field<'a> {
+        fn as_json(&self) -> Option<&'a Value> {
+            match self {
+                Self::Val(v) => Some(v),
+                Self::Cv(CircuitValue::Other(v)) => Some(v),
+                _ => None,
+            }
+        }
+        fn is_null(&self) -> bool {
+            match self {
+                Self::Val(v) => v.is_null(),
+                Self::Cv(CircuitValue::Other(v)) => v.is_null(),
+                Self::Cv(CircuitValue::Float(f)) => !f.is_finite(),
+                _ => false,
+            }
+        }
+        fn as_str(&self) -> Option<&'a str> {
+            match self {
+                Self::Val(v) => v.as_str(),
+                Self::Cv(CircuitValue::Other(v)) => v.as_str(),
+                _ => None,
+            }
+        }
+        fn as_u64(&self) -> Option<u64> {
+            match self {
+                Self::Val(v) => v.as_u64(),
+                Self::Cv(CircuitValue::Integer(n)) => u64::try_from(n).ok(),
+                Self::Cv(CircuitValue::Other(v)) => v.as_u64(),
+                _ => None,
+            }
+        }
+        fn is_f64(&self) -> bool {
+            match self {
+                Self::Val(v) => v.as_f64().is_some(),
+                Self::Cv(CircuitValue::Float(f)) => f.is_finite(),
+                Self::Cv(CircuitValue::Integer(n)) => {
+                    i64::try_from(n).is_ok() || u64::try_from(n).is_ok()
+                }
+                Self::Cv(CircuitValue::Other(v)) => v.as_f64().is_some(),
+                _ => false,
+            }
+        }
+        fn is_object(&self) -> bool {
+            match self {
+                Self::Val(v) => v.is_object(),
+                Self::Cv(CircuitValue::Object(_)) => true,
+                Self::Cv(CircuitValue::Other(v)) => v.is_object(),
+                _ => false,
+            }
+        }
+        fn validate_sandbox_run(&self, event_agent: Option<&str>) -> bool {
+            fn check_run_fields(
+                agent: Option<&str>,
+                agent_id: Option<&str>,
+                run_id: Option<&str>,
+                event_agent: Option<&str>,
+            ) -> bool {
+                let (Some(agent), Some(agent_id), Some(run_id)) = (agent, agent_id, run_id) else {
+                    return false;
+                };
+                required(&[agent, agent_id])
+                    && event_agent == Some(agent)
+                    && run_id.len() == 32
+                    && run_id.bytes().all(|b| b.is_ascii_hexdigit())
+            }
+            match self {
+                Self::Val(Value::Object(map))
+                | Self::Cv(CircuitValue::Other(Value::Object(map))) => {
+                    if map.len() != 3 {
+                        return false;
+                    }
+                    check_run_fields(
+                        map.get("agent").and_then(Value::as_str),
+                        map.get("agent_id").and_then(Value::as_str),
+                        map.get("run_id").and_then(Value::as_str),
+                        event_agent,
+                    )
+                }
+                Self::Cv(CircuitValue::Object(map)) => {
+                    if map.len() != 3 {
+                        return false;
+                    }
+                    let get_str = |k: &str| match map.get(k) {
+                        Some(CircuitValue::Other(v)) => v.as_str(),
+                        _ => None,
+                    };
+                    check_run_fields(
+                        get_str("agent"),
+                        get_str("agent_id"),
+                        get_str("run_id"),
+                        event_agent,
+                    )
+                }
+                _ => false,
+            }
+        }
+    }
+
+    let field = |key: &str| match &event.details {
+        CircuitValue::Other(Value::Object(map)) => map.get(key).map(Field::Val),
+        CircuitValue::Object(map) => map.get(key).map(Field::Cv),
+        _ => None,
+    };
+
+    let has_trusted_attr = event.attribution.as_ref().is_some_and(|attr| {
+        attr.evidence_owner.is_some()
+            || attr.trusted_transport_identity.is_some()
+            || attr.initiator.is_some()
+            || attr.status.is_some()
+            || attr.provenance.is_some()
+    });
+    let mut has_instance = event
+        .request_scope
+        .as_ref()
+        .is_some_and(|s| required(&[&s.instance_id]));
+    let mut has_runtime = event
+        .request_scope
+        .as_ref()
+        .is_some_and(|s| required(&[&s.runtime_id]));
+    let mut has_client_conn = event
+        .request_scope
+        .as_ref()
+        .is_some_and(|s| required(&[&s.client_connection_id]));
+
+    let mut check_entry = |key: &str, field: Field<'_>| -> Option<Result<()>> {
+        match key {
+            "instance_id" => {
+                if event.request_scope.is_none() {
+                    let s = match field.as_str() {
+                        Some(s) if required(&[s]) => s,
+                        _ => return Some(Err(invalid())),
+                    };
+                    let _ = s;
+                    has_instance = true;
+                }
+            }
+            "runtime_id" => {
+                if event.request_scope.is_none() {
+                    let s = match field.as_str() {
+                        Some(s) if required(&[s]) => s,
+                        _ => return Some(Err(invalid())),
+                    };
+                    let _ = s;
+                    has_runtime = true;
+                }
+            }
+            "client_connection_id" => {
+                if event.request_scope.is_none() {
+                    let s = match field.as_str() {
+                        Some(s) if required(&[s]) => s,
+                        _ => return Some(Err(invalid())),
+                    };
+                    let _ = s;
+                    has_client_conn = true;
+                }
+            }
+            "server_connection_id" | "connect_request_id" => {
+                if !field.is_null() {
+                    if !field.as_str().is_some_and(|s| required(&[s])) {
+                        return Some(Err(invalid()));
+                    }
+                }
+            }
+            "route" => {
+                if !field.is_null() {
+                    if !matches!(field.as_str(), Some("direct" | "parent" | "provider")) {
+                        return Some(Err(invalid()));
+                    }
+                }
+            }
+            "upstream_status" | "prepared_status" => {
+                if !field.is_null() {
+                    if !field.as_u64().is_some_and(|s| (100..=999).contains(&s)) {
+                        return Some(Err(invalid()));
+                    }
+                }
+            }
+            "first_failure" => {
+                if !field.is_null() {
+                    return None; // Defer failure payload validation to full nsm::validate
+                }
+            }
+            "method" | "path" => {
+                if !field.is_null() && field.as_str().is_none() {
+                    return Some(Err(invalid()));
+                }
+            }
+            "ms" => {
+                if !field.is_null() && !field.is_f64() {
+                    return Some(Err(invalid()));
+                }
+            }
+            "response_bytes" => {
+                if !field.is_null() && field.as_u64().is_none() {
+                    return Some(Err(invalid()));
+                }
+            }
+            "response_progress" => {} // Validate with the complete flow scope below.
+            "attribution" => {
+                if !has_trusted_attr && !field.is_object() {
+                    return Some(Err(invalid()));
+                }
+            }
+            "sandbox_run" => {
+                if event.request_scope.is_none()
+                    && !field.is_null()
+                    && !field.validate_sandbox_run(event.agent.as_deref())
+                {
+                    return Some(Err(invalid()));
+                }
+            }
+            _ => return Some(Err(invalid())),
+        }
+        Some(Ok(()))
+    };
+
+    match &event.details {
+        CircuitValue::Other(Value::Object(map)) => {
+            for (key, value) in map {
+                match check_entry(key, Field::Val(value)) {
+                    Some(Ok(())) => {}
+                    other => return other,
+                }
+            }
+        }
+        CircuitValue::Object(map) => {
+            for (key, value) in map {
+                match check_entry(key, Field::Cv(value)) {
+                    Some(Ok(())) => {}
+                    other => return other,
+                }
+            }
+        }
+        _ => return Some(Err(invalid())),
+    }
+
+    if let Some(progress) = field("response_progress").filter(|value| !value.is_null()) {
+        // A typed Python value can require its existing conversion semantics.
+        // Native flow producers already retain their nested plain JSON.
+        let progress = progress.as_json()?;
+        let Ok(progress) = ResponseProgress::<&str>::deserialize(progress) else {
+            return Some(Err(invalid()));
+        };
+        let scope = event.request_scope.as_ref();
+        let instance = scope
+            .map(|s| s.instance_id.as_str())
+            .or_else(|| field("instance_id").and_then(|v| v.as_str()));
+        let runtime = scope
+            .map(|s| s.runtime_id.as_str())
+            .or_else(|| field("runtime_id").and_then(|v| v.as_str()));
+        let client = scope
+            .map(|s| s.client_connection_id.as_str())
+            .or_else(|| field("client_connection_id").and_then(|v| v.as_str()));
+        let status = |key| {
+            field(key)
+                .and_then(|v| v.as_u64())
+                .and_then(|s| u16::try_from(s).ok())
+        };
+        if !progress.valid_for_flow(
+            instance.unwrap_or_default(),
+            runtime.unwrap_or_default(),
+            client.unwrap_or_default(),
+            status("upstream_status"),
+            status("prepared_status"),
+        ) {
+            return Some(Err(invalid()));
+        }
+    }
+
+    if has_instance && has_runtime && has_client_conn {
+        Some(Ok(()))
+    } else {
+        Some(Err(invalid()))
+    }
 }
 
 #[cfg(test)]

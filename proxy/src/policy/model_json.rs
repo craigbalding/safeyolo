@@ -13,9 +13,19 @@ use super::{Baseline, Policy, TimestampPaths};
 
 impl Policy {
     /// Source-compatible cache identity of baseline then task model JSON.
-    /// This retains the source's simple-host summary counts, not the extracted
-    /// host names. It is not an authorization signature over every native rule.
+    /// Cached per Policy snapshot (invalidated whenever baseline or task changes)
+    /// so hot-path callers do not re-hash the entire model JSON per request.
+    pub fn policy_hash_str(&self) -> &str {
+        self.cached_hash
+            .get_or_init(|| self.compute_policy_hash())
+            .as_str()
+    }
+
     pub fn policy_hash(&self) -> String {
+        self.policy_hash_str().to_owned()
+    }
+
+    fn compute_policy_hash(&self) -> String {
         let mut sink = DigestSink(Context::new(&SHA256));
         self.write_model_json(&mut sink)
             .expect("canonical model JSON and digest sink are infallible");
