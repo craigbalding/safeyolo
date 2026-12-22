@@ -488,6 +488,7 @@ pub(super) fn validate(record: &Value) -> Result<()> {
                                 | "http_handshake"
                                 | "provider_connect"
                                 | "gateway_approval"
+                                | "audit_request_start"
                         )
                         && matches!(
                             failure.category.as_str(),
@@ -508,6 +509,7 @@ pub(super) fn validate(record: &Value) -> Result<()> {
                                 | "http_refusal"
                                 | "denied"
                                 | "identity_unavailable"
+                                | "audit_unavailable"
                         )
                 })
                 && record["request_id"]
