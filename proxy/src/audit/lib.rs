@@ -134,4 +134,4 @@ mod command;
 pub use command::{display_command, shell_quote};
 
 #[cfg(feature = "events")]
-pub use nsm::{SocketProgress, is_request_decision, is_scoped};
+pub use nsm::{ResponseProgress, SocketProgress, is_request_decision, is_scoped};

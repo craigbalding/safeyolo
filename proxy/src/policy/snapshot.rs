@@ -72,6 +72,7 @@ impl Drop for RetainedPolicySnapshot {
 impl Policy {
     pub(crate) fn assessment_task(&mut self, current: &Policy) {
         self.task = current.task.clone();
+        self.invalidate_hash();
     }
     pub(crate) fn assessment_list_inputs(&self) -> Value {
         json!(self.list_files.iter().map(|(name, list)| {

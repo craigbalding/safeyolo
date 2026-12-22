@@ -55,15 +55,15 @@ fn check_credential_timestamps(owner: &Baseline) -> super::Result<()> {
 }
 
 /// Borrowed direct quiet settings; unrelated addon values are never serialized.
-/// The owned hash is the existing computed baseline/task identity.
+/// The borrowed hash is the cached baseline/task identity.
 pub(crate) struct RequestLoggerSettings<'a> {
-    hash: String,
+    hash: &'a str,
     value: Option<&'a Value>,
     timestamps: Option<&'a super::TimestampPaths>,
 }
 impl RequestLoggerSettings<'_> {
     pub(crate) fn hash(&self) -> &str {
-        &self.hash
+        self.hash
     }
     pub(crate) fn value(&self) -> Option<&Value> {
         self.value
@@ -165,9 +165,14 @@ impl Policy {
     pub(crate) fn request_logger_settings(&self) -> RequestLoggerSettings<'_> {
         let baseline = self.baseline.as_deref();
         RequestLoggerSettings {
-            hash: self.policy_hash(),
-            value: baseline
-                .and_then(|owner| owner.value.pointer("/addons/request_logger/quiet_hosts")),
+            hash: self.policy_hash_str(),
+            value: baseline.and_then(|owner| {
+                owner
+                    .value
+                    .get("addons")
+                    .and_then(|v| v.get("request_logger"))
+                    .and_then(|v| v.get("quiet_hosts"))
+            }),
             timestamps: baseline.map(|owner| &owner.timestamps),
         }
     }

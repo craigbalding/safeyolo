@@ -62,10 +62,15 @@ pub(super) fn begin<B>(
     }
     // Capture the parser-owned request line before forwarding rewrites the
     // request URI and protocol for the upstream leg.
-    exchange.request_line(
-        &format!("{:?}", request.version()),
-        &request.uri().to_string(),
-    );
+    let version_str = match request.version() {
+        Version::HTTP_09 => "HTTP/0.9",
+        Version::HTTP_10 => "HTTP/1.0",
+        Version::HTTP_11 => "HTTP/1.1",
+        Version::HTTP_2 => "HTTP/2.0",
+        Version::HTTP_3 => "HTTP/3.0",
+        _ => "HTTP/1.1",
+    };
+    exchange.request_line(version_str, &request.uri().to_string());
     if destination.selected_ip.is_some() {
         exchange.metadata(&serde_json::Map::from_iter([(
             "target".into(),

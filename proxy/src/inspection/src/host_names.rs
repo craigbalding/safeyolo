@@ -219,8 +219,13 @@ fn ascii_label(label: &str) -> Result<String> {
 /// Python `str.encode("idna")` for Unicode scalar strings. This is a codec,
 /// not hostname validation: ASCII underscores, spaces and IP colons are retained.
 pub fn encode_idna2003(input: &str) -> Result<String> {
+    encode_idna2003_cow(input).map(std::borrow::Cow::into_owned)
+}
+
+/// Zero-allocation variant of `encode_idna2003` that borrows ASCII inputs directly.
+pub fn encode_idna2003_cow(input: &str) -> Result<std::borrow::Cow<'_, str>> {
     if input.is_empty() {
-        return Ok(String::new());
+        return Ok(std::borrow::Cow::Borrowed(""));
     }
     if input.is_ascii() {
         let mut labels = input.split('.').peekable();
@@ -229,7 +234,7 @@ pub fn encode_idna2003(input: &str) -> Result<String> {
                 return Err(Error::LabelLength);
             }
         }
-        return Ok(input.to_owned());
+        return Ok(std::borrow::Cow::Borrowed(input));
     }
     let mut labels: Vec<_> = input
         .split(['.', '\u{3002}', '\u{FF0E}', '\u{FF61}'])
@@ -246,7 +251,7 @@ pub fn encode_idna2003(input: &str) -> Result<String> {
     if trailing_dot {
         output.push('.');
     }
-    Ok(output)
+    Ok(std::borrow::Cow::Owned(output))
 }
 
 fn unicode_label(label: &[u8]) -> Result<String> {
@@ -271,8 +276,15 @@ fn unicode_label(label: &[u8]) -> Result<String> {
 /// Python `bytes.decode("idna")`, including its case-sensitive lowercase ACE
 /// prefix and ASCII fast path. Complete authority validity is the caller's task.
 pub fn decode_idna2003(input: &[u8]) -> Result<String> {
-    if !input.windows(4).any(|part| part == b"xn--") && input.is_ascii() {
-        return Ok(std::str::from_utf8(input).unwrap().to_owned());
+    decode_idna2003_cow(input).map(std::borrow::Cow::into_owned)
+}
+
+/// Zero-allocation variant of `decode_idna2003` that borrows plain ASCII inputs directly.
+pub fn decode_idna2003_cow(input: &[u8]) -> Result<std::borrow::Cow<'_, str>> {
+    if input.is_ascii() && !input.windows(4).any(|part| part == b"xn--") {
+        return Ok(std::borrow::Cow::Borrowed(
+            std::str::from_utf8(input).unwrap(),
+        ));
     }
     let mut labels: Vec<_> = input.split(|&byte| byte == b'.').collect();
     let trailing_dot = labels.last() == Some(&b"".as_slice());
@@ -287,5 +299,5 @@ pub fn decode_idna2003(input: &[u8]) -> Result<String> {
     if trailing_dot {
         output.push('.');
     }
-    Ok(output)
+    Ok(std::borrow::Cow::Owned(output))
 }

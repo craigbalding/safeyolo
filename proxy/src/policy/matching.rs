@@ -15,36 +15,107 @@ pub fn gateway_resource_matches(resource: &str, pattern: &str) -> bool {
     resource_matches(resource, pattern) || resource_matches_with_path(resource, pattern, false)
 }
 
-fn resource_matches_with_path(resource: &str, pattern: &str, normalize: bool) -> bool {
-    let path = |value: &str| {
-        if normalize {
-            normalize_path(value)
-        } else {
-            value.to_owned()
+fn ascii_lowercase_cow(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.is_ascii() && !s.bytes().any(|b| b.is_ascii_uppercase()) {
+        std::borrow::Cow::Borrowed(s)
+    } else {
+        std::borrow::Cow::Owned(s.to_lowercase())
+    }
+}
+
+fn is_already_normalized_ascii_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    if bytes.is_empty() || bytes[0] != b'/' || !path.is_ascii() {
+        return false;
+    }
+    if bytes.len() == 1 {
+        return true;
+    }
+    if bytes[bytes.len() - 1] == b'/' {
+        return false;
+    }
+    for (i, &b) in bytes.iter().enumerate() {
+        if matches!(b, b'?' | b'#' | b'%' | b'\r' | b'\n' | b'\t') {
+            return false;
         }
-    };
-    let resource = if resource.starts_with('/') {
-        path(resource)
+        if b == b'/' {
+            if bytes.get(i + 1) == Some(&b'/') {
+                return false;
+            }
+            if bytes.get(i + 1) == Some(&b'.')
+                && matches!(bytes.get(i + 2), None | Some(b'/') | Some(b'.'))
+                && (bytes.get(i + 2) != Some(&b'.')
+                    || matches!(bytes.get(i + 3), None | Some(b'/')))
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn normalize_path_cow(path: &str) -> std::borrow::Cow<'_, str> {
+    if is_already_normalized_ascii_path(path) {
+        return std::borrow::Cow::Borrowed(path);
+    }
+    std::borrow::Cow::Owned(normalize_path_slow(path))
+}
+
+fn resource_matches_with_path(resource: &str, pattern: &str, normalize: bool) -> bool {
+    let resource_cow: std::borrow::Cow<'_, str> = if resource.starts_with('/') {
+        if normalize {
+            normalize_path_cow(resource)
+        } else {
+            std::borrow::Cow::Borrowed(resource)
+        }
     } else if let Some((prefix, suffix)) = resource.split_once('/') {
-        format!("{}{}", prefix.to_lowercase(), path(&format!("/{suffix}")))
+        let prefix_lower = ascii_lowercase_cow(prefix);
+        let slash_suffix = &resource[prefix.len()..];
+        let norm_suffix = if normalize {
+            normalize_path_cow(slash_suffix)
+        } else {
+            std::borrow::Cow::Borrowed(slash_suffix)
+        };
+        if matches!(prefix_lower, std::borrow::Cow::Borrowed(_))
+            && matches!(norm_suffix, std::borrow::Cow::Borrowed(_))
+            && suffix.len() + 1 == slash_suffix.len()
+        {
+            std::borrow::Cow::Borrowed(resource)
+        } else {
+            std::borrow::Cow::Owned(format!("{prefix_lower}{norm_suffix}"))
+        }
     } else {
-        resource.to_lowercase()
+        ascii_lowercase_cow(resource)
     };
-    let pattern = if pattern.starts_with('/') {
-        pattern.to_owned()
+
+    let pattern_cow: std::borrow::Cow<'_, str> = if pattern.starts_with('/') {
+        std::borrow::Cow::Borrowed(pattern)
     } else if let Some((prefix, path)) = pattern.split_once('/') {
-        format!("{}/{path}", prefix.to_lowercase())
+        match ascii_lowercase_cow(prefix) {
+            std::borrow::Cow::Borrowed(_) => std::borrow::Cow::Borrowed(pattern),
+            std::borrow::Cow::Owned(lower) => std::borrow::Cow::Owned(format!("{lower}/{path}")),
+        }
     } else {
-        pattern.to_lowercase()
+        ascii_lowercase_cow(pattern)
     };
-    glob(&resource, &pattern.replace("**", "*"))
-        || (pattern.contains("**")
-            && resource == pattern.trim_end_matches('*').trim_end_matches('/'))
+
+    let has_double_star = pattern_cow.contains("**");
+    if has_double_star {
+        let collapsed = pattern_cow.replace("**", "*");
+        glob(&resource_cow, &collapsed)
+            || resource_cow.as_ref() == pattern_cow.trim_end_matches('*').trim_end_matches('/')
+    } else {
+        glob(&resource_cow, &pattern_cow)
+    }
 }
 
 /// Normalize a request path. Invalid UTF-8 percent bytes remain escaped;
 /// query/fragment text is outside the path.
 pub fn normalize_path(path: &str) -> String {
+    normalize_path_cow(path).into_owned()
+}
+
+fn normalize_path_slow(path: &str) -> String {
     let path: String = path.nfkc().collect();
     if !path.starts_with('/') {
         return "/".into();
