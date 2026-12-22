@@ -19,6 +19,8 @@ mod shared_approval_fixture;
 mod test_owned_endpoint;
 use shared_approval_fixture::*;
 
+#[path = "native_operator_cli/host_review.rs"]
+mod host_review;
 #[path = "native_operator_cli/observations.rs"]
 mod observations;
 #[path = "support/operator_pty.rs"]

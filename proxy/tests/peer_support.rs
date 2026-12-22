@@ -624,6 +624,8 @@ fn support_reads_keep_active_authority_without_saved_source() {
                 "--nocapture",
             ])
             .env("SAFEYOLO_SUPPORT_POLICY_TEST_CHILD", "1")
+            // Unoptimized instrumented accounting builds exceed the 2 MiB default test thread stack.
+            .env("RUST_MIN_STACK", "8388608")
             .output()
             .unwrap();
         print!("{}", String::from_utf8_lossy(&output.stdout));
@@ -639,7 +641,7 @@ fn support_reads_keep_active_authority_without_saved_source() {
         .enable_all()
         .build()
         .unwrap()
-        .block_on(check_support_reads_without_saved_source());
+        .block_on(Box::pin(check_support_reads_without_saved_source()));
 }
 
 async fn check_support_reads_without_saved_source() {

@@ -189,13 +189,15 @@ fn scope_label(view: &Value, id: &str) -> String {
         (_, "session") => "allow_session",
         (_, "remembered") => "allow_remembered",
         _ => {
+            let compact = host_approval::summary(view).is_some();
             return view["options"]
                 .as_array()
                 .into_iter()
                 .flatten()
                 .find(|option| option["id"] == id)
-                .map(|option| safe(text(&option["effect"])))
-                .unwrap_or_else(|| "Permission unavailable".into());
+                .map(|option| host_approval::option_effect(option, compact))
+                .unwrap_or("Permission unavailable")
+                .to_owned();
         }
     };
     message(state, &[("agent", &agent)])
@@ -328,6 +330,23 @@ fn disclosure(view: &Value) -> String {
 }
 
 pub(super) fn primary(view: &Value) -> String {
+    if let Some(summary) = host_approval::summary(view) {
+        let mut output = summary;
+        writeln!(
+            output,
+            "Instance: {}",
+            safe(&host_platform::config_path().display().to_string())
+        )
+        .unwrap();
+        writeln!(output, "Approval: {}", safe(text(&view["approval_id"]))).unwrap();
+        for (key, id) in choices(view) {
+            writeln!(output, "  {key}  {}", scope_label(view, id)).unwrap();
+        }
+        output.push_str(&message("common_choices", &[]));
+        output.push('\n');
+        output.push_str(&message("choice_prompt", &[]));
+        return output;
+    }
     let agent = safe(text(&view["agent"]));
     let target = destination(view);
     let mut output = format!("{agent} -> {target}\n");
@@ -555,6 +574,14 @@ fn details(
                 ]
             )
         );
+    } else if host_approval::summary(view).is_some() {
+        match handle.block_on(explain(config, id, None, None)) {
+            Ok(value) => show_explanation(&value)?,
+            Err(error) => println!(
+                "Explanation unavailable: {}. Decision choices remain available.",
+                safe(&error.to_string())
+            ),
+        }
     } else {
         show_review_fact("  Effect", &view["effect"]);
     }
