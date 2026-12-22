@@ -3,7 +3,7 @@ use std::{
     fs,
     os::unix::process::CommandExt,
     path::Path,
-    process::{Child, Command},
+    process::{Child, Command, Stdio},
 };
 
 pub struct Backend(Child);
@@ -25,6 +25,9 @@ pub fn agent_run(root: &Path, name: &str, agent_id: &str, generation: &str) -> B
     let python = std::str::from_utf8(&selected.stdout).unwrap().trim();
     let child = Command::new(python)
         .arg0("runsc-sandbox")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .args([
             "-c",
             "import time; time.sleep(600)",
