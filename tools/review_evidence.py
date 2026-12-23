@@ -211,6 +211,24 @@ def prepare_test_environment(
     return environment, artifacts_env
 
 
+def verify_staged_artifacts(staged_root: Path, loaded_builds: list[tuple[dict, Path, str]]) -> None:
+    expected = {item_binary.name: item_before for _, item_binary, item_before in loaded_builds}
+    try:
+        actual_names = {entry.name for entry in staged_root.iterdir()}
+    except OSError as error:
+        raise ValueError("source or binary changed during the test") from error
+    if actual_names != set(expected):
+        raise ValueError("source or binary changed during the test")
+    for name, expected_digest in expected.items():
+        try:
+            with shared_file(staged_root, staged_root / name) as stream:
+                actual_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        except (OSError, ValueError) as error:
+            raise ValueError("source or binary changed during the test") from error
+        if actual_digest != expected_digest:
+            raise ValueError("source or binary changed during the test")
+
+
 @contextmanager
 def staged_artifacts_dir(output_dir: Path, loaded_builds: list[tuple[dict, Path, str]], artifacts_env: str | None):
     if not artifacts_env:
@@ -225,9 +243,11 @@ def staged_artifacts_dir(output_dir: Path, loaded_builds: list[tuple[dict, Path,
             except OSError:
                 shutil.copy2(item_binary, staged_path)
                 staged_path.chmod(0o500)
+        verify_staged_artifacts(staged_root, loaded_builds)
         staged_root.chmod(0o500)
         try:
             yield staged_dir
+            verify_staged_artifacts(staged_root, loaded_builds)
         finally:
             staged_root.chmod(0o700)
 

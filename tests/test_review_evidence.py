@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -800,5 +802,112 @@ def test_multi_binary_artifacts_env_keeps_indirect_gate_and_verifies_artifacts_s
         review.verify_local_artifacts(built.repository, built.head, str(evidence), built.share)
     with pytest.raises(ValueError, match="artifact binary checksum differs"):
         review.verify_local(built.repository, built.head, str(direct_ev), built.share)
+
+
+def test_staged_copy_fallback_detects_mutated_copy_and_passes_unchanged_control(tmp_path, monkeypatch):
+    """Verify copy-fallback staged artifacts are checksummed before and after the child exits (compiler-free)."""
+    repository = tmp_path / "repo"
+    repository.mkdir()
+    subprocess.check_call(["git", "-C", str(repository), "init", "-q"])
+    subprocess.check_call(["git", "-C", str(repository), "config", "user.name", "Fixture"])
+    subprocess.check_call(["git", "-C", str(repository), "config", "user.email", "fixture@example.invalid"])
+    (repository / "proxy/src").mkdir(parents=True)
+    (repository / "proxy/src/lib.rs").write_text("pub fn ok() {}\n")
+    subprocess.check_call(["git", "-C", str(repository), "add", "."])
+    subprocess.check_call(["git", "-C", str(repository), "commit", "-qm", "initial"])
+    head = subprocess.check_output(["git", "-C", str(repository), "rev-parse", "HEAD"], text=True).strip()
+
+    share = tmp_path / "share"
+    share.mkdir()
+    first = share / "safeyolo"
+    second = share / "safeyolo-proxy"
+    first_build = share / "first-build.json"
+    second_build = share / "second-build.json"
+    for target, payload, build_path in (
+        (first, b"inert-cli-bytes\n", first_build),
+        (second, b"inert-proxy-bytes\n", second_build),
+    ):
+        args = argparse.Namespace(
+            repository=repository, output=build_path, binary=target, test_binary=False,
+            input_scope="rust-host", compiler="fixture", profile="debug", target=sys.platform,
+            command=["--", sys.executable, "-c",
+                     f"from pathlib import Path; Path({str(target)!r}).write_bytes({payload!r})"],
+        )
+        assert review.record_build(args) == 0
+
+    def fail_link(_src, _dst):
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    monkeypatch.setattr(os, "link", fail_link)
+
+    def make_test_args(output_path: Path, script: str) -> argparse.Namespace:
+        return argparse.Namespace(
+            repository=repository, output=output_path, build=first_build, extra_build=[second_build],
+            artifacts_env="SAFEYOLO_NATIVE_ARTIFACTS", binary_env=None,
+            actions_job=None, actions_test_step=None,
+            command=["--", sys.executable, "-c", script],
+        )
+
+    # Control: unchanged copied artifacts pass recording and artifact verification.
+    control_ev = share / "control.json"
+    control_script = (
+        "import os, pathlib; d = pathlib.Path(os.environ['SAFEYOLO_NATIVE_ARTIFACTS']); "
+        "assert sorted(p.name for p in d.iterdir()) == ['safeyolo', 'safeyolo-proxy']; "
+        "assert (d / 'safeyolo').read_bytes() == b'inert-cli-bytes\\n'; "
+        "assert (d / 'safeyolo-proxy').read_bytes() == b'inert-proxy-bytes\\n'"
+    )
+    assert review.record_test(make_test_args(control_ev, control_script)) == 0
+    summary = review.verify_local_artifacts(repository, head, str(control_ev), share)
+    assert "artifacts [safeyolo, safeyolo-proxy] via SAFEYOLO_NATIVE_ARTIFACTS" in summary
+
+    # Defect case: mutating a staged copy while leaving the original untouched must fail closed.
+    mutated_ev = share / "mutated.json"
+    mutate_script = (
+        "import os, pathlib; d = pathlib.Path(os.environ['SAFEYOLO_NATIVE_ARTIFACTS']); "
+        "p = d / 'safeyolo-proxy'; d.chmod(0o700); p.chmod(0o700); "
+        "p.write_bytes(b'mutated-copy\\n'); p.chmod(0o500); d.chmod(0o500)"
+    )
+    with pytest.raises(ValueError, match="source or binary changed during the test"):
+        review.record_test(make_test_args(mutated_ev, mutate_script))
+    assert not mutated_ev.exists()
+    assert second.read_bytes() == b"inert-proxy-bytes\n"
+
+    # Symlink replacement or dropping an extra file into the staged dir must also fail closed.
+    symlink_ev = share / "symlink.json"
+    symlink_script = (
+        "import os, pathlib; d = pathlib.Path(os.environ['SAFEYOLO_NATIVE_ARTIFACTS']); "
+        f"p = d / 'safeyolo-proxy'; d.chmod(0o700); p.unlink(); p.symlink_to({str(second)!r}); d.chmod(0o500)"
+    )
+    with pytest.raises(ValueError, match="source or binary changed during the test"):
+        review.record_test(make_test_args(symlink_ev, symlink_script))
+    assert not symlink_ev.exists()
+
+    extra_ev = share / "extra.json"
+    extra_script = (
+        "import os, pathlib; d = pathlib.Path(os.environ['SAFEYOLO_NATIVE_ARTIFACTS']); "
+        "d.chmod(0o700); (d / 'rogue').write_bytes(b'x'); d.chmod(0o500)"
+    )
+    with pytest.raises(ValueError, match="source or binary changed during the test"):
+        review.record_test(make_test_args(extra_ev, extra_script))
+    assert not extra_ev.exists()
+
+    # Pre-start copy corruption must fail before launching the child process.
+    real_copy2 = shutil.copy2
+    marker = share / "child-ran"
+
+    def corrupt_copy2(src, dst, *a, **k):
+        res = real_copy2(src, dst, *a, **k)
+        if Path(dst).name == "safeyolo-proxy":
+            Path(dst).write_bytes(b"corrupted-during-copy\n")
+        return res
+
+    monkeypatch.setattr(shutil, "copy2", corrupt_copy2)
+    prestart_ev = share / "prestart.json"
+    prestart_script = f"from pathlib import Path; Path({str(marker)!r}).write_text('ran')"
+    with pytest.raises(ValueError, match="source or binary changed during the test"):
+        review.record_test(make_test_args(prestart_ev, prestart_script))
+    assert not marker.exists()
+    assert not prestart_ev.exists()
+
 
 
