@@ -306,9 +306,112 @@ def test_proxy_drift_scope_reads_only_trusted_code_and_exact_checkout_trees(hist
         assert "Cannot select CI checks" in result.stderr
     else:
         assert result.returncode == 0, result.stderr
-        assert output.read_text() == f"static_only={static_only}\n"
-    assert all(steps[i]["if"] == "steps.scope.outputs.static_only != 'true'" for i in (-4, -3, -2))
-    assert steps[-1]["if"] == "always() && steps.scope.outputs.static_only == 'false'"
+        assert output.read_text() == f"static_only={static_only}\nskip_analysis={static_only}\n"
+    assert all(steps[i]["if"] == "steps.scope.outputs.skip_analysis != 'true'" for i in (-4, -3, -2))
+    assert steps[-1]["if"] == "always() && steps.scope.outputs.skip_analysis == 'false'"
+
+
+@pytest.mark.parametrize("rel_path,expected_skip", [
+    ("tests/proxy_contracts/test_doctor_cli.py", "true"),
+    ("proxy/src/http.rs", "false"),
+    ("proxy/data/inspection/unicode.json", "false"),
+    ("tools/acceptance/uv.lock", "false"),
+    ("tools/assurance/accepted.json", "false"),
+    (".github/workflows/proxy-assurance.yml", "false"),
+])
+def test_proxy_drift_scope_skips_only_when_no_assurance_paths_changed(history, tmp_path_factory, rel_path, expected_skip):
+    root, _ = history
+    checkouts = tmp_path_factory.mktemp("assurance-scope")
+    for rel in ("scripts/select_ci_checks.py", "scripts/select_codeql_checks.py", "tools/assurance/check.py", "tools/assurance/accepted.json"):
+        dest = root / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / rel, dest)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "trusted assurance checker")
+    base = git(root, "rev-parse", "HEAD")
+    git(root, "clone", "--quiet", "--depth=1", root.as_uri(), str(checkouts / "trusted"))
+    git(root, "clone", "--quiet", "--depth=1", root.as_uri(), str(checkouts / "candidate"))
+    changed = root / rel_path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    if rel_path == "tools/assurance/accepted.json":
+        snapshot = json.loads(changed.read_text())
+        snapshot["workflow_sha256"] = "1" * 64
+        changed.write_text(json.dumps(snapshot) + "\n")
+    else:
+        changed.write_text("# candidate change\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", f"touch {rel_path}")
+    head = git(root, "rev-parse", "HEAD")
+    candidate = checkouts / "candidate"
+    git(candidate, "fetch", "--quiet", "--depth=1", "origin", head)
+    git(candidate, "checkout", "--quiet", "--detach", head)
+    workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-assurance.yml").read_text())
+    scope = next(step for step in workflow["jobs"]["source-drift"]["steps"] if step.get("id") == "scope")
+    output = checkouts / "scope-output"
+    result = subprocess.run(
+        ["bash", "-e", "-c", scope["run"]], cwd=checkouts, capture_output=True, text=True,
+        env=dict(os.environ, GITHUB_WORKSPACE=str(checkouts), GITHUB_OUTPUT=str(output),
+                 EXPECTED_TRUSTED=base, EXPECTED_BASE=base, EXPECTED_HEAD=head, BASH_ENV=os.devnull),
+    )
+    assert result.returncode == 0, result.stderr
+    assert output.read_text() == f"static_only=false\nskip_analysis={expected_skip}\n"
+
+
+@pytest.mark.parametrize("case", ["symlink-outside-scope", "deleted-assurance-file", "lagging-base-revert"])
+def test_proxy_drift_scope_fails_closed_on_symlinks_deletions_and_trusted_lag(history, tmp_path_factory, case):
+    root, _ = history
+    checkouts = tmp_path_factory.mktemp(f"assurance-{case}")
+    for rel in ("scripts/select_ci_checks.py", "scripts/select_codeql_checks.py", "tools/assurance/check.py", "tools/assurance/accepted.json"):
+        dest = root / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / rel, dest)
+    proxy_file = root / "proxy/src/http.rs"
+    proxy_file.parent.mkdir(parents=True, exist_ok=True)
+    proxy_file.write_text("// baseline v0\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "base t0")
+    base = git(root, "rev-parse", "HEAD")
+
+    trusted_sha = base
+    if case == "lagging-base-revert":
+        # master advances with a security fix in proxy/src/http.rs (T1), while PR base lags at T0.
+        proxy_file.write_text("// security fix v1\n")
+        git(root, "add", ".")
+        git(root, "commit", "-qm", "master security fix t1")
+        trusted_sha = git(root, "rev-parse", "HEAD")
+        # Adversarial PR branch based on T0 keeps http.rs at v0 and edits only a test file.
+        git(root, "checkout", "-q", "-b", "candidate-pr", base)
+        test_file = root / "tests/proxy_contracts/test_doctor_cli.py"
+        test_file.parent.mkdir(parents=True, exist_ok=True)
+        test_file.write_text("# test edit\n")
+    elif case == "symlink-outside-scope":
+        link = root / "tests/proxy_contracts/link.py"
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to("../../proxy/src/http.rs")
+    else:
+        proxy_file.unlink()
+
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", f"candidate {case}")
+    head = git(root, "rev-parse", "HEAD")
+
+    git(root, "clone", "--quiet", root.as_uri(), str(checkouts / "trusted"))
+    git(checkouts / "trusted", "checkout", "--quiet", "--detach", trusted_sha)
+    git(root, "clone", "--quiet", "--depth=1", root.as_uri(), str(checkouts / "candidate"))
+    candidate = checkouts / "candidate"
+    git(candidate, "fetch", "--quiet", "--depth=1", "origin", head)
+    git(candidate, "checkout", "--quiet", "--detach", head)
+
+    workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-assurance.yml").read_text())
+    scope = next(step for step in workflow["jobs"]["source-drift"]["steps"] if step.get("id") == "scope")
+    output = checkouts / "scope-output"
+    result = subprocess.run(
+        ["bash", "-e", "-c", scope["run"]], cwd=checkouts, capture_output=True, text=True,
+        env=dict(os.environ, GITHUB_WORKSPACE=str(checkouts), GITHUB_OUTPUT=str(output),
+                 EXPECTED_TRUSTED=trusted_sha, EXPECTED_BASE=base, EXPECTED_HEAD=head, BASH_ENV=os.devnull),
+    )
+    assert result.returncode == 0, result.stderr
+    assert output.read_text() == "static_only=false\nskip_analysis=false\n"
 
 
 @pytest.mark.parametrize("reverse", [False, True])

@@ -172,16 +172,20 @@ PR or issue review link gives Sylab a source for the health update.
 
 ## Current enforcement boundary
 
-[The PR workflow](../.github/workflows/proxy-assurance.yml) compares the exact
-base and candidate trees. A complete change to regular site publication files
-can skip proxy drift analysis. Classified changes that affect other inputs use
-the base-revision controls and publish both reports. An incomplete comparison
-or an unclassified input fails before analysis. Candidate changes to the
-checker, rules, map, snapshot, Semgrep ignore file, acceptance-tool inputs,
-workflow files or assurance tests are proposed control changes. The job reads
-those controls from the base checkout. It never executes candidate source,
-dependencies or build scripts. It requests only
-`contents: read` and no approval or release credentials.
+[The PR workflow](../.github/workflows/proxy-assurance.yml) uses
+`pull_request_target` on `master` so the default branch supplies the workflow
+and trusted controls at `github.workflow_sha`. It compares the candidate head
+against both the PR base and the trusted commit. A complete change restricted to
+regular files outside `check.py`'s source, build-input, and control paths (or
+regular site publication files) skips proxy drift analysis. Classified changes
+that affect assurance-scoped inputs or non-regular modes run `check.py` using
+the trusted controls and publish both reports. An incomplete comparison or an
+unclassified input fails before analysis. Candidate changes to the checker,
+rules, map, snapshot, Semgrep ignore file, acceptance-tool inputs, workflow
+files or assurance tests are proposed control changes. The job reads those
+controls from the trusted checkout. It never executes candidate source,
+dependencies or build scripts, disables Actions cache discovery on `setup-uv`,
+and requests only `contents: read` with no approval or release credentials.
 
 The workflow and [CODEOWNERS](../.github/CODEOWNERS) files alone do not enforce
 an independently approved merge gate. Inspect effective repository rules and
@@ -198,14 +202,19 @@ The [checksum workflow](../.github/workflows/assurance-map-checksum.yml) uses
 verifier comes from the commit that supplied the trusted workflow. An existing
 PR's recorded base can predate the verifier. Candidate changes cannot select a
 different verifier in that run. The job fetches the exact PR head without
-checking it out. It reads `docs/assurance-map.toml` and
+checking it out. It reads the six digest-bound control files
+(`docs/assurance-map.toml`, `tools/assurance/rules.yml`,
+`tools/assurance/check.py`, `.github/workflows/proxy-assurance.yml`,
+`.github/CODEOWNERS`, `tools/acceptance/uv.lock`) and
 `tools/assurance/accepted.json` as Git data from that same head.
 
-When either file differs from the base, the job compares the map's SHA-256
-with `map_sha256`. The log identifies the base and head and prints both values.
-A mismatch, missing file or unreadable checksum fails the job. A PR that
-changes neither file receives a successful unchanged result. The job requests
-only `contents: read`; it executes no candidate code or dependencies.
+When any tracked control file or `tools/assurance/accepted.json` differs from
+the base, the job compares each bound control's SHA-256 with its recorded field
+in `tools/assurance/accepted.json`. The log identifies the base and head and
+prints the calculated and recorded values. A mismatch, missing file, symlink or
+unreadable checksum fails the job. A PR that changes none of those files
+receives a successful unchanged result. The job requests only `contents: read`;
+it executes no candidate code or dependencies.
 
 Repository setup must permit this workflow's `pull_request_target` event and
 require **Assurance map checksum** from GitHub Actions in the rules for

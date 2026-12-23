@@ -1,8 +1,9 @@
 name: Proxy assurance drift
 
 on:
-  pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+  pull_request_target:
+    branches: [master]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
 
 permissions:
   contents: read
@@ -13,14 +14,15 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      # The base supplies the checker, rules, map, snapshot and locked tools.
-      # Candidate files are copied only as parser input. Nothing from the
-      # candidate checkout is built, imported or run in this job.
+      # pull_request_target supplies the default branch's workflow and trusted
+      # controls. Candidate files are copied only as parser input. Nothing from
+      # the candidate checkout is built, imported or run in this job.
       - name: Check out trusted base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.workflow_sha }}
           path: trusted
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Check out exact candidate head
@@ -33,17 +35,20 @@ jobs:
 
       - name: Verify both revisions and trusted controls
         env:
+          EXPECTED_TRUSTED: ${{ github.workflow_sha }}
           EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          test "$(git -C trusted rev-parse HEAD)" = "$EXPECTED_BASE"
+          test "$(git -C trusted rev-parse HEAD)" = "$EXPECTED_TRUSTED"
+          git -C trusted cat-file -e "$EXPECTED_BASE^{commit}"
           test "$(git -C candidate rev-parse HEAD)" = "$EXPECTED_HEAD"
           test -f trusted/tools/assurance/check.py
           test -f trusted/tools/assurance/accepted.json
 
-      - name: Check whether both trees differ only in publication files
+      - name: Check whether both trees differ only outside assurance scope
         id: scope
         env:
+          EXPECTED_TRUSTED: ${{ github.workflow_sha }}
           EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -55,40 +60,94 @@ jobs:
             --base "$EXPECTED_BASE" --head "$EXPECTED_HEAD" --output /dev/null
           python3 -I - <<'PYTHON'
           import os
+          import pathlib
           import runpy
           import subprocess
 
           # A PR that first introduces this step still has the older trusted script.
           predicate = runpy.run_path("scripts/select_codeql_checks.py").get("is_static_site_diff")
-          diff = subprocess.run(
-              ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--raw", "-z",
-               os.environ["EXPECTED_BASE"], os.environ["EXPECTED_HEAD"], "--"],
-              capture_output=True, check=False,
+
+          def raw_diff_between(left: str, right: str) -> bytes:
+              diff = subprocess.run(
+                  ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--raw", "-z",
+                   left, right, "--"],
+                  capture_output=True, check=False,
+              )
+              if diff.returncode != 0:
+                  raise SystemExit("Cannot read the complete candidate diff.")
+              return diff.stdout
+
+          base_sha = os.environ["EXPECTED_BASE"]
+          head_sha = os.environ["EXPECTED_HEAD"]
+          trusted_sha = os.environ.get("EXPECTED_TRUSTED") or base_sha
+          base_diff = raw_diff_between(base_sha, head_sha)
+          trusted_diff = base_diff if trusted_sha == base_sha else raw_diff_between(trusted_sha, head_sha)
+          static_only = (
+              (not base_diff or (predicate is not None and predicate(base_diff)))
+              and (not trusted_diff or (predicate is not None and predicate(trusted_diff)))
           )
-          if diff.returncode != 0:
-              raise SystemExit("Cannot read the complete candidate diff.")
-          static_only = not diff.stdout or (predicate is not None and predicate(diff.stdout))
+
+          def is_outside_assurance_scope(raw_diff: bytes) -> bool:
+              if not raw_diff:
+                  return True
+              checker_path = pathlib.Path("tools/assurance/check.py")
+              if not checker_path.is_file():
+                  return False
+              checker = runpy.run_path(str(checker_path))
+              exact = set(checker["CONTROL_FILES"]) | set(checker["INPUT_FILES"]) | {checker["ACCEPTED"]}
+              prefixes = tuple(checker["SOURCE_DIRS"]) + tuple(checker["INPUT_DIRS"]) + tuple(checker["CONTROL_DIRS"])
+              tokens = raw_diff.split(b"\0")
+              if not tokens or tokens[-1] != b"":
+                  return False
+              tokens.pop()
+              if len(tokens) % 2 != 0:
+                  return False
+              for index in range(0, len(tokens), 2):
+                  header = tokens[index].decode("utf-8", "strict")
+                  path = tokens[index + 1].decode("utf-8", "strict")
+                  if not header.startswith(":"):
+                      return False
+                  parts = header[1:].split()
+                  if len(parts) != 5:
+                      return False
+                  old_mode, new_mode, _, _, status = parts
+                  # Fail closed on symlinks, submodules, renames/copies, or non-regular modes.
+                  if status not in {"A", "D", "M"} or (old_mode, new_mode) == ("000000", "000000"):
+                      return False
+                  if old_mode not in {"000000", "100644", "100755"} or new_mode not in {"000000", "100644", "100755"}:
+                      return False
+                  if path in exact or any(path == prefix or path.startswith(prefix + "/") for prefix in prefixes):
+                      return False
+              return True
+
+          skip_analysis = static_only or (
+              is_outside_assurance_scope(base_diff) and is_outside_assurance_scope(trusted_diff)
+          )
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               output.write(f"static_only={str(static_only).lower()}\n")
+              output.write(f"skip_analysis={str(skip_analysis).lower()}\n")
           if static_only:
               print("Only regular site publication inputs changed. No proxy source drift check is needed.")
+          elif skip_analysis:
+              print("No assurance-scoped proxy, build-input, or control files changed. Skipping drift analysis.")
           PYTHON
 
       - name: Install pinned analysis tools from trusted base
-        if: steps.scope.outputs.static_only != 'true'
+        if: steps.scope.outputs.skip_analysis != 'true'
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: "0.9.24"
+          enable-cache: false
           prune-cache: true
 
       - name: Set up Python and Semgrep
-        if: steps.scope.outputs.static_only != 'true'
+        if: steps.scope.outputs.skip_analysis != 'true'
         run: |
           uv python install 3.12
           uv sync --frozen --group static --project trusted/tools/acceptance --python 3.12
 
       - name: Analyze the candidate as source data
-        if: steps.scope.outputs.static_only != 'true'
+        if: steps.scope.outputs.skip_analysis != 'true'
         run: |
           set +e
           trusted/tools/acceptance/.venv/bin/python -I trusted/tools/assurance/check.py check \
@@ -102,7 +161,7 @@ jobs:
           exit "$result"
 
       - name: Publish the drift report
-        if: always() && steps.scope.outputs.static_only == 'false'
+        if: always() && steps.scope.outputs.skip_analysis == 'false'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: proxy-assurance-${{ github.event.pull_request.head.sha }}

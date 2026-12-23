@@ -3165,7 +3165,7 @@ def test_host_text_inputs_use_trusted_classification_and_real_consumers(history,
     native = run_native(root, base)
     assert native_producers(native, "pull_request") == (["hyperlight-adapter"] if with_native else [])
     if workflow_name == "proxy-assurance.yml":
-        assert Path(environment["GITHUB_OUTPUT"]).read_text() == "static_only=false\n"
+        assert Path(environment["GITHUB_OUTPUT"]).read_text() == "static_only=false\nskip_analysis=false\n"
 
 
 def test_truncated_diff_records_fail_the_actual_general_selector_step(history, monkeypatch):
@@ -4496,7 +4496,7 @@ def test_assurance_snapshot_fields_keep_independent_checks_without_general_work(
     checksum = yaml.safe_load((ROOT / ".github/workflows/assurance-map-checksum.yml").read_text())
     drift = yaml.safe_load((ROOT / ".github/workflows/proxy-assurance.yml").read_text())
     assert "pull_request_target" in checksum[True]
-    assert "pull_request" in drift[True]
+    assert "pull_request_target" in drift[True]
     assert not checksum["jobs"]["checksum"].get("if")
     assert not drift["jobs"]["source-drift"].get("if")
     assert select_ci_checks.ASSURANCE_SNAPSHOT in (ROOT / "tools/assurance/check_map_checksum.py").read_text()
