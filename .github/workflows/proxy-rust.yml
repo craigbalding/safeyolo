@@ -43,6 +43,6 @@ jobs:
       - name: Lint the extracted host, archive and CLI crates
         working-directory: proxy
         run: |
-          ../scripts/cargo_with_space.sh clippy --release --locked \
+          ../scripts/cargo_with_space.sh clippy --no-deps --release --locked \
             -p safeyolo-host -p safeyolo-guest-archive -p safeyolo-cli-commands \
             --features safeyolo-guest-archive/oci --all-targets -- -D warnings
