@@ -131,33 +131,46 @@ binaries. All current KVM sections run through the maintained wrapper and
 trusted publisher; an earlier partial prepared-host result cannot establish a
 complete automatic run.
 
-### Bristol trusted account and confined execution
+### Isolated control and confined Bristol execution
 
-The trusted cron account runs on Bristol and uses its existing SSH binding to
-that same machine's `sy-agent` account. Record the trusted account's actual name
-when Craig installs cron. Obtain the verified server host key, endpoint and
+Run the VZ entry from the existing isolated control environment. The control
+caller can run Linux or macOS; it does not need virtualization support.
+Use the existing SSH binding to Bristol's confined `sy-agent` account.
+Obtain the verified server host key, endpoint and
 authorized public key through the
 [Seatbelt SSH setup](../../../contrib/macos-seatbelt-agent/README.md#3-give-the-connection-instructions-to-your-agent).
-The private SSH key stays in the trusted account. Transfer uses SSH stdin.
+The private SSH key, GitHub credentials and private attempt results stay on the
+isolated control side, outside tested-code authority. Transfer uses SSH stdin.
+The proxy, NATS, signed VZ helper, guest tests, watchdog and cleanup run inside
+the existing `sy-agent` sandbox. No Bristol host-account shell or new account
+is part of this deployment.
 
 | Value | Required input |
 |---|---|
-| `VZ_ATTEMPTS` | Private result parent outside `sy-agent` authority; use `$HOME/hardware-attempts` for the cron recipe below |
+| `VZ_ATTEMPTS` | Private result parent on the isolated control side, outside `sy-agent` authority |
 | `VZ_SSH_CONFIG` | Absolute path to the existing batch SSH configuration with alias `seatbelt-mac` |
-| `VZ_PYTHON` | Existing offline Python in `sy-agent`, able to run the trusted read-only probes |
+| `VZ_HOSTNAME` | Verified Bristol short hostname returned by `hostname -s` through that binding; not the control caller's hostname |
+| `VZ_CONTROLLER` | Absolute Bristol path to the staged clean controller checkout at the control attempt's exact controller revision |
+| `VZ_PYTHON` | Existing offline Python in `sy-agent`, able to run the trusted supervisor and native process probes |
 | `VZ_TEST_ENV` | Existing verified development Python environment for the pinned controller and its `uv.lock`; no product binaries or credentials |
 | `VZ_OFFLINE_TEST_INPUTS` | Existing architecture-matched Debian packages, locked wheels and verified `mise-node/` Node 22 installation/configuration for the maintained guest tests |
 | `VZ_NATS_BINARY` | Existing verified NATS test executable, available offline to `sy-agent` |
-| `VZ_RUNTIME_PATH` | Verified PATH for Bash, Git, tar and the offline Python/test tools |
+| `VZ_RUNTIME_PATH` | Verified PATH for source transfer and detached execution, including Bash, Git, tar and the offline Python/test tools |
 | `VZ_CA_BUNDLE` | Readable public CA bundle for absent inherited trust settings |
 | `SAFEYOLO_MOUNT_HOLDER_PROBE` | Static Linux ARM64 executable built from `tests/fixtures/live-mount-holder.c`, readable by `sy-agent`; use the [holder build recipe](../README.md#run-installed-sections-with-one-preparation) |
 | `SAFEYOLO_JOB_OBSERVER_PROBE` | Static Linux ARM64 executable built from `tests/fixtures/job-observer-probe.c`, readable by `sy-agent`; required by the default disposable-job section |
-| `VZ_LOCK` | Persistent host-local lock file, readable but protected from replacement by `sy-agent` |
+| `VZ_LOCK` | Persistent Bristol-local inode that `sy-agent` can open and lock but cannot replace through the file or its parents |
 | `VZ_HELPER_TIMEOUT` | Positive per-helper deadline; set `900` to match the accepted full consumer; entry default is `120` seconds |
-| `VZ_OBSERVER_TIMEOUT` | Optional observer deadline; default 10800 seconds |
+| `VZ_RUN_TIMEOUT` | Positive execution deadline for each attempt; default 10800 seconds |
+| `VZ_STOP_GRACE` | Positive wait after each identity-checked TERM and KILL stage; default 30 seconds per stage |
+| `VZ_OBSERVER_TIMEOUT` | Optional observer deadline; default 10920 seconds; expiration does not stop the supervisor |
 
 Prepare and verify test instruments separately. The wrapper links the existing
 Python environment and copies guest test inputs into the disposable checkout.
+On Bristol, put `/Library/Developer/CommandLineTools/usr/bin` before `/usr/bin`
+in `VZ_RUNTIME_PATH`. This selects the verified direct Git executable for source
+transfer and execution. The default SSH Git route invokes the Xcode SDK shim,
+which cannot run in the confined account.
 The guest installs those test dependencies offline, as recorded in
 `retained-run.json`. The entry compiles no product on Bristol. The raw retained guest
 archive is verified by digest before extraction. The host bundle's matching
@@ -172,19 +185,62 @@ logs and state private. The existing [guest preparation instructions](../README.
 describe the guest-visible inputs. The accepted inner consumer used a real,
 readable directory; it did not prove the complete cron entry's staging.
 
-The trusted checkout must also be readable by `sy-agent` for its fixed wrapper,
-port and process-inspection commands. `sy-agent` needs the existing
+Stage and verify the exact controller at `VZ_CONTROLLER` before invocation.
+That Bristol path can differ from the control checkout. All remote wrapper,
+port, observer and process-inspection commands use the staged path. The entry
+checks its revision and clean working tree through SSH. It copies the same
+pinned source into the disposable attempt for the installed runner.
+`sy-agent` needs the existing
 `/Users/sy-agent/bin/run-vz-test`, process-argument inspection and allocated TCP
 ports 46370–46375 plus 46377–46378. The wrapper checks the actual physical Mac,
-all eight ports, its SSH host binding and the protected local lock. It preserves
-the CA variables. Default run/state parents are short
+all eight ports and the configured hostname through the verified SSH binding.
+It retains the observed hostname, platform, model, `kern.hv_support`, controller
+path and revision in `target-preflight-private.log`. Collection checks the same
+target record before reading the attempt. The supervisor uses the protected
+local lock. The entry preserves
+the CA variables. It creates a private `tmp` directory in each remote attempt
+and sets `TMPDIR` for the supervisor, installed runner and their children.
+Certificate setup and other temporary files use that writable confined path.
+Default run/state parents are short
 `/Users/sy-agent/hw` and `/Users/sy-agent/s`; optional `VZ_RUNS` and `VZ_STATES`
 must keep maintained Unix socket paths within macOS's 104-byte limit.
 
-## Install the existing independent cron recipes
+Each VZ attempt starts one detached supervisor inside the original confined
+`sy-agent` sandbox. The supervisor holds `VZ_LOCK` through execution, timed stop
+and cleanup verification. It records process birth identities before signalling.
+The installed runner keeps its ordinary cleanup. The supervisor checks actual
+owned process exit and all eight fixture ports. A deadline or forced cleanup remains a failed
+test even when cleanup succeeds. The supervisor does not build product inputs.
 
-These are the maintained installation recipes, not installed schedules. Craig
-installs each entry in its stated account. Before enabling an entry,
+The remote attempt's atomic `supervision.json` binds the run ID, controller,
+frozen selection digest, supervisor and child births, signals, exit and cleanup.
+The trusted observer retains that record as `vz-supervision-private.json` in
+the original private attempt directory. Raw identities and paths stay outside
+the public projection. Missing or inconsistent supervision cannot produce a
+complete hardware result. Keep the remote attempt directory until its cleanup
+is verified; a nonterminal or cleanup-failed record blocks fixture reuse even
+after the kernel releases a dead supervisor's lock.
+
+Collection fetches every allowed report, including the continuity cleanup
+diagnostic, even after a missing report or failed cleanup check.
+Missing or unreadable reports remain failures; partial
+downloads are removed. `fetch-private.log` names each report and retains its
+transfer error. Watchdog exceptions retain their traceback in `runner-private.log`.
+Both logs stay private. If `collect` reads an already finished attempt, it saves
+reports and collection logs in a new `collection.*` directory inside that private
+attempt. It keeps the original result, reports and supervision record unchanged.
+It does not publish or finalize the attempt again, and it preserves the failed
+attempt's exit status. Missing reports also make collection exit nonzero.
+
+The protected lock is a required deployment input. A file in `sy-agent`'s
+replaceable writable home is insufficient. Verify a usable existing inode and
+the exclusive physical window before execution. An unavailable lock is a
+missing input; these instructions grant no new privilege or Seatbelt change.
+
+## Install the KVM cron recipe
+
+This is the maintained KVM installation recipe, not an installed schedule. Craig
+installs the entry in its stated account. Before enabling the entry,
 create its private log directory, configure the actual tools' PATH, replace
 `REPLACE_WITH_OPERATOR_EMAIL`, and verify working `/usr/bin/mail` transport.
 Confirm the host's current timezone. These entries do not install themselves.
@@ -206,25 +262,13 @@ MAILTO=REPLACE_WITH_OPERATOR_EMAIL
 17 3 * * * /bin/bash /usr/local/lib/safeyolo-hardware/tests/blackbox/hardware/run-kvm.sh overnight >> /var/lib/rundeck/harness/evidence/issue889/cron.log 2>&1 || /usr/bin/mail -s 'SafeYolo KVM failed or incomplete' "$MAILTO" < /var/lib/rundeck/harness/evidence/issue889/cron.log
 ```
 
-On Bristol as its existing trusted operator account, with `VZ_ATTEMPTS` set to
-`$HOME/hardware-attempts`:
+The VZ entry supports manual invocation from the configured isolated control
+caller. A VZ schedule is not selected. Its eventual control
+environment, account, timezone, cadence, log path and mail transport must be
+recorded before installation. Do not install a cron entry under a Bristol
+host account. Keep the two hardware entries independent.
 
-```sh
-mkdir -p "$HOME/hardware-attempts"
-chmod 700 "$HOME/hardware-attempts"
-touch "$HOME/hardware-attempts/cron.log"
-chmod 600 "$HOME/hardware-attempts/cron.log"
-crontab -e
-```
-
-Use 03:43 in Bristol's host timezone, last observed as UTC:
-
-```cron
-MAILTO=REPLACE_WITH_OPERATOR_EMAIL
-43 3 * * * /bin/bash /usr/local/lib/safeyolo-hardware/tests/blackbox/hardware/run-vz.sh overnight >> "$HOME/hardware-attempts/cron.log" 2>&1 || /usr/bin/mail -s 'SafeYolo VZ failed or incomplete' "$MAILTO" < "$HOME/hardware-attempts/cron.log"
-```
-
-Read back each account's `crontab -l`. Installation alone proves neither email
+Read back the KVM account's `crontab -l`. Installation alone proves neither email
 delivery nor real hardware execution. The cadence tables remain unscheduled
 until deployed scheduling/publication evidence is accepted under #889.
 
@@ -240,9 +284,11 @@ Replace `ATTEMPT_DIRECTORY` with this entry's original directory:
 /usr/local/lib/safeyolo-hardware/tests/blackbox/hardware/run-kvm.sh reconcile ATTEMPT_DIRECTORY
 ```
 
-On Bristol, a lost SSH observer leaves execution unknown. The local session
-keeps its lock, owner, exit and reports. After inspecting that session, collect
-the same attempt; this command does not launch it again:
+For Bristol execution, a lost SSH observer leaves the control caller's
+observation incomplete. The originating supervisor continues its bounded run
+and cleanup. From the same isolated control environment and configuration,
+collect the original attempt. This command
+only observes and collects; it cannot start another run or cancel execution:
 
 ```sh
 /usr/local/lib/safeyolo-hardware/tests/blackbox/hardware/run-vz.sh collect ATTEMPT_DIRECTORY
@@ -252,7 +298,30 @@ A live or uninspectable owned process, occupied fixture port or unverified
 cleanup leaves the attempt failed. Use the existing host operator's exact
 argv/start-identity inspection and maintained owned cleanup. Do not signal a
 process by broad name or delete unknown state. Host death or `SIGKILL` cannot
-promise shell cleanup.
+promise cleanup. A new confined SSH session does not acquire the original
+sandbox's signal authority.
+
+If the supervisor is gone, retain its failed or nonterminal record. The
+authorized host operator must first establish that the recorded owned processes
+and ports are released. Leave the fixture blocked when that cannot be proved.
+After cleanup, the existing confined `sy-agent` environment can verify and retain
+the recovery through its authorized operator route. Replace `LOCK_FILE` with the
+configured `VZ_LOCK` and `WORK_DIRECTORY`
+with the exact remote `work` path in `vz-supervision-private.json`. Use the
+offline interpreter configured as `VZ_PYTHON` in place of `python3` if needed.
+Run from the pinned Bristol `VZ_CONTROLLER` checkout:
+
+```sh
+python3 tests/blackbox/hardware/vz_watchdog.py verify-recovery LOCK_FILE WORK_DIRECTORY
+```
+
+This command takes the same fixture lock and checks ownership, process exit
+and ports. It never signals a process. It refuses a live or uninspectable
+supervisor. Successful cleanup verification retains the interrupted record,
+records `watchdog_failure` and attempt exit 2, and clears this attempt's admission
+hold. The original attempt remains failed. The verification command exits 0 and
+prints `cleanup: verified` with `attempt_exit: 2`. The complete recovery result
+is retained in `WORK_DIRECTORY/supervision.json`.
 When manual recovery needs the installed CLI, stop the owned proxy/Coord and
 separately stop disposable agents. `safeyolo stop` alone leaves agents running.
 The KVM entry also owns its exact harness guest, disks, seed and lease; it must

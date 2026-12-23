@@ -359,7 +359,7 @@ nodes:
         - path: vm/test/snapshot-scheduling.sh
           sha256: 52398b3a6d041208e0f5930bfee3c74f6ac7ceb69e28252c05d5c119e73c325c
         - path: tests/blackbox/harness/macos_process_argv.py
-          sha256: 41f0a08a840d1058b009464197a85d84c6dd45fc70e3073b1c1f8f6b80923c24
+          sha256: fef2ca5244ac8dce742ab1670027056399da7b7c1640c8018d26f20be674282e
         - path: tests/blackbox/harness/process_identity.py
           sha256: ed4232be71f5110c307e7a3e4a838d3ae977896cb6aac75b0ec71dba8faeb938
         - path: tests/blackbox/run-lane.sh

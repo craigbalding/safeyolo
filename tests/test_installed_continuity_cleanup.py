@@ -11,6 +11,27 @@ import pytest
 from tests.blackbox import installed_state_transition as continuity
 
 
+@pytest.mark.parametrize("client_port,monitor_port", [(None, None), (46377, None), (None, 46378), (46377, 46378)])
+def test_continuity_nats_start_parses_structured_output(tmp_path, client_port, monitor_port):
+    cli = tmp_path / "safeyolo"
+    arguments = tmp_path / "arguments.json"
+    status = {"status": "running", "client_port": client_port, "monitor_port": monitor_port}
+    cli.write_text(f'''#!{sys.executable}
+import json, pathlib, sys
+pathlib.Path({str(arguments)!r}).write_text(json.dumps(sys.argv[1:]))
+print(json.dumps({status!r}) if sys.argv[1:4] == ['--json', 'coord', 'start'] else 'NATS is running')
+''')
+    cli.chmod(0o755)
+    assert continuity.ensure_nats(cli, dict(os.environ), client_port, monitor_port) == status
+    command = json.loads(arguments.read_text())
+    assert command[:3] == ["--json", "coord", "start"] and command.count("--json") == 1
+    for option, port in (("--client-port", client_port), ("--monitor-port", monitor_port)):
+        if port is None:
+            assert option not in command
+        else:
+            assert command[command.index(option) + 1] == str(port)
+
+
 @pytest.mark.parametrize("error_type", [continuity.PreparationError, AssertionError, KeyboardInterrupt])
 @pytest.mark.parametrize("marker", [False, True, "unavailable"])
 def test_continuity_main_preserves_primary_error_through_cleanup(tmp_path, monkeypatch, error_type, marker):
