@@ -446,7 +446,7 @@ fn enforce_response_decision(
 async fn scan_response_with_lifetime(
     scanner: crate::inspection::Scanner,
     headers: Vec<(Vec<u8>, Vec<u8>)>,
-    body: Option<Arc<zeroize::Zeroizing<Vec<u8>>>>,
+    body: Option<Bytes>,
     options: crate::inspection::Options,
     mut stop: tokio::sync::watch::Receiver<bool>,
 ) -> Result<(crate::inspection::Decision, PatternScanLifetime), Error> {
@@ -467,7 +467,7 @@ async fn scan_response_with_lifetime(
         scanner.scan_http_response_bytes_cancellable(
             true,
             &headers,
-            body.as_ref().map(|body| body.as_slice()),
+            body.as_deref(),
             options,
             worker_cancel.as_ref(),
         )
@@ -3431,7 +3431,7 @@ async fn select_service_gateway<'a, B>(
     docker_service: &Option<&'a crate::services::ServiceDefinition>,
     traffic: &Option<Arc<traffic::Traffic>>,
     gateway_headers: &[(String, String)],
-    contract_body: &Option<zeroize::Zeroizing<Vec<u8>>>,
+    contract_body: &Option<Bytes>,
     contract_needs_body: bool,
     provider_name: Option<String>,
     gateway_trace: &Option<crate::request_trace::TraceHook>,
@@ -3496,9 +3496,7 @@ where
                     headers: gateway_headers,
                     // Contract selection runs only after request-body preparation;
                     // the prepared bytes remain owned by the replay body below.
-                    body: contract_body
-                        .as_ref()
-                        .map_or(&[][..], |value| value.as_slice()),
+                    body: contract_body.as_deref().unwrap_or(&[]),
                 },
                 route_mode: crate::services::RouteMode::CompiledPolicy(policy),
             })
@@ -3575,7 +3573,7 @@ where
                     match access.request(
                         request.method().as_str(),
                         &destination.path,
-                        contract_body.as_ref().map_or(&[], |body| body.as_slice()),
+                        contract_body.as_deref().unwrap_or(&[]),
                     ) {
                         Ok(inspection) => docker_inspection = Some((access, inspection)),
                         Err(error) => {
@@ -5115,7 +5113,12 @@ where
     let (body, context) = if progressive {
         context.stream(body, content_length)?
     } else {
-        context.buffer(body, content_length).await?
+        context
+            .buffer_prepared(request_body::Prepared {
+                body,
+                unvalidated_content: contract_body.clone(),
+            })
+            .await?
     };
     let mut excluded_io_elapsed = if progressive {
         Duration::ZERO
@@ -5184,7 +5187,7 @@ where
                             provider,
                             request.headers(),
                             &inspection,
-                            contract_body.as_ref().map_or(&[], |body| body.as_slice()),
+                            contract_body.as_deref().unwrap_or(&[]),
                         )
                         .await
                         .map(|(path, body)| {
@@ -5965,11 +5968,15 @@ where
     // Keep the parser's response header view through hop-header cleanup. The
     // source response hook sees every header, while downstream transport must
     // still receive the existing stripped projection.
-    let response_headers = upstream
-        .headers()
-        .iter()
-        .map(|(name, value)| (name.as_str().as_bytes().to_vec(), value.as_bytes().to_vec()))
-        .collect::<Vec<_>>();
+    let response_headers = if response_scan.is_some() || response_buffering {
+        upstream
+            .headers()
+            .iter()
+            .map(|(name, value)| (name.as_str().as_bytes().to_vec(), value.as_bytes().to_vec()))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
     // Hyper removes chunk framing while reading the upstream response, but it
     // leaves any earlier transfer codings in the body. Regenerate the final
     // chunk framing and retain the coding declaration for an HTTP/1.1 client.
@@ -6098,10 +6105,9 @@ where
             return Err("upstream response ended before protocol completion".into());
         }
         if let Some(body) = prepared.unvalidated_content {
-            let body = Arc::new(body);
             let (inspected, scan_lifetime) = scan_response_with_lifetime(
                 runtime.scanner.clone(),
-                response_headers.clone(),
+                response_headers,
                 Some(body.clone()),
                 response_body_scan.expect("body scanner selected"),
                 upgrades.stop.clone(),
@@ -6121,15 +6127,12 @@ where
             )? {
                 return Ok((blocked, "deny".into()));
             }
-            return Ok((
-                Response::from_parts(parts, full(Bytes::copy_from_slice(body.as_slice()))),
-                decision.decision,
-            ));
+            return Ok((Response::from_parts(parts, full(body)), decision.decision));
         }
         if let Some(options) = response_scan {
             let (inspected, scan_lifetime) = scan_response_with_lifetime(
                 runtime.scanner.clone(),
-                response_headers.clone(),
+                response_headers,
                 None,
                 options,
                 upgrades.stop.clone(),

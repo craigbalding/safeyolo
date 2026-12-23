@@ -76,7 +76,7 @@ struct Pending {
     encoding: Result<Zeroizing<Vec<u8>>, ContentError>,
 }
 
-type InspectionHeaders = Vec<(Zeroizing<Vec<u8>>, Zeroizing<Vec<u8>>)>;
+type InspectionHeaders = Arc<[(Zeroizing<Vec<u8>>, Zeroizing<Vec<u8>>)]>;
 
 struct RequestInspection {
     scanner: inspection::Scanner,
@@ -419,6 +419,7 @@ impl RequestContext {
 
     /// Small buffered requests must cross the independent parser barrier before
     /// the caller may dial. Streamed bodies retain their still-pending permit.
+    #[cfg(test)]
     pub(super) async fn buffer<B>(
         self,
         body: B,
@@ -484,9 +485,8 @@ impl RequestContext {
         Ok(Some(self))
     }
 
-    async fn apply_buffered(&mut self, content: Zeroizing<Vec<u8>>) -> Result<(), Error> {
+    async fn apply_buffered(&mut self, content: hyper::body::Bytes) -> Result<(), Error> {
         if let Some(mut pending) = self.pending.take() {
-            let content = Arc::new(content);
             if self.inspection.is_some() {
                 let cancel = Arc::new(AtomicBool::new(false));
                 let _cancel_guard = CancelInspectionOnDrop(cancel.clone());
@@ -561,14 +561,14 @@ impl RequestContext {
                 return Err("request completion aborted".into());
             }
             self.parser_terminal = Some(true);
-            self.apply(pending, Some(content.as_slice()));
+            self.apply(pending, Some(content.as_ref()));
         }
         Ok(())
     }
 
     fn start_inspection_scan(
         &self,
-        content: Arc<Zeroizing<Vec<u8>>>,
+        content: hyper::body::Bytes,
         cancel: Arc<AtomicBool>,
     ) -> Option<tokio::task::JoinHandle<Result<inspection::Decision, inspection::Error>>> {
         let inspection = self.inspection.as_ref()?.result.is_none().then(|| {
@@ -576,11 +576,7 @@ impl RequestContext {
             (
                 inspection.scanner.clone(),
                 inspection.path.clone(),
-                inspection
-                    .headers
-                    .iter()
-                    .map(|(name, value)| (name.to_vec(), value.to_vec()))
-                    .collect::<Vec<_>>(),
+                Arc::clone(&inspection.headers),
                 inspection.options,
             )
         })?;
@@ -597,7 +593,7 @@ impl RequestContext {
             let result = scanner.scan_http_request_bytes_cancellable(
                 inspection::UrlInput::Text(&path),
                 &headers,
-                Some(content.as_slice()),
+                Some(content.as_ref()),
                 options,
                 cancel.as_ref(),
             );

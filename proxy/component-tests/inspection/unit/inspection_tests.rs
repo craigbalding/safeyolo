@@ -2427,3 +2427,145 @@ print(json.dumps(results))
         patterns.len() * subjects.len()
     );
 }
+
+#[test]
+fn borrowed_decode_and_text_paths_avoid_copying_identity_utf8() {
+    use crate::http_content::{DecodedBytes, decode_borrowed};
+    use crate::text::{DecodedText, decode_text, decode_text_borrowed};
+
+    let body = br#"{"message":"hello"}"#;
+    for encoding in [&b""[..], b"identity", b"IDENTITY", b"none"] {
+        let decoded = decode_borrowed(body, encoding).unwrap();
+        assert!(matches!(decoded, DecodedBytes::Borrowed(_)));
+        assert_eq!(decoded.as_ptr(), body.as_ptr());
+    }
+    for ct in [
+        Some("application/json"),
+        Some("application/json; charset=UTF-8"),
+        Some("text/plain; charset=us-ascii"),
+    ] {
+        let text = decode_text_borrowed(body, ct).unwrap();
+        assert!(matches!(text, DecodedText::Borrowed(_)));
+        assert_eq!(text.as_ptr(), body.as_ptr());
+        assert_eq!(&*text, decode_text(body, ct).unwrap().as_str());
+    }
+    let bom_body = b"\xef\xbb\xbfhello";
+    let bom_text = decode_text_borrowed(bom_body, Some("text/plain")).unwrap();
+    assert!(matches!(bom_text, DecodedText::Borrowed(_)));
+    assert_eq!(&*bom_text, "hello");
+    assert_eq!(bom_text.as_ptr(), unsafe { bom_body.as_ptr().add(3) });
+
+    let latin_body = b"caf\xe9";
+    let latin_text = decode_text_borrowed(latin_body, Some("text/plain")).unwrap();
+    assert!(matches!(latin_text, DecodedText::Owned(_)));
+    assert_eq!(&*latin_text, "caf\u{00e9}");
+}
+
+#[test]
+fn regex_set_prefilter_preserves_mixed_rule_order_and_verbose_or_lookaround_rules() {
+    let scanner = make_scanner(json!([
+        {"name": "lookbehind-first", "pattern": "(?<=PREFIX_)SECRET", "scope": ["body"], "target": "request", "action": "block"},
+        {"name": "verbose-space-class", "pattern": "(?x)foo [ ] bar", "scope": ["body"], "target": "request", "action": "log"},
+        {"name": "fast-delegated", "pattern": "SECRET", "scope": ["body"], "target": "request", "action": "log"}
+    ]));
+    // When both lookbehind-first (non-set) and fast-delegated (RegexSet) match,
+    // rule 0 must still win over rule 2.
+    let decision = scanner
+        .scan_http_request_bytes(
+            UrlInput::Text("/v1/messages"),
+            &[
+                (b"content-type", b"application/json"),
+                (b"x-dup", b"a"),
+                (b"X-Dup", b"b"),
+            ],
+            Some(b"PREFIX_SECRET"),
+            block(),
+        )
+        .unwrap();
+    assert_eq!(decision.outcome, Outcome::MatchBlocked);
+    assert_eq!(decision.finding.unwrap().rule_name, "lookbehind-first");
+    // 2 distinct headers + 1 body scan = 3 scans_total.
+    assert_eq!(scanner.stats().unwrap().scans_total, 3);
+
+    // When only the (?x) verbose rule matches (RegexSet returns false), the
+    // non-set fallback must still find it (including literal space in [ ]).
+    let decision = scanner
+        .scan_http_request_bytes(
+            UrlInput::Text("/v1/messages"),
+            &[(b"content-type", b"application/json")],
+            Some(b"foo bar"),
+            block(),
+        )
+        .unwrap();
+    assert_eq!(decision.outcome, Outcome::MatchLogged);
+    assert_eq!(decision.finding.unwrap().rule_name, "verbose-space-class");
+
+    // Non-ASCII header name is still rejected even when no header rules exist.
+    let err = scanner
+        .scan_http_request_bytes(
+            UrlInput::Text("/"),
+            &[(b"bad-\xff-name", b"value")],
+            Some(b"clean"),
+            block(),
+        )
+        .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::ContentDecode);
+}
+
+#[test]
+fn python_upper_bounded_quantifier_rules_match_through_regex_set_prefilter() {
+    // Include >= 2 non-fancy rules in both body and url buckets so RegexSet
+    // prefiltering is definitely active.
+    let scanner = make_scanner(json!([
+        {"name": "unrelated-body", "pattern": "UNRELATED_CANARY", "scope": ["body"], "target": "request", "action": "log"},
+        {"name": "upper-only", "pattern": "fo{,2}bar", "scope": ["body"], "target": "request", "action": "block"},
+        {"name": "unbounded-comma", "pattern": "sk-[a-z]{,}TEST", "scope": ["body"], "target": "request", "action": "block", "case_sensitive": false},
+        {"name": "lazy-upper", "pattern": "pre.{,3}?END", "scope": ["body"], "target": "request", "action": "block"},
+        {"name": "unrelated-url", "pattern": "UNRELATED_URL", "scope": ["url"], "target": "request", "action": "log"},
+        {"name": "url-upper-only", "pattern": "tok_[0-9]{,2}_end", "scope": ["url"], "target": "request", "action": "block", "case_sensitive": false}
+    ]));
+
+    let d1 = scanner
+        .scan_http_request_bytes(
+            UrlInput::Text("/ok"),
+            &[(b"content-type", b"application/json")],
+            Some(b"prefix foobar suffix"),
+            block(),
+        )
+        .unwrap();
+    assert_eq!(d1.outcome, Outcome::MatchBlocked);
+    assert_eq!(d1.finding.unwrap().rule_name, "upper-only");
+
+    let d2 = scanner
+        .scan_http_request_bytes(
+            UrlInput::Text("/ok"),
+            &[(b"content-type", b"application/json")],
+            Some(b"SK-abcdeTest"),
+            block(),
+        )
+        .unwrap();
+    assert_eq!(d2.outcome, Outcome::MatchBlocked);
+    assert_eq!(d2.finding.unwrap().rule_name, "unbounded-comma");
+
+    let d3 = scanner
+        .scan_http_request_bytes(
+            UrlInput::Text("/ok"),
+            &[(b"content-type", b"application/json")],
+            Some(b"prexyEND"),
+            block(),
+        )
+        .unwrap();
+    assert_eq!(d3.outcome, Outcome::MatchBlocked);
+    assert_eq!(d3.finding.unwrap().rule_name, "lazy-upper");
+
+    let d4 = scanner
+        .scan_http_request_bytes(
+            UrlInput::Text("/v1?k=TOK__END"),
+            &[(b"content-type", b"application/json")],
+            Some(b"clean"),
+            block(),
+        )
+        .unwrap();
+    assert_eq!(d4.outcome, Outcome::MatchBlocked);
+    assert_eq!(d4.finding.unwrap().rule_name, "url-upper-only");
+}

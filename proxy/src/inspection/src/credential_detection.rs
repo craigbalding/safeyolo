@@ -164,32 +164,48 @@ impl CredentialRules {
         let snapshot = self;
         let mut detections = Vec::<Detection>::new();
         for header in headers {
-            let name = header.name.to_lowercase();
+            let lowered;
+            let name: &str = if header
+                .name
+                .bytes()
+                .all(|byte| byte.is_ascii() && !byte.is_ascii_uppercase())
+            {
+                header.name
+            } else {
+                lowered = header.name.to_lowercase();
+                &lowered
+            };
             if snapshot
                 .safe
                 .iter()
-                .any(|pattern| name.contains(&pattern.to_lowercase()))
+                .any(|pattern| name.contains(pattern.as_str()))
             {
                 continue;
             }
             let raw = header.value.expose_secret();
-            let values = if name == "authorization" {
-                authorization_values(raw)
+            let single = [raw];
+            let auth_values;
+            let values: &[&str] = if name == "authorization" {
+                auth_values = authorization_values(raw);
+                &auth_values
             } else {
-                vec![raw]
+                &single
             };
-            for raw in values {
+            for &raw in values {
                 let extracted = if name == "authorization" {
                     extract(raw)
                 } else {
                     None
                 };
                 let value = extracted.as_ref().map_or(raw, |value| value.as_str());
-                let standard = snapshot.auth_headers.contains(&name);
+                let standard = snapshot
+                    .auth_headers
+                    .iter()
+                    .any(|auth| auth.as_str() == name);
                 let mut matched = None;
                 if standard {
                     for rule in &snapshot.rules {
-                        if rule.headers.contains(&name)
+                        if rule.headers.iter().any(|header| header.as_str() == name)
                             && let Some(value) = rule.find(value)?.filter(|value| !value.is_empty())
                         {
                             matched = Some((value, rule.name.as_str(), "high", 1));
@@ -437,7 +453,10 @@ pub fn compile_rules(source: &Value) -> Result<(CredentialRules, LoadReport)> {
                     .ok_or(Error::InvalidConfig)?
                     .get("safe_patterns"),
                 &[],
-            )?;
+            )?
+            .into_iter()
+            .map(|pattern| pattern.to_lowercase())
+            .collect();
         }
         if let Some(entropy) = config.get("entropy") {
             let entropy = entropy.as_object().ok_or(Error::InvalidConfig)?;
