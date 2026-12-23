@@ -323,7 +323,8 @@ def test_workflow_has_independent_utc_activities_and_no_normal_bypass():
     root = Path(__file__).resolve().parents[1]
     workflow = yaml.safe_load((root / ".github/workflows/guest-oci.yml").read_text())
     events = workflow.get("on", workflow.get(True))
-    assert {row["cron"] for row in events["schedule"]} == {"17 1 * * *", "17 5 * * *"}
+    assert {row["cron"] for row in events["schedule"]} == {"17 1 * * *"}
+    assert "workflow_dispatch" in workflow["jobs"]["promote"]["if"]
     assert "needs" not in workflow["jobs"]["promote"]
     assert workflow["jobs"]["receipt"]["needs"] == "stage"
     assert workflow["concurrency"] == {"group": "default-guest-publication", "cancel-in-progress": False}

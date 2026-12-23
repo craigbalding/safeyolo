@@ -3,7 +3,8 @@ name: Prepare and publish guest OCI releases
 on:
   schedule:
     - cron: '17 1 * * *'
-    - cron: '17 5 * * *'
+    # Daily promote cron ('17 5 * * *') is paused until physical darwin-arm64 VZ
+    # guest smoke is automated (#889); use workflow_dispatch activity=promote.
   workflow_dispatch:
     inputs:
       activity:
@@ -274,7 +275,7 @@ jobs:
 
   promote:
     # Independent of today's resolve/build/stage jobs, including their failures.
-    if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event.schedule == '17 5 * * *' || (github.event_name == 'workflow_dispatch' && (inputs.activity == 'promote' || inputs.activity == 'promote-override'))) }}
+    if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.event_name == 'workflow_dispatch' && (inputs.activity == 'promote' || inputs.activity == 'promote-override') }}
     runs-on: ubuntu-24.04
     permissions:
       actions: read
