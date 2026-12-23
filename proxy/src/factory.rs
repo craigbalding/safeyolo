@@ -40,7 +40,7 @@ struct Role {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Snapshot {
+pub struct Snapshot {
     schema: String,
     pub(crate) name: String,
     pub(crate) room: String,
@@ -129,13 +129,13 @@ impl Snapshot {
         }
         Ok(bytes)
     }
-    pub(crate) fn id(&self) -> Result<String, Error> {
+    pub fn id(&self) -> Result<String, Error> {
         Ok(coord_setup::sha256(&self.bytes()?))
     }
-    pub(crate) fn agents(&self) -> Vec<String> {
+    pub fn agents(&self) -> Vec<String> {
         self.roles.values().map(|role| role.agent.clone()).collect()
     }
-    pub(crate) fn operator_agent(&self) -> &str {
+    pub fn operator_agent(&self) -> &str {
         &self.roles[&self.operator_input.to].agent
     }
 }
@@ -374,7 +374,7 @@ fn approve(root: &Path, snapshot: &Snapshot) -> Result<PathBuf, Error> {
     )?;
     Ok(path)
 }
-pub(crate) fn approved(root: &Path, name: &str) -> Result<(Snapshot, PathBuf), Error> {
+pub fn approved(root: &Path, name: &str) -> Result<(Snapshot, PathBuf), Error> {
     let directory = directory(root, name)?;
     let pointer = String::from_utf8(read(&directory.join("approved"))?)?;
     load_snapshot(root, name, pointer.trim())

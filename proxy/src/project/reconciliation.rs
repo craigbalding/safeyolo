@@ -332,19 +332,19 @@ async fn change(config: &Path, verb: &str, name: &str, options: &[String]) -> Re
             operator_output::path(config),
             operator_output::text(&json!(name))
         );
-        crate::operator_commands::show_policy_assessment(&view["assessment"]);
-        crate::operator_commands::show_evidence_fields(
+        crate::operator_views::show_policy_assessment(&view["assessment"]);
+        crate::operator_views::show_evidence_fields(
             &view["assessment"]["project_source_changes"],
             2,
         );
-        crate::operator_commands::show_evidence_fields(&view["assessment"]["retention"], 2);
-        crate::operator_commands::show_evidence_fields(&view["assessment"]["shared_consumers"], 2);
+        crate::operator_views::show_evidence_fields(&view["assessment"]["retention"], 2);
+        crate::operator_views::show_evidence_fields(&view["assessment"]["shared_consumers"], 2);
         if let Some(answer) = crate::terminal_input::prompt(
             "Project decision [a approve, r decline, d defer, q cancel]: ",
         )? {
             match answer.trim() {
                 "a" | "r" => {
-                    view = crate::operator_commands::resolve_preview(
+                    view = crate::operator_views::resolve_preview(
                         &host_platform::config_dir(),
                         &view,
                         if answer.trim() == "a" {
@@ -397,8 +397,8 @@ pub(super) async fn run(config: &Path, words: &[String]) -> Result<i32, Error> {
                     operator_output::text(&view["declared"]["definition_drift"]),
                     operator_output::text(&view["declared"]["binding_drift"])
                 );
-                crate::operator_commands::show_evidence_fields(&view["declared"]["findings"], 2);
-                crate::operator_commands::show_evidence_fields(&view["binding_drift"], 2);
+                crate::operator_views::show_evidence_fields(&view["declared"]["findings"], 2);
+                crate::operator_views::show_evidence_fields(&view["binding_drift"], 2);
                 for agent in view["agents"].as_array().into_iter().flatten() {
                     println!(
                         "  {}: binding={}, runtime={}, restart required={}",
@@ -410,12 +410,12 @@ pub(super) async fn run(config: &Path, words: &[String]) -> Result<i32, Error> {
                 }
                 println!("Services, rooms and factories:");
                 for field in ["services", "grants", "briefs", "factories"] {
-                    crate::operator_commands::show_evidence_fields(&view[field], 2);
+                    crate::operator_views::show_evidence_fields(&view[field], 2);
                 }
-                crate::operator_commands::show_evidence_fields(&view["shared_consumers"], 2);
+                crate::operator_views::show_evidence_fields(&view["shared_consumers"], 2);
             } else {
                 if view["status"] == "pending" {
-                    crate::operator_commands::show_policy_assessment(&view["assessment"]);
+                    crate::operator_views::show_policy_assessment(&view["assessment"]);
                     println!(
                         "Review {} with approvals show, then project adopt in this same instance.",
                         operator_output::text(&view["approval_id"])

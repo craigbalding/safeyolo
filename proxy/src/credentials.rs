@@ -1018,7 +1018,7 @@ fn optional(record: &mut Map<String, Value>, key: &str) -> Result<Option<String>
         _ => Err(error(ErrorKind::Format)),
     }
 }
-pub(crate) use safeyolo_python_json::wipe_json;
+pub use safeyolo_python_json::wipe_json;
 
 fn encrypt(
     cipher: &Fernet,

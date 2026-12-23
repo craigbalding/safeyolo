@@ -28,7 +28,7 @@ mod agents;
 mod approvals;
 mod capabilities;
 mod checks;
-pub(crate) mod coord;
+pub mod coord;
 mod declarations;
 mod explain;
 mod flows;

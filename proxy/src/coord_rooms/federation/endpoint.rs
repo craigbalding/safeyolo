@@ -4,7 +4,7 @@ use std::net::IpAddr;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Mode {
+pub enum Mode {
     #[default]
     Tls,
     Tailscale,
@@ -13,7 +13,7 @@ pub(crate) enum Mode {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Endpoint {
+pub struct Endpoint {
     #[serde(default)]
     pub mode: Mode,
     pub url: String,
@@ -164,7 +164,7 @@ impl Endpoint {
     }
 }
 
-pub(crate) fn endpoint_ip(uri: &hyper::Uri) -> Result<IpAddr, Error> {
+pub fn endpoint_ip(uri: &hyper::Uri) -> Result<IpAddr, Error> {
     uri.host()
         .ok_or("NATS host missing")?
         .trim_start_matches('[')
@@ -173,7 +173,7 @@ pub(crate) fn endpoint_ip(uri: &hyper::Uri) -> Result<IpAddr, Error> {
         .map_err(|_| "selected NATS mode requires a literal IP address".into())
 }
 
-pub(crate) fn url(mode: Mode, host: &str, port: u16) -> String {
+pub fn url(mode: Mode, host: &str, port: u16) -> String {
     let host = if host.contains(':') {
         format!("[{host}]")
     } else {

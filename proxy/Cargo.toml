@@ -10,11 +10,11 @@ autotests = false
 
 [features]
 default = ["operator-output"]
-operator-output = ["dep:safeyolo-operator-output"]
+operator-output = ["dep:safeyolo-operator-output", "dep:safeyolo-cli-commands"]
 
 [workspace]
-members = ["runtime", "operator-output", "coord", "coord-client", "src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
-default-members = ["runtime", "operator-output", "coord", "coord-client", "src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
+members = ["runtime", "operator-output", "coord", "coord-client", "src/cli_commands", "src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
+default-members = ["runtime", "operator-output", "coord", "coord-client", "src/cli_commands", "src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
 
 [profile.dev]
 # Keep workspace panic/test backtraces actionable without emitting full DWARF for third-party dependencies.
@@ -33,6 +33,7 @@ debug = "line-tables-only"
 [workspace.dependencies]
 safeyolo-proxy-runtime = { path = "runtime" }
 safeyolo-operator-output = { path = "operator-output" }
+safeyolo-cli-commands = { path = "src/cli_commands" }
 safeyolo-dispatch = { path = "src/dispatch" }
 safeyolo-coord-client = { path = "coord-client" }
 safeyolo-flow-store = { path = "src/flow_store" }
@@ -106,6 +107,7 @@ zstd = { version = "=0.14.3", default-features = false }
 [dependencies]
 safeyolo-proxy-runtime.workspace = true
 safeyolo-operator-output = { workspace = true, optional = true }
+safeyolo-cli-commands = { workspace = true, optional = true }
 safeyolo-github-checks.workspace = true
 # Retained as direct product dependencies for scripts/validate_rust_dependencies.py resolution checks.
 fancy-regex.workspace = true

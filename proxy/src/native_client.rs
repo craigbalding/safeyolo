@@ -12,7 +12,7 @@ use zeroize::Zeroizing;
 use crate::{Error, native_config};
 
 use safeyolo_coord_client::agent_http::*;
-pub(crate) use safeyolo_coord_client::agent_http::{ApiError, RestStatusError, https_json};
+pub use safeyolo_coord_client::agent_http::{ApiError, RestStatusError, https_json};
 pub use safeyolo_coord_client::agent_http::{helper, helper_timeout, send_json};
 pub(crate) struct ProbeReply {
     pub status: u16,
@@ -66,7 +66,7 @@ pub(crate) async fn probe_headers(
     Ok((response, driver))
 }
 
-pub(crate) async fn operator_socket(
+pub async fn operator_socket(
     config_path: &Path,
 ) -> Result<(tokio::net::TcpStream, String, Zeroizing<String>), Error> {
     let config = native_config::read(config_path)?;
@@ -116,7 +116,7 @@ pub async fn admin(
     .await
 }
 
-pub(crate) async fn pending_approvals(config_path: &Path) -> Result<Value, Error> {
+pub async fn pending_approvals(config_path: &Path) -> Result<Value, Error> {
     admin(
         config_path,
         "/admin/approvals",
@@ -184,15 +184,15 @@ pub async fn export(config_path: &Path, path: &str, destination: &Path) -> Resul
     Ok(written)
 }
 
-pub(crate) struct OperatorEvents {
+pub struct OperatorEvents {
     read: crate::websocket::Reader<tokio::io::ReadHalf<TokioIo<hyper::upgrade::Upgraded>>>,
     write: crate::websocket::Writer<tokio::io::WriteHalf<TokioIo<hyper::upgrade::Upgraded>>>,
 }
-pub(crate) async fn operator_events(config: &Path) -> Result<OperatorEvents, Error> {
+pub async fn operator_events(config: &Path) -> Result<OperatorEvents, Error> {
     event_stream(config, "/admin/events").await
 }
 /// Authenticated local attachment to the same Admin stream as Commander.
-pub(crate) async fn event_stream(config: &Path, path: &str) -> Result<OperatorEvents, Error> {
+pub async fn event_stream(config: &Path, path: &str) -> Result<OperatorEvents, Error> {
     tokio::time::timeout(TIMEOUT, async {
         let (socket, host, token) = operator_socket(config).await?;
         let (mut client, connection) =
@@ -224,7 +224,7 @@ pub(crate) async fn event_stream(config: &Path, path: &str) -> Result<OperatorEv
     .await?
 }
 impl OperatorEvents {
-    pub(crate) async fn next(&mut self) -> Result<Value, Error> {
+    pub async fn next(&mut self) -> Result<Value, Error> {
         loop {
             match self.read.read().await? {
                 crate::websocket::Event::Message(message) => return Ok(message.with_text(|text| serde_json::from_str::<Value>(text))??),

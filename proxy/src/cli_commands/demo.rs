@@ -1,10 +1,11 @@
 //! One disposable task, using the native guest, policy and operator owners.
 
-use crate::{Error, host_agents, host_commands, host_lifecycle, host_platform, operator_commands};
+use crate::operator_commands;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, body::Incoming};
 use hyper_util::rt::TokioIo;
+use safeyolo_proxy::{Error, host_agents, host_commands, host_lifecycle, host_platform};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -23,11 +24,11 @@ use tokio::{
 };
 use toml_edit::{DocumentMut, Item, value};
 
-pub const HELP: &str = crate::cli_spec::usage::DEMO;
+pub const HELP: &str = safeyolo_proxy::cli_spec::usage::DEMO;
 
-const CODEX_COMMAND: &[u8] = include_bytes!("../../contrib/codex-command.sh");
+const CODEX_COMMAND: &[u8] = include_bytes!("../../../contrib/codex-command.sh");
 const GUEST_CODEX: &str = "/home/agent/.safeyolo/demo-codex-command";
-const BASELINE: &str = include_str!("../../docs/AGENTS.md");
+const BASELINE: &str = include_str!("../../../docs/AGENTS.md");
 const APP_PORT: u16 = 8000;
 const LIMIT: Duration = Duration::from_secs(5);
 
@@ -91,13 +92,13 @@ async fn prompt(
         .to_owned())
 }
 fn human(state: &str) -> String {
-    crate::cli_spec::template("demo", state, &[])
+    safeyolo_proxy::cli_spec::template("demo", state, &[])
 }
 async fn choice(
     input: &mut mpsc::Receiver<std::io::Result<String>>,
     state: &str,
 ) -> Result<Option<String>, Error> {
-    let decision = crate::cli_spec::decision("demo", state);
+    let decision = safeyolo_proxy::cli_spec::decision("demo", state);
     loop {
         let answer = prompt(
             input,
@@ -130,7 +131,7 @@ fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 fn safe(text: &str) -> String {
-    crate::network_guard::sanitize(text)
+    safeyolo_proxy::network_guard::sanitize(text)
 }
 
 // The endpoint runs in this command, not in an independently managed process.
@@ -268,35 +269,36 @@ impl Fixture {
 /// Local operator edits share the native policy transaction and validation.
 /// The ordinary proxy watcher activates them; the task waits for that activation.
 fn edit_policy<T>(mutate: impl FnOnce(&mut DocumentMut) -> Result<T, Error>) -> Result<T, Error> {
-    let path = crate::native_config::read(&host_platform::config_path())?
+    let path = safeyolo_proxy::native_config::read(&host_platform::config_path())?
         .policy_file
         .ok_or("policy is missing")?;
-    Ok(crate::approvals::policy_transaction(
+    Ok(safeyolo_proxy::approvals::policy_transaction(
         &path,
         true,
         |source| {
-            let (mut document, context) =
-                crate::policy::parse_toml_for_edit(source).map_err(|error| {
-                    crate::approvals::ApprovalError {
-                        kind: crate::approvals::ErrorKind::Invalid,
-                        message: error.to_string(),
-                    }
-                })?;
-            let result =
-                mutate(&mut document).map_err(|error| crate::approvals::ApprovalError {
-                    kind: crate::approvals::ErrorKind::Invalid,
+            let (mut document, context) = safeyolo_proxy::policy::parse_toml_for_edit(source)
+                .map_err(|error| safeyolo_proxy::approvals::ApprovalError {
+                    kind: safeyolo_proxy::approvals::ErrorKind::Invalid,
                     message: error.to_string(),
                 })?;
-            let source =
-                crate::policy::restore_large_toml_integers(&document.to_string(), &context);
-            crate::policy::Policy::native_source(
+            let result = mutate(&mut document).map_err(|error| {
+                safeyolo_proxy::approvals::ApprovalError {
+                    kind: safeyolo_proxy::approvals::ErrorKind::Invalid,
+                    message: error.to_string(),
+                }
+            })?;
+            let source = safeyolo_proxy::policy::restore_large_toml_integers(
+                &document.to_string(),
+                &context,
+            );
+            safeyolo_proxy::policy::Policy::native_source(
                 &source,
                 &path,
                 None,
-                crate::policy::current_time_ms(),
+                safeyolo_proxy::policy::current_time_ms(),
             )
-            .map_err(|error| crate::approvals::ApprovalError {
-                kind: crate::approvals::ErrorKind::Invalid,
+            .map_err(|error| safeyolo_proxy::approvals::ApprovalError {
+                kind: safeyolo_proxy::approvals::ErrorKind::Invalid,
                 message: error.to_string(),
             })?;
             Ok((result, source))
@@ -342,7 +344,7 @@ impl Demo {
             fs::create_dir(&workspace)?;
         }
         let prepared = (|| {
-            let workspace = crate::host_boot::workspace(&workspace, false)?;
+            let workspace = safeyolo_proxy::host_boot::workspace(&workspace, false)?;
             if fs::read_dir(&workspace)?.next().is_some() {
                 return Err("Demo needs an empty workspace; existing files remain intact".into());
             }
@@ -466,7 +468,7 @@ impl Demo {
             return Err("stop the selected guest before supplying its Demo login".into());
         }
         let home = directory.join("home");
-        crate::coord_setup::copy_codex_login(&home, source)?;
+        safeyolo_proxy::coord_setup::copy_codex_login(&home, source)?;
 
         Ok(())
     }
@@ -493,7 +495,7 @@ impl Demo {
         self.destination = Some(destination.clone());
         let deadline = tokio::time::Instant::now() + LIMIT;
         loop {
-            let active = crate::native_client::admin(
+            let active = safeyolo_proxy::native_client::admin(
                 &host_platform::config_path(),
                 "/admin/policy/baseline",
                 hyper::Method::GET,
@@ -538,7 +540,8 @@ impl Demo {
         })
         .await??;
         host_agents::refresh(&self.agent)?;
-        if crate::host_runs::observe(&self.agent.name).await["runtime_state"] != "stopped" {
+        if safeyolo_proxy::host_runs::observe(&self.agent.name).await["runtime_state"] != "stopped"
+        {
             return Err("Demo guest stop is unverified; files were preserved".into());
         }
         let metadata = fs::symlink_metadata(&self.workspace)?;
@@ -548,7 +551,7 @@ impl Demo {
         #[cfg(target_os = "linux")]
         if !self.keep && self.original.is_none() {
             // DOC: cli/src/safeyolo/agent_context/skills/safeyolo/references/scheduling.md
-            crate::linux_host::remove_scheduler_spool(&directory).await?;
+            safeyolo_proxy::linux_host::remove_scheduler_spool(&directory).await?;
         }
         edit_policy(|document| {
             let agents = document["agents"]
@@ -605,7 +608,7 @@ impl Demo {
                 }
             }
             if !another_runtime
-                && crate::guest_commands::read_state(
+                && safeyolo_proxy::guest_commands::read_state(
                     &host_platform::config_dir().join("data/proxy-process.json"),
                 )?
                 .as_ref()
@@ -626,7 +629,7 @@ impl Demo {
 }
 
 fn private_directory(path: &Path) -> Result<(), Error> {
-    if !crate::coord_setup::safe(path, true, None)? {
+    if !safeyolo_proxy::coord_setup::safe(path, true, None)? {
         fs::create_dir(path)?;
         fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
     }
@@ -637,8 +640,8 @@ fn stage_codex(home: &Path) -> Result<(), Error> {
     let managed = home.join(".safeyolo");
     private_directory(&managed)?;
     let path = managed.join("demo-codex-command");
-    crate::coord_setup::safe(&path, false, None)?;
-    crate::coord_supervisor::atomic_write(&path, CODEX_COMMAND, 0o700)?;
+    safeyolo_proxy::coord_setup::safe(&path, false, None)?;
+    safeyolo_proxy::coord_supervisor::atomic_write(&path, CODEX_COMMAND, 0o700)?;
     Ok(())
 }
 
@@ -684,7 +687,8 @@ fn codex_auth(home: &Path) -> Result<bool, Error> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => return Err(error.into()),
     };
-    let marker = crate::guest_commands::read_state(&directory.join(".safeyolo-provenance.json"))?;
+    let marker =
+        safeyolo_proxy::guest_commands::read_state(&directory.join(".safeyolo-provenance.json"))?;
     if marker
         .as_ref()
         .is_some_and(|marker| marker["schema"] != "safeyolo.codex-provenance/v1")
@@ -770,8 +774,8 @@ fn app_code(workspace: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-fn preview_parameters() -> crate::desktop_present::Parameters {
-    crate::desktop_present::Parameters {
+fn preview_parameters() -> safeyolo_proxy::desktop_present::Parameters {
+    safeyolo_proxy::desktop_present::Parameters {
         browser_url: Some(format!("http://127.0.0.1:{APP_PORT}/app")),
         ..Default::default()
     }
@@ -780,7 +784,7 @@ fn preview_parameters() -> crate::desktop_present::Parameters {
 fn preview_matches(view: &Value, demo: &Demo) -> bool {
     let action = &view["action"];
     action["kind"] == "operator_action"
-        && action["action_id"] == crate::operator_actions::DESKTOP_PRESENT
+        && action["action_id"] == safeyolo_proxy::operator_actions::DESKTOP_PRESENT
         && action["agent"] == demo.agent.name
         && action["agent_id"] == demo.agent.id
         && demo.run_id.as_deref().is_some_and(|run| {
@@ -798,7 +802,7 @@ async fn preview(
     // Submit from the current guest through its ordinary authenticated Agent
     // API. Capture only the nonsecret agent projection; the host resolver owns
     // the decision and operator-only presentation material.
-    let body = json!({"action_id":crate::operator_actions::DESKTOP_PRESENT,
+    let body = json!({"action_id":safeyolo_proxy::operator_actions::DESKTOP_PRESENT,
         "parameters":preview_parameters(),"reason":"Preview the running Demo app and use its Refresh button."});
     let command = format!(
         "(agent_token=$(cat /app/agent_token) || exit; printf 'Authorization: Bearer %s\\n' \"$agent_token\" | curl -sS --max-time 10 --max-filesize 65536 --header @- --header 'Content-Type: application/json' --data {} http://_safeyolo.proxy.internal/operator-actions) < /dev/null",
@@ -1055,7 +1059,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
         return Ok(());
     }
     let mut options = Options::parse(args)?;
-    crate::host_root::refuse_root("run a demo")?;
+    safeyolo_proxy::host_root::refuse_root("run a demo")?;
     let config = config
         .canonicalize()
         .map_err(|error| format!("Demo needs an installed SafeYolo instance: {error}"))?;
@@ -1069,7 +1073,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
             let codex_home = std::env::var_os("CODEX_HOME").map(PathBuf::from)
                 .or_else(|| std::env::var_os("HOME").map(|path| PathBuf::from(path).join(".codex")));
             let auth = codex_home.map(|path| path.join("auth.json"));
-            if let Some(auth) = auth.filter(|path| crate::subscription_login::inspect(path, crate::subscription_login::Client::Codex)["state"] == "found") {
+            if let Some(auth) = auth.filter(|path| safeyolo_proxy::subscription_login::inspect(path, safeyolo_proxy::subscription_login::Client::Codex)["state"] == "found") {
                 println!("{}", human("copy"));
                 if choice(&mut input, "copy").await?.as_deref() == Some("y") { options.auth_file = Some(auth); }
                 else { println!("{}", human("login_missing")); if choice(&mut input, "login").await?.is_none() { return Ok(()); } }

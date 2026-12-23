@@ -1,5 +1,5 @@
 use super::*;
-use crate::expiring_access::{ExpiringAccess, Extension};
+use safeyolo_proxy::expiring_access::{ExpiringAccess, Extension};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 async fn list(config: &Path, agent: Option<&str>) -> Result<Vec<ExpiringAccess>, Error> {
@@ -8,7 +8,7 @@ async fn list(config: &Path, agent: Option<&str>) -> Result<Vec<ExpiringAccess>,
         |name| {
             format!(
                 "/admin/expiring-access?agent={}",
-                crate::coord_tools::segment(name)
+                safeyolo_proxy::coord_tools::segment(name)
             )
         },
     );
@@ -126,7 +126,9 @@ pub(super) fn review(
             index + 1,
             describe(item),
             timestamp(expires_at),
-            crate::desktop_present::web::format_ttl(remaining.try_into().unwrap_or(u32::MAX)),
+            safeyolo_proxy::desktop_present::web::format_ttl(
+                remaining.try_into().unwrap_or(u32::MAX)
+            ),
             if item.max_add_seconds > 0 {
                 "Extend available"
             } else {
@@ -169,7 +171,7 @@ pub(super) fn review(
     if input.is_empty() {
         return Ok(());
     }
-    let add_seconds = match crate::desktop_present::web::parse_ttl(&input) {
+    let add_seconds = match safeyolo_proxy::desktop_present::web::parse_ttl(&input) {
         Ok(seconds) => seconds,
         Err(_) => {
             eprintln!("Enter a positive duration such as 30m, 4h or 3d, or use whole seconds.");

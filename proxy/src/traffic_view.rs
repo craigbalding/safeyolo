@@ -165,7 +165,8 @@ enum Body {
     Bytes(Arc<Zeroizing<Vec<u8>>>),
 }
 
-pub(crate) use export::{ExportError, ExportFormat, ExportPlan};
+pub use export::ExportFormat;
+pub(crate) use export::{ExportError, ExportPlan};
 
 impl Body {
     fn observe(bytes: Option<&[u8]>) -> Self {

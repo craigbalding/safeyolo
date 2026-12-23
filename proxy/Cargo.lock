@@ -2671,6 +2671,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-cli-commands"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "pulldown-cmark",
+ "qrcode",
+ "rand 0.10.2",
+ "rcgen",
+ "regex",
+ "ring",
+ "rusqlite",
+ "rustls",
+ "rustyline",
+ "safeyolo-audit-log",
+ "safeyolo-operator-output",
+ "safeyolo-proxy-runtime",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
+ "toml",
+ "toml_edit",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "safeyolo-coord"
 version = "0.1.0"
 dependencies = [
@@ -2906,6 +2939,7 @@ dependencies = [
  "ring",
  "rusqlite",
  "rustls",
+ "safeyolo-cli-commands",
  "safeyolo-github-checks",
  "safeyolo-guest-archive",
  "safeyolo-operator-output",
@@ -2949,8 +2983,6 @@ dependencies = [
  "oci-client",
  "percent-encoding",
  "pkcs8 0.10.2",
- "pulldown-cmark",
- "qrcode",
  "rand 0.10.2",
  "rcgen",
  "regex",
@@ -2959,7 +2991,6 @@ dependencies = [
  "russh",
  "rustls",
  "rustls-native-certs",
- "rustyline",
  "safeyolo-audit-log",
  "safeyolo-boot",
  "safeyolo-circuits",

@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) fn workspace(path: &Path, allow_unowned: bool) -> Result<PathBuf, Error> {
+pub fn workspace(path: &Path, allow_unowned: bool) -> Result<PathBuf, Error> {
     let path = path.canonicalize().map_err(|error| {
         format!(
             "workspace is missing or unreadable: {} ({error})",

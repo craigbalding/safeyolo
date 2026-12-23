@@ -11,14 +11,14 @@ use std::{
 use rustyline::{DefaultEditor, ExternalPrinter, error::ReadlineError};
 use serde_json::{Value, json};
 
-use crate::{Error, agent_api::coord::OperatorCoord, coord_timeline};
+use safeyolo_proxy::{Error, agent_api::coord::OperatorCoord, coord_timeline};
 pub(crate) mod catch_up;
 pub(crate) mod signals;
 pub async fn watch(config: &Path, arguments: &[String]) -> Result<(), Error> {
     signals::watch(config, arguments).await
 }
 
-pub const HELP: &str = crate::cli_spec::usage::COORD;
+pub const HELP: &str = safeyolo_proxy::cli_spec::usage::COORD;
 
 #[derive(Default)]
 struct Options {
@@ -127,7 +127,7 @@ fn parse(command: &str, args: &[String]) -> Result<Options, Error> {
             return Err(format!("unexpected coord {command} argument").into());
         }
     }
-    options.display.json |= crate::operator_output::json_requested();
+    options.display.json |= safeyolo_proxy::operator_output::json_requested();
     if [
         options.display.raw,
         options.display.json,
@@ -183,12 +183,12 @@ fn body(options: &Options, kind: &str) -> Result<String, Error> {
     Ok(body)
 }
 
-pub const BRIEF_HELP: &str = crate::cli_spec::usage::COORD_BRIEF;
+pub const BRIEF_HELP: &str = safeyolo_proxy::cli_spec::usage::COORD_BRIEF;
 
 pub(crate) fn run_brief(root: &Path, arguments: &[String]) -> Result<Value, Error> {
     match arguments {
         [command, room] if command == "show" => {
-            let mut brief = crate::coord_rooms::brief::read(root, room)?;
+            let mut brief = safeyolo_proxy::coord_rooms::brief::read(root, room)?;
             brief["state"] = json!(if brief["revision"] == 0 {
                 "none"
             } else {
@@ -202,7 +202,7 @@ pub(crate) fn run_brief(root: &Path, arguments: &[String]) -> Result<Value, Erro
                 .expected_revision
                 .ok_or("brief set requires --expected-revision; use 0 for deliberate creation")?;
             let markdown = body(&options, "brief")?;
-            crate::coord_rooms::brief::set(
+            safeyolo_proxy::coord_rooms::brief::set(
                 root,
                 options.room.as_deref().ok_or("room missing")?,
                 &markdown,
@@ -256,7 +256,7 @@ fn factory_target(config: &Path, room: &str) -> Result<Option<String>, Error> {
             return Err("invalid approved Factory snapshot identity; use --to explicitly".into());
         }
         let bytes = std::fs::read(directory.join("snapshots").join(format!("{id}.json")))?;
-        if crate::coord_setup::sha256(&bytes) != id {
+        if safeyolo_proxy::coord_setup::sha256(&bytes) != id {
             return Err(
                 "approved Factory snapshot identity does not match; use --to explicitly".into(),
             );
@@ -284,7 +284,7 @@ async fn page(
     room: &str,
     cursor: u64,
     cancel: &tokio::sync::watch::Receiver<bool>,
-) -> Result<Value, crate::agent_api::coord::OperatorCoordError> {
+) -> Result<Value, safeyolo_proxy::agent_api::coord::OperatorCoordError> {
     client.read(room, cursor, 200, false, cancel.clone()).await
 }
 
@@ -316,7 +316,7 @@ async fn receive(
                 for message in p["messages"].as_array().into_iter().flatten() {
                     // Output failure cannot advance the cursor past unseen text.
                     emit(message).map_err(|error| {
-                        crate::agent_api::coord::OperatorCoordError::display_error(
+                        safeyolo_proxy::agent_api::coord::OperatorCoordError::display_error(
                             error.to_string(),
                         )
                     })?;
@@ -326,7 +326,7 @@ async fn receive(
                     break;
                 }
             }
-            Ok::<_, crate::agent_api::coord::OperatorCoordError>(())
+            Ok::<_, safeyolo_proxy::agent_api::coord::OperatorCoordError>(())
         }
         .await;
         if *cancel.borrow() {
@@ -577,14 +577,14 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
 
 pub(crate) async fn watch_agent(
     config: &Path,
-    agent: crate::host_agents::Agent,
+    agent: safeyolo_proxy::host_agents::Agent,
     arguments: &[String],
 ) -> Result<(), Error> {
     if arguments == ["--help"] {
-        println!("{}", crate::agent_watch::HELP);
+        println!("{}", safeyolo_proxy::agent_watch::HELP);
         return Ok(());
     }
-    let activity = crate::agent_watch::Activity::open(agent)?;
+    let activity = safeyolo_proxy::agent_watch::Activity::open(agent)?;
     let mut args = vec![activity.room().to_owned()];
     args.extend_from_slice(arguments);
     let mut options = parse("watch", &args)?;
@@ -601,7 +601,7 @@ async fn run_options(
     config: &Path,
     command: &str,
     mut options: Options,
-    mut activity: Option<crate::agent_watch::Activity>,
+    mut activity: Option<safeyolo_proxy::agent_watch::Activity>,
 ) -> Result<(), Error> {
     if let Some(path) = &options.jsonl {
         let input: Box<dyn BufRead> = if path == "-" {
@@ -660,7 +660,7 @@ async fn run_options(
         client.shutdown().await;
         let result = result?;
         if options.display.json {
-            crate::operator_output::json(&result)?;
+            safeyolo_proxy::operator_output::json(&result)?;
         } else {
             println!("{}", accepted(&result));
         }
@@ -758,7 +758,7 @@ async fn run_options(
 }
 
 async fn observe(
-    activity: Option<crate::agent_watch::Activity>,
+    activity: Option<safeyolo_proxy::agent_watch::Activity>,
     display: &coord_timeline::Display,
 ) -> Result<(), Error> {
     let Some(mut activity) = activity else {

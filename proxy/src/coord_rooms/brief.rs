@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 // Preserve the existing Coord brief input bound, including UTF-8 byte counting.
 const MAX_BRIEF_BYTES: usize = 64 * 1024;
 
-pub(crate) fn current(connection: &Connection, room_id: &str) -> rusqlite::Result<Value> {
+pub fn current(connection: &Connection, room_id: &str) -> rusqlite::Result<Value> {
     Ok(connection.query_row(
         "SELECT revision, markdown, content_hash, updated_at FROM coord_briefs WHERE room_id=?1",
         [room_id],
@@ -35,12 +35,12 @@ fn room_id(connection: &Connection, room: &str) -> Result<String, Error> {
         .ok_or_else(|| format!("Coord room {room} does not exist").into())
 }
 
-pub(crate) fn read(root: &Path, room: &str) -> Result<Value, Error> {
+pub fn read(root: &Path, room: &str) -> Result<Value, Error> {
     let connection = open_with_flags(root, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     Ok(current(&connection, &room_id(&connection, room)?)?)
 }
 
-pub(crate) fn set(
+pub fn set(
     root: &Path,
     room: &str,
     markdown: &str,

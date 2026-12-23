@@ -4,8 +4,8 @@ use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::fmt::Write;
 
-pub(crate) const MAX_ITEMS: usize = 50;
-pub(crate) const SECTION_BYTES: usize = 64 * 1024;
+pub const MAX_ITEMS: usize = 50;
+pub const SECTION_BYTES: usize = 64 * 1024;
 const BRIEF_BYTES: usize = 2048;
 const WORK_TEXT_BYTES: usize = 512;
 
@@ -19,7 +19,7 @@ fn prefix(text: &str, limit: usize) -> &str {
     &text[..end]
 }
 
-pub(crate) fn brief_excerpt(mut brief: Value) -> Value {
+pub fn brief_excerpt(mut brief: Value) -> Value {
     let markdown = brief.as_object_mut().unwrap().remove("markdown").unwrap();
     let text = markdown.as_str().unwrap_or("");
     brief["excerpt"] = json!(prefix(text, BRIEF_BYTES));
@@ -28,7 +28,7 @@ pub(crate) fn brief_excerpt(mut brief: Value) -> Value {
     brief
 }
 
-pub(crate) fn bounded_items(items: Vec<Value>, total: usize, budget: usize) -> Value {
+pub fn bounded_items(items: Vec<Value>, total: usize, budget: usize) -> Value {
     let mut bytes = 2; // Array brackets; item separators count below.
     let items = items
         .into_iter()
@@ -41,7 +41,7 @@ pub(crate) fn bounded_items(items: Vec<Value>, total: usize, budget: usize) -> V
     json!({"total":total,"shown":items.len(),"truncated":items.len()<total,"items":items})
 }
 
-pub(crate) fn work_summary(mut work: Value) -> Value {
+pub fn work_summary(mut work: Value) -> Value {
     if let Some(requirements) = work
         .as_object_mut()
         .unwrap()
@@ -145,7 +145,7 @@ pub(crate) fn work_summary(mut work: Value) -> Value {
     work
 }
 
-pub(crate) fn work_page(
+pub fn work_page(
     conn: &Connection,
     room: &str,
     terminal_state: Option<&str>,
@@ -209,7 +209,7 @@ pub(crate) fn work_page(
     Ok(bounded_items(items, total as usize, SECTION_BYTES))
 }
 
-pub(crate) const HELP: &str = crate::cli_spec::usage::COORD_STATUS;
+pub const HELP: &str = crate::cli_spec::usage::COORD_STATUS;
 
 fn text(value: &Value) -> &str {
     value.as_str().unwrap_or("none")
@@ -387,7 +387,7 @@ fn signal_rows(output: &mut String, title: &str, page: &Value) {
     }
 }
 
-pub(crate) fn summary(state: &Value) -> String {
+pub fn summary(state: &Value) -> String {
     use crate::{cli_spec, operator_output::text};
     let work = &state["active_work"];
     let items = work["items"].as_array();
@@ -433,7 +433,7 @@ pub(crate) fn summary(state: &Value) -> String {
     visible(&output)
 }
 
-pub(crate) fn render(state: &Value) -> String {
+pub fn render(state: &Value) -> String {
     let mut output = String::new();
     let _ = writeln!(
         output,

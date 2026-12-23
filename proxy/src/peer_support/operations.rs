@@ -14,7 +14,7 @@ use crate::{
     },
 };
 
-pub(crate) mod receipts;
+pub mod receipts;
 
 pub(crate) use safeyolo_coord_client::capability_inputs::{
     SupportAction as Action, SupportRequest as Request,

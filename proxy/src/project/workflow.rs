@@ -886,12 +886,12 @@ pub(crate) async fn launch(args: &[String]) -> Result<Option<i32>, Error> {
     outcome["approval_id"] = view["approval_id"].clone();
     let service_adoption_required = view["status"] == "dependency_adoption_required";
     if terminal && (view["status"] == "pending" || service_adoption_required) {
-        crate::operator_commands::show_policy_assessment(&view["assessment"]);
+        crate::operator_views::show_policy_assessment(&view["assessment"]);
         if service_adoption_required {
             println!(
                 "Complete available control source (proposed data; this launch has adopted no service):"
             );
-            crate::operator_commands::show_evidence_fields(&outcome["source_changes"], 2);
+            crate::operator_views::show_evidence_fields(&outcome["source_changes"], 2);
         } else {
             println!(
                 "Changed control source (proposed data; v shows complete available before/after text):"
@@ -922,10 +922,7 @@ pub(crate) async fn launch(args: &[String]) -> Result<Option<i32>, Error> {
                     Some("r") => break Some("reject".into()),
                     Some("d") => break Some("defer".into()),
                     Some("v") => {
-                        crate::operator_commands::show_evidence_fields(
-                            &outcome["source_changes"],
-                            2,
-                        );
+                        crate::operator_views::show_evidence_fields(&outcome["source_changes"], 2);
                         println!(
                             "Binary inputs have retained digests and lengths; text changes are unavailable for binary content."
                         );
@@ -950,7 +947,7 @@ pub(crate) async fn launch(args: &[String]) -> Result<Option<i32>, Error> {
                 show_result(&outcome)?;
                 return Ok(Some(2));
             }
-            view = match crate::operator_commands::resolve_preview(
+            view = match crate::operator_views::resolve_preview(
                 &host_platform::config_dir(),
                 &view,
                 decision.as_deref().unwrap(),

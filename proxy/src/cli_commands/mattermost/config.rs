@@ -1,4 +1,4 @@
-use crate::Error;
+use safeyolo_proxy::Error;
 use serde_json::json;
 use std::{
     collections::BTreeSet,
@@ -419,7 +419,7 @@ impl Config {
             None
         };
         let identity = json!({"version":1,"server_url":server,"bot_user_id":bot,"operator_user_id":operator,"rooms":rooms.iter().map(|r| json!({"coord_room":r.name,"channel_id":r.channel})).collect::<Vec<_>>(),"actions":actions.as_ref().map(|a| json!({"host":a.host.to_string(),"port":a.port,"base":a.base,"ttl":a.ttl,"trusted":a.trusted}))});
-        let id = crate::coord_setup::sha256(&serde_json::to_vec(&identity)?);
+        let id = safeyolo_proxy::coord_setup::sha256(&serde_json::to_vec(&identity)?);
         Ok(Self {
             server,
             token,

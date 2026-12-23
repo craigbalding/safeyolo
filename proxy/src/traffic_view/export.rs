@@ -14,7 +14,7 @@ mod har;
 const EXPORT_CHUNK: usize = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ExportFormat {
+pub enum ExportFormat {
     Raw,
     RawRequest,
     RawResponse,
@@ -25,7 +25,7 @@ pub(crate) enum ExportFormat {
 }
 
 impl ExportFormat {
-    pub(crate) fn parse(value: &str) -> Option<Self> {
+    pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "raw" => Self::Raw,
             "raw_request" => Self::RawRequest,

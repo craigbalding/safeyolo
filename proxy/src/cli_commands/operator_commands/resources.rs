@@ -47,7 +47,7 @@ pub(super) fn show_disclosure_categories(grant: &Value) {
     }
 }
 pub(super) fn summary(value: &Value) {
-    use crate::{cli_spec, operator_output::text};
+    use safeyolo_proxy::{cli_spec, operator_output::text};
     let host = &value["host_context"];
     let memory = host["host_total_bytes"]
         .as_u64()
@@ -164,7 +164,7 @@ fn show_proxy_latency_summary(latency: &Value, active: &Value) {
     println!("{}", format_connections_line(latency, active));
 }
 pub(super) fn show(value: &Value) {
-    use crate::operator_output::field;
+    use safeyolo_proxy::operator_output::field;
     println!("Resource diagnosis for the selected instance");
     field("Instance", &value["instance_id"]);
     field("Runtime", &value["runtime_id"]);

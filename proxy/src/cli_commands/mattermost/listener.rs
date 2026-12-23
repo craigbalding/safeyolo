@@ -1,6 +1,6 @@
 //! The existing loopback callback protocol: one POST, one GET, bounded input.
 use super::{Adapter, config::Actions, render::Unique};
-use crate::Error;
+use safeyolo_proxy::Error;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::{

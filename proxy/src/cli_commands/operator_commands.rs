@@ -8,10 +8,17 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hyper::Method;
-use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde_json::{Value, json};
 
-use crate::{Error, host_platform, native_client, native_config, network_guard};
+pub use safeyolo_proxy::operator_views::show_policy_assessment;
+pub(crate) use safeyolo_proxy::operator_views::{approval, same_approval_review};
+use safeyolo_proxy::{
+    Error, host_platform, native_client, native_config,
+    operator_views::{
+        DecisionUnconfirmed, admin, configured_agents, encoded, publication_summary,
+        resolve_preview, safe, selected_agent, show_evidence_fields, text,
+    },
+};
 
 mod configure;
 mod follow;
@@ -23,31 +30,17 @@ pub(crate) use watch::run as watch_approvals;
 
 /// Each command family owns its syntax and relevant evidence limits.
 pub fn help(group: &str) -> String {
-    crate::cli_spec::help_for_path(group).unwrap_or_else(|| crate::cli_spec::usage::ROOT.into())
+    safeyolo_proxy::cli_spec::help_for_path(group)
+        .unwrap_or_else(|| safeyolo_proxy::cli_spec::usage::ROOT.into())
 }
 
-fn encoded(value: &str) -> String {
-    const URI_COMPONENT: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC
-        .remove(b'-')
-        .remove(b'_')
-        .remove(b'.')
-        .remove(b'~');
-    utf8_percent_encode(value, URI_COMPONENT).to_string()
-}
-
-fn text(value: &Value) -> &str {
-    value.as_str().unwrap_or("unavailable")
-}
-fn safe(value: &str) -> String {
-    network_guard::sanitize_with_limit(value, usize::MAX)
-}
 fn print_json(value: &Value) -> Result<(), Error> {
     println!("{}", serde_json::to_string_pretty(value)?);
     Ok(())
 }
 
 fn show_operator_result(kind: &str, value: &Value) -> Result<(), Error> {
-    use crate::operator_output::{field, rows, text};
+    use safeyolo_proxy::operator_output::{field, rows, text};
     match kind {
         "approvals" => {
             if let Some(approvals) = value["approvals"].as_array() {
@@ -308,53 +301,8 @@ fn validate_name(name: &str) -> Result<(), Error> {
     }
 }
 
-fn configured_agents() -> Result<Vec<Value>, Error> {
-    Ok(crate::host_agents::list()?
-        .into_iter()
-        .map(|agent| json!({"name":agent.name,"agent_id":agent.id}))
-        .collect())
-}
-
 fn factory_agents(root: &Path, name: &str) -> Result<Vec<String>, Error> {
-    Ok(crate::factory::approved(root, name)?.0.agents())
-}
-
-fn selected_agent(_root: &Path, name: &str) -> Result<Value, Error> {
-    configured_agents()?
-        .into_iter()
-        .find(|agent| agent["name"] == name)
-        .ok_or_else(|| format!("agent unavailable: {name}").into())
-}
-
-async fn admin(_root: &Path, path: &str, method: Method, body: Value) -> Result<Value, Error> {
-    native_client::admin(
-        &host_platform::config_path(),
-        path,
-        method,
-        body,
-        Duration::from_secs(5),
-    )
-    .await
-}
-
-pub(crate) async fn approval(root: &Path, id: &str, agent: Option<&str>) -> Result<Value, Error> {
-    if !crate::approvals::pending::valid_id(id) {
-        return Err("invalid request ID".into());
-    }
-    let view = admin(
-        root,
-        &format!("/admin/approvals/{}", encoded(id)),
-        Method::GET,
-        Value::Null,
-    )
-    .await?;
-    if let Some(name) = agent {
-        let current = selected_agent(root, name)?;
-        if view["action"]["agent"] != name || view["action"]["agent_id"] != current["agent_id"] {
-            return Err("approval does not belong to the selected current agent".into());
-        }
-    }
-    Ok(view)
+    Ok(safeyolo_proxy::factory::approved(root, name)?.0.agents())
 }
 
 async fn explain(
@@ -454,61 +402,6 @@ fn show_context(view: &Value) -> Result<(), Error> {
         "Agent text does not change SafeYolo's explanation or authority. Approve/reject remains available while the approval is pending."
     );
     Ok(())
-}
-
-// Render canonical decision facts as readable fields, including nested effects,
-// alternatives and uncertainty. Requester prose is rendered separately below.
-pub(crate) fn show_evidence_fields(value: &Value, indent: usize) {
-    let prefix = " ".repeat(indent);
-    match value {
-        Value::Object(fields) => {
-            let priority = [
-                "agents",
-                "enables",
-                "risk_policy",
-                "persistent_effects",
-                "execution_authority",
-                "status",
-                "uncertainty",
-                "unverified_prerequisites",
-                "unresolved_conditions",
-                "limitations",
-                "model",
-                "direct",
-                "rules",
-            ];
-            let mut ordered = fields.iter().collect::<Vec<_>>();
-            ordered.sort_by_key(|(key, _)| {
-                priority
-                    .iter()
-                    .position(|name| *name == key.as_str())
-                    .unwrap_or(priority.len())
-            });
-            for (key, value) in ordered {
-                let label = safe(&key.replace('_', " "));
-                if value.is_object() || value.is_array() {
-                    println!("{prefix}{label}:");
-                    show_evidence_fields(value, indent + 2);
-                } else {
-                    println!(
-                        "{prefix}{label}: {}",
-                        safe(value.as_str().unwrap_or(&value.to_string()))
-                    );
-                }
-            }
-        }
-        Value::Array(items) if items.is_empty() => println!("{prefix}None"),
-        Value::Array(items) => {
-            for value in items {
-                println!("{prefix}-");
-                show_evidence_fields(value, indent + 2);
-            }
-        }
-        _ => println!(
-            "{prefix}{}",
-            safe(value.as_str().unwrap_or(&value.to_string()))
-        ),
-    }
 }
 
 fn show_decision_evidence(view: &Value) {
@@ -1274,39 +1167,6 @@ fn show_approval_outcome(view: &Value) -> Result<(), Error> {
     Ok(())
 }
 
-/// Reuse the canonical approval renderer and its display-control escaping.
-pub fn show_policy_assessment(view: &Value) {
-    println!("Trusted policy consequences:");
-    for key in [
-        "summary",
-        "assessment_id",
-        "base",
-        "current_state",
-        "consequences",
-        "effective",
-        "configured_agents",
-        "deployment",
-        "service_changes",
-        "authority",
-        "services",
-        "host_operations",
-        "network",
-        "alternatives",
-        "limitations",
-        "exact_diff",
-        "dependencies",
-        "input_identity",
-    ] {
-        if let Some(value) = view.get(key) {
-            println!("{}:", safe(&key.replace('_', " ")));
-            show_evidence_fields(value, 2);
-        }
-    }
-    println!(
-        "Authored source and requester rationale are untrusted. Assessment grants no permission."
-    );
-}
-
 fn show_explanation(view: &Value) -> Result<(), Error> {
     println!(
         "Approval: {} | Status: {}\nObserved by SafeYolo:",
@@ -1545,7 +1405,7 @@ fn show_approval_details(view: &Value) -> Result<(), Error> {
         if let Some(audit) = view["audit_status"].as_str() {
             println!("Audit: {}", safe(audit));
         }
-        if view["action"]["action_id"] == crate::operator_actions::WEB_PRESENT {
+        if view["action"]["action_id"] == safeyolo_proxy::operator_actions::WEB_PRESENT {
             println!("SafeYolo operator action: Publish agent web port");
             show_review_fact("Guest port", &view["action"]["parameters"]["guest_port"]);
             show_review_fact("Audience", &view["action"]["parameters"]["audience"]);
@@ -1669,7 +1529,7 @@ fn show_approval_details(view: &Value) -> Result<(), Error> {
     if let Some(id) = view["approval_id"].as_str() {
         println!(
             "Full evidence: safeyolo --config {} approvals explain {} (or show {} --json).",
-            safe(&crate::host_lifecycle::shell_quote(
+            safe(&safeyolo_proxy::host_lifecycle::shell_quote(
                 &host_platform::config_path().display().to_string()
             )),
             safe(id),
@@ -1737,103 +1597,6 @@ async fn resolve_with_option(
         .into());
     }
     Ok(resolved)
-}
-
-#[derive(Debug)]
-struct DecisionUnconfirmed(String);
-impl std::fmt::Display for DecisionUnconfirmed {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.0)
-    }
-}
-impl std::error::Error for DecisionUnconfirmed {}
-
-fn same_approval_review(current: &Value, reviewed: &Value) -> bool {
-    ["approval_id", "request_id", "authority_digest", "action"]
-        .iter()
-        .all(|field| current[*field] == reviewed[*field])
-        && ["diagnostic_selection", "selection_revision"]
-            .iter()
-            .all(|field| current["result"][*field] == reviewed["result"][*field])
-}
-
-pub(crate) async fn resolve_preview(
-    root: &Path,
-    inspected: &Value,
-    decision: &str,
-    agent: Option<&str>,
-    option: Option<&str>,
-) -> Result<Value, Error> {
-    let id = inspected
-        .get("approval_id")
-        .unwrap_or(&inspected["request_id"])
-        .as_str()
-        .ok_or("request ID unavailable")?;
-    if inspected["status"] == "stale" {
-        return Ok(inspected.clone());
-    }
-    if let Some(name) = agent {
-        let current = selected_agent(root, name)?;
-        if inspected["action"]["agent"] != name
-            || inspected["action"]["agent_id"] != current["agent_id"]
-        {
-            let mut stale = inspected.clone();
-            stale["status"] = json!("stale");
-            stale["effect"] = json!(
-                "Approval does not belong to the selected current agent. Inspect the pending requests again before deciding."
-            );
-            return Ok(stale);
-        }
-    }
-    let mut preview = approval(root, id, agent).await?;
-    if preview["approval_id"] == inspected["approval_id"] && preview["status"] != "pending" {
-        return Ok(preview);
-    }
-    // The authority digest binds fixed option scopes. Their current availability
-    // can change independently; the host resolver checks the selected option.
-    if !same_approval_review(&preview, inspected) {
-        preview["status"] = json!("stale");
-        preview["effect"] = json!(
-            "Request identity, scope or options changed. Inspect the pending requests again before deciding."
-        );
-    }
-    if preview["status"] != "pending" {
-        return Ok(preview);
-    }
-    let path = format!("/admin/approvals/{}", encoded(id));
-    let mut input = json!({"decision":decision});
-    if inspected["action"]["kind"] == "diagnostic_disclosure" {
-        input["expected_selection_revision"] = inspected["result"]["selection_revision"].clone();
-    }
-    if let Some(option) = option {
-        input["option"] = json!(option);
-    }
-    let result = if inspected["action"]["kind"] == "operator_action" {
-        native_client::admin(
-            &host_platform::config_path(),
-            &path,
-            Method::POST,
-            input,
-            Duration::from_secs(150),
-        )
-        .await
-    } else {
-        admin(root, &path, Method::POST, input).await
-    };
-    match result {
-        Ok(value) => Ok(value),
-        Err(error) => {
-            // One canonical read, never a replay of an uncertain mutation.
-            match approval(root, id, agent).await {
-                Ok(value) if matches!(value["status"].as_str(), Some("approved" | "rejected")) => Ok(value),
-                Ok(mut value) if value["status"] == "pending" && !same_approval_review(&value, inspected) => {
-                    value["status"] = json!("stale");
-                    Ok(value)
-                }
-                _ => Err(DecisionUnconfirmed(format!("decision not confirmed: {error}; read approvals show before deciding again. Direct policy controls remain available")).into()),
-            }
-        }
-    }
 }
 
 async fn share(root: &Path, id: &str, helper: &str, agent: Option<&str>) -> Result<Value, Error> {
@@ -1946,7 +1709,7 @@ async fn traffic(root: &Path, options: &Options) -> Result<Value, Error> {
         [] | ["list"] => flows(root, options).await,
         ["show", id] => flow(root, id, options.agent.as_deref()).await,
         ["export", id, format, destination] => {
-            if crate::traffic_view::ExportFormat::parse(format).is_none() {
+            if safeyolo_proxy::traffic_view::ExportFormat::parse(format).is_none() {
                 return Err(
                     "format must be raw, raw_request, raw_response, curl, httpie, har or zhar"
                         .into(),
@@ -2009,7 +1772,7 @@ async fn traffic(root: &Path, options: &Options) -> Result<Value, Error> {
             body_text(&mut body)?;
             Ok(body)
         }
-        _ => Err(crate::cli_spec::usage::TRAFFIC.into()),
+        _ => Err(safeyolo_proxy::cli_spec::usage::TRAFFIC.into()),
     }
 }
 
@@ -2070,16 +1833,16 @@ fn logs(_root: &Path, options: &Options) -> Result<Value, Error> {
         ]
     };
     let tails = if explicit {
-        crate::audit::selected_tails(&paths, options.agent.as_deref(), options.lines)?
+        safeyolo_proxy::audit::selected_tails(&paths, options.agent.as_deref(), options.lines)?
     } else {
-        vec![crate::audit::local_tail(
+        vec![safeyolo_proxy::audit::local_tail(
             &paths[0],
             options.agent.as_deref(),
             options.lines,
         )?]
     };
     match options.positional.as_slice() {
-        [command] if command == "list" => crate::audit::pivot::list(
+        [command] if command == "list" => safeyolo_proxy::audit::pivot::list(
             &paths,
             tails,
             explicit,
@@ -2107,7 +1870,7 @@ fn logs(_root: &Path, options: &Options) -> Result<Value, Error> {
                 "limits":"Each selected file is validated to EOF and retains at most --lines selected-agent rows. Input order is not chronological order. Selection and schema validation do not authenticate the producer."}))
         }
         [kind, id] if matches!(kind.as_str(), "connection" | "request") => {
-            let query = crate::audit::pivot::Query {
+            let query = safeyolo_proxy::audit::pivot::Query {
                 instance: options
                     .instance
                     .as_deref()
@@ -2122,14 +1885,15 @@ fn logs(_root: &Path, options: &Options) -> Result<Value, Error> {
                 sandbox_run: options.sandbox_run.as_deref(),
                 lines: options.lines,
             };
-            let mut result = crate::audit::pivot::read(&paths, tails, explicit, &query)?;
+            let mut result = safeyolo_proxy::audit::pivot::read(&paths, tails, explicit, &query)?;
             if let Some(path) = &options.capture {
-                let capture = crate::audit::pivot::capture::read(path, &mut result, &query);
+                let capture =
+                    safeyolo_proxy::audit::pivot::capture::read(path, &mut result, &query);
                 result["capture"] = capture;
             }
             Ok(result)
         }
-        _ => Err(crate::cli_spec::usage::LOGS.into()),
+        _ => Err(safeyolo_proxy::cli_spec::usage::LOGS.into()),
     }
 }
 
@@ -2198,7 +1962,10 @@ fn show_log_listing(value: &Value) -> Result<(), Error> {
             }
         }
     }
-    println!("{}", crate::cli_spec::template("logs", "pivots", &[]));
+    println!(
+        "{}",
+        safeyolo_proxy::cli_spec::template("logs", "pivots", &[])
+    );
     Ok(())
 }
 
@@ -2242,32 +2009,6 @@ fn log_record_locations(locations: &Value) -> String {
         .map(log_record_line)
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-/// Values come only from the typed diagnostic projection.
-pub(crate) fn publication_summary(item: &Value) -> String {
-    let mut label = format!(
-        "Coord {} after {} ms",
-        text(&item["stage"]),
-        item["elapsed_ms"]
-    );
-    if item["cancelled"] == true {
-        label.push_str(" (interrupted)");
-    }
-    if let Some(id) = item["attempt_id"].as_str() {
-        label.push_str(&format!(" | Attempt {id}"));
-    }
-    if let Some(id) = item["message_id"].as_str() {
-        label.push_str(&format!(" | Message {id}"));
-    }
-    if let Some(sequence) = item["sequence"].as_u64() {
-        label.push_str(&format!(" | Broker acknowledged sequence {sequence}"));
-    }
-    if let Some(state) = item["attention"].as_str() {
-        label.push_str(&format!(" | Attention {state}"));
-    }
-    label.push_str(" | Sender receipt and peer visibility unknown");
-    label
 }
 
 fn show_log_record(record: &Value) -> Result<(), Error> {
@@ -2574,7 +2315,7 @@ async fn diagnose(root: &Path, options: &Options) -> Result<Value, Error> {
         .policy_file
         .as_ref()
         .ok_or("policy path is unavailable")?;
-    let policy = match crate::policy::Policy::from_native_path(local) {
+    let policy = match safeyolo_proxy::policy::Policy::from_native_path(local) {
         Ok(_) => "valid".to_owned(),
         Err(error) => format!("invalid: {error}"),
     };
@@ -2587,7 +2328,7 @@ async fn diagnose(root: &Path, options: &Options) -> Result<Value, Error> {
         }
     };
     let mut value = json!({"root":root,"local_policy":policy,"admin":active,"audit_log":config.audit_log_path,
-            "diagnostic_commands":crate::host_commands::diagnostic_commands(options.agent.as_deref())});
+            "diagnostic_commands":safeyolo_proxy::host_commands::diagnostic_commands(options.agent.as_deref())});
     if let Some(name) = &options.agent {
         validate_name(name)?;
         let last = root.join("agents").join(name).join("current-launch.json");
@@ -2626,9 +2367,9 @@ async fn helper(options: &Options) -> Result<Value, Error> {
         .await;
     }
     let [operation, id] = parts.as_slice() else {
-        return Err(crate::cli_spec::usage::HELPER.into());
+        return Err(safeyolo_proxy::cli_spec::usage::HELPER.into());
     };
-    if !crate::approvals::pending::valid_id(id) {
+    if !safeyolo_proxy::approvals::pending::valid_id(id) {
         return Err("invalid request ID".into());
     }
     let token = options
@@ -2750,11 +2491,11 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
         let mut retry = false;
         let mut observed = Value::Null;
         let prompt = if let Some(name) = selected.as_deref() {
-            let agent = crate::host_agents::list()?
+            let agent = safeyolo_proxy::host_agents::list()?
                 .into_iter()
                 .find(|agent| agent.name == name)
                 .ok_or("Selected agent is no longer configured.")?;
-            observed = crate::host_lifecycle::runtime(&agent).await?;
+            observed = safeyolo_proxy::host_lifecycle::runtime(&agent).await?;
             retry = observed["runtime_state"] == "running"
                 && matches!(
                     observed["agent_state"].as_str(),
@@ -2771,36 +2512,42 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
                 .unwrap_or_else(|| "unavailable".into());
             println!(
                 "{}",
-                crate::cli_spec::template(
+                safeyolo_proxy::cli_spec::template(
                     "inspect",
                     "menu",
                     &[
                         ("name", name),
                         (
                             "sandbox",
-                            &crate::operator_output::text(&observed["runtime_state"])
+                            &safeyolo_proxy::operator_output::text(&observed["runtime_state"])
                         ),
                         (
                             "agent_state",
-                            &crate::operator_output::text(&observed["agent_state"])
+                            &safeyolo_proxy::operator_output::text(&observed["agent_state"])
                         ),
                         ("pending", &pending)
                     ]
                 )
             );
             if retry {
-                println!("{}", crate::cli_spec::template("inspect", "retry", &[]));
+                println!(
+                    "{}",
+                    safeyolo_proxy::cli_spec::template("inspect", "retry", &[])
+                );
             }
-            crate::cli_spec::template("inspect", "prompt", &[])
+            safeyolo_proxy::cli_spec::template("inspect", "prompt", &[])
         } else {
-            println!("{}", crate::cli_spec::template("inspect", "choose", &[]));
+            println!(
+                "{}",
+                safeyolo_proxy::cli_spec::template("inspect", "choose", &[])
+            );
             for (index, agent) in agents.iter().enumerate() {
                 println!("  {}  {}", index + 1, safe(text(&agent["name"])));
             }
-            crate::cli_spec::template("inspect", "selection", &[])
+            safeyolo_proxy::cli_spec::template("inspect", "selection", &[])
         };
         let mut input = String::new();
-        if crate::terminal_input::read_line(&mut input, || {
+        if safeyolo_proxy::terminal_input::read_line(&mut input, || {
             print!("{prompt}");
             std::io::stdout().flush()
         })? == 0
@@ -2853,20 +2600,20 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
             };
             match command {
                 "retry" => {
-                    let agent = crate::host_agents::list()?.into_iter().find(|agent| agent.name == name).ok_or("Selected agent is no longer configured.")?;
-                    let current = crate::host_lifecycle::runtime(&agent).await?;
+                    let agent = safeyolo_proxy::host_agents::list()?.into_iter().find(|agent| agent.name == name).ok_or("Selected agent is no longer configured.")?;
+                    let current = safeyolo_proxy::host_lifecycle::runtime(&agent).await?;
                     if current["run_id"] != observed["run_id"] || current["launch_id"] != observed["launch_id"] || current["agent_state"] != observed["agent_state"] { return Err("Agent state changed. No retry started; review its current state.".into()); }
-                    let result = Box::pin(crate::host_commands::run(host_platform::config_path(), &["agent".into(), "start".into(), name.into(), "--background".into()])).await?;
+                    let result = Box::pin(safeyolo_proxy::host_commands::run(host_platform::config_path(), &["agent".into(), "start".into(), name.into(), "--background".into()])).await?;
                     if result == 0 { Ok(()) } else { Err("The coding harness did not report a successful start; inspect its current state before retrying.".into()) }
                 }
-                "state" => crate::host_commands::print(&state(root, name).await?),
+                "state" => safeyolo_proxy::host_commands::print(&state(root, name).await?),
                 "diagnostics" => {
-                    let current = crate::host_agents::list()?;
+                    let current = safeyolo_proxy::host_agents::list()?;
                     let agent = current.iter().find(|agent| agent.name == *name).ok_or("selected agent is no longer configured")?;
-                    crate::host_commands::print(&crate::host_commands::diagnostics(agent).await?)
+                    safeyolo_proxy::host_commands::print(&safeyolo_proxy::host_commands::diagnostics(agent).await?)
                 }
                 "doctor" => {
-                    let code = Box::pin(crate::host_commands::run(host_platform::config_path(), &["doctor".into()])).await?;
+                    let code = Box::pin(safeyolo_proxy::host_commands::run(host_platform::config_path(), &["doctor".into()])).await?;
                     if code == 0 { Ok(()) } else { Err("doctor reported a failed check; follow its findings".into()) }
                 }
                 "traffic" => show_operator_result("traffic",
@@ -2959,7 +2706,7 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
         return observations::run(&args[1..]).await;
     }
     let mut options = Options::parse(&args[1..])?;
-    options.json |= crate::operator_output::json_requested();
+    options.json |= safeyolo_proxy::operator_output::json_requested();
     if args[0] != "logs"
         && (options.raw_log
             || ["event", "request-id", "severity"]
@@ -2982,7 +2729,7 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
             [] => None,
             ["stream", name] => Some((*name).to_owned()),
             _ => {
-                return Err(crate::cli_spec::usage::RESOURCES.into());
+                return Err(safeyolo_proxy::cli_spec::usage::RESOURCES.into());
             }
         };
         let mut path = format!(
@@ -3038,7 +2785,7 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
                 .await?
             }
             _ => {
-                return Err(crate::cli_spec::usage::SUPPORT.into());
+                return Err(safeyolo_proxy::cli_spec::usage::SUPPORT.into());
             }
         },
         "helper" => helper(&options).await?,
@@ -3142,10 +2889,10 @@ async fn run_inner(root: &Path, args: &[String]) -> Result<(), Error> {
                     )
                     .await?
                 }
-                _ => return Err(crate::cli_spec::usage::APPROVALS.into()),
+                _ => return Err(safeyolo_proxy::cli_spec::usage::APPROVALS.into()),
             }
         }
-        _ => return Err(crate::cli_spec::usage::INSPECT.into()),
+        _ => return Err(safeyolo_proxy::cli_spec::usage::INSPECT.into()),
     };
     if args[0] == "logs" && options.raw_log && !options.json {
         if let Some(events) = value["events"].as_array() {

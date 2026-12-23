@@ -4,15 +4,15 @@ use crate::agent_api::coord::{public_name_part, valid_agent_id};
 use rustls::pki_types::pem::PemObject;
 use serde::{Deserialize, Serialize};
 pub(crate) mod configuration;
-pub(crate) mod endpoint;
-pub(crate) mod nats;
+pub mod endpoint;
+pub mod nats;
 mod tailscale;
-pub(crate) mod tls_material;
+pub mod tls_material;
 
-pub(crate) const HELP: &str = crate::cli_spec::usage::COORD_FEDERATION;
+pub const HELP: &str = crate::cli_spec::usage::COORD_FEDERATION;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct RemoteAgent {
+pub struct RemoteAgent {
     pub instance_id: String,
     pub agent_id: String,
     pub principal_id: String,
@@ -21,7 +21,7 @@ pub(crate) struct RemoteAgent {
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Home {
+pub struct Home {
     pub instance_id: String,
     pub url: String,
     pub ca_file: PathBuf,
@@ -46,7 +46,7 @@ impl Home {
     }
 }
 
-pub(crate) fn principal(instance: &str, agent: &str) -> String {
+pub fn principal(instance: &str, agent: &str) -> String {
     // Length-prefix both operands: a peer cannot select a local principal or
     // collide with another peer by choosing an ambiguous concatenation.
     format!(
@@ -55,7 +55,7 @@ pub(crate) fn principal(instance: &str, agent: &str) -> String {
     )
 }
 
-pub(crate) fn token(path: &Path) -> Result<zeroize::Zeroizing<String>, Error> {
+pub fn token(path: &Path) -> Result<zeroize::Zeroizing<String>, Error> {
     let token = zeroize::Zeroizing::new(fs::read_to_string(path)?);
     if token.trim().is_empty() || token.trim().bytes().any(|b| !b.is_ascii_graphic()) {
         return Err("federation credential must contain printable non-space bytes".into());
@@ -63,7 +63,7 @@ pub(crate) fn token(path: &Path) -> Result<zeroize::Zeroizing<String>, Error> {
     Ok(token)
 }
 
-pub(crate) fn authenticate_transport(
+pub fn authenticate_transport(
     conn: &Connection,
     instance: &str,
     credential_hash: &str,
@@ -84,7 +84,7 @@ pub(crate) fn authenticate_transport(
     })
 }
 
-pub(crate) fn registration_available(
+pub fn registration_available(
     conn: &Connection,
     policy: &crate::policy::Policy,
     instance: &str,
@@ -137,7 +137,7 @@ pub(crate) fn registration_available(
     Ok(())
 }
 
-pub(crate) fn register(
+pub fn register(
     conn: &Connection,
     policy: &crate::policy::Policy,
     instance: &str,
@@ -179,7 +179,7 @@ fn authenticate(conn: &Connection, credential: &[u8], agent: &str) -> Result<Rem
     })
 }
 
-pub(crate) fn authorize(conn: &Connection, remote: &RemoteAgent) -> Result<(), Error> {
+pub fn authorize(conn: &Connection, remote: &RemoteAgent) -> Result<(), Error> {
     if !conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM coord_federation_peers WHERE instance_id=?1 AND enabled=1 AND epoch=?2)",
         params![remote.instance_id, remote.epoch], |r| r.get::<_,bool>(0),
@@ -189,20 +189,20 @@ pub(crate) fn authorize(conn: &Connection, remote: &RemoteAgent) -> Result<(), E
     Ok(())
 }
 
-pub(crate) fn home(conn: &Connection, name: &str) -> Result<Home, Error> {
+pub fn home(conn: &Connection, name: &str) -> Result<Home, Error> {
     conn.query_row(
         "SELECT instance_id,url,ca_file,token_file,revision,mode,tailscale_node,trust_hash FROM coord_federation_homes WHERE name=?1", [name],
         |r| Ok(Home { instance_id:r.get(0)?,url:r.get(1)?,ca_file:PathBuf::from(r.get::<_,String>(2)?),token_file:PathBuf::from(r.get::<_,String>(3)?),revision:r.get(4)?, mode: match r.get::<_,String>(5)?.as_str() { "tls"=>endpoint::Mode::Tls,"tailscale"=>endpoint::Mode::Tailscale,"loopback"=>endpoint::Mode::Loopback,_=>return Err(rusqlite::Error::InvalidQuery) },tailscale_node:r.get(6)?,ca_sha256:r.get(7)? }),
     ).map_err(Into::into)
 }
 
-pub(crate) fn names(conn: &Connection) -> Result<Vec<(String, String, String, String)>, Error> {
+pub fn names(conn: &Connection) -> Result<Vec<(String, String, String, String)>, Error> {
     Ok(conn.prepare("SELECT a.principal_id,a.display_name,a.instance_id,a.agent_id FROM coord_federation_agents a JOIN coord_federation_peers p USING(instance_id) WHERE p.enabled=1")?
         .query_map([], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?
         .collect::<Result<_,_>>()?)
 }
 
-pub(crate) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Error> {
+pub async fn run(root: &Path, arguments: &[String]) -> Result<Value, Error> {
     if arguments.is_empty() || arguments == ["--help"] {
         println!("{HELP}");
         return Ok(Value::Null);
