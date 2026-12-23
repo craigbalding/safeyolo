@@ -7,22 +7,42 @@
 
 use std::{
     collections::VecDeque,
+    ops::Range,
     pin::Pin,
     task::{Context, Poll},
 };
 
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
 use http_body_util::BodyExt;
 use hyper::body::{Body, Frame, SizeHint};
 use zeroize::Zeroizing;
 
 use crate::http_content::BufferedContent;
 
+/// Backs a shared `bytes::Bytes` with a `Zeroizing<Vec<u8>>` so buffered body
+/// bytes are shared zero-copy across replay forwarding and inspection, and are
+/// still wiped automatically when the final `Bytes` handle drops.
+struct ZeroizingBuf(Zeroizing<Vec<u8>>);
+
+impl AsRef<[u8]> for ZeroizingBuf {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
+
+fn zeroizing_bytes(buf: Zeroizing<Vec<u8>>) -> Bytes {
+    if buf.is_empty() {
+        Bytes::new()
+    } else {
+        Bytes::from_owner(ZeroizingBuf(buf))
+    }
+}
+
 pub(super) struct Prepared<B> {
     pub(super) body: ReplayBody<B>,
     /// Some only after buffering observed body None. Parser validation is still
     /// required; None instead means preparation stopped for streamed content.
-    pub(super) unvalidated_content: Option<Zeroizing<Vec<u8>>>,
+    pub(super) unvalidated_content: Option<Bytes>,
 }
 
 impl<B> Prepared<B> {
@@ -81,15 +101,21 @@ pub(super) async fn prepare_limited<B>(
 where
     B: Body<Data = Bytes> + Unpin,
 {
+    let effective_limit = limit.min(crate::http_content::BUFFERED_BODY_THRESHOLD);
     let remaining_hint = body.size_hint();
     let terminal_visible = body.is_end_stream();
     let mut content = BufferedContent::new(
         content_length,
-        streamed || content_length.is_some_and(|length| length > limit as u64),
+        streamed || content_length.is_some_and(|length| length > effective_limit as u64),
     );
-    let mut captured_length = 0;
-    let mut frames = VecDeque::new();
-    let mut buffered_data = BytesMut::new();
+    let mut captured_length = 0usize;
+    let mut data_run_start = 0usize;
+    enum Captured {
+        Data(Range<usize>),
+        Other(Frame<Bytes>),
+    }
+    let mut captured: Vec<Captured> = Vec::new();
+    let mut oversized_frame: Option<Frame<Bytes>> = None;
     let mut source_terminal = false;
     while !content.is_streamed() {
         let Some(frame) = body.frame().await else {
@@ -98,25 +124,49 @@ where
         };
         let frame = frame?;
         if let Some(data) = frame.data_ref() {
-            if data.len() > limit - captured_length {
-                flush_data(&mut buffered_data, &mut frames);
-                frames.push_back(frame);
+            if data.len() > effective_limit - captured_length {
+                oversized_frame = Some(frame);
                 break;
             }
             captured_length += data.len();
+            // Copy adjacent payloads into one zeroizing allocation. Keeping
+            // each source Bytes could pin a large slab for a one-byte slice;
+            // empty DATA must not create retained queue entries either.
             content.push(data);
-            if !content.is_streamed() {
-                // Copy adjacent payloads into one allocation. Keeping each
-                // source Bytes could pin a large slab for a one-byte slice;
-                // empty DATA must not create retained queue entries either.
-                buffered_data.extend_from_slice(data);
-                continue;
+            continue;
+        }
+        if captured_length > data_run_start {
+            captured.push(Captured::Data(data_run_start..captured_length));
+            data_run_start = captured_length;
+        }
+        captured.push(Captured::Other(frame));
+    }
+    let shared = content.into_content().map(zeroizing_bytes);
+    let mut frames = VecDeque::new();
+    if captured.is_empty() {
+        if let Some(bytes) = &shared
+            && !bytes.is_empty()
+        {
+            frames.push_back(Frame::data(bytes.clone()));
+        }
+    } else {
+        if captured_length > data_run_start {
+            captured.push(Captured::Data(data_run_start..captured_length));
+        }
+        for item in captured {
+            match item {
+                Captured::Data(range) => {
+                    if let Some(bytes) = &shared {
+                        frames.push_back(Frame::data(bytes.slice(range)));
+                    }
+                }
+                Captured::Other(frame) => frames.push_back(frame),
             }
         }
-        flush_data(&mut buffered_data, &mut frames);
+    }
+    if let Some(frame) = oversized_frame {
         frames.push_back(frame);
     }
-    flush_data(&mut buffered_data, &mut frames);
     Ok(Prepared {
         body: ReplayBody {
             source: body,
@@ -125,18 +175,8 @@ where
             terminal_visible,
             remaining_hint,
         },
-        unvalidated_content: if source_terminal {
-            content.into_content()
-        } else {
-            None
-        },
+        unvalidated_content: if source_terminal { shared } else { None },
     })
-}
-
-fn flush_data(data: &mut BytesMut, frames: &mut VecDeque<Frame<Bytes>>) {
-    if !data.is_empty() {
-        frames.push_back(Frame::data(std::mem::take(data).freeze()));
-    }
 }
 
 impl<B> ReplayBody<B> {
@@ -326,7 +366,7 @@ mod tests {
                         .await
                         .unwrap();
                 assert_eq!(
-                    prepared.unvalidated_content.as_deref().map(Vec::as_slice),
+                    prepared.unvalidated_content.as_deref(),
                     (!overflow).then_some(expected)
                 );
                 assert_eq!(
@@ -358,7 +398,7 @@ mod tests {
                 unvalidated_content,
             } = prepare(source, exact.then_some(6), false).await.unwrap();
             assert_eq!(polls.load(Ordering::SeqCst), 5);
-            assert_eq!(unvalidated_content.unwrap().as_slice(), b"prefix");
+            assert_eq!(unvalidated_content.unwrap().as_ref(), b"prefix");
             assert_eq!(body.size_hint().exact(), exact.then_some(6));
             assert!(!body.is_end_stream());
             assert_eq!(
@@ -463,7 +503,7 @@ mod tests {
         assert!(content.iter().all(|byte| *byte == b'x'));
         assert_eq!(
             body.frame().await.unwrap().unwrap().into_data().unwrap(),
-            content.as_slice()
+            content.as_ref()
         );
         let trailer = body
             .frame()
@@ -752,7 +792,7 @@ mod tests {
                     .unwrap()
                     .unwrap();
             assert_eq!(
-                prepared.unvalidated_content.unwrap().as_slice(),
+                prepared.unvalidated_content.unwrap().as_ref(),
                 if reset { b"".as_slice() } else { b"complete" },
                 "both paths yield captured bytes, but only END_STREAM is valid completion"
             );
@@ -803,8 +843,44 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(
-            prepared.unvalidated_content.unwrap().as_slice(),
+            prepared.unvalidated_content.unwrap().as_ref(),
             b"origin-secret"
         );
+    }
+
+    #[tokio::test]
+    async fn interleaved_data_and_trailers_share_single_buffer_in_exact_order() {
+        let mut trailers = HeaderMap::new();
+        trailers.insert("x-mid", "1".parse().unwrap());
+        let source = Source::new([
+            data(b"first-"),
+            Ok(Frame::trailers(trailers)),
+            data(b"second"),
+        ]);
+        let Prepared {
+            mut body,
+            unvalidated_content,
+        } = prepare(source, Some(12), false).await.unwrap();
+        let content = unvalidated_content.unwrap();
+        assert_eq!(content.as_ref(), b"first-second");
+        let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+        assert_eq!(first.as_ref(), b"first-");
+        assert_eq!(
+            first.as_ptr(),
+            content.as_ptr(),
+            "replay frame slices share the single zeroizing allocation"
+        );
+        let mid = body
+            .frame()
+            .await
+            .unwrap()
+            .unwrap()
+            .into_trailers()
+            .unwrap();
+        assert_eq!(mid["x-mid"], "1");
+        let second = body.frame().await.unwrap().unwrap().into_data().unwrap();
+        assert_eq!(second.as_ref(), b"second");
+        assert_eq!(second.as_ptr(), unsafe { content.as_ptr().add(6) });
+        assert!(body.frame().await.is_none());
     }
 }

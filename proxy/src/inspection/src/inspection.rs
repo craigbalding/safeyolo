@@ -58,8 +58,8 @@ use serde_json::{Map, Value, json};
 use std::{
     fmt,
     sync::{
-        Arc, LazyLock, Mutex, RwLock,
-        atomic::{AtomicBool, Ordering},
+        Arc, LazyLock, RwLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -272,22 +272,71 @@ impl Rule {
         }
     }
 }
+#[derive(Default)]
+struct ScopeBucket {
+    rule_indices: Vec<usize>,
+    /// Sound single-pass prefilter for `regex`-compatible rules in this bucket.
+    /// Any positive match still verifies against `Rule.pattern` in original order.
+    regex_set: Option<regex::RegexSet>,
+    /// Rule indices in this bucket not covered by `regex_set` (lookaround,
+    /// backreferences, verbose flags, or oversized automata).
+    non_set_indices: Vec<usize>,
+    has_block_rule: bool,
+}
+
+fn scope_slot(direction: Direction, scope: &str) -> Option<usize> {
+    let base = match direction {
+        Direction::Request => 0,
+        Direction::Response => 3,
+    };
+    let offset = match scope {
+        "url" => 0,
+        "headers" => 1,
+        "body" => 2,
+        _ => return None,
+    };
+    Some(base + offset)
+}
+
+#[derive(Default)]
+struct CompiledRules {
+    rules: Vec<Rule>,
+    buckets: [ScopeBucket; 6],
+}
+
+impl CompiledRules {
+    fn bucket(&self, direction: Direction, scope: &str) -> Option<&ScopeBucket> {
+        scope_slot(direction, scope).map(|slot| &self.buckets[slot])
+    }
+
+    fn has_scope(&self, direction: Direction, scope: &str) -> bool {
+        self.bucket(direction, scope)
+            .is_some_and(|bucket| !bucket.rule_indices.is_empty())
+    }
+}
+
 struct Snapshot {
     hash: Value,
-    rules: Arc<Vec<Rule>>,
+    compiled: Arc<CompiledRules>,
 }
 impl Default for Snapshot {
     fn default() -> Self {
         Self {
             hash: json!(""),
-            rules: Arc::new(Vec::new()),
+            compiled: Arc::new(CompiledRules::default()),
         }
     }
+}
+#[derive(Default)]
+struct AtomicStats {
+    scans_total: AtomicU64,
+    matches_total: AtomicU64,
+    blocks_total: AtomicU64,
 }
 #[derive(Clone, Default)]
 pub struct Scanner {
     snapshot: Arc<RwLock<Snapshot>>,
-    stats: Arc<Mutex<Stats>>,
+    stats: Arc<AtomicStats>,
 }
 impl fmt::Debug for Scanner {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -522,7 +571,7 @@ pub fn compile_python_pattern(
     pattern: &str,
     insensitive: bool,
 ) -> std::result::Result<Regex, PatternIssue> {
-    let adapted = python_pattern(pattern, insensitive)?;
+    let (adapted, _) = python_pattern(pattern, insensitive)?;
     compile_engine_pattern(&adapted, insensitive)
 }
 
@@ -533,9 +582,11 @@ pub fn compile_python_pattern(
 fn compile_scanner_pattern(
     pattern: &str,
     insensitive: bool,
-) -> std::result::Result<Regex, PatternIssue> {
+) -> std::result::Result<(Regex, String, bool), PatternIssue> {
     let adapted = crate::credential_text::source_pattern(pattern);
-    compile_python_pattern(&adapted, insensitive)
+    let (adapted, had_verbose) = python_pattern(&adapted, insensitive)?;
+    let regex = compile_engine_pattern(&adapted, insensitive)?;
+    Ok((regex, adapted, had_verbose))
 }
 fn compile_engine_pattern(
     adapted: &str,
@@ -777,7 +828,10 @@ fn unicode_i_class(class: &str) -> std::result::Result<String, PatternIssue> {
     Ok(class.into())
 }
 
-fn python_pattern(pattern: &str, insensitive: bool) -> std::result::Result<String, PatternIssue> {
+fn python_pattern(
+    pattern: &str,
+    insensitive: bool,
+) -> std::result::Result<(String, bool), PatternIssue> {
     let chars: Vec<char> = pattern.chars().collect();
     let mut result = String::new();
     let mut index = 0;
@@ -786,6 +840,7 @@ fn python_pattern(pattern: &str, insensitive: bool) -> std::result::Result<Strin
         insensitive,
         verbose: false,
     };
+    let mut had_verbose = false;
     let mut groups: Vec<PatternGroup> = Vec::new();
     let mut captures = vec![false];
     let mut names: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
@@ -1016,6 +1071,7 @@ fn python_pattern(pattern: &str, insensitive: bool) -> std::result::Result<Strin
                     }
                     if positive.contains('x') {
                         changed.verbose = true;
+                        had_verbose = true;
                     }
                     if negative.contains('x') {
                         changed.verbose = false;
@@ -1155,10 +1211,78 @@ fn python_pattern(pattern: &str, insensitive: bool) -> std::result::Result<Strin
     if !groups.is_empty() {
         return Err(PatternIssue::Invalid);
     }
-    Ok(result)
+    Ok((result, had_verbose))
 }
 
-fn compile_rules(sensor: &Value) -> Result<(Vec<Rule>, LoadReport)> {
+const REGEX_SET_SIZE_LIMIT: usize = 10 * 1024 * 1024;
+
+fn build_compiled_rules(rules: Vec<Rule>, metadata: &[(String, bool, bool)]) -> CompiledRules {
+    let mut buckets: [ScopeBucket; 6] = Default::default();
+    let pairs = [
+        (Direction::Request, "url"),
+        (Direction::Request, "headers"),
+        (Direction::Request, "body"),
+        (Direction::Response, "url"),
+        (Direction::Response, "headers"),
+        (Direction::Response, "body"),
+    ];
+    for (slot, (direction, scope)) in pairs.into_iter().enumerate() {
+        let mut rule_indices = Vec::new();
+        let mut set_candidates: Vec<(usize, String)> = Vec::new();
+        let mut non_set_indices = Vec::new();
+        let mut has_block_rule = false;
+        for (index, rule) in rules.iter().enumerate() {
+            if !rule.applies(direction, scope) {
+                continue;
+            }
+            rule_indices.push(index);
+            has_block_rule |= rule.action == "block";
+            let (adapted, insensitive, had_verbose) = &metadata[index];
+            if *had_verbose {
+                non_set_indices.push(index);
+                continue;
+            }
+            let expr = if *insensitive {
+                format!("(?i:{adapted})")
+            } else {
+                adapted.clone()
+            };
+            if regex::RegexBuilder::new(&expr)
+                .size_limit(REGEX_SET_SIZE_LIMIT)
+                .build()
+                .is_ok()
+            {
+                set_candidates.push((index, expr));
+            } else {
+                non_set_indices.push(index);
+            }
+        }
+        let regex_set = if !set_candidates.is_empty() {
+            match regex::RegexSetBuilder::new(set_candidates.iter().map(|(_, expr)| expr.as_str()))
+                .size_limit(REGEX_SET_SIZE_LIMIT)
+                .build()
+            {
+                Ok(set) => Some(set),
+                Err(_) => {
+                    non_set_indices.extend(set_candidates.into_iter().map(|(idx, _)| idx));
+                    non_set_indices.sort_unstable();
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        buckets[slot] = ScopeBucket {
+            rule_indices,
+            regex_set,
+            non_set_indices,
+            has_block_rule,
+        };
+    }
+    CompiledRules { rules, buckets }
+}
+
+fn compile_rules(sensor: &Value) -> Result<(CompiledRules, LoadReport)> {
     if !sensor.is_object()
         || sensor
             .get("addons")
@@ -1207,6 +1331,7 @@ fn compile_rules(sensor: &Value) -> Result<(Vec<Rule>, LoadReport)> {
         );
     }
     let mut rules = Vec::new();
+    let mut metadata = Vec::new();
     for (index, config) in configs.iter().enumerate() {
         let config = config
             .as_object()
@@ -1283,8 +1408,8 @@ fn compile_rules(sensor: &Value) -> Result<(Vec<Rule>, LoadReport)> {
             .unwrap_or("medium")
             .to_owned();
         let insensitive = !config.get("case_sensitive").map(truthy).unwrap_or(true);
-        let compiled = match compile_scanner_pattern(pattern, insensitive) {
-            Ok(regex) => regex,
+        let (compiled, adapted, had_verbose) = match compile_scanner_pattern(pattern, insensitive) {
+            Ok(compiled) => compiled,
             Err(PatternIssue::Invalid) => {
                 skipped.push(SkippedRule {
                     index,
@@ -1309,13 +1434,15 @@ fn compile_rules(sensor: &Value) -> Result<(Vec<Rule>, LoadReport)> {
             action,
             severity,
         });
+        metadata.push((adapted, insensitive, had_verbose));
     }
     let report = LoadReport {
         rules_total: rules.len(),
         skipped,
         compatibility_gaps: compatibility_gaps().to_vec(),
     };
-    Ok((rules, report))
+    let compiled = build_compiled_rules(rules, &metadata);
+    Ok((compiled, report))
 }
 
 /// PathBytes reproduces mitmproxy's surrogate-escaped request.path getter before
@@ -1414,17 +1541,62 @@ fn source_headers(headers: &[(&[u8], &[u8])]) -> Result<crate::credential_text::
         .map_err(|_| error(ErrorKind::ContentDecode, None))
 }
 
+fn validate_header_names(headers: &[(&[u8], &[u8])]) -> Result<()> {
+    if headers.iter().all(|(name, _)| name.is_ascii()) {
+        Ok(())
+    } else {
+        Err(error(ErrorKind::ContentDecode, None))
+    }
+}
+
+fn distinct_header_count(headers: &[(&[u8], &[u8])]) -> u64 {
+    let mut count = 0u64;
+    for (index, (name, _)) in headers.iter().enumerate() {
+        if !headers[..index]
+            .iter()
+            .any(|(prev, _)| prev.eq_ignore_ascii_case(name))
+        {
+            count += 1;
+        }
+    }
+    count
+}
+
+fn combined_raw_header<'a>(
+    headers: &[(&[u8], &'a [u8])],
+    target: &[u8],
+) -> std::borrow::Cow<'a, [u8]> {
+    let mut first: Option<&'a [u8]> = None;
+    let mut combined: Option<Vec<u8>> = None;
+    for (name, value) in headers {
+        if !name.eq_ignore_ascii_case(target) {
+            continue;
+        }
+        if let Some(buf) = combined.as_mut() {
+            buf.extend_from_slice(b", ");
+            buf.extend_from_slice(value);
+        } else if let Some(prev) = first {
+            let mut buf = Vec::with_capacity(prev.len() + 2 + value.len());
+            buf.extend_from_slice(prev);
+            buf.extend_from_slice(b", ");
+            buf.extend_from_slice(value);
+            combined = Some(buf);
+        } else {
+            first = Some(value);
+        }
+    }
+    match (combined, first) {
+        (Some(buf), _) => std::borrow::Cow::Owned(buf),
+        (None, Some(slice)) => std::borrow::Cow::Borrowed(slice),
+        (None, None) => std::borrow::Cow::Borrowed(&[]),
+    }
+}
+
 fn combined_header<'a>(
     mut headers: impl Iterator<Item = (&'a str, &'a str)>,
     name: &str,
-) -> String {
-    headers
-        .find_map(|(header, value)| {
-            header
-                .eq_ignore_ascii_case(name)
-                .then_some(value.to_owned())
-        })
-        .unwrap_or_default()
+) -> Option<&'a str> {
+    headers.find_map(|(header, value)| header.eq_ignore_ascii_case(name).then_some(value))
 }
 
 fn content_failure(direction: Direction, reason: &'static str) -> Decision {
@@ -1451,14 +1623,11 @@ fn content_failure(direction: Direction, reason: &'static str) -> Decision {
 
 impl Scanner {
     pub fn has_rules(&self) -> Result<bool> {
-        Ok(!self.rules()?.is_empty())
+        Ok(!self.compiled()?.rules.is_empty())
     }
 
     pub fn has_scope(&self, direction: Direction, scope: &str) -> Result<bool> {
-        Ok(self
-            .rules()?
-            .iter()
-            .any(|rule| rule.applies(direction, scope)))
+        Ok(self.compiled()?.has_scope(direction, scope))
     }
 
     /// A streamed body cannot satisfy a configured blocking request-body rule.
@@ -1466,9 +1635,9 @@ impl Scanner {
     pub fn request_body_unavailable(&self, options: Options) -> Result<Option<Decision>> {
         if !options.block_request
             || !self
-                .rules()?
-                .iter()
-                .any(|rule| rule.action == "block" && rule.applies(Direction::Request, "body"))
+                .compiled()?
+                .bucket(Direction::Request, "body")
+                .is_some_and(|bucket| bucket.has_block_rule)
         {
             return Ok(None);
         }
@@ -1481,21 +1650,25 @@ impl Scanner {
     /// scanner stops at the first match; collaboration messages retain every
     /// finding so nonblocking detections and block rules can be reported together.
     pub fn scan_request_body_rules(&self, text: &str) -> Result<Vec<Finding>> {
-        let rules = self.rules()?;
-        if rules.is_empty() {
+        let compiled = self.compiled()?;
+        if compiled.rules.is_empty() {
             return Ok(Vec::new());
         }
         let mut findings = Vec::new();
-        for (index, rule) in rules.iter().enumerate() {
-            if !rule.applies(Direction::Request, "body") {
-                continue;
-            }
-            if rule
-                .pattern
-                .is_match(text)
-                .map_err(|_| error(ErrorKind::RegexRuntime, Some(index)))?
-            {
-                findings.push(rule.finding(Direction::Request, "body".into(), None));
+        if let Some(bucket) = compiled.bucket(Direction::Request, "body") {
+            let candidates = match &bucket.regex_set {
+                Some(set) if !set.is_match(text) => &bucket.non_set_indices,
+                _ => &bucket.rule_indices,
+            };
+            for &index in candidates {
+                let rule = &compiled.rules[index];
+                if rule
+                    .pattern
+                    .is_match(text)
+                    .map_err(|_| error(ErrorKind::RegexRuntime, Some(index)))?
+                {
+                    findings.push(rule.finding(Direction::Request, "body".into(), None));
+                }
             }
         }
         self.count(
@@ -1509,20 +1682,20 @@ impl Scanner {
         Ok(findings)
     }
 
-    fn rules(&self) -> Result<Arc<Vec<Rule>>> {
+    fn compiled(&self) -> Result<Arc<CompiledRules>> {
         Ok(self
             .snapshot
             .read()
             .map_err(|_| error(ErrorKind::StateUnavailable, None))?
-            .rules
+            .compiled
             .clone())
     }
     pub fn load_policy_config(&self, sensor: &Value) -> Result<LoadReport> {
-        let (rules, report) = compile_rules(sensor)?;
+        let (compiled, report) = compile_rules(sensor)?;
         self.snapshot
             .write()
             .map_err(|_| error(ErrorKind::StateUnavailable, None))?
-            .rules = Arc::new(rules);
+            .compiled = Arc::new(compiled);
         Ok(report)
     }
     /// None keeps the previous rules on unavailable configuration. Initial empty
@@ -1539,19 +1712,19 @@ impl Scanner {
         if snapshot.hash == hash {
             return Ok(None);
         }
-        let (rules, report) = compile_rules(sensor)?;
-        snapshot.rules = Arc::new(rules);
+        let (compiled, report) = compile_rules(sensor)?;
+        snapshot.compiled = Arc::new(compiled);
         snapshot.hash = hash;
         Ok(Some(report))
     }
     pub fn stats(&self) -> Result<Stats> {
-        let rules_total = self.rules()?.len();
-        let mut result = *self
-            .stats
-            .lock()
-            .map_err(|_| error(ErrorKind::StateUnavailable, None))?;
-        result.rules_total = rules_total;
-        Ok(result)
+        let rules_total = self.compiled()?.rules.len();
+        Ok(Stats {
+            rules_total,
+            scans_total: self.stats.scans_total.load(Ordering::Relaxed),
+            matches_total: self.stats.matches_total.load(Ordering::Relaxed),
+            blocks_total: self.stats.blocks_total.load(Ordering::Relaxed),
+        })
     }
 
     /// Scan parser-owned HTTP bytes using the source's ordered header and
@@ -1593,10 +1766,61 @@ impl Scanner {
         cancel: Option<&AtomicBool>,
     ) -> Result<Decision> {
         check_cancelled(cancel)?;
-        let headers = source_headers(headers)?;
-        let header_refs = headers.text_pairs().collect::<Vec<_>>();
+        let compiled = self.compiled()?;
+        if !compiled.has_scope(Direction::Request, "headers") {
+            validate_header_names(headers)?;
+            if compiled.rules.is_empty() {
+                return Ok(Decision::plain(Outcome::NoRules));
+            }
+            if compiled.has_scope(Direction::Request, "url") {
+                let text = match url_text(path) {
+                    Ok(text) => text,
+                    Err(failure) => return self.url_failure(failure),
+                };
+                if let Some(rule) = self.scan_url_with_cancel(&compiled, &text, cancel)? {
+                    return self.matched(
+                        rule,
+                        Direction::Request,
+                        "url".into(),
+                        None,
+                        options,
+                        cancel,
+                    );
+                }
+            }
+            let distinct = distinct_header_count(headers);
+            if distinct != 0 {
+                self.count_cancellable(distinct, 0, 0, cancel)?;
+            }
+            check_cancelled(cancel)?;
+            let Some(body) = body.filter(|body| !body.is_empty()) else {
+                return Ok(Decision::plain(Outcome::NoMatch));
+            };
+            let encoding = combined_raw_header(headers, b"content-encoding");
+            let raw_ct = combined_raw_header(headers, b"content-type");
+            let ct_owned;
+            let content_type = if raw_ct.is_empty() {
+                None
+            } else if let Ok(text) = std::str::from_utf8(raw_ct.as_ref()) {
+                Some(text)
+            } else {
+                ct_owned = crate::credential_text::source_text(raw_ct.as_ref());
+                Some(ct_owned.as_str())
+            };
+            return self.scan_http_body_decoded(
+                &compiled,
+                Direction::Request,
+                encoding.as_ref(),
+                content_type,
+                body,
+                options,
+                cancel,
+            );
+        }
+        let adapted = source_headers(headers)?;
+        let header_refs = adapted.text_pairs().collect::<Vec<_>>();
         let decision =
-            self.scan_http_request_with_cancel(path, &header_refs, None, options, cancel)?;
+            self.scan_http_request_compiled(&compiled, path, &header_refs, None, options, cancel)?;
         check_cancelled(cancel)?;
         if !matches!(decision.outcome, Outcome::NoMatch) {
             return Ok(decision);
@@ -1604,8 +1828,18 @@ impl Scanner {
         let Some(body) = body.filter(|body| !body.is_empty()) else {
             return Ok(decision);
         };
-        let decision =
-            self.scan_http_body_bytes(Direction::Request, &headers, body, options, cancel)?;
+        let encoding = combined_header(adapted.text_pairs(), "content-encoding").unwrap_or("");
+        let content_type =
+            combined_header(adapted.text_pairs(), "content-type").filter(|value| !value.is_empty());
+        let decision = self.scan_http_body_decoded(
+            &compiled,
+            Direction::Request,
+            encoding.as_bytes(),
+            content_type,
+            body,
+            options,
+            cancel,
+        )?;
         check_cancelled(cancel)?;
         Ok(decision)
     }
@@ -1641,10 +1875,54 @@ impl Scanner {
         cancel: Option<&AtomicBool>,
     ) -> Result<Decision> {
         check_cancelled(cancel)?;
-        let headers = source_headers(headers)?;
-        let header_refs = headers.text_pairs().collect::<Vec<_>>();
-        let decision =
-            self.scan_http_response_with_cancel(present, &header_refs, None, options, cancel)?;
+        let compiled = self.compiled()?;
+        if !compiled.has_scope(Direction::Response, "headers") {
+            validate_header_names(headers)?;
+            if compiled.rules.is_empty() {
+                return Ok(Decision::plain(Outcome::NoRules));
+            }
+            if !present {
+                return Ok(Decision::plain(Outcome::NoMessage));
+            }
+            let distinct = distinct_header_count(headers);
+            if distinct != 0 {
+                self.count_cancellable(distinct, 0, 0, cancel)?;
+            }
+            check_cancelled(cancel)?;
+            let Some(body) = body.filter(|body| !body.is_empty()) else {
+                return Ok(Decision::plain(Outcome::NoMatch));
+            };
+            let encoding = combined_raw_header(headers, b"content-encoding");
+            let raw_ct = combined_raw_header(headers, b"content-type");
+            let ct_owned;
+            let content_type = if raw_ct.is_empty() {
+                None
+            } else if let Ok(text) = std::str::from_utf8(raw_ct.as_ref()) {
+                Some(text)
+            } else {
+                ct_owned = crate::credential_text::source_text(raw_ct.as_ref());
+                Some(ct_owned.as_str())
+            };
+            return self.scan_http_body_decoded(
+                &compiled,
+                Direction::Response,
+                encoding.as_ref(),
+                content_type,
+                body,
+                options,
+                cancel,
+            );
+        }
+        let adapted = source_headers(headers)?;
+        let header_refs = adapted.text_pairs().collect::<Vec<_>>();
+        let decision = self.scan_http_response_compiled(
+            &compiled,
+            present,
+            &header_refs,
+            None,
+            options,
+            cancel,
+        )?;
         check_cancelled(cancel)?;
         if !matches!(decision.outcome, Outcome::NoMatch) {
             return Ok(decision);
@@ -1652,30 +1930,41 @@ impl Scanner {
         let Some(body) = body.filter(|body| !body.is_empty()) else {
             return Ok(decision);
         };
-        let decision =
-            self.scan_http_body_bytes(Direction::Response, &headers, body, options, cancel)?;
+        let encoding = combined_header(adapted.text_pairs(), "content-encoding").unwrap_or("");
+        let content_type =
+            combined_header(adapted.text_pairs(), "content-type").filter(|value| !value.is_empty());
+        let decision = self.scan_http_body_decoded(
+            &compiled,
+            Direction::Response,
+            encoding.as_bytes(),
+            content_type,
+            body,
+            options,
+            cancel,
+        )?;
         check_cancelled(cancel)?;
         Ok(decision)
     }
 
-    fn scan_http_body_bytes(
+    #[allow(clippy::too_many_arguments)]
+    fn scan_http_body_decoded(
         &self,
+        compiled: &CompiledRules,
         direction: Direction,
-        headers: &crate::credential_text::Headers,
+        encoding: &[u8],
+        content_type: Option<&str>,
         body: &[u8],
         options: Options,
         cancel: Option<&AtomicBool>,
     ) -> Result<Decision> {
         check_cancelled(cancel)?;
-        let rules = self.rules()?;
-        if rules.is_empty() {
+        if compiled.rules.is_empty() {
             return Ok(Decision::plain(Outcome::NoRules));
         }
-        if !self.has_scope(direction, "body")? {
+        if !compiled.has_scope(direction, "body") {
             return Ok(Decision::plain(Outcome::NoMatch));
         }
-        let encoding = combined_header(headers.text_pairs(), "content-encoding");
-        let decoded = match crate::http_content::decode(body, encoding.as_bytes()) {
+        let decoded = match crate::http_content::decode_borrowed(body, encoding) {
             Ok(decoded) => decoded,
             Err(_) => {
                 check_cancelled(cancel)?;
@@ -1683,12 +1972,7 @@ impl Scanner {
             }
         };
         check_cancelled(cancel)?;
-        let content_type = combined_header(headers.text_pairs(), "content-type");
-        let text = crate::text::decode_text(
-            &decoded,
-            (!content_type.is_empty()).then_some(content_type.as_str()),
-        );
-        let text = match text {
+        let text = match crate::text::decode_text_borrowed(&decoded, content_type) {
             Ok(text) => text,
             Err(_) => {
                 check_cancelled(cancel)?;
@@ -1698,7 +1982,7 @@ impl Scanner {
         if text.is_empty() {
             return Ok(Decision::plain(Outcome::NoMatch));
         }
-        if let Some(rule) = self.scan_scope(&rules, "body", &text, direction, cancel)? {
+        if let Some(rule) = self.scan_scope(compiled, "body", &text, direction, cancel)? {
             return self.matched(rule, direction, "body".into(), None, options, cancel);
         }
         check_cancelled(cancel)?;
@@ -1714,19 +1998,23 @@ impl Scanner {
         blocks: u64,
         cancel: Option<&AtomicBool>,
     ) -> Result<()> {
-        let mut stats = self
-            .stats
-            .lock()
-            .map_err(|_| error(ErrorKind::StateUnavailable, None))?;
         check_cancelled(cancel)?;
-        stats.scans_total += scans;
-        stats.matches_total += matches;
-        stats.blocks_total += blocks;
+        if scans != 0 {
+            self.stats.scans_total.fetch_add(scans, Ordering::Relaxed);
+        }
+        if matches != 0 {
+            self.stats
+                .matches_total
+                .fetch_add(matches, Ordering::Relaxed);
+        }
+        if blocks != 0 {
+            self.stats.blocks_total.fetch_add(blocks, Ordering::Relaxed);
+        }
         Ok(())
     }
     fn scan_scope<'a>(
         &self,
-        rules: &'a [Rule],
+        compiled: &'a CompiledRules,
         scope: &str,
         text: &str,
         direction: Direction,
@@ -1734,11 +2022,27 @@ impl Scanner {
     ) -> Result<Option<&'a Rule>> {
         check_cancelled(cancel)?;
         self.count_cancellable(1, 0, 0, cancel)?;
-        for (index, rule) in rules.iter().enumerate() {
+        let Some(bucket) = compiled.bucket(direction, scope) else {
+            return Ok(None);
+        };
+        if bucket.rule_indices.is_empty() {
+            return Ok(None);
+        }
+        let candidates = if let Some(set) = &bucket.regex_set {
             check_cancelled(cancel)?;
-            if !rule.applies(direction, scope) {
-                continue;
+            let matched = set.is_match(text);
+            check_cancelled(cancel)?;
+            if matched {
+                &bucket.rule_indices
+            } else {
+                &bucket.non_set_indices
             }
+        } else {
+            &bucket.rule_indices
+        };
+        for &index in candidates {
+            check_cancelled(cancel)?;
+            let rule = &compiled.rules[index];
             let input = RegexInput::new(text);
             let input = match cancel {
                 Some(flag) => input.with_cancel_flag(flag),
@@ -1764,16 +2068,29 @@ impl Scanner {
     }
     fn scan_url_with_cancel<'a>(
         &self,
-        rules: &'a [Rule],
+        compiled: &'a CompiledRules,
         text: &UrlText,
         cancel: Option<&AtomicBool>,
     ) -> Result<Option<&'a Rule>> {
         self.count_cancellable(2, 0, 0, cancel)?;
-        for (index, rule) in rules.iter().enumerate() {
+        let Some(bucket) = compiled.bucket(Direction::Request, "url") else {
+            return Ok(None);
+        };
+        let candidates = if let Some(set) = &bucket.regex_set {
             check_cancelled(cancel)?;
-            if !rule.applies(Direction::Request, "url") {
-                continue;
+            let matched = set.is_match(&text.raw) || set.is_match(&text.decoded);
+            check_cancelled(cancel)?;
+            if matched {
+                &bucket.rule_indices
+            } else {
+                &bucket.non_set_indices
             }
+        } else {
+            &bucket.rule_indices
+        };
+        for &index in candidates {
+            check_cancelled(cancel)?;
+            let rule = &compiled.rules[index];
             let raw = rule
                 .pattern
                 .is_match(&text.raw)
@@ -1891,11 +2208,13 @@ impl Scanner {
         body: Option<&str>,
         options: Options,
     ) -> Result<Decision> {
-        self.scan_http_request_with_cancel(path, headers, body, options, None)
+        let compiled = self.compiled()?;
+        self.scan_http_request_compiled(&compiled, path, headers, body, options, None)
     }
 
-    fn scan_http_request_with_cancel(
+    fn scan_http_request_compiled(
         &self,
+        compiled: &CompiledRules,
         path: UrlInput<'_>,
         headers: &[(&str, &str)],
         body: Option<&str>,
@@ -1903,19 +2222,15 @@ impl Scanner {
         cancel: Option<&AtomicBool>,
     ) -> Result<Decision> {
         check_cancelled(cancel)?;
-        let rules = self.rules()?;
-        if rules.is_empty() {
+        if compiled.rules.is_empty() {
             return Ok(Decision::plain(Outcome::NoRules));
         }
-        if rules
-            .iter()
-            .any(|rule| rule.applies(Direction::Request, "url"))
-        {
+        if compiled.has_scope(Direction::Request, "url") {
             let text = match url_text(path) {
                 Ok(text) => text,
                 Err(failure) => return self.url_failure(failure),
             };
-            if let Some(rule) = self.scan_url_with_cancel(&rules, &text, cancel)? {
+            if let Some(rule) = self.scan_url_with_cancel(compiled, &text, cancel)? {
                 return self.matched(
                     rule,
                     Direction::Request,
@@ -1926,7 +2241,7 @@ impl Scanner {
                 );
             }
         }
-        self.scan_http_content(&rules, Direction::Request, headers, body, options, cancel)
+        self.scan_http_content(compiled, Direction::Request, headers, body, options, cancel)
     }
     pub fn scan_http_response(
         &self,
@@ -1935,11 +2250,13 @@ impl Scanner {
         body: Option<&str>,
         options: Options,
     ) -> Result<Decision> {
-        self.scan_http_response_with_cancel(present, headers, body, options, None)
+        let compiled = self.compiled()?;
+        self.scan_http_response_compiled(&compiled, present, headers, body, options, None)
     }
 
-    fn scan_http_response_with_cancel(
+    fn scan_http_response_compiled(
         &self,
+        compiled: &CompiledRules,
         present: bool,
         headers: &[(&str, &str)],
         body: Option<&str>,
@@ -1947,33 +2264,52 @@ impl Scanner {
         cancel: Option<&AtomicBool>,
     ) -> Result<Decision> {
         check_cancelled(cancel)?;
-        let rules = self.rules()?;
-        if rules.is_empty() {
+        if compiled.rules.is_empty() {
             return Ok(Decision::plain(Outcome::NoRules));
         }
         if !present {
             return Ok(Decision::plain(Outcome::NoMessage));
         }
-        self.scan_http_content(&rules, Direction::Response, headers, body, options, cancel)
+        self.scan_http_content(
+            compiled,
+            Direction::Response,
+            headers,
+            body,
+            options,
+            cancel,
+        )
     }
     fn scan_http_content(
         &self,
-        rules: &[Rule],
+        compiled: &CompiledRules,
         direction: Direction,
         headers: &[(&str, &str)],
         body: Option<&str>,
         options: Options,
         cancel: Option<&AtomicBool>,
     ) -> Result<Decision> {
-        for (name, value) in headers {
-            check_cancelled(cancel)?;
-            if let Some(rule) = self.scan_scope(rules, "headers", value, direction, cancel)? {
-                return self.matched(rule, direction, safe_location(name), None, options, cancel);
+        if compiled.has_scope(direction, "headers") {
+            for (name, value) in headers {
+                check_cancelled(cancel)?;
+                if let Some(rule) =
+                    self.scan_scope(compiled, "headers", value, direction, cancel)?
+                {
+                    return self.matched(
+                        rule,
+                        direction,
+                        safe_location(name),
+                        None,
+                        options,
+                        cancel,
+                    );
+                }
             }
+        } else if !headers.is_empty() {
+            self.count_cancellable(headers.len() as u64, 0, 0, cancel)?;
         }
         if let Some(body) = body.filter(|body| !body.is_empty())
-            && self.has_scope(direction, "body")?
-            && let Some(rule) = self.scan_scope(rules, "body", body, direction, cancel)?
+            && compiled.has_scope(direction, "body")
+            && let Some(rule) = self.scan_scope(compiled, "body", body, direction, cancel)?
         {
             return self.matched(rule, direction, "body".into(), None, options, cancel);
         }
@@ -2005,8 +2341,8 @@ impl Scanner {
         payload: &[u8],
         options: Options,
     ) -> Result<Decision> {
-        let rules = self.rules()?;
-        if rules.is_empty() {
+        let compiled = self.compiled()?;
+        if compiled.rules.is_empty() {
             return Ok(Decision::plain(Outcome::NoRules));
         }
         let binary;
@@ -2024,7 +2360,7 @@ impl Scanner {
             }
             MessageType::Other => return self.websocket_failure("ValueError", None),
         };
-        self.websocket_text(&rules, direction, kind, text, options, None)
+        self.websocket_text(&compiled, direction, kind, text, options, None)
     }
     /// Complete validated text, or the complete byte-for-byte Latin-1 mapping of
     /// a binary message. &str proves UTF-8 validity; binary callers must supply
@@ -2036,14 +2372,14 @@ impl Scanner {
         text: &str,
         options: Options,
     ) -> Result<Decision> {
-        let rules = self.rules()?;
-        if rules.is_empty() {
+        let compiled = self.compiled()?;
+        if compiled.rules.is_empty() {
             return Ok(Decision::plain(Outcome::NoRules));
         }
         if kind == MessageType::Other {
             return self.websocket_failure("ValueError", None);
         }
-        self.websocket_text(&rules, direction, kind, text, options, None)
+        self.websocket_text(&compiled, direction, kind, text, options, None)
     }
     /// Scan complete validated text with cancellation owned by this call.
     ///
@@ -2061,13 +2397,13 @@ impl Scanner {
         cancel: &AtomicBool,
     ) -> Result<Decision> {
         check_cancelled(Some(cancel))?;
-        let rules = self.rules()?;
-        let result = if rules.is_empty() {
+        let compiled = self.compiled()?;
+        let result = if compiled.rules.is_empty() {
             Ok(Decision::plain(Outcome::NoRules))
         } else if kind == MessageType::Other {
             self.websocket_failure("ValueError", Some(cancel))
         } else {
-            self.websocket_text(&rules, direction, kind, text, options, Some(cancel))
+            self.websocket_text(&compiled, direction, kind, text, options, Some(cancel))
         };
         check_cancelled(Some(cancel))?;
         result
@@ -2075,14 +2411,14 @@ impl Scanner {
 
     fn websocket_text(
         &self,
-        rules: &[Rule],
+        compiled: &CompiledRules,
         direction: Direction,
         kind: MessageType,
         text: &str,
         options: Options,
         cancel: Option<&AtomicBool>,
     ) -> Result<Decision> {
-        let result = self.scan_scope(rules, "body", text, direction, cancel);
+        let result = self.scan_scope(compiled, "body", text, direction, cancel);
         check_cancelled(cancel)?;
         match result {
             Ok(Some(rule)) => self.matched(

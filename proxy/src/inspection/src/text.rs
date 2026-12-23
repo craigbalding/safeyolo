@@ -1,7 +1,7 @@
 //! Source-compatible HTTP charset decoding shared by inspection and export.
 use crate::codec_tables::{big5_correction, python_codec_is_registered};
 use encoding_rs::{DecoderResult, Encoding};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TextError {
@@ -10,52 +10,119 @@ pub enum TextError {
     Allocation,
 }
 
+/// Decoded HTTP text that borrows valid UTF-8/ASCII bytes without copying and
+/// allocates a zeroizing `String` only when transcoding is required.
+pub enum DecodedText<'a> {
+    Borrowed(&'a str),
+    Owned(Zeroizing<String>),
+}
+
+impl std::ops::Deref for DecodedText<'_> {
+    type Target = str;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Borrowed(text) => text,
+            Self::Owned(text) => text.as_str(),
+        }
+    }
+}
+
 pub fn decode_text(
     body: &[u8],
     content_type: Option<&str>,
 ) -> Result<Zeroizing<String>, TextError> {
+    match decode_text_borrowed(body, content_type)? {
+        DecodedText::Borrowed(text) => Ok(Zeroizing::new(text.to_owned())),
+        DecodedText::Owned(text) => Ok(text),
+    }
+}
+
+pub fn decode_text_borrowed<'a>(
+    body: &'a [u8],
+    content_type: Option<&str>,
+) -> Result<DecodedText<'a>, TextError> {
+    // Fast-path common BOM-free UTF-8 JSON declarations without allocating
+    // temporary codec-label Strings.
+    if !has_bom(body)
+        && let Some(ct) = content_type
+        && is_plain_utf8_content_type(ct)
+    {
+        return std::str::from_utf8(body)
+            .map(DecodedText::Borrowed)
+            .map_err(|_| TextError::Decode);
+    }
     let encoding = infer_text_encoding(content_type, body);
     let source_gb18030 =
         encoding.eq_ignore_ascii_case("gbk") || encoding.eq_ignore_ascii_case("gb2312");
     let normalized = normalize_python_codec_label(&encoding);
     match normalized.as_str() {
-        "utf" | "utf-8" | "utf8" => decode_utf8(body),
-        "utf-8-sig" => decode_utf8(body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body)),
+        "utf" | "utf-8" | "utf8" => std::str::from_utf8(body)
+            .map(DecodedText::Borrowed)
+            .map_err(|_| TextError::Decode),
+        "utf-8-sig" => std::str::from_utf8(body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(body))
+            .map(DecodedText::Borrowed)
+            .map_err(|_| TextError::Decode),
         "ascii" | "us-ascii" | "646" | "ansi-x3.4-1968" | "ansi-x3.4-1986" | "ansi-x3-4-1968"
         | "cp367" | "csascii" | "ibm367" | "iso646-us" | "iso-646.irv-1991" | "iso-ir-6" | "us" => {
-            if body.iter().any(|byte| !byte.is_ascii()) {
+            if !body.is_ascii() {
                 return Err(TextError::Decode);
             }
-            decode_utf8(body)
+            std::str::from_utf8(body)
+                .map(DecodedText::Borrowed)
+                .map_err(|_| TextError::Decode)
         }
         "utf-16" | "utf16" => {
             if body.starts_with(b"\xff\xfe") {
-                decode_utf16(&body[2..], true)
+                decode_utf16(&body[2..], true).map(DecodedText::Owned)
             } else if body.starts_with(b"\xfe\xff") {
-                decode_utf16(&body[2..], false)
+                decode_utf16(&body[2..], false).map(DecodedText::Owned)
             } else {
                 Err(TextError::Decode)
             }
         }
-        "utf-16le" | "utf16le" | "utf-16-le" => decode_utf16(body, true),
-        "utf-16be" | "utf16be" | "utf-16-be" => decode_utf16(body, false),
+        "utf-16le" | "utf16le" | "utf-16-le" => decode_utf16(body, true).map(DecodedText::Owned),
+        "utf-16be" | "utf16be" | "utf-16-be" => decode_utf16(body, false).map(DecodedText::Owned),
         "utf-32" | "utf32" => {
             if body.starts_with(b"\xff\xfe\x00\x00") {
-                decode_utf32(&body[4..], true)
+                decode_utf32(&body[4..], true).map(DecodedText::Owned)
             } else if body.starts_with(b"\x00\x00\xfe\xff") {
-                decode_utf32(&body[4..], false)
+                decode_utf32(&body[4..], false).map(DecodedText::Owned)
             } else {
                 Err(TextError::Decode)
             }
         }
-        "utf-32le" | "utf32le" | "utf-32-le" => decode_utf32(body, true),
-        "utf-32be" | "utf32be" | "utf-32-be" => decode_utf32(body, false),
+        "utf-32le" | "utf32le" | "utf-32-le" => decode_utf32(body, true).map(DecodedText::Owned),
+        "utf-32be" | "utf32be" | "utf-32-be" => decode_utf32(body, false).map(DecodedText::Owned),
         "latin" | "latin-1" | "latin1" | "iso-8859-1" | "iso8859-1" | "cp819" | "ibm819"
-        | "iso-ir-100" | "csisolatin1" | "l1" | "8859" | "iso8859" | "iso-8859-1-1987" => Ok(
-            Zeroizing::new(body.iter().map(|byte| char::from(*byte)).collect()),
-        ),
-        _ => decode_legacy_text(&normalized, body, source_gb18030),
+        | "iso-ir-100" | "csisolatin1" | "l1" | "8859" | "iso8859" | "iso-8859-1-1987" => {
+            Ok(DecodedText::Owned(Zeroizing::new(
+                body.iter().map(|byte| char::from(*byte)).collect(),
+            )))
+        }
+        _ => decode_legacy_text(&normalized, body, source_gb18030).map(DecodedText::Owned),
     }
+}
+
+fn has_bom(body: &[u8]) -> bool {
+    body.starts_with(b"\xef\xbb\xbf")
+        || body.starts_with(b"\xff\xfe")
+        || body.starts_with(b"\xfe\xff")
+        || body.starts_with(b"\x00\x00\xfe\xff")
+}
+
+fn is_plain_utf8_content_type(content_type: &str) -> bool {
+    let mut parts = content_type.split(';');
+    let media = parts.next().unwrap_or("").trim();
+    if let Some(charset) = parts.find_map(|part| {
+        let (name, value) = part.trim().split_once('=')?;
+        name.trim()
+            .eq_ignore_ascii_case("charset")
+            .then(|| value.trim().trim_matches('"'))
+    }) {
+        return charset.eq_ignore_ascii_case("utf-8") || charset.eq_ignore_ascii_case("utf8");
+    }
+    media.eq_ignore_ascii_case("application/json")
 }
 
 fn normalize_python_codec_label(label: &str) -> Zeroizing<String> {
@@ -847,13 +914,21 @@ enum MarkupKind {
 }
 
 fn markup_charset(body: &[u8], kind: MarkupKind) -> Option<String> {
-    let pattern: &[u8] = match kind {
-        MarkupKind::Html => br#"(?i)<meta[^>]+charset=['\"]?([^'\">]+)"#,
-        MarkupKind::Xml => br#"(?i)<\?xml[^\?>]+encoding=['\"]([^'\"\?>]+)"#,
-        MarkupKind::Css => br#"(?i)^@charset \"([^\"]+)\";"#,
+    static HTML: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
+        regex::bytes::Regex::new(r#"(?i)<meta[^>]+charset=['\"]?([^'\">]+)"#).unwrap()
+    });
+    static XML: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
+        regex::bytes::Regex::new(r#"(?i)<\?xml[^\?>]+encoding=['\"]([^'\"\?>]+)"#).unwrap()
+    });
+    static CSS: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(|| {
+        regex::bytes::Regex::new(r#"(?i)^@charset \"([^\"]+)\";"#).unwrap()
+    });
+    let regex = match kind {
+        MarkupKind::Html => &*HTML,
+        MarkupKind::Xml => &*XML,
+        MarkupKind::Css => &*CSS,
     };
-    regex::bytes::Regex::new(std::str::from_utf8(pattern).unwrap())
-        .ok()?
+    regex
         .captures(body)
         .and_then(|captures| captures.get(1))
         .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
@@ -882,17 +957,6 @@ fn decode_utf16(body: &[u8], little: bool) -> Result<Zeroizing<String>, TextErro
         decoded.push(character.map_err(|_| TextError::Decode)?);
     }
     Ok(decoded)
-}
-
-fn decode_utf8(body: &[u8]) -> Result<Zeroizing<String>, TextError> {
-    match String::from_utf8(body.to_vec()) {
-        Ok(text) => Ok(Zeroizing::new(text)),
-        Err(error) => {
-            let mut bytes = error.into_bytes();
-            bytes.zeroize();
-            Err(TextError::Decode)
-        }
-    }
 }
 
 fn decode_utf32(body: &[u8], little: bool) -> Result<Zeroizing<String>, TextError> {

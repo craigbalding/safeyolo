@@ -156,9 +156,31 @@ fn word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || !byte.is_ascii()
 }
 
-type NormalizedText = (Zeroizing<Vec<u8>>, usize);
+use std::sync::LazyLock;
 
-fn normalized_text(content: &[u8]) -> Result<Option<NormalizedText>, Failure> {
+static PROMPT_PREFILTER: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
+    let mut parts = Vec::new();
+    for rule in &RULES {
+        for pattern in rule.patterns {
+            let text = std::str::from_utf8(pattern).expect("ASCII prompt-injection pattern");
+            let mut expr = String::with_capacity(text.len() * 2);
+            for segment in text.split(' ') {
+                if !expr.is_empty() {
+                    expr.push_str(r"[ \t\n\x0c\r]+");
+                }
+                expr.push_str(&regex::escape(segment));
+            }
+            parts.push(expr);
+        }
+    }
+    regex::bytes::RegexBuilder::new(&parts.join("|"))
+        .case_insensitive(true)
+        .unicode(false)
+        .build()
+        .expect("valid prompt-injection prefilter regex")
+});
+
+fn inspected_slice(content: &[u8]) -> Result<Option<&[u8]>, Failure> {
     let mut inspected = &content[..content.len().min(MAX_INSPECTED_BYTES)];
     match std::str::from_utf8(inspected) {
         Ok(_) => {}
@@ -175,6 +197,10 @@ fn normalized_text(content: &[u8]) -> Result<Option<NormalizedText>, Failure> {
     {
         return Ok(None);
     }
+    Ok(Some(inspected))
+}
+
+fn normalize_inspected(inspected: &[u8]) -> Result<Zeroizing<Vec<u8>>, Failure> {
     let mut normalized = Zeroizing::new(Vec::new());
     normalized
         .try_reserve(inspected.len())
@@ -191,13 +217,27 @@ fn normalized_text(content: &[u8]) -> Result<Option<NormalizedText>, Failure> {
     if normalized.last() == Some(&b' ') {
         normalized.pop();
     }
-    Ok(Some((normalized, inspected.len())))
+    Ok(normalized)
+}
+
+type NormalizedText = (Zeroizing<Vec<u8>>, usize);
+
+fn normalized_text(content: &[u8]) -> Result<Option<NormalizedText>, Failure> {
+    let Some(inspected) = inspected_slice(content)? else {
+        return Ok(None);
+    };
+    Ok(Some((normalize_inspected(inspected)?, inspected.len())))
 }
 
 fn scan(content: &[u8], content_type: &'static str) -> Result<Option<Findings>, Failure> {
-    let Some((normalized, inspected_bytes)) = normalized_text(content)? else {
+    let Some(inspected) = inspected_slice(content)? else {
         return Ok(None);
     };
+    if !PROMPT_PREFILTER.is_match(inspected) {
+        return Ok(None);
+    }
+    let inspected_bytes = inspected.len();
+    let normalized = normalize_inspected(inspected)?;
     let rules: Vec<_> = RULES
         .iter()
         .filter(|rule| {

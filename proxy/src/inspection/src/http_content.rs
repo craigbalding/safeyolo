@@ -19,6 +19,11 @@ use zstd::stream::raw::Operation;
 /// This encoded-body threshold is not an admission or decoded-content limit.
 pub const BUFFERED_BODY_THRESHOLD: usize = 10 * 1024 * 1024;
 
+/// Cap upfront reservation from an untrusted `Content-Length` header so normal
+/// buffered payloads (such as 64 KiB LLM requests) allocate once without letting
+/// a forged multi-MiB header force an eager multi-MiB allocation before bytes arrive.
+const INITIAL_BUFFER_CAP: usize = 256 * 1024;
+
 /// Retain source-buffered encoded bytes until streaming makes raw content absent.
 ///
 /// The caller owns body completion and transport errors. Only use the returned
@@ -33,9 +38,20 @@ impl BufferedContent {
     pub fn new(content_length: Option<u64>, streamed: bool) -> Self {
         let streamed = streamed
             || content_length.is_some_and(|length| length > BUFFERED_BODY_THRESHOLD as u64);
+        let mut resource_work = crate::resources::HTTP_BUFFER.begin();
+        let content = (!streamed).then(|| {
+            let mut buffer = Zeroizing::new(Vec::new());
+            if let Some(length) = content_length {
+                let reserve = (length as usize).min(INITIAL_BUFFER_CAP);
+                if reserve > 0 && buffer.try_reserve_exact(reserve).is_ok() {
+                    resource_work.capacity(buffer.capacity());
+                }
+            }
+            buffer
+        });
         Self {
-            content: (!streamed).then(|| Zeroizing::new(Vec::new())),
-            resource_work: crate::resources::HTTP_BUFFER.begin(),
+            content,
+            resource_work,
         }
     }
 
@@ -100,6 +116,42 @@ impl fmt::Display for ContentError {
 }
 
 impl std::error::Error for ContentError {}
+
+/// Decoded HTTP body bytes that borrow the caller's slice directly for identity
+/// encodings and allocate a zeroizing buffer only when decompression is needed.
+pub enum DecodedBytes<'a> {
+    Borrowed(&'a [u8]),
+    Owned(Zeroizing<Vec<u8>>),
+}
+
+impl std::ops::Deref for DecodedBytes<'_> {
+    type Target = [u8];
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Borrowed(bytes) => bytes,
+            Self::Owned(bytes) => bytes.as_slice(),
+        }
+    }
+}
+
+fn is_identity_encoding(content_encoding: &[u8]) -> bool {
+    content_encoding.is_empty()
+        || content_encoding.eq_ignore_ascii_case(b"identity")
+        || content_encoding.eq_ignore_ascii_case(b"none")
+}
+
+/// Decode the complete buffered body, borrowing `content` without copying when
+/// `content_encoding` is empty, `identity`, or `none`.
+pub fn decode_borrowed<'a>(
+    content: &'a [u8],
+    content_encoding: &[u8],
+) -> Result<DecodedBytes<'a>, ContentError> {
+    if is_identity_encoding(content_encoding) {
+        return Ok(DecodedBytes::Borrowed(content));
+    }
+    decode(content, content_encoding).map(DecodedBytes::Owned)
+}
 
 /// Decode the complete buffered body, retaining every decoded byte.
 pub fn decode(content: &[u8], content_encoding: &[u8]) -> Result<Zeroizing<Vec<u8>>, ContentError> {
@@ -180,10 +232,23 @@ fn decode_into(
     content_encoding: &[u8],
     prefix_len: Option<usize>,
 ) -> Result<DecodedContent, ContentError> {
+    if is_identity_encoding(content_encoding) {
+        if prefix_len == Some(0) {
+            return Ok(DecodedContent {
+                content: Zeroizing::new(Vec::new()),
+                total_bytes: content.len(),
+            });
+        }
+        let mut output = Output::new(prefix_len);
+        output.append(content)?;
+        return Ok(DecodedContent {
+            content: output.bytes,
+            total_bytes: output.total_bytes,
+        });
+    }
     let mut output = Output::new(prefix_len);
     let name = content_encoding.to_ascii_lowercase();
     match name.as_slice() {
-        b"" | b"identity" | b"none" => output.append(content)?,
         b"gzip" => {
             // The installed source uses zlib's automatic gzip/zlib detection.
             // Both header formats are delegated to the existing inflater.

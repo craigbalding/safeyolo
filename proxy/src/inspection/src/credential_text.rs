@@ -44,14 +44,28 @@ fn encode_source_char(output: &mut String, value: char) {
 /// private scalars, including malformed multi-byte sequences; no replacement
 /// character or lossy fallback is introduced.
 pub fn source_text(bytes: &[u8]) -> String {
+    if bytes.is_ascii() {
+        // SAFETY: ASCII is valid UTF-8 and contains no bridge-private scalars.
+        return str::from_utf8(bytes)
+            .expect("ASCII is valid UTF-8")
+            .to_owned();
+    }
     let mut output = String::with_capacity(bytes.len());
     let mut offset = 0;
     while offset < bytes.len() {
         match str::from_utf8(&bytes[offset..]) {
             Ok(valid) => {
-                valid
-                    .chars()
-                    .for_each(|value| encode_source_char(&mut output, value));
+                if valid.chars().all(|value| {
+                    let scalar = value as u32;
+                    scalar != SOURCE_ESCAPE
+                        && !(SOURCE_BYTE_BASE..SOURCE_BYTE_BASE + 256).contains(&scalar)
+                }) {
+                    output.push_str(valid);
+                } else {
+                    valid
+                        .chars()
+                        .for_each(|value| encode_source_char(&mut output, value));
+                }
                 break;
             }
             Err(error) => {
@@ -228,22 +242,47 @@ impl Headers {
     pub fn from_parser_fields<'a>(
         fields: impl IntoIterator<Item = (&'a [u8], &'a [u8])>,
     ) -> Result<Self, Error> {
-        let mut grouped: Vec<(Vec<u8>, Zeroizing<Vec<u8>>)> = Vec::new();
-        for (name, value) in fields {
+        enum FieldValue<'a> {
+            Borrowed(&'a [u8]),
+            Combined(Zeroizing<Vec<u8>>),
+        }
+        impl FieldValue<'_> {
+            fn as_slice(&self) -> &[u8] {
+                match self {
+                    Self::Borrowed(bytes) => bytes,
+                    Self::Combined(bytes) => bytes.as_slice(),
+                }
+            }
+        }
+        let iter = fields.into_iter();
+        let mut grouped: Vec<(&'a [u8], FieldValue<'a>)> = Vec::with_capacity(iter.size_hint().0);
+        for (name, value) in iter {
             if let Some((_, existing)) = grouped
                 .iter_mut()
                 .find(|(first, _)| first.eq_ignore_ascii_case(name))
             {
-                existing.extend_from_slice(b", ");
-                existing.extend_from_slice(value);
+                match existing {
+                    FieldValue::Borrowed(first_value) => {
+                        let mut combined =
+                            Zeroizing::new(Vec::with_capacity(first_value.len() + 2 + value.len()));
+                        combined.extend_from_slice(first_value);
+                        combined.extend_from_slice(b", ");
+                        combined.extend_from_slice(value);
+                        *existing = FieldValue::Combined(combined);
+                    }
+                    FieldValue::Combined(combined) => {
+                        combined.extend_from_slice(b", ");
+                        combined.extend_from_slice(value);
+                    }
+                }
             } else {
-                grouped.push((name.to_vec(), Zeroizing::new(value.to_vec())));
+                grouped.push((name, FieldValue::Borrowed(value)));
             }
         }
         Self::from_ordered(
             grouped
                 .iter()
-                .map(|(name, value)| (name.as_slice(), value.as_slice())),
+                .map(|(name, value)| (*name, value.as_slice())),
         )
     }
 
