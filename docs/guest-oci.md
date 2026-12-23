@@ -43,9 +43,10 @@ have been independently assessed for all three consumer platforms under
 [#239](https://github.com/craigbalding/safeyolo/issues/239).
 These results do not complete that issue's installed and independent-update
 proof or the publisher's ongoing retention obligations. The nightly workflow
-automatically stages candidates and considers eligible candidates for promotion
-under the age and evidence gates described below. Manual dispatch uses the same
-gates. The retained G2 publication below is a historical record.
+automatically stages candidates; promotion considers eligible candidates under
+the age and evidence gates described below (dispatched manually while automated
+physical `darwin-arm64` VZ smoke is pending). The retained G2 publication below
+is a historical record.
 
 ## OCI objects
 
@@ -597,8 +598,9 @@ remain outside guest package maintenance.
 ## Prepare and publish a default guest release
 
 The [guest workflow](../.github/workflows/guest-oci.yml) builds and stages at
-**01:17 UTC each day**. Its independent promotion activity runs at **05:17 UTC**
-(after the 03:17 UTC nightly installed guest smoke run).
+**01:17 UTC each day**. Its independent promotion activity currently runs on
+manual `workflow_dispatch` (daily scheduled promotion is paused until automated
+physical `darwin-arm64` VZ guest smoke is enabled under #889).
 GitHub can delay scheduled runs. The promotion clock uses elapsed UTC seconds,
 so a delay or a missed run does not change a candidate's age. A failed build
 does not prevent the promotion activity from considering an earlier candidate.
