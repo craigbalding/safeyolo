@@ -546,7 +546,13 @@ def test_cadence_and_consumers_have_no_product_build_steps():
         assert upload["if"] == "always()"
         assert "github.run_attempt" in upload["with"]["name"]
         assert "selection/selection.json" in upload["with"]["path"]
-    smoke_commands = "\n".join(step.get("run", "") for step in workflow["jobs"]["guest-smoke"]["steps"])
+    smoke_job = workflow["jobs"]["guest-smoke"]
+    assert smoke_job["strategy"]["fail-fast"] is False
+    smoke_matrix = {(row["platform"], row["runner"]) for row in smoke_job["strategy"]["matrix"]["include"]}
+    assert smoke_matrix == {("linux-amd64", "ubuntu-24.04"), ("linux-arm64", "ubuntu-24.04-arm")}
+    smoke_upload = next(step for step in smoke_job["steps"] if step.get("uses", "").startswith("actions/upload-artifact@"))
+    assert "matrix.platform" in smoke_upload["with"]["name"]
+    smoke_commands = "\n".join(step.get("run", "") for step in smoke_job["steps"])
     assert "scripts/guest_release.py record-smoke" in smoke_commands
     for section in ("isolation", "ingress", "workloads", "lifecycle"):
         assert f"--section {section}" in smoke_commands
@@ -827,22 +833,25 @@ def test_guest_selection_preserves_separate_kernel_analysis_without_fetching_it(
         selector.verify_guest_child(value, "darwin-arm64", index["annotations"])
 
 
-@pytest.mark.parametrize("job_name", ["guest-smoke", "systrap"])
+@pytest.mark.parametrize("job_name,platform", [("guest-smoke", "linux-amd64"), ("guest-smoke", "linux-arm64"), ("systrap", "linux-amd64")])
 @pytest.mark.parametrize("scheduled,explicit", [(False, ""), (True, ""), (True, "sha256:" + "a" * 64)])
-def test_scheduled_selection_passes_bounded_recovery_option(tmp_path, job_name, scheduled, explicit):
+def test_scheduled_selection_passes_bounded_recovery_option(tmp_path, job_name, platform, scheduled, explicit):
     workflow = yaml.safe_load((ROOT / ".github/workflows/blackbox.yml").read_text())
     step = next(s for s in workflow["jobs"][job_name]["steps"] if s.get("name") == "Freeze and download retained inputs")
     assert step["env"]["RETRY_ELIGIBLE"] == "${{ github.event_name == 'schedule' }}"
+    if job_name == "guest-smoke":
+        assert step["env"]["PLATFORM"] == "${{ matrix.platform }}"
     python = tmp_path / ".venv/bin/python"
     python.parent.mkdir(parents=True)
     python.write_text(f"#!{sys.executable}\nimport json,sys\nfrom pathlib import Path\nPath('arguments.json').write_text(json.dumps(sys.argv[1:]))\n")
     python.chmod(0o755)
     result = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]], cwd=tmp_path,
-                            env={**os.environ, "HOST_RUN": "123", "GUEST_INDEX": explicit,
+                            env={**os.environ, "PLATFORM": platform, "HOST_RUN": "123", "GUEST_INDEX": explicit,
                                  "RETRY_ELIGIBLE": str(scheduled).lower(), "RUNNER_TEMP": str(tmp_path)},
                             capture_output=True, text=True, timeout=10)
     assert result.returncode == 0, result.stderr
     args = json.loads((tmp_path / "arguments.json").read_text())
+    assert args[args.index("--platform") + 1] == platform
     assert ("--retry-eligible" in args) == scheduled
     assert ("--guest-index" in args) == bool(explicit)
     assert args[args.index("--host-run") + 1] == "123"

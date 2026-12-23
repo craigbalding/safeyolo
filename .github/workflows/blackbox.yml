@@ -148,8 +148,18 @@ jobs:
       contents: read
       actions: read
       packages: write
-    name: Installed guest smoke — Linux systrap
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-amd64
+            runner: ubuntu-24.04
+            label: Linux AMD64 systrap
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            label: Linux ARM64 systrap
+    name: Installed guest smoke — ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -174,6 +184,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLATFORM: ${{ matrix.platform }}
           HOST_RUN: ${{ inputs.host_run }}
           GUEST_INDEX: ${{ inputs.guest_index }}
           RETRY_ELIGIBLE: ${{ github.event_name == 'schedule' }}
@@ -182,7 +193,7 @@ jobs:
           if [[ -n $HOST_RUN ]]; then options+=(--host-run "$HOST_RUN"); fi
           if [[ -n $GUEST_INDEX ]]; then options+=(--guest-index "$GUEST_INDEX"); fi
           if [[ $RETRY_ELIGIBLE == true ]]; then options+=(--retry-eligible); fi
-          .venv/bin/python scripts/select_blackbox_artifacts.py --platform linux-amd64 \
+          .venv/bin/python scripts/select_blackbox_artifacts.py --platform "$PLATFORM" \
             --output "$RUNNER_TEMP/selection" "${options[@]}"
       - name: Run core guest-image smoke sections
         env:
@@ -207,7 +218,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
-          name: blackbox-systrap-guest-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          name: blackbox-systrap-guest-smoke-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/selection/selection.json
             tests/blackbox/artifacts/**/*.json
