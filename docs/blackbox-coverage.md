@@ -712,6 +712,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Selection: default `systrap` section `peer-support`; [systrap](../.github/workflows/blackbox.yml) (scheduled/manual; default `systrap` sections); [retained](../.github/workflows/installed-arm64.yml) (conditional CI; default `systrap` sections).
 - [tests/proxy_contracts/test_support_audit_recovery.py](../tests/proxy_contracts/test_support_audit_recovery.py) — Native Linux process; synthetic saved support receipts. Evidence: Real recovery worker and audit sink; kernel file-open observations; no guest execution or grant authorization proof.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-support-audit-recovery-py).
+- [tests/proxy_contracts/test_support_recovery_cli.py](../tests/proxy_contracts/test_support_recovery_cli.py) — Real Linux CLI and daemon; default worker stacks; controlled support caller. Evidence: Current inspection receipt marked abandoned; owning recovery, output disclosure and second-request assertions; no guest or lifecycle execution; source inventory does not establish a passing debug or release run.
+  Exact identities: [source inventory](#witness-tests-proxy-contracts-test-support-recovery-cli-py).
 
 ### BB-19 — Delegated approvals / route exceptions
 
@@ -3279,6 +3281,13 @@ Selection: [test-addons](../.github/workflows/ci.yml) (conditional CI).
 Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
 
 - [`tests/proxy_contracts/test_support_audit_recovery.py::test_recurring_support_recovery_keeps_locks_and_rechecks_changed_generations`](../tests/proxy_contracts/test_support_audit_recovery.py)
+
+<a id="witness-tests-proxy-contracts-test-support-recovery-cli-py"></a>
+### [`tests/proxy_contracts/test_support_recovery_cli.py`](../tests/proxy_contracts/test_support_recovery_cli.py)
+
+Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
+
+- [`tests/proxy_contracts/test_support_recovery_cli.py::test_support_recover_keeps_original_uncertainty_and_daemon_responsive`](../tests/proxy_contracts/test_support_recovery_cli.py)
 
 <a id="witness-tests-proxy-contracts-test-shared-authority-assurance-py"></a>
 ### [`tests/proxy_contracts/test_shared_authority_assurance.py`](../tests/proxy_contracts/test_shared_authority_assurance.py)
