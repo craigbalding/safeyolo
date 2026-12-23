@@ -1318,7 +1318,7 @@ def test_native_bundle_archives_checked_bytes_and_private_runtime(package_inputs
         for relative in ("repo-map.toml", "docs/AGENTS.md", "docs/signals.md", "docs/github-check-jobs.md", "contrib/codex-command.sh",
                          "contrib/coord-mcp-bootstrap.sh", "contrib/safeyolo-coord-mcp-launcher.sh",
                          "contrib/codex-coord-host-setup.sh", "contrib/pi-host-setup.sh",
-                         "contrib/pi-coord-host-setup.sh", "contrib/pi-coord-extension.ts"):
+                         "contrib/pi-coord-host-setup.sh", "contrib/pi-coord-extension.ts", "contrib/pi-gateway.mjs"):
             path, = [name for name in names if name.endswith(f"/assets/{relative}")]
             assert stream.extractfile(path).read() == (package_inputs[0] / relative).read_bytes()
         check_assets = {path.name: path for path in (package_inputs[0] / "jobs/checks").glob("*.py")}
