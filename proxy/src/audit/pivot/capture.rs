@@ -280,7 +280,7 @@ fn behaviour(
         "limits":"Descriptive retained stream measurements use canonical observed lengths and runtime monotonic timestamps. Null intervals lack ordered monotonic timing. Unknown clock resolution remains null without discarding same-runtime durations. Intervals can span missing chunks. Each point/layer/direction stays separate; do not add layers as application bytes. Connections can serve multiple requests and include shared input/read-ahead; these are not exclusive request totals, anomaly scores or causal timing. Capture scan, omissions and runtime-wide loss are reported in capture; loss ownership and complete coverage remain unknown. File selection does not authenticate the producer."})
 }
 
-pub(crate) fn read(path: &Path, pivot: &mut Value, query: &Query<'_>) -> Value {
+pub fn read(path: &Path, pivot: &mut Value, query: &Query<'_>) -> Value {
     let direct_anchors: Vec<_> = pivot["records"]
         .as_array()
         .into_iter()

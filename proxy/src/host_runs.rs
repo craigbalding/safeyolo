@@ -74,7 +74,7 @@ impl safeyolo_host_executor::AgentRunPolicy for crate::policy::Policy {
     }
 }
 
-pub(crate) fn save(name: &str, value: &Value) -> Result<(), Error> {
+pub fn save(name: &str, value: &Value) -> Result<(), Error> {
     crate::guest_commands::write_json(&path(name), value)
 }
 pub(crate) fn id(name: &str) -> Result<String, Error> {

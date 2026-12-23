@@ -476,13 +476,17 @@ async fn run() -> Result<(), Error> {
         Owner::Host | Owner::Operator | Owner::Watch => {
             let arguments = text_args()?;
             let result = match owner {
-                Owner::Host => safeyolo_host::run_host(&config, &arguments).await,
-                Owner::Operator => safeyolo_proxy::operator_commands::run(&config, &arguments)
-                    .await
-                    .map(|()| 0),
-                Owner::Watch => safeyolo_proxy::coord_operator::watch(&config, &arguments[1..])
-                    .await
-                    .map(|()| 0),
+                Owner::Host => safeyolo_cli_commands::run_host(&config, &arguments).await,
+                Owner::Operator => {
+                    safeyolo_cli_commands::operator_commands::run(&config, &arguments)
+                        .await
+                        .map(|()| 0)
+                }
+                Owner::Watch => {
+                    safeyolo_cli_commands::coord_operator::watch(&config, &arguments[1..])
+                        .await
+                        .map(|()| 0)
+                }
                 _ => unreachable!(),
             };
             let code = match result {
@@ -506,14 +510,14 @@ async fn run() -> Result<(), Error> {
         Owner::Jobs => {
             exit_status(safeyolo_proxy::jobs::command(&config, &text_args()?[1..]).await?)
         }
-        Owner::Demo => safeyolo_proxy::demo::run(&config, &text_args()?[1..]).await,
+        Owner::Demo => safeyolo_cli_commands::demo::run(&config, &text_args()?[1..]).await,
         Owner::Lab => exit_status(safeyolo_proxy::lab::run(config, &text_args()?[1..]).await?),
         Owner::Factory => safeyolo_proxy::factory::run(&config, &text_args()?[1..]).await,
         Owner::Dispatch => safeyolo_proxy::dispatch::run(&text_args()?[1..]),
         Owner::Credentials => credential_commands::credentials(&config, &text_args()?[1..]).await,
         Owner::Services => credential_commands::services(&config, &text_args()?[1..]).await,
         Owner::Context => context_command(&text_args()?[1..]).await,
-        Owner::Coord => safeyolo_proxy::coord_rooms::run(&config, &text_args()?[1..]).await,
+        Owner::Coord => safeyolo_cli_commands::run_coord(&config, &text_args()?[1..]).await,
         Owner::Signals => {
             safeyolo_proxy::signals::command(&policy_directory(&config)?, &text_args()?[1..]).await
         }
@@ -568,7 +572,7 @@ async fn builtin(
             if safeyolo_proxy::operator_output::json_requested() {
                 println!("{}", serde_json::to_string_pretty(&result)?);
             } else {
-                safeyolo_proxy::operator_commands::show_policy_assessment(&result);
+                safeyolo_proxy::operator_views::show_policy_assessment(&result);
             }
             Ok(())
         }
@@ -584,7 +588,7 @@ async fn builtin(
             if safeyolo_proxy::operator_output::json_requested() {
                 println!("{}", serde_json::to_string_pretty(&result)?);
             } else {
-                safeyolo_proxy::operator_commands::show_policy_assessment(&result["assessment"]);
+                safeyolo_proxy::operator_views::show_policy_assessment(&result["assessment"]);
                 println!(
                     "Restore prepared: {}. Inspect and decide through safeyolo approvals.",
                     result["approval_id"]
@@ -690,7 +694,6 @@ fn main() {
 #[tokio::main]
 async fn operator_main() {
     safeyolo_operator_output::install();
-    safeyolo_host::install();
     if let Err(error) = run().await {
         if error
             .downcast_ref::<std::io::Error>()

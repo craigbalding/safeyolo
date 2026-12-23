@@ -5,7 +5,7 @@ pub(crate) mod authority;
 pub(crate) mod diagnostics;
 pub(crate) mod events;
 pub(crate) mod grants;
-pub(crate) mod operations;
+pub mod operations;
 pub(crate) use operations::Request;
 
 use crate::{Error, RuntimeState, policy::Policy};

@@ -1,5 +1,52 @@
 use super::*;
 
+#[tokio::test]
+async fn lifecycle_commands_keep_readable_policy_and_refuse_invalid_writes() {
+    let root = work_fixture();
+    std::fs::create_dir_all(root.path().join("agents/worker")).unwrap();
+    let path = root.path().join("policy.toml");
+    std::fs::write(&path, "# Operator policy\nbudget = 18446744073709551615\n\n# Worker settings\n[agents.worker]\nagent_id='worker'\n# Worker cutoff\nlifecycle = { mode='on_demand', stop_after_seconds=30 }\n").unwrap();
+    let input = root.path().join("lifecycle.json");
+    std::fs::write(&input, r#"{"mode":"on_demand","stop_after_seconds":40}"#).unwrap();
+    host_platform::in_instance(root.path().to_owned(), async {
+        for (operation, paused) in [("configure", false), ("pause", true), ("resume", false)] {
+            command(
+                "worker",
+                operation,
+                (operation == "configure").then(|| input.to_str().unwrap()),
+            )
+            .await
+            .unwrap();
+            let saved = std::fs::read_to_string(&path).unwrap();
+            for expected in [
+                "# Operator policy",
+                "# Worker settings",
+                "# Worker cutoff",
+                "[agents.worker.lifecycle]",
+            ] {
+                assert!(saved.contains(expected), "{saved}");
+            }
+            assert!(!saved.contains("lifecycle = {"), "{saved}");
+            let value = crate::policy::parse_toml_document(&saved).unwrap();
+            assert_eq!(value["budget"].as_u64(), Some(u64::MAX));
+            assert_eq!(value["agents"]["worker"]["lifecycle"]["paused"], paused);
+            assert_eq!(
+                value["agents"]["worker"]["lifecycle"]["stop_after_seconds"],
+                40
+            );
+        }
+        let saved = std::fs::read(&path).unwrap();
+        std::fs::write(&input, r#"{"mode":"on_demand","stop_after_seconds":0}"#).unwrap();
+        assert!(
+            command("worker", "configure", input.to_str())
+                .await
+                .is_err()
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+    })
+    .await;
+}
+
 fn runtime(root: &Path) -> RuntimeState {
     std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
         crate::Runtime::new(

@@ -45,7 +45,7 @@ pub(crate) fn recipient_cursor(agent: &host_agents::Agent, room: &str) -> Value 
     result
 }
 
-pub(crate) const HELP: &str = crate::cli_spec::usage::AGENT_WATCH;
+pub const HELP: &str = crate::cli_spec::usage::AGENT_WATCH;
 
 fn failure(error: &Error) -> &'static str {
     match error.downcast_ref::<std::io::Error>().map(|e| e.kind()) {
@@ -56,7 +56,7 @@ fn failure(error: &Error) -> &'static str {
     }
 }
 
-pub(crate) struct Activity {
+pub struct Activity {
     agent: host_agents::Agent,
     config_path: PathBuf,
     state_path: PathBuf,
@@ -66,7 +66,7 @@ pub(crate) struct Activity {
 }
 
 impl Activity {
-    pub(crate) fn open(agent: host_agents::Agent) -> Result<Self, Error> {
+    pub fn open(agent: host_agents::Agent) -> Result<Self, Error> {
         let (config_path, state_path, _) =
             coord_supervisor::host::paths(&host_platform::config_dir(), &agent.name);
         let config = coord_supervisor::Config::load(&config_path).map_err(|error| {
@@ -92,22 +92,22 @@ impl Activity {
         })
     }
 
-    pub(crate) fn room(&self) -> &str {
+    pub fn room(&self) -> &str {
         &self.room
     }
 
-    pub(crate) fn agent_id(&self) -> &str {
+    pub fn agent_id(&self) -> &str {
         &self.agent.id
     }
 
-    pub(crate) fn label(&self) -> String {
+    pub fn label(&self) -> String {
         format!(
             "agent={} room={}; read-only; Ctrl-C detaches",
             self.agent.name, self.room
         )
     }
 
-    pub(crate) fn observe(&mut self) -> Vec<String> {
+    pub fn observe(&mut self) -> Vec<String> {
         let lines = self
             .snapshot()
             .unwrap_or_else(|error| vec![error.to_string()]);

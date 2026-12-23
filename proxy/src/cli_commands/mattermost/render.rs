@@ -1,8 +1,8 @@
 //! Fixed semantic schema and inert CommonMark projection. Sender text never
 //! supplies the canonical footer or an action integration.
 use super::config::{Actions, coord_id};
-use crate::Error;
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag, TagEnd};
+use safeyolo_proxy::Error;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -146,7 +146,7 @@ pub(super) fn line(value: &str, maximum: usize) -> String {
         format!(
             "{}… [truncated; sha256 {}]",
             prefix(value, maximum.saturating_sub(80)),
-            &crate::coord_setup::sha256(value.as_bytes())[..16]
+            &safeyolo_proxy::coord_setup::sha256(value.as_bytes())[..16]
         )
     } else {
         value.to_owned()
@@ -322,7 +322,7 @@ pub(super) fn markdown(body: &str, maximum: usize) -> String {
         let ticks = "~~~";
         output = format!(
             "{ticks}\n{text}\n{ticks}\n\n[truncated; sha256 {}]",
-            &crate::coord_setup::sha256(body.as_bytes())[..16]
+            &safeyolo_proxy::coord_setup::sha256(body.as_bytes())[..16]
         );
     }
     if claim_regex().is_match(&visible(&Parser::new(&output).collect::<Vec<_>>())) {

@@ -696,42 +696,6 @@ async fn get_baseline(policy: Option<&Policy>, path: Option<&Path>) -> Outcome {
     }
 }
 
-pub(crate) fn json_toml_value(value: &Value) -> std::result::Result<toml_edit::Value, ()> {
-    Ok(match value {
-        Value::String(value) => toml_edit::Value::from(value.clone()),
-        Value::Bool(value) => toml_edit::Value::from(*value),
-        Value::Number(value) if value.is_i64() => toml_edit::Value::from(value.as_i64().ok_or(())?),
-        Value::Number(value) if value.is_u64() => {
-            toml_edit::Value::from(i64::try_from(value.as_u64().ok_or(())?).map_err(|_| ())?)
-        }
-        Value::Number(value) => toml_edit::Value::from(value.as_f64().ok_or(())?),
-        Value::Array(values) => {
-            let mut array = toml_edit::Array::new();
-            for value in values {
-                array.push(json_toml_value(value)?);
-            }
-            toml_edit::Value::Array(array)
-        }
-        Value::Object(values) => {
-            let mut table = toml_edit::InlineTable::new();
-            for (key, value) in values {
-                table.insert(key.clone(), json_toml_value(value)?);
-            }
-            toml_edit::Value::InlineTable(table)
-        }
-        Value::Null => return Err(()),
-    })
-}
-
-fn json_toml_document(value: &Value) -> std::result::Result<toml_edit::DocumentMut, ()> {
-    let object = value.as_object().ok_or(())?;
-    let mut document = toml_edit::DocumentMut::new();
-    for (key, value) in object {
-        document.insert(key, toml_edit::Item::Value(json_toml_value(value)?));
-    }
-    Ok(document)
-}
-
 enum ParsedBody {
     Absent,
     Value(Json),
@@ -2696,27 +2660,36 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             Ok(path) => path,
             Err(outcome) => return Ok(*outcome),
         };
-        let document = match json_toml_document(&policy_data) {
-            Ok(document) => document,
-            Err(()) => return Ok(policy_error("policy contains a TOML-incompatible value")),
-        };
-        let candidate = match Policy::parse(&document.to_string(), crate::policy::Format::Toml) {
-            Ok(policy) => policy,
-            Err(error) => return Ok(policy_error(error)),
-        };
-        let permission_count = candidate.baseline_permissions_count().unwrap_or(0);
-        let saved = crate::approvals::update_policy(
+        let permission_count = match crate::approvals::update_policy(
             path,
             false,
-            |current, _| {
-                *current = document;
-                Ok(())
+            |current, context| {
+                crate::policy::toml_format::merge_json_into_document(
+                    current,
+                    &policy_data,
+                    context,
+                )
+                .map_err(|()| {
+                    crate::approvals::invalid("policy contains a TOML-incompatible value")
+                })?;
+                let rendered =
+                    crate::policy::restore_large_toml_integers(&current.to_string(), context);
+                let candidate = Policy::native_source(
+                    &rendered,
+                    path,
+                    policy
+                        .and_then(Policy::gateway)
+                        .and_then(|gateway| gateway.registry()),
+                    crate::policy::current_time_ms(),
+                )
+                .map_err(|error| crate::approvals::invalid(error.to_string()))?;
+                Ok(candidate.baseline_permissions_count().unwrap_or(0))
             },
             |_| Ok(()),
-        );
-        if let Err(error) = saved {
-            return Ok(policy_error(error));
-        }
+        ) {
+            Ok(count) => count,
+            Err(error) => return Ok(policy_error(error)),
+        };
         let mut outcome = response(
             StatusCode::OK,
             json!({"status":"updated","permission_count":permission_count,"message":"Baseline policy updated"}),

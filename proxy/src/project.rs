@@ -916,7 +916,7 @@ pub async fn run(config: &Path, args: &[String]) -> Result<i32, Error> {
         if let Some(authority) = view.get("current_authority") {
             println!("{}", crate::operator_output::text(authority));
         }
-        crate::operator_commands::show_policy_assessment(&view["assessment"]);
+        crate::operator_views::show_policy_assessment(&view["assessment"]);
         if view["status"] == "pending" {
             println!(
                 "Adopt with: {} project adopt {}. Reject or defer through approvals.",

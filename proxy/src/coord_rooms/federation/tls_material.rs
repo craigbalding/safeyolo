@@ -4,7 +4,7 @@ use rustls::client::danger::ServerCertVerifier;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use std::sync::Arc;
 
-pub(crate) fn certificates(path: &Path) -> Result<Vec<CertificateDer<'static>>, Error> {
+pub fn certificates(path: &Path) -> Result<Vec<CertificateDer<'static>>, Error> {
     let certs =
         CertificateDer::pem_reader_iter(fs::File::open(path)?).collect::<Result<Vec<_>, _>>()?;
     if certs.is_empty() {
@@ -13,7 +13,7 @@ pub(crate) fn certificates(path: &Path) -> Result<Vec<CertificateDer<'static>>, 
     Ok(certs)
 }
 
-pub(crate) fn same_public_key(first: &[u8], second: &[u8]) -> bool {
+pub fn same_public_key(first: &[u8], second: &[u8]) -> bool {
     match (
         x509_parser::parse_x509_certificate(first),
         x509_parser::parse_x509_certificate(second),
@@ -23,7 +23,7 @@ pub(crate) fn same_public_key(first: &[u8], second: &[u8]) -> bool {
     }
 }
 
-pub(crate) fn roots(path: &Path) -> Result<rustls::RootCertStore, Error> {
+pub fn roots(path: &Path) -> Result<rustls::RootCertStore, Error> {
     let mut roots = rustls::RootCertStore::empty();
     for cert in certificates(path)? {
         roots.add(cert)?;
@@ -31,7 +31,7 @@ pub(crate) fn roots(path: &Path) -> Result<rustls::RootCertStore, Error> {
     Ok(roots)
 }
 
-pub(crate) fn trust_hash(path: &Path) -> Result<String, Error> {
+pub fn trust_hash(path: &Path) -> Result<String, Error> {
     let mut certs: Vec<_> = certificates(path)?
         .into_iter()
         .map(|cert| cert.to_vec())
@@ -41,7 +41,7 @@ pub(crate) fn trust_hash(path: &Path) -> Result<String, Error> {
     Ok(hash(&serde_json::to_vec(&certs)?))
 }
 
-pub(crate) fn client_config(ca: &Path) -> Result<rustls::ClientConfig, Error> {
+pub fn client_config(ca: &Path) -> Result<rustls::ClientConfig, Error> {
     Ok(rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),
     ))
@@ -50,12 +50,7 @@ pub(crate) fn client_config(ca: &Path) -> Result<rustls::ClientConfig, Error> {
     .with_no_client_auth())
 }
 
-pub(crate) fn validate(
-    cert: &Path,
-    key: &Path,
-    ca: &Path,
-    names: &[String],
-) -> Result<Value, Error> {
+pub fn validate(cert: &Path, key: &Path, ca: &Path, names: &[String]) -> Result<Value, Error> {
     if names.is_empty() {
         return Err("broker TLS needs at least one endpoint name".into());
     }

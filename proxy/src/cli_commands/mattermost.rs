@@ -9,11 +9,11 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use crate::{Error, agent_api::coord::OperatorCoord};
 use config::{Config, Room, coord_id, hex64, mm_id};
 use recovery::{Failure, Kind, SyncStatus, blocked};
 use render::{OPERATOR_SCHEMA, PROJECTION_SCHEMA};
 use rusqlite::params;
+use safeyolo_proxy::{Error, agent_api::coord::OperatorCoord};
 use serde_json::{Value, json};
 use state::{State, now};
 use std::{
@@ -26,7 +26,7 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-pub const HELP: &str = crate::cli_spec::usage::COORD_MATTERMOST;
+pub const HELP: &str = safeyolo_proxy::cli_spec::usage::COORD_MATTERMOST;
 
 struct Api {
     base: String,
@@ -42,7 +42,7 @@ impl Api {
         // Never display a remote response body or transport error containing a
         // request/header. The credential is neither in URLs nor diagnostics.
         let write = method != hyper::Method::GET;
-        crate::native_client::https_json(
+        safeyolo_proxy::native_client::https_json(
             &format!("{}/api/v4{path}", self.base),
             &self.token,
             method,
@@ -362,7 +362,7 @@ impl Adapter {
                         "uncertain Mattermost projection remains pending; no automatic retry",
                     ));
                 }
-                let key = crate::coord_setup::sha256(
+                let key = safeyolo_proxy::coord_setup::sha256(
                     format!("{}\0{}\0{msg}", self.config.id, room.name).as_bytes(),
                 );
 
@@ -406,7 +406,7 @@ impl Adapter {
                     let token = Zeroizing::new(
                         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes),
                     );
-                    self.execute("INSERT INTO action_capability(capability_hash,coord_msg_id,coord_room,channel_id,projection_key,adapter_id,allowed_actions,status,expires_at) VALUES (?1,?2,?3,?4,?5,?6,?7,'issued',?8)",params![crate::coord_setup::sha256(token.as_bytes()),msg,room.name,room.channel,key,self.config.id,serde_json::to_string(&request.allowed_actions)?,now().saturating_add(actions.ttl*1000)])?;
+                    self.execute("INSERT INTO action_capability(capability_hash,coord_msg_id,coord_room,channel_id,projection_key,adapter_id,allowed_actions,status,expires_at) VALUES (?1,?2,?3,?4,?5,?6,?7,'issued',?8)",params![safeyolo_proxy::coord_setup::sha256(token.as_bytes()),msg,room.name,room.channel,key,self.config.id,serde_json::to_string(&request.allowed_actions)?,now().saturating_add(actions.ttl*1000)])?;
                     capability = Some(token);
                 }
                 let mut props = json!({"safeyolo_coord":{"schema":PROJECTION_SCHEMA,"adapter_id":self.config.id,"projection_key":key,"coord_room":room.name,"coord_msg_id":msg},"attachments":[]});
@@ -758,8 +758,9 @@ impl Adapter {
                 json!("room"),
             )
             .await;
-        let hash =
-            crate::coord_setup::sha256(context["capability"].as_str().unwrap_or("").as_bytes());
+        let hash = safeyolo_proxy::coord_setup::sha256(
+            context["capability"].as_str().unwrap_or("").as_bytes(),
+        );
         let completed = match sent {
             Ok(result) => {
                 accepted_id(&result).and_then(|msg| self.state(|s| s.finish_action(&hash, msg)))

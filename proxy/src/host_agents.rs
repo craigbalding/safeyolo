@@ -39,7 +39,7 @@ pub struct Agent {
     pub name: String,
     #[serde(rename(deserialize = "agent_id"))]
     pub id: String,
-    pub(crate) folder: Option<String>,
+    pub folder: Option<String>,
     pub(crate) launcher: Option<String>,
     pub(crate) host_script: Option<String>,
     pub(crate) authentication: Option<String>,
@@ -873,7 +873,7 @@ fn list_from(path: &Path) -> Result<Vec<Agent>, Error> {
 }
 
 /// An operation must not choose between names sharing a durable identity.
-pub(crate) fn by_id<'a>(agents: &'a [Agent], id: &str) -> Result<Option<&'a Agent>, Error> {
+pub fn by_id<'a>(agents: &'a [Agent], id: &str) -> Result<Option<&'a Agent>, Error> {
     let mut matching = agents.iter().filter(|agent| agent.id == id);
     let selected = matching.next();
     if let (Some(selected), Some(other)) = (selected, matching.next()) {

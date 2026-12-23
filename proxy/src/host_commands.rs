@@ -16,16 +16,6 @@ use std::{
 #[cfg(any(target_os = "macos", test))]
 use tokio::io::AsyncReadExt;
 
-type DoctorFuture<'a> =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Result<i32, Error>> + Send + 'a>>;
-pub type DoctorHandler = for<'a> fn(&'a Path, &'a [String]) -> DoctorFuture<'a>;
-
-static DOCTOR_HANDLER: std::sync::OnceLock<DoctorHandler> = std::sync::OnceLock::new();
-
-pub fn install_doctor_handler(handler: DoctorHandler) {
-    let _ = DOCTOR_HANDLER.set(handler);
-}
-
 pub fn normalize_config_path(config: &Path) -> Result<PathBuf, Error> {
     let parent = config
         .parent()
@@ -703,6 +693,10 @@ pub fn print(value: &Value) -> Result<(), Error> {
     }
     Ok(())
 }
+pub fn resolve_agent(name: &str) -> Result<host_agents::Agent, Error> {
+    agent(name)
+}
+
 fn agent(name: &str) -> Result<host_agents::Agent, Error> {
     let agents = host_agents::list()?;
     let selected = agents
@@ -1050,7 +1044,7 @@ pub(crate) async fn shell_banner(path: &Path) -> Result<(), Error> {
     })?
 }
 
-pub(crate) fn diagnostic_commands(agent: Option<&str>) -> Value {
+pub fn diagnostic_commands(agent: Option<&str>) -> Value {
     let Ok(prefix) = host_lifecycle::current_instance_command() else {
         return json!({"available":false,"reason":"The current installed executable could not be identified; diagnostic commands cannot be qualified.","next_action":"Use the known installed CLI and configuration for this instance to inspect agent diagnostics, doctor or diagnose."});
     };
@@ -1071,7 +1065,7 @@ pub(crate) fn diagnostic_commands(agent: Option<&str>) -> Value {
 #[cfg(target_os = "linux")]
 pub mod guest_relay;
 
-pub(crate) async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Error> {
+pub async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Error> {
     let mut observed = Box::pin(host_lifecycle::runtime(agent)).await?;
     observed["retained_incidents"] = crate::vm_incidents::owner_list(agent)
         .unwrap_or_else(|error| json!({"status":"unavailable","error":error.to_string()}));
@@ -1381,12 +1375,6 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             stop_services(force).await?;
             print(&output)?;
         }
-        [command, options @ ..] if command == "doctor" => {
-            let handler = DOCTOR_HANDLER
-                .get()
-                .ok_or("doctor command requires safeyolo-host to be installed")?;
-            return handler(&host_platform::config_path(), options).await;
-        }
         [command] if command == "status" => {
             let agents = host_lifecycle::operate("list", None).await.map_err(|error|
                 format!("Cannot read agent inventory for instance {} (configuration {}): {error}. Inspect this path or select the installed instance with --instance-dir PATH; no service was changed", root.display(), host_platform::config_path().display()))?;
@@ -1427,12 +1415,7 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             if rest.is_empty() || rest == ["--help"] {
                 println!("{}", crate::agent_watch::HELP);
             } else {
-                crate::coord_operator::watch_agent(
-                    &host_platform::config_path(),
-                    agent(&rest[0])?,
-                    &rest[1..],
-                )
-                .await?;
+                return Err("interactive agent watch is provided by safeyolo-cli-commands".into());
             }
         }
         [kind, operation, name, operand]

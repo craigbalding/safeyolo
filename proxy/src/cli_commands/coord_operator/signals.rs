@@ -1,6 +1,6 @@
 //! Current pending work uses canonical APIs; historical metadata resolves exact revisions.
-use crate::{Error, coord_timeline::visible, native_client};
 use hyper::Method;
+use safeyolo_proxy::{Error, coord_timeline::visible, native_client};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -56,7 +56,7 @@ async fn exact(config: &Path, expected: &Value) -> Result<Value, Error> {
     let room = expected["room_id"]
         .as_str()
         .ok_or("signal metadata has no room")?;
-    let encode = crate::coord_tools::segment;
+    let encode = safeyolo_proxy::coord_tools::segment;
     let value = native_client::admin(
         config,
         &format!(
@@ -113,22 +113,7 @@ async fn changed_revisions(
     Ok(values)
 }
 
-pub(crate) fn json_text(value: &Value) -> Result<String, Error> {
-    let mut output = String::new();
-    // Keep JSON lossless while preventing terminal and direction controls
-    // from acting on the display. serde_json already escapes ASCII controls.
-    for character in serde_json::to_string(value)?.chars() {
-        if character.is_control()
-            || matches!(character, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        {
-            output.push_str(&format!("\\u{:04x}", character as u32));
-        } else {
-            output.push(character);
-        }
-    }
-    output.push('\n');
-    Ok(output)
-}
+pub(crate) use safeyolo_proxy::operator_views::json_text;
 
 fn render(value: &Value, json: bool, pending: bool) -> Result<String, Error> {
     if json {
@@ -180,7 +165,7 @@ pub(super) async fn audit_revision(
 pub(super) async fn watch(config: &Path, args: &[String]) -> Result<(), Error> {
     let mut once = false;
     let mut no_follow = false;
-    let mut json = crate::operator_output::json_requested();
+    let mut json = safeyolo_proxy::operator_output::json_requested();
     let mut json_flag = false;
     let mut source = None;
     let mut no_interactive = false;
@@ -200,7 +185,7 @@ pub(super) async fn watch(config: &Path, args: &[String]) -> Result<(), Error> {
             "--jsonl" if source.is_none() => {
                 source = Some(args.next().ok_or("--jsonl requires FILE")?.clone())
             }
-            _ => return Err(crate::cli_spec::usage::WATCH.into()),
+            _ => return Err(safeyolo_proxy::cli_spec::usage::WATCH.into()),
         }
     }
     if let Some(source) = source {
@@ -237,12 +222,14 @@ pub(super) async fn watch(config: &Path, args: &[String]) -> Result<(), Error> {
         && std::io::stdin().is_terminal()
         && std::io::stdout().is_terminal();
     if !interactive && !json && !no_interactive && !once && !no_follow {
-        return Err(crate::cli_spec::UsageError(crate::cli_spec::template(
-            "watch",
-            "nonterminal",
-            &[],
-        ))
-        .into());
+        return Err(
+            safeyolo_proxy::cli_spec::UsageError(safeyolo_proxy::cli_spec::template(
+                "watch",
+                "nonterminal",
+                &[],
+            ))
+            .into(),
+        );
     }
     if no_follow && !once {
         if interactive {
@@ -250,7 +237,7 @@ pub(super) async fn watch(config: &Path, args: &[String]) -> Result<(), Error> {
         }
         if json {
             let approvals = approval_snapshot(config).await?;
-            return crate::operator_output::json(
+            return safeyolo_proxy::operator_output::json(
                 &json!({"pending_approvals": approvals.into_values().collect::<Vec<_>>()}),
             );
         }
@@ -261,7 +248,10 @@ pub(super) async fn watch(config: &Path, args: &[String]) -> Result<(), Error> {
         if !json {
             let approvals = approval_snapshot(config).await?;
             if approvals.is_empty() {
-                println!("{}", crate::cli_spec::template("watch", "empty", &[]));
+                println!(
+                    "{}",
+                    safeyolo_proxy::cli_spec::template("watch", "empty", &[])
+                );
             } else {
                 for approval in approvals.values() {
                     crate::operator_commands::show_approval(approval)?;
@@ -362,8 +352,8 @@ pub(crate) async fn follow(
                 emit(WatchUpdate::StreamRecovered("Operator stream recovered. Live events resumed. Earlier history is still unverified.".into()))?;
             }
             recorded_feed(&event, &mut log_unavailable, &mut history_gap, &mut emit)?;
-            let refresh = crate::operator_events::refreshes_pending(&event);
-            crate::credentials::wipe_json(&mut event);
+            let refresh = safeyolo_proxy::operator_events::refreshes_pending(&event);
+            safeyolo_proxy::credentials::wipe_json(&mut event);
             if refresh
                 && refresh_current(
                     config,
@@ -425,7 +415,7 @@ fn stream_unavailable(
     let changed = previous.is_none();
     emit(WatchUpdate::StreamUnavailable(
         changed.then(|| {
-            let command = crate::host_lifecycle::recovery_command().unwrap_or_else(|_| "safeyolo".to_owned());
+            let command = safeyolo_proxy::host_lifecycle::recovery_command().unwrap_or_else(|_| "safeyolo".to_owned());
             format!("{notice}\nWatch is retrying. Pending views may be stale. Check this instance in another terminal with {command} doctor.")
         }),
     ))?;
@@ -491,7 +481,7 @@ async fn refresh_signals(
     loop {
         let path = format!(
             "/admin/coord/signals?after={}&limit=100{}",
-            crate::coord_tools::segment(&after),
+            safeyolo_proxy::coord_tools::segment(&after),
             if request_total { "" } else { "&total=false" },
         );
         let page = match native_client::admin(

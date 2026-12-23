@@ -50,7 +50,7 @@ fn mapping_ready(status: &Value, port: u16, target: &str) -> bool {
     })
 }
 
-pub(crate) async fn tailscale_json(args: &[&str]) -> Result<Value, Error> {
+pub async fn tailscale_json(args: &[&str]) -> Result<Value, Error> {
     let output = tokio::time::timeout(
         Duration::from_secs(8),
         Command::new("tailscale")

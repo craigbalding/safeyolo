@@ -1,6 +1,6 @@
 //! Human verification and original-receipt recovery using the existing owners.
 use super::*;
-use crate::coord_tools::Client;
+use safeyolo_proxy::coord_tools::Client;
 
 pub(super) fn handles(options: &Options) -> bool {
     options.positional.first().is_some_and(|command| {
@@ -41,7 +41,7 @@ async fn verify(
     let arguments: Vec<_> = std::iter::once("check".to_owned())
         .chain(options.home.iter().cloned())
         .collect();
-    let connection = crate::coord_rooms::federation::run(root, &arguments).await;
+    let connection = safeyolo_proxy::coord_rooms::federation::run(root, &arguments).await;
     let mut view = json!({"source_root":root,"support":selected_agent(root, options.agent.as_deref().unwrap())?,"home":options.home,
         "verified":false,"checked_at":time::OffsetDateTime::now_utc().unix_timestamp(),"target":target,"grant":grant_name,
         "model_health":"unverified","connection":match connection {Ok(value)=>value,Err(error)=>unavailable(&error,"On the selected source, inspect configure connection → verify; restore the named owner and route.")}});
@@ -98,7 +98,7 @@ async fn verify(
                     && receipt["instance_id"] == grants["instance_id"]
             );
             view["inspection"] = receipt["result"].clone();
-            view["receipt"] = crate::peer_support::operations::receipts::summary(&receipt);
+            view["receipt"] = safeyolo_proxy::peer_support::operations::receipts::summary(&receipt);
         }
         Err(error) => {
             view["inspection"] = unavailable(
@@ -134,7 +134,7 @@ async fn notices(root: &Path, options: &Options) -> Result<Value, Error> {
         }
         let id = edge["attention_id"]
             .as_str()
-            .filter(|id| crate::coord_tools::attention_id(id))
+            .filter(|id| safeyolo_proxy::coord_tools::attention_id(id))
             .ok_or("invalid notice identity")?;
         let resolved = client
             .get(&format!(
@@ -161,14 +161,14 @@ pub(super) async fn run(root: &Path, options: &Options) -> Result<(), Error> {
         ["notices"] => notices(root, options).await?,
         ["result", id] => {
             let receipt = client(root, options)?.call("read_support_operation", &json!({"operation_id":id})).await?;
-            let mut value = json!({"receipt":crate::peer_support::operations::receipts::summary(&receipt),"output_included":options.output});
+            let mut value = json!({"receipt":safeyolo_proxy::peer_support::operations::receipts::summary(&receipt),"output_included":options.output});
             if options.output { value["recorded_result"] = receipt["result"].clone(); }
             value
         }
         ["receipts"] => admin(root, "/admin/support-operations/list", Method::POST, json!({"limit":options.lines,"target_id":options.agent.as_deref().map(|name| selected_agent(root,name)).transpose()?.map(|agent| agent["agent_id"].clone())})).await?,
         [command @ ("receipt" | "recover"), id] => admin(root, "/admin/support-operations/read", Method::POST,
             json!({"operation_id":id,"initiator":options.initiator,"include_output":options.output,"current":*command=="recover"})).await?,
-        _ => return Err(crate::cli_spec::usage::SUPPORT.into()),
+        _ => return Err(safeyolo_proxy::cli_spec::usage::SUPPORT.into()),
     };
     if options.json {
         print_json(&value)?;

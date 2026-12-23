@@ -116,7 +116,7 @@ impl CoordCleanup {
     }
 }
 
-pub(crate) struct CoordOwner {
+pub struct CoordOwner {
     data_dir: PathBuf,
     explicit_directory: bool,
     nats: tokio::sync::Mutex<Option<async_nats::Client>>,
@@ -189,11 +189,11 @@ pub struct CoordClient {
 }
 
 impl CoordClient {
-    pub(crate) fn new(policy_file: Option<PathBuf>, directory: Option<PathBuf>) -> Self {
+    pub fn new(policy_file: Option<PathBuf>, directory: Option<PathBuf>) -> Self {
         Self::with_owner(Arc::new(CoordOwner::new(directory)), policy_file)
     }
 
-    pub(crate) fn with_owner(owner: Arc<CoordOwner>, policy_file: Option<PathBuf>) -> Self {
+    pub fn with_owner(owner: Arc<CoordOwner>, policy_file: Option<PathBuf>) -> Self {
         let provider_directory = policy_file
             .as_ref()
             .and_then(|p| p.parent())
@@ -241,19 +241,16 @@ impl CoordClient {
             .transpose()
     }
 
-    pub(crate) fn owner(&self) -> Arc<CoordOwner> {
+    pub fn owner(&self) -> Arc<CoordOwner> {
         self.owner.clone()
     }
 
-    pub(crate) fn with_collaboration_config(
-        mut self,
-        config: crate::config::CollaborationConfig,
-    ) -> Self {
+    pub fn with_collaboration_config(mut self, config: crate::config::CollaborationConfig) -> Self {
         self.collaboration_config = config;
         self
     }
 
-    pub(crate) fn work_caller_current(&self, policy: &crate::policy::Policy) -> bool {
+    pub fn work_caller_current(&self, policy: &crate::policy::Policy) -> bool {
         match self.request_run.as_deref() {
             None => true,
             Some(SourceRun::Local { run, root }) => {
@@ -292,7 +289,7 @@ impl CoordClient {
         Ok(())
     }
 
-    pub(crate) fn with_instance_root(mut self, root: Option<&Path>) -> Self {
+    pub fn with_instance_root(mut self, root: Option<&Path>) -> Self {
         if let Some(root) = root {
             self.instance_root = Some(root.to_path_buf());
             self.provider_directory = Some(root.join("coord-providers"));
@@ -379,7 +376,7 @@ impl CoordClient {
 
     /// Only the host approval path calls this operation. Use the existing
     /// private agent room, membership checks and transport-owned attribution.
-    pub(crate) async fn send_approval_notice(
+    pub async fn send_approval_notice(
         &self,
         agent: &str,
         agent_id: &str,
@@ -420,7 +417,7 @@ impl CoordClient {
         )
     }
 
-    pub(crate) async fn diagnostics(&self) -> Result<Value, crate::Error> {
+    pub async fn diagnostics(&self) -> Result<Value, crate::Error> {
         let mut diagnostics = outbox::diagnostics(&self.owner.data_dir.join("v0.db"))?;
         diagnostics["federation"] = self.owner.federation.diagnostics().await;
         // A connected TCP session can survive a suspended broker. Query JetStream
@@ -467,7 +464,7 @@ impl CoordClient {
         Ok(diagnostics)
     }
 
-    pub(crate) fn resource_queues(&self) -> Value {
+    pub fn resource_queues(&self) -> Value {
         let mut value = outbox::resource_queue(&self.owner.data_dir.join("v0.db"));
         let client = self.owner.nats.try_lock();
         if let Ok(client) = client
@@ -482,7 +479,7 @@ impl CoordClient {
         value
     }
 
-    pub(crate) async fn shutdown(&self) {
+    pub async fn shutdown(&self) {
         self.owner.cleanup.drain().await;
     }
 
@@ -1365,7 +1362,7 @@ fn valid_attention_id(value: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-pub(crate) fn valid_agent_id(value: &str) -> bool {
+pub fn valid_agent_id(value: &str) -> bool {
     safeyolo_host_executor::valid_agent_id(value)
 }
 
@@ -1831,7 +1828,7 @@ fn read_brief_revision(db: &Path, edge: &AttentionEdge) -> Result<Value, CoordEr
     .ok_or(CoordError::Data)
 }
 
-pub(crate) fn public_name_part(value: &str) -> bool {
+pub fn public_name_part(value: &str) -> bool {
     let bytes = value.as_bytes();
     !bytes.is_empty()
         && bytes.len() <= 64
@@ -1841,7 +1838,7 @@ pub(crate) fn public_name_part(value: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(byte))
 }
 
-pub(crate) fn valid_capability(value: &str) -> bool {
+pub fn valid_capability(value: &str) -> bool {
     let Some((provider, name)) = value.split_once(':') else {
         return false;
     };
@@ -3426,7 +3423,7 @@ enum Sender<'a> {
 
 /// Host-local access to the existing room store and publication owner. This
 /// client is never constructed by the agent routes or exposed as an API route.
-pub(crate) struct OperatorCoord {
+pub struct OperatorCoord {
     client: CoordClient,
 }
 
@@ -3434,7 +3431,7 @@ pub(crate) struct OperatorCoord {
 /// local operator can prepare or reconcile it; no agent API accepts this type.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct PreparedMessage {
+pub struct PreparedMessage {
     pub room_id: String,
     pub since_sequence: u64,
     pub envelope: Value,
@@ -3442,14 +3439,14 @@ pub(crate) struct PreparedMessage {
 }
 
 #[derive(Debug)]
-pub(crate) struct OperatorCoordError {
+pub struct OperatorCoordError {
     pub unavailable: bool,
     pub unknown: bool,
     detail: String,
 }
 
 impl OperatorCoordError {
-    pub(crate) fn display_error(detail: String) -> Self {
+    pub fn display_error(detail: String) -> Self {
         Self {
             unavailable: false,
             unknown: false,
@@ -3506,7 +3503,7 @@ pub(crate) async fn operator_state(
 }
 
 impl OperatorCoord {
-    pub(crate) async fn send_job_result(
+    pub async fn send_job_result(
         &self,
         room: &str,
         name: &str,
@@ -3525,7 +3522,7 @@ impl OperatorCoord {
             .await,
         )
     }
-    pub(crate) fn open(config: &Path) -> Result<Self, crate::Error> {
+    pub fn open(config: &Path) -> Result<Self, crate::Error> {
         let config = crate::native_config::read(config)?;
         Ok(Self {
             client: CoordClient::new(
@@ -3539,7 +3536,7 @@ impl OperatorCoord {
 
     /// Select a bounded retained tail without replaying the room transcript.
     /// The subsequent message read checks the current room grant again.
-    pub(crate) async fn history_end(&self, room: &str) -> Result<u64, crate::Error> {
+    pub async fn history_end(&self, room: &str) -> Result<u64, crate::Error> {
         let access = self
             .client
             .sender_access(room, Sender::Operator)
@@ -3559,7 +3556,7 @@ impl OperatorCoord {
         Ok(stream.info().await?.state.last_sequence)
     }
 
-    pub(crate) async fn send(
+    pub async fn send(
         &self,
         room: &str,
         body: &str,
@@ -3588,7 +3585,7 @@ impl OperatorCoord {
         )
     }
 
-    pub(crate) async fn prepare(
+    pub async fn prepare(
         &self,
         room: &str,
         body: &str,
@@ -3605,7 +3602,7 @@ impl OperatorCoord {
 
     /// Adopted host rules retain durable recipients. Resolve their current names
     /// for the ordinary send API, then verify that preparation selected those IDs.
-    pub(crate) async fn prepare_for_agent_ids(
+    pub async fn prepare_for_agent_ids(
         &self,
         room: &str,
         body: &str,
@@ -3643,7 +3640,7 @@ impl OperatorCoord {
         Ok(prepared)
     }
 
-    pub(crate) async fn publish_prepared(
+    pub async fn publish_prepared(
         &self,
         room: &str,
         prepared: &PreparedMessage,
@@ -3661,7 +3658,7 @@ impl OperatorCoord {
         )
     }
 
-    pub(crate) async fn find_prepared(
+    pub async fn find_prepared(
         &self,
         room: &str,
         prepared: &PreparedMessage,
@@ -3735,7 +3732,7 @@ impl OperatorCoord {
         Ok(found)
     }
 
-    pub(crate) async fn authorize_prepared(
+    pub async fn authorize_prepared(
         &self,
         room: &str,
         prepared: &PreparedMessage,
@@ -3753,7 +3750,7 @@ impl OperatorCoord {
         Ok(())
     }
 
-    pub(crate) async fn require_send_receive(&self, room: &str) -> Result<(), OperatorCoordError> {
+    pub async fn require_send_receive(&self, room: &str) -> Result<(), OperatorCoordError> {
         let access = self.client.sender_access(room, Sender::Operator).await
             .map_err(|error| OperatorCoordError {
                 unavailable: matches!(error, CoordError::Unavailable),
@@ -3771,7 +3768,7 @@ impl OperatorCoord {
         Ok(())
     }
 
-    pub(crate) async fn read(
+    pub async fn read(
         &self,
         room: &str,
         since: u64,
@@ -3818,7 +3815,7 @@ impl OperatorCoord {
         )
     }
 
-    pub(crate) async fn shutdown(&self) {
+    pub async fn shutdown(&self) {
         self.client.shutdown().await;
     }
 }

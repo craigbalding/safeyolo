@@ -10,26 +10,26 @@ license-file = "../../../LICENSE"
 path = "lib.rs"
 
 [dependencies]
-safeyolo-proxy-runtime = { path = "../../runtime" }
-safeyolo-guest-archive = { path = "../guest_acquisition", features = ["oci"] }
-safeyolo-audit-log = { path = "../audit" }
-safeyolo-coord-client = { path = "../../coord-client" }
-bytes = "1"
-futures-util = "0.3"
-hyper = { version = "1.11", default-features = false }
-libc = "0.2"
-ring = "0.17"
-rusqlite = { version = "=0.41.0", default-features = false, features = ["bundled"] }
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
-tempfile = "3"
-time = { version = "0.3", features = ["formatting", "parsing"] }
-tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
-uuid = { version = "1", features = ["v4"] }
-zeroize = "1"
-zstd = { version = "=0.14.3", default-features = false }
+safeyolo-proxy-runtime.workspace = true
+safeyolo-guest-archive = { workspace = true, features = ["oci"] }
+safeyolo-audit-log.workspace = true
+safeyolo-coord-client.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+hyper.workspace = true
+libc.workspace = true
+ring.workspace = true
+rusqlite.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+time.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+zstd.workspace = true
 
 [dev-dependencies]
-safeyolo-request-trace = { path = "../trace" }
-tokio = { version = "1", features = ["test-util"] }
+safeyolo-request-trace.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

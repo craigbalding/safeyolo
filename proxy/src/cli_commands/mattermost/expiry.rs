@@ -1,6 +1,6 @@
 use super::*;
-use crate::expiring_access::{ExpiringAccess, Extension};
 use hyper::Method;
+use safeyolo_proxy::expiring_access::{ExpiringAccess, Extension};
 use std::time::Duration;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
@@ -43,7 +43,7 @@ fn subject(item: &ExpiringAccess) -> String {
 
 impl Adapter {
     async fn expiring_access(&self) -> Result<Vec<ExpiringAccess>, Error> {
-        let reply = crate::native_client::admin(
+        let reply = safeyolo_proxy::native_client::admin(
             &self.native_config,
             ROUTE,
             Method::GET,
@@ -171,7 +171,7 @@ impl Adapter {
                 Uuid::new_v4().simple(),
                 Uuid::new_v4().simple()
             ));
-            let hash = crate::coord_setup::sha256(capability.as_bytes());
+            let hash = safeyolo_proxy::coord_setup::sha256(capability.as_bytes());
             let actions = self
                 .config
                 .actions
@@ -198,7 +198,7 @@ impl Adapter {
             );
             let mut props = json!({"safeyolo_expiry":{"key":hash}});
             if let Some(actions) = actions.filter(|_| extend_seconds > 0) {
-                let duration = crate::desktop_present::web::format_ttl(extend_seconds);
+                let duration = safeyolo_proxy::desktop_present::web::format_ttl(extend_seconds);
                 let mut explanation = format!(
                     "Extend the current expiry by {duration}, until {}.",
                     expiry_time(item_expiry.checked_add(i64::from(extend_seconds)))
@@ -276,7 +276,7 @@ impl Adapter {
         }) else {
             return invalid();
         };
-        let hash = crate::coord_setup::sha256(capability.as_bytes());
+        let hash = safeyolo_proxy::coord_setup::sha256(capability.as_bytes());
         let Ok(rows) = self.query(
             "SELECT * FROM expiry_warning WHERE capability_hash=?1 AND channel_id=?2 AND post_id=?3",
             params![hash,channel,post],
@@ -316,7 +316,7 @@ impl Adapter {
         else {
             return unavailable();
         };
-        let result = crate::native_client::admin(
+        let result = safeyolo_proxy::native_client::admin(
             &self.native_config,
             ROUTE,
             Method::POST,

@@ -4,26 +4,13 @@
 //! not compile or link `oci-client`, `reqwest`, or host-only CLI diagnostics
 //! and upgrade flows.
 
-use std::{ffi::OsString, path::Path, pin::Pin};
+use std::{ffi::OsString, path::Path};
 
 use safeyolo_proxy::Error;
 
 pub mod guest_acquire;
 #[path = "../host_doctor.rs"]
 pub mod host_doctor;
-
-/// Register the `safeyolo-host` doctor handler so interactive operator sessions
-/// running inside `safeyolo-proxy-runtime` can still invoke `doctor`.
-pub fn install() {
-    safeyolo_proxy::host_commands::install_doctor_handler(doctor_handler);
-}
-
-fn doctor_handler<'a>(
-    config: &'a Path,
-    options: &'a [String],
-) -> Pin<Box<dyn std::future::Future<Output = Result<i32, Error>> + Send + 'a>> {
-    Box::pin(host_doctor::run(config, options))
-}
 
 /// Dispatch `safeyolo` host commands, handling `doctor` here before delegating
 /// remaining host commands to `safeyolo_proxy::host_commands::run`.

@@ -1,10 +1,12 @@
 //! Optional, read-only narratives. Canonical room state is always displayed first.
-use crate::{Error, agent_api::coord::OperatorCoord, coord_rooms::room_status, coord_timeline};
+use safeyolo_proxy::{
+    Error, agent_api::coord::OperatorCoord, coord_rooms::room_status, coord_timeline,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, io::Read, path::Path, time::Duration};
 
-pub(crate) const HELP: &str = crate::cli_spec::usage::COORD_CATCH_UP;
+pub(crate) const HELP: &str = safeyolo_proxy::cli_spec::usage::COORD_CATCH_UP;
 const MAX_SUMMARY_BYTES: usize = 65536;
 const HISTORY_BYTES: usize = 256 * 1024;
 const MESSAGE_BYTES: usize = 4096;
@@ -222,11 +224,11 @@ fn summary(bytes: &[u8], state: &Value) -> Result<Summary, Error> {
 }
 
 async fn state(config: &Path, room: &str) -> Result<Value, Error> {
-    crate::native_client::admin(
+    safeyolo_proxy::native_client::admin(
         config,
         &format!(
             "/admin/coord/rooms/{}/state",
-            crate::coord_tools::segment(room)
+            safeyolo_proxy::coord_tools::segment(room)
         ),
         hyper::Method::GET,
         Value::Null,

@@ -237,6 +237,8 @@ jobs:
       trace_tests: ${{ steps.changes.outputs.trace_tests }}
       client_tests: ${{ steps.changes.outputs.client_tests }}
       dispatch_component_tests: ${{ steps.changes.outputs.dispatch_component_tests }}
+      cli_commands_tests: ${{ steps.changes.outputs.cli_commands_tests }}
+      host_component_tests: ${{ steps.changes.outputs.host_component_tests }}
       cli_tests: ${{ steps.changes.outputs.cli_tests }}
       host_tests: ${{ steps.changes.outputs.host_tests }}
       host_journey_tests: ${{ steps.changes.outputs.host_journey_tests }}
@@ -2613,11 +2615,15 @@ jobs:
         run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-circuits
 
       - name: Test the affected host component after a shared build
-        if: needs.native-changes.outputs.rust == 'true'
+        if: needs.native-changes.outputs.host_component_tests == 'true'
         run: |
           scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-guest-archive --features oci --all-targets -- -D warnings
           scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-host --all-targets -- -D warnings
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-guest-archive --features oci
           scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-host
+      - name: Test the affected CLI commands component after a shared build
+        if: needs.native-changes.outputs.cli_commands_tests == 'true'
+        run: scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-cli-commands
 
   focused-pr-cli-contracts:
     name: Native CLI and host contracts (Ubuntu)

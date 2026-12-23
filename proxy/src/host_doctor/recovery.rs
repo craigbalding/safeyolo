@@ -507,7 +507,7 @@ pub async fn run(path: &Path, options: &[String]) -> Result<i32, Error> {
             {
                 println!(
                     "  {}",
-                    safeyolo_proxy::operator_commands::publication_summary(item)
+                    safeyolo_proxy::operator_views::publication_summary(item)
                 );
             }
             if let (Some(stage), Some(category)) =
