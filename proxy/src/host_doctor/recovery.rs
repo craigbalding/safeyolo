@@ -1,7 +1,7 @@
 //! Only current host observations can offer a service action. Neither the
 //! symptom classifier nor a saved evidence file participates in this decision.
 use super::{evidence::evidence, *};
-use crate::{host_commands, host_lifecycle};
+use safeyolo_proxy::{host_commands, host_lifecycle};
 use std::{fs, io::IsTerminal, os::unix::fs::DirBuilderExt, path::PathBuf, time::Duration};
 
 pub(super) enum Action {
@@ -43,7 +43,7 @@ fn offer(owned: bool, failure: Option<AdminFailure>, responsive: Option<bool>) -
     Some(gate)
 }
 
-fn failure_kind(error: &Error, config: &crate::Config) -> Option<AdminFailure> {
+fn failure_kind(error: &Error, config: &safeyolo_proxy::Config) -> Option<AdminFailure> {
     config.admin_port?;
     if error
         .downcast_ref::<native_client::ApiError>()
@@ -73,16 +73,17 @@ fn failure_kind(error: &Error, config: &crate::Config) -> Option<AdminFailure> {
 // instance ID cannot identify the particular process answering Admin.
 pub(super) async fn admin_identity(
     path: &Path,
-    config: &crate::Config,
+    config: &safeyolo_proxy::Config,
     owned: Option<&Value>,
 ) -> Result<Value, (Option<AdminFailure>, String)> {
     use AdminFailure::*;
-    let marker = crate::guest_commands::read_state(&config.readiness_file).map_err(|_| {
-        (
-            Some(InvalidReadiness),
-            "Cannot read proxy readiness.".to_owned(),
-        )
-    })?;
+    let marker =
+        safeyolo_proxy::guest_commands::read_state(&config.readiness_file).map_err(|_| {
+            (
+                Some(InvalidReadiness),
+                "Cannot read proxy readiness.".to_owned(),
+            )
+        })?;
     if let Some(marker) = &marker {
         if marker["ready"] != true
             || marker["instance_id"].as_str().is_none_or(str::is_empty)
@@ -167,7 +168,7 @@ pub(super) fn row(report: &Value, name: Check) -> &Value {
 
 /// A local HTTP response, even a denial, rules out a completely stalled proxy.
 /// Never send a bearer token when Admin could not authenticate this instance.
-pub(super) async fn listener_health(config: &crate::Config) -> Value {
+pub(super) async fn listener_health(config: &safeyolo_proxy::Config) -> Value {
     let agents =
         futures_util::future::join_all(config.listeners.iter().map(|listener| async move {
             let reply = tokio::time::timeout(
@@ -297,7 +298,7 @@ pub(super) fn diagnose(
 fn capture(directory: &Path, report: &Value) -> Result<(), Error> {
     fs::DirBuilder::new().mode(0o700).create(directory).map_err(|error|
         format!("Cannot create {} ({error}). Choose a new directory with an existing writable parent.",display_path(directory)))?;
-    crate::guest_commands::write_json(&directory.join("before.json"), &evidence(report))?;
+    safeyolo_proxy::guest_commands::write_json(&directory.join("before.json"), &evidence(report))?;
     if !json_requested() {
         println!(
             "{}",
@@ -355,7 +356,7 @@ fn unchanged(path: &Path, inputs: &Inputs) -> Outcome {
 }
 
 async fn apply(path: &Path, action: &Action, inputs: &Inputs, force: bool) -> Outcome {
-    use crate::{host_lifecycle::service_process, host_platform};
+    use safeyolo_proxy::{host_lifecycle::service_process, host_platform};
     unchanged(path, inputs)?;
     let config = native_config::read(path).map_err(|e| (Failure::ConfigurationUnavailable, e))?;
     let owned = match action {
@@ -380,7 +381,8 @@ async fn apply(path: &Path, action: &Action, inputs: &Inputs, force: bool) -> Ou
             "Admin or listener evidence changed during review. No service was changed.".into(),
         ));
     }
-    crate::host_root::refuse_root("start the proxy").map_err(|e| (Failure::StartRefused, e))?;
+    safeyolo_proxy::host_root::refuse_root("start the proxy")
+        .map_err(|e| (Failure::StartRefused, e))?;
     let root = host_platform::config_dir();
     let _lock = host_platform::try_lock_host_state(&root.join("data/proxy-start.lock"))
         .map_err(|e| (Failure::LockUnavailable, e.into()))?;
@@ -410,7 +412,7 @@ async fn apply(path: &Path, action: &Action, inputs: &Inputs, force: bool) -> Ou
     }
     host_commands::launch_locked(
         &root,
-        crate::startup_timings::StartupTimings::new("launcher"),
+        safeyolo_proxy::startup_timings::StartupTimings::new("launcher"),
         !force,
     )
     .await
@@ -418,7 +420,7 @@ async fn apply(path: &Path, action: &Action, inputs: &Inputs, force: bool) -> Ou
     Ok(())
 }
 
-pub(crate) async fn run(path: &Path, options: &[String]) -> Result<i32, Error> {
+pub async fn run(path: &Path, options: &[String]) -> Result<i32, Error> {
     let mut recover = false;
     let mut directory = None;
     let mut symptom = None;
@@ -503,7 +505,10 @@ pub(crate) async fn run(path: &Path, options: &[String]) -> Result<i32, Error> {
                     .as_str()
                     .is_some_and(|id| id.starts_with("coord."))
             {
-                println!("  {}", crate::operator_views::publication_summary(item));
+                println!(
+                    "  {}",
+                    safeyolo_proxy::operator_views::publication_summary(item)
+                );
             }
             if let (Some(stage), Some(category)) =
                 (item["stage"].as_str(), item["category"].as_str())
@@ -557,7 +562,7 @@ pub(crate) async fn run(path: &Path, options: &[String]) -> Result<i32, Error> {
         result["evidence_directory"] = json!(dir);
     }
     if json_requested() {
-        crate::operator_output::json(&result)?;
+        safeyolo_proxy::operator_output::json(&result)?;
     }
     if !recover {
         return Ok(code);
@@ -581,7 +586,7 @@ async fn review(
     inputs: &Inputs,
 ) -> Result<i32, Error> {
     let dir = directory.clone().unwrap_or_else(|| {
-        crate::host_platform::config_dir()
+        safeyolo_proxy::host_platform::config_dir()
             .join("logs")
             .join(format!("doctor-{}", uuid::Uuid::new_v4()))
     });
@@ -595,7 +600,7 @@ async fn review(
                 ("path", &display_path(&dir)),
                 (
                     "instance",
-                    &display_path(&crate::host_platform::config_dir())
+                    &display_path(&safeyolo_proxy::host_platform::config_dir())
                 )
             ]
         )
@@ -648,7 +653,7 @@ async fn review(
         "proxy_and_admin_verified":verified, "failure_reason":failure,
         "graceful_shutdown_timed_out":timed_out, "force_confirmed":force_confirmed,
     });
-    crate::guest_commands::write_json(&dir.join("after.json"),&record)
+    safeyolo_proxy::guest_commands::write_json(&dir.join("after.json"),&record)
         .map_err(|error|format!("Recovery attempted. Cannot save the recheck ({error}). Inspect {command} doctor. Earlier evidence remains in {}.",display_path(&dir)))?;
     if force_confirmed == Some(false) {
         println!(

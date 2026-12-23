@@ -173,7 +173,7 @@ fn print_transfers(history: &Value) {
     }
 }
 
-pub(crate) fn observe(status: &Path, generation: Option<&str>) -> Value {
+pub fn observe(status: &Path, generation: Option<&str>) -> Value {
     let read = |slot: &str| {
         let Some(generation) = generation else {
             return json!({"state":"unknown_run"});

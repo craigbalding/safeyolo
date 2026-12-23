@@ -52,7 +52,7 @@ pub(crate) fn directory(root: &Path) -> Result<PathBuf, Error> {
 
 /// Exercise the prior writer on a private snapshot, keeping schema changes
 /// serialized with bootstrap until the caller has changed component selection.
-pub(crate) fn check_rollback_store(root: &Path, prior: &Path) -> Result<fs::File, Error> {
+pub fn check_rollback_store(root: &Path, prior: &Path) -> Result<fs::File, Error> {
     let data = directory(root)?;
     let lock = crate::host_platform::lock_host_state(&data.join("bootstrap.lock"))?;
     let store = data.join("v0.db");
@@ -345,7 +345,7 @@ async fn binary(root: &Path, supplied: Option<&Path>) -> Result<PathBuf, Error> 
     Ok(destination)
 }
 
-pub(crate) fn record(root: &Path) -> Result<Option<Value>, Error> {
+pub fn record(root: &Path) -> Result<Option<Value>, Error> {
     crate::guest_commands::read_state(&directory(root)?.join("nats/process.json"))
 }
 async fn monitor(port: u16) -> Result<Value, Error> {
@@ -419,7 +419,7 @@ async fn verified(root: &Path, value: &Value) -> Result<bool, Error> {
 
 // Only an explicit monitor response can refine a failed account query.
 // The pinned broker can retain JetStream configuration in /varz while disabled.
-pub(crate) async fn jetstream_disabled(root: &Path, saved: &Value) -> Option<bool> {
+pub async fn jetstream_disabled(root: &Path, saved: &Value) -> Option<bool> {
     if !verified(root, saved).await.ok()? {
         return None;
     }

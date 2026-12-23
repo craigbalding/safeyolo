@@ -1344,7 +1344,7 @@ def test_verifier_and_gateway_fixtures_select_their_required_jobs(history, paths
      {"circuit_tests", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "coord_policy_tests",
       "project_tests", "project_launch_tests", "project_coord_tests", "delegated_expiry_tests", "runtime_private_tests", "component_tests",
       "gateway_refresh_tests", "circuit_unit_tests", "inspection_tests", "audit_tests", "archive_tests", "boot_tests",
-      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests", "cli_commands_tests"}, ["focused-pr", "macos-pr"]),
+      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests", "cli_commands_tests", "host_component_tests"}, ["focused-pr", "macos-pr"]),
     (["proxy/src/circuits/config.rs", "unclassified-input"], None, []),
 ])
 def test_circuit_inputs_use_affected_proxy_checks(history, paths, expected, producers, event):
@@ -3544,10 +3544,10 @@ def test_resolved_lock_changes_keep_only_affected_component_consumers(history, e
     affected = {name for name in before if before[name] != after[name]}
     selected = run_native(root, base, event)
     if dependency == "ecdsa":
-        assert affected == {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-cli-commands"}
+        assert affected == {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-cli-commands", "safeyolo-host"}
         assert selected == dict.fromkeys(("policy", "policy_tests", "policy_matching_tests",
                                           "circuit_tests", "proxy_dependency_tests", "macos",
-                                          "cli_commands_tests", "component_tests"), "true")
+                                          "cli_commands_tests", "host_component_tests", "component_tests"), "true")
         assert native_producers(selected, event) == ["policy-control", "focused-pr", "macos-pr"]
         assert not {"guest", "coord", "rust", "executor", "hyperlight"} & selected.keys()
     else:
@@ -3581,6 +3581,7 @@ def test_invalid_lock_comparison_emits_no_build_selection(history, damage):
     ("safeyolo-policy", "proxy/src/policy/Cargo.toml"),
     ("safeyolo-proxy-runtime", "proxy/runtime/Cargo.toml"),
     ("safeyolo-operator-output", "proxy/operator-output/Cargo.toml"),
+    ("safeyolo-host", "proxy/src/host/Cargo.toml"),
     ("safeyolo-cli-commands", "proxy/src/cli_commands/Cargo.toml"),
 ])
 @pytest.mark.parametrize("change", ["add-root", "remove-root", "unknown-root", "wrong-owner", "lock-only"])
@@ -4378,6 +4379,7 @@ def test_coord_accounting_selects_authorization_inputs_without_unrelated_rust(hi
     ("archive_tests", "guest archive"), ("boot_tests", "boot"),
     ("flow_tests", "flow store"), ("trace_tests", "request trace"),
     ("client_tests", "Coord client"), ("dispatch_component_tests", "Dispatch"),
+    ("host_component_tests", "host"),
 ])
 def test_added_component_test_step_selects_its_own_crate(history, event, flag, name):
     root, _ = history
@@ -4385,7 +4387,10 @@ def test_added_component_test_step_selects_its_own_crate(history, event, flag, n
     path.parent.mkdir(parents=True)
     workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
     steps = workflow["jobs"]["focused-pr-component-tests"]["steps"]
-    step = next(step for step in steps if step.get("name") == f"Test the affected {name} component")
+    step_name = f"Test the affected {name} component"
+    if flag == "host_component_tests":
+        step_name += " after a shared build"
+    step = next(step for step in steps if step.get("name") == step_name)
     steps.remove(step)
     path.write_text(yaml.dump(workflow, Dumper=WORKFLOW_DUMPER))
     git(root, "add", ".")
@@ -5408,6 +5413,9 @@ def test_ubuntu_rust_test_sharding_workflow_transition_selects_full_native_check
     ("proxy/src/cli_commands/operator_commands/resources.rs", True),
     ("proxy/src/cli_commands/tests/resources_command.rs", True),
     ("proxy/src/operator_views.rs", True),
+    ("proxy/src/host/lib.rs", True),
+    ("proxy/src/host_doctor.rs", True),
+    ("proxy/src/host/tests/doctor_api.rs", False),
     ("proxy/src/http.rs", False),
     ("proxy/component-tests/audit/durability.rs", False),
 ])
@@ -5428,4 +5436,36 @@ def test_cli_command_changes_select_their_component_without_unrelated_tests(hist
     step = next(step for step in steps
                 if step.get("name") == "Test the affected CLI commands component after a shared build")
     assert step["if"] == "needs.native-changes.outputs.cli_commands_tests == 'true'"
+    assert step in select_ci_checks.focused_runtime_steps()
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("path,selected", [
+    ("proxy/src/host/lib.rs", True),
+    ("proxy/src/host/guest_acquire.rs", True),
+    ("proxy/src/host/tests/doctor_api.rs", True),
+    ("proxy/src/host_doctor.rs", True),
+    ("proxy/src/host_doctor/recovery.rs", True),
+    ("proxy/src/operator_views.rs", True),
+    ("proxy/src/guest_acquisition/registry.rs", True),
+    ("proxy/src/guest_acquisition/components.rs", True),
+    ("proxy/src/http.rs", False),
+    ("proxy/src/cli_commands/operator_commands.rs", False),
+])
+def test_host_changes_select_their_component_without_unrelated_rust_tests(history, event, path, selected):
+    root, _ = history
+    (root / "proxy/Cargo.lock").write_text((ROOT / "proxy/Cargo.lock").read_text())
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "actual host dependency graph")
+    base = git(root, "rev-parse", "HEAD")
+    changed = root / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "affected host or unrelated input")
+    native = run_native(root, base, event)
+    assert (native.get("host_component_tests") == "true") is selected
+    steps = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr-component-tests"]["steps"]
+    step = next(step for step in steps if step.get("name") == "Test the affected host component after a shared build")
+    assert step["if"] == "needs.native-changes.outputs.host_component_tests == 'true'"
     assert step in select_ci_checks.focused_runtime_steps()

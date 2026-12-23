@@ -722,7 +722,7 @@ fn agent(name: &str) -> Result<host_agents::Agent, Error> {
 fn process_path() -> PathBuf {
     host_platform::config_dir().join("data/proxy-process.json")
 }
-pub(crate) fn owned_proxy() -> Result<Option<Value>, Error> {
+pub fn owned_proxy() -> Result<Option<Value>, Error> {
     let Some(record) = crate::guest_commands::read_state(&process_path())? else {
         return Ok(None);
     };
@@ -784,7 +784,7 @@ async fn start_locked(
 }
 
 // The caller holds proxy-start.lock and has checked the previous owner.
-pub(crate) async fn launch_locked(
+pub async fn launch_locked(
     root: &Path,
     mut timing: crate::startup_timings::StartupTimings,
     start_coord: bool,
@@ -1063,7 +1063,7 @@ pub fn diagnostic_commands(agent: Option<&str>) -> Value {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) mod guest_relay;
+pub mod guest_relay;
 
 pub async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Error> {
     let mut observed = Box::pin(host_lifecycle::runtime(agent)).await?;
@@ -1374,9 +1374,6 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             }
             stop_services(force).await?;
             print(&output)?;
-        }
-        [command, options @ ..] if command == "doctor" => {
-            return crate::host_doctor::run(&host_platform::config_path(), options).await;
         }
         [command] if command == "status" => {
             let agents = host_lifecycle::operate("list", None).await.map_err(|error|

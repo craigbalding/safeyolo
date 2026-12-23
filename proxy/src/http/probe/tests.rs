@@ -1,6 +1,5 @@
 //! Owned UDS probes, synthetic memory samples, and real native hook receipts.
 mod body;
-mod doctor_api;
 
 use super::*;
 use crate::{Config, Proxy};

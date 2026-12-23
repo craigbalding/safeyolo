@@ -420,10 +420,8 @@ async fn run() -> Result<(), Error> {
         Owner::Instance => {
             exit_status(safeyolo_proxy::instance::run(&root, &arguments[1..]).await?)
         }
-        Owner::Guest => safeyolo_proxy::guest_acquisition::run(&root, &arguments[1..]).await,
-        Owner::Upgrade => {
-            safeyolo_proxy::guest_acquisition::upgrade_components(&root, &arguments[1..]).await
-        }
+        Owner::Guest => safeyolo_host::run_guest(&root, &arguments[1..]).await,
+        Owner::Upgrade => safeyolo_host::upgrade_components(&root, &arguments[1..]).await,
         Owner::Proposals => {
             safeyolo_proxy::factory_proposals::run_operator(&config, &arguments[1..]).await
         }

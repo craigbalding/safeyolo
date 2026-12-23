@@ -4,6 +4,8 @@ mod archive;
 pub mod guest_oci;
 mod mapping;
 mod package;
+#[cfg(feature = "oci")]
+pub mod registry;
 pub use archive::{
     Commands, DirectCommands, DownloadDecoder, StageCleanupError, prepare, validate_assets,
 };

@@ -2552,7 +2552,7 @@ The native [probe tests](../proxy/src/http/probe/tests.rs) compare source sink
 bytes and steps and exercise owned HTTP/1 requests, context response evidence,
 memory accounting and flow exclusion. [Upload controls](../proxy/src/http/probe/tests/body.rs)
 cover held chunked input, threshold crossing, truncated requests and request-hook
-errors. The active [doctor/API test](../proxy/src/http/probe/tests/doctor_api.rs)
+errors. The active [doctor/API test](../proxy/src/host/tests/doctor_api.rs)
 uses synthetic tokens and owned Unix-domain socket (UDS) listeners. It runs
 native doctor, checks the actual trace and injects missing-control and trace-store
 failures. It needs no retained Python doctor. The native command tests in

@@ -13,13 +13,21 @@ path = "lib.rs"
 name = "verify_guest_oci_archive"
 path = "../../examples/verify_guest_oci.rs"
 
+[features]
+default = []
+oci = ["dep:oci-client", "dep:futures-util", "dep:rustls", "dep:rustls-native-certs"]
+
 [dependencies]
 regex = "1"
 time = { version = "0.3", features = ["parsing", "formatting"] }
 safeyolo-audit-log = { path = "../audit" }
 bytes = "1"
+futures-util = { version = "0.3", optional = true }
 libc = "0.2"
+oci-client = { version = "=0.18.0", default-features = false, features = ["rustls-tls-no-provider"], optional = true }
 ring = "0.17"
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+rustls-native-certs = { version = "0.8", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
 tempfile = "3"

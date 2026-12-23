@@ -109,31 +109,32 @@ pub(super) async fn discover_guest(
 ) -> Result<String, Error> {
     let store = component_guest_store(current)?;
     fs::create_dir_all(&store)?;
-    let _lock = crate::host_platform::lock_host_state(&store.join("acquire.lock"))?;
+    let _lock = safeyolo_proxy::host_platform::lock_host_state(&store.join("acquire.lock"))?;
     let (index, _) = resolve_guest(&registry_client()?, package, &store, None).await
         .map_err(|error| format!("compatible guest discovery unavailable: {error}. Retained selection is unchanged; select a verified --guest-index sha256:DIGEST explicitly"))?;
     Ok(index.identity.digest)
 }
 
 fn input(prompt: &str) -> Result<Option<String>, Error> {
-    Ok(crate::terminal_input::prompt(prompt)?)
+    Ok(safeyolo_proxy::terminal_input::prompt(prompt)?)
 }
 
 fn proxy_observation(root: &Path) -> Result<Value, Error> {
-    let Some(record) = crate::guest_commands::read_state(&root.join("data/proxy-process.json"))?
+    let Some(record) =
+        safeyolo_proxy::guest_commands::read_state(&root.join("data/proxy-process.json"))?
     else {
         return Ok(json!({"state":"unknown", "reason":"no owned proxy process record"}));
     };
     let Some((pid, token)) = record["pid"].as_i64().zip(record["token"].as_str()) else {
         return Ok(json!({"state":"unknown", "reason":"invalid proxy process record"}));
     };
-    if crate::host_lifecycle::process_token(pid).as_deref() != Some(token) {
+    if safeyolo_proxy::host_lifecycle::process_token(pid).as_deref() != Some(token) {
         return Ok(
             json!({"state":"unavailable", "reason":"recorded proxy process is no longer verified live"}),
         );
     }
     for binary in retained_host_binaries(root, "safeyolo-proxy")? {
-        if crate::host_platform::process_has_path_argument(
+        if safeyolo_proxy::host_platform::process_has_path_argument(
             pid,
             &binary,
             b"--config",
@@ -161,13 +162,13 @@ fn proxy_observation(root: &Path) -> Result<Value, Error> {
 pub(super) async fn observations(root: &Path) -> Value {
     let proxy = proxy_observation(root)
         .unwrap_or_else(|error| json!({"state":"unknown", "error":error.to_string()}));
-    let agents = match crate::host_agents::list() {
+    let agents = match safeyolo_proxy::host_agents::list() {
         Err(error) => json!({"state":"unknown", "error":error.to_string()}),
         Ok(agents) => {
             let mut results = Vec::new();
             for agent in agents {
-                let runtime = crate::host_runs::observe(&agent.name).await;
-                let context = crate::guest_commands::read_state(
+                let runtime = safeyolo_proxy::host_runs::observe(&agent.name).await;
+                let context = safeyolo_proxy::guest_commands::read_state(
                     &root
                         .join("agents")
                         .join(&agent.name)
@@ -311,7 +312,8 @@ pub(super) async fn run(root: &Path, arguments: &[OsString]) -> Result<(), Error
     if !root.join("config.toml").is_file() {
         return Err("upgrade requires an installed native instance".into());
     }
-    crate::host_platform::in_config(root.join("config.toml"), run_inner(&root, arguments)).await
+    safeyolo_proxy::host_platform::in_config(root.join("config.toml"), run_inner(&root, arguments))
+        .await
 }
 
 async fn run_inner(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
@@ -374,15 +376,15 @@ async fn run_inner(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
         if bundle.is_none() && release.is_none() {
             let choices = releases().await?;
             let choice = if interactive {
-                eprintln!("{}", crate::cli_spec::template("upgrade", "releases", &[]));
+                eprintln!("{}", safeyolo_proxy::cli_spec::template("upgrade", "releases", &[]));
                 for (number, choice) in choices.iter().enumerate() {
                     eprintln!(
-                        "{}", crate::cli_spec::template("upgrade", "release", &[("number", &(number + 1).to_string()), ("release", choice["release"].as_str().unwrap())])
+                        "{}", safeyolo_proxy::cli_spec::template("upgrade", "release", &[("number", &(number + 1).to_string()), ("release", choice["release"].as_str().unwrap())])
                     );
                 }
                 eprintln!("  q  Cancel");
                 let keys = (1..=choices.len()).map(|index| index.to_string()).collect::<Vec<_>>();
-                let Some(answer) = crate::terminal_input::choice(&crate::cli_spec::template("upgrade", "release_prompt", &[("choices", &keys.join("/"))]),
+                let Some(answer) = safeyolo_proxy::terminal_input::choice(&safeyolo_proxy::cli_spec::template("upgrade", "release_prompt", &[("choices", &keys.join("/"))]),
                     &keys.iter().map(String::as_str).collect::<Vec<_>>(), None, "Choose a displayed release number or q.")? else { return Ok(()); };
                 answer.parse::<usize>()? - 1
             } else {
@@ -398,7 +400,7 @@ async fn run_inner(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
             );
         }
         let prepared = {
-            let _lock = crate::host_platform::lock_host_state(&root.join("guest-install.lock"))?;
+            let _lock = safeyolo_proxy::host_platform::lock_host_state(&root.join("guest-install.lock"))?;
             prepare(root, bundle.as_deref(), release.as_deref(), index.as_deref(), Some(&mut discovered_index)).await?
         };
         before = Some(prepared.before.clone());
@@ -410,21 +412,21 @@ async fn run_inner(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
             view["effect"]["rollback"] = json!(CURRENT_ONLY_ROLLBACK_NOTICE);
         }
         if interactive {
-            println!("{}", crate::cli_spec::template("upgrade", "impact", &[("guest", if prepared.guest.is_some() {"compatible verified selection"} else {"no managed guest selected"})]));
+            println!("{}", safeyolo_proxy::cli_spec::template("upgrade", "impact", &[("guest", if prepared.guest.is_some() {"compatible verified selection"} else {"no managed guest selected"})]));
             if let Some(agents) = view["observed"]["agents"].as_array() {
                 for agent in agents.iter().filter(|agent| agent["runtime"]["runtime_state"] == "running") {
-                    println!("{}", crate::cli_spec::template("upgrade", "agent_impact", &[("name", &crate::operator_output::text(&agent["name"]))]));
+                    println!("{}", safeyolo_proxy::cli_spec::template("upgrade", "agent_impact", &[("name", &safeyolo_proxy::operator_output::text(&agent["name"]))]));
                 }
             }
-            println!("{}", crate::cli_spec::template("upgrade", "impact_choices", &[]));
+            println!("{}", safeyolo_proxy::cli_spec::template("upgrade", "impact_choices", &[]));
             loop {
-                match crate::terminal_input::choice(&crate::cli_spec::template("upgrade", "impact_prompt", &[]), &["a", "s", "d", "q"], Some("q"), "Choose a, s, d or q.")?.as_deref() {
+                match safeyolo_proxy::terminal_input::choice(&safeyolo_proxy::cli_spec::template("upgrade", "impact_prompt", &[]), &["a", "s", "d", "q"], Some("q"), "Choose a, s, d or q.")?.as_deref() {
                     Some("d") => display_preview(&view),
                     Some("s") => {
-                        let _lock = crate::host_platform::lock_host_state(&root.join("guest-install.lock"))?;
+                        let _lock = safeyolo_proxy::host_platform::lock_host_state(&root.join("guest-install.lock"))?;
                         check_prepared(root, &prepared)?;
                         select(root, &prepared)?;
-                        println!("{}", crate::cli_spec::template("upgrade", "selected", &[("command", &crate::host_lifecycle::current_instance_command()?)]));
+                        println!("{}", safeyolo_proxy::cli_spec::template("upgrade", "selected", &[("command", &safeyolo_proxy::host_lifecycle::current_instance_command()?)]));
                         return Ok(());
                     }
                     Some("a") => break,
@@ -432,7 +434,7 @@ async fn run_inner(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
                 }
             }
             activate = true;
-            let Some(names) = input(&crate::cli_spec::template("upgrade", "restart_prompt", &[]))? else { return Ok(()); };
+            let Some(names) = input(&safeyolo_proxy::cli_spec::template("upgrade", "restart_prompt", &[]))? else { return Ok(()); };
             restarts = names.split_whitespace().map(str::to_owned).collect();
         } else if preview {
             view["outcome"] = json!("preview_only");
@@ -441,20 +443,20 @@ async fn run_inner(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
         }
         // Validate names before interrupting any component.
         if !restarts.is_empty() {
-            let agents = crate::host_agents::list()?;
+            let agents = safeyolo_proxy::host_agents::list()?;
             for name in &restarts {
                 if !agents.iter().any(|agent| agent.name == *name) { return Err(format!("agent not found: {name}").into()); }
             }
             restarts.sort(); restarts.dedup();
         }
-        let _lock = crate::host_platform::lock_host_state(&root.join("guest-install.lock"))?;
+        let _lock = safeyolo_proxy::host_platform::lock_host_state(&root.join("guest-install.lock"))?;
         check_prepared(root, &prepared)?;
         let proxy = proxy_observation(root).unwrap_or_else(|error| json!({"state":"unknown", "error":error.to_string()}));
         let already_running = proxy["state"] == "running"
             && proxy["host_checksums_sha256"] == proposed(&prepared)?["host_checksums_sha256"];
-        if !already_running { crate::host_commands::stop_proxy().await?; }
+        if !already_running { safeyolo_proxy::host_commands::stop_proxy().await?; }
         select(root, &prepared)?;
-        crate::host_commands::start_proxy().await?;
+        safeyolo_proxy::host_commands::start_proxy().await?;
         let proxy = proxy_observation(root)?;
         if proxy["state"] != "running" || proxy["matches_selected_host"] != true {
             return Err("selected host could not be verified as the running proxy".into());

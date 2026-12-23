@@ -35,6 +35,7 @@ FLAGS = dict.fromkeys(
         "client_tests",
         "dispatch_component_tests",
         "cli_commands_tests",
+        "host_component_tests",
         "operator_cli_component_tests",
         "guest",
         "guest_command_tests",
@@ -359,6 +360,7 @@ def platform_jobs(jobs: list[dict], platform: str) -> list[dict]:
     ("linux", "Test the affected boot component"),
     ("linux", "Test the affected Dispatch component"),
     ("linux", "Test the affected CLI commands component after a shared build"),
+    ("linux", "Test the affected host component after a shared build"),
     ("linux", "Test the affected flow store component"),
     ("linux", "Test the affected request trace component"),
     ("linux", "Test the affected operator CLI component after a shared build"),
@@ -401,12 +403,16 @@ def test_each_platform_requires_its_selected_witnesses(push, platform, witness_n
     assert push["run"]()[0] == {f"reuse_{platform}": "false", f"reuse_{other}": "true"}
 
 
+@pytest.mark.parametrize("flag,name", [
+    ("cli_commands_tests", "CLI commands"),
+    ("host_component_tests", "host"),
+])
 @pytest.mark.parametrize("selected", [False, True])
-def test_cli_component_reuse_requires_only_selected_proof(push, selected):
-    push["environment"]["NATIVE_SELECTION"] = json.dumps(FLAGS | {"cli_commands_tests": str(selected).lower()})
+def test_cli_component_reuse_requires_only_selected_proof(push, selected, flag, name):
+    push["environment"]["NATIVE_SELECTION"] = json.dumps(FLAGS | {flag: str(selected).lower()})
     for job in platform_jobs(push["jobs"], "linux"):
         job["steps"] = [step for step in job["steps"]
-                        if step["name"] != "Test the affected CLI commands component after a shared build"]
+                        if step["name"] != f"Test the affected {name} component after a shared build"]
     assert push["run"]()[0] == {"reuse_linux": str(not selected).lower(), "reuse_macos": "true"}
 
 

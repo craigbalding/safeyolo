@@ -3,7 +3,6 @@
 use std::{
     collections::BTreeSet,
     ffi::CString,
-    io::Read,
     os::unix::{
         ffi::OsStrExt,
         fs::{PermissionsExt, symlink},
@@ -11,7 +10,6 @@ use std::{
     process::Command,
 };
 
-use ring::digest::{Context, SHA256};
 use serde_json::{Value, json};
 
 use super::*;
@@ -19,7 +17,7 @@ use super::*;
 #[path = "guided.rs"]
 mod guided;
 
-pub(super) const HELP: &str = crate::cli_spec::usage::UPGRADE;
+pub(super) const HELP: &str = safeyolo_proxy::cli_spec::usage::UPGRADE;
 
 // These are the host payload paths produced by build_host_packages.sh.
 const HOST_PATHS: &[&str] = &[
@@ -44,25 +42,6 @@ fn legacy_installer_omissions(package: &Path) -> bool {
         fs::symlink_metadata(package.join(name))
             .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
     })
-}
-
-pub(crate) fn hash_file(path: &Path) -> Result<String, Error> {
-    let mut input = fs::File::open(path)?;
-    let mut hash = Context::new(&SHA256);
-    let mut buffer = [0_u8; 64 * 1024];
-    loop {
-        let size = input.read(&mut buffer)?;
-        if size == 0 {
-            break;
-        }
-        hash.update(&buffer[..size]);
-    }
-    Ok(hash
-        .finish()
-        .as_ref()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect())
 }
 
 fn sync_directory(path: &Path) -> Result<(), Error> {
@@ -190,65 +169,6 @@ fn verify_configuration(root: &Path, host: &Path) -> Result<(), Error> {
         .args(["config", "check"])
         .arg(root.join("config.toml"));
     checked_command(command, "target configuration validation")
-}
-
-fn current_set(root: &Path) -> Result<Option<PathBuf>, Error> {
-    let link = root.join("current");
-    match fs::symlink_metadata(&link) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
-        Ok(metadata) if metadata.is_symlink() => {
-            let set = link.canonicalize()?;
-            if set.parent() != Some(root.join("versions").as_path()) {
-                return Err(
-                    "installed current link does not select a retained component pair".into(),
-                );
-            }
-            Ok(Some(set))
-        }
-        Ok(_) => Err("installed current path is not a component selection link".into()),
-    }
-}
-
-fn host_path(root: &Path, set: Option<&Path>) -> PathBuf {
-    set.filter(|set| *set != root.join("versions/initial") || set.join("share").is_dir())
-        .map_or_else(|| root.to_path_buf(), |set| set.join("host"))
-}
-
-pub(super) fn installed_paths(root: &Path) -> Result<(PathBuf, PathBuf), Error> {
-    let root = root.canonicalize()?;
-    let set = current_set(&root)?;
-    let host = host_path(&root, set.as_deref());
-    if host == root {
-        return Ok((host, root.join("share")));
-    }
-    Ok((
-        host,
-        set.map_or_else(|| root.join("share"), |set| set.join("share")),
-    ))
-}
-
-pub(super) fn retained_host_binaries(root: &Path, name: &str) -> Result<Vec<PathBuf>, Error> {
-    let mut binaries = vec![root.join("bin").join(name)];
-    let initial = root.join("versions/initial/host/bin").join(name);
-    if initial.is_file() {
-        binaries.push(initial);
-    }
-    let packages = root.join("host-packages");
-    if packages.try_exists()? {
-        for entry in fs::read_dir(packages)? {
-            let entry = entry?;
-            // Incomplete stages are not retained executable identities.
-            let filename = entry.file_name();
-            let Some(filename) = filename.to_str() else {
-                continue;
-            };
-            if filename.len() == 64 && filename.bytes().all(|b| b.is_ascii_hexdigit()) {
-                binaries.push(entry.path().join("bin").join(name));
-            }
-        }
-    }
-    Ok(binaries)
 }
 
 fn replace_link(root: &Path, name: &str, target: &Path) -> Result<(), Error> {
@@ -418,7 +338,7 @@ fn stage_share(
         }
     }
     if let Some(guest) = guest {
-        crate::coord_supervisor::atomic_write(
+        safeyolo_proxy::coord_supervisor::atomic_write(
             &destination.join("guest-selection.json"),
             &serde_json::to_vec_pretty(guest)?,
             0o600,
@@ -476,14 +396,14 @@ async fn prepare_guest(
     let store = component_guest_store(current)?;
     fs::create_dir_all(&store)?;
     let store = store.canonicalize()?;
-    let _store_lock = crate::host_platform::lock_host_state(&store.join("acquire.lock"))?;
+    let _store_lock = safeyolo_proxy::host_platform::lock_host_state(&store.join("acquire.lock"))?;
     let mut selected = acquire(
         &registry_client()?,
         package,
         &store,
         Some(index),
         current,
-        crate::linux_host::mapping_for_root(root)?,
+        safeyolo_proxy::linux_host::mapping_for_root(root)?,
         root,
     )
     .await?;
@@ -600,12 +520,14 @@ pub(super) async fn run(root: &Path, arguments: &[OsString]) -> Result<(), Error
         return Err("upgrade requires an installed native instance".into());
     }
     // The same lock serializes existing guest-only upgrades and complete pairs.
-    let _lock = crate::host_platform::lock_host_state(&root.join("guest-install.lock"))?;
+    let _lock = safeyolo_proxy::host_platform::lock_host_state(&root.join("guest-install.lock"))?;
     if status_requested {
         let mut current = status(&root)?;
-        current["observed"] =
-            crate::host_platform::in_config(root.join("config.toml"), guided::observations(&root))
-                .await;
+        current["observed"] = safeyolo_proxy::host_platform::in_config(
+            root.join("config.toml"),
+            guided::observations(&root),
+        )
+        .await;
         show_status(&current)?;
         return Ok(());
     }
@@ -622,7 +544,7 @@ pub(super) async fn run(root: &Path, arguments: &[OsString]) -> Result<(), Error
                 guest.validate(&package)?;
                 guest.validate_inputs(&root, package.platform)?;
             }
-            let _coord_lock = crate::coord_rooms::check_rollback_store(
+            let _coord_lock = safeyolo_proxy::coord_rooms::check_rollback_store(
                 &root,
                 &previous.join("host/bin/safeyolo"),
             )?;
@@ -803,9 +725,9 @@ fn show_activation(
     before: Option<&Value>,
     restarted: &[String],
 ) -> Result<(), Error> {
-    use crate::operator_output::{field, text};
-    if crate::operator_output::json_requested() {
-        return crate::operator_output::json(value);
+    use safeyolo_proxy::operator_output::{field, text};
+    if safeyolo_proxy::operator_output::json_requested() {
+        return safeyolo_proxy::operator_output::json(value);
     }
     let succeeded = value["outcome"] == "proxy_activated";
     if succeeded {
@@ -836,7 +758,7 @@ fn show_activation(
         field("Error", &value["error"]);
         println!(
             "Inspect this instance before retrying: {} upgrade status",
-            crate::host_lifecycle::recovery_command()?
+            safeyolo_proxy::host_lifecycle::recovery_command()?
         );
     }
     match before.filter(|_| selected.is_object()) {
@@ -884,18 +806,21 @@ fn show_activation(
     }
     println!(
         "Details: {} upgrade status --json",
-        crate::host_lifecycle::recovery_command()?
+        safeyolo_proxy::host_lifecycle::recovery_command()?
     );
     Ok(())
 }
 
 pub(super) fn show_status(value: &Value) -> Result<(), Error> {
-    use crate::operator_output::{field, text};
-    if crate::operator_output::json_requested() {
-        return crate::operator_output::json(value);
+    use safeyolo_proxy::operator_output::{field, text};
+    if safeyolo_proxy::operator_output::json_requested() {
+        return safeyolo_proxy::operator_output::json(value);
     }
     if value["outcome"] == "preview_only" {
-        println!("{}", crate::cli_spec::template("upgrade", "preview", &[]));
+        println!(
+            "{}",
+            safeyolo_proxy::cli_spec::template("upgrade", "preview", &[])
+        );
         if value["effect"]["rollback"] == CURRENT_ONLY_ROLLBACK_NOTICE {
             field("Instance", &value["root"]);
             println!("{CURRENT_ONLY_ROLLBACK_NOTICE}");
@@ -917,7 +842,7 @@ pub(super) fn show_status(value: &Value) -> Result<(), Error> {
         };
         println!(
             "{}",
-            crate::cli_spec::template(
+            safeyolo_proxy::cli_spec::template(
                 "upgrade",
                 "status",
                 &[("release", &release), ("proxy", &running)]
@@ -933,7 +858,7 @@ pub(super) fn show_status(value: &Value) -> Result<(), Error> {
                 .count();
             println!(
                 "{}",
-                crate::cli_spec::template(
+                safeyolo_proxy::cli_spec::template(
                     "upgrade",
                     "current_agents",
                     &[("count", &current.to_string())]
@@ -945,7 +870,7 @@ pub(super) fn show_status(value: &Value) -> Result<(), Error> {
             }) {
                 println!(
                     "{}",
-                    crate::cli_spec::template(
+                    safeyolo_proxy::cli_spec::template(
                         "upgrade",
                         "other_agent",
                         &[
@@ -999,7 +924,7 @@ pub(super) fn show_status(value: &Value) -> Result<(), Error> {
         if releases.is_empty() {
             println!("No compatible production releases found in this catalogue response.");
         } else {
-            crate::operator_output::rows(
+            safeyolo_proxy::operator_output::rows(
                 releases,
                 &[("RELEASE", "release"), ("PUBLISHED", "published_at")],
             );

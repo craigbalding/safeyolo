@@ -14,7 +14,7 @@ use crate::{Error, native_config};
 use safeyolo_coord_client::agent_http::*;
 pub use safeyolo_coord_client::agent_http::{ApiError, RestStatusError, https_json};
 pub use safeyolo_coord_client::agent_http::{helper, helper_timeout, send_json};
-pub(crate) struct ProbeReply {
+pub struct ProbeReply {
     pub status: u16,
     pub request_id: Option<String>,
     pub body_complete: bool,
@@ -22,7 +22,7 @@ pub(crate) struct ProbeReply {
 
 /// Exercise the ordinary request path on a configured agent listener. The
 /// reserved host has its own transport backstop and never needs external DNS.
-pub(crate) async fn pipeline_probe(socket: &Path) -> Result<ProbeReply, Error> {
+pub async fn pipeline_probe(socket: &Path) -> Result<ProbeReply, Error> {
     let deadline = tokio::time::Instant::now() + TIMEOUT;
     let (response, _driver) = tokio::time::timeout_at(deadline, probe_headers(socket)).await??;
     let status = response.status().as_u16();
@@ -44,7 +44,7 @@ pub(crate) async fn pipeline_probe(socket: &Path) -> Result<ProbeReply, Error> {
     })
 }
 
-pub(crate) async fn probe_headers(
+pub async fn probe_headers(
     socket: &Path,
 ) -> Result<(hyper::Response<hyper::body::Incoming>, Connection), Error> {
     let socket = tokio::net::UnixStream::connect(socket).await?;

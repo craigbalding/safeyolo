@@ -4,7 +4,7 @@ use crate::Error;
 use serde_json::Value;
 use std::{fs, time::Duration};
 
-pub(crate) fn identity(value: &Value) -> Result<(i32, &str), Error> {
+pub fn identity(value: &Value) -> Result<(i32, &str), Error> {
     let pid = value["pid"]
         .as_i64()
         .and_then(|p| i32::try_from(p).ok())
@@ -16,7 +16,7 @@ pub(crate) fn identity(value: &Value) -> Result<(i32, &str), Error> {
         .ok_or("invalid process token")?;
     Ok((pid, token))
 }
-pub(crate) fn same_process(value: &Value) -> Result<bool, Error> {
+pub fn same_process(value: &Value) -> Result<bool, Error> {
     let (pid, token) = identity(value)?;
     match crate::host_lifecycle::process_token(i64::from(pid)) {
         Some(current) => Ok(current == token),
@@ -92,7 +92,7 @@ fn signal(pid: i32, token: &str, signal: i32) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) async fn stop(record: &Value, force: bool, seconds: u64) -> Result<(), Error> {
+pub async fn stop(record: &Value, force: bool, seconds: u64) -> Result<(), Error> {
     if stop_with_deadline(record, force, seconds).await? == StopOutcome::TimedOut {
         let command = crate::host_lifecycle::recovery_command()?;
         let next = if force {
@@ -111,14 +111,14 @@ pub(crate) async fn stop(record: &Value, force: bool, seconds: u64) -> Result<()
 }
 
 #[derive(PartialEq, Eq)]
-pub(crate) enum StopOutcome {
+pub enum StopOutcome {
     Stopped,
     TimedOut,
 }
 
 // Doctor can offer a proxy-only escalation on this deadline. Other signal
 // or process identity failures must never trigger that offer.
-pub(crate) async fn stop_with_deadline(
+pub async fn stop_with_deadline(
     record: &Value,
     force: bool,
     seconds: u64,

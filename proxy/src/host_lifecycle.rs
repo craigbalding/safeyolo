@@ -18,7 +18,7 @@ use crate::{Error, host_agents::Agent};
 
 mod rename;
 pub(crate) mod scheduled;
-pub(crate) mod service_process;
+pub mod service_process;
 pub(crate) use rename::rename;
 
 /// Proxy lifecycle decisions use the activated policy. Explicit offline host
@@ -1716,7 +1716,7 @@ async fn runtime_observation(
     }))
 }
 
-pub(crate) async fn operate(operation: &str, agent_id: Option<&str>) -> Result<Value, Error> {
+pub async fn operate(operation: &str, agent_id: Option<&str>) -> Result<Value, Error> {
     let agents = crate::host_agents::list()?;
     if operation == "list" && agent_id.is_none() {
         let mut inventory = Inventory::new();

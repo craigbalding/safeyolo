@@ -2690,6 +2690,7 @@ dependencies = [
  "rustls",
  "rustyline",
  "safeyolo-audit-log",
+ "safeyolo-host",
  "safeyolo-operator-output",
  "safeyolo-proxy-runtime",
  "serde",
@@ -2815,15 +2816,45 @@ name = "safeyolo-guest-archive"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "futures-util",
  "libc",
+ "oci-client",
  "regex",
  "ring",
+ "rustls",
+ "rustls-native-certs",
  "safeyolo-audit-log",
  "serde",
  "serde_json",
  "tempfile",
  "time",
  "tokio",
+ "zstd",
+]
+
+[[package]]
+name = "safeyolo-host"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "hyper",
+ "libc",
+ "ring",
+ "rusqlite",
+ "rustls",
+ "safeyolo-audit-log",
+ "safeyolo-coord-client",
+ "safeyolo-guest-archive",
+ "safeyolo-proxy-runtime",
+ "safeyolo-request-trace",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
+ "uuid",
+ "zeroize",
  "zstd",
 ]
 
@@ -2942,6 +2973,7 @@ dependencies = [
  "safeyolo-cli-commands",
  "safeyolo-github-checks",
  "safeyolo-guest-archive",
+ "safeyolo-host",
  "safeyolo-operator-output",
  "safeyolo-proxy-runtime",
  "safeyolo-request-trace",
@@ -2980,7 +3012,6 @@ dependencies = [
  "libc",
  "memmap2",
  "num-bigint 0.4.8",
- "oci-client",
  "percent-encoding",
  "pkcs8 0.10.2",
  "rand 0.10.2",
@@ -2990,7 +3021,6 @@ dependencies = [
  "rusqlite",
  "russh",
  "rustls",
- "rustls-native-certs",
  "safeyolo-audit-log",
  "safeyolo-boot",
  "safeyolo-circuits",

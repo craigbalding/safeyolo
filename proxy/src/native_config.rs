@@ -215,7 +215,7 @@ pub fn read(path: &Path) -> Result<Config, Error> {
     from_source(path, &std::fs::read_to_string(path)?)
 }
 
-pub(crate) fn from_source(path: &Path, source: &str) -> Result<Config, Error> {
+pub fn from_source(path: &Path, source: &str) -> Result<Config, Error> {
     // Resolve config aliases before deriving listener and runtime paths.
     crate::instance::validate_config_path(path)?;
     let path = path.canonicalize()?;

@@ -1,6 +1,6 @@
 use crate::{Error, guest_oci::ConsumerPlatform, linux_host::Mapping};
 use safeyolo_guest_archive::Commands;
-pub(super) use safeyolo_guest_archive::{DownloadDecoder, StageCleanupError, validate_assets};
+pub use safeyolo_guest_archive::{DownloadDecoder, StageCleanupError, validate_assets};
 use std::{fs, path::Path, process::Command, sync::atomic::AtomicBool};
 struct ExtractionCommands {
     #[cfg(target_os = "linux")]
@@ -38,7 +38,7 @@ impl Commands for ExtractionCommands {
         Ok(Command::new(program))
     }
 }
-pub(super) fn prepare(
+pub fn prepare(
     input: fs::File,
     decoded: Option<fs::File>,
     destination: &Path,

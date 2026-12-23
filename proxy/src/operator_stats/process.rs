@@ -26,7 +26,7 @@ fn fields(source: &str, multiplier: u64) -> serde_json::Map<String, Value> {
         .collect()
 }
 
-pub(crate) fn sample(pid: u32) -> Value {
+pub fn sample(pid: u32) -> Value {
     let Some(identity) = crate::host_lifecycle::process_token(pid.into()) else {
         return json!({"status":"unavailable","pid":pid});
     };
@@ -131,7 +131,7 @@ fn platform(pid: u32) -> Value {
         "limits":["Physical footprint and RSS overlap; do not sum them. Private/shared residency and process swap are unavailable in this sampler. Descriptor collection uses at most 64 KiB; a truncated count is a lower bound."]})
 }
 
-pub(crate) fn context() -> Value {
+pub fn context() -> Value {
     #[cfg(target_os = "linux")]
     {
         let memory = text("/proc/meminfo").map(|s| fields(&s, 1024));
@@ -159,7 +159,7 @@ pub(crate) fn context() -> Value {
     }
 }
 
-pub(crate) fn storage(path: &std::path::Path) -> Value {
+pub fn storage(path: &std::path::Path) -> Value {
     use std::os::unix::ffi::OsStrExt;
     let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
         return json!({"status":"unavailable"});

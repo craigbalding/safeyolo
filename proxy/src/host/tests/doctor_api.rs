@@ -1,6 +1,58 @@
 //! Native doctor consumes the real probe and source-scoped trace API.
 
-use super::*;
+use std::{path::Path, time::Duration};
+
+use safeyolo_proxy::Proxy;
+use serde_json::json;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::UnixStream,
+    time::timeout,
+};
+
+const LIMIT: Duration = Duration::from_secs(5);
+
+async fn exchange(root: &Path, agent: &str, request: &str) -> String {
+    let mut stream = timeout(
+        LIMIT,
+        UnixStream::connect(root.join(format!("{agent}.sock"))),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut bytes = Vec::new();
+    timeout(LIMIT, stream.read_to_end(&mut bytes))
+        .await
+        .unwrap()
+        .unwrap();
+    String::from_utf8(bytes).unwrap()
+}
+
+fn status(response: &str) -> u16 {
+    response
+        .lines()
+        .next()
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+fn header(response: &str, name: &str) -> Option<String> {
+    response
+        .split("\r\n\r\n")
+        .next()
+        .unwrap()
+        .lines()
+        .skip(1)
+        .find_map(|line| {
+            let (k, v) = line.split_once(':')?;
+            k.eq_ignore_ascii_case(name).then(|| v.trim().to_owned())
+        })
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_doctor_probes_each_uds_and_reports_missing_or_failed_controls() {
@@ -17,14 +69,19 @@ async fn native_doctor_probes_each_uds_and_reports_missing_or_failed_controls() 
     )
     .unwrap();
     let config = root.join("config.toml");
-    std::fs::write(&config, format!(
-        "admin_port=0\nflow_store_enabled=false\n[[listeners]]\nagent_id=\"alice\"\nsource_id=\"192.0.2.10\"\nsocket_path={:?}\n[[listeners]]\nagent_id=\"bob\"\nsource_id=\"192.0.2.11\"\nsocket_path={:?}\n",
-        root.join("alice.sock"), root.join("bob.sock")
-    )).unwrap();
-    let mut proxy = Proxy::start(crate::native_config::read(&config).unwrap())
+    std::fs::write(
+        &config,
+        format!(
+            "admin_port=0\nflow_store_enabled=false\n[[listeners]]\nagent_id=\"alice\"\nsource_id=\"192.0.2.10\"\nsocket_path={:?}\n[[listeners]]\nagent_id=\"bob\"\nsource_id=\"192.0.2.11\"\nsocket_path={:?}\n",
+            root.join("alice.sock"),
+            root.join("bob.sock")
+        ),
+    )
+    .unwrap();
+    let mut proxy = Proxy::start(safeyolo_proxy::native_config::read(&config).unwrap())
         .await
         .unwrap();
-    let report = crate::host_doctor::pipeline(&config).await;
+    let report = safeyolo_host::host_doctor::pipeline(&config).await;
     assert_eq!(report["verdict"], "pass", "{report}");
     assert_eq!(report["agents"].as_array().unwrap().len(), 2);
     for agent in report["agents"].as_array().unwrap() {
@@ -64,34 +121,36 @@ async fn native_doctor_probes_each_uds_and_reports_missing_or_failed_controls() 
 
     // Inject a genuinely missing runtime control after the healthy observation.
     // Listener ownership, policy and the trace API remain the same.
-    {
-        let mut generation = proxy.runtime.write().unwrap();
-        Arc::make_mut(&mut generation).credential_guard = None;
-    }
-    let missing = crate::host_doctor::pipeline(&config).await;
+    proxy.clear_credential_guard_for_test();
+    let missing = safeyolo_host::host_doctor::pipeline(&config).await;
     assert_eq!(missing["verdict"], "fail", "{missing}");
     assert_eq!(missing["agents"][0]["probe_status"], 502);
     assert!(missing.to_string().contains("credentials: not loaded"));
 
     // A broken trace store cannot turn the existing deny policy into allow.
     proxy
-        .reload(crate::native_config::read(&config).unwrap())
+        .reload(safeyolo_proxy::native_config::read(&config).unwrap())
         .await
         .unwrap();
-    {
-        let mut generation = proxy.runtime.write().unwrap();
-        Arc::make_mut(&mut generation).traces =
-            Arc::new(crate::trace::TraceStore::new(crate::trace::Settings {
-                ttl_s: json!("synthetic-invalid-ttl").into(),
-                ..crate::trace::Settings::default()
-            }));
-    }
-    let failed = crate::host_doctor::pipeline(&config).await;
+    proxy.replace_traces_for_test(safeyolo_request_trace::TraceStore::new(
+        safeyolo_request_trace::Settings {
+            ttl_s: json!("synthetic-invalid-ttl").into(),
+            ..safeyolo_request_trace::Settings::default()
+        },
+    ));
+    let failed = safeyolo_host::host_doctor::pipeline(&config).await;
     assert_eq!(failed["verdict"], "fail", "{failed}");
     assert_eq!(failed["agents"][0]["probe_status"], 200);
     assert!(failed.to_string().contains("trace unavailable"));
     for opt_in in ["", "X-SafeYolo-Trace: 1\r\n"] {
-        let denied = exchange(root, "alice", &format!("GET http://denied.invalid/ HTTP/1.1\r\nHost: denied.invalid\r\n{opt_in}Connection: close\r\n\r\n")).await;
+        let denied = exchange(
+            root,
+            "alice",
+            &format!(
+                "GET http://denied.invalid/ HTTP/1.1\r\nHost: denied.invalid\r\n{opt_in}Connection: close\r\n\r\n"
+            ),
+        )
+        .await;
         assert_eq!(status(&denied), 403);
         assert_eq!(
             header(&denied, "x-blocked-by").as_deref(),

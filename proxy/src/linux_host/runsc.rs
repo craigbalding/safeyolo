@@ -149,7 +149,7 @@ pub(crate) fn runtime_path() -> Result<PathBuf, IoError> {
     Ok(path)
 }
 
-pub(crate) fn report() -> Value {
+pub fn report() -> Value {
     let mut unavailable =
         json!({"state":"unavailable","next_action":"run safeyolo host prepare, then retry doctor"});
     let result = (|| -> Result<Value, Error> {

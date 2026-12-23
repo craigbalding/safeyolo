@@ -2613,7 +2613,7 @@ async fn inspect(root: &Path, options: &Options) -> Result<(), Error> {
                     safeyolo_proxy::host_commands::print(&safeyolo_proxy::host_commands::diagnostics(agent).await?)
                 }
                 "doctor" => {
-                    let code = Box::pin(safeyolo_proxy::host_commands::run(host_platform::config_path(), &["doctor".into()])).await?;
+                    let code = Box::pin(safeyolo_host::run_host(&host_platform::config_path(), &["doctor".into()])).await?;
                     if code == 0 { Ok(()) } else { Err("doctor reported a failed check; follow its findings".into()) }
                 }
                 "traffic" => show_operator_result("traffic",

@@ -62,7 +62,7 @@ pub async fn run_coord(config: &Path, arguments: &[String]) -> Result<(), Error>
 }
 
 /// Dispatch `safeyolo` host commands, handling interactive `agent watch` here
-/// before delegating the remaining host commands to `safeyolo_proxy::host_commands::run`.
+/// before delegating the remaining host commands to `safeyolo_host::run_host`.
 pub async fn run_host(config: &Path, arguments: &[String]) -> Result<i32, Error> {
     let selected_arguments = safeyolo_proxy::operator_output::without_json(arguments);
     let arguments = selected_arguments.as_slice();
@@ -87,7 +87,7 @@ pub async fn run_host(config: &Path, arguments: &[String]) -> Result<i32, Error>
         })
         .await;
     }
-    safeyolo_proxy::host_commands::run(config, arguments).await
+    safeyolo_host::run_host(&config, arguments).await
 }
 
 #[cfg(test)]
@@ -130,5 +130,21 @@ mod tests {
         )
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn run_host_routes_doctor_to_the_host_component() {
+        let error = run_host(
+            Path::new("config.toml"),
+            &[
+                "--json".to_owned(),
+                "doctor".to_owned(),
+                "--unknown-flag".to_owned(),
+            ],
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("doctor --help"), "{error}");
     }
 }

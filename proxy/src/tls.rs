@@ -194,7 +194,7 @@ impl CertificateAuthority {
         Ok(config)
     }
 
-    pub(crate) fn valid_at(&self, now: OffsetDateTime) -> bool {
+    pub fn valid_at(&self, now: OffsetDateTime) -> bool {
         now >= self.not_before && now < self.not_after
     }
 
