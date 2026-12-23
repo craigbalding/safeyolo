@@ -18,6 +18,21 @@ from tests.proxy_contracts.test_first_agent_launch import CREDENTIAL_RETRY_POLIC
 from tests.proxy_contracts.test_native_coord_operator import terminal, wait_terminal_exit
 from tests.proxy_contracts.test_native_policy_cli import native_inputs, native_instance, restarted_proxy
 
+DOCTOR_HOST_BINARIES = ("safeyolo", "safeyolo-proxy")
+
+
+def doctor_instance(directory, *args, **kwargs):
+    source_fixture = not bool(os.environ.get("SAFEYOLO_NATIVE_BUNDLE"))
+    return native_instance(
+        directory,
+        *args,
+        source_fixture=source_fixture,
+        link_binaries=source_fixture,
+        guest_assets=not source_fixture,
+        host_binaries=DOCTOR_HOST_BINARIES,
+        **kwargs,
+    )
+
 
 def checks(report):
     assert sum(report["counts"].values()) == len(report["checks"])
@@ -26,7 +41,7 @@ def checks(report):
 
 
 def test_doctor_names_missing_listeners_without_claiming_requests_were_probed(tmp_path):
-    with native_instance(tmp_path, agent_addresses={}) as instance:
+    with doctor_instance(tmp_path, agent_addresses={}) as instance:
         result = instance.cli("doctor")
         report = json.loads(result.stdout)
         assert result.returncode == report["exit_code"]
@@ -42,7 +57,7 @@ def test_doctor_names_missing_listeners_without_claiming_requests_were_probed(tm
 
 
 def test_doctor_surfaces_current_pending_decisions_and_keeps_review_read_only(tmp_path):
-    with origin_server() as origin, native_instance(tmp_path, source=CREDENTIAL_RETRY_POLICY) as instance:
+    with origin_server() as origin, doctor_instance(tmp_path, source=CREDENTIAL_RETRY_POLICY) as instance:
         def report():
             result = instance.cli("doctor")
             value = json.loads(result.stdout)
@@ -175,7 +190,7 @@ def test_scoped_diagnostic_evidence_agrees_across_readers(tmp_path):
 target_hosts=["context.invalid"]
 inject_declared=false
 '''
-    with origin_server() as origin, native_instance(
+    with origin_server() as origin, doctor_instance(
         tmp_path, source, parent_proxy=f"http://127.0.0.1:{origin.server_address[1]}", agent_api=True,
     ) as instance:
         class Reply(origin.RequestHandlerClass):
@@ -282,7 +297,7 @@ action="block"
 request="block"
 response="block"
 '''
-    with origin_server() as parent, native_instance(
+    with origin_server() as parent, doctor_instance(
         tmp_path, policy, parent_proxy=f"http://127.0.0.1:{parent.server_address[1]}", agent_api=True,
     ) as instance:
         class Parent(parent.RequestHandlerClass):
@@ -346,7 +361,7 @@ timeout_seconds=300
 use_exponential_backoff=false
 jitter_factor=0.0
 '''
-    with origin_server() as parent, native_instance(
+    with origin_server() as parent, doctor_instance(
         tmp_path, policy, parent_proxy=f"http://127.0.0.1:{parent.server_address[1]}", agent_api=True,
     ) as instance:
         arrivals = []
@@ -443,7 +458,7 @@ def test_missing_check_evidence_is_a_local_503(tmp_path):
             "on_match": "deny", "on_unavailable": "unresolved",
         }],
     })
-    with origin_server() as origin, native_instance(tmp_path, policy, agent_api=True) as instance:
+    with origin_server() as origin, doctor_instance(tmp_path, policy, agent_api=True) as instance:
         status, headers, _ = request(instance.paths["alice"], f"http://127.0.0.1:{origin.server_address[1]}/")
         assert status == 503 and origin.accepts == 0
         rid = headers["x-safeyolo-request-id"]
@@ -458,7 +473,7 @@ def test_missing_check_evidence_is_a_local_503(tmp_path):
 def test_gateway_denial_and_injection_failure_are_distinct(tmp_path):
     from tests.proxy_contracts import test_native_credentials_cli as credentials
 
-    with origin_server(capture_heads=True) as origin, native_instance(
+    with origin_server(capture_heads=True) as origin, doctor_instance(
         tmp_path, credentials.POLICY, services=True, capture=True,
     ) as instance:
         credentials.setup(instance, tmp_path)
@@ -506,7 +521,7 @@ match=["key-[a-z]+"]
 headers=["authorization"]
 allowed_hosts=["credential.invalid","network.invalid"]
 '''
-    with origin_server() as origin, native_instance(
+    with origin_server() as origin, doctor_instance(
         tmp_path, policy, parent_proxy=f"http://127.0.0.1:{origin.server_address[1]}", agent_api=True,
     ) as instance:
         marked = {"Authorization": "Bearer key-approve"}
@@ -567,7 +582,7 @@ allowed_hosts=["credential.invalid","network.invalid"]
 
 
 def test_doctor_isolates_a_missing_socket_and_samples_the_owned_process(tmp_path):
-    with origin_server() as origin, native_instance(tmp_path, '[hosts."*"]\negress="allow"\n', agent_api=True) as instance:
+    with origin_server() as origin, doctor_instance(tmp_path, '[hosts."*"]\negress="allow"\n', agent_api=True) as instance:
         target = f"http://127.0.0.1:{origin.server_address[1]}/echo"
         assert request(instance.paths["alice"], target)[0] == 200
         socket = Path(instance.paths["bob"])
@@ -603,7 +618,7 @@ def test_doctor_isolates_a_missing_socket_and_samples_the_owned_process(tmp_path
 
 def test_doctor_separates_failed_reload_from_active_policy(tmp_path):
     source = '[hosts."*"]\negress="allow"\n'
-    with origin_server() as origin, native_instance(tmp_path, source, agent_api=True) as instance:
+    with origin_server() as origin, doctor_instance(tmp_path, source, agent_api=True) as instance:
         target = f"http://127.0.0.1:{origin.server_address[1]}/echo"
         assert request(instance.paths["alice"], target)[0] == 200
         # Compiler acceptance precedes detector activation, which rejects this regex.
@@ -649,7 +664,7 @@ when={op='finding',check='threat'}
 on_match='deny'
 on_unavailable='approval'
 """
-    with origin_server() as origin, native_instance(tmp_path, policy, agent_api=True) as instance:
+    with origin_server() as origin, doctor_instance(tmp_path, policy, agent_api=True) as instance:
         report = json.loads(instance.cli("doctor").stdout)
         active = checks(report)["Active policy"]
         assert active["details"]["saved_matches_active"] is True
@@ -681,7 +696,7 @@ def test_doctor_distinguishes_invalid_configuration_from_missing_instance(tmp_pa
 def test_recorded_storage_pressure_does_not_authorize_recovery(tmp_path):
     # Exercise the actual sampler without exhausting the host filesystem.
     config = 'tls_ca_file="certs/mitmproxy-ca.pem"\n[resource_diagnostics]\nstorage_free_bytes=4611686018427387904\nsustain_seconds=0\n'
-    with origin_server() as origin, native_instance(
+    with origin_server() as origin, doctor_instance(
         tmp_path, '[hosts."*"]\negress="allow"\n', agent_api=True, extra_config=config,
     ) as instance:
         target = f"http://127.0.0.1:{origin.server_address[1]}/"

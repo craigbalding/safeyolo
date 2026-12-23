@@ -43,8 +43,19 @@ LAB_COMMAND_TARGET = "/safeyolo/skills/safeyolo-lab-controller/scripts/safeyolo-
 REPO_MAP_COMMAND_TARGET = "/home/agent/.safeyolo/repo-map"
 
 
+STATIC_NO_NATIVE_COORD_TESTS = frozenset({
+    "test_shared_skill_has_cross_agent_frontmatter_and_direct_references",
+    "test_lab_controller_skill_is_shared_and_self_contained",
+    "test_factory_skill_is_shared_and_self_contained",
+    "test_safeyolo_acceptance_graph_tool_hashes_match_sources",
+})
+
+
 @pytest.fixture(autouse=True)
-def native_coord_receipts(monkeypatch, tmp_path):
+def native_coord_receipts(request, monkeypatch, tmp_path):
+    if request.node.originalname in STATIC_NO_NATIVE_COORD_TESTS:
+        yield
+        return
     assert COORD_NATIVE_BINARY.is_file(), "Build safeyolo-coord before native staging tests"
     identity = subprocess.check_output([str(COORD_NATIVE_BINARY), "--version"], text=True)
     assert COORD_GUEST_BINARY.is_file(), "Supply the matching Linux guest Coord artifact"

@@ -399,12 +399,26 @@ class NativeInstance:
 @contextmanager
 def native_instance(directory, source=DENY, *, services=False, parent_proxy=None, agent_api=False,
                     capture=False, extra_config="", platform_assets=None, agent_addresses=None, service_sources=None,
-                    source_fixture=False, link_binaries=False, guest_assets=True, guest_binaries=GUEST_BINARIES,
+                    source_fixture=False, link_binaries=False, guest_assets=True,
+                    host_binaries=HOST_BINARIES, guest_binaries=GUEST_BINARIES,
                     admin_port=0):
     artifacts, guest_artifacts, profile = native_inputs()
     root = directory / "installed"
     installation_started = time.monotonic()
     installation_seconds = readiness_seconds = teardown_started = None
+    if source_fixture:
+        if isinstance(host_binaries, (str, bytes)):
+            raise TypeError("host_binaries must be an iterable of binary names, not str/bytes")
+        expected_host_binaries = tuple(dict.fromkeys(host_binaries))
+        unknown = set(expected_host_binaries) - set(HOST_BINARIES)
+        missing_required = {"safeyolo", "safeyolo-proxy"} - set(expected_host_binaries)
+        if unknown or missing_required:
+            raise ValueError(
+                f"invalid host_binaries={expected_host_binaries!r} "
+                f"(unknown={sorted(unknown)}, missing_required={sorted(missing_required)})"
+            )
+    else:
+        expected_host_binaries = HOST_BINARIES
     try:
         bundle = os.environ.get("SAFEYOLO_NATIVE_BUNDLE")
         inputs = [] if source_fixture else ["--bundle", bundle] if bundle else [
@@ -439,7 +453,7 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
             subprocess.run([str(artifacts / "safeyolo"), "--dangerously-allow-root", "--instance-dir", str(root), "init"],
                            check=True, capture_output=True, timeout=15)
             (root / "bin").mkdir()
-            for binary in HOST_BINARIES:
+            for binary in expected_host_binaries:
                 stage_binary(artifacts / binary, root / "bin" / binary)
             assets = root / "assets"
             shutil.copytree(REPO / "contrib", assets / "contrib")
@@ -473,7 +487,7 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
             assert (root / "bin/tmux").is_file() and not (root / ".venv").exists()
             assert (root / "bin/watch-backlog-factory").stat().st_mode & 0o111
         installation_seconds = time.monotonic() - installation_started
-        assert set(HOST_BINARIES).issubset(path.name for path in (root / "bin").iterdir())
+        assert set(expected_host_binaries).issubset(path.name for path in (root / "bin").iterdir())
         assert (root / "data/admin_token").stat().st_mode & 0o777 == 0o600
         assert (root / "data/agent_token").stat().st_mode & 0o777 == 0o600
         if source is not None:
@@ -547,7 +561,7 @@ def native_instance(directory, source=DENY, *, services=False, parent_proxy=None
         # removed. Cover installation/startup failures too; retain diagnostics
         # and artifact identity sidecars, not repeated executable copies.
         if platform_assets is None:
-            for binary in (*HOST_BINARIES, "tmux", "watch-backlog-factory"):
+            for binary in (*dict.fromkeys((*HOST_BINARIES, *expected_host_binaries)), "tmux", "watch-backlog-factory"):
                 (root / "bin" / binary).unlink(missing_ok=True)
             (root / "libexec/tmux").unlink(missing_ok=True)
         # Proxy-only fixtures have no guest that could still use these bytes.
