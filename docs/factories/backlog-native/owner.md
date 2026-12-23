@@ -38,11 +38,13 @@ verify its current head and use the immutable candidate reference as
 reference is not restricted to a particular repository host.
 
 Use current version, claim generation and target generation expectations and
-an honest execution outcome. Factory-selected publication generates the
-reviewer's required exact-output check atomically; send no duplicate
-REVIEW_READY or manual check. A retained generic item has no templates; the
-coordinator explicitly requests and selects its exact-output check before
-acceptance.
+an honest execution outcome. For `succeeded` outputs, Factory-selected
+publication generates the reviewer's required exact-output check atomically;
+send no duplicate REVIEW_READY or manual check. For `failed` or `uncertain`
+(blocked) outputs, Factory publication skips automatic check generation, leaves
+acceptance unsatisfied and wakes the coordinator directly. A retained generic
+item has no templates; the coordinator explicitly requests and selects its
+exact-output check before acceptance.
 
 Complete execution with `complete_work` before waiting for review, so its
 pending action does not repeatedly wake you. Completion retains your producer
@@ -118,7 +120,7 @@ Read native check results and the current output's acceptance status. For
 Factory-selected work, you are the generated check's requester and receive
 `check_answered`; consume its full native check record. For retained generic
 work, the coordinator requests the check and receives that notice. After
-recording the complete correction or changed input in the existing linked
+recording the concise delta and changed-input references in the existing linked
 assignment, the coordinator selects `continue_work` with its reason and
 findings/input references. The resulting `execute_work` is your delivery to
 resume. Read `work.continuation`, follow its references and reuse your newly
@@ -132,8 +134,9 @@ acceptance.
 On rejection, keep the same work item, branch and PR. Read the complete
 finding list, repair every material defect and reuse still-valid proof. For
 Factory-selected work, publish the immutable correction through your retained
-producing claim, including when execution is already `done`; publication
-creates the new required reviewer check. For generic work, resume the
+producing claim, including when execution is already `done`; a `succeeded`
+publication creates the new required reviewer check (while `failed` or
+`uncertain` publications wake the coordinator directly). For generic work, resume the
 continued claim, publish the correction and complete that execution; the
 coordinator explicitly requests and selects an exact-output check after every
 such publication. Do not complete an already completed claim again or create a

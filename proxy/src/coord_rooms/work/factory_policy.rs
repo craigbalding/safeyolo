@@ -73,6 +73,29 @@ pub(super) fn publication(
     if factory.checks.is_empty() {
         return Ok(());
     }
+    let succeeded = work.output.as_ref().is_some_and(|output| {
+        matches!(
+            output.execution_outcome,
+            outputs::ExecutionOutcome::Succeeded
+        )
+    });
+    if !succeeded {
+        let previous_checks = factory.current_checks.clone();
+        if !previous_checks.is_empty() {
+            let requirements = work.acceptance_requirements.as_mut().unwrap();
+            requirements
+                .checks
+                .retain(|r| !previous_checks.contains(&r.work_id));
+            requirements.version = requirements
+                .version
+                .checked_add(1)
+                .ok_or_else(|| conflict("requirements version cannot advance"))?;
+            requirements.selected_at = at;
+            subjects::record_bound(requirements)?;
+            work.factory.as_mut().unwrap().current_checks.clear();
+        }
+        return Ok(());
+    }
     let templates = factory.checks.clone();
     let previous_checks = factory.current_checks.clone();
     let mut required = Vec::new();

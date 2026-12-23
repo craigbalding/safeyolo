@@ -731,3 +731,371 @@ async fn unavailable_or_ineligible_selected_reviewer_does_not_block_retaining_a_
     );
     assert_eq!(work["output"]["producer"]["id"], "alice");
 }
+
+#[tokio::test]
+async fn blocked_or_failed_factory_publication_skips_auto_check_and_blocks_approval() {
+    let (root, mut conn, reference) = approved().await;
+    let create = json!({
+        "action": "create",
+        "title": "Blocked factory execution",
+        "factory": reference,
+        "assignee": {"kind": "agent", "id": "alice"},
+    });
+    // Distinct coordinator (Operator) creates the work; producer (alice) executes it.
+    let work =
+        submit(root.path(), &mut conn, Actor::Operator, create, "create").unwrap()["work"].clone();
+    let work =
+        change(&mut conn, Actor::Agent("alice"), "claim", &work, "claim").unwrap()["work"].clone();
+
+    let mut work = work;
+    for (index, outcome) in ["failed", "uncertain"].into_iter().enumerate() {
+        let mut publish = publication(&work);
+        publish["execution_outcome"] = json!(outcome);
+        publish["summary"] = json!(format!("Blocked with {outcome} outcome"));
+        let op = format!("publish-{outcome}-{index}");
+        let receipt = submit(
+            root.path(),
+            &mut conn,
+            Actor::Agent("alice"),
+            publish.clone(),
+            &op,
+        )
+        .unwrap();
+        // Exact replay is idempotent without advancing version or target_generation.
+        assert_eq!(
+            submit(root.path(), &mut conn, Actor::Agent("alice"), publish, &op).unwrap(),
+            receipt
+        );
+        work = receipt["work"].clone();
+
+        // No automatic reviewer check is generated for Failed or Uncertain outcomes.
+        assert_eq!(work["acceptance_requirements"]["checks"], json!([]));
+        assert_eq!(work["factory"]["current_checks"], json!([]));
+
+        let status = read(
+            &mut conn,
+            "owned",
+            Actor::Operator,
+            work["work_id"].as_str().unwrap(),
+        )
+        .unwrap()["acceptance_status"]
+            .clone();
+        assert_eq!(status["state"], "pending");
+        assert_eq!(status["reason"], "execution_not_succeeded");
+
+        // Reviewer ("bob") gets neither answer_check nor decide_acceptance.
+        let bob_actions = actions::read(
+            &mut conn,
+            "owned",
+            Actor::Agent("bob"),
+            work["work_id"].as_str().unwrap(),
+            false,
+        )
+        .unwrap()["actions"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert!(
+            bob_actions
+                .iter()
+                .all(|a| a["kind"] != "decide_acceptance" && a["kind"] != "answer_check"),
+            "unexpected reviewer actions on {outcome}: {bob_actions:?}"
+        );
+
+        // Distinct coordinator (Operator) receives output_published and acceptance_changed.
+        let coordinator_actions = actions::read(
+            &mut conn,
+            "owned",
+            Actor::Operator,
+            work["work_id"].as_str().unwrap(),
+            false,
+        )
+        .unwrap()["actions"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert!(
+            coordinator_actions
+                .iter()
+                .any(|a| a["kind"] == "output_published")
+        );
+        assert!(
+            coordinator_actions
+                .iter()
+                .any(|a| a["kind"] == "acceptance_changed")
+        );
+
+        // Direct approval attempt is rejected with 409 Conflict.
+        let mut approve = input(&work, "decide_acceptance");
+        approve["expected_requirements_version"] =
+            work["acceptance_requirements"]["version"].clone();
+        approve["expected_target_generation"] = work["target_generation"].clone();
+        approve["verdict"] = json!("approve");
+        approve["summary"] = json!("Attempted approval on blocked output");
+        assert_eq!(
+            submit(
+                root.path(),
+                &mut conn,
+                Actor::Agent("bob"),
+                approve,
+                &format!("approve-{outcome}-{index}"),
+            )
+            .unwrap_err()
+            .0,
+            409
+        );
+    }
+
+    // Completing the blocked claim delivers execution_finished to the distinct coordinator.
+    let work = change(
+        &mut conn,
+        Actor::Agent("alice"),
+        "complete",
+        &work,
+        "complete",
+    )
+    .unwrap()["work"]
+        .clone();
+    let coordinator_actions = actions::read(
+        &mut conn,
+        "owned",
+        Actor::Operator,
+        work["work_id"].as_str().unwrap(),
+        false,
+    )
+    .unwrap()["actions"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert!(
+        coordinator_actions
+            .iter()
+            .any(|a| a["kind"] == "execution_finished")
+    );
+
+    // Publishing a Succeeded output restores normal automatic reviewer check generation.
+    let work = submit(
+        root.path(),
+        &mut conn,
+        Actor::Agent("alice"),
+        publication(&work),
+        "publish-succeeded",
+    )
+    .unwrap()["work"]
+        .clone();
+    assert_eq!(work["target_generation"], 3);
+    assert_eq!(
+        work["acceptance_requirements"]["checks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let check = required_check(&mut conn, &work);
+    assert_eq!(check["check"]["reviewer"]["id"], "bob");
+}
+
+#[tokio::test]
+async fn succeeded_to_failed_clears_factory_checks_preserves_explicit_and_handles_reject_abstain() {
+    let (root, mut conn, reference) = approved().await;
+    let create = json!({
+        "action": "create",
+        "title": "Succeeded then failed transition",
+        "factory": reference,
+        "assignee": {"kind": "agent", "id": "alice"},
+    });
+    let work =
+        submit(root.path(), &mut conn, Actor::Operator, create, "create").unwrap()["work"].clone();
+    let work =
+        change(&mut conn, Actor::Agent("alice"), "claim", &work, "claim").unwrap()["work"].clone();
+
+    // Gen 1: Succeeded publication creates factory check C1.
+    let work = submit(
+        root.path(),
+        &mut conn,
+        Actor::Agent("alice"),
+        publication(&work),
+        "publish-gen1",
+    )
+    .unwrap()["work"]
+        .clone();
+    let c1 = required_check(&mut conn, &work);
+    let c1_id = c1["work_id"].as_str().unwrap().to_owned();
+
+    // Add an explicit (non-factory) required check alongside C1.
+    let subject = json!({"kind": "output", "work_id": work["work_id"], "target_generation": 1});
+    let explicit_check = submit(
+        root.path(),
+        &mut conn,
+        Actor::Agent("bob"),
+        json!({
+            "action": "request_check",
+            "subject": subject,
+            "criterion": "Explicit extra check",
+            "reviewer": {"kind": "agent", "id": "bob"},
+            "independent": true,
+        }),
+        "request-explicit-check",
+    )
+    .unwrap()["work"]
+        .clone();
+    let explicit_id = explicit_check["work_id"].as_str().unwrap().to_owned();
+    let mut select_explicit = requirements(&work);
+    select_explicit["checks"] = json!([
+        {"work_id": c1["work_id"], "version": c1["version"]},
+        {"work_id": explicit_check["work_id"], "version": explicit_check["version"]},
+    ]);
+    let work = submit(
+        root.path(),
+        &mut conn,
+        Actor::Agent("bob"),
+        select_explicit,
+        "select-explicit",
+    )
+    .unwrap()["work"]
+        .clone();
+
+    // Satisfy both checks and approve Gen 1.
+    for (chk, tag) in [(c1, "c1"), (explicit_check, "explicit")] {
+        let claimed = change(
+            &mut conn,
+            Actor::Agent("bob"),
+            "claim",
+            &chk,
+            &format!("claim-{tag}"),
+        )
+        .unwrap()["work"]
+            .clone();
+        let mut ans = input(&claimed, "answer_check");
+        ans["verdict"] = json!("approve");
+        ans["summary"] = json!("Approved");
+        submit(
+            root.path(),
+            &mut conn,
+            Actor::Agent("bob"),
+            ans,
+            &format!("answer-{tag}"),
+        )
+        .unwrap();
+    }
+    let mut approve_gen1 = input(&work, "decide_acceptance");
+    approve_gen1["expected_requirements_version"] =
+        work["acceptance_requirements"]["version"].clone();
+    approve_gen1["expected_target_generation"] = json!(1);
+    approve_gen1["verdict"] = json!("approve");
+    approve_gen1["summary"] = json!("Approved gen 1");
+    let work = submit(
+        root.path(),
+        &mut conn,
+        Actor::Agent("bob"),
+        approve_gen1,
+        "approve-gen1",
+    )
+    .unwrap()["work"]
+        .clone();
+    let req_ver_before = work["acceptance_requirements"]["version"].as_i64().unwrap();
+
+    // Gen 2: Failed publication clears factory check C1, keeps explicit check, bumps requirements version,
+    // and invalidates Gen 1's approval. Replay must be idempotent.
+    let mut fail_gen2 = publication(&work);
+    fail_gen2["execution_outcome"] = json!("failed");
+    fail_gen2["summary"] = json!("Blocked on missing host artifact");
+    let gen2_receipt = submit(
+        root.path(),
+        &mut conn,
+        Actor::Agent("alice"),
+        fail_gen2.clone(),
+        "publish-gen2-failed",
+    )
+    .unwrap();
+    assert_eq!(
+        submit(
+            root.path(),
+            &mut conn,
+            Actor::Agent("alice"),
+            fail_gen2,
+            "publish-gen2-failed",
+        )
+        .unwrap(),
+        gen2_receipt
+    );
+    let work = gen2_receipt["work"].clone();
+    assert_eq!(work["target_generation"], 2);
+    assert_eq!(work["factory"]["current_checks"], json!([]));
+    assert_eq!(
+        work["acceptance_requirements"]["version"].as_i64().unwrap(),
+        req_ver_before + 1
+    );
+    let check_ids: Vec<&str> = work["acceptance_requirements"]["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["work_id"].as_str().unwrap())
+        .collect();
+    assert!(!check_ids.contains(&c1_id.as_str()));
+    assert!(check_ids.contains(&explicit_id.as_str()));
+
+    let status = read(
+        &mut conn,
+        "owned",
+        Actor::Operator,
+        work["work_id"].as_str().unwrap(),
+    )
+    .unwrap()["acceptance_status"]
+        .clone();
+    assert_eq!(status["state"], "pending");
+    assert_eq!(status["reason"], "execution_not_succeeded");
+    assert_eq!(status["decisions"][0]["current"], json!(false));
+
+    // Abstain on Failed output succeeds and keeps pending/execution_not_succeeded.
+    let mut abstain = input(&work, "decide_acceptance");
+    abstain["expected_requirements_version"] = work["acceptance_requirements"]["version"].clone();
+    abstain["expected_target_generation"] = json!(2);
+    abstain["verdict"] = json!("abstain");
+    abstain["summary"] = json!("Waiting for unblock");
+    let work = submit(
+        root.path(),
+        &mut conn,
+        Actor::Agent("bob"),
+        abstain,
+        "abstain-gen2",
+    )
+    .unwrap()["work"]
+        .clone();
+    let status = read(
+        &mut conn,
+        "owned",
+        Actor::Operator,
+        work["work_id"].as_str().unwrap(),
+    )
+    .unwrap()["acceptance_status"]
+        .clone();
+    assert_eq!(status["state"], "pending");
+    assert_eq!(status["reason"], "execution_not_succeeded");
+
+    // Explicit Reject on Failed output succeeds and transitions state to rejected.
+    let mut reject = input(&work, "decide_acceptance");
+    reject["expected_requirements_version"] = work["acceptance_requirements"]["version"].clone();
+    reject["expected_target_generation"] = json!(2);
+    reject["verdict"] = json!("reject");
+    reject["summary"] = json!("Explicit rejection of failed output");
+    let work = submit(
+        root.path(),
+        &mut conn,
+        Actor::Agent("bob"),
+        reject,
+        "reject-gen2",
+    )
+    .unwrap()["work"]
+        .clone();
+    let status = read(
+        &mut conn,
+        "owned",
+        Actor::Operator,
+        work["work_id"].as_str().unwrap(),
+    )
+    .unwrap()["acceptance_status"]
+        .clone();
+    assert_eq!(status["state"], "rejected");
+    assert_eq!(status["reason"], "eligible_decider_rejected");
+}

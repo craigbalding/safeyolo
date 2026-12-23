@@ -67,12 +67,15 @@ role and issue criteria intact. Requirements amendment authority does not
 authorize removing criteria, replacing the reviewer or weakening independence
 without operator direction. Native records cannot judge those semantic limits.
 
-Retain the self-contained assignment in the issue, a specific issue comment or
+Retain the initial concise assignment in the issue, a specific issue comment or
 the target system's equivalent record:
 outcome, affected criteria, repository, branch, exact starting commit,
 constraints, success behavior and readable inputs. Put that reference in
 `external_ref`; native Work has no separate long task-description field. Both
-the owner and the reviewer must be able to read the linked assignment.
+the owner and the reviewer must be able to read the linked assignment. Record
+continuations and amendments as short per-round delta comments referencing
+prior checks or signals by link instead of appending full prior history or
+re-quoting earlier findings verbatim into one comment.
 
 Create new implementation work with the exact approved
 `factory={name:<selected factory>,snapshot_id:<approved hash>}` and the
@@ -95,13 +98,13 @@ acceptance. For a correction, use `select_work_review` with `review_kind=check`,
 the new check's current `{work_id, version}`, and `replace_work_id` naming the
 previous round's selected check. Supply current work, claim and requirements
 expectations and a reason. The operation preserves other selected entries and
-policy fields. Use full selection for deliberate complete-policy changes;
-do not select an empty check list over an old output.
+policy fields. Use full selection for deliberate complete-policy changes; do
+not select an empty check list over an old output.
 
 The coordinator is that check's requester, so its answer wakes the
 coordinator, not the completed producer. Before a generic correction or
-changed review input can reach the owner, retain the full findings/input in
-the existing linked assignment and name the exact check and output generation.
+changed review input can reach the owner, retain the concise delta findings/input
+and name the exact check and output generation.
 Once that input makes completed assigned work ready, the coordinator as its
 canonical creator calls `continue_work` with current version/claim generation,
 a reason, findings/input references and a chosen operation ID. Its new
@@ -126,13 +129,16 @@ The retained reviewer settles with `answer_check`.
 ## Review and integration
 
 The owner retains and publishes an immutable PR commit, then completes
-execution. Factory publication creates and selects the required reviewer check
-atomically. Execution completion retains the producer for correction and does
-not establish acceptance or integration. The reviewer claims and answers the
-check, then explicitly decides acceptance. Use current Work,
-`list_work_reviews` and `acceptance_status`; follow truncation with full
-reads. A check answer, old attestation, vote count or model turn cannot
-replace the reviewer's current decision.
+execution. For `succeeded` outputs, Factory publication creates and selects the
+required reviewer check atomically. For `failed` or `uncertain` (blocked)
+outputs, Factory publication skips automatic check generation, leaves
+acceptance unsatisfied (`execution_not_succeeded`) and wakes the coordinator
+directly to resolve the missing input or blocker. Execution completion retains
+the producer for correction and does not establish acceptance or integration.
+The reviewer claims and answers the check, then explicitly decides acceptance.
+Use current Work, `list_work_reviews` and `acceptance_status`; follow truncation
+with full reads. A check answer, old attestation, vote count or model turn
+cannot replace the reviewer's current decision.
 
 On rejection, the owner keeps the feature, branch and PR. For Factory-selected
 work, the generated check's requester is the owner, so `check_answered`

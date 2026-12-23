@@ -106,8 +106,8 @@ flowchart LR
     Relay --> Work
     Work --> Forge[Forge: claim and execute]
     Forge --> Output[Retained immutable output; complete execution]
-    Output -->|Factory publication| Check[Exact-output Lens check]
-    Output -->|generic publication notice| Relay
+    Output -->|Factory succeeded publication| Check[Exact-output Lens check]
+    Output -->|Factory failed/uncertain or generic notice| Relay
     Relay -->|generic output: request and select check| Check
     Check --> Lens[Lens: answer and decide acceptance]
     Lens -->|Factory check_answered: requester Forge| Forge
@@ -193,9 +193,9 @@ existing `coord work reassign` operation can bind its actual recipient and
 advance the assignment generation; agents cannot set that field themselves.
 For a retained generic item, the complete continuation and correction loop is:
 
-1. Relay retains the complete ready continuation in the existing linked
-   assignment, with its input references and original findings. For completed
-   assigned work, Relay as creator uses `continue_work` with current
+1. Relay records a concise per-round delta comment referencing the prior check
+   and new input links rather than appending full history into one comment. For
+   completed assigned work, Relay as creator uses `continue_work` with current
    version/claim generation, reason, references and a chosen operation ID.
    This advances the generation and delivers `execute_work` to retained Forge.
    An unassigned item first needs operator reassignment to bind its recipient,
@@ -217,16 +217,18 @@ For a retained generic item, the complete continuation and correction loop is:
    `check_answered` notice reaches requester Relay. A completed Forge is not
    the requester, creator, authority or decider in this generic route; it gets
    no correction delivery from that result. For rejection or abstention, Relay
-   retains the complete findings and exact check/output identity in the linked
-   assignment. Once the correction or missing input is ready, repeat step 1 on
-   the same item. Do not repeat an unchanged blocked attempt.
+   records the concise delta and exact check/output reference. Once the
+   correction or missing input is ready, repeat step 1 on the same item. Do not
+   repeat an unchanged blocked attempt.
 
 The old item has no Factory templates: Relay explicitly requests and selects
 an exact-output check after **every** generic correction publication. Explicit
 same-participant continuation supplies delivery back to Forge; it does not
 transfer engineering diagnosis to Sylab or introduce an approval rule.
 Factory-selected work instead gives its producer the generated check's
-result notice and generates each corrected output's required checks atomically.
+result notice and generates each `succeeded` output's required checks
+atomically (while `failed` or `uncertain` outputs skip check generation, leave
+acceptance unsatisfied and wake Relay directly).
 Keep the old results, work ID, branch, independent authority and replay limits.
 Do not create another item merely to attach policy or silently adopt an old
 candidate or attestation as native acceptance.

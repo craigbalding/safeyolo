@@ -227,19 +227,22 @@ Omitting `factory` creates generic work; it does not modify an existing selected
 work item or satisfy an application's selected Work ID.
 
 Creation retains the snapshot reference, resolved participants, check templates
-and versioned acceptance requirements in native Work. Each output publication
-atomically creates and selects an exact-output check for every template. The
-publication receipt includes those IDs in `factory.current_checks`. Retrying
-the same operation returns that receipt without creating more checks. A
-replacement output creates new checks and replaces only the previous generated
-requirements. Earlier checks and all explicitly selected challenges remain
-recorded. Additional explicitly selected checks remain required.
+and versioned acceptance requirements in native Work. Each `succeeded` output
+publication atomically creates and selects an exact-output check for every
+template. The publication receipt includes those IDs in
+`factory.current_checks`. Retrying the same operation returns that receipt
+without creating more checks. A `failed` or `uncertain` publication creates no
+automatic checks, clears prior generated Factory checks while keeping explicit
+obligations, and wakes the coordinator directly without paging reviewers. A
+replacement `succeeded` output creates new checks and replaces only the previous
+generated requirements. Earlier checks and all explicitly selected challenges
+remain recorded. Additional explicitly selected checks remain required.
 
 Existing selected authorities or the operator can amend requirements with a
 reason, including explicit delegation to a worker. Ownership alone grants no
-amendment authority. An amendment affects current acceptance; the next output
-publication applies the retained check templates again. Approving a new Factory
-snapshot does not silently change existing Work policy. Optional checks and
+amendment authority. An amendment affects current acceptance; the next
+`succeeded` output publication applies the retained check templates again.
+Approving a new Factory snapshot does not silently change existing Work policy. Optional checks and
 advisory challenges remain optional until an authorized requirements amendment
 selects them. There is no universal objection veto.
 

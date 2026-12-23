@@ -434,6 +434,16 @@ pub(super) fn decide(
             "published output uses an earlier context; retain its historical decision and reconcile the current selected request before acceptance",
         ));
     }
+    if matches!(verdict, attestations::Verdict::Approve)
+        && !matches!(
+            work.output.as_ref().unwrap().execution_outcome,
+            outputs::ExecutionOutcome::Succeeded
+        )
+    {
+        return Err(conflict(
+            "cannot approve a failed or uncertain execution output",
+        ));
+    }
     let observations = obligations(conn, work, requirements, policy)?;
     if matches!(verdict, attestations::Verdict::Approve) {
         assessment::require_eligible(conn, work, actor, at, policy)?;
@@ -495,6 +505,12 @@ pub(crate) fn status_with_policy(
     let observations = obligations(conn, work, requirements, policy)?;
     let current_basis = basis(&observations);
     let satisfied = observations.iter().all(|o| o["status"] == "satisfied");
+    let execution_succeeded = work.output.as_ref().is_some_and(|output| {
+        matches!(
+            output.execution_outcome,
+            outputs::ExecutionOutcome::Succeeded
+        )
+    });
     let mut decisions = Vec::new();
     let (mut approve, mut reject, mut abstain) = (false, false, false);
     for decision in &work.acceptance_decisions {
@@ -508,6 +524,9 @@ pub(crate) fn status_with_policy(
             Some("requirements_changed")
         } else if decision.target_generation != work.target_generation {
             Some("output_changed")
+        } else if matches!(decision.verdict, attestations::Verdict::Approve) && !execution_succeeded
+        {
+            Some("execution_not_succeeded")
         } else if matches!(decision.verdict, attestations::Verdict::Approve)
             && (decision.review_basis != current_basis || !satisfied)
         {
@@ -540,6 +559,8 @@ pub(crate) fn status_with_policy(
         )
     } else if reject {
         ("rejected", "eligible_decider_rejected")
+    } else if !execution_succeeded {
+        ("pending", "execution_not_succeeded")
     } else if !satisfied {
         ("pending", "required_review_unmet")
     } else if approve {
