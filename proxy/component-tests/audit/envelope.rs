@@ -152,3 +152,97 @@ fn oversized_integer_fails_at_worker_encoding_after_model_construction() {
     let record = event.record(OffsetDateTime::UNIX_EPOCH);
     assert!(matches!(record.encode(), Err(Error(ErrorKind::Encoding))));
 }
+
+#[test]
+fn fast_json_preserves_exact_large_integers_and_flow_edge_cases() {
+    // 1. 30-digit exact integer (Legacy path) and >17-digit decimal (fast path)
+    // must both preserve exact digits verbatim without lossy f64 conversion.
+    let big_int = "123456789012345678901234567890";
+    let raw_details: Value = serde_json::from_str(&format!(r#"{{"big":{big_int}}}"#)).unwrap();
+    let mut event = Event::new("ops.big", Kind::Ops, Severity::Low, "big int");
+    event.details = CircuitValue::Other(raw_details);
+    let encoded = event
+        .record_with_controls(OffsetDateTime::UNIX_EPOCH, false)
+        .encode()
+        .unwrap();
+    assert!(
+        encoded.contains(big_int),
+        "exact 30-digit integer must be preserved verbatim, got: {}",
+        encoded.as_str()
+    );
+    let precise_dec = "123456789012345678901234567890.5";
+    let raw_dec: Value = serde_json::from_str(&format!(r#"{{"dec":{precise_dec}}}"#)).unwrap();
+    let mut dec_event = Event::new("ops.dec", Kind::Ops, Severity::Low, "precise decimal");
+    dec_event.details = CircuitValue::Other(raw_dec);
+    let encoded_dec = dec_event
+        .record_with_controls(OffsetDateTime::UNIX_EPOCH, false)
+        .encode()
+        .unwrap();
+    assert!(
+        encoded_dec.contains(&format!(r#""dec":{precise_dec}"#)),
+        "exact >17-digit decimal must preserve verbatim token via compact fast path, got: {}",
+        encoded_dec.as_str()
+    );
+
+    // 2. traffic.flow with raw sandbox_run, non-finite CircuitValue::Float ms,
+    // and raw non-object details.attribution overridden by trusted event.attribution
+    // must pass validate_traffic_flow_fast and parse_record identically to envelope().
+    let mut flow = Event::new("traffic.flow", Kind::Traffic, Severity::Low, "GET / 200");
+    flow.event_id = Some("ev-flow-1".into());
+    flow.request_id = Some("req-flow-1".into());
+    flow.agent = Some("alice".into());
+    flow.attribution = Some(crate::Attribution {
+        evidence_owner: Some("alice".into()),
+        trusted_transport_identity: Some("alice".into()),
+        initiator: Some(crate::Initiator::Unknown),
+        status: Some(crate::AttributionStatus::Resolved),
+        provenance: Some(CircuitValue::from_json_value(
+            &serde_json::json!({"transport_source": "uds"}),
+        )),
+    });
+    flow.details = CircuitValue::Object(IndexMap::from([
+        (
+            "instance_id".into(),
+            CircuitValue::Other(Value::String("inst-1".into())),
+        ),
+        (
+            "runtime_id".into(),
+            CircuitValue::Other(Value::String("run-1".into())),
+        ),
+        (
+            "client_connection_id".into(),
+            CircuitValue::Other(Value::String("conn-1".into())),
+        ),
+        ("ms".into(), CircuitValue::Float(f64::NAN)),
+        (
+            "attribution".into(),
+            CircuitValue::Other(Value::String("untrusted-scalar".into())),
+        ),
+        (
+            "sandbox_run".into(),
+            CircuitValue::from_json_value(&serde_json::json!({
+                "agent": "alice",
+                "agent_id": "ag-1111111111111111",
+                "run_id": "0123456789abcdef0123456789abcdef"
+            })),
+        ),
+    ]));
+    assert!(
+        matches!(crate::nsm::validate_traffic_flow_fast(&flow), Some(Ok(()))),
+        "real sandbox_run + non-finite ms + trusted attribution override must hit fast validator"
+    );
+    let encoded_flow = flow
+        .record_with_controls(OffsetDateTime::UNIX_EPOCH, false)
+        .encode()
+        .unwrap();
+    assert!(
+        encoded_flow.contains(r#""ms":null"#),
+        "traffic.flow must use compact Record::Encoded fast path: {}",
+        encoded_flow.as_str()
+    );
+    let parsed =
+        crate::parse_record(&encoded_flow).expect("fast-encoded flow must pass parse_record");
+    assert!(parsed["details"]["ms"].is_null());
+    assert_eq!(parsed["details"]["attribution"]["evidence_owner"], "alice");
+    assert_eq!(parsed["details"]["sandbox_run"]["agent"], "alice");
+}

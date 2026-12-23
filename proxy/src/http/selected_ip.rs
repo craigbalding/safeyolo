@@ -113,9 +113,30 @@ pub(super) fn record(
     outcome: &str,
     extra: Value,
 ) {
+    record_lazy(
+        runtime,
+        identity,
+        request_id,
+        destination,
+        stage,
+        outcome,
+        || extra,
+    );
+}
+
+pub(super) fn record_lazy(
+    runtime: &Runtime,
+    identity: &ConnectionIdentity,
+    request_id: &str,
+    destination: &Destination,
+    stage: &str,
+    outcome: &str,
+    extra: impl FnOnce() -> Value,
+) {
     if destination.selected_ip.is_none() {
         return;
     }
+    let extra = extra();
     let mut details = facts(destination);
     let fields = details.as_object_mut().expect("target facts are an object");
     fields.insert("stage".into(), stage.into());

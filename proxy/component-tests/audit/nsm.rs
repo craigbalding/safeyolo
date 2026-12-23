@@ -152,7 +152,8 @@ fn consolidated_flow_validates_nested_terminal_facts_and_scope() {
         "upstream_body_bytes":0, "downstream_body_bytes":0,
         "upstream_protocol":"complete", "downstream_body":"complete", "client_receipt":"unknown"
     });
-    event.details = details.into();
+    event.details = safeyolo_python_json::circuit_value::CircuitValue::Other(details);
+    assert!(matches!(validate_traffic_flow_fast(&event), Some(Ok(()))));
     let row = record(event);
     for (field, value) in [
         ("runtime_id", json!("other-runtime")),
@@ -173,6 +174,15 @@ fn consolidated_flow_validates_nested_terminal_facts_and_scope() {
             parse_record(&changed.to_string()).is_err(),
             "accepted {field}"
         );
+        let mut invalid = flow("F1");
+        invalid.agent = Some("alice".into());
+        invalid.details =
+            safeyolo_python_json::circuit_value::CircuitValue::Other(changed["details"].clone());
+        assert!(
+            matches!(validate_traffic_flow_fast(&invalid), Some(Err(_))),
+            "fast validator accepted {field}"
+        );
+        assert_eq!(record(invalid)["event"], "ops.audit_validation_failed");
     }
     let mut observations = crate::diagnostic::Observations::default();
     observations.push(&row);
@@ -280,6 +290,33 @@ fn writer_and_reader_preserve_namespace_and_many_to_one_correlation() {
     assert_eq!(requests.len(), 6);
     assert_eq!(rows[2]["details"]["requested_target"], "example.com:443");
     assert_eq!(rows[2]["details"]["resolved_peer"], "203.0.113.10:443");
+}
+
+#[test]
+fn shared_nsm_fields_are_validated_without_removing_retained_metadata() {
+    let run = json!({
+        "agent":"alice", "agent_id":"ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "run_id":"0123456789abcdef0123456789abcdef"
+    });
+    for event in [connection("C1", false), flow("F1"), indicator()] {
+        let mut row = record(event);
+        row["agent"] = json!("alice");
+        row["details"]["sandbox_run"] = run.clone();
+        assert_eq!(parse_record(&row.to_string()).unwrap(), row);
+        for (field, value) in [
+            ("attribution", Value::Null),
+            ("sandbox_run", json!({"agent":"alice"})),
+            ("body", json!("private content")),
+        ] {
+            let mut invalid = row.clone();
+            invalid["details"][field] = value;
+            assert!(parse_record(&invalid.to_string()).is_err(), "{field}");
+        }
+        row["details"]["sandbox_run"]["agent"] = json!("bob");
+        assert!(parse_record(&row.to_string()).is_err());
+        row["details"]["sandbox_run"] = Value::Null;
+        assert_eq!(parse_record(&row.to_string()).unwrap(), row);
+    }
 }
 
 #[test]

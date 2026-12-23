@@ -4130,6 +4130,7 @@ Selection: [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
 - [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::response_and_socket_progress_preserve_metadata_without_accepting_content -- --exact`](../proxy/component-tests/audit/nsm.rs)
 - [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::consolidated_flow_validates_nested_terminal_facts_and_scope -- --exact`](../proxy/component-tests/audit/nsm.rs)
 - [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::writer_and_reader_preserve_namespace_and_many_to_one_correlation -- --exact`](../proxy/component-tests/audit/nsm.rs)
+- [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::shared_nsm_fields_are_validated_without_removing_retained_metadata -- --exact`](../proxy/component-tests/audit/nsm.rs)
 - [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::strict_versions_kinds_payloads_and_content_boundaries -- --exact`](../proxy/component-tests/audit/nsm.rs)
 - [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::indicator_content_metadata_is_typed_and_requires_hashed_evidence -- --exact`](../proxy/component-tests/audit/nsm.rs)
 - [`cargo test --manifest-path proxy/src/audit/Cargo.toml --lib nsm::tests::novelty_links_are_typed_scoped_metadata_and_require_comparable_changes -- --exact`](../proxy/component-tests/audit/nsm.rs)

@@ -9,7 +9,9 @@ pub use safeyolo_audit_log::{
     ExplainError, ExplainErrorKind, Initiator, Kind, Result, Settings, Severity, Submission,
     parse_record,
 };
-pub(crate) use safeyolo_audit_log::{LocalTail, SCHEMA_VERSION, is_request_decision, is_scoped};
+pub(crate) use safeyolo_audit_log::{
+    LocalTail, ResponseProgress, SCHEMA_VERSION, is_request_decision, is_scoped,
+};
 pub(crate) use safeyolo_audit_log::{
     RequestScope, backup, local_tail, local_tail_matching, selected_tails, wipe,
 };

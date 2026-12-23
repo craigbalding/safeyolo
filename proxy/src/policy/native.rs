@@ -646,6 +646,7 @@ impl Policy {
         )?;
         replacement.evaluation.retain_state(&self.evaluation);
         replacement.task = self.task.clone();
+        replacement.invalidate_hash();
         if let Some(native) = &self.native {
             replacement.set_identity_root(native.identity_root.clone());
         }
@@ -721,6 +722,7 @@ impl Policy {
     pub(crate) fn retain_runtime_state(&mut self, previous: &Self) {
         self.evaluation.retain_state(&previous.evaluation);
         self.task = previous.task.clone();
+        self.invalidate_hash();
         if let Some(native) = &previous.native {
             self.set_identity_root(native.identity_root.clone());
         }

@@ -746,21 +746,21 @@ fn host_header_authority(
 /// Match the source sensor's request-form distinction before routing folds case.
 fn policy_hostname(host: &str, byte_authority: bool, absolute_form: bool) -> Result<String, Error> {
     let decoded = if byte_authority {
-        crate::host_names::decode_idna2003(host.as_bytes())?
+        crate::host_names::decode_idna2003_cow(host.as_bytes())?
     } else {
-        host.to_owned()
+        std::borrow::Cow::Borrowed(host)
     };
     validate_hostname(&decoded)?;
     // Source absolute-URL parsing also validates urllib's lowercase hostname.
-    if absolute_form {
+    if absolute_form && host.bytes().any(|b| b.is_ascii_uppercase()) {
         validate_hostname(&host.to_ascii_lowercase())?;
     }
-    Ok(decoded)
+    Ok(decoded.into_owned())
 }
 
 pub(crate) fn validate_hostname(host: &str) -> Result<(), Error> {
-    let encoded = crate::host_names::encode_idna2003(host)?;
-    crate::host_names::decode_idna2003(encoded.as_bytes())?;
+    let encoded = crate::host_names::encode_idna2003_cow(host)?;
+    crate::host_names::decode_idna2003_cow(encoded.as_bytes())?;
     let labels = encoded.strip_suffix('.').unwrap_or(&encoded);
     let dns = labels.split('.').all(|label| {
         (1..=63).contains(&label.len())
@@ -3471,8 +3471,8 @@ where
             let reply = gateway_response(403, "INVALID_TOKEN", request_id, gateway_trace.as_ref())?;
             return Ok(ServiceGatewayStep::Reply(prior_block(reply), "deny".into()));
         }
-        let service_origin = destination.service_origin(request);
         let gateway_decision = snapshot.map(|snapshot| {
+            let service_origin = destination.service_origin(request);
             snapshot.select(crate::services::GatewayRequest {
                 identity: match identity.request_identity() {
                     crate::network_guard::Identity::Resolved(agent) => {
@@ -4574,55 +4574,64 @@ where
     }
     // Applicable contracts and request-body rules retain pre-egress buffering.
     // Other intercepted H2 requests deliver headers and prefixes progressively.
-    let gateway_headers: Vec<_> = ordered_headers
-        .recording_pairs()
-        .map(|(name, value)| {
-            (
-                crate::credential_text::source_text(name),
-                crate::credential_text::source_text(value),
-            )
-        })
-        .collect();
-    let service_origin = destination.service_origin(&request);
-    let gateway_request = crate::services::GatewayRequest {
-        identity: match identity.request_identity() {
-            crate::network_guard::Identity::Resolved(agent) => {
-                crate::services::TrustedIdentity::Agent(agent)
-            }
-            crate::network_guard::Identity::Current(run) => {
-                crate::services::TrustedIdentity::Agent(&run.agent)
-            }
-            crate::network_guard::Identity::Conflict => crate::services::TrustedIdentity::Conflict,
-            crate::network_guard::Identity::Unavailable => {
-                crate::services::TrustedIdentity::Missing
-            }
-        },
-        host: &destination.policy_host,
-        origin: Some(&service_origin),
-        request: crate::contracts::ContractRequest {
-            method: request.method().as_str(),
-            target: &destination.path,
-            headers: &gateway_headers,
-            body: &[],
-        },
-        route_mode: crate::services::RouteMode::LocalFallback,
+    let gateway_snapshot = runtime
+        .policy
+        .as_deref()
+        .and_then(crate::policy::Policy::gateway);
+    let gateway_headers: Vec<_> = if gateway_snapshot.is_some() {
+        ordered_headers
+            .recording_pairs()
+            .map(|(name, value)| {
+                (
+                    crate::credential_text::source_text(name),
+                    crate::credential_text::source_text(value),
+                )
+            })
+            .collect()
+    } else {
+        Vec::new()
     };
     let inspection_needs_body = inspection_options(&runtime, identity, &destination.policy_host)
         .is_ok()
         && runtime
             .scanner
             .has_scope(crate::inspection::Direction::Request, "body")?;
-    let contract_needs_body = runtime
-        .policy
-        .as_deref()
-        .and_then(crate::policy::Policy::gateway)
-        .is_some_and(|gateway| gateway.requires_request_body(&gateway_request));
-    let provider_name = runtime
-        .policy
-        .as_deref()
-        .and_then(crate::policy::Policy::gateway)
-        .and_then(|snapshot| snapshot.provider_for_request(&gateway_request))
-        .map(str::to_owned);
+    let (contract_needs_body, provider_name) = if let Some(gateway) = gateway_snapshot {
+        let service_origin = destination.service_origin(&request);
+        let gateway_request = crate::services::GatewayRequest {
+            identity: match identity.request_identity() {
+                crate::network_guard::Identity::Resolved(agent) => {
+                    crate::services::TrustedIdentity::Agent(agent)
+                }
+                crate::network_guard::Identity::Current(run) => {
+                    crate::services::TrustedIdentity::Agent(&run.agent)
+                }
+                crate::network_guard::Identity::Conflict => {
+                    crate::services::TrustedIdentity::Conflict
+                }
+                crate::network_guard::Identity::Unavailable => {
+                    crate::services::TrustedIdentity::Missing
+                }
+            },
+            host: &destination.policy_host,
+            origin: Some(&service_origin),
+            request: crate::contracts::ContractRequest {
+                method: request.method().as_str(),
+                target: &destination.path,
+                headers: &gateway_headers,
+                body: &[],
+            },
+            route_mode: crate::services::RouteMode::LocalFallback,
+        };
+        (
+            gateway.requires_request_body(&gateway_request),
+            gateway
+                .provider_for_request(&gateway_request)
+                .map(str::to_owned),
+        )
+    } else {
+        (false, None)
+    };
     let buffer_required = client_version != hyper::Version::HTTP_2
         || pipeline_probe
         || request.body().is_end_stream()
@@ -5264,18 +5273,19 @@ where
     );
     let upstream_started = std::time::Instant::now();
     recording.active_stage("upstream_wait");
-    let h1_pool_key = (websocket.is_none()
+    let h1_pool_key_ref = (websocket.is_none()
         && docker_upgrade.is_none()
         && !(client_version == hyper::Version::HTTP_2 && tunnel.is_some()))
-    .then(|| upstream_h1::Key {
-        agent: identity.request_agent().map(str::to_owned),
-        run_id: identity.current_agent_run().map(|run| run.run_id.clone()),
-        scheme: destination.scheme.clone(),
-        host: destination.host.clone(),
+    .then(|| upstream_h1::KeyRef {
+        agent: identity.request_agent(),
+        run_id: identity.current_agent_run().map(|run| run.run_id.as_str()),
+        scheme: &destination.scheme,
+        host: &destination.host,
         port: destination.port,
         selected_ip: destination.selected_ip.as_ref().map(|target| target.ip),
-        provider: provider.map(str::to_owned),
+        provider,
     });
+    let mut pooled_h1_arc_key = None;
     let outbound = if client_version == hyper::Version::HTTP_2
         && let Some(tunnel) = tunnel
     {
@@ -5283,16 +5293,17 @@ where
             .sessions
             .select(&runtime, &allowed, provider, tunnel, live.as_deref())
             .await?
-    } else if let Some(key) = h1_pool_key.as_ref()
-        && let Some(pooled) = runtime.upstream_h1.checkout(key).await
+    } else if let Some(key_ref) = h1_pool_key_ref.as_ref()
+        && let Some((arc_key, pooled)) = runtime.upstream_h1.checkout_ref(key_ref).await
     {
+        pooled_h1_arc_key = Some(arc_key);
         runtime.proxy_latency.record_pool_hit();
         if let Some(live) = live.as_deref() {
             live.upstream_connection(pooled.observation.clone());
         }
         upstream_h2::Selected::Http1Pooled(Box::new(pooled))
     } else {
-        if h1_pool_key.is_some() {
+        if h1_pool_key_ref.is_some() {
             runtime.proxy_latency.record_pool_miss();
         }
         upstream_h2::Selected::Unshared(Box::new(
@@ -5313,14 +5324,14 @@ where
     // A reused H2 connection's original TLS event belongs to another inner
     // request. Associate its observed facts with this request explicitly;
     // explain must not include that sibling to recover connection evidence.
-    selected_ip::record(
+    selected_ip::record_lazy(
         &runtime,
         identity,
         request_id,
         destination,
         "upstream_connection",
         "associated",
-        json!({"upstream": outbound.observation().snapshot()}),
+        || json!({"upstream": outbound.observation().snapshot()}),
     );
     let mut forwarding_destination = destination.clone();
     if let Some(path) = docker_forward_path {
@@ -5506,7 +5517,7 @@ where
             let sender_network = pooled.network.clone();
             let mut guard = upstream_h1::ReturnGuard::new(
                 runtime.upstream_h1.clone(),
-                h1_pool_key.expect("pooled H1 key"),
+                pooled_h1_arc_key.expect("pooled H1 key"),
                 pooled,
             );
             policy_checks::enforce(
@@ -5580,7 +5591,7 @@ where
                     }
                 })?;
             let sender_network = outbound.network.clone();
-            if let Some(pool_key) = h1_pool_key {
+            if let Some(pool_key) = h1_pool_key_ref.map(upstream_h1::KeyRef::to_arc_key) {
                 let conn_network = outbound.network.clone();
                 let bg_driver = runtime.upstream_h1.spawn_driver(async move {
                     if let Err(error) = connection.await {
@@ -5733,14 +5744,14 @@ where
     recording.active_stage("response");
     recording.with_flow(|flow| flow.upstream_status = Some(upstream.status().as_u16()));
     completion.headers_received();
-    selected_ip::record(
+    selected_ip::record_lazy(
         &runtime,
         identity,
         request_id,
         destination,
         "http_response",
         "received",
-        json!({"http_status": upstream.status().as_u16()}),
+        || json!({"http_status": upstream.status().as_u16()}),
     );
     let _ = completion.try_finish();
     if let Some(live) = &live {

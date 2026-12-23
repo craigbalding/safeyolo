@@ -121,7 +121,7 @@ impl ConnectionEvents {
         }
         event.agent = identity.request_agent().map(str::to_owned);
         event.attribution = Some(identity.audit_attribution());
-        event.details = details.into();
+        event.details = crate::circuits::CircuitValue::Other(details);
         if let Err(error) = self.writer.emit(event) {
             eprintln!("NSM audit submission failed: {error}");
         }
@@ -799,9 +799,9 @@ impl Drop for Flow {
         if let Some(path) = &self.path {
             details["path"] = json!(path);
         }
-        if let Some(progress) = &self.response_progress {
+        if let Some(progress) = self.response_progress.take() {
             details["response_bytes"] = progress["upstream_body_bytes"].clone();
-            details["response_progress"] = progress.clone();
+            details["response_progress"] = progress;
         }
         self.events.emit(&self.identity, event, details);
     }

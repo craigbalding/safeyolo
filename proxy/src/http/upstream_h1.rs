@@ -30,6 +30,41 @@ pub(super) struct Key {
     pub(super) provider: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct KeyRef<'a> {
+    pub(super) agent: Option<&'a str>,
+    pub(super) run_id: Option<&'a str>,
+    pub(super) scheme: &'a str,
+    pub(super) host: &'a str,
+    pub(super) port: u16,
+    pub(super) selected_ip: Option<IpAddr>,
+    pub(super) provider: Option<&'a str>,
+}
+
+impl KeyRef<'_> {
+    pub(super) fn matches(&self, key: &Key) -> bool {
+        self.port == key.port
+            && self.selected_ip == key.selected_ip
+            && self.scheme == key.scheme
+            && self.host == key.host
+            && self.agent == key.agent.as_deref()
+            && self.run_id == key.run_id.as_deref()
+            && self.provider == key.provider.as_deref()
+    }
+
+    pub(super) fn to_arc_key(self) -> std::sync::Arc<Key> {
+        std::sync::Arc::new(Key {
+            agent: self.agent.map(str::to_owned),
+            run_id: self.run_id.map(str::to_owned),
+            scheme: self.scheme.to_owned(),
+            host: self.host.to_owned(),
+            port: self.port,
+            selected_ip: self.selected_ip,
+            provider: self.provider.map(str::to_owned),
+        })
+    }
+}
+
 pub(super) struct PooledConnection {
     pub(super) sender: SendRequest<Body>,
     pub(super) observation: crate::traffic_view::UpstreamConnectionObservation,
@@ -70,7 +105,7 @@ impl Drop for PooledConnection {
 
 #[derive(Default)]
 struct State {
-    idle: HashMap<Key, Vec<PooledConnection>>,
+    idle: HashMap<std::sync::Arc<Key>, Vec<PooledConnection>>,
     total: usize,
 }
 
@@ -175,41 +210,64 @@ impl Pool {
         state.total = 0;
     }
 
-    /// Checkout a ready, non-closed keep-alive connection for `key`.
-    /// Stale or peer-closed connections are silently discarded.
-    pub(super) async fn checkout(&self, key: &Key) -> Option<PooledConnection> {
+    /// Zero-allocation checkout by borrowed `KeyRef`, returning the existing
+    /// `Arc<Key>` alongside the connection so returning it to the pool never
+    /// clones key strings.
+    pub(super) async fn checkout_ref(
+        &self,
+        key: &KeyRef<'_>,
+    ) -> Option<(std::sync::Arc<Key>, PooledConnection)> {
         loop {
             let candidate = {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 let now = Instant::now();
                 let mut removed = 0usize;
                 let mut popped = None;
-                let mut empty = false;
-                if let Some(entries) = state.idle.get_mut(key) {
+                let mut empty_key = None;
+                if let Some((stored_key, entries)) =
+                    state.idle.iter_mut().find(|(k, _)| key.matches(k))
+                {
+                    let arc_key = stored_key.clone();
                     while let Some(entry) = entries.pop() {
                         removed += 1;
                         if entry.is_usable(now) {
-                            popped = Some(entry);
+                            popped = Some((arc_key.clone(), entry));
                             break;
                         }
                     }
-                    empty = entries.is_empty();
+                    if entries.is_empty() {
+                        empty_key = Some(arc_key);
+                    }
                 }
                 state.total = state.total.saturating_sub(removed);
-                if empty {
-                    state.idle.remove(key);
+                if let Some(k) = empty_key {
+                    state.idle.remove(&k);
                 }
                 popped
             };
-            let mut conn = candidate?;
+            let (arc_key, mut conn) = candidate?;
             if conn.sender.ready().await.is_ok() && !conn.sender.is_closed() {
-                return Some(conn);
+                return Some((arc_key, conn));
             }
             // Peer closed the idle connection; drop it and check the next candidate.
         }
     }
 
-    pub(super) fn put(&self, key: Key, mut conn: PooledConnection) {
+    #[cfg(test)]
+    pub(super) async fn checkout(&self, key: &Key) -> Option<PooledConnection> {
+        let key_ref = KeyRef {
+            agent: key.agent.as_deref(),
+            run_id: key.run_id.as_deref(),
+            scheme: &key.scheme,
+            host: &key.host,
+            port: key.port,
+            selected_ip: key.selected_ip,
+            provider: key.provider.as_deref(),
+        };
+        self.checkout_ref(&key_ref).await.map(|(_, conn)| conn)
+    }
+
+    pub(super) fn put_arc(&self, key: std::sync::Arc<Key>, mut conn: PooledConnection) {
         if conn.sender.is_closed() {
             return;
         }
@@ -243,15 +301,19 @@ impl Pool {
 /// pool only when the caller explicitly confirms clean protocol completion.
 pub(super) struct ReturnGuard {
     pool: std::sync::Arc<Pool>,
-    key: Key,
+    key: Option<std::sync::Arc<Key>>,
     conn: Option<PooledConnection>,
 }
 
 impl ReturnGuard {
-    pub(super) fn new(pool: std::sync::Arc<Pool>, key: Key, conn: PooledConnection) -> Self {
+    pub(super) fn new(
+        pool: std::sync::Arc<Pool>,
+        key: std::sync::Arc<Key>,
+        conn: PooledConnection,
+    ) -> Self {
         Self {
             pool,
-            key,
+            key: Some(key),
             conn: Some(conn),
         }
     }
@@ -264,8 +326,9 @@ impl ReturnGuard {
         if let Some(conn) = self.conn.take()
             && reusable
             && !conn.sender.is_closed()
+            && let Some(key) = self.key.take()
         {
-            self.pool.put(self.key.clone(), conn);
+            self.pool.put_arc(key, conn);
         }
     }
 }
@@ -313,7 +376,8 @@ mod tests {
         let pool = std::sync::Arc::new(Pool::new());
         let (conn, _server) = make_pair(&pool).await;
         let k_alice_r1 = key(Some("alice"), Some("run-1"), "api.example.invalid");
-        let mut guard = ReturnGuard::new(pool.clone(), k_alice_r1.clone(), conn);
+        let mut guard =
+            ReturnGuard::new(pool.clone(), std::sync::Arc::new(k_alice_r1.clone()), conn);
         guard.return_if_reusable(true);
         assert_eq!(pool.idle_len(), 1);
 
@@ -341,7 +405,11 @@ mod tests {
         assert_eq!(pool.idle_len(), 0);
 
         // Non-reusable return drops the socket without pooling it.
-        let mut guard = ReturnGuard::new(pool.clone(), k_alice_r1, checked_out.unwrap());
+        let mut guard = ReturnGuard::new(
+            pool.clone(),
+            std::sync::Arc::new(k_alice_r1),
+            checked_out.unwrap(),
+        );
         guard.return_if_reusable(false);
         assert_eq!(pool.idle_len(), 0);
     }
@@ -369,7 +437,7 @@ mod tests {
         let (conn, _server) = make_pair(&old).await;
         let mut returning = ReturnGuard::new(
             old.clone(),
-            key(Some("alice"), None, "origin.invalid"),
+            std::sync::Arc::new(key(Some("alice"), None, "origin.invalid")),
             conn,
         );
         current.clear();

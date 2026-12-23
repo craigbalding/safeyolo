@@ -6,7 +6,7 @@ use super::{Policy, TimestampPaths, Value};
 const PATH: [&str; 3] = ["addons", "test_context", "target_hosts"];
 
 pub(crate) struct TestContextTargets<'a> {
-    hash: String,
+    hash: &'a str,
     value: Option<&'a Value>,
     timestamps: Option<&'a TimestampPaths>,
 }
@@ -16,9 +16,14 @@ impl Policy {
     pub(crate) fn test_context_targets(&self) -> TestContextTargets<'_> {
         let baseline = self.baseline.as_deref();
         TestContextTargets {
-            hash: self.policy_hash(),
-            value: baseline
-                .and_then(|owner| owner.value.pointer("/addons/test_context/target_hosts")),
+            hash: self.policy_hash_str(),
+            value: baseline.and_then(|owner| {
+                owner
+                    .value
+                    .get("addons")
+                    .and_then(|v| v.get("test_context"))
+                    .and_then(|v| v.get("target_hosts"))
+            }),
             timestamps: baseline.map(|owner| &owner.timestamps),
         }
     }
@@ -26,7 +31,7 @@ impl Policy {
 
 impl<'a> TestContextTargets<'a> {
     pub(crate) fn hash(&self) -> &str {
-        &self.hash
+        self.hash
     }
     pub(crate) fn value(&self) -> Option<&'a Value> {
         self.value

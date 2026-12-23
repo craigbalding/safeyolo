@@ -11,7 +11,7 @@
     "trace_store.append(n=1)": {
       "max_allocs_per_op": 8.0,
       "max_bytes_per_op": 300.0,
-      "reference_p50_us": 0.50
+      "reference_p50_us": 0.5
     },
     "trace_store.append(n=1000)": {
       "max_allocs_per_op": 8.0,
@@ -26,60 +26,60 @@
   },
   "e2e": {
     "1. plain_h1_keepalive": {
-      "max_proxy_allocs_per_req": 1220.0,
-      "max_proxy_bytes_per_req": 195000.0,
-      "max_audit_bytes_per_req": 1550.0,
+      "max_proxy_allocs_per_req": 450.0,
+      "max_proxy_bytes_per_req": 130000.0,
+      "max_audit_bytes_per_req": 1435.0,
       "max_origin_accepts": 0,
-      "reference_p50_us": 682.0,
-      "reference_cpu_us_per_req": 909.0
+      "reference_p50_us": 602.0,
+      "reference_cpu_us_per_req": 711.0
     },
     "2. https_h1_keepalive(1_tunnel)": {
-      "max_proxy_allocs_per_req": 1220.0,
-      "max_proxy_bytes_per_req": 195000.0,
-      "max_audit_bytes_per_req": 1580.0,
+      "max_proxy_allocs_per_req": 470.0,
+      "max_proxy_bytes_per_req": 135000.0,
+      "max_audit_bytes_per_req": 1475.0,
       "max_origin_accepts": 0,
-      "reference_p50_us": 759.0,
-      "reference_cpu_us_per_req": 1005.0
+      "reference_p50_us": 627.0,
+      "reference_cpu_us_per_req": 773.0
     },
     "3. https_h2_reuse(c=1)": {
-      "max_proxy_allocs_per_req": 1260.0,
-      "max_proxy_bytes_per_req": 185000.0,
-      "max_audit_bytes_per_req": 1600.0,
+      "max_proxy_allocs_per_req": 490.0,
+      "max_proxy_bytes_per_req": 120000.0,
+      "max_audit_bytes_per_req": 1485.0,
       "max_origin_accepts": 0,
-      "reference_p50_us": 959.0,
-      "reference_cpu_us_per_req": 1352.0
+      "reference_p50_us": 795.0,
+      "reference_cpu_us_per_req": 1043.0
     },
     "4. https_h2_reuse(c=16)": {
-      "max_proxy_allocs_per_req": 1260.0,
-      "max_proxy_bytes_per_req": 190000.0,
-      "max_audit_bytes_per_req": 1600.0,
+      "max_proxy_allocs_per_req": 490.0,
+      "max_proxy_bytes_per_req": 125000.0,
+      "max_audit_bytes_per_req": 1485.0,
       "max_origin_accepts": 0,
-      "reference_p50_us": 5224.0,
-      "reference_cpu_us_per_req": 832.0
+      "reference_p50_us": 3440.0,
+      "reference_cpu_us_per_req": 555.0
     },
     "5. https_connect_burst(new_tls)": {
-      "max_proxy_allocs_per_req": 10200.0,
-      "max_proxy_bytes_per_req": 1450000.0,
-      "max_audit_bytes_per_req": 14000.0,
+      "max_proxy_allocs_per_req": 4800.0,
+      "max_proxy_bytes_per_req": 820000.0,
+      "max_audit_bytes_per_req": 13500.0,
       "max_origin_accepts": 60,
-      "reference_p50_us": 3977.0,
-      "reference_cpu_us_per_req": 6138.0
+      "reference_p50_us": 3156.0,
+      "reference_cpu_us_per_req": 4329.0
     },
     "6. https_h2_with_trace(c=1)": {
-      "max_proxy_allocs_per_req": 3200.0,
-      "max_proxy_bytes_per_req": 420000.0,
+      "max_proxy_allocs_per_req": 1650.0,
+      "max_proxy_bytes_per_req": 250000.0,
       "max_audit_bytes_per_req": 3700.0,
       "max_origin_accepts": 0,
-      "reference_p50_us": 1381.0,
-      "reference_cpu_us_per_req": 1995.0
+      "reference_p50_us": 1134.0,
+      "reference_cpu_us_per_req": 1563.0
     },
     "7. llm_64k_post+scanner(c=1)": {
-      "max_proxy_allocs_per_req": 3500.0,
-      "max_proxy_bytes_per_req": 1500000.0,
+      "max_proxy_allocs_per_req": 1750.0,
+      "max_proxy_bytes_per_req": 1350000.0,
       "max_audit_bytes_per_req": 3300.0,
       "max_origin_accepts": 0,
-      "reference_p50_us": 5451.0,
-      "reference_cpu_us_per_req": 6404.0
+      "reference_p50_us": 4655.0,
+      "reference_cpu_us_per_req": 5339.0
     }
   }
 }

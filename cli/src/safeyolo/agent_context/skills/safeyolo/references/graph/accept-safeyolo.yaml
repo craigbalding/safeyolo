@@ -262,7 +262,7 @@ nodes:
         - path: proxy/src/audit/Cargo.toml
           sha256: cda03b7d1df48cf07e9a0bd2f3a99b90a1760268087f3113f62e1b8b4425d34c
         - path: proxy/src/audit/lib.rs
-          sha256: ae53458c5c2a5fbe1f91589824eb0fa6bfc3f746a54402e6a541414ce9c3fb8c
+          sha256: 53e0e6076863eb3b77272c594636bcdba0dcb4f080fb7e022748447be0a72cd4
         - path: proxy/src/audit/file_lock.rs
           sha256: 591fd581ef764b0483a0b40ab4b4a55b9b9044642465d763cde795a3fa331d25
         - path: proxy/src/host_boot.rs
@@ -373,7 +373,7 @@ nodes:
         - path: proxy/src/audit/Cargo.toml
           sha256: cda03b7d1df48cf07e9a0bd2f3a99b90a1760268087f3113f62e1b8b4425d34c
         - path: proxy/src/audit/lib.rs
-          sha256: ae53458c5c2a5fbe1f91589824eb0fa6bfc3f746a54402e6a541414ce9c3fb8c
+          sha256: 53e0e6076863eb3b77272c594636bcdba0dcb4f080fb7e022748447be0a72cd4
         - path: proxy/src/audit/file_lock.rs
           sha256: 591fd581ef764b0483a0b40ab4b4a55b9b9044642465d763cde795a3fa331d25
         - path: proxy/src/jobs.rs
@@ -1105,9 +1105,9 @@ nodes:
       obtain_from: "mypy declared and hash-locked in the isolated tools/acceptance uv project, fetched through the approved SafeYolo proxy"
       sources:
         - path: tools/acceptance/pyproject.toml
-          sha256: 5959540a89f5c1006eb7ceea44aebdfc57d4110f54910408cfac8868b0c25f83
+          sha256: d775fbcc7a9856015f00da0585a3349318294318fe2fe6d515905731b7f33066
         - path: tools/acceptance/uv.lock
-          sha256: a6bb3e631413c453a1545d2c3444b7a910ae9768c84f19762dc0ad5d3fba32b8
+          sha256: b56f6798bc882f277f8833bfedea241d1428f1b94e01ca399d2259bb87df00a1
       setup: "uv sync --project tools/acceptance --frozen --only-group static"
       verify: "sha256sum tools/acceptance/{pyproject.toml,uv.lock} && uv run --project tools/acceptance --frozen --no-sync mypy --version"
       run:
@@ -1160,9 +1160,9 @@ nodes:
       obtain_from: "Semgrep declared and hash-locked in the isolated tools/acceptance uv project; rules and rule tests come from the exact trusted-base Git object"
       sources:
         - path: tools/acceptance/pyproject.toml
-          sha256: 5959540a89f5c1006eb7ceea44aebdfc57d4110f54910408cfac8868b0c25f83
+          sha256: d775fbcc7a9856015f00da0585a3349318294318fe2fe6d515905731b7f33066
         - path: tools/acceptance/uv.lock
-          sha256: a6bb3e631413c453a1545d2c3444b7a910ae9768c84f19762dc0ad5d3fba32b8
+          sha256: b56f6798bc882f277f8833bfedea241d1428f1b94e01ca399d2259bb87df00a1
         - path: tools/acceptance/semgrep-rules.yml
           sha256: 36c03e46e234a6a4d1d72233c72096099d1bb1e798216d9413ddb817eb944555
         - path: tools/acceptance/semgrep-rules.py
@@ -1194,9 +1194,9 @@ nodes:
         - path: uv.lock
           sha256: 5e0c3a3389f43639a1f8340aa1f598076e5fe119fd449876a909e64e3d4f30b3
         - path: tools/acceptance/pyproject.toml
-          sha256: 5959540a89f5c1006eb7ceea44aebdfc57d4110f54910408cfac8868b0c25f83
+          sha256: d775fbcc7a9856015f00da0585a3349318294318fe2fe6d515905731b7f33066
         - path: tools/acceptance/uv.lock
-          sha256: a6bb3e631413c453a1545d2c3444b7a910ae9768c84f19762dc0ad5d3fba32b8
+          sha256: b56f6798bc882f277f8833bfedea241d1428f1b94e01ca399d2259bb87df00a1
       setup: "uv sync --project tools/acceptance --frozen --only-group static; retain /home/agent/.cache/pip-audit across tasks"
       verify: "sha256sum pyproject.toml uv.lock tools/acceptance/{pyproject.toml,uv.lock} && uv run --project tools/acceptance --frozen --no-sync pip-audit --version"
       run:
@@ -1218,9 +1218,9 @@ nodes:
       obtain_from: "Radon declared and hash-locked in the isolated tools/acceptance uv project, fetched through the approved SafeYolo proxy"
       sources:
         - path: tools/acceptance/pyproject.toml
-          sha256: 5959540a89f5c1006eb7ceea44aebdfc57d4110f54910408cfac8868b0c25f83
+          sha256: d775fbcc7a9856015f00da0585a3349318294318fe2fe6d515905731b7f33066
         - path: tools/acceptance/uv.lock
-          sha256: a6bb3e631413c453a1545d2c3444b7a910ae9768c84f19762dc0ad5d3fba32b8
+          sha256: b56f6798bc882f277f8833bfedea241d1428f1b94e01ca399d2259bb87df00a1
       setup: "uv sync --project tools/acceptance --frozen --only-group static"
       verify: "sha256sum tools/acceptance/{pyproject.toml,uv.lock} && uv run --project tools/acceptance --frozen --no-sync radon --version"
       run:
