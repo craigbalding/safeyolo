@@ -1,0 +1,42 @@
+[package]
+name = "safeyolo-cli-commands"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../../../LICENSE"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+safeyolo-proxy-runtime = { path = "../../runtime" }
+safeyolo-audit-log = { path = "../audit" }
+base64 = "0.23"
+bytes = "1"
+http-body-util = "0.1"
+hyper = { version = "1.11", features = ["client", "server", "http1", "http2"] }
+hyper-util = { version = "0.1.20", features = ["tokio"] }
+libc = "0.2"
+pulldown-cmark = { version = "=0.13.6", default-features = false }
+qrcode = { version = "0.14", default-features = false }
+rand = "=0.10.2"
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "x509-parser"] }
+regex = "1"
+ring = "0.17"
+rusqlite = { version = "=0.41.0", default-features = false, features = ["bundled"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rustyline = { version = "=18.0.1", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "raw_value"] }
+tempfile = "3"
+time = { version = "0.3", features = ["parsing", "formatting"] }
+tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+toml_edit = "0.25"
+uuid = { version = "1", features = ["v4"] }
+zeroize = "1"
+
+[dev-dependencies]
+safeyolo-operator-output = { path = "../../operator-output" }
+toml = { version = "1.1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["test-util"] }

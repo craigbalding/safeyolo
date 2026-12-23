@@ -20,8 +20,8 @@ pub(crate) mod host_health;
 pub(crate) mod host_inspect;
 pub(crate) mod service_triage;
 
-pub(crate) const DESKTOP_PRESENT: &str = "desktop.present";
-pub(crate) const WEB_PRESENT: &str = "web.publish";
+pub const DESKTOP_PRESENT: &str = "desktop.present";
+pub const WEB_PRESENT: &str = "web.publish";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,7 +48,7 @@ pub(crate) fn config_path(state: &RuntimeState) -> Result<PathBuf> {
         .unwrap_or_else(host_platform::config_path))
 }
 
-pub(crate) fn diagnostic_action(action: &Value) -> bool {
+pub fn diagnostic_action(action: &Value) -> bool {
     matches!(
         action.as_str(),
         Some(service_triage::ACTION | host_health::ACTION | host_inspect::ACTION)

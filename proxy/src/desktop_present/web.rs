@@ -18,7 +18,7 @@ fn default_ttl() -> u32 {
     900
 }
 
-pub(crate) fn parse_ttl(value: &str) -> Result<u32, &'static str> {
+pub fn parse_ttl(value: &str) -> Result<u32, &'static str> {
     let (amount, multiplier) = match value.as_bytes().last() {
         Some(b'd') => (&value[..value.len() - 1], 86_400),
         Some(b'h') => (&value[..value.len() - 1], 3_600),
@@ -34,7 +34,7 @@ pub(crate) fn parse_ttl(value: &str) -> Result<u32, &'static str> {
         .ok_or("publication --ttl requires positive whole seconds or a duration such as 30m, 4h or 3d that fits in 32-bit seconds")
 }
 
-pub(crate) fn format_ttl(seconds: u32) -> String {
+pub fn format_ttl(seconds: u32) -> String {
     for (unit_seconds, unit) in [(86_400, "day"), (3_600, "hour"), (60, "minute")] {
         if seconds >= unit_seconds && seconds.is_multiple_of(unit_seconds) {
             let count = seconds / unit_seconds;

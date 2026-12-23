@@ -52,7 +52,7 @@ fn open(data: &Path) -> Result<Connection, Error> {
     Ok(db)
 }
 
-pub(crate) fn invite(data: &Path) -> Result<Zeroizing<String>, Error> {
+pub fn invite(data: &Path) -> Result<Zeroizing<String>, Error> {
     let invite = secret()?;
     let db = open(data)?;
     db.execute("DELETE FROM invites WHERE expires <= ?1", [now()])?;
@@ -63,7 +63,7 @@ pub(crate) fn invite(data: &Path) -> Result<Zeroizing<String>, Error> {
     Ok(invite)
 }
 
-pub(crate) fn list(data: &Path) -> Result<Value, Error> {
+pub fn list(data: &Path) -> Result<Value, Error> {
     let db = open(data)?;
     let mut query = db.prepare("SELECT id, paired FROM devices ORDER BY paired, id")?;
     let devices = query
@@ -76,7 +76,7 @@ pub(crate) fn list(data: &Path) -> Result<Value, Error> {
     Ok(json!({"devices": devices}))
 }
 
-pub(crate) fn revoke(data: &Path, id: &str) -> Result<bool, Error> {
+pub fn revoke(data: &Path, id: &str) -> Result<bool, Error> {
     Ok(open(data)?.execute("DELETE FROM devices WHERE id = ?1", [id])? == 1)
 }
 

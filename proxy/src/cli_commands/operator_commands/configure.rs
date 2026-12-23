@@ -5,15 +5,15 @@ use std::{fs, os::unix::fs::OpenOptionsExt};
 
 mod connection;
 
-pub(super) const HELP: &str = crate::cli_spec::usage::CONFIGURE;
+pub(super) const HELP: &str = safeyolo_proxy::cli_spec::usage::CONFIGURE;
 
 fn label(key: &str) -> &'static str {
-    crate::cli_spec::output("configure")[key]
+    safeyolo_proxy::cli_spec::output("configure")[key]
         .as_str()
         .expect("compiled prompt label")
 }
 fn human(state: &str, fields: &[(&str, &str)]) -> String {
-    crate::cli_spec::template("configure", state, fields)
+    safeyolo_proxy::cli_spec::template("configure", state, fields)
 }
 
 fn ask(label: &str, default: &str) -> Result<String, Error> {
@@ -23,15 +23,15 @@ fn ask(label: &str, default: &str) -> Result<String, Error> {
     } else {
         human("default", &[("value", default)])
     };
-    let Some(value) = crate::terminal_input::prompt(&human(
+    let Some(value) = safeyolo_proxy::terminal_input::prompt(&human(
         "prompt",
         &[("label", label), ("default", &default)],
     ))?
     else {
-        return Err(crate::terminal_input::Cancelled.into());
+        return Err(safeyolo_proxy::terminal_input::Cancelled.into());
     };
     if value.eq_ignore_ascii_case("q") {
-        return Err(crate::terminal_input::Cancelled.into());
+        return Err(safeyolo_proxy::terminal_input::Cancelled.into());
     }
     Ok(if value.is_empty() {
         selected_default.to_owned()
@@ -40,7 +40,7 @@ fn ask(label: &str, default: &str) -> Result<String, Error> {
     })
 }
 fn yes(label: &str, default: bool) -> Result<bool, Error> {
-    match crate::cli_spec::choose(
+    match safeyolo_proxy::cli_spec::choose(
         "configure",
         "yes",
         &[
@@ -53,7 +53,7 @@ fn yes(label: &str, default: bool) -> Result<bool, Error> {
     {
         Some("y" | "yes") => Ok(true),
         Some(_) => Ok(false),
-        None => Err(crate::terminal_input::Cancelled.into()),
+        None => Err(safeyolo_proxy::terminal_input::Cancelled.into()),
     }
 }
 
@@ -115,11 +115,11 @@ fn select(
                 ),
             ],
         );
-        let Some(answer) = crate::terminal_input::prompt(&prompt)? else {
-            return Err(crate::terminal_input::Cancelled.into());
+        let Some(answer) = safeyolo_proxy::terminal_input::prompt(&prompt)? else {
+            return Err(safeyolo_proxy::terminal_input::Cancelled.into());
         };
         if answer.eq_ignore_ascii_case("q") {
-            return Err(crate::terminal_input::Cancelled.into());
+            return Err(safeyolo_proxy::terminal_input::Cancelled.into());
         }
         let selected = if answer.is_empty() {
             defaults.to_vec()
@@ -207,7 +207,7 @@ fn validate_identity(identity: &Identity) -> Result<(), Error> {
                 .is_none_or(|n| !host_platform::valid_agent_name(n))
                 || a["agent_id"]
                     .as_str()
-                    .is_none_or(|id| !crate::desktop_present::valid_agent_id(id))
+                    .is_none_or(|id| !safeyolo_proxy::desktop_present::valid_agent_id(id))
         })
     {
         return Err("invalid instance identity handoff".into());
@@ -243,7 +243,7 @@ fn choose_identity(root: &Path, label: &str) -> Result<Identity, Error> {
             &[("label", label)]
         )
     );
-    match crate::cli_spec::choose(
+    match safeyolo_proxy::cli_spec::choose(
         "configure",
         if source { "source" } else { "identity" },
         &[],
@@ -253,7 +253,7 @@ fn choose_identity(root: &Path, label: &str) -> Result<Identity, Error> {
     {
         Some("1") => return identity(root),
         Some("f") => {}
-        _ => return Err(crate::terminal_input::Cancelled.into()),
+        _ => return Err(safeyolo_proxy::terminal_input::Cancelled.into()),
     }
     let path = PathBuf::from(ask(&human("identity_file", &[]), "")?);
     if path.is_dir() {
@@ -784,8 +784,8 @@ pub(super) fn show_preview(value: &Value, approvals: bool) -> Result<(), Error> 
 
 async fn authority_owners(root: &Path) -> Result<Value, Error> {
     let mut owners = vec![json!({"instance_id":identity(root)?.instance_id,"home":null})];
-    crate::coord_rooms::bootstrap(root)?;
-    let conn = crate::coord_rooms::open(root)?;
+    safeyolo_proxy::coord_rooms::bootstrap(root)?;
+    let conn = safeyolo_proxy::coord_rooms::open(root)?;
     let routes = conn
         .prepare("SELECT name,instance_id FROM coord_federation_homes ORDER BY name")?
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
@@ -840,7 +840,7 @@ async fn apply_preview(
         .await?;
         decision_preview(&view, approvals)?;
         loop {
-            match crate::cli_spec::choose("configure", "apply", &[], None)?.as_deref() {
+            match safeyolo_proxy::cli_spec::choose("configure", "apply", &[], None)?.as_deref() {
                 Some("a") => break,
                 Some("d") => show_preview(&view, approvals)?,
                 _ => {
@@ -852,7 +852,7 @@ async fn apply_preview(
                                 ("kind", if approvals { "delegation" } else { "support" }),
                                 (
                                     "command",
-                                    &crate::host_lifecycle::current_instance_command()?
+                                    &safeyolo_proxy::host_lifecycle::current_instance_command()?
                                 ),
                                 ("operation", if approvals { "approvals" } else { "support" }),
                                 ("name", name)
@@ -906,7 +906,7 @@ async fn apply_preview(
                             &[
                                 (
                                     "command",
-                                    &crate::host_lifecycle::current_instance_command()?
+                                    &safeyolo_proxy::host_lifecycle::current_instance_command()?
                                 ),
                                 (
                                     "inspect",
@@ -1108,7 +1108,7 @@ fn factory_directions(root: &Path, owner: &Identity, grant: &mut Value) -> Resul
                     .file_name()
                     .into_string()
                     .map_err(|_| "invalid factory name")?;
-                let (snapshot, _) = crate::factory::approved(root, &name)?;
+                let (snapshot, _) = safeyolo_proxy::factory::approved(root, &name)?;
                 approved.push((name, snapshot));
             }
         }
@@ -1302,8 +1302,8 @@ async fn approvals(root: &Path, name: &str) -> Result<(), Error> {
 
 async fn approval_scope(root: &Path, beneficiaries: &Value, name: &str) -> Result<Value, Error> {
     println!("{}", human("approval_scope", &[]));
-    let kind = crate::cli_spec::choose("configure", "scope", &[], None)?
-        .ok_or(crate::terminal_input::Cancelled)?;
+    let kind = safeyolo_proxy::cli_spec::choose("configure", "scope", &[], None)?
+        .ok_or(safeyolo_proxy::terminal_input::Cancelled)?;
     Ok(match kind.as_str() {
         "n" => {
             let host = ask(label("label_destination_host_or_supported_pattern"), "")?;
@@ -1385,7 +1385,7 @@ async fn pending_scope(
             &[
                 (
                     "command",
-                    &crate::host_lifecycle::current_instance_command()?,
+                    &safeyolo_proxy::host_lifecycle::current_instance_command()?,
                 ),
                 ("name", name),
             ],
@@ -1411,7 +1411,7 @@ async fn pending_scope(
             json!({"type":"coord_room","room_id":action["room_id"],"participants":action["participants"],"permissions":action["permissions"]})
         }
         Some("operator_action")
-            if action["action_id"] == crate::operator_actions::DESKTOP_PRESENT =>
+            if action["action_id"] == safeyolo_proxy::operator_actions::DESKTOP_PRESENT =>
         {
             json!({"type":"desktop_present","run":action["run"],"instance_id":action["instance_id"],"presentation":action["presentation"],"browser_urls":[action["parameters"]["browser_url"]],"any_browser_url":false,"max_ttl_seconds":action["parameters"]["ttl_seconds"],"configuration_revision":action["configuration_revision"]})
         }
@@ -1429,7 +1429,7 @@ async fn pending_scope(
                 "pending_unsupported",
                 &[(
                     "command",
-                    &crate::host_lifecycle::current_instance_command()?,
+                    &safeyolo_proxy::host_lifecycle::current_instance_command()?,
                 )],
             )
             .into());
@@ -1505,7 +1505,9 @@ async fn revoke(root: &Path, name: &str, approvals: bool) -> Result<(), Error> {
             .await?;
             show_authority(&report)?;
         }
-        if crate::cli_spec::choose("configure", "revoke", &[], None)?.as_deref() != Some("y") {
+        if safeyolo_proxy::cli_spec::choose("configure", "revoke", &[], None)?.as_deref()
+            != Some("y")
+        {
             println!(
                 "{}",
                 human(
@@ -1568,7 +1570,7 @@ async fn revoke(root: &Path, name: &str, approvals: bool) -> Result<(), Error> {
                         &[
                             (
                                 "command",
-                                &crate::host_lifecycle::current_instance_command()?
+                                &safeyolo_proxy::host_lifecycle::current_instance_command()?
                             ),
                             (
                                 "inspect",
@@ -1590,8 +1592,9 @@ async fn revoke(root: &Path, name: &str, approvals: bool) -> Result<(), Error> {
 async fn command_centre(root: &Path, destination: Option<&Path>) -> Result<(), Error> {
     let config_path = host_platform::config_path();
     let settings = native_config::read(&config_path)?;
-    let (socket, host, token) = crate::native_client::operator_socket(&config_path).await?;
-    let current = crate::native_client::send_json(
+    let (socket, host, token) =
+        safeyolo_proxy::native_client::operator_socket(&config_path).await?;
+    let current = safeyolo_proxy::native_client::send_json(
         socket,
         &host,
         "/admin/instance",
@@ -1656,7 +1659,7 @@ async fn command_centre(root: &Path, destination: Option<&Path>) -> Result<(), E
             "admin_url":admin_url,"events_url":events_url,"instance_id":expected.trim(),
             "owner_root":root.canonicalize()?,"token":token.trim(),"transport":transport});
         let serialized = serde_json::to_vec_pretty(&handoff);
-        crate::credentials::wipe_json(&mut handoff);
+        safeyolo_proxy::credentials::wipe_json(&mut handoff);
         let bytes = zeroize::Zeroizing::new(serialized?);
         write_new(destination, &bytes)?;
         println!(
@@ -1670,7 +1673,7 @@ async fn command_centre(root: &Path, destination: Option<&Path>) -> Result<(), E
 async fn commander_qr(root: &Path, pair: bool) -> Result<(), Error> {
     let owner = super::admin(root, "/admin/instance", Method::GET, Value::Null).await?;
     let config = native_config::read(&host_platform::config_path())?;
-    let mut profile = crate::command_centre::Host::from_config(&config)?
+    let mut profile = safeyolo_proxy::command_centre::Host::from_config(&config)?
         .ok_or("Installed instance identity unavailable.")?
         .tailnet_profile()?;
     if owner["safeyolo_instance_id"] != profile["instance_id"] {
@@ -1684,7 +1687,7 @@ async fn commander_qr(root: &Path, pair: bool) -> Result<(), Error> {
             .and_then(|host| host.strip_suffix("/admin/events"))
             .ok_or("Published Commander listener URL unavailable.")?;
         profile["admin_url"] = json!(format!("https://{endpoint}/"));
-        let invite = crate::command_centre::devices::invite(&config.data_dir())?;
+        let invite = safeyolo_proxy::command_centre::devices::invite(&config.data_dir())?;
         profile["pairing_invite"] = json!(invite.as_str());
     }
     let qr = qrcode::QrCode::new(serde_json::to_vec(&profile)?)?;
@@ -1733,7 +1736,7 @@ async fn run_inner(root: &Path, arguments: &[String]) -> Result<(), Error> {
             let config = native_config::read(&host_platform::config_path())?;
             println!(
                 "{}",
-                serde_json::to_string_pretty(&crate::command_centre::devices::list(
+                serde_json::to_string_pretty(&safeyolo_proxy::command_centre::devices::list(
                     &config.data_dir()
                 )?)?
             );
@@ -1741,7 +1744,7 @@ async fn run_inner(root: &Path, arguments: &[String]) -> Result<(), Error> {
         }
         ["commander-revoke", id] => {
             let config = native_config::read(&host_platform::config_path())?;
-            if !crate::command_centre::devices::revoke(&config.data_dir(), id)? {
+            if !safeyolo_proxy::command_centre::devices::revoke(&config.data_dir(), id)? {
                 return Err("Commander device not found.".into());
             }
             println!("Commander device revoked.");
@@ -1772,7 +1775,7 @@ pub(super) async fn run(root: &Path, args: &[String]) -> Result<(), Error> {
     match run_inner(root, args).await {
         Err(error)
             if error
-                .downcast_ref::<crate::terminal_input::Cancelled>()
+                .downcast_ref::<safeyolo_proxy::terminal_input::Cancelled>()
                 .is_some() =>
         {
             let operation = args.first().map(String::as_str).unwrap_or("connection");
@@ -1780,12 +1783,12 @@ pub(super) async fn run(root: &Path, args: &[String]) -> Result<(), Error> {
             if operation == "connection" {
                 println!(
                     "{}",
-                    crate::cli_spec::template(
+                    safeyolo_proxy::cli_spec::template(
                         "connection",
                         "cancelled_step",
                         &[(
                             "command",
-                            &crate::host_lifecycle::current_instance_command()?
+                            &safeyolo_proxy::host_lifecycle::current_instance_command()?
                         )]
                     )
                 );
@@ -1806,7 +1809,7 @@ pub(super) async fn run(root: &Path, args: &[String]) -> Result<(), Error> {
                         ),
                         (
                             "command",
-                            &crate::host_lifecycle::current_instance_command()?
+                            &safeyolo_proxy::host_lifecycle::current_instance_command()?
                         ),
                         ("operation", operation),
                         ("name", name)

@@ -8,20 +8,20 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-pub(crate) mod capture;
+pub mod capture;
 mod correlation;
 mod listing;
 
-pub(crate) use listing::read as list;
+pub use listing::read as list;
 
-pub(crate) struct Query<'a> {
-    pub(crate) instance: &'a str,
-    pub(crate) runtime: &'a str,
-    pub(crate) kind: &'a str,
-    pub(crate) id: &'a str,
-    pub(crate) agent: Option<&'a str>,
-    pub(crate) sandbox_run: Option<&'a str>,
-    pub(crate) lines: usize,
+pub struct Query<'a> {
+    pub instance: &'a str,
+    pub runtime: &'a str,
+    pub kind: &'a str,
+    pub id: &'a str,
+    pub agent: Option<&'a str>,
+    pub sandbox_run: Option<&'a str>,
+    pub lines: usize,
 }
 
 /// Installed views keep their physical-line references. Selected files need
@@ -435,7 +435,7 @@ fn retained_rows(
     }
 }
 
-pub(crate) fn read(
+pub fn read(
     paths: &[PathBuf],
     tails: Vec<super::LocalTail>,
     explicit: bool,

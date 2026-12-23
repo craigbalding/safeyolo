@@ -16,9 +16,7 @@ use std::{
 #[cfg(any(target_os = "macos", test))]
 use tokio::io::AsyncReadExt;
 
-pub async fn run(config: PathBuf, args: &[String]) -> Result<i32, Error> {
-    let arguments = crate::operator_output::without_json(args);
-    let args = arguments.as_slice();
+pub fn normalize_config_path(config: &Path) -> Result<PathBuf, Error> {
     let parent = config
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -29,7 +27,13 @@ pub async fn run(config: PathBuf, args: &[String]) -> Result<i32, Error> {
     } else {
         std::env::current_dir()?.join(parent)
     };
-    let config = parent.join(config.file_name().ok_or("configuration has no filename")?);
+    Ok(parent.join(config.file_name().ok_or("configuration has no filename")?))
+}
+
+pub async fn run(config: PathBuf, args: &[String]) -> Result<i32, Error> {
+    let arguments = crate::operator_output::without_json(args);
+    let args = arguments.as_slice();
+    let config = normalize_config_path(&config)?;
     host_platform::in_config(config, run_inner(args)).await
 }
 
@@ -67,7 +71,7 @@ pub const WEB_HELP: &str = crate::cli_spec::usage::AGENT_PUBLISH;
 
 pub const AGENT_LIFECYCLE_HELP: &str = host_lifecycle::scheduled::HELP;
 
-pub(crate) fn print(value: &Value) -> Result<(), Error> {
+pub fn print(value: &Value) -> Result<(), Error> {
     use crate::operator_output::{field, json, json_requested, rows, text};
     if json_requested() {
         return json(value);
@@ -689,6 +693,10 @@ pub(crate) fn print(value: &Value) -> Result<(), Error> {
     }
     Ok(())
 }
+pub fn resolve_agent(name: &str) -> Result<host_agents::Agent, Error> {
+    agent(name)
+}
+
 fn agent(name: &str) -> Result<host_agents::Agent, Error> {
     let agents = host_agents::list()?;
     let selected = agents
@@ -742,7 +750,7 @@ pub(crate) fn proxy_live() -> bool {
     owned_proxy().is_ok_and(|record| record.is_some())
 }
 
-pub(crate) async fn start_proxy() -> Result<Option<Value>, Error> {
+pub async fn start_proxy() -> Result<Option<Value>, Error> {
     crate::host_root::refuse_root("start the proxy")?;
     let timing = crate::startup_timings::StartupTimings::new("launcher");
     let root = host_platform::config_dir();
@@ -887,7 +895,7 @@ async fn start_proxy_process(
     result.map(|ready| (child, ready))
 }
 
-pub(crate) async fn stop_proxy() -> Result<(), Error> {
+pub async fn stop_proxy() -> Result<(), Error> {
     stop_services(false).await
 }
 
@@ -1036,7 +1044,7 @@ pub(crate) async fn shell_banner(path: &Path) -> Result<(), Error> {
     })?
 }
 
-pub(crate) fn diagnostic_commands(agent: Option<&str>) -> Value {
+pub fn diagnostic_commands(agent: Option<&str>) -> Value {
     let Ok(prefix) = host_lifecycle::current_instance_command() else {
         return json!({"available":false,"reason":"The current installed executable could not be identified; diagnostic commands cannot be qualified.","next_action":"Use the known installed CLI and configuration for this instance to inspect agent diagnostics, doctor or diagnose."});
     };
@@ -1057,7 +1065,7 @@ pub(crate) fn diagnostic_commands(agent: Option<&str>) -> Value {
 #[cfg(target_os = "linux")]
 pub(crate) mod guest_relay;
 
-pub(crate) async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Error> {
+pub async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Error> {
     let mut observed = Box::pin(host_lifecycle::runtime(agent)).await?;
     observed["retained_incidents"] = crate::vm_incidents::owner_list(agent)
         .unwrap_or_else(|error| json!({"status":"unavailable","error":error.to_string()}));
@@ -1410,12 +1418,7 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             if rest.is_empty() || rest == ["--help"] {
                 println!("{}", crate::agent_watch::HELP);
             } else {
-                crate::coord_operator::watch_agent(
-                    &host_platform::config_path(),
-                    agent(&rest[0])?,
-                    &rest[1..],
-                )
-                .await?;
+                return Err("interactive agent watch is provided by safeyolo-cli-commands".into());
             }
         }
         [kind, operation, name, operand]

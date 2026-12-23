@@ -9,7 +9,7 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
     let mut instance = None;
     let mut runtime = None;
     let mut details = false;
-    let mut json_output = crate::operator_output::json_requested();
+    let mut json_output = safeyolo_proxy::operator_output::json_requested();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -23,13 +23,13 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
                     runtime = Some(value.as_str());
                 }
             }
-            _ => return Err(crate::cli_spec::usage::OBSERVATIONS.into()),
+            _ => return Err(safeyolo_proxy::cli_spec::usage::OBSERVATIONS.into()),
         }
     }
     let config_path = host_platform::config_path();
     let config = native_config::read(&config_path)
         .map_err(|_| "observation configuration unavailable or invalid")?;
-    let selected = crate::command_centre::Host::from_config(&config)?
+    let selected = safeyolo_proxy::command_centre::Host::from_config(&config)?
         .ok_or("selected installation identity unavailable")?
         .instance_id()
         .map_err(|_| "selected installation identity unavailable or invalid")?;
@@ -123,24 +123,24 @@ fn show(report: &Value, details: bool) -> Result<(), Error> {
     if !details {
         println!(
             "{}",
-            crate::cli_spec::template(
+            safeyolo_proxy::cli_spec::template(
                 "observations",
                 "summary",
                 &[
                     (
                         "requests",
-                        &crate::operator_output::text(&report["request_count"])
+                        &safeyolo_proxy::operator_output::text(&report["request_count"])
                     ),
                     (
                         "connections",
-                        &crate::operator_output::text(&report["connection_count"])
+                        &safeyolo_proxy::operator_output::text(&report["connection_count"])
                     ),
                     (
                         "loss",
                         &if let Some(count) =
                             report["observations"]["observation_gap_ranges_total"].as_u64()
                         {
-                            crate::cli_spec::template(
+                            safeyolo_proxy::cli_spec::template(
                                 "observations",
                                 "observed",
                                 &[("value", &count.to_string())],
@@ -156,17 +156,17 @@ fn show(report: &Value, details: bool) -> Result<(), Error> {
     }
     println!(
         "{}",
-        crate::cli_spec::template(
+        safeyolo_proxy::cli_spec::template(
             "observations",
             "namespace",
             &[
                 (
                     "instance",
-                    &crate::operator_output::text(&source["instance_id"])
+                    &safeyolo_proxy::operator_output::text(&source["instance_id"])
                 ),
                 (
                     "runtime",
-                    &crate::operator_output::text(&source["runtime_id"])
+                    &safeyolo_proxy::operator_output::text(&source["runtime_id"])
                 )
             ]
         )

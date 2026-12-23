@@ -134,7 +134,7 @@ pub(crate) fn selected_mapping() -> Result<Mapping, Error> {
 
 /// The caller holds the agent setup lock and has verified that its backend stopped.
 #[cfg(target_os = "linux")]
-pub(crate) async fn remove_scheduler_spool(directory: &Path) -> Result<(), Error> {
+pub async fn remove_scheduler_spool(directory: &Path) -> Result<(), Error> {
     let spool = directory.join("overlay/var/spool/cron");
     match fs::remove_dir_all(&spool) {
         Ok(()) => return Ok(()),

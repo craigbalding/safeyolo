@@ -123,8 +123,8 @@ async fn owned_json_requires_real_native_approval_and_cleanup_preserves_peer() {
         listeners.push(listener);
         source["listeners"] = Item::ArrayOfTables(listeners);
         fs::write(root.path().join("config.toml"), source.to_string()).unwrap();
-        let mut proxy = crate::Proxy::start(
-            crate::native_config::read(&root.path().join("config.toml")).unwrap(),
+        let mut proxy = safeyolo_proxy::Proxy::start(
+            safeyolo_proxy::native_config::read(&root.path().join("config.toml")).unwrap(),
         )
         .await
         .unwrap();
@@ -316,7 +316,7 @@ fn credentials_are_metadata_only_and_require_the_existing_adoption() {
             .to_string()
             .contains("not been explicitly adopted")
     );
-    crate::guest_commands::write_json(
+    safeyolo_proxy::guest_commands::write_json(
         &directory.join(".safeyolo-provenance.json"),
         &json!({"schema":"safeyolo.codex-provenance/v1", "state":"agent-local"}),
     )
@@ -439,7 +439,7 @@ async fn retained_live_owner_is_preserved_and_proven_dead_owner_can_retry() {
         let token = host_lifecycle::process_token(pid).unwrap();
         let run = json!({"run_id":"abcdefabcdefabcdefabcdefabcdefab",
             "backend_pid":pid,"backend_token":token,"state":"running"});
-        crate::host_runs::save(&demo.agent.name, &run).unwrap();
+        safeyolo_proxy::host_runs::save(&demo.agent.name, &run).unwrap();
         let crontabs = root
             .path()
             .join("agents")
@@ -467,7 +467,9 @@ async fn retained_live_owner_is_preserved_and_proven_dead_owner_can_retry() {
         assert!(owner.try_wait().unwrap().is_none());
         assert_eq!(fs::read(root.path().join("policy.toml")).unwrap(), policy);
         assert_eq!(
-            crate::host_runs::read(&demo.agent.name).unwrap().unwrap(),
+            safeyolo_proxy::host_runs::read(&demo.agent.name)
+                .unwrap()
+                .unwrap(),
             run
         );
         assert!(

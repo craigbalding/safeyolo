@@ -10,11 +10,11 @@ autotests = false
 
 [features]
 default = ["operator-output"]
-operator-output = ["dep:safeyolo-operator-output"]
+operator-output = ["dep:safeyolo-operator-output", "dep:safeyolo-cli-commands"]
 
 [workspace]
-members = ["runtime", "operator-output", "coord", "coord-client", "src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
-default-members = ["runtime", "operator-output", "coord", "coord-client", "src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
+members = ["runtime", "operator-output", "coord", "coord-client", "src/cli_commands", "src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
+default-members = ["runtime", "operator-output", "coord", "coord-client", "src/cli_commands", "src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
 
 [profile.dev]
 # Keep workspace panic/test backtraces actionable without emitting full DWARF for third-party dependencies.
@@ -33,6 +33,7 @@ debug = "line-tables-only"
 [dependencies]
 safeyolo-proxy-runtime = { path = "runtime" }
 safeyolo-operator-output = { path = "operator-output", optional = true }
+safeyolo-cli-commands = { path = "src/cli_commands", optional = true }
 safeyolo-dispatch = { path = "src/dispatch" }
 safeyolo-coord-client = { path = "coord-client" }
 safeyolo-flow-store = { path = "src/flow_store" }
@@ -70,11 +71,9 @@ num-bigint = "0.4"
 oci-client = { version = "=0.18.0", default-features = false, features = ["rustls-tls-no-provider"] }
 pkcs8 = { version = "0.10", features = ["std"] }
 percent-encoding = "2"
-pulldown-cmark = { version = "=0.13.6", default-features = false }
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "x509-parser"] }
 rand = "=0.10.2"
 regex = "1"
-rustyline = { version = "=18.0.1", default-features = false }
 ring = "0.17"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"

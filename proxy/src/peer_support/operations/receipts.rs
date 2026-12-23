@@ -33,7 +33,7 @@ fn paths() -> Result<Vec<PathBuf>, Error> {
         .collect()
 }
 
-pub(crate) fn summary(receipt: &Value) -> Value {
+pub fn summary(receipt: &Value) -> Value {
     let mut value = json!({});
     for field in [
         "operation_id",

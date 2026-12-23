@@ -1678,14 +1678,11 @@ pub(crate) fn parse_toml_document_with_context(
 ) -> Result<Value> {
     Ok(safeyolo_python_json::document::parse_toml_document_with_context(source, context)?)
 }
-pub(crate) fn parse_toml_for_edit(
-    source: &str,
-) -> Result<(toml_edit::DocumentMut, LargeIntegerContext)> {
+pub fn parse_toml_for_edit(source: &str) -> Result<(toml_edit::DocumentMut, LargeIntegerContext)> {
     Ok(safeyolo_python_json::document::parse_toml_for_edit(source)?)
 }
-pub(crate) use safeyolo_python_json::document::{
-    large_integer_marker_value, restore_large_toml_integers,
-};
+pub(crate) use safeyolo_python_json::document::large_integer_marker_value;
+pub use safeyolo_python_json::document::restore_large_toml_integers;
 
 pub(crate) fn deserialize_json_value<'de, D: serde::Deserializer<'de>>(
     deserializer: D,

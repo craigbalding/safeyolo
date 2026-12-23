@@ -1,6 +1,6 @@
 //! Mattermost failure categories and the foreground retry/health state.
 use super::state::now;
-use crate::{Error, agent_api::coord::OperatorCoordError, native_client::RestStatusError};
+use safeyolo_proxy::{Error, agent_api::coord::OperatorCoordError, native_client::RestStatusError};
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::time::Instant;

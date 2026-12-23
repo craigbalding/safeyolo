@@ -9,11 +9,11 @@ use tokio::sync::oneshot;
 
 use crate::Error;
 
-pub(crate) mod devices;
+pub mod devices;
 pub(crate) mod push;
 
 #[derive(Clone)]
-pub(crate) struct Host {
+pub struct Host {
     root: PathBuf,
     config_path: Option<PathBuf>,
     user: Option<String>,
@@ -52,7 +52,7 @@ fn env_path(name: &str) -> Result<PathBuf, Error> {
 }
 
 impl Host {
-    pub(crate) fn from_config(config: &crate::Config) -> Result<Option<Self>, Error> {
+    pub fn from_config(config: &crate::Config) -> Result<Option<Self>, Error> {
         let Some(settings) = &config.native_settings else {
             return Self::from_env();
         };
@@ -150,7 +150,7 @@ impl Host {
             .is_none_or(|tailnet| tailnet.allow_remote_admin_token)
     }
 
-    pub(crate) fn tailnet_profile(&self) -> Result<Value, Error> {
+    pub fn tailnet_profile(&self) -> Result<Value, Error> {
         let tailnet = self
             .tailnet
             .as_ref()
@@ -202,7 +202,7 @@ impl Host {
         &self.root
     }
 
-    pub(crate) fn instance_id(&self) -> Result<String, Error> {
+    pub fn instance_id(&self) -> Result<String, Error> {
         let source = std::fs::read_to_string(&self.instance_file)?;
         let id = source.trim();
         if id.len() != 35

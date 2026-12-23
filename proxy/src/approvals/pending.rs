@@ -197,7 +197,7 @@ fn unavailable(_: impl std::fmt::Display) -> super::ApprovalError {
     }
 }
 
-pub(crate) use safeyolo_coord_client::request_ids::valid_approval_id as valid_id;
+pub use safeyolo_coord_client::request_ids::valid_approval_id as valid_id;
 
 pub(crate) fn normalized_expiry(value: &str) -> String {
     crate::policy::parse_expiry(value)

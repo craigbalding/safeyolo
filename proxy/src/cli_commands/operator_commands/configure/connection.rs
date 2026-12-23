@@ -1,15 +1,15 @@
 //! Guided, directional handoffs using the existing protected NATS operations.
 use super::*;
-use crate::coord_rooms::federation::{
-    self,
-    endpoint::{self, Mode},
-    nats, tls_material,
-};
 use rcgen::{
     BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
     KeyUsagePurpose,
 };
 use rusqlite::OptionalExtension as _;
+use safeyolo_proxy::coord_rooms::federation::{
+    self,
+    endpoint::{self, Mode},
+    nats, tls_material,
+};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 
 #[derive(Serialize, Deserialize)]
@@ -26,10 +26,10 @@ struct Handoff {
 }
 
 fn human(state: &str, fields: &[(&str, &str)]) -> String {
-    crate::cli_spec::template("connection", state, fields)
+    safeyolo_proxy::cli_spec::template("connection", state, fields)
 }
 fn command() -> Result<String, Error> {
-    crate::host_lifecycle::current_instance_command()
+    safeyolo_proxy::host_lifecycle::current_instance_command()
 }
 fn protection(mode: Mode) -> &'static str {
     match mode {
@@ -49,7 +49,7 @@ fn private_directory(path: &Path) -> Result<(), Error> {
             .mode(0o700)
             .create(path)?;
     }
-    crate::coord_setup::safe(path, true, Some(0o700))?;
+    safeyolo_proxy::coord_setup::safe(path, true, Some(0o700))?;
     Ok(())
 }
 
@@ -115,13 +115,13 @@ fn material(root: &Path, broker: &mut nats::Broker) -> Result<(), Error> {
     } else {
         "generate"
     };
-    let action = crate::cli_spec::choose(
+    let action = safeyolo_proxy::cli_spec::choose(
         "connection",
         "tls_material",
         &[("default", default)],
         Some(default),
     )?
-    .ok_or(crate::terminal_input::Cancelled)?;
+    .ok_or(safeyolo_proxy::terminal_input::Cancelled)?;
     match action.as_str() {
         "reuse" => {}
         "import" => {
@@ -246,7 +246,7 @@ async fn broker(root: &Path) -> Result<(), Error> {
             "destination",
             &[
                 ("owner", &owner.instance_id),
-                ("root", &crate::operator_output::path(&owner.root))
+                ("root", &safeyolo_proxy::operator_output::path(&owner.root))
             ]
         )
     );
@@ -267,7 +267,7 @@ async fn broker(root: &Path) -> Result<(), Error> {
             Mode::Loopback => "l",
         })
         .unwrap_or("t");
-    let mode = match crate::cli_spec::choose(
+    let mode = match safeyolo_proxy::cli_spec::choose(
         "connection",
         "protection",
         &[("default", default)],
@@ -278,7 +278,7 @@ async fn broker(root: &Path) -> Result<(), Error> {
         Some("t") => Mode::Tls,
         Some("n") => Mode::Tailscale,
         Some("l") => Mode::Loopback,
-        _ => return Err(crate::terminal_input::Cancelled.into()),
+        _ => return Err(safeyolo_proxy::terminal_input::Cancelled.into()),
     };
     let mut broker = before.clone().unwrap_or(nats::Broker {
         mode,
@@ -294,7 +294,7 @@ async fn broker(root: &Path) -> Result<(), Error> {
     });
     broker.mode = mode;
     let tailscale = if mode == Mode::Tailscale {
-        let status = crate::tailnet::tailscale_json(&["status", "--json"]).await?;
+        let status = safeyolo_proxy::tailnet::tailscale_json(&["status", "--json"]).await?;
         let node = status["Self"]["ID"]
             .as_str()
             .ok_or("this host's Tailscale identity is unavailable")?
@@ -373,7 +373,7 @@ async fn broker(root: &Path) -> Result<(), Error> {
         instance_id: source.instance_id.clone(),
         credential_file: credential.clone(),
     });
-    let status = crate::coord_rooms::status(root).await?;
+    let status = safeyolo_proxy::coord_rooms::status(root).await?;
     let port = ask(
         label("label_broker_client_port"),
         &status["process"]["client_port"]
@@ -514,11 +514,11 @@ async fn broker(root: &Path) -> Result<(), Error> {
     }
     let preview = federation(root, &check).await?;
     loop {
-        match crate::cli_spec::choose("configure", "apply", &[], None)?.as_deref() {
+        match safeyolo_proxy::cli_spec::choose("configure", "apply", &[], None)?.as_deref() {
             Some("a") => break,
             Some("d") => {
-                crate::operator_output::evidence(&serde_json::to_value(&broker)?, 2);
-                crate::operator_output::evidence(&preview["protection"], 2);
+                safeyolo_proxy::operator_output::evidence(&serde_json::to_value(&broker)?, 2);
+                safeyolo_proxy::operator_output::evidence(&preview["protection"], 2);
             }
             _ => {
                 println!(
@@ -582,7 +582,7 @@ async fn broker(root: &Path) -> Result<(), Error> {
         human(
             "handoff",
             &[
-                ("path", &crate::operator_output::path(&output)),
+                ("path", &safeyolo_proxy::operator_output::path(&output)),
                 ("source", &handoff.source.instance_id),
                 ("owner", &handoff.owner.instance_id),
                 ("command", &command()?),
@@ -637,7 +637,7 @@ async fn import(root: &Path) -> Result<(), Error> {
         tailscale_node: handoff.tailscale_node.clone(),
     };
     endpoint.origin()?;
-    let conn = crate::coord_rooms::open(root)?;
+    let conn = safeyolo_proxy::coord_rooms::open(root)?;
     let old: Option<(String, String, Option<String>)> = conn
         .query_row(
             "SELECT instance_id,url,trust_hash FROM coord_federation_homes WHERE name=?1",
@@ -661,11 +661,11 @@ async fn import(root: &Path) -> Result<(), Error> {
             "import_review",
             &[
                 ("source", &local.instance_id),
-                ("root", &crate::operator_output::path(&local.root)),
+                ("root", &safeyolo_proxy::operator_output::path(&local.root)),
                 ("owner", &handoff.owner.instance_id),
                 (
                     "destination_root",
-                    &crate::operator_output::path(&handoff.owner.root)
+                    &safeyolo_proxy::operator_output::path(&handoff.owner.root)
                 ),
                 ("name", &name),
                 (
@@ -691,9 +691,11 @@ async fn import(root: &Path) -> Result<(), Error> {
         )
     );
     loop {
-        match crate::cli_spec::choose("configure", "apply", &[], None)?.as_deref() {
+        match safeyolo_proxy::cli_spec::choose("configure", "apply", &[], None)?.as_deref() {
             Some("a") => break,
-            Some("d") => crate::operator_output::evidence(&serde_json::to_value(&handoff)?, 2),
+            Some("d") => {
+                safeyolo_proxy::operator_output::evidence(&serde_json::to_value(&handoff)?, 2)
+            }
             _ => {
                 println!(
                     "{}",
@@ -810,7 +812,7 @@ pub(super) async fn run(root: &Path) -> Result<(), Error> {
 }
 
 async fn activate(root: &Path) -> Result<(), Error> {
-    let state = crate::coord_rooms::status(root).await?;
+    let state = safeyolo_proxy::coord_rooms::status(root).await?;
     let client = ask(
         label("label_broker_client_port"),
         &state["process"]["client_port"]
@@ -846,7 +848,7 @@ async fn activate(root: &Path) -> Result<(), Error> {
         println!("{}", human("activation_cancelled", &[]));
         return Ok(());
     }
-    crate::host_commands::stop_proxy()
+    safeyolo_proxy::host_commands::stop_proxy()
         .await
         .map_err(|error| -> Error {
             format!(
@@ -859,9 +861,9 @@ async fn activate(root: &Path) -> Result<(), Error> {
             )
             .into()
         })?;
-    crate::coord_rooms::stop(root).await?;
-    crate::coord_rooms::start(root, None, Some(client), Some(monitor)).await?;
-    crate::host_commands::start_proxy()
+    safeyolo_proxy::coord_rooms::stop(root).await?;
+    safeyolo_proxy::coord_rooms::start(root, None, Some(client), Some(monitor)).await?;
+    safeyolo_proxy::host_commands::start_proxy()
         .await
         .map_err(|error| -> Error {
             format!(

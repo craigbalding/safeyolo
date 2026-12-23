@@ -8,7 +8,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 pub(crate) fn path(name: &str) -> PathBuf {
     config_dir().join("agents").join(name).join("runtime.json")
 }
-pub(crate) fn read(name: &str) -> Result<Option<Value>, Error> {
+pub fn read(name: &str) -> Result<Option<Value>, Error> {
     crate::guest_commands::read_state(&path(name))
 }
 
@@ -74,7 +74,7 @@ impl safeyolo_host_executor::AgentRunPolicy for crate::policy::Policy {
     }
 }
 
-pub(crate) fn save(name: &str, value: &Value) -> Result<(), Error> {
+pub fn save(name: &str, value: &Value) -> Result<(), Error> {
     crate::guest_commands::write_json(&path(name), value)
 }
 pub(crate) fn id(name: &str) -> Result<String, Error> {

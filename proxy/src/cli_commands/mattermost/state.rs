@@ -1,7 +1,7 @@
 //! One private adapter delivery ledger, never canonical Coord authority.
 use super::config::{Config, coord_id};
-use crate::Error;
 use rusqlite::{Connection, OptionalExtension, ffi, params};
+use safeyolo_proxy::Error;
 use serde_json::{Value, json};
 use std::{
     ffi::CStr,
@@ -371,7 +371,7 @@ impl State {
         self.validate().map_err(|_| 503u16)?;
         let context = &payload["context"];
         let token = context["capability"].as_str().ok_or(400u16)?;
-        let digest = crate::coord_setup::sha256(token.as_bytes());
+        let digest = safeyolo_proxy::coord_setup::sha256(token.as_bytes());
         let row = self
             .query(
                 "SELECT * FROM action_capability WHERE capability_hash=?1",

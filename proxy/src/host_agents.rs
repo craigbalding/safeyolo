@@ -39,7 +39,7 @@ pub struct Agent {
     pub name: String,
     #[serde(rename(deserialize = "agent_id"))]
     pub id: String,
-    pub(crate) folder: Option<String>,
+    pub folder: Option<String>,
     pub(crate) launcher: Option<String>,
     pub(crate) host_script: Option<String>,
     pub(crate) authentication: Option<String>,
@@ -814,7 +814,7 @@ pub(crate) async fn configure_with_host_state(
 /// Read configured host agents from the atomic native policy snapshot.
 /// Policy-only overrides do not create host agents. Fresh creation owns ID
 /// assignment; status does not migrate or rewrite configuration.
-pub(crate) fn list() -> Result<Vec<Agent>, Error> {
+pub fn list() -> Result<Vec<Agent>, Error> {
     list_from(&policy_path()?)
 }
 
@@ -873,7 +873,7 @@ fn list_from(path: &Path) -> Result<Vec<Agent>, Error> {
 }
 
 /// An operation must not choose between names sharing a durable identity.
-pub(crate) fn by_id<'a>(agents: &'a [Agent], id: &str) -> Result<Option<&'a Agent>, Error> {
+pub fn by_id<'a>(agents: &'a [Agent], id: &str) -> Result<Option<&'a Agent>, Error> {
     let mut matching = agents.iter().filter(|agent| agent.id == id);
     let selected = matching.next();
     if let (Some(selected), Some(other)) = (selected, matching.next()) {
@@ -887,7 +887,7 @@ pub(crate) fn by_id<'a>(agents: &'a [Agent], id: &str) -> Result<Option<&'a Agen
 }
 
 /// Reread configuration without replacing a previously selected name or ID.
-pub(crate) fn refresh(selected: &Agent) -> Result<Agent, Error> {
+pub fn refresh(selected: &Agent) -> Result<Agent, Error> {
     refresh_from(&list()?, selected)
 }
 
