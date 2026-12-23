@@ -48,9 +48,14 @@ and all selected obligations. Rejection/abstention can be recorded with
 outstanding obligations. A check answer, vote, execution completion or model
 turn is not acceptance; corrected evidence can invalidate a decision.
 
-A blocked/failed execution report preserves its result and unmet need, not
-proof of the feature. Leave unproved criteria unchecked. A bounded completed
-increment can be accepted for that scope without completing the whole issue.
+Factory publication creates and selects automatic checks only for `succeeded`
+outputs. A `failed` or `uncertain` output wakes the coordinator, clears prior
+generated selections and cannot be approved. Explicit checks and challenges
+stay selected. Historical checks still need their named disposition; a later
+publication does not cancel them. A blocked or failed report preserves the
+result and unmet need. Leave unproved criteria unchecked. A bounded completed
+increment with a `succeeded` output can be accepted for that scope without
+completing the whole issue.
 Do not mirror native review in TASK/REVIEW_READY, attestations or text
 terminals.
 
@@ -188,10 +193,12 @@ alone cannot block approval. Preserve every material finding; do not truncate
 it to fit a short summary or depend on an earlier unnotified message.
 
 Include the actual independent action or probe, observed result and material
-limits. On a correction, review the delta against the prior native finding
-list and carry forward still-valid proof. Do not repeat unrelated checks. A
-changed PR head needs its own output publication and exact-subject check;
-never replace the candidate while describing it as the old accepted output.
+limits. Keep the initial assignment as the root. On a correction, read the
+linked delta comment and `work.continuation` references, review them against
+the complete prior native findings and carry forward still-valid proof. Do not
+repeat unrelated checks. A changed PR head needs its own output publication
+and exact-subject check. Never replace the candidate while describing it as
+the old accepted output.
 
 Use the named native operation to settle each actionable delivery. An
 informational result notice with `requires_action=false` needs no text

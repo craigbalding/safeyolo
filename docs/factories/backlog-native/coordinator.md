@@ -72,10 +72,13 @@ the target system's equivalent record:
 outcome, affected criteria, repository, branch, exact starting commit,
 constraints, success behavior and readable inputs. Put that reference in
 `external_ref`; native Work has no separate long task-description field. Both
-the owner and the reviewer must be able to read the linked assignment. Record
-continuations and amendments as short per-round delta comments referencing
-prior checks or signals by link instead of appending full prior history or
-re-quoting earlier findings verbatim into one comment.
+the owner and the reviewer must be able to read the linked assignment. Keep
+that initial assignment as the unchanged root. Record each continuation or
+amendment in a short delta comment: exact subject commit or output generation,
+changed input or findings, and open blockers by check or signal reference.
+Link the complete findings and required inputs; do not copy their history.
+Pass the delta comment and its references through `work.continuation` when
+selecting another attempt.
 
 Create new implementation work with the exact approved
 `factory={name:<selected factory>,snapshot_id:<approved hash>}` and the
@@ -132,9 +135,11 @@ The owner retains and publishes an immutable PR commit, then completes
 execution. For `succeeded` outputs, Factory publication creates and selects the
 required reviewer check atomically. For `failed` or `uncertain` (blocked)
 outputs, Factory publication skips automatic check generation, leaves
-acceptance unsatisfied (`execution_not_succeeded`) and wakes the coordinator
-directly to resolve the missing input or blocker. Execution completion retains
-the producer for correction and does not establish acceptance or integration.
+acceptance unapproved and wakes the coordinator directly to resolve the missing
+input or blocker. Approval is refused for either outcome. Explicit checks and
+challenges stay selected; a recorded rejection remains a rejection. Execution
+completion retains the producer for correction and does not establish
+acceptance or integration.
 The reviewer claims and answers the check, then explicitly decides acceptance.
 Use current Work, `list_work_reviews` and `acceptance_status`; follow truncation
 with full reads. A check answer, old attestation, vote count or model turn

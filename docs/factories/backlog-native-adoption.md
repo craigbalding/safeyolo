@@ -125,12 +125,15 @@ staged identities and follow the runtime-intervention path. Source acceptance,
 installed capability, approval, staging and resumed live behavior are separate
 observations. This document does not establish a current live snapshot.
 
-Native Work has no long assignment-body field. Relay retains the complete
-assignment in the existing issue or a specific issue comment and links it as
-`external_ref`. Both workers must be able to read it. A generic bounded Lens
-investigation does not select this implementation policy: Lens cannot provide
-the independent check of its own output. It remains separate evidence for the
-later feature review, not a substitute acceptance route.
+Native Work has no long assignment-body field. Relay retains the concise
+initial assignment as the unchanged root in the existing issue or a specific
+issue comment and links it as `external_ref`. Both workers must be able to
+read it. Later rounds use the coordinator contract's linked delta comments
+and native continuation references. Preserve complete findings by reference.
+A generic bounded Lens investigation does not select this implementation
+policy. Lens cannot provide the independent check of its own output. The
+investigation remains separate evidence for the later feature review. It does
+not replace acceptance.
 
 An execution publishes and completes before waiting for Lens. This retires its
 action while retaining its producer for correction. Keeping execution pending

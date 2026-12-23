@@ -553,41 +553,50 @@ async fn replacement_preserves_explicit_required_checks_and_open_challenges() {
     )
     .unwrap()["work"]
         .clone();
-    let corrected = submit(
-        root.path(),
-        &mut conn,
-        Actor::Agent("alice"),
-        publication(&work),
-        "correct",
-    )
-    .unwrap()["work"]
-        .clone();
-    let checks = corrected["acceptance_requirements"]["checks"]
-        .as_array()
+    let mut work = work;
+    for (index, outcome) in ["failed", "uncertain", "succeeded"].into_iter().enumerate() {
+        let mut publish = publication(&work);
+        publish["execution_outcome"] = json!(outcome);
+        work = submit(
+            root.path(),
+            &mut conn,
+            Actor::Agent("alice"),
+            publish,
+            &format!("correct-{outcome}"),
+        )
+        .unwrap()["work"]
+            .clone();
+        let checks = work["acceptance_requirements"]["checks"]
+            .as_array()
+            .unwrap();
+        assert_eq!(checks.len(), if outcome == "succeeded" { 2 } else { 1 });
+        assert!(checks.iter().any(|c| c["work_id"] == additional["work_id"]));
+        assert!(!checks.iter().any(|c| c["work_id"] == generated["work_id"]));
+        assert_eq!(
+            work["acceptance_requirements"]["challenges"][0]["work_id"],
+            challenge["work_id"]
+        );
+        let retained = read(
+            &mut conn,
+            "owned",
+            Actor::Operator,
+            challenge["work_id"].as_str().unwrap(),
+        )
         .unwrap();
-    assert_eq!(checks.len(), 2);
-    assert!(checks.iter().any(|c| c["work_id"] == additional["work_id"]));
-    assert!(!checks.iter().any(|c| c["work_id"] == generated["work_id"]));
-    assert_eq!(
-        corrected["acceptance_requirements"]["challenges"][0]["work_id"],
-        challenge["work_id"]
-    );
-    let challenge = read(
-        &mut conn,
-        "owned",
-        Actor::Operator,
-        challenge["work_id"].as_str().unwrap(),
-    )
-    .unwrap();
-    assert!(challenge["challenge"]["disposition"].is_null());
-    assert_eq!(
-        challenge["challenge"]["subject"]["reference"]["target_generation"],
-        1
-    );
-    assert_eq!(
-        required_check(&mut conn, &corrected)["check"]["subject"]["reference"]["target_generation"],
-        2
-    );
+        assert!(retained["challenge"]["disposition"].is_null());
+        assert_eq!(
+            retained["challenge"]["subject"]["reference"]["target_generation"],
+            1
+        );
+        if outcome == "succeeded" {
+            assert_eq!(
+                required_check(&mut conn, &work)["check"]["subject"]["reference"]["target_generation"],
+                index + 2
+            );
+        } else {
+            assert_eq!(work["factory"]["current_checks"], json!([]));
+        }
+    }
 }
 
 #[tokio::test]

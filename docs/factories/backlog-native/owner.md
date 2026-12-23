@@ -120,11 +120,11 @@ Read native check results and the current output's acceptance status. For
 Factory-selected work, you are the generated check's requester and receive
 `check_answered`; consume its full native check record. For retained generic
 work, the coordinator requests the check and receives that notice. After
-recording the concise delta and changed-input references in the existing linked
-assignment, the coordinator selects `continue_work` with its reason and
-findings/input references. The resulting `execute_work` is your delivery to
-resume. Read `work.continuation`, follow its references and reuse your newly
-active retained claim; do not claim again. Completion or an informational result
+recording a linked delta comment with the exact subject, changed input and
+complete findings references, the coordinator selects `continue_work` with its
+reason and findings/input references. The resulting `execute_work` is your
+delivery to resume. Read `work.continuation`, follow its references and reuse
+your newly active retained claim; do not claim again. Completion or an informational result
 alone does not select another attempt. Continuation grants no new access or
 permission to repeat an uncertain external effect. The reviewer's check and
 explicit acceptance decision replace the message review loop. Do not claim the
