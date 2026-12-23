@@ -663,13 +663,15 @@ authorized context change. Conflicting eligible approvals and rejections remain
 decider must correct the applicable decision, or a policy authority must amend
 the context explicitly.
 
-An output is `accepted` only with satisfied obligations, a current eligible
-approval and no current eligible rejection. Execution need not be done, and
-generic work completion does not create acceptance. Acceptance of a retained
-artifact after cancellation leaves execution cancelled. It does not revive a
-claim or authorize publication from the cancelled assignment. Work with no selected context
-reports `not_selected`; ordinary execution still completes normally. Attestation
-counts remain attributed evidence and never bypass selected acceptance.
+An output is `accepted` only when `execution_outcome` is `succeeded`, with
+satisfied obligations, a current eligible approval and no current eligible
+rejection (`decide_acceptance` rejects `approve` on `failed` or `uncertain`
+outputs). Execution need not be done, and generic work completion does not
+create acceptance. Acceptance of a retained artifact after cancellation leaves
+execution cancelled. It does not revive a claim or authorize publication from
+the cancelled assignment. Work with no selected context reports `not_selected`;
+ordinary execution still completes normally. Attestation counts remain
+attributed evidence and never bypass selected acceptance.
 
 The host commands are `coord work set-requirements`, `coord work select-review`
 and `coord work decide-acceptance`; their options match these fields. Use
@@ -697,15 +699,19 @@ instance's configured durable agent IDs. The reference, resolved check templates
 and initial requirements are retained with Work. They do not follow later
 Factory approval changes.
 
-For selected Factory work, `publish_work_output` also creates the configured
-exact-output checks and replaces their prior generated requirements in the same
-transaction. `factory.current_checks` in the publication receipt identifies the
-new checks. Publication replay recovers the original IDs and creates no new
-logical assignment. Explicitly selected additional checks and challenges are
-preserved. The requirements version advances, making earlier acceptance stale.
-An authorized requirements amendment can change current obligations or delegate
-authority; ownership alone cannot. The next publication reapplies the retained
-templates. Generic work without `factory` keeps explicit policy selection.
+For selected Factory work, a `succeeded` `publish_work_output` also creates the
+configured exact-output checks and replaces their prior generated requirements
+in the same transaction (`factory.current_checks` identifies the new checks). A
+`failed` or `uncertain` publication creates no new automatic checks, clears any
+prior generated Factory checks while preserving explicitly selected checks and
+challenges, leaves acceptance `pending` (`execution_not_succeeded`) and wakes
+the coordinator directly without paging reviewers. Publication replay recovers
+the original IDs and creates no new logical assignment. The requirements version
+advances whenever generated checks change, making earlier acceptance stale. An
+authorized requirements amendment can change current obligations or delegate
+authority; ownership alone cannot. The next `succeeded` publication reapplies
+the retained templates. Generic work without `factory` keeps explicit policy
+selection.
 
 A revoked or ineligible reviewer does not prevent retention of an output.
 Acceptance explains the pending obligation. Independence still prevents the

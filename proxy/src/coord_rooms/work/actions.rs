@@ -148,9 +148,13 @@ pub(crate) fn for_work_with_status(
                     .output
                     .as_ref()
                     .is_some_and(|o| o.producer == json!(participant)));
-        if work.output.is_some()
-            && work.output.as_ref().unwrap().context == context::binding(work)
-            && eligible
+        if work.output.as_ref().is_some_and(|output| {
+            output.context == context::binding(work)
+                && matches!(
+                    output.execution_outcome,
+                    outputs::ExecutionOutcome::Succeeded
+                )
+        }) && eligible
             && satisfied
             && !decided
             && status.get("recorded_state").is_none()
