@@ -214,3 +214,71 @@ def test_actual_workflow_shell_ignores_candidate_workflow_and_verifier(source, t
         assert passed.returncode == 0, passed.stderr
         assert "matches map_sha256" in passed.stdout and corrected in passed.stdout
         assert not marker.exists()
+
+
+@pytest.mark.parametrize("field,path", [
+    ("rules_sha256", "tools/assurance/rules.yml"),
+    ("checker_sha256", "tools/assurance/check.py"),
+    ("workflow_sha256", ".github/workflows/proxy-assurance.yml"),
+    ("codeowners_sha256", ".github/CODEOWNERS"),
+    ("tool_lock_sha256", "tools/acceptance/uv.lock"),
+])
+def test_all_six_control_digests_must_match_on_the_pr_that_edits_them(source, field, path):
+    repository, git, _ = source
+    controls = {
+        "map_sha256": MAP,
+        "rules_sha256": "tools/assurance/rules.yml",
+        "checker_sha256": "tools/assurance/check.py",
+        "workflow_sha256": ".github/workflows/proxy-assurance.yml",
+        "codeowners_sha256": ".github/CODEOWNERS",
+        "tool_lock_sha256": "tools/acceptance/uv.lock",
+    }
+    snapshot = json.loads((repository / ACCEPTED).read_text())
+    for key, rel in controls.items():
+        target = repository / rel
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(f"# baseline {key}\n".encode())
+        snapshot[key] = hashlib.sha256(target.read_bytes()).hexdigest()
+    (repository / ACCEPTED).write_text(json.dumps(snapshot))
+    base = commit(git, "complete six-control baseline")
+
+    updated = f"# updated {field}\n".encode()
+    (repository / path).write_bytes(updated)
+    stale = commit(git, f"edit {path} without updating {field}")
+    failed = run_check(repository, base, stale)
+    assert failed.returncode == 1, failed.stderr
+    expected = hashlib.sha256(updated).hexdigest()
+    assert f"Checksum mismatch: set {field} to {expected} for {path}." in failed.stdout
+
+    snapshot[field] = expected
+    (repository / ACCEPTED).write_text(json.dumps(snapshot))
+    corrected = commit(git, f"update {field}")
+    passed = run_check(repository, base, corrected)
+    assert passed.returncode == 0, passed.stderr
+    assert f"The proposed {path} matches {field}." in passed.stdout
+
+    (repository / path).unlink()
+    deleted = commit(git, f"delete {path}")
+    missing = run_check(repository, corrected, deleted)
+    assert missing.returncode == 1
+    assert f"missing checksum input: {path}" in missing.stderr
+
+    # Replacing a control file with a symlink must fail closed.
+    (repository / path).symlink_to(MAP)
+    linked = commit(git, f"symlink {path}")
+    symlinked = run_check(repository, corrected, linked)
+    assert symlinked.returncode == 1
+    assert f"regular Git file: {path}" in symlinked.stderr
+
+    # Restoring the file while deleting its digest key from accepted.json must fail closed.
+    (repository / path).unlink()
+    (repository / path).write_bytes(updated)
+    dropped = dict(snapshot)
+    del dropped[field]
+    (repository / ACCEPTED).write_text(json.dumps(dropped))
+    key_dropped = commit(git, f"drop {field}")
+    dropped_res = run_check(repository, corrected, key_dropped)
+    assert dropped_res.returncode == 1
+    assert f"SHA-256 string in {field}" in dropped_res.stderr
+
