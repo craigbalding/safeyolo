@@ -43,6 +43,32 @@ def documentation(name: str) -> bool:
             and ("/" not in name or (name.startswith("docs/") and name != "docs/AGENTS.md")))
 
 
+RUST_HOST_INPUT_PATHS = (
+    ".cargo",
+    "rust-toolchain",
+    "rust-toolchain.toml",
+    "LICENSE",
+    "proxy",
+    "host-executor",
+    "cli/src/safeyolo/services",
+    "cli/src/safeyolo/agent_context/skills",
+    "cli/src/safeyolo/launchers",
+    "cli/src/safeyolo/guest-desktop.sh",
+    "contrib",
+    "docs/AGENTS.md",
+    "install.sh",
+    "scripts/native_package.sh",
+    "scripts/rust_build_identity.rs",
+    "scripts/cargo_with_space.sh",
+    "repo-map.toml",
+    "tests/proxy_contracts/coord_watch_compact.json",
+)
+INPUT_SCOPES = {
+    "full": (),
+    "rust-host": RUST_HOST_INPUT_PATHS,
+}
+
+
 def source_tree(repository: Path, commit: str, *, tests: bool, paths: tuple[str, ...] = (), exclude_paths: tuple[str, ...] = ()) -> str:
     """Keep embedded unit tests and every build script in the build identity."""
     entries = git(repository, "ls-tree", "-rz", "--full-tree", revision(commit)).split(b"\0")
@@ -59,6 +85,17 @@ def source_tree(repository: Path, commit: str, *, tests: bool, paths: tuple[str,
             continue
         selected.append(entry)
     return hashlib.sha256(b"\0".join(selected)).hexdigest()
+
+
+def build_inputs_sha256(repository: Path, commit: str, *, tests: bool, input_scope: str = "full") -> str:
+    if not isinstance(input_scope, str) or input_scope not in INPUT_SCOPES:
+        raise ValueError(f"unsupported build input scope: {input_scope!r}")
+    return source_tree(repository, commit, tests=tests, paths=INPUT_SCOPES[input_scope])
+
+
+def format_scope_suffix(build: dict) -> str:
+    scope = build.get("input_scope", "full")
+    return f" (scope={scope})" if scope != "full" else ""
 
 
 def clean_source(repository: Path) -> str:
@@ -99,7 +136,8 @@ def command(args: list[str]) -> list[str]:
 def record_build(args: argparse.Namespace) -> int:
     repository = args.repository.resolve()
     source = clean_source(repository)
-    inputs = source_tree(repository, source, tests=args.test_binary)
+    input_scope = getattr(args, "input_scope", "full")
+    inputs = build_inputs_sha256(repository, source, tests=args.test_binary, input_scope=input_scope)
     argv = command(args.command)
     # Recording runs in the author's ordinary build environment, with no check
     # publisher credential. Verification below never calls this entrypoint.
@@ -114,6 +152,8 @@ def record_build(args: argparse.Namespace) -> int:
         "built_at": datetime.now(UTC).isoformat(),
         "binary": {"path": os.path.relpath(binary, args.output.resolve().parent), "sha256": checksum(binary)},
     }
+    if input_scope != "full":
+        record["input_scope"] = input_scope
     write_record(args.output, record)
     return 0
 
@@ -124,36 +164,108 @@ def replace_binary(argv: list[str], binary: str) -> list[str]:
     return [x.replace("{binary}", binary) for x in argv]
 
 
+def load_verified_build(repository: Path, source: str, build_path: Path) -> tuple[dict, Path, str]:
+    build = read_record(build_path.read_bytes())
+    input_scope = build.get("input_scope", "full")
+    binary_info = build.get("binary")
+    if (build.get("schema") != BUILD_SCHEMA
+            or type(build.get("test_binary")) is not bool
+            or not isinstance(binary_info, dict)
+            or not isinstance(binary_info.get("path"), str)
+            or not isinstance(binary_info.get("sha256"), str)):
+        raise ValueError("build record is missing required identity fields")
+    if build_inputs_sha256(repository, source, tests=build["test_binary"], input_scope=input_scope) != build.get("inputs_sha256"):
+        raise ValueError("build inputs changed; select a matching build")
+    binary = (build_path.resolve().parent / binary_info["path"]).resolve(strict=True)
+    before = checksum(binary)
+    if before != binary_info["sha256"]:
+        raise ValueError("binary checksum differs from its build record")
+    return build, binary, before
+
+
+def validate_selector_env(name: object, message: str) -> str:
+    if not isinstance(name, str) or not re.fullmatch(r"SAFEYOLO_[A-Z0-9_]+", name):
+        raise ValueError(message)
+    return name
+
+
+def prepare_test_environment(
+    args: argparse.Namespace,
+    loaded_builds: list[tuple[dict, Path, str]],
+    template: list[str],
+) -> tuple[dict[str, str], str | None]:
+    environment: dict[str, str] = {}
+    artifacts_env = getattr(args, "artifacts_env", None)
+    if args.binary_env:
+        validate_selector_env(args.binary_env, "use the test fixture's SAFEYOLO_ binary selector")
+        environment[args.binary_env] = str(loaded_builds[0][1])
+    if artifacts_env:
+        validate_selector_env(artifacts_env, "use the test fixture's SAFEYOLO_ artifacts directory selector")
+        if args.binary_env and args.binary_env == artifacts_env:
+            raise ValueError("--binary-env and --artifacts-env must be distinct")
+        names = [item_binary.name for _, item_binary, _ in loaded_builds]
+        if len(names) != len(set(names)):
+            raise ValueError("artifact build binaries must have distinct filenames")
+    elif not args.binary_env and template[0] != "{binary}":
+        raise ValueError("run {binary} as the test command or use the fixture's --binary-env")
+    return environment, artifacts_env
+
+
+@contextmanager
+def staged_artifacts_dir(output_dir: Path, loaded_builds: list[tuple[dict, Path, str]], artifacts_env: str | None):
+    if not artifacts_env:
+        yield None
+        return
+    with tempfile.TemporaryDirectory(prefix="review-evidence-artifacts-", dir=output_dir) as staged_dir:
+        staged_root = Path(staged_dir)
+        for _, item_binary, _ in loaded_builds:
+            staged_path = staged_root / item_binary.name
+            try:
+                os.link(item_binary, staged_path)
+            except OSError:
+                shutil.copy2(item_binary, staged_path)
+                staged_path.chmod(0o500)
+        staged_root.chmod(0o500)
+        try:
+            yield staged_dir
+        finally:
+            staged_root.chmod(0o700)
+
+
+def build_artifacts_manifest(loaded_builds: list[tuple[dict, Path, str]], output_dir: Path) -> list[dict]:
+    artifacts = []
+    for item_build, item_binary, item_before in loaded_builds:
+        entry_build = json.loads(json.dumps(item_build))
+        entry_build["binary"]["path"] = os.path.relpath(item_binary, output_dir)
+        artifacts.append({"name": item_binary.name, "build": entry_build, "sha256": item_before})
+    return artifacts
+
+
 def record_test(args: argparse.Namespace) -> int:
     repository = args.repository.resolve()
     source = clean_source(repository)
-    build = read_record(args.build.read_bytes())
-    if build["schema"] != BUILD_SCHEMA or source_tree(repository, source, tests=build["test_binary"]) != build["inputs_sha256"]:
-        raise ValueError("build inputs changed; select a matching build")
-    binary = (args.build.resolve().parent / build["binary"]["path"]).resolve(strict=True)
-    before = checksum(binary)
-    if before != build["binary"]["sha256"]:
-        raise ValueError("binary checksum differs from its build record")
+    extra_build_paths = getattr(args, "extra_build", None) or []
+    if extra_build_paths and not getattr(args, "artifacts_env", None):
+        raise ValueError("--extra-build requires --artifacts-env")
+    loaded_builds = [load_verified_build(repository, source, path) for path in (args.build, *extra_build_paths)]
+    build, binary, before = loaded_builds[0]
     template = command(args.command)
-    environment = {}
-    if args.binary_env:
-        if not re.fullmatch(r"SAFEYOLO_[A-Z0-9_]+", args.binary_env):
-            raise ValueError("use the test fixture's SAFEYOLO_ binary selector")
-        environment[args.binary_env] = str(binary)
-    elif template[0] != "{binary}":
-        raise ValueError("run {binary} as the test command or use the fixture's --binary-env")
+    environment, artifacts_env = prepare_test_environment(args, loaded_builds, template)
     executed = replace_binary(template, str(binary))
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    output_dir = args.output.resolve().parent
     log = args.output.with_suffix(".log")
     if args.output.exists():
         raise ValueError("choose a fresh evidence output for this test")
-    with log.open("xb") as stream:
-        result = subprocess.run(executed, cwd=repository, env={**os.environ, **environment},
-                                stdout=stream, stderr=subprocess.STDOUT, check=False)
-    after = checksum(binary)
-    if before != after or clean_source(repository) != source:
+    with staged_artifacts_dir(output_dir, loaded_builds, artifacts_env) as staged_dir:
+        if artifacts_env and staged_dir is not None:
+            environment[artifacts_env] = staged_dir
+        with log.open("xb") as stream:
+            result = subprocess.run(executed, cwd=repository, env={**os.environ, **environment},
+                                    stdout=stream, stderr=subprocess.STDOUT, check=False)
+    if any(checksum(item_binary) != item_before for _, item_binary, item_before in loaded_builds) or clean_source(repository) != source:
         raise ValueError("source or binary changed during the test")
-    build["binary"]["path"] = os.path.relpath(binary, args.output.resolve().parent)
+    build["binary"]["path"] = os.path.relpath(binary, output_dir)
     record = {
         "schema": TEST_SCHEMA, "build": build, "source_commit": source,
         "test_inputs_sha256": source_tree(repository, source, tests=True),
@@ -163,6 +275,9 @@ def record_test(args: argparse.Namespace) -> int:
         "log": {"path": log.name, "sha256": checksum(log)},
         "actions": {key: os.environ.get(key) for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")},
     }
+    if artifacts_env:
+        record["artifacts_env"] = artifacts_env
+        record["artifacts"] = build_artifacts_manifest(loaded_builds, output_dir)
     record["actions"].update(job=args.actions_job, test_step=args.actions_test_step)
     write_record(args.output, record)
     print(f"Source: {source}; build: {build['source_commit']}; binary SHA-256: {before}")
@@ -195,11 +310,10 @@ def shared_file(root: Path, path: Path):
         os.close(directory)
 
 
-def verify_source(repository: Path, head: str, record: dict) -> tuple[str, str]:
-    build = record["build"]
-    if build["schema"] != BUILD_SCHEMA:
+def verify_build_source(repository: Path, head: str, build: dict) -> str:
+    if not isinstance(build, dict) or build.get("schema") != BUILD_SCHEMA:
         raise ValueError("missing build-time identity")
-    built, tested = revision(build["source_commit"]), revision(record["source_commit"])
+    built = revision(build["source_commit"])
     if not all(isinstance(build.get(key), str) and build[key].strip()
                for key in ("compiler", "profile", "target", "built_at")):
         raise ValueError("build command/compiler/profile/target is missing")
@@ -209,25 +323,35 @@ def verify_source(repository: Path, head: str, record: dict) -> tuple[str, str]:
         raise ValueError("the exact build command is missing")
     if type(build["test_binary"]) is not bool:
         raise ValueError("build must identify a runtime or compiled test binary")
-    if build["inputs_sha256"] != source_tree(repository, built, tests=build["test_binary"]):
+    input_scope = build.get("input_scope", "full")
+    if build["inputs_sha256"] != build_inputs_sha256(repository, built, tests=build["test_binary"], input_scope=input_scope):
         raise ValueError("build record does not match its source inputs")
-    if source_tree(repository, head, tests=build["test_binary"]) != build["inputs_sha256"]:
+    if build_inputs_sha256(repository, head, tests=build["test_binary"], input_scope=input_scope) != build["inputs_sha256"]:
         raise ValueError("binary build inputs differ from the current PR head")
+    return built
+
+
+def verify_source(repository: Path, head: str, record: dict) -> tuple[str, str]:
+    built = verify_build_source(repository, head, record["build"])
+    tested = revision(record["source_commit"])
     if (record["test_inputs_sha256"] != source_tree(repository, tested, tests=True)
             or record["test_inputs_sha256"] != source_tree(repository, head, tests=True)):
         raise ValueError("test result is stale for the current PR head")
     return built, tested
 
 
-def verify_record(repository: Path, head: str, record: dict, file_checksum) -> str:
+def verify_record_core(repository: Path, head: str, record: dict, file_checksum) -> tuple[str, str, str, str, dict]:
     if record.get("schema") != TEST_SCHEMA:
         raise ValueError("missing recorded focused test")
     built, tested = verify_source(repository, head, record)
-    build = record["build"]
-    digest = build["binary"]["sha256"]
+    binary_info = record["build"].get("binary")
+    if not isinstance(binary_info, dict) or not isinstance(binary_info.get("path"), str) or not binary_info["path"]:
+        raise ValueError("missing binary path")
+    primary_path = binary_info["path"]
+    digest = binary_info.get("sha256")
     if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ValueError("missing binary SHA-256")
-    if file_checksum(build["binary"]["path"]) != digest or record["binary_sha256"] != digest:
+    if file_checksum(primary_path) != digest or record["binary_sha256"] != digest:
         raise ValueError("binary checksum differs from build or test record")
     if type(record["exit_code"]) is not int or record["exit_code"] != 0:
         raise ValueError("the recorded test did not pass")
@@ -236,15 +360,83 @@ def verify_record(repository: Path, head: str, record: dict, file_checksum) -> s
     environment = record["environment"]
     if not isinstance(environment, dict):
         raise ValueError("test binary selectors must be an environment object")
-    # Setting a fixture's selector does not establish that it consumed the
-    # binary. Only direct execution is established by this recorder.
-    if record["command"][0] != "{binary}":
-        raise ValueError("binary use is unverified for an indirect test command")
     if record["executed_command"] != expected:
         raise ValueError("test command is not bound to the recorded binary")
     if file_checksum(record["log"]["path"]) != record["log"]["sha256"]:
         raise ValueError("test log is missing or changed")
-    return f"Verified build {built}, test {tested}, binary SHA-256 {digest}."
+    return built, tested, primary_path, digest, environment
+
+
+def verify_artifact_entry(repository: Path, head: str, entry: object, file_checksum) -> tuple[str, str, str]:
+    if not isinstance(entry, dict):
+        raise ValueError("artifact entry must be an object")
+    name = entry.get("name")
+    if not isinstance(name, str) or not name or "/" in name or "\\" in name or name in {".", ".."}:
+        raise ValueError("artifact entry must specify a bare binary filename")
+    entry_build = entry.get("build")
+    verify_build_source(repository, head, entry_build)
+    entry_binary = entry_build.get("binary")
+    if not isinstance(entry_binary, dict) or not isinstance(entry_binary.get("path"), str) or not entry_binary["path"]:
+        raise ValueError("artifact build is missing binary path")
+    entry_path = entry_binary["path"]
+    if PurePosixPath(entry_path).name != name:
+        raise ValueError("artifact name must match its build binary filename")
+    entry_digest = entry.get("sha256")
+    if not isinstance(entry_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", entry_digest):
+        raise ValueError("missing artifact binary SHA-256")
+    if entry_binary.get("sha256") != entry_digest or file_checksum(entry_path) != entry_digest:
+        raise ValueError("artifact binary checksum differs from build or test record")
+    return name, entry_path, entry_digest
+
+
+def verify_artifacts(repository: Path, head: str, record: dict, file_checksum) -> tuple[str, list[str]]:
+    environment = record["environment"]
+    primary_binary = record["build"]["binary"]
+    primary_binding = (primary_binary["path"], primary_binary["sha256"])
+    artifacts_env = validate_selector_env(record.get("artifacts_env"), "artifacts selector environment is missing or invalid")
+    if not isinstance(environment.get(artifacts_env), str) or not environment[artifacts_env]:
+        raise ValueError("artifacts selector environment is missing or invalid")
+    artifacts = record.get("artifacts")
+    if not isinstance(artifacts, list) or not artifacts:
+        raise ValueError("recorded artifacts list must be nonempty")
+    seen_names: set[str] = set()
+    seen_bindings: set[tuple[str, str]] = set()
+    for entry in artifacts:
+        name, entry_path, entry_digest = verify_artifact_entry(repository, head, entry, file_checksum)
+        if name in seen_names:
+            raise ValueError("duplicate artifact binary name")
+        binding = (entry_path, entry_digest)
+        if binding in seen_bindings:
+            raise ValueError("duplicate artifact binary binding")
+        seen_names.add(name)
+        seen_bindings.add(binding)
+    if primary_binding not in seen_bindings:
+        raise ValueError("recorded artifacts must include the primary build binary")
+    return artifacts_env, sorted(seen_names)
+
+
+def verify_record(repository: Path, head: str, record: dict, file_checksum) -> str:
+    built, tested, _, digest, _ = verify_record_core(repository, head, record, file_checksum)
+    # Setting a fixture's selector does not establish that it consumed the
+    # binary. Only direct execution is established by this recorder.
+    if record["command"][0] != "{binary}":
+        raise ValueError("binary use is unverified for an indirect test command")
+    scope_suffix = format_scope_suffix(record["build"])
+    if "artifacts" in record or "artifacts_env" in record:
+        artifacts_env, names = verify_artifacts(repository, head, record, file_checksum)
+        return f"Verified build {built}, test {tested}, artifacts [{', '.join(names)}] via {artifacts_env}{scope_suffix}."
+    return f"Verified build {built}, test {tested}, binary SHA-256 {digest}{scope_suffix}."
+
+
+def verify_artifacts_record(repository: Path, head: str, record: dict, file_checksum) -> str:
+    """Verify staged multi-binary artifact records without weakening verify_record's direct-execution gate."""
+    built, tested, _, _, _ = verify_record_core(repository, head, record, file_checksum)
+    if "artifacts" not in record and "artifacts_env" not in record:
+        raise ValueError("record contains no staged artifacts")
+    artifacts_env, names = verify_artifacts(repository, head, record, file_checksum)
+    scope_suffix = format_scope_suffix(record["build"])
+    caveat = "" if record["command"][0] == "{binary}" else " (indirect command; confirm fixture consumption from test log)"
+    return f"Verified build {built}, test {tested}, artifacts [{', '.join(names)}] via {artifacts_env}{scope_suffix}{caveat}."
 
 
 def verify_local(repository: Path, head: str, reference: str, root: Path) -> str:
@@ -257,6 +449,18 @@ def verify_local(repository: Path, head: str, reference: str, root: Path) -> str
             return hashlib.file_digest(stream, "sha256").hexdigest()
 
     return verify_record(repository, head, record, local_checksum)
+
+
+def verify_local_artifacts(repository: Path, head: str, reference: str, root: Path) -> str:
+    evidence = Path(reference)
+    with shared_file(root, evidence) as stream:
+        record = read_record(stream.read(1024 * 1024 + 1))
+
+    def local_checksum(name):
+        with shared_file(root, evidence.parent / name) as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+
+    return verify_artifacts_record(repository, head, record, local_checksum)
 
 
 def gh(endpoint: str) -> dict:
@@ -350,7 +554,8 @@ def verify_hosted(repository: Path, head: str, run_id: int, artifact_id: int, sc
                 if ((profile is not None and build["profile"] != profile)
                         or (target is not None and build["target"] != target)):
                     raise ValueError("executable profile or target differs from the consumer")
-                if source_tree(repository, head, tests=False) != build["inputs_sha256"]:
+                input_scope = build.get("input_scope", "full")
+                if build_inputs_sha256(repository, head, tests=False, input_scope=input_scope) != build["inputs_sha256"]:
                     raise ValueError("executable build inputs differ from the candidate")
                 # The caller owns this scratch path. Only the verified executable
                 # is copied, with no overwrite, extraction of scripts or execution.
@@ -363,7 +568,8 @@ def verify_hosted(repository: Path, head: str, run_id: int, artifact_id: int, sc
                             stage_binary.unlink()
                             raise
                 summary = (f"Staged producer-qualified executable for candidate {head}; "
-                           f"build {build['source_commit']}, SHA-256 {build['binary']['sha256']}. "
+                           f"build {build['source_commit']}, SHA-256 {build['binary']['sha256']}"
+                           f"{format_scope_suffix(build)}. "
                            "Candidate tests must run again.")
             return f"{summary} Actions artifact {artifact_id}, archive {digest}."
 
@@ -390,7 +596,9 @@ def stage_cli(args: argparse.Namespace) -> bool:
         if subprocess.run(["git", "-C", str(args.repository), "cat-file", "-e", f"{source}^{{commit}}"],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode:
             git(args.repository, "fetch", "--no-tags", "origin", source)
-        if source_tree(args.repository, source, tests=False) != source_tree(args.repository, args.head, tests=False):
+        if (source_tree(args.repository, source, tests=False) != source_tree(args.repository, args.head, tests=False)
+                and build_inputs_sha256(args.repository, source, tests=False, input_scope="rust-host")
+                != build_inputs_sha256(args.repository, args.head, tests=False, input_scope="rust-host")):
             continue
         args.output.mkdir(parents=True, exist_ok=True)
         try:
@@ -454,10 +662,16 @@ def parser() -> argparse.ArgumentParser:
         if mode == "build":
             sub.add_argument("--binary", type=Path, required=True)
             sub.add_argument("--test-binary", action="store_true", help="include external tests in a compiled test executable's build inputs")
+            sub.add_argument("--input-scope", choices=tuple(INPUT_SCOPES), default="full",
+                             help="scope of repository files hashed into build inputs_sha256")
             for name in ("compiler", "profile", "target"):
                 sub.add_argument("--" + name, required=True)
         else:
             sub.add_argument("--build", type=Path, required=True)
+            sub.add_argument("--extra-build", type=Path, action="append", default=[],
+                             help="additional verified build record to stage alongside --build under --artifacts-env")
+            sub.add_argument("--artifacts-env",
+                             help="bind an isolated directory of verified build binaries to a SAFEYOLO_ env var (e.g. SAFEYOLO_NATIVE_ARTIFACTS)")
             sub.add_argument("--binary-env", help="set the fixture's binary selector; indirect binary use remains unverified")
             sub.add_argument("--actions-job", help="existing Actions job display name for hosted evidence")
             sub.add_argument("--actions-test-step", help="existing Actions test step name for hosted evidence")
@@ -469,6 +683,11 @@ def parser() -> argparse.ArgumentParser:
     verify.add_argument("--shared-root", type=Path, required=True, help="Lens's nonsecret shared evidence mount")
     verify.add_argument("--scratch", type=Path, required=True, help="existing disk-backed download scratch")
     verify.add_argument("--no-binary", help="trusted reviewer explanation for a change that needs no binary")
+    verify_art = modes.add_parser("verify-artifacts", help="verify staged multi-binary artifact records without waiving indirect-command review")
+    verify_art.add_argument("--repository", type=Path, required=True, help="trusted Git object store containing head/build/test commits")
+    verify_art.add_argument("--head", required=True)
+    verify_art.add_argument("--shared-root", type=Path, required=True, help="Lens's nonsecret shared evidence mount")
+    verify_art.add_argument("--reference", required=True, help="path to recorded test evidence JSON inside --shared-root")
     stage = modes.add_parser("stage-cli", help="stage a qualified source-matched CLI and rerun candidate tests")
     stage.add_argument("--repository", type=Path, default=Path.cwd())
     stage.add_argument("--head", required=True, type=revision)
@@ -491,6 +710,15 @@ def main() -> int:
             with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
                 output.write(f"reused={str(reused).lower()}\n")
             return 0
+        if arguments.mode == "verify-artifacts":
+            try:
+                summary = verify_local_artifacts(arguments.repository, arguments.head, arguments.reference, arguments.shared_root)
+                passed = True
+            except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as error:
+                passed, summary = False, "Artifact evidence unavailable: " + str(error)[:2000]
+            print(json.dumps({"check_name": "Review artifacts", "head": arguments.head, "passed": passed,
+                              "summary": summary, "reference": arguments.reference}))
+            return 0 if passed else 1
         try:
             passed, summary, reference = verify_pr(arguments)
         except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, zipfile.BadZipFile) as error:
