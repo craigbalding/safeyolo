@@ -2063,7 +2063,11 @@ build. It records that source, the binary SHA-256, build command, compiler,
 profile and target. For a compiled test executable, add `--test-binary` so
 changes to external test source also invalidate that executable. A production
 runtime can be reused after external tests change. Embedded tests, shipped
-skills, build scripts and `docs/AGENTS.md` remain build inputs.
+skills, build scripts and `docs/AGENTS.md` remain build inputs. For Rust host
+binaries, pass `--input-scope rust-host` so non-Rust repository changes (such
+as workflows or assurance metadata) do not invalidate the build record while
+all Rust crates, Cargo/toolchain config, embedded assets and build scripts
+remain hashed.
 
 From the same checkout, record the focused test that exercises the change.
 Replace the example arguments after `--` with that test's arguments. The
@@ -2078,16 +2082,21 @@ python3 tools/review_evidence.py test \
 
 For a Python contract test that selects its binary through an environment
 variable, use the fixture's existing selector, for example
-`--binary-env SAFEYOLO_NATIVE_CLI`, followed by the existing Python test command.
-The recorder runs the command and retains its selector, source, selected binary
-checksum, exit code and log checksum. It returns the test's exit code and reports
-indirect binary use as unverified. A selector alone does not establish that the
-test ran the binary. The verifier therefore refuses indirect commands, including
-successful tests, until their actual binary use can be established. Direct
-commands beginning with `{binary}` remain verifiable. Lens must still check that
-the test exercises the changed behavior; metadata does not establish coverage or
-independent acceptance. A failed result remains available for diagnosis and
-cannot pass verification. Use a fresh output filename for each test attempt.
+`--binary-env SAFEYOLO_NATIVE_CLI`, or stage multiple verified builds into a
+read-only directory with `--extra-build` and `--artifacts-env SAFEYOLO_NATIVE_ARTIFACTS`,
+followed by the existing Python test command. The recorder runs the command and
+retains its selector, source, selected binary checksum(s), exit code and log
+checksum. It returns the test's exit code and reports indirect binary use as
+unverified. A selector alone does not establish that the test ran the binary.
+The `verify` subcommand therefore refuses indirect commands, including
+successful tests, until their actual binary use can be established; use
+`verify-artifacts` to validate all staged multi-binary build records and
+checksums separately while confirming fixture consumption from the test log.
+Direct commands beginning with `{binary}` remain verifiable (including when
+combined with `--artifacts-env`). Lens must still check that the test exercises
+the changed behavior; metadata does not establish coverage or independent
+acceptance. A failed result remains available for diagnosis and cannot pass
+verification. Use a fresh output filename for each test attempt.
 
 In the PR's **Verification** section, include the printed source, checksum,
 command and result. Add one plain reference line:
