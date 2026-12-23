@@ -634,10 +634,10 @@ pub(crate) async fn command(config_path: &Path, args: &[String]) -> Result<i32, 
                 config.paused = operation == "pause";
                 config
             };
-            let (mut document, context) =
+            let (mut document, mut context) =
                 crate::policy::parse_toml_for_edit(&std::fs::read_to_string(&path)?)?;
             let json = serde_json::to_value(&config)?;
-            crate::policy::toml_format::set_json_table_entry(&mut document, &["jobs", name], &json)
+            crate::policy::toml_format::set_json_table_entry(&mut document, &["jobs", name], &json, &mut context)
                 .map_err(|()| "job schedule cannot be represented in TOML")?;
             let rendered =
                 crate::policy::restore_large_toml_integers(&document.to_string(), &context);

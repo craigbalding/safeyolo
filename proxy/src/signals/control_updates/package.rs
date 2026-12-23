@@ -266,10 +266,11 @@ fn set_entry(
     document: &mut toml_edit::DocumentMut,
     path: &[&str],
     value: &impl Serialize,
+    context: &mut crate::policy::LargeIntegerContext,
 ) -> Result<(), Error> {
     let mut value = serde_json::to_value(value)?;
     without_nulls(&mut value);
-    crate::policy::toml_format::set_json_table_entry(document, path, &value)
+    crate::policy::toml_format::set_json_table_entry(document, path, &value, context)
         .map_err(|()| "native update cannot be represented as TOML".into())
 }
 pub(super) fn materialize(
@@ -284,7 +285,7 @@ pub(super) fn materialize(
         .native_source_text()
         .ok_or("native policy unavailable")?;
     let original = crate::policy::parse_toml_document(source)?;
-    let (mut document, context) = crate::policy::parse_toml_for_edit(source)?;
+    let (mut document, mut context) = crate::policy::parse_toml_for_edit(source)?;
     // Only this named update's previously owned definitions may be replaced.
     let old_names = previous["checks"]
         .as_array()
@@ -293,6 +294,10 @@ pub(super) fn materialize(
         .filter_map(Value::as_str)
         .collect::<BTreeSet<_>>();
     for old in &old_names {
+        // Merge retained checks in place so their operator comments survive.
+        if target.bundle.checks.contains_key(*old) {
+            continue;
+        }
         if let Some(table) = document
             .get_mut("checks")
             .and_then(toml_edit::Item::as_table_like_mut)
@@ -318,7 +323,7 @@ pub(super) fn materialize(
             .parent()
             .unwrap()
             .join(&*spec);
-        set_entry(&mut document, &["checks", name], check)?;
+        set_entry(&mut document, &["checks", name], check, &mut context)?;
     }
     if original["route_challenges"].get(name_).is_some() && previous.is_null() {
         return Err("update would replace an independently owned challenge".into());
@@ -330,7 +335,12 @@ pub(super) fn materialize(
         .unwrap_or(0)
         .checked_add(1)
         .ok_or("control update activation generation exhausted")?;
-    set_entry(&mut document, &["route_challenges", name_], &challenge)?;
+    set_entry(
+        &mut document,
+        &["route_challenges", name_],
+        &challenge,
+        &mut context,
+    )?;
     let receipt = json!({"sha256":target.sha256,"publisher":target.bundle.publisher,"revision":target.bundle.revision,
         "generation":challenge.generation,
         "previous":if previous["sha256"].is_string(){previous["sha256"].clone()}else{target.bundle.previous.clone().map(Value::String).unwrap_or(Value::Null)},

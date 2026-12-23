@@ -780,7 +780,7 @@ pub(crate) async fn command(
         SetupLock::acquire_in_async(&host_platform::config_dir().join("agents").join(name)).await?;
     let path = crate::host_agents::policy_path()?;
     let _policy = crate::approvals::lock_policy(&path)?;
-    let (mut document, context) =
+    let (mut document, mut context) =
         crate::policy::parse_toml_for_edit(&std::fs::read_to_string(&path)?)?;
     if document["agents"][name]["agent_id"].as_str() != Some(&agent.id) {
         return Err("worker identity changed before lifecycle configuration".into());
@@ -791,6 +791,7 @@ pub(crate) async fn command(
         &mut document,
         &["agents", name, "lifecycle"],
         &json,
+        &mut context,
     )
     .map_err(|()| "lifecycle cannot be represented in TOML")?;
     let rendered = crate::policy::restore_large_toml_integers(&document.to_string(), &context);

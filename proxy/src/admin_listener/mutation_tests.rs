@@ -271,6 +271,7 @@ async fn put_baseline_preserves_operator_comments_and_multiline_tables_and_rejec
     let policy_path = cfg.policy_file.as_ref().unwrap();
     let commented_policy = r#"# SafeYOLO operator policy
 version = "2.0"
+description = "Remove this absent key"
 # Global request budget
 budget = 12000 # operator cap
 
@@ -326,12 +327,35 @@ effect = "allow"
     assert!(!saved.contains("hosts = {"), "{saved}");
     assert!(!saved.contains("permissions = ["), "{saved}");
     assert!(saved.contains("[hosts.\"api.anthropic.com\"]"), "{saved}");
+    assert!(!saved.contains("description"), "{saved}");
+
+    // The policy parser supports unsigned budgets beyond toml_edit's signed range.
+    let wide_body = serde_json::to_vec(&json!({"policy": {
+        "version": "2.0", "budget": u64::MAX, "permissions": []
+    }}))
+    .unwrap();
+    let response = raw_admin_request(port, "PUT", "/admin/policy/baseline", &wide_body).await;
+    assert!(
+        String::from_utf8_lossy(&response).starts_with("HTTP/1.1 200 "),
+        "{}",
+        String::from_utf8_lossy(&response)
+    );
+    let saved = fs::read_to_string(policy_path).unwrap();
+    assert_eq!(
+        crate::policy::parse_toml_document(&saved).unwrap()["budget"].as_u64(),
+        Some(u64::MAX)
+    );
+    assert!(saved.contains("# Baseline permission"), "{saved}");
+    assert!(saved.contains("permissions = []"), "{saved}");
+    assert!(!saved.contains("[hosts]"), "{saved}");
 
     // 2. Invalid baseline updates (TOML-incompatible null or invalid schema) are rejected
     //    with 400 and leave policy.toml untouched on disk.
     for bad_payload in [
         json!({ "policy": { "version": "2.0", "budget": null } }),
         json!({ "policy": { "version": "2.0", "permissions": [{ "action": "network:request", "resource": "*", "effect": "bogus" }] } }),
+        json!({ "policy": { "version": "2.0", "jobs": { "nightly": { "typo_field": 123 } } } }),
+        serde_json::from_str(r#"{"policy":{"version":"2.0","budget":1e9999}}"#).unwrap(),
     ] {
         let bad_body = serde_json::to_vec(&bad_payload).unwrap();
         let bad_response =

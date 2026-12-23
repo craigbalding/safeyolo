@@ -2664,10 +2664,14 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             path,
             false,
             |current, context| {
-                crate::policy::toml_format::merge_json_into_document(current, &policy_data)
-                    .map_err(|()| {
-                        crate::approvals::invalid("policy contains a TOML-incompatible value")
-                    })?;
+                crate::policy::toml_format::merge_json_into_document(
+                    current,
+                    &policy_data,
+                    context,
+                )
+                .map_err(|()| {
+                    crate::approvals::invalid("policy contains a TOML-incompatible value")
+                })?;
                 let rendered =
                     crate::policy::restore_large_toml_integers(&current.to_string(), context);
                 let candidate = Policy::parse(&rendered, crate::policy::Format::Toml)
