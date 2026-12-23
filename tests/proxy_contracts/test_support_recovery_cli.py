@@ -1,6 +1,7 @@
 """Recover a current support receipt through the real Linux CLI and daemon.
 
-Select matching binaries with SAFEYOLO_NATIVE_CLI and SAFEYOLO_RUST_PROXY.
+Select binaries with SAFEYOLO_NATIVE_CLI and SAFEYOLO_RUST_PROXY. Set each
+selector's _BUILD_RECORD variable to its original review-build record.
 Run the same test for debug and release. The daemon uses default worker stacks.
 The fixture produces an inspection receipt, then marks that owned receipt as
 abandoned, as in proxy/tests/peer_support.rs. No guest or lifecycle action runs.
@@ -17,8 +18,9 @@ from pathlib import Path
 
 import pytest
 
-from tests.blackbox.native_credentials import native_cli
+from scripts.select_blackbox_artifacts import same_runtime_source
 from tests.proxy_contracts.harness import launch_proxy, read_events, request
+from tools.review_evidence import BUILD_SCHEMA, checksum, clean_source, read_record, revision, source_tree
 
 HELPER = "ag-11111111111111111111111111111111"
 TARGET = "ag-22222222222222222222222222222222"
@@ -30,6 +32,40 @@ agent_id="{HELPER}"
 agent_id="{TARGET}"
 """
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux ingress process birth and argv")
+
+
+def recovery_binary(selector, name, candidate, directory):
+    """Bind this witness's explicit binary to its original bytes and runtime source."""
+    binary = Path(os.environ[selector]).resolve(strict=True)
+    record_path = Path(os.environ[selector + "_BUILD_RECORD"]).resolve(strict=True)
+    build = read_record(record_path.read_bytes())
+    assert build["schema"] == BUILD_SCHEMA and build["test_binary"] is False, build
+    assert (record_path.parent / build["binary"]["path"]).resolve(strict=True) == binary, build
+    digest = checksum(binary)
+    assert digest == build["binary"]["sha256"], (binary, digest, build)
+    source = revision(build["source_commit"])
+    repository = Path(__file__).resolve().parents[2]
+    assert source_tree(repository, source, tests=False) == build["inputs_sha256"], build
+    assert all(isinstance(build[key], str) and build[key].strip()
+               for key in ("compiler", "profile", "target")), build
+    profile, *settings = (part.strip() for part in build["profile"].split(";"))
+    expected_profile = {"dev": "debug", "debug": "debug",
+                        "release": "production", "production": "production"}[profile]
+    if expected_profile == "debug":
+        assert {"opt-level=0", "debug_assertions=true", "overflow_checks=true"} <= set(settings), build
+    version = subprocess.run([str(binary), "--version"], capture_output=True, text=True, timeout=10)
+    applicable = same_runtime_source(source, candidate, kind="host")
+    (directory / f"{name}-input.json").write_text(json.dumps({
+        "path": str(binary), "sha256": digest, "build_record": str(record_path), "build": build,
+        "candidate": candidate, "same_runtime_source_host": applicable,
+        "broad_recorder_inputs_match": source_tree(repository, candidate, tests=False) == build["inputs_sha256"],
+        "version": {"stdout": version.stdout, "stderr": version.stderr, "returncode": version.returncode},
+    }, indent=2) + "\n")
+    fields = version.stdout.split()
+    assert version.returncode == 0 and len(fields) == 4 and fields[0] == name, version
+    assert fields[2:] == [f"commit={source}", f"profile={expected_profile}"], (fields, build)
+    assert applicable, (source, candidate)
+    return binary, build
 
 
 @contextmanager
@@ -60,8 +96,11 @@ def support_run(root):
 
 def test_support_recover_keeps_original_uncertainty_and_daemon_responsive(tmp_path, monkeypatch):
     # Require explicit inputs. This test never builds or selects another binary.
-    proxy_binary = Path(os.environ["SAFEYOLO_RUST_PROXY"]).resolve()
-    cli = native_cli(Path(os.environ["SAFEYOLO_NATIVE_CLI"]), proxy=proxy_binary)
+    candidate = clean_source(Path(__file__).resolve().parents[2])
+    cli, cli_build = recovery_binary("SAFEYOLO_NATIVE_CLI", "safeyolo", candidate, tmp_path)
+    proxy_binary, proxy_build = recovery_binary("SAFEYOLO_RUST_PROXY", "safeyolo-proxy", candidate, tmp_path)
+    assert cli_build["profile"] == proxy_build["profile"], (cli_build, proxy_build)
+    assert cli_build["target"] == proxy_build["target"], (cli_build, proxy_build)
     monkeypatch.setenv("SAFEYOLO_RUST_PROXY", str(proxy_binary))
     monkeypatch.delenv("RUST_MIN_STACK", raising=False)
     monkeypatch.delenv("SAFEYOLO_RUNSC_ROOT", raising=False)
@@ -94,6 +133,11 @@ def test_support_recover_keeps_original_uncertainty_and_daemon_responsive(tmp_pa
         agents=("helper", "worker"), admin_port=0,
         admin_api_token_file=root / "data/admin_token",
     ) as proxy:
+        executable = Path(f"/proc/{proxy.process.pid}/exe")
+        (tmp_path / "running-proxy.json").write_text(json.dumps({
+            "pid": proxy.process.pid, "executable": str(executable.resolve(strict=True)),
+            "sha256": checksum(executable),
+        }, indent=2) + "\n")
         proposal = tmp_path / "support.json"
         grant = {
             "expected_revision": None,
