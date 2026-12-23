@@ -738,7 +738,7 @@ pub async fn respond_read_with_circuits<'p>(
     authenticated_read(request, policy, tasks, now_ms, circuits, None).await
 }
 
-pub(crate) use safeyolo_coord_client::request_ids::valid_request_id;
+pub use safeyolo_coord_client::request_ids::valid_request_id;
 
 async fn authorize(request: Request<'_>, token_path: &Path) -> Result<AuthScope, Outcome<'static>> {
     let path = route(request);

@@ -65,7 +65,7 @@ pub(super) fn active_policy(checks: &mut Vec<Value>, value: &Value, command: &st
 }
 
 fn proxy_sample(record: &Value) -> Option<Value> {
-    let (pid, token) = crate::host_lifecycle::service_process::identity(record).ok()?;
+    let (pid, token) = safeyolo_proxy::host_lifecycle::service_process::identity(record).ok()?;
     // The limit belongs to the proxy, not the CLI or its shell. Read it
     // before the sampler's final process identity check.
     #[cfg(target_os = "linux")]
@@ -82,7 +82,7 @@ fn proxy_sample(record: &Value) -> Option<Value> {
         });
     #[cfg(target_os = "macos")]
     let limit: Option<u64> = None;
-    let mut sample = crate::operator_stats::process::sample(pid as u32);
+    let mut sample = safeyolo_proxy::operator_stats::process::sample(pid as u32);
     if sample["start_identity"] != token {
         return None;
     }
@@ -102,11 +102,11 @@ fn fd_limit_reached(sample: &Value) -> Option<bool> {
 
 pub(super) fn resources(
     checks: &mut Vec<Value>,
-    config: &crate::Config,
+    config: &safeyolo_proxy::Config,
     record: Option<&Value>,
     command: &str,
 ) {
-    use crate::operator_stats::process;
+    use safeyolo_proxy::operator_stats::process;
     let storage = process::storage(&config.data_dir());
     let host = process::context();
     let sample = record.and_then(proxy_sample).unwrap_or_default();
@@ -184,7 +184,7 @@ fn sandbox(_root: &Path, agent: &Value) -> Value {
             Some("running" | "starting")
         ) && run.is_some()
         {
-            crate::host_commands::guest_relay::observe(
+            safeyolo_proxy::host_commands::guest_relay::observe(
                 &_root.join("agents").join(name).join("status"),
                 run,
             )
@@ -266,7 +266,7 @@ pub(super) fn sandboxes(checks: &mut Vec<Value>, root: &Path, observed: &Value, 
             if let Some(name) = row["agent"].as_str() {
                 next.push(format!(
                     "{command} agent diagnostics {}",
-                    crate::host_lifecycle::shell_quote(name)
+                    safeyolo_proxy::host_lifecycle::shell_quote(name)
                 ));
             }
         }

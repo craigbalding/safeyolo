@@ -2245,7 +2245,7 @@ fn log_record_locations(locations: &Value) -> String {
 }
 
 /// Values come only from the typed diagnostic projection.
-pub(crate) fn publication_summary(item: &Value) -> String {
+pub fn publication_summary(item: &Value) -> String {
     let mut label = format!(
         "Coord {} after {} ms",
         text(&item["stage"]),

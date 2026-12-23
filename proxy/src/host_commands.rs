@@ -16,9 +16,17 @@ use std::{
 #[cfg(any(target_os = "macos", test))]
 use tokio::io::AsyncReadExt;
 
-pub async fn run(config: PathBuf, args: &[String]) -> Result<i32, Error> {
-    let arguments = crate::operator_output::without_json(args);
-    let args = arguments.as_slice();
+type DoctorFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<i32, Error>> + Send + 'a>>;
+pub type DoctorHandler = for<'a> fn(&'a Path, &'a [String]) -> DoctorFuture<'a>;
+
+static DOCTOR_HANDLER: std::sync::OnceLock<DoctorHandler> = std::sync::OnceLock::new();
+
+pub fn install_doctor_handler(handler: DoctorHandler) {
+    let _ = DOCTOR_HANDLER.set(handler);
+}
+
+pub fn normalize_config_path(config: &Path) -> Result<PathBuf, Error> {
     let parent = config
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -29,7 +37,13 @@ pub async fn run(config: PathBuf, args: &[String]) -> Result<i32, Error> {
     } else {
         std::env::current_dir()?.join(parent)
     };
-    let config = parent.join(config.file_name().ok_or("configuration has no filename")?);
+    Ok(parent.join(config.file_name().ok_or("configuration has no filename")?))
+}
+
+pub async fn run(config: PathBuf, args: &[String]) -> Result<i32, Error> {
+    let arguments = crate::operator_output::without_json(args);
+    let args = arguments.as_slice();
+    let config = normalize_config_path(&config)?;
     host_platform::in_config(config, run_inner(args)).await
 }
 
@@ -67,7 +81,7 @@ pub const WEB_HELP: &str = crate::cli_spec::usage::AGENT_PUBLISH;
 
 pub const AGENT_LIFECYCLE_HELP: &str = host_lifecycle::scheduled::HELP;
 
-pub(crate) fn print(value: &Value) -> Result<(), Error> {
+pub fn print(value: &Value) -> Result<(), Error> {
     use crate::operator_output::{field, json, json_requested, rows, text};
     if json_requested() {
         return json(value);
@@ -714,7 +728,7 @@ fn agent(name: &str) -> Result<host_agents::Agent, Error> {
 fn process_path() -> PathBuf {
     host_platform::config_dir().join("data/proxy-process.json")
 }
-pub(crate) fn owned_proxy() -> Result<Option<Value>, Error> {
+pub fn owned_proxy() -> Result<Option<Value>, Error> {
     let Some(record) = crate::guest_commands::read_state(&process_path())? else {
         return Ok(None);
     };
@@ -742,7 +756,7 @@ pub(crate) fn proxy_live() -> bool {
     owned_proxy().is_ok_and(|record| record.is_some())
 }
 
-pub(crate) async fn start_proxy() -> Result<Option<Value>, Error> {
+pub async fn start_proxy() -> Result<Option<Value>, Error> {
     crate::host_root::refuse_root("start the proxy")?;
     let timing = crate::startup_timings::StartupTimings::new("launcher");
     let root = host_platform::config_dir();
@@ -776,7 +790,7 @@ async fn start_locked(
 }
 
 // The caller holds proxy-start.lock and has checked the previous owner.
-pub(crate) async fn launch_locked(
+pub async fn launch_locked(
     root: &Path,
     mut timing: crate::startup_timings::StartupTimings,
     start_coord: bool,
@@ -887,7 +901,7 @@ async fn start_proxy_process(
     result.map(|ready| (child, ready))
 }
 
-pub(crate) async fn stop_proxy() -> Result<(), Error> {
+pub async fn stop_proxy() -> Result<(), Error> {
     stop_services(false).await
 }
 
@@ -1055,7 +1069,7 @@ pub(crate) fn diagnostic_commands(agent: Option<&str>) -> Value {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) mod guest_relay;
+pub mod guest_relay;
 
 pub(crate) async fn diagnostics(agent: &host_agents::Agent) -> Result<Value, Error> {
     let mut observed = Box::pin(host_lifecycle::runtime(agent)).await?;
@@ -1368,7 +1382,10 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
             print(&output)?;
         }
         [command, options @ ..] if command == "doctor" => {
-            return crate::host_doctor::run(&host_platform::config_path(), options).await;
+            let handler = DOCTOR_HANDLER
+                .get()
+                .ok_or("doctor command requires safeyolo-host to be installed")?;
+            return handler(&host_platform::config_path(), options).await;
         }
         [command] if command == "status" => {
             let agents = host_lifecycle::operate("list", None).await.map_err(|error|

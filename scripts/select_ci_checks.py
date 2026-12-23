@@ -1831,6 +1831,11 @@ def focused_runtime_steps() -> list[dict]:
         steps.append({"name": f"Test the affected {name} component after a shared build",
                       "if": f"needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.{flag} == 'true'" + guard,
                       "run": "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p " + packages})
+    steps.append({"name": "Test the affected host component after a shared build",
+                  "if": "needs.native-changes.outputs.rust == 'true'",
+                  "run": "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-guest-archive --features oci --all-targets -- -D warnings\n"
+                         "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-host --all-targets -- -D warnings\n"
+                         "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-host\n"})
     steps.extend([{'name': 'Count Coord authorization reads and compilations',
  'if': "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_policy_tests == "
        "'true'",
@@ -2378,6 +2383,7 @@ def check_changed_lock_roots(before: dict, after: dict, base: str, head: str, pa
         "safeyolo-policy": "proxy/src/policy/Cargo.toml",
         "safeyolo-proxy-runtime": "proxy/runtime/Cargo.toml",
         "safeyolo-operator-output": "proxy/operator-output/Cargo.toml",
+        "safeyolo-host": "proxy/src/host/Cargo.toml",
     }
     for name in before.keys() ^ after.keys():
         manifest = owners.get(name)
@@ -2585,7 +2591,10 @@ def classify_native_inputs(paths: list[str], base: str, head: str, event: str) -
             changed_dependencies = changed_proxy_dependencies(base, head, event, paths)
         except (ValueError, KeyError, TypeError) as error:
             raise ValueError(f"invalid Cargo dependency comparison: {error}") from error
-        if set(changed_dependencies) <= {"safeyolo-proxy", "safeyolo-proxy-runtime"}:
+        if (not changed_dependencies or (
+            "safeyolo-proxy-runtime" in changed_dependencies
+            and set(changed_dependencies) <= {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-host"}
+        )):
             native_paths.remove("proxy/Cargo.lock")
             if changed_dependencies:
                 workflow_checks.update(dict.fromkeys(("policy", "policy_tests", "policy_matching_tests",

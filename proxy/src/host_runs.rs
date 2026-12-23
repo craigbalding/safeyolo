@@ -8,7 +8,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 pub(crate) fn path(name: &str) -> PathBuf {
     config_dir().join("agents").join(name).join("runtime.json")
 }
-pub(crate) fn read(name: &str) -> Result<Option<Value>, Error> {
+pub fn read(name: &str) -> Result<Option<Value>, Error> {
     crate::guest_commands::read_state(&path(name))
 }
 

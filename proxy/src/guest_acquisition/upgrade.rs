@@ -12,7 +12,7 @@ pub(super) fn install_inputs(
 ) -> Result<PathBuf, Error> {
     let parent = root.join("share/guest-versions/sha256");
     fs::create_dir_all(&parent)?;
-    let mapping = crate::linux_host::mapping_for_root(root)?;
+    let mapping = safeyolo_proxy::linux_host::mapping_for_root(root)?;
     let digest = guest_oci::sha256_hex(&selection.archive.digest)?;
     // Match Linux acquisition's mapping identity without retargeting legacy links.
     let destination = if platform == ConsumerPlatform::DarwinArm64 {
@@ -63,7 +63,7 @@ pub(super) fn install_inputs(
 fn save(root: &Path, selection: &GuestSelection) -> Result<(), Error> {
     // The complete current/previous pair is one durable replacement. Boot
     // snapshots this file once; no series of file/link changes is observable.
-    crate::coord_supervisor::atomic_write(
+    safeyolo_proxy::coord_supervisor::atomic_write(
         &root.join("share/guest-selection.json"),
         &serde_json::to_vec_pretty(selection)?,
         0o600,
@@ -73,7 +73,7 @@ fn save(root: &Path, selection: &GuestSelection) -> Result<(), Error> {
 async fn upgrade(
     root: &Path,
     package: &PackageGuest,
-    client: &Client,
+    client: &RegistryClient,
     store: &Path,
     index: Option<&str>,
 ) -> Result<GuestSelection, Error> {
@@ -85,7 +85,7 @@ async fn upgrade(
         store,
         index,
         Some(&current),
-        crate::linux_host::mapping_for_root(root)?,
+        safeyolo_proxy::linux_host::mapping_for_root(root)?,
         root,
     )
     .await?;
@@ -148,7 +148,8 @@ pub(super) async fn run(root: &Path, arguments: &[OsString]) -> Result<(), Error
     }
     let root = root.canonicalize()?;
     let package = PackageGuest::read(&root.join("package-info"), PackageUse::Installed)?;
-    let _install_lock = crate::host_platform::lock_host_state(&root.join("guest-install.lock"))?;
+    let _install_lock =
+        safeyolo_proxy::host_platform::lock_host_state(&root.join("guest-install.lock"))?;
     let selected = if rollback_requested {
         rollback(&root, &package)?
     } else {
@@ -161,15 +162,16 @@ pub(super) async fn run(root: &Path, arguments: &[OsString]) -> Result<(), Error
             .ok_or("installed guest store path is missing")?
             .to_path_buf();
         let store = store.canonicalize()?;
-        let _store_lock = crate::host_platform::lock_host_state(&store.join("acquire.lock"))?;
+        let _store_lock =
+            safeyolo_proxy::host_platform::lock_host_state(&store.join("acquire.lock"))?;
         upgrade(&root, &package, &registry_client()?, &store, index).await?
     };
-    if crate::operator_output::json_requested() {
-        crate::operator_output::json(&serde_json::to_value(&selected)?)?;
+    if safeyolo_proxy::operator_output::json_requested() {
+        safeyolo_proxy::operator_output::json(&serde_json::to_value(&selected)?)?;
     } else {
         println!(
             "{}",
-            crate::cli_spec::template("guest", "selected", &[("tag", &selected.version)])
+            safeyolo_proxy::cli_spec::template("guest", "selected", &[("tag", &selected.version)])
         );
     }
     Ok(())

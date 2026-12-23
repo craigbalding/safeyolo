@@ -89,6 +89,7 @@ docs = [
     "proxy/src/demo.rs",
     "proxy/src/lab.rs",
     "proxy/src/guest_acquisition.rs",
+    "proxy/src/host/guest_acquire.rs",
     "scripts/native_package.sh",
     "scripts/build_host_packages.sh",
 ]

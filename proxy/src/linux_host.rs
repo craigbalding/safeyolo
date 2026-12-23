@@ -84,7 +84,7 @@ impl Settings {
     }
 }
 
-pub(crate) fn mapping_from_settings(path: &Path) -> Result<Mapping, Error> {
+pub fn mapping_from_settings(path: &Path) -> Result<Mapping, Error> {
     let document = crate::policy::parse_toml_document(&fs::read_to_string(path)?)?;
     let settings: Settings = serde_json::from_value(
         document
@@ -375,7 +375,7 @@ fn host_ranges(file: &str, owner: &str, uid: u32) -> Result<Vec<Allocation>, Err
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn current_mapping() -> Result<Mapping, Error> {
+pub fn current_mapping() -> Result<Mapping, Error> {
     let uid = unsafe { libc::getuid() };
     let owner = login(uid)?;
     let uid_ranges = host_ranges("/etc/subuid", &owner, uid)?;
@@ -425,7 +425,7 @@ fn validate_current_mapping(mapping: Mapping) -> Result<(), Error> {
 #[cfg(target_os = "linux")]
 pub(crate) use prepare::runsc_platform;
 #[cfg(target_os = "linux")]
-pub(crate) use runsc::report as runsc_report;
+pub use runsc::report as runsc_report;
 #[cfg(target_os = "linux")]
 pub(crate) use runsc::verify_selected_runtime;
 #[cfg(target_os = "linux")]

@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 #[derive(PartialEq)]
-pub(crate) enum Execution<'a> {
+pub enum Execution<'a> {
     Evaluated(&'a str),
     ControlDisabled,
     PolicyDisabled,
@@ -14,7 +14,7 @@ pub(crate) enum Execution<'a> {
     Unknown,
 }
 
-pub(crate) fn execution(step: &Value) -> Execution<'_> {
+pub fn execution(step: &Value) -> Execution<'_> {
     use Execution::*;
     match step["state"].as_str() {
         Some("evaluated") => step["outcome"].as_str().map_or(Unknown, Evaluated),
@@ -31,7 +31,7 @@ pub(crate) fn execution(step: &Value) -> Execution<'_> {
 }
 
 /// Zero-based step indices preserve repeated observations of the same hook.
-pub(crate) fn nodes(trace: &Value) -> Value {
+pub fn nodes(trace: &Value) -> Value {
     use Execution::*;
     if trace["truncated"] == true || trace["incomplete"] == true {
         return json!([{"node":"cls.trace_truncated"}]);

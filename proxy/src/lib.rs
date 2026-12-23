@@ -57,19 +57,21 @@ pub mod grants;
 pub mod guest_acquisition;
 pub mod guest_commands;
 pub use safeyolo_guest_archive::guest_oci;
-mod host_agents;
+#[doc(hidden)]
+pub mod host_agents;
 mod host_boot;
 mod host_client_auth;
 pub mod host_commands;
-mod host_doctor;
 mod host_events;
 pub mod host_execution;
 mod host_harness;
 mod host_launch;
-mod host_lifecycle;
+#[doc(hidden)]
+pub mod host_lifecycle;
 mod host_mounts;
 pub mod host_root;
-mod host_runs;
+#[doc(hidden)]
+pub mod host_runs;
 mod host_sudo;
 pub mod instance;
 pub mod lab;
@@ -98,7 +100,8 @@ pub fn recover_guest_probe(
 mod heap_release;
 pub use safeyolo_inspection::host_names;
 pub mod host_package;
-mod host_platform;
+#[doc(hidden)]
+pub mod host_platform;
 mod http;
 pub use safeyolo_inspection::http_content;
 pub mod ignored_host_logger;
@@ -118,7 +121,8 @@ pub mod oauth;
 mod operator_actions;
 pub mod operator_commands;
 mod operator_events;
-mod operator_stats;
+#[doc(hidden)]
+pub mod operator_stats;
 mod peer_support;
 pub mod policy;
 pub mod policy_feeds;
@@ -133,7 +137,8 @@ mod python_text;
 pub use safeyolo_coord_client::repo_map;
 mod request_headers;
 pub mod request_logger;
-mod request_trace;
+#[doc(hidden)]
+pub mod request_trace;
 mod security_indicators;
 #[cfg(test)]
 mod service_catalog_tests;
@@ -199,6 +204,10 @@ pub fn set_build_revision(revision: &'static str) {
 
 pub fn build_revision() -> &'static str {
     BUILD_REVISION.get().copied().unwrap_or("unknown")
+}
+
+pub fn build_profile() -> &'static str {
+    env!("SAFEYOLO_BUILD_PROFILE")
 }
 
 /// Each executable supplies its definition digest without recompiling the runtime.
@@ -2962,6 +2971,18 @@ impl Proxy {
         let result = self.write_readiness();
         self.reap_listeners().await;
         result
+    }
+
+    #[doc(hidden)]
+    pub fn clear_credential_guard_for_test(&self) {
+        let mut generation = self.runtime.write().unwrap();
+        Arc::make_mut(&mut generation).credential_guard = None;
+    }
+
+    #[doc(hidden)]
+    pub fn replace_traces_for_test(&self, traces: safeyolo_request_trace::TraceStore) {
+        let mut generation = self.runtime.write().unwrap();
+        Arc::make_mut(&mut generation).traces = Arc::new(traces);
     }
 
     pub async fn shutdown(mut self) {

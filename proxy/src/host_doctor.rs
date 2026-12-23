@@ -1,14 +1,14 @@
 //! Diagnose actual native request execution through each configured agent UDS.
 
-use crate::{
+use hyper::Method;
+use rustls::pki_types::pem::PemObject;
+use safeyolo_proxy::{
     Error, cli_spec, native_client, native_config,
     operator_output::{json_requested, path as display_path, text},
     policy::native::control_label,
     request_trace::triage::{self, Execution},
     trace::REQUEST_CONTROLS,
 };
-use hyper::Method;
-use rustls::pki_types::pem::PemObject;
 use serde_json::{Value, json};
 use std::{io::Write, path::Path};
 // Stable diagnostic keys are independent of operator-facing labels.
@@ -53,11 +53,15 @@ checks! {
     Serving => ("serving", "Proxy availability for running agents"),
 }
 
+#[path = "host_doctor/evidence.rs"]
 mod evidence;
+#[path = "host_doctor/local.rs"]
 mod local;
+#[path = "host_doctor/recovery.rs"]
 mod recovery;
+#[path = "host_doctor/symptom.rs"]
 mod symptom;
-pub(crate) use recovery::run;
+pub use recovery::run;
 
 fn has_active_sandbox(observed: &Value) -> bool {
     observed["agents"].as_array().is_some_and(|agents| {
@@ -99,13 +103,15 @@ fn check(
 // A recorded process can outlive its ability to answer JetStream. Keep its
 // birth identity and saved endpoint separate from the proxy client's snapshot.
 async fn coord_health(root: &Path, value: &mut Value) -> (&'static str, &'static str) {
-    let record = crate::coord_rooms::record(root);
+    let record = safeyolo_proxy::coord_rooms::record(root);
     let process = match &record {
-        Ok(Some(saved)) => match crate::host_lifecycle::service_process::same_process(saved) {
-            Ok(true) => "matching",
-            Ok(false) => "absent",
-            Err(_) => "unknown",
-        },
+        Ok(Some(saved)) => {
+            match safeyolo_proxy::host_lifecycle::service_process::same_process(saved) {
+                Ok(true) => "matching",
+                Ok(false) => "absent",
+                Err(_) => "unknown",
+            }
+        }
         Ok(None) => "absent",
         Err(_) => "unknown",
     };
@@ -123,7 +129,7 @@ async fn coord_health(root: &Path, value: &mut Value) -> (&'static str, &'static
             && matches == Some(true)
             && let Some(saved) = saved
         {
-            crate::coord_rooms::jetstream_disabled(root, &saved).await
+            safeyolo_proxy::coord_rooms::jetstream_disabled(root, &saved).await
         } else {
             None
         };
@@ -189,7 +195,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
         time::Duration,
     };
     let root = path.parent().unwrap_or(Path::new("."));
-    let build = json!({"definition_version":crate::definition_version(),"version":env!("CARGO_PKG_VERSION"),"commit":crate::build_revision(),"profile":env!("SAFEYOLO_BUILD_PROFILE")});
+    let build = json!({"definition_version":safeyolo_proxy::definition_version(),"version":env!("CARGO_PKG_VERSION"),"commit":safeyolo_proxy::build_revision(),"profile":safeyolo_proxy::build_profile()});
     if !json_requested() {
         println!(
             "safeyolo {} commit={} profile={}",
@@ -203,10 +209,10 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
         );
         pending("configuration");
     }
-    let command = crate::host_lifecycle::recovery_command().unwrap_or_else(|_| {
+    let command = safeyolo_proxy::host_lifecycle::recovery_command().unwrap_or_else(|_| {
         format!(
             "the installed CLI with --config {}",
-            crate::host_lifecycle::shell_quote(&path.to_string_lossy())
+            safeyolo_proxy::host_lifecycle::shell_quote(&path.to_string_lossy())
         )
     });
     let mut checks = Vec::new();
@@ -216,7 +222,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
                 &mut checks,
                 Check::Config,
                 "pass",
-                crate::cli_spec::template("doctor", "configuration_loaded", &[]),
+                safeyolo_proxy::cli_spec::template("doctor", "configuration_loaded", &[]),
                 "",
                 Value::Null,
             );
@@ -229,15 +235,15 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
                 Check::Config,
                 "fail",
                 if missing {
-                    crate::cli_spec::template(
+                    safeyolo_proxy::cli_spec::template(
                         "doctor",
                         "configuration_missing",
-                        &[("path", &crate::operator_output::path(path))],
+                        &[("path", &safeyolo_proxy::operator_output::path(path))],
                     )
                 } else {
-                    format!("{}: {error}", crate::operator_output::path(path))
+                    format!("{}: {error}", safeyolo_proxy::operator_output::path(path))
                 },
-                &crate::cli_spec::template(
+                &safeyolo_proxy::cli_spec::template(
                     "doctor",
                     if missing {
                         "install_missing"
@@ -246,7 +252,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
                     },
                     &[(
                         "path",
-                        &crate::operator_output::path(if missing { root } else { path }),
+                        &safeyolo_proxy::operator_output::path(if missing { root } else { path }),
                     )],
                 ),
                 Value::Null,
@@ -260,7 +266,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
             .as_deref()
             .ok_or_else(|| -> Error { "policy path is absent".into() })
             .and_then(|path| {
-                crate::policy::Policy::from_native_path(path)
+                safeyolo_proxy::policy::Policy::from_native_path(path)
                     .map(|_| ())
                     .map_err(Error::from)
             });
@@ -269,7 +275,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
                 &mut checks,
                 Check::Policy,
                 "pass",
-                crate::cli_spec::template("doctor", "policy_valid", &[]),
+                safeyolo_proxy::cli_spec::template("doctor", "policy_valid", &[]),
                 "",
                 Value::Null,
             ),
@@ -282,7 +288,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
                     "Run {command} policy check {} and repair the reported rule.",
                     config.policy_file.as_deref().map_or_else(
                         || "FILE".to_owned(),
-                        |path| crate::host_lifecycle::shell_quote(&path.to_string_lossy())
+                        |path| safeyolo_proxy::host_lifecycle::shell_quote(&path.to_string_lossy())
                     )
                 ),
                 Value::Null,
@@ -292,7 +298,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
             .tls_ca_file
             .as_deref()
             .ok_or_else(|| "TLS CA path is absent".into())
-            .and_then(crate::tls::CertificateAuthority::load)
+            .and_then(safeyolo_proxy::tls::CertificateAuthority::load)
             .and_then(|ca| {
                 ca.valid_at(time::OffsetDateTime::now_utc())
                     .then_some(())
@@ -303,7 +309,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
                 &mut checks,
                 Check::Certificate,
                 "pass",
-                crate::cli_spec::template("doctor", "certificate_ready", &[]),
+                safeyolo_proxy::cli_spec::template("doctor", "certificate_ready", &[]),
                 "",
                 Value::Null,
             ),
@@ -320,7 +326,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
         }
         if let Some(path) = &config.upstream_ca_file {
             let certificates = fs::read(path)
-                .map_err(crate::Error::from)
+                .map_err(safeyolo_proxy::Error::from)
                 .and_then(|bytes| {
                     let certs = rustls::pki_types::CertificateDer::pem_slice_iter(&bytes)
                         .collect::<Result<Vec<_>, _>>()?;
@@ -358,7 +364,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
                 &mut checks,
                 Check::Trust,
                 "pass",
-                crate::cli_spec::template("doctor", "packaged_roots", &[]),
+                safeyolo_proxy::cli_spec::template("doctor", "packaged_roots", &[]),
                 "",
                 Value::Null,
             );
@@ -389,7 +395,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
                 &mut checks,
                 Check::Tokens,
                 "pass",
-                crate::cli_spec::template("doctor", "tokens_ready", &[]),
+                safeyolo_proxy::cli_spec::template("doctor", "tokens_ready", &[]),
                 "",
                 Value::Null,
             ),
@@ -405,7 +411,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
         #[cfg(target_os = "linux")]
         {
             pending(Check::Linux.label());
-            let mut runtime = crate::linux_host::runsc_report();
+            let mut runtime = safeyolo_proxy::linux_host::runsc_report();
             if runtime["state"] != "ready" {
                 runtime["next_action"] = json!(format!(
                     "Run {command} host prepare, then retry {command} doctor."
@@ -440,12 +446,12 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
             checks.extend(macos_runtime_checks(root, &command).await);
         }
         pending("guest inputs");
-        match crate::guest_acquisition::inspect_boot_inputs(root) {
+        match safeyolo_proxy::guest_acquisition::inspect_boot_inputs(root) {
             Ok(_inputs) => check(
                 &mut checks,
                 Check::Guest,
                 "pass",
-                crate::cli_spec::template("doctor", "guest_ready", &[]),
+                safeyolo_proxy::cli_spec::template("doctor", "guest_ready", &[]),
                 "",
                 Value::Null,
             ),
@@ -456,7 +462,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
                 error,
                 &format!(
                     "Use the matching installer with --instance-dir {} to restore compatible guest inputs.",
-                    crate::host_lifecycle::shell_quote(&root.to_string_lossy())
+                    safeyolo_proxy::host_lifecycle::shell_quote(&root.to_string_lossy())
                 ),
                 Value::Null,
             ),
@@ -496,7 +502,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
         }
     }
     let owned = if config.is_some() {
-        crate::host_commands::owned_proxy()
+        safeyolo_proxy::host_commands::owned_proxy()
     } else {
         Ok(None)
     };
@@ -556,7 +562,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
                 } else {
                     format!(
                         "Run {command} doctor --json after reload to check each listener. If the mismatch persists, inspect {} before retrying.",
-                        crate::host_lifecycle::shell_quote(
+                        safeyolo_proxy::host_lifecycle::shell_quote(
                             &root.join("logs/proxy.log").to_string_lossy()
                         )
                     )
@@ -584,10 +590,10 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
                     error,
                     &format!(
                         "Check the selected Admin port, token file and {}. Inspect {} if startup failed.",
-                        crate::host_lifecycle::shell_quote(
+                        safeyolo_proxy::host_lifecycle::shell_quote(
                             &config.readiness_file.to_string_lossy()
                         ),
-                        crate::host_lifecycle::shell_quote(
+                        safeyolo_proxy::host_lifecycle::shell_quote(
                             &root.join("logs/proxy.log").to_string_lossy()
                         )
                     ),
@@ -854,7 +860,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
     }
     if config.is_some() {
         pending("agent runtimes");
-        match crate::host_lifecycle::operate("list", None).await {
+        match safeyolo_proxy::host_lifecycle::operate("list", None).await {
             Ok(value) => {
                 local::sandboxes(&mut checks, root, &value, &command);
                 let uncertain = value["agents"].as_array().is_none_or(|agents| {
@@ -873,7 +879,7 @@ async fn report(path: &Path) -> (Value, Option<recovery::Action>) {
                     .map(|name| {
                         format!(
                             "{command} agent diagnostics {}",
-                            crate::host_lifecycle::shell_quote(name)
+                            safeyolo_proxy::host_lifecycle::shell_quote(name)
                         )
                     })
                     .collect::<Vec<_>>();
@@ -1146,7 +1152,7 @@ async fn macos_runtime_checks(root: &Path, command: &str) -> Vec<Value> {
     checks
 }
 
-fn storage_checks(config: &crate::Config) -> Vec<Value> {
+fn storage_checks(config: &safeyolo_proxy::Config) -> Vec<Value> {
     use std::{fs, os::fd::AsRawFd};
     let mut checks = Vec::new();
     let logs = (|| -> Result<Value, Error> {
@@ -1356,7 +1362,7 @@ fn probe_outcome(error: &Error) -> &'static str {
     }
 }
 
-pub(crate) async fn pipeline(config_path: &Path) -> Value {
+pub async fn pipeline(config_path: &Path) -> Value {
     let config = match native_config::read(config_path) {
         Ok(config) => config,
         Err(error) => {
@@ -1393,7 +1399,7 @@ pub(crate) async fn pipeline(config_path: &Path) -> Value {
         "findings":if config.listeners.is_empty() {vec!["No agent proxy listeners are configured; start an agent and rerun doctor"]} else {vec![]}})
 }
 
-async fn probe(listener: &crate::AgentListener, token: &Path) -> Result<Value, Error> {
+async fn probe(listener: &safeyolo_proxy::AgentListener, token: &Path) -> Result<Value, Error> {
     let reply = native_client::pipeline_probe(&listener.socket_path).await?;
     let Some(request_id) = &reply.request_id else {
         return Ok(json!({"verdict":"fail", "probe_status":reply.status,
@@ -1536,4 +1542,5 @@ fn classify(trace: &Value, agent: &str, request_id: &str) -> Value {
 }
 
 #[cfg(test)]
+#[path = "host_doctor/tests.rs"]
 mod tests;

@@ -3544,7 +3544,7 @@ def test_resolved_lock_changes_keep_only_affected_component_consumers(history, e
     affected = {name for name in before if before[name] != after[name]}
     selected = run_native(root, base, event)
     if dependency == "ecdsa":
-        assert affected == {"safeyolo-proxy", "safeyolo-proxy-runtime"}
+        assert affected == {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-host"}
         assert selected == dict.fromkeys(("policy", "policy_tests", "policy_matching_tests",
                                           "circuit_tests", "proxy_dependency_tests", "macos"), "true")
         assert native_producers(selected, event) == ["policy-control", "macos-pr"]
@@ -3580,6 +3580,7 @@ def test_invalid_lock_comparison_emits_no_build_selection(history, damage):
     ("safeyolo-policy", "proxy/src/policy/Cargo.toml"),
     ("safeyolo-proxy-runtime", "proxy/runtime/Cargo.toml"),
     ("safeyolo-operator-output", "proxy/operator-output/Cargo.toml"),
+    ("safeyolo-host", "proxy/src/host/Cargo.toml"),
 ])
 @pytest.mark.parametrize("change", ["add-root", "remove-root", "unknown-root", "wrong-owner", "lock-only"])
 def test_changed_lock_roots_require_the_recorded_manifest_owner(history, event, package, manifest_path, change):

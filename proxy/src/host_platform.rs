@@ -209,7 +209,7 @@ fn process_arguments(pid: i32, executable: &std::path::Path) -> Option<Vec<Vec<u
     )
 }
 
-pub(crate) fn process_has_path_argument(
+pub fn process_has_path_argument(
     pid: i64,
     executable: &std::path::Path,
     flag: &[u8],
@@ -259,7 +259,7 @@ fn process_working_directory(pid: i32) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsStr::from_bytes(path.to_bytes())))
 }
 
-pub(crate) fn process_has_config_path(
+pub fn process_has_config_path(
     pid: i64,
     executable: &std::path::Path,
     config: &std::path::Path,
@@ -501,11 +501,11 @@ pub(crate) fn is_managed_agent_listener(listener: &crate::AgentListener) -> bool
             })
 }
 
-pub(crate) fn lock_host_state(path: &std::path::Path) -> io::Result<std::fs::File> {
+pub fn lock_host_state(path: &std::path::Path) -> io::Result<std::fs::File> {
     host_state_lock(path, false)
 }
 
-pub(crate) fn try_lock_host_state(path: &std::path::Path) -> io::Result<std::fs::File> {
+pub fn try_lock_host_state(path: &std::path::Path) -> io::Result<std::fs::File> {
     host_state_lock(path, true)
 }
 
@@ -522,7 +522,7 @@ pub(crate) async fn lock_host_state_async(path: &std::path::Path) -> io::Result<
 
 use safeyolo_audit_log::host_state_lock;
 
-pub(crate) fn valid_agent_name(name: &str) -> bool {
+pub fn valid_agent_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     !bytes.is_empty()
         && bytes.len() <= 63

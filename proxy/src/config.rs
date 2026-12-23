@@ -280,7 +280,7 @@ pub(crate) fn authority_port(
 }
 
 impl Config {
-    pub(crate) fn data_dir(&self) -> PathBuf {
+    pub fn data_dir(&self) -> PathBuf {
         self.data_dir
             .clone()
             .or_else(|| std::env::var_os("SAFEYOLO_DATA_DIR").map(PathBuf::from))

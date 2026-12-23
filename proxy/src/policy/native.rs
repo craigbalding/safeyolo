@@ -62,7 +62,7 @@ pub fn name_control_fields(value: &mut Value) {
     }
 }
 
-pub(crate) use safeyolo_audit_log::control_label;
+pub use safeyolo_audit_log::control_label;
 
 #[derive(schemars::JsonSchema, Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]

@@ -18,7 +18,7 @@ use crate::{Error, host_agents::Agent};
 
 mod rename;
 pub(crate) mod scheduled;
-pub(crate) mod service_process;
+pub mod service_process;
 pub(crate) use rename::rename;
 
 /// Proxy lifecycle decisions use the activated policy. Explicit offline host
@@ -1428,7 +1428,7 @@ impl Inventory {
     }
 }
 
-pub(crate) async fn runtime(agent: &Agent) -> Result<Value, Error> {
+pub async fn runtime(agent: &Agent) -> Result<Value, Error> {
     Inventory::new().observe(agent).await
 }
 
@@ -1716,7 +1716,7 @@ async fn runtime_observation(
     }))
 }
 
-pub(crate) async fn operate(operation: &str, agent_id: Option<&str>) -> Result<Value, Error> {
+pub async fn operate(operation: &str, agent_id: Option<&str>) -> Result<Value, Error> {
     let agents = crate::host_agents::list()?;
     if operation == "list" && agent_id.is_none() {
         let mut inventory = Inventory::new();
@@ -2166,12 +2166,12 @@ fn configured_guest_command(agent: &Agent, interactive: bool) -> Result<String, 
     }
 }
 
-pub(crate) fn current_instance_command() -> Result<String, Error> {
+pub fn current_instance_command() -> Result<String, Error> {
     instance_command(false)
 }
 
 /// Recovery instructions can outlive the invoking shell and its instance defaults.
-pub(crate) fn recovery_command() -> Result<String, Error> {
+pub fn recovery_command() -> Result<String, Error> {
     instance_command(true)
 }
 
@@ -2395,7 +2395,7 @@ pub(crate) async fn finish_interactive(
     }
 }
 
-pub(crate) use safeyolo_audit_log::shell_quote;
+pub use safeyolo_audit_log::shell_quote;
 
 fn tmux_session() -> Result<String, Error> {
     let session = crate::native_config::host_settings()?

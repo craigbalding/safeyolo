@@ -814,7 +814,7 @@ pub(crate) async fn configure_with_host_state(
 /// Read configured host agents from the atomic native policy snapshot.
 /// Policy-only overrides do not create host agents. Fresh creation owns ID
 /// assignment; status does not migrate or rewrite configuration.
-pub(crate) fn list() -> Result<Vec<Agent>, Error> {
+pub fn list() -> Result<Vec<Agent>, Error> {
     list_from(&policy_path()?)
 }
 
@@ -887,7 +887,7 @@ pub(crate) fn by_id<'a>(agents: &'a [Agent], id: &str) -> Result<Option<&'a Agen
 }
 
 /// Reread configuration without replacing a previously selected name or ID.
-pub(crate) fn refresh(selected: &Agent) -> Result<Agent, Error> {
+pub fn refresh(selected: &Agent) -> Result<Agent, Error> {
     refresh_from(&list()?, selected)
 }
 

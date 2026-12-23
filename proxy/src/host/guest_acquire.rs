@@ -1,0 +1,712 @@
+//! OCI registry acquisition, download, upgrade, and kernel-asset flows.
+//!
+//! Uses `safeyolo_guest_archive::registry::RegistryClient` (behind the `oci`
+//! feature of `safeyolo-guest-archive`) so `safeyolo-proxy-runtime` and the
+//! core proxy daemon never compile or link `oci-client` or `reqwest`.
+
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs,
+    io::{Read, Seek, Write},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use safeyolo_guest_archive::{
+    PackageGuest, PackageUse, consumer_platform,
+    guest_oci::{self, ConsumerPlatform, Descriptor, GuestIndex},
+    registry::RegistryClient,
+};
+use safeyolo_proxy::{
+    Error,
+    guest_acquisition::{
+        GuestSelection, archive, current_set, guest_store_directory, hash_file, host_path,
+        installed, installed_paths, retained_host_binaries, selected_boot_inputs, write_selection,
+    },
+};
+use serde::Deserialize;
+use tokio::io::AsyncWriteExt;
+
+#[path = "../guest_acquisition/components.rs"]
+mod components;
+#[path = "../guest_acquisition/download_timing.rs"]
+mod download_timing;
+#[path = "../guest_acquisition/kernel.rs"]
+mod kernel;
+#[path = "../guest_acquisition/upgrade.rs"]
+mod upgrade;
+
+use download_timing::DownloadTiming;
+
+/// Select a complete installed host/guest pair without initializing state.
+pub async fn upgrade_components(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
+    components::run(root, arguments).await
+}
+
+pub const COMPONENT_UPGRADE_HELP: &str = components::HELP;
+pub const KERNEL_ASSETS_HELP: &str = kernel::HELP;
+pub const HELP: &str = safeyolo_proxy::cli_spec::usage::GUEST;
+
+fn registry_client() -> Result<RegistryClient, Error> {
+    RegistryClient::new()
+}
+
+fn upgrade_progress() -> bool {
+    let words = std::env::args_os()
+        .skip(1)
+        .take_while(|word| word != "--")
+        .collect::<Vec<_>>();
+    words
+        .windows(2)
+        .any(|pair| pair[0] == "guest" && pair[1] == "upgrade")
+}
+
+async fn blob(
+    client: &RegistryClient,
+    reference: &str,
+    descriptor: &Descriptor,
+    store: &Path,
+    decoding: &mut Option<archive::DownloadDecoder>,
+    mut timing: Option<&mut DownloadTiming>,
+) -> Result<fs::File, Error> {
+    let directory = store.join("blobs/sha256");
+    fs::create_dir_all(&directory)?;
+    let destination = directory.join(guest_oci::sha256_hex(&descriptor.digest)?);
+    if destination.try_exists()? {
+        if let Some(timing) = timing.as_deref_mut() {
+            timing.cache_hit = true;
+            timing.decoder_status = "cached";
+        }
+        // Reuse the verified compressed cache without decoding it again here.
+        *decoding = None;
+        // A retained blob is reusable only after its bytes still verify.
+        use std::os::unix::fs::OpenOptionsExt;
+        // Inspect the selected descriptor without blocking on a non-regular
+        // retained path such as a FIFO. Verification and decoding use this FD.
+        let mut input = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&destination)?;
+        let metadata = input.metadata()?;
+        if !metadata.is_file() {
+            return Err("retained guest blob must be a regular file".into());
+        }
+        descriptor.check_size(metadata.len())?;
+        descriptor.verify(&mut input)?;
+        input.rewind()?;
+        if let Some(timing) = timing {
+            timing.request_setup.finish();
+            timing.archive_verified = true;
+        }
+        return Ok(input);
+    }
+    let temporary = tempfile::NamedTempFile::new_in(&directory)?;
+    let progress = upgrade_progress();
+    let interactive_progress = progress && std::io::IsTerminal::is_terminal(&std::io::stderr());
+    let mut last_progress = std::time::Instant::now();
+    if progress && !interactive_progress {
+        eprintln!(
+            "{}",
+            safeyolo_proxy::cli_spec::template("guest", "downloading", &[])
+        );
+    }
+    // Batch network chunks instead of scheduling a blocking file write for each one.
+    let mut output = tokio::io::BufWriter::with_capacity(
+        1024 * 1024,
+        tokio::fs::File::from_std(temporary.reopen()?),
+    );
+    let stream = client
+        .pull_blob_stream(reference, descriptor.digest.as_str())
+        .await;
+    if let Some(timing) = timing.as_deref_mut() {
+        timing.request_setup.finish();
+    }
+    let mut stream = stream?;
+    if let Some(size) = stream.content_length() {
+        descriptor.check_size(size)?;
+    }
+    let mut size = 0_u64;
+    // Reaching EOF consumes oci-client's streaming digest verification too.
+    loop {
+        if let Some(timing) = timing.as_deref_mut() {
+            timing.stream_try_next.start();
+        }
+        // This boundary includes OCI digest work and task scheduling. It does
+        // not measure time on the remote network.
+        let next = stream.next_chunk().await;
+        if let Some(timing) = timing.as_deref_mut() {
+            timing.stream_try_next.finish();
+        }
+        let Some(bytes) = next? else {
+            if let Some(timing) = timing.as_deref_mut() {
+                timing.eof_at_s = Some(timing.started.elapsed().as_secs_f64());
+            }
+            break;
+        };
+        if let Some(timing) = timing.as_deref_mut() {
+            let at = timing.started.elapsed().as_secs_f64();
+            timing.first_chunk_at_s.get_or_insert(at);
+            timing.last_chunk_at_s = Some(at);
+            timing.chunks += 1;
+            timing.bytes += bytes.len() as u64;
+        }
+        size = size
+            .checked_add(bytes.len() as u64)
+            .ok_or("guest content size overflow")?;
+        if interactive_progress
+            && (last_progress.elapsed() >= Duration::from_millis(200) || size == descriptor.size)
+        {
+            let bytes = format!(
+                "{} MiB / {} MiB",
+                size / (1024 * 1024),
+                descriptor.size / (1024 * 1024)
+            );
+            eprint!(
+                "\r{}",
+                safeyolo_proxy::cli_spec::template("guest", "progress", &[("bytes", &bytes)])
+            );
+            std::io::Write::flush(&mut std::io::stderr())?;
+            last_progress = std::time::Instant::now();
+        }
+        if size > descriptor.size {
+            return Err("guest descriptor size mismatch".into());
+        }
+        if let Some(timing) = timing.as_deref_mut() {
+            timing.compressed_write.start();
+        }
+        let written = output.write_all(&bytes).await;
+        if let Some(timing) = timing.as_deref_mut() {
+            timing.compressed_write.finish();
+        }
+        written?;
+        if let Some(decoder) = decoding {
+            if let Some(timing) = timing.as_deref_mut() {
+                timing.decoder_enqueue.start();
+            }
+            let decoded = decoder.write(bytes).await;
+            if let Some(timing) = timing.as_deref_mut() {
+                timing.decoder_enqueue.finish();
+            }
+            if let Err(error) = decoded {
+                eprintln!("SafeYolo: guest download decoding deferred: {error}.");
+                *decoding = None;
+                if let Some(timing) = timing.as_deref_mut() {
+                    timing.decoder_status = "write_failed";
+                }
+            }
+        }
+    }
+    descriptor.check_size(size)?;
+    if interactive_progress {
+        eprintln!();
+    }
+    if progress {
+        eprintln!(
+            "{}",
+            safeyolo_proxy::cli_spec::template("guest", "verifying", &[])
+        );
+    }
+    if let Some(timing) = timing.as_deref_mut() {
+        timing.compressed_flush.start();
+    }
+    let flushed = output.flush().await;
+    if let Some(timing) = timing.as_deref_mut() {
+        timing.compressed_flush.finish();
+    }
+    flushed?;
+    if let Some(timing) = timing.as_deref_mut() {
+        timing.compressed_sync.start();
+    }
+    let synced = output.get_ref().sync_all().await;
+    if let Some(timing) = timing.as_deref_mut() {
+        timing.compressed_sync.finish();
+    }
+    synced?;
+    drop(output);
+    let mut input = temporary.persist_noclobber(&destination)?;
+    input.rewind()?;
+    fs::File::open(&directory)?.sync_all()?;
+    if let Some(timing) = timing {
+        timing.archive_verified = true;
+    }
+    Ok(input)
+}
+
+async fn resolve_guest(
+    client: &RegistryClient,
+    package: &PackageGuest,
+    store: &Path,
+    index_digest: Option<&str>,
+) -> Result<(GuestIndex, guest_oci::GuestChild), Error> {
+    let reference = match index_digest {
+        Some(digest) => {
+            guest_oci::sha256_hex(digest)?;
+            format!("{}@{digest}", package.repository)
+        }
+        None => format!("{}:{}", package.repository, package.discovery_tag),
+    };
+    // Only an explicit immutable index can bypass discovery. Retained raw
+    // metadata still goes through the same digest/descriptor/compatibility
+    // validation as registry responses; its presence is not a receipt.
+    let cached_index = match index_digest {
+        Some(digest) => retained_manifest(store, digest)?.map(|bytes| (bytes, digest.to_owned())),
+        None => None,
+    };
+    let fetched_index = cached_index.is_none();
+    let (index_bytes, digest) = match cached_index {
+        Some(cached) => cached,
+        None => {
+            client
+                .pull_manifest_raw(&reference, &[guest_oci::INDEX_MEDIA_TYPE])
+                .await?
+        }
+    };
+    let index = GuestIndex::parse(
+        &index_bytes,
+        index_digest.unwrap_or(&digest),
+        &package.compatibility,
+    )?;
+    if index.annotations.profile.is_some() && index_digest.is_none() {
+        return Err("custom guest profiles require an explicit --index digest".into());
+    }
+    let manifest = index.manifest(package.platform)?.clone();
+    let pinned = format!("{}@{}", package.repository, manifest.digest);
+    let cached_child = retained_manifest(store, &manifest.digest)?;
+    let fetched_child = cached_child.is_none();
+    let child_bytes = match cached_child {
+        Some(bytes) => bytes,
+        None => {
+            client
+                .pull_manifest_raw(&pinned, &[guest_oci::MANIFEST_MEDIA_TYPE])
+                .await?
+                .0
+        }
+    };
+    let child = index.validate_child(package.platform, &child_bytes)?;
+    // Match publish_guest_oci.sh's exact bytes, not a canonical JSON encoding.
+    // Only a full descriptor/platform match avoids the serial config request.
+    let (os, architecture) = child.platform.os_architecture();
+    let published_config = format!(r#"{{"os":"{os}","architecture":"{architecture}"}}"#);
+    if child.validate_config(published_config.as_bytes()).is_err() {
+        let mut config = blob(client, &pinned, &child.config, store, &mut None, None).await?;
+        let mut bytes = Vec::new();
+        config.read_to_end(&mut bytes)?;
+        child.validate_config(&bytes)?;
+    }
+    if fetched_index {
+        retain_manifest(store, &index.identity.digest, &index_bytes)?;
+    }
+    if fetched_child {
+        retain_manifest(store, &manifest.digest, &child_bytes)?;
+    }
+    Ok((index, child))
+}
+
+fn retained_manifest(store: &Path, digest: &str) -> Result<Option<bytes::Bytes>, Error> {
+    let path = store
+        .join("blobs/sha256")
+        .join(guest_oci::sha256_hex(digest)?);
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes.into())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn retain_manifest(store: &Path, digest: &str, bytes: &[u8]) -> Result<(), Error> {
+    let directory = store.join("blobs/sha256");
+    fs::create_dir_all(&directory)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(&directory)?;
+    temporary.write_all(bytes)?;
+    temporary.as_file().sync_all()?;
+    temporary.persist(directory.join(guest_oci::sha256_hex(digest)?))?;
+    fs::File::open(directory)?.sync_all()?;
+    Ok(())
+}
+
+async fn acquire(
+    client: &RegistryClient,
+    package: &PackageGuest,
+    store: &Path,
+    index_digest: Option<&str>,
+    retained: Option<&GuestSelection>,
+    mapping: safeyolo_proxy::linux_host::Mapping,
+    namespace_root: &Path,
+) -> Result<GuestSelection, Error> {
+    let (index, child) = resolve_guest(client, package, store, index_digest).await?;
+    let manifest = index.manifest(package.platform)?.clone();
+    let pinned = format!("{}@{}", package.repository, manifest.digest);
+    let trees = store.join("trees/sha256");
+    fs::create_dir_all(&trees)?;
+    let retained = retained.filter(|selected| selected.archive.digest == child.archive.digest);
+    let assets = if let Some(selected) = retained {
+        child.archive.check_size(selected.archive.size)?;
+        selected.assets.clone()
+    } else {
+        prepared_tree(&trees, &child.archive, package.platform, mapping)?
+    };
+    // Verify a reusable archive's descriptor too. A changed index can declare
+    // a wrong size even when its tree already exists from an earlier operation.
+    let input = if retained.is_none() {
+        Some(blob(client, &pinned, &child.archive, store, &mut None, None).await?)
+    } else {
+        None
+    };
+    if assets.try_exists()? {
+        archive::validate_assets(&assets, package.platform, mapping)?;
+    } else {
+        if upgrade_progress() {
+            eprintln!(
+                "{}",
+                safeyolo_proxy::cli_spec::template("guest", "preparing", &[])
+            );
+        }
+        let input = input.ok_or("retained guest inputs disappeared during acquisition")?;
+        let destination = assets.clone();
+        let platform = package.platform;
+        let namespace_root = namespace_root.to_owned();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker_cancelled = cancelled.clone();
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        let mut interrupt =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+        let preparation = tokio::task::spawn_blocking(move || {
+            archive::prepare(
+                input,
+                None,
+                &destination,
+                platform,
+                mapping,
+                &namespace_root,
+                Some(&worker_cancelled),
+            )
+        });
+        finish_preparation(preparation, cancelled, &mut terminate, &mut interrupt).await?;
+    }
+    let (os, architecture) = package.platform.os_architecture();
+    Ok(GuestSelection {
+        version: index.annotations.version,
+        repository: package.repository.clone(),
+        compatibility: package.compatibility.clone(),
+        platform: format!("{os}/{architecture}"),
+        index: index.identity,
+        manifest,
+        archive: child.archive,
+        assets,
+        installed_assets: None,
+        previous: None,
+    })
+}
+
+fn prepared_tree(
+    trees: &Path,
+    archive: &Descriptor,
+    platform: ConsumerPlatform,
+    mapping: safeyolo_proxy::linux_host::Mapping,
+) -> Result<PathBuf, Error> {
+    let digest = guest_oci::sha256_hex(&archive.digest)?;
+    Ok(if platform == ConsumerPlatform::DarwinArm64 {
+        trees.join(digest)
+    } else {
+        trees.join(mapping.tree_name(digest))
+    })
+}
+
+async fn prepare_downloaded_guest(
+    input: fs::File,
+    decoded: Option<fs::File>,
+    store: &Path,
+    guest: (&Descriptor, ConsumerPlatform),
+    namespace_root: &Path,
+    terminate: &mut tokio::signal::unix::Signal,
+    interrupt: &mut tokio::signal::unix::Signal,
+) -> Result<(), Error> {
+    let (descriptor, platform) = guest;
+    // Only existing validated mappings are eligible. The ordinary installer
+    // allocates missing ranges after consent and uses its saved host settings.
+    #[cfg(target_os = "linux")]
+    let mapping = safeyolo_proxy::linux_host::current_mapping();
+    #[cfg(not(target_os = "linux"))]
+    let mapping = Ok::<_, Error>(safeyolo_proxy::linux_host::Mapping::for_bases(
+        safeyolo_proxy::linux_host::ARCHIVE_BASE,
+        safeyolo_proxy::linux_host::ARCHIVE_BASE,
+    ));
+    let mapping = match mapping {
+        Ok(mapping) => mapping,
+        Err(error) => {
+            eprintln!(
+                "SafeYolo: early guest preparation needs host setup: {error}. The installer will prepare the verified archive after host consent."
+            );
+            return Ok(());
+        }
+    };
+    let trees = store.join("trees/sha256");
+    fs::create_dir_all(&trees)?;
+    let assets = prepared_tree(&trees, descriptor, platform, mapping)?;
+    if assets.try_exists()? {
+        return archive::validate_assets(&assets, platform, mapping);
+    }
+    eprintln!("SafeYolo: preparing the verified guest cache while acquiring the host package.");
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let worker_cancelled = cancelled.clone();
+    let namespace_root = namespace_root.to_owned();
+    let preparation = tokio::task::spawn_blocking(move || {
+        archive::prepare(
+            input,
+            decoded,
+            &assets,
+            platform,
+            mapping,
+            &namespace_root,
+            Some(&worker_cancelled),
+        )
+    });
+    let result = finish_preparation(preparation, cancelled.clone(), terminate, interrupt).await;
+    match result {
+        Err(error)
+            if !cancelled.load(Ordering::Acquire) && !error.is::<archive::StageCleanupError>() =>
+        {
+            eprintln!(
+                "SafeYolo: early guest preparation could not finish: {error}. The installer will prepare the verified archive after host consent."
+            );
+            Ok(())
+        }
+        result => result,
+    }
+}
+
+async fn finish_preparation(
+    mut preparation: tokio::task::JoinHandle<Result<(), Error>>,
+    cancelled: Arc<AtomicBool>,
+    terminate: &mut tokio::signal::unix::Signal,
+    interrupt: &mut tokio::signal::unix::Signal,
+) -> Result<(), Error> {
+    tokio::select! {
+        result = &mut preparation => return result?,
+        _ = terminate.recv() => {},
+        _ = interrupt.recv() => {},
+    }
+    cancelled.store(true, Ordering::Release);
+    eprintln!("SafeYolo: stopping guest preparation; waiting for extraction and staging cleanup.");
+    // Keep the store lock and namespace until every child has finished and
+    // cleanup has removed only the unpublished stage.
+    preparation.await??;
+    Err("guest preparation interrupted; verified blobs remain reusable".into())
+}
+
+pub async fn run(root: &Path, arguments: &[OsString]) -> Result<(), Error> {
+    if arguments
+        .first()
+        .is_some_and(|value| value == "kernel-assets")
+    {
+        return kernel::run(&arguments[1..]).await;
+    }
+    if matches!(arguments, [help] if help == "--help")
+        || matches!(arguments, [command, help] if matches!(command.to_str(), Some("acquire" | "download" | "upgrade" | "rollback")) && help == "--help")
+    {
+        println!("{HELP}");
+        return Ok(());
+    }
+    if arguments
+        .first()
+        .is_some_and(|value| value == "upgrade" || value == "rollback")
+    {
+        return upgrade::run(root, arguments).await;
+    }
+    let download_only = arguments.first().is_some_and(|value| value == "download");
+    if !download_only && arguments.first().is_none_or(|value| value != "acquire") {
+        return Err(format!("unknown guest command\n{HELP}").into());
+    }
+    let mut package_info = None;
+    let mut store = None;
+    let mut selection_file = None;
+    let mut host_settings = None;
+    let mut prepare_download = false;
+    let mut namespace_root = None;
+    let mut index = None;
+    let mut options = arguments[1..].iter();
+    while let Some(option) = options.next() {
+        if option == "--prepare" && download_only && !prepare_download {
+            prepare_download = true;
+            continue;
+        }
+        let value = options
+            .next()
+            .ok_or("guest acquire option requires a value")?;
+        if option == "--package-info" && package_info.is_none() {
+            package_info = Some(PathBuf::from(value));
+        } else if option == "--store" && store.is_none() {
+            store = Some(PathBuf::from(value));
+        } else if option == "--write-selection" && selection_file.is_none() {
+            selection_file = Some(PathBuf::from(value));
+        } else if option == "--host-settings" && host_settings.is_none() {
+            host_settings = Some(PathBuf::from(value));
+        } else if option == "--namespace-root" && namespace_root.is_none() {
+            namespace_root = Some(PathBuf::from(value));
+        } else if option == "--index" && index.is_none() {
+            let digest = value.to_str().ok_or("guest index digest must be UTF-8")?;
+            guest_oci::sha256_hex(digest)?;
+            index = Some(digest);
+        } else {
+            return Err("unknown or duplicate guest acquire option".into());
+        }
+    }
+    let namespace_root = namespace_root.as_deref().unwrap_or(root);
+    let package = PackageGuest::read(
+        &package_info.ok_or("--package-info is required")?,
+        PackageUse::NewTarget,
+    )?;
+    if download_only && (selection_file.is_some() || host_settings.is_some()) {
+        return Err("guest download does not extract or write an installed selection".into());
+    }
+    if download_only {
+        let mut timing = DownloadTiming::from_env();
+        // Drop the streaming future on cancellation so its NamedTempFile is
+        // removed. Only verified blobs persist; no tree or instance is created.
+        let store = guest_store_directory(store)?;
+        fs::create_dir_all(&store)?;
+        let _store_lock =
+            safeyolo_proxy::host_platform::lock_host_state(&store.join("acquire.lock"))?;
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        let mut interrupt =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+        let client = registry_client()?;
+        let (index, child) = tokio::select! {
+            result = resolve_guest(&client, &package, &store, index) => result,
+            _ = terminate.recv() => Err("guest download interrupted; verified blobs remain reusable".into()),
+            _ = interrupt.recv() => Err("guest download interrupted; verified blobs remain reusable".into()),
+        }?;
+        // Decompression can overlap the network transfer, but tar (including
+        // namespace tar) must not see bytes until the compressed descriptor verifies.
+        // Anonymous temporary output disappears on cancellation or verification
+        // failure. No extraction child exists during this part of the download.
+        let mut decoding = if prepare_download {
+            match tempfile::tempfile_in(&store)
+                .map_err(Error::from)
+                .and_then(archive::DownloadDecoder::new)
+            {
+                Ok(decoder) => Some(decoder),
+                Err(error) => {
+                    eprintln!("SafeYolo: guest download decoding deferred: {error}.");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        if let Some(timing) = timing.as_mut() {
+            timing.decoder_status = if decoding.is_some() {
+                "streaming"
+            } else if prepare_download {
+                "unavailable"
+            } else {
+                "not_requested"
+            };
+        }
+        let reference = format!(
+            "{}@{}",
+            package.repository,
+            index.manifest(package.platform)?.digest
+        );
+        let input = tokio::select! {
+            result = blob(&client, &reference, &child.archive, &store, &mut decoding, timing.as_mut()) => result,
+            _ = terminate.recv() => Err("guest download interrupted; verified blobs remain reusable".into()),
+            _ = interrupt.recv() => Err("guest download interrupted; verified blobs remain reusable".into()),
+        }?;
+        let decoded = if let Some(decoder) = decoding {
+            if let Some(timing) = timing.as_mut() {
+                timing.decoder_finish.start();
+            }
+            let finished = tokio::select! {
+                result = decoder.finish() => result,
+                _ = terminate.recv() => return Err("guest download interrupted; verified blobs remain reusable".into()),
+                _ = interrupt.recv() => return Err("guest download interrupted; verified blobs remain reusable".into()),
+            };
+            if let Some(timing) = timing.as_mut() {
+                timing.decoder_finish.finish();
+                timing.decoder_status = if finished.is_ok() {
+                    "complete"
+                } else {
+                    "finish_failed"
+                };
+            }
+            match finished {
+                Ok(output) => Some(output),
+                Err(error) => {
+                    eprintln!("SafeYolo: guest download decoding deferred: {error}.");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        drop(timing);
+        if prepare_download {
+            prepare_downloaded_guest(
+                input,
+                decoded,
+                &store,
+                (&child.archive, package.platform),
+                namespace_root,
+                &mut terminate,
+                &mut interrupt,
+            )
+            .await?;
+        }
+        println!("{}", index.identity.digest);
+        return Ok(());
+    }
+    let selection_file = selection_file.ok_or("--write-selection is required")?;
+    fs::create_dir_all(root)?;
+    let _install_lock =
+        safeyolo_proxy::host_platform::lock_host_state(&root.join("guest-install.lock"))?;
+    if let Some(selection) = installed(root, &package)? {
+        return write_selection(&selection, &selection_file);
+    }
+    if root.join("config.toml").try_exists()?
+        || root.join("policy.toml").try_exists()?
+        || root.join("data/admin_token").try_exists()?
+    {
+        return Err(
+            "instance already has configuration; guest installation requires a fresh root".into(),
+        );
+    }
+    if root.join("share").try_exists()? {
+        return Err("guest inputs already exist; use --platform-assets for explicit inputs".into());
+    }
+    let store = guest_store_directory(store)?;
+    fs::create_dir_all(&store)?;
+    let store = store.canonicalize()?;
+    let _store_lock = safeyolo_proxy::host_platform::lock_host_state(&store.join("acquire.lock"))?;
+    let mapping = match host_settings {
+        Some(path) => safeyolo_proxy::linux_host::mapping_from_settings(&path)?,
+        None => safeyolo_proxy::linux_host::mapping_for_root(root)?,
+    };
+    let selection = acquire(
+        &registry_client()?,
+        &package,
+        &store,
+        index,
+        None,
+        mapping,
+        namespace_root,
+    )
+    .await?;
+    // Acquisition can take time. Preserve an instance initialized meanwhile.
+    if root.join("config.toml").try_exists()?
+        || root.join("policy.toml").try_exists()?
+        || root.join("data/admin_token").try_exists()?
+    {
+        return Err(
+            "instance was initialized during acquisition; its guest inputs were preserved".into(),
+        );
+    }
+    write_selection(&selection, &selection_file)
+}

@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, process::Command};
 
 use super::*;
 
-pub(super) const HELP: &str = crate::cli_spec::usage::GUEST_KERNEL_ASSETS;
+pub(super) const HELP: &str = safeyolo_proxy::cli_spec::usage::GUEST_KERNEL_ASSETS;
 
 const FILES: [&str; 9] = [
     "Image",
@@ -105,7 +105,7 @@ async fn obtain(store: &Path, subject: &str) -> Result<PathBuf, Error> {
         .join("kernel-analysis")
         .join(guest_oci::sha256_hex(subject)?);
     fs::create_dir_all(&directory)?;
-    let _lock = crate::host_platform::lock_host_state(&store.join("acquire.lock"))?;
+    let _lock = safeyolo_proxy::host_platform::lock_host_state(&store.join("acquire.lock"))?;
     let assets = directory.join("assets");
     if assets.try_exists()? {
         return Ok(assets);
@@ -137,14 +137,9 @@ async fn download(store: &Path, subject: &str, directory: &Path) -> Result<fs::F
         let bytes = match retained_manifest(store, &descriptor.digest)? {
             Some(bytes) => bytes,
             None => {
-                let reference =
-                    format!("{}@{}", guest_oci::REPOSITORY, descriptor.digest).parse()?;
+                let reference = format!("{}@{}", guest_oci::REPOSITORY, descriptor.digest);
                 client
-                    .pull_manifest_raw(
-                        &reference,
-                        &RegistryAuth::Anonymous,
-                        &[guest_oci::MANIFEST_MEDIA_TYPE],
-                    )
+                    .pull_manifest_raw(&reference, &[guest_oci::MANIFEST_MEDIA_TYPE])
                     .await?
                     .0
             }
@@ -155,10 +150,8 @@ async fn download(store: &Path, subject: &str, directory: &Path) -> Result<fs::F
             "{}:kernel-{}",
             guest_oci::REPOSITORY,
             guest_oci::sha256_hex(subject)?
-        )
-        .parse()?;
-        let (bytes, digest) = client.pull_manifest_raw(&reference, &RegistryAuth::Anonymous,
-            &[guest_oci::MANIFEST_MEDIA_TYPE]).await.map_err(|error| {
+        );
+        let (bytes, digest) = client.pull_manifest_raw(&reference, &[guest_oci::MANIFEST_MEDIA_TYPE]).await.map_err(|error| {
                 format!("kernel analysis assets unavailable for Image {subject}: {error}. Supply matching retained files with --assets; the installed Image was not selected")
             })?;
         let descriptor = Descriptor {
@@ -173,7 +166,7 @@ async fn download(store: &Path, subject: &str, directory: &Path) -> Result<fs::F
         .verify(br#"{"os":"darwin","architecture":"arm64"}"#.as_slice())
         .is_err()
     {
-        let pinned = format!("{}@{}", guest_oci::REPOSITORY, descriptor.digest).parse()?;
+        let pinned = format!("{}@{}", guest_oci::REPOSITORY, descriptor.digest);
         let mut input = blob(&client, &pinned, &config, store, &mut None, None).await?;
         let mut bytes = Vec::new();
         input.read_to_end(&mut bytes)?;
@@ -183,7 +176,7 @@ async fn download(store: &Path, subject: &str, directory: &Path) -> Result<fs::F
     let mut record = tempfile::NamedTempFile::new_in(directory)?;
     serde_json::to_writer(&mut record, &descriptor)?;
     record.persist(&receipt)?;
-    let pinned = format!("{}@{}", guest_oci::REPOSITORY, descriptor.digest).parse()?;
+    let pinned = format!("{}@{}", guest_oci::REPOSITORY, descriptor.digest);
     eprintln!(
         "SafeYolo: verifying/acquiring analysis archive ({} bytes).",
         kernel.archive.size
@@ -335,7 +328,7 @@ pub(super) async fn run(arguments: &[OsString]) -> Result<(), Error> {
             )
         })
         .transpose()?;
-    if json || crate::operator_output::json_requested() {
+    if json || safeyolo_proxy::operator_output::json_requested() {
         println!(
             "{}",
             serde_json::json!({"image_sha256":subject,"assets":assets,
