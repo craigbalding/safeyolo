@@ -1344,7 +1344,7 @@ def test_verifier_and_gateway_fixtures_select_their_required_jobs(history, paths
      {"circuit_tests", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "coord_policy_tests",
       "project_tests", "project_launch_tests", "project_coord_tests", "delegated_expiry_tests", "runtime_private_tests", "component_tests",
       "gateway_refresh_tests", "circuit_unit_tests", "inspection_tests", "audit_tests", "archive_tests", "boot_tests",
-      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests"}, ["focused-pr", "macos-pr"]),
+      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests", "cli_commands_tests"}, ["focused-pr", "macos-pr"]),
     (["proxy/src/circuits/config.rs", "unclassified-input"], None, []),
 ])
 def test_circuit_inputs_use_affected_proxy_checks(history, paths, expected, producers, event):
@@ -3546,8 +3546,9 @@ def test_resolved_lock_changes_keep_only_affected_component_consumers(history, e
     if dependency == "ecdsa":
         assert affected == {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-cli-commands"}
         assert selected == dict.fromkeys(("policy", "policy_tests", "policy_matching_tests",
-                                          "circuit_tests", "proxy_dependency_tests", "macos"), "true")
-        assert native_producers(selected, event) == ["policy-control", "macos-pr"]
+                                          "circuit_tests", "proxy_dependency_tests", "macos",
+                                          "cli_commands_tests", "component_tests"), "true")
+        assert native_producers(selected, event) == ["policy-control", "focused-pr", "macos-pr"]
         assert not {"guest", "coord", "rust", "executor", "hyperlight"} & selected.keys()
     else:
         assert {"safeyolo-coord", "safeyolo-proxy"} <= affected
@@ -5399,3 +5400,32 @@ def test_ubuntu_rust_test_sharding_workflow_transition_selects_full_native_check
     git(root, "commit", "-qm", "shard ubuntu rust tests into proxy, runtime, and component lanes")
     selected = run_native(root, base, event)
     assert all(selected[flag] == "true" for flag in select_ci_checks.FULL_NATIVE_CHECKS)
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("path,selected", [
+    ("proxy/src/cli_commands/lib.rs", True),
+    ("proxy/src/cli_commands/operator_commands/resources.rs", True),
+    ("proxy/src/cli_commands/tests/resources_command.rs", True),
+    ("proxy/src/operator_views.rs", True),
+    ("proxy/src/http.rs", False),
+    ("proxy/component-tests/audit/durability.rs", False),
+])
+def test_cli_command_changes_select_their_component_without_unrelated_tests(history, event, path, selected):
+    root, _ = history
+    (root / "proxy/Cargo.lock").write_text((ROOT / "proxy/Cargo.lock").read_text())
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "actual CLI dependency graph")
+    base = git(root, "rev-parse", "HEAD")
+    changed = root / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "affected command or unrelated input")
+    native = run_native(root, base, event)
+    assert (native.get("cli_commands_tests") == "true") is selected
+    steps = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")["jobs"]["focused-pr-component-tests"]["steps"]
+    step = next(step for step in steps
+                if step.get("name") == "Test the affected CLI commands component after a shared build")
+    assert step["if"] == "needs.native-changes.outputs.cli_commands_tests == 'true'"
+    assert step in select_ci_checks.focused_runtime_steps()

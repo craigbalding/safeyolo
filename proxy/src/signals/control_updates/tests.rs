@@ -115,6 +115,101 @@ fn save_config(root: &Path, config: &Configuration) {
 }
 
 #[test]
+fn materialized_checks_and_challenges_keep_comments_and_large_integers() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("policy.toml");
+    let source = "# Operator policy\nbudget = 18446744073709551615\n";
+    let policy =
+        Policy::native_source(source, &path, None, crate::policy::current_time_ms()).unwrap();
+    let target = with_check(signed(1, None));
+    let (rendered, _) = package::materialize(
+        root.path(),
+        &policy,
+        "exports",
+        &target,
+        &Value::Null,
+        json!({}),
+    )
+    .unwrap();
+    let value = crate::policy::parse_toml_document(&rendered).unwrap();
+    assert_eq!(value["budget"].as_u64(), Some(u64::MAX));
+    assert!(
+        rendered.contains("[checks.\"exports.destination\"]"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("[route_challenges.exports]"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("[[route_challenges.exports.steps]]"),
+        "{rendered}"
+    );
+
+    let spec = Path::new(
+        value["checks"]["exports.destination"]["source"]["spec"]
+            .as_str()
+            .unwrap(),
+    );
+    fs::create_dir_all(spec.parent().unwrap()).unwrap();
+    fs::write(
+        spec,
+        serde_json::to_vec(&target.bundle.jobs["destination.json"]).unwrap(),
+    )
+    .unwrap();
+    let annotated = rendered
+        .replace("meaning =", "# Operator check explanation\nmeaning =")
+        .replace(
+            "[route_challenges.exports]",
+            "# Operator challenge explanation\n[route_challenges.exports]",
+        );
+    let policy =
+        Policy::native_source(&annotated, &path, None, crate::policy::current_time_ms()).unwrap();
+    let mut previous: Value = serde_json::from_str(
+        value["control_update_revisions"]["exports"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    previous["generation"] = json!(i64::MAX as u64);
+    let (updated, _) = package::materialize(
+        root.path(),
+        &policy,
+        "exports",
+        &target,
+        &previous,
+        json!({}),
+    )
+    .unwrap();
+    let parsed = crate::policy::parse_toml_document(&updated).unwrap();
+    assert_eq!(
+        parsed["route_challenges"]["exports"]["generation"].as_u64(),
+        Some(i64::MAX as u64 + 1)
+    );
+    for comment in [
+        "# Operator policy",
+        "# Operator check explanation",
+        "# Operator challenge explanation",
+    ] {
+        assert_eq!(updated.matches(comment).count(), 1, "{updated}");
+    }
+    assert_eq!(parsed["budget"].as_u64(), Some(u64::MAX));
+
+    let replacement = signed(2, Some(target.sha256.clone()));
+    let (removed, _) = package::materialize(
+        root.path(),
+        &policy,
+        "exports",
+        &replacement,
+        &previous,
+        json!({}),
+    )
+    .unwrap();
+    let removed = crate::policy::parse_toml_document(&removed).unwrap();
+    assert!(removed["checks"].get("exports.destination").is_none());
+}
+
+#[test]
 fn signed_native_update_rejects_tamper_wrong_publisher_and_unknown_primitive() {
     let candidate = signed(1, None);
     let public = STANDARD.encode(key().public_key().as_ref());

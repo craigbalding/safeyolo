@@ -449,6 +449,7 @@ RUNTIME_INTEGRATION_INPUTS = {
 
 # These inputs are also compiled by existing library/component tests.
 RUNTIME_SHARED_TEST_INPUTS = {
+    "proxy/src/operator_views.rs": ("cli_commands_tests", "component_tests"),
     "proxy/src/http/circuit_completion.rs": ("proxy_dependency_tests",),
     "proxy/src/http/response_progress.rs": ("proxy_dependency_tests",),
     "proxy/tests/admin_shield_source.json": ("policy", "proxy_dependency_tests"),
@@ -490,6 +491,7 @@ FOCUSED_COMPONENTS = {
     "client_tests": ("safeyolo-coord-client", "proxy/coord-client/"),
     "dispatch_component_tests": ("safeyolo-dispatch", "proxy/src/dispatch/"),
     "operator_cli_component_tests": ("safeyolo-operator-output", "proxy/operator-output/"),
+    "cli_commands_tests": ("safeyolo-cli-commands", "proxy/src/cli_commands/"),
 }
 
 # These files are compiled only by their owning component's test targets.
@@ -1832,7 +1834,7 @@ def focused_runtime_steps() -> list[dict]:
                       "if": f"needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.{flag} == 'true'" + guard,
                       "run": "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p " + packages})
     steps.append({"name": "Test the affected CLI commands component after a shared build",
-                  "if": "needs.native-changes.outputs.rust == 'true'",
+                  "if": "needs.native-changes.outputs.cli_commands_tests == 'true'",
                   "run": "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-cli-commands"})
     steps.extend([{'name': 'Count Coord authorization reads and compilations',
  'if': "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_policy_tests == "
@@ -2589,6 +2591,8 @@ def classify_native_inputs(paths: list[str], base: str, head: str, event: str) -
             changed_dependencies = changed_proxy_dependencies(base, head, event, paths)
         except (ValueError, KeyError, TypeError) as error:
             raise ValueError(f"invalid Cargo dependency comparison: {error}") from error
+        if "safeyolo-cli-commands" in changed_dependencies:
+            workflow_checks.update(cli_commands_tests=True, component_tests=True)
         if (not changed_dependencies or (
             "safeyolo-proxy-runtime" in changed_dependencies
             and set(changed_dependencies) <= {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-cli-commands"}

@@ -36,6 +36,7 @@ mod source;
 mod stats;
 pub(crate) mod support;
 mod test_context_targets;
+pub(crate) mod toml_format;
 pub(crate) mod watch;
 
 #[cfg(test)]

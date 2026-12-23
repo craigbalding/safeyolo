@@ -605,13 +605,17 @@ def test_coord_source_comparison_keeps_its_compiler_inputs(inputs, monkeypatch, 
     original = inputs["environment"]["SAFEYOLO_BUILD_REVISION"]
     if change == "proxy-dependency":
         manifest = source / "proxy/Cargo.toml"
-        manifest.write_text(manifest.read_text().replace('safeyolo-policy = { path = "src/policy" }\n', ''))
+        original_manifest = manifest.read_text()
+        updated_manifest = original_manifest.replace("safeyolo-github-checks.workspace = true\n", "", 1)
+        assert updated_manifest != original_manifest
+        manifest.write_text(updated_manifest)
         lock = source / "proxy/Cargo.lock"
         text = lock.read_text()
         start = text.index('[[package]]\nname = "safeyolo-proxy"')
         end = text.index('[[package]]', start + 1)
-        text = text[:start] + text[start:end].replace(' "safeyolo-policy",\n', '') + text[end:]
-        lock.write_text(text)
+        updated_section = text[start:end].replace(' "safeyolo-github-checks",\n', '', 1)
+        assert updated_section != text[start:end]
+        lock.write_text(text[:start] + updated_section + text[end:])
     elif change == "test-target":
         manifest = source / "proxy/src/operator_cli/Cargo.toml"
         manifest.write_text(manifest.read_text() + '\n[[test]]\nname="fixture_probe"\npath="../../component-tests/fixture_probe.rs"\n')

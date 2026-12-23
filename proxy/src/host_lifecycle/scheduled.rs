@@ -748,7 +748,8 @@ pub(crate) async fn command(
     operation: &str,
     file: Option<&str>,
 ) -> Result<Value, Error> {
-    let agents = crate::host_agents::list()?;
+    let path = crate::host_agents::policy_path()?;
+    let agents = crate::policy::Policy::from_native_path(&path)?.configured_agents()?;
     let agent = agents
         .iter()
         .find(|agent| agent.name == name)
@@ -778,21 +779,24 @@ pub(crate) async fn command(
     };
     let _setup =
         SetupLock::acquire_in_async(&host_platform::config_dir().join("agents").join(name)).await?;
-    let path = crate::host_agents::policy_path()?;
     let _policy = crate::approvals::lock_policy(&path)?;
-    let mut document: toml_edit::DocumentMut = std::fs::read_to_string(&path)?.parse()?;
+    let (mut document, mut context) =
+        crate::policy::parse_toml_for_edit(&std::fs::read_to_string(&path)?)?;
     if document["agents"][name]["agent_id"].as_str() != Some(&agent.id) {
         return Err("worker identity changed before lifecycle configuration".into());
     }
-    // The policy's existing TOML/JSON conversion preserves the complete typed value.
+    // The policy's TOML/JSON merge preserves the complete typed value and operator formatting.
     let json = serde_json::to_value(&config)?;
-    document["agents"][name]["lifecycle"] = toml_edit::Item::Value(
-        crate::admin_api::json_toml_value(&json)
-            .map_err(|_| "lifecycle cannot be represented in TOML")?,
-    );
-    crate::policy::Policy::from_native_path(&path)?
-        .reload_native_source(&document.to_string(), &path)?;
-    crate::coord_supervisor::atomic_write(&path, document.to_string().as_bytes(), 0o600)?;
+    crate::policy::toml_format::set_json_table_entry(
+        &mut document,
+        &["agents", name, "lifecycle"],
+        &json,
+        &mut context,
+    )
+    .map_err(|()| "lifecycle cannot be represented in TOML")?;
+    let rendered = crate::policy::restore_large_toml_integers(&document.to_string(), &context);
+    crate::policy::Policy::from_native_path(&path)?.reload_native_source(&rendered, &path)?;
+    crate::coord_supervisor::atomic_write(&path, rendered.as_bytes(), 0o600)?;
     Ok(
         json!({"agent_id":agent.id,"name":name,"saved_configuration":config,
         "activation":"The running proxy reconciles native schedules. The current run retains its captured cutoff; pause disables future scheduled starts. No sandbox was started or stopped by this edit."}),
