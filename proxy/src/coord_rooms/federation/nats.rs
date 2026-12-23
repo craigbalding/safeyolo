@@ -3,7 +3,7 @@ use super::*;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Broker {
+pub struct Broker {
     #[serde(default)]
     pub mode: endpoint::Mode,
     pub listen: std::net::IpAddr,
@@ -26,18 +26,18 @@ pub(crate) struct Broker {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Peer {
+pub struct Peer {
     pub instance_id: String,
     pub credential_file: PathBuf,
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct TransportPeer {
+pub struct TransportPeer {
     pub instance_id: String,
     pub credential_hash: String,
 }
 
-pub(crate) fn broker(root: &Path) -> Result<Option<Broker>, Error> {
+pub fn broker(root: &Path) -> Result<Option<Broker>, Error> {
     let path = root.join("coord-federation.json");
     if !path.try_exists()? {
         return Ok(None);
@@ -45,7 +45,7 @@ pub(crate) fn broker(root: &Path) -> Result<Option<Broker>, Error> {
     read_broker(root, &path, false).map(Some)
 }
 
-pub(crate) fn read_broker(root: &Path, path: &Path, rotate_trust: bool) -> Result<Broker, Error> {
+pub fn read_broker(root: &Path, path: &Path, rotate_trust: bool) -> Result<Broker, Error> {
     let mut value: Broker = serde_json::from_slice(&fs::read(path)?)?;
     if rotate_trust {
         value.ca_sha256 = None;
@@ -166,11 +166,11 @@ impl Broker {
     }
 }
 
-pub(crate) fn subject_token(instance: &str) -> String {
+pub fn subject_token(instance: &str) -> String {
     hash(instance.as_bytes())
 }
 
-pub(crate) fn request_subject(destination: &str, source: &str) -> String {
+pub fn request_subject(destination: &str, source: &str) -> String {
     format!(
         "SY_FED.request.{}.{}",
         subject_token(destination),
@@ -178,7 +178,7 @@ pub(crate) fn request_subject(destination: &str, source: &str) -> String {
     )
 }
 
-pub(crate) fn notice_subject(destination: &str, source: &str, principal: &str) -> String {
+pub fn notice_subject(destination: &str, source: &str, principal: &str) -> String {
     format!(
         "SY_FED.notice.{}.{}.{principal}",
         subject_token(destination),
@@ -186,13 +186,13 @@ pub(crate) fn notice_subject(destination: &str, source: &str, principal: &str) -
     )
 }
 
-pub(crate) fn reply_prefix(source: &str) -> String {
+pub fn reply_prefix(source: &str) -> String {
     format!("SY_FED.reply.{}", subject_token(source))
 }
 
 /// The operator explicitly selects listener protection. Every peer user can only
 /// publish its own source path and receive its own replies and wake hints.
-pub(crate) fn server_config(
+pub fn server_config(
     setup: Option<&Broker>,
     instance: &str,
     local_password: &str,
@@ -236,7 +236,7 @@ pub(crate) fn server_config(
 /// Move the previous generated configuration's private account while its broker
 /// is stopped and the runtime lock is held. Moving the entire account preserves
 /// stream/consumer sequences; SQLite references must not be rewritten.
-pub(crate) fn upgrade_local_store(jetstream: &Path) -> Result<(), Error> {
+pub fn upgrade_local_store(jetstream: &Path) -> Result<(), Error> {
     // NATS appends its own jetstream directory to the configured store_dir.
     let accounts = jetstream.join("jetstream");
     if !accounts.try_exists()? {
@@ -259,13 +259,13 @@ pub(crate) fn upgrade_local_store(jetstream: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn notice_stream(source: &str) -> String {
+pub fn notice_stream(source: &str) -> String {
     format!("SY_FED_{}", subject_token(source))
 }
 
-pub(crate) const MAX_WAIT_CONSUMERS: i32 = 64;
+pub const MAX_WAIT_CONSUMERS: i32 = 64;
 
-pub(crate) async fn retained_notices(
+pub async fn retained_notices(
     connection: &async_nats::Client,
     destination: &str,
     source: &str,
@@ -281,7 +281,7 @@ pub(crate) async fn retained_notices(
         .await?)
 }
 
-pub(crate) async fn local_options(
+pub async fn local_options(
     data: &Path,
     url: String,
     username: String,
@@ -292,7 +292,7 @@ pub(crate) async fn local_options(
     Ok((endpoint.url, options))
 }
 
-pub(crate) fn local_endpoint(data: &Path, fallback: String) -> Result<endpoint::Endpoint, Error> {
+pub fn local_endpoint(data: &Path, fallback: String) -> Result<endpoint::Endpoint, Error> {
     let path = data.join("nats/local-endpoint.json");
     if path.try_exists()? {
         return Ok(serde_json::from_slice(&fs::read(path)?)?);
@@ -325,7 +325,7 @@ pub(crate) fn local_endpoint(data: &Path, fallback: String) -> Result<endpoint::
     })
 }
 
-pub(crate) async fn connect_with_options(
+pub async fn connect_with_options(
     home: &Home,
     source: &str,
     configure: impl FnOnce(async_nats::ConnectOptions) -> async_nats::ConnectOptions,

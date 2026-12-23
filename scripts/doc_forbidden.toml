@@ -86,7 +86,7 @@ docs = [
     "cli/src/safeyolo/agent_context/skills/safeyolo/references/desktop.md",
     "cli/src/safeyolo/agent_context/skills/safeyolo/references/non-http-clients.md",
     "proxy/src/bin/safeyolo.rs",
-    "proxy/src/demo.rs",
+    "proxy/src/cli_commands/demo.rs",
     "proxy/src/lab.rs",
     "proxy/src/guest_acquisition.rs",
     "scripts/native_package.sh",

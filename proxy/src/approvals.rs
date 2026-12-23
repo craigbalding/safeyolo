@@ -21,7 +21,7 @@ use crate::policy::{
 
 pub(crate) mod delegations;
 pub(crate) mod network_action;
-pub(crate) mod pending;
+pub mod pending;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {
@@ -705,7 +705,7 @@ pub enum PolicyActivation {
     },
 }
 
-pub(crate) fn policy_transaction<T>(
+pub fn policy_transaction<T>(
     path: &Path,
     skip_unchanged: bool,
     prepare: impl FnOnce(&str) -> Result<(T, String)>,

@@ -22,18 +22,18 @@ pub const LIFECYCLE_HELP: &str = crate::cli_spec::usage::COORD;
 const NATS_VERSION: &str = "2.14.5";
 pub(crate) const SCHEMA_VERSION: u32 = 14;
 pub(crate) const COLLABORATION_MAX_ENVELOPE_BYTES: usize = 8 * 1024 * 1024;
-pub(crate) mod brief;
+pub mod brief;
 mod inventory;
 pub(crate) mod records;
 mod records_cli;
-pub(crate) mod room_status;
+pub mod room_status;
 pub(crate) mod signals;
 mod signals_cli;
 pub(crate) mod work;
 mod work_cli;
 pub use inventory::HELP as INVENTORY_HELP;
 pub(crate) mod collaboration;
-pub(crate) mod federation;
+pub mod federation;
 pub(crate) mod membership;
 fn read_config(root: &Path) -> Result<crate::Config, Error> {
     let config_path = if root == crate::host_platform::config_dir() {
@@ -216,7 +216,7 @@ pub fn bootstrap(root: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-pub(crate) fn open(root: &Path) -> Result<Connection, Error> {
+pub fn open(root: &Path) -> Result<Connection, Error> {
     open_with_flags(root, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
 }
 
@@ -1064,27 +1064,13 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             .collect::<Vec<_>>();
         return crate::factory_proposals::run_operator(config, &arguments).await;
     }
-    if arguments.first().is_some_and(|v| v == "mattermost") {
-        return crate::mattermost::run(config, &arguments[1..]).await;
-    }
     if arguments
         .first()
         .is_some_and(|command| command == "dispatch-trigger")
     {
         return crate::dispatch::request::run(config, &arguments[1..]).await;
     }
-    if arguments
-        .first()
-        .is_some_and(|v| matches!(v.as_str(), "send" | "chat" | "watch" | "history"))
-    {
-        return crate::coord_operator::run(config, arguments).await;
-    }
     let root = config.parent().ok_or("instance root is missing")?;
-    if let [kind, options @ ..] = arguments
-        && kind == "catch-up"
-    {
-        return crate::coord_operator::catch_up::run(config, options).await;
-    }
     if let [kind, options @ ..] = arguments
         && matches!(kind.as_str(), "status" | "state")
         && !options.is_empty()
@@ -1110,7 +1096,7 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
         )
         .await?;
         if json || crate::operator_output::json_requested() {
-            print!("{}", crate::coord_operator::signals::json_text(&state)?);
+            print!("{}", crate::operator_views::json_text(&state)?);
         } else if kind == "status" {
             print!("{}", room_status::summary(&state));
             let command = format!(
@@ -1162,16 +1148,6 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             return Ok(());
         }
         [kind, arguments @ ..] if kind == "inventory" => inventory::run(root, arguments)?,
-        [kind, options @ ..]
-            if kind == "brief" && (options.is_empty() || options == ["--help"]) =>
-        {
-            println!("{}", crate::coord_operator::BRIEF_HELP);
-            println!("{}", signals_cli::HELP);
-            return Ok(());
-        }
-        [kind, arguments @ ..] if kind == "brief" => {
-            crate::coord_operator::run_brief(root, arguments)?
-        }
         [kind, options @ ..] if kind == "start" => {
             let mut binary = None;
             let mut client = None;
@@ -1256,21 +1232,42 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             receipt
         }
         [help] if help == "--help" => {
-            println!("{LIFECYCLE_HELP}");
-            println!("{}", crate::coord_operator::HELP);
-            println!("{}", crate::coord_operator::BRIEF_HELP);
-            println!("{}", crate::coord_operator::catch_up::HELP);
-            println!("{}", room_status::HELP);
-            println!("{}", crate::factory_proposals::HELP);
-            println!("{}", crate::dispatch::request::HELP);
-            println!("{}", crate::mattermost::HELP);
-            println!("{}", federation::HELP);
+            print_help_with_cli("", "", "", "");
             return Ok(());
         }
         _ => return Err(crate::cli_spec::usage::COORD.into()),
     };
     crate::operator_output::coord(&result)?;
     Ok(())
+}
+
+pub fn signals_help() -> &'static str {
+    signals_cli::HELP
+}
+
+pub fn print_help_with_cli(
+    coord_help: &str,
+    brief_help: &str,
+    catch_up_help: &str,
+    mattermost_help: &str,
+) {
+    println!("{LIFECYCLE_HELP}");
+    if !coord_help.is_empty() {
+        println!("{coord_help}");
+    }
+    if !brief_help.is_empty() {
+        println!("{brief_help}");
+    }
+    if !catch_up_help.is_empty() {
+        println!("{catch_up_help}");
+    }
+    println!("{}", room_status::HELP);
+    println!("{}", crate::factory_proposals::HELP);
+    println!("{}", crate::dispatch::request::HELP);
+    if !mattermost_help.is_empty() {
+        println!("{mattermost_help}");
+    }
+    println!("{}", federation::HELP);
 }
 
 // Factory uses the same room and membership tables as all Coord callers.

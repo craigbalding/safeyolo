@@ -23,7 +23,7 @@ async fn retry_categories_backoff_cap_jitter_and_recovery_reset() {
     use recovery::{Failure, Kind, SyncStatus, retry_delay};
     use std::time::Duration;
     for status in [408, 429, 500, 502, 503, 599, 400, 401, 403, 404, 407] {
-        let error: Error = crate::native_client::RestStatusError {
+        let error: Error = safeyolo_proxy::native_client::RestStatusError {
             status,
             retry_after: Some(Duration::from_secs(90)),
         }
@@ -592,7 +592,7 @@ fn action_capability_correlations_expiry_and_pending_are_durable() {
     let config = configuration(root.path(), true);
     let mut state = State::open(&config).unwrap();
     let token = "a".repeat(43);
-    let hash = crate::coord_setup::sha256(token.as_bytes());
+    let hash = safeyolo_proxy::coord_setup::sha256(token.as_bytes());
     let key = "1".repeat(64);
     let msg = "msg-11111111111111111111111111111111";
     let post = "p".repeat(26);

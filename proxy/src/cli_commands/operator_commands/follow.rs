@@ -45,7 +45,7 @@ pub(super) async fn run(options: &Options) -> Result<(), Error> {
             render(&event)?
         };
         output.push('\n');
-        crate::credentials::wipe_json(&mut event);
+        safeyolo_proxy::credentials::wipe_json(&mut event);
         let (done, written) = tokio::sync::oneshot::channel();
         writer
             .send((output, done))

@@ -4186,6 +4186,7 @@ Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI
 
 Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client-macos](../.github/workflows/proxy-rust.yml) (conditional CI); [focused-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
 
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib signals::control_updates::tests::materialized_checks_and_challenges_keep_comments_and_large_integers -- --exact`](../proxy/src/signals/control_updates/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib signals::control_updates::tests::signed_native_update_rejects_tamper_wrong_publisher_and_unknown_primitive -- --exact`](../proxy/src/signals/control_updates/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib signals::control_updates::tests::receipt_does_not_adopt_automatic_revisions_are_coherent_and_withdrawal_does_not_oscillate -- --exact`](../proxy/src/signals/control_updates/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib signals::control_updates::tests::changed_scope_uses_one_existing_approval_and_rejected_content_retains_active -- --exact`](../proxy/src/signals/control_updates/tests.rs)

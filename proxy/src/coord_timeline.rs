@@ -7,7 +7,7 @@ use unicode_width::UnicodeWidthChar;
 
 mod compact;
 
-pub(crate) use safeyolo_coord_client::display_text::visible;
+pub use safeyolo_coord_client::display_text::visible;
 
 fn width() -> usize {
     let mut size: libc::winsize = unsafe { std::mem::zeroed() };
@@ -20,7 +20,7 @@ fn width() -> usize {
     }
 }
 
-pub(crate) fn chat_message(message: &Value) -> String {
+pub fn chat_message(message: &Value) -> String {
     let who = if message["sender_kind"] == "operator" {
         "operator"
     } else {
@@ -45,7 +45,7 @@ pub(crate) fn chat_message(message: &Value) -> String {
 }
 
 /// Keep inert text inside a gutter on every physical terminal line.
-pub(crate) fn text_block(text: &str) -> String {
+pub fn text_block(text: &str) -> String {
     let mut output = String::new();
     let limit = width();
     for line in visible(text).split('\n') {
@@ -564,7 +564,7 @@ fn redact_value(value: &Value) -> Value {
 }
 
 #[derive(Default)]
-pub(crate) struct Display {
+pub struct Display {
     pub raw: bool,
     pub json: bool,
     pub compact: bool,
@@ -576,7 +576,7 @@ pub(crate) struct Display {
     pub max_text: Option<usize>,
 }
 impl Display {
-    pub(crate) fn observation(&self, text: &str) -> String {
+    pub fn observation(&self, text: &str) -> String {
         let text = compact::clean(self, &format!("observation: {text}"), true);
         let rows = if std::io::stdout().is_terminal() {
             compact::wrapped_rows("", "=", &text, width() + 2)
@@ -588,7 +588,7 @@ impl Display {
             .collect()
     }
 
-    pub(crate) fn peer_message(&self, message: &Value) -> String {
+    pub fn peer_message(&self, message: &Value) -> String {
         let body = message["body"].as_str().unwrap_or_default();
         // Reuse the safe event summary. A peer's tool arguments and results
         // must not become plain room text or the selected worker's telemetry.
@@ -606,7 +606,7 @@ impl Display {
         ))
     }
 
-    pub(crate) fn message(&self, message: &Value) -> String {
+    pub fn message(&self, message: &Value) -> String {
         if self.json {
             return format!(
                 "{}\n",

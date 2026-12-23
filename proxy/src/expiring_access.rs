@@ -4,7 +4,7 @@ pub(crate) use grants::{extend_policy_grant, policy_grants};
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct ExpiringAccess {
+pub struct ExpiringAccess {
     pub id: String,
     pub revision: u64,
     pub kind: String,
@@ -21,14 +21,14 @@ pub(crate) struct ExpiringAccess {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Extension {
+pub struct Extension {
     pub previous: ExpiringAccess,
     pub current: ExpiringAccess,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Extend {
+pub struct Extend {
     pub id: String,
     pub revision: u64,
     pub add_seconds: u32,
@@ -37,18 +37,18 @@ pub(crate) struct Extend {
 
 /// Translate a monotonic remaining lifetime into whole Unix seconds for display.
 /// Owners still compare their own deadlines when applying an extension.
-pub(crate) fn display_expiry(wall_now: i64, remaining: f64) -> Option<i64> {
+pub fn display_expiry(wall_now: i64, remaining: f64) -> Option<i64> {
     (remaining > 0. && remaining < i64::MAX as f64)
         .then(|| wall_now.checked_add(remaining.ceil() as i64))
         .flatten()
 }
 
-pub(crate) fn expiry_revision(grant: &impl Serialize) -> u64 {
+pub fn expiry_revision(grant: &impl Serialize) -> u64 {
     let digest = crate::approvals::pending::digest(&serde_json::json!(grant));
     u64::from_str_radix(&digest[..16], 16).expect("grant digest is hexadecimal")
 }
 
-pub(crate) fn deadline_after(
+pub fn deadline_after(
     expires_at: time::OffsetDateTime,
     add_seconds: u32,
 ) -> crate::approvals::Result<time::OffsetDateTime> {

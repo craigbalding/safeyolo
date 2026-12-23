@@ -40,7 +40,7 @@ fn references(line: RecordLine, row: &Value) -> Vec<Value> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn read(
+pub fn read(
     paths: &[PathBuf],
     tails: Vec<super::super::LocalTail>,
     explicit: bool,

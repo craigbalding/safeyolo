@@ -460,7 +460,7 @@ pub async fn in_instance<T>(root: PathBuf, work: impl std::future::Future<Output
     INSTANCE_ROOT.scope(root, work).await
 }
 
-pub(crate) fn with_config<T>(path: PathBuf, work: impl FnOnce() -> T) -> T {
+pub fn with_config<T>(path: PathBuf, work: impl FnOnce() -> T) -> T {
     let root = path
         .parent()
         .unwrap_or(std::path::Path::new("."))
@@ -522,7 +522,7 @@ pub(crate) async fn lock_host_state_async(path: &std::path::Path) -> io::Result<
 
 use safeyolo_audit_log::host_state_lock;
 
-pub(crate) fn valid_agent_name(name: &str) -> bool {
+pub fn valid_agent_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     !bytes.is_empty()
         && bytes.len() <= 63
@@ -1330,7 +1330,7 @@ pub(crate) async fn guest_exec_available(name: &str) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) async fn open_guest_port(name: &str, port: u16) -> io::Result<BoxStream> {
+pub async fn open_guest_port(name: &str, port: u16) -> io::Result<BoxStream> {
     use tokio::net::UnixListener;
 
     if !valid_agent_name(name) || port == 0 {
@@ -1658,7 +1658,7 @@ pub(crate) async fn guest_exec_available(name: &str) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) async fn open_guest_port(name: &str, port: u16) -> io::Result<BoxStream> {
+pub async fn open_guest_port(name: &str, port: u16) -> io::Result<BoxStream> {
     if !valid_agent_name(name)
         || port == 0
         || crate::host_runs::observe(name).await["port_forward"] != true
@@ -2457,7 +2457,7 @@ fn guest_command_stdio(command: &mut Command, capture: bool, inherit_stdin: bool
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) async fn spawn_guest_command(
+pub async fn spawn_guest_command(
     name: &str,
     command: &str,
     inherit_stdin: bool,
@@ -2492,7 +2492,7 @@ pub(crate) async fn spawn_guest_command_with_output(
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) async fn guest_command_output(
+pub async fn guest_command_output(
     name: &str,
     command: &str,
     timeout: std::time::Duration,
@@ -2572,7 +2572,7 @@ pub(crate) async fn guest_exec_available(_name: &str) -> bool {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) async fn open_guest_port(_name: &str, _port: u16) -> io::Result<BoxStream> {
+pub async fn open_guest_port(_name: &str, _port: u16) -> io::Result<BoxStream> {
     Err(unavailable())
 }
 
@@ -2582,7 +2582,7 @@ pub(crate) async fn exec_guest_command(_name: &str, _command: &str) -> io::Resul
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub(crate) async fn spawn_guest_command(
+pub async fn spawn_guest_command(
     _name: &str,
     _command: &str,
     _inherit_stdin: bool,

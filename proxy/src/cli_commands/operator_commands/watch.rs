@@ -26,7 +26,7 @@ struct PendingRequests {
 }
 
 fn message(state: &str, fields: &[(&str, &str)]) -> String {
-    crate::cli_spec::template("watch", state, fields)
+    safeyolo_proxy::cli_spec::template("watch", state, fields)
 }
 
 fn destination(view: &Value) -> String {
@@ -125,7 +125,8 @@ impl PendingRequests {
                     .map(|view| text(&view["agent"]).chars().count())
                     .max()
                     .unwrap_or(0);
-                if crate::operator_actions::diagnostic_action(&view["action"]["action_id"]) {
+                if safeyolo_proxy::operator_actions::diagnostic_action(&view["action"]["action_id"])
+                {
                     writeln!(
                         output,
                         "  {number}  {agent:<width$}  {}",
@@ -167,10 +168,10 @@ fn choices(view: &Value) -> Vec<(&str, &str)> {
         .filter_map(|option| {
             let id = option["id"].as_str()?;
             let key = match id {
-                _ if available.len() == 1 => crate::cli_spec::watch_key("approve"),
-                "run" | "once" => crate::cli_spec::watch_key("approve"),
-                "persistent" | "remembered" => crate::cli_spec::watch_key("persistent"),
-                "session" => crate::cli_spec::watch_key("session"),
+                _ if available.len() == 1 => safeyolo_proxy::cli_spec::watch_key("approve"),
+                "run" | "once" => safeyolo_proxy::cli_spec::watch_key("approve"),
+                "persistent" | "remembered" => safeyolo_proxy::cli_spec::watch_key("persistent"),
+                "session" => safeyolo_proxy::cli_spec::watch_key("session"),
                 _ => return None,
             };
             Some((key, id))
@@ -783,23 +784,25 @@ pub(super) async fn run_scoped(
                         &[
                             (
                                 "instance",
-                                &crate::operator_output::path(config.parent().unwrap_or(config))
+                                &safeyolo_proxy::operator_output::path(
+                                    config.parent().unwrap_or(config)
+                                )
                             ),
                             ("cause", &safe(&error.to_string()))
                         ]
                     )
                 );
-                if crate::terminal_input::choice(
+                if safeyolo_proxy::terminal_input::choice(
                     &message("unavailable_prompt", &[]),
                     &[
-                        crate::cli_spec::watch_key("refresh"),
-                        crate::cli_spec::watch_key("quit"),
+                        safeyolo_proxy::cli_spec::watch_key("refresh"),
+                        safeyolo_proxy::cli_spec::watch_key("quit"),
                     ],
-                    Some(crate::cli_spec::watch_key("quit")),
+                    Some(safeyolo_proxy::cli_spec::watch_key("quit")),
                     "Choose r or q.",
                 )?
                 .as_deref()
-                    != Some(crate::cli_spec::watch_key("refresh"))
+                    != Some(safeyolo_proxy::cli_spec::watch_key("refresh"))
                 {
                     return Ok(());
                 }

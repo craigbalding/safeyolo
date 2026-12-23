@@ -7,7 +7,8 @@ mod admin_listener;
 pub mod admin_shield;
 pub mod agent_activity;
 pub mod agent_api;
-mod agent_watch;
+#[doc(hidden)]
+pub mod agent_watch;
 pub mod approvals;
 pub mod audit;
 mod circuit_runtime;
@@ -17,7 +18,8 @@ pub use safeyolo_operator_cli::cli_spec;
 mod client_observations;
 pub mod codex_package;
 pub use safeyolo_coord_client::coding_client;
-mod command_centre;
+#[doc(hidden)]
+pub mod command_centre;
 mod config;
 mod connection_events;
 mod connection_tasks;
@@ -25,11 +27,11 @@ pub mod contracts;
 pub use safeyolo_coord_client::coord_acp_attention;
 pub use safeyolo_coord_client::coord_claude_attention;
 pub use safeyolo_coord_client::coord_codex_attention;
-pub mod coord_operator;
 pub mod coord_rooms;
 pub use safeyolo_coord_client::coord_setup;
 pub mod coord_supervisor;
-mod coord_timeline;
+#[doc(hidden)]
+pub mod coord_timeline;
 pub use safeyolo_coord_client::coord_tools;
 pub mod credential_guard;
 mod credential_hmac;
@@ -38,9 +40,9 @@ pub mod credential_resolver;
 pub mod credential_source;
 mod credential_text;
 pub mod credentials;
-pub mod demo;
 pub(crate) mod desktop_diagnostics;
-pub(crate) mod desktop_present;
+#[doc(hidden)]
+pub mod desktop_present;
 mod desktop_preview;
 pub(crate) mod desktop_session;
 pub mod dispatch;
@@ -57,8 +59,10 @@ pub mod grants;
 pub mod guest_acquisition;
 pub mod guest_commands;
 pub use safeyolo_guest_archive::guest_oci;
-mod host_agents;
-mod host_boot;
+#[doc(hidden)]
+pub mod host_agents;
+#[doc(hidden)]
+pub mod host_boot;
 mod host_client_auth;
 pub mod host_commands;
 mod host_doctor;
@@ -66,10 +70,12 @@ mod host_events;
 pub mod host_execution;
 mod host_harness;
 mod host_launch;
-mod host_lifecycle;
+#[doc(hidden)]
+pub mod host_lifecycle;
 mod host_mounts;
 pub mod host_root;
-mod host_runs;
+#[doc(hidden)]
+pub mod host_runs;
 mod host_sudo;
 pub mod instance;
 pub mod lab;
@@ -78,9 +84,9 @@ pub mod linux_host;
 mod macos_mounts;
 #[cfg(any(target_os = "macos", test))]
 mod macos_share_warning;
-pub mod mattermost;
 pub mod observations;
 pub mod operator_output;
+pub mod operator_views;
 mod packet_capture;
 pub use safeyolo_operator_cli::terminal_input;
 pub mod tls_commands;
@@ -98,7 +104,8 @@ pub fn recover_guest_probe(
 mod heap_release;
 pub use safeyolo_inspection::host_names;
 pub mod host_package;
-mod host_platform;
+#[doc(hidden)]
+pub mod host_platform;
 mod http;
 pub use safeyolo_inspection::http_content;
 pub mod ignored_host_logger;
@@ -115,11 +122,13 @@ pub mod native_config;
 mod native_config_tests;
 pub mod network_guard;
 pub mod oauth;
-mod operator_actions;
-pub mod operator_commands;
-mod operator_events;
+#[doc(hidden)]
+pub mod operator_actions;
+#[doc(hidden)]
+pub mod operator_events;
 mod operator_stats;
-mod peer_support;
+#[doc(hidden)]
+pub mod peer_support;
 pub mod policy;
 pub mod policy_feeds;
 mod policy_runtime;
@@ -128,7 +137,8 @@ pub mod project;
 mod prompt_injection;
 mod provider_stream;
 use safeyolo_python_json as python_json;
-mod expiring_access;
+#[doc(hidden)]
+pub mod expiring_access;
 mod python_text;
 pub use safeyolo_coord_client::repo_map;
 mod request_headers;
@@ -142,7 +152,8 @@ pub mod signals;
 pub use safeyolo_coord_client::ssh_proxy;
 pub mod startup_timings;
 pub mod subscription_login;
-mod tailnet;
+#[doc(hidden)]
+pub mod tailnet;
 pub mod tasks;
 pub mod test_context;
 #[cfg(test)]
@@ -150,7 +161,8 @@ pub(crate) mod test_owned_endpoint;
 pub mod tls;
 mod tls_identity;
 pub use safeyolo_request_trace as trace;
-pub(crate) mod traffic_view;
+#[doc(hidden)]
+pub mod traffic_view;
 #[cfg(test)]
 mod traffic_view_runtime_tests;
 mod tunnels;
@@ -2962,6 +2974,16 @@ impl Proxy {
         let result = self.write_readiness();
         self.reap_listeners().await;
         result
+    }
+
+    #[doc(hidden)]
+    pub fn proxy_latency(&self) -> Arc<proxy_latency::ProxyLatency> {
+        self.runtime.read().unwrap().proxy_latency.clone()
+    }
+
+    #[doc(hidden)]
+    pub fn instance_id(&self) -> String {
+        self.runtime.read().unwrap().instance_id.clone()
     }
 
     pub async fn shutdown(mut self) {

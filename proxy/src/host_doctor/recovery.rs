@@ -503,7 +503,7 @@ pub(crate) async fn run(path: &Path, options: &[String]) -> Result<i32, Error> {
                     .as_str()
                     .is_some_and(|id| id.starts_with("coord."))
             {
-                println!("  {}", crate::operator_commands::publication_summary(item));
+                println!("  {}", crate::operator_views::publication_summary(item));
             }
             if let (Some(stage), Some(category)) =
                 (item["stage"].as_str(), item["category"].as_str())

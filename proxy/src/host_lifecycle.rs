@@ -87,7 +87,7 @@ fn supervisor_path(name: &str) -> PathBuf {
     agent_dir(name).join("home/.safeyolo-command-supervisor.json")
 }
 
-pub(crate) struct SetupLock {
+pub struct SetupLock {
     // Closing the last descriptor releases flock. An inherited descriptor
     // shares its lock with the workflow parent, so this process must not
     // explicitly unlock that parent's all-role setup barrier.
@@ -110,7 +110,7 @@ impl SetupLock {
         }
     }
 
-    pub(crate) fn acquire_in(
+    pub fn acquire_in(
         directory: &std::path::Path,
         deadline: Option<std::time::Instant>,
     ) -> Result<Self, Error> {
@@ -1428,7 +1428,7 @@ impl Inventory {
     }
 }
 
-pub(crate) async fn runtime(agent: &Agent) -> Result<Value, Error> {
+pub async fn runtime(agent: &Agent) -> Result<Value, Error> {
     Inventory::new().observe(agent).await
 }
 
@@ -1762,7 +1762,7 @@ pub(crate) async fn operate(operation: &str, agent_id: Option<&str>) -> Result<V
     }
 }
 
-pub(crate) async fn start(
+pub async fn start(
     agent: &Agent,
     operation: &str,
     setup_lock: Option<SetupLock>,
@@ -2166,12 +2166,12 @@ fn configured_guest_command(agent: &Agent, interactive: bool) -> Result<String, 
     }
 }
 
-pub(crate) fn current_instance_command() -> Result<String, Error> {
+pub fn current_instance_command() -> Result<String, Error> {
     instance_command(false)
 }
 
 /// Recovery instructions can outlive the invoking shell and its instance defaults.
-pub(crate) fn recovery_command() -> Result<String, Error> {
+pub fn recovery_command() -> Result<String, Error> {
     instance_command(true)
 }
 
@@ -2395,7 +2395,7 @@ pub(crate) async fn finish_interactive(
     }
 }
 
-pub(crate) use safeyolo_audit_log::shell_quote;
+pub use safeyolo_audit_log::shell_quote;
 
 fn tmux_session() -> Result<String, Error> {
     let session = crate::native_config::host_settings()?
@@ -2891,7 +2891,7 @@ async fn launch_script(
     write_json(&launch_path(&agent.name), &current)
 }
 
-pub(crate) async fn stop(agent: &Agent, setup_lock: Option<SetupLock>) -> Result<Value, Error> {
+pub async fn stop(agent: &Agent, setup_lock: Option<SetupLock>) -> Result<Value, Error> {
     stop_authorized(agent, setup_lock, &|| Ok(()), PolicySource::Saved).await
 }
 

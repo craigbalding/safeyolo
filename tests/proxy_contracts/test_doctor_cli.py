@@ -541,8 +541,19 @@ allowed_hosts=["credential.invalid","network.invalid"]
             assert wait_terminal_exit(process, master, bytearray(), timeout=5) in (0, 1)
 
         # Real, unrelated traffic evicts both decisions from the ordinary sample.
-        for _ in range(25):
+        before = json.loads(instance.cli("doctor").stdout)
+        audit_path = Path(checks(before)["Local logs"]["details"]["path"])
+        recent_bytes = before["audit"]["recent_bytes"]
+        baseline_bytes = audit_path.stat().st_size
+        for _ in range(1000):
             assert request(instance.paths["alice"], "http://credential.invalid:8123/unrelated")[0] == 200
+            if audit_path.stat().st_size - baseline_bytes > recent_bytes:
+                break
+        else:
+            raise AssertionError(
+                f"unrelated traffic did not grow {audit_path} past {recent_bytes} bytes "
+                f"(delta={audit_path.stat().st_size - baseline_bytes})"
+            )
         ordinary = json.loads(instance.cli("doctor").stdout)["audit"]
         assert ordinary["prefix_omitted"] and not ordinary["diagnoses"]
         dest = tmp_path / "429-capture"

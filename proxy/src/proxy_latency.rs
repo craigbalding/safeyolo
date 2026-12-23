@@ -192,13 +192,25 @@ pub struct ProxyLatency {
 }
 
 impl ProxyLatency {
+    #[doc(hidden)]
     #[inline]
-    pub(crate) fn record_pool_hit(&self) {
+    pub fn record_request_overhead_us(&self, us: u64) {
+        self.request_overhead.observe_us(us);
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    pub fn record_upstream_ttfb_us(&self, us: u64) {
+        self.upstream_ttfb.observe_us(us);
+    }
+
+    #[inline]
+    pub fn record_pool_hit(&self) {
         self.upstream_pool_hits.fetch_add(1, Ordering::Relaxed);
     }
 
     #[inline]
-    pub(crate) fn record_pool_miss(&self) {
+    pub fn record_pool_miss(&self) {
         self.upstream_pool_misses.fetch_add(1, Ordering::Relaxed);
     }
 

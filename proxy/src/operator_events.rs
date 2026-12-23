@@ -243,7 +243,7 @@ impl Subscription {
     }
 }
 
-pub(crate) fn refreshes_pending(event: &Value) -> bool {
+pub fn refreshes_pending(event: &Value) -> bool {
     event["type"] == "operator_state"
         || is_signal(event)
         || event["approval"]["required"] == true

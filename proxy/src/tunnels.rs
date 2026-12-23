@@ -20,9 +20,9 @@ use tokio::{
 
 use crate::Error;
 
-pub(crate) trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
+pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
-pub(crate) type BoxStream = Box<dyn Stream>;
+pub type BoxStream = Box<dyn Stream>;
 
 /// The production CLI already applies normalize_ignore_hosts before launch.
 /// This boundary accepts its canonical ASCII host or host:port output.
