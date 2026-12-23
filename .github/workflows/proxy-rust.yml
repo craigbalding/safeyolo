@@ -29,8 +29,10 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SAFEYOLO_BUILD_REVISION"
           git diff --exit-code HEAD
           test "$(uname -m)" = aarch64
-          rustup show active-toolchain
+          selected=$(rustup show active-toolchain | awk '{print $1}')
+          test "$selected" = 1.94.0-aarch64-unknown-linux-gnu
           cargo clippy --version
+          printf 'RUSTUP_TOOLCHAIN=%s\n' "$selected" >> "$GITHUB_ENV"
 
       - name: Restore the existing native dependency cache
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
