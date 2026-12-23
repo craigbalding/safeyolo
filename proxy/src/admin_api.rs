@@ -2674,8 +2674,15 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 })?;
                 let rendered =
                     crate::policy::restore_large_toml_integers(&current.to_string(), context);
-                let candidate = Policy::parse(&rendered, crate::policy::Format::Toml)
-                    .map_err(|error| crate::approvals::invalid(error.to_string()))?;
+                let candidate = Policy::native_source(
+                    &rendered,
+                    path,
+                    policy
+                        .and_then(Policy::gateway)
+                        .and_then(|gateway| gateway.registry()),
+                    crate::policy::current_time_ms(),
+                )
+                .map_err(|error| crate::approvals::invalid(error.to_string()))?;
                 Ok(candidate.baseline_permissions_count().unwrap_or(0))
             },
             |_| Ok(()),

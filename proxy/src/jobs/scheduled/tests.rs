@@ -28,6 +28,7 @@ fn config() -> Configuration {
 
 #[tokio::test]
 async fn schedule_commands_keep_readable_policy_and_refuse_invalid_writes() {
+    crate::operator_output::set_json_requested(true);
     let root = setup();
     let path = root.path().join("policy.toml");
     std::fs::write(&path, "# Operator policy\nbudget = 18446744073709551615\n\n# Job schedules\n[jobs]\nreport = { spec='job.json', schedule='@every 1s', paused=false }\n").unwrap();

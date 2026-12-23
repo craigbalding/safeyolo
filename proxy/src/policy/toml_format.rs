@@ -132,6 +132,9 @@ fn ensure_standard_table<'a>(table: &'a mut Table, key: &str) -> Result<(&'a mut
             unreachable!()
         };
         let mut promoted = inline.clone().into_table();
+        if let Some(suffix) = inline.decor().suffix() {
+            promoted.decor_mut().set_suffix(suffix.clone());
+        }
         promoted.set_dotted(false);
         promoted.set_implicit(false);
         if let Some(slot) = table.get_mut(key) {
@@ -256,6 +259,9 @@ fn update_table_entry(
                 unreachable!()
             };
             let mut promoted = existing.clone().into_table();
+            if let Some(suffix) = existing.decor().suffix() {
+                promoted.decor_mut().set_suffix(suffix.clone());
+            }
             promoted.set_dotted(false);
             promoted.set_implicit(false);
             merge_json_into_table(&mut promoted, object, false, context)?;
@@ -803,11 +809,32 @@ exports = { generation = 1, revision = "old", checks = ["export_guard"] }
     #[test]
     fn promoted_container_keeps_its_trailing_operator_comment() {
         let original = "agents = { worker = { agent_id = 'agt-123' } } # Agent explanation\n";
-        let (mut document, mut context) = crate::policy::parse_toml_for_edit(original).unwrap();
-        set_json_table_entry(&mut document, &["agents", "worker", "lifecycle"], &json!({"paused":true}), &mut context).unwrap();
-        let rendered = document.to_string();
-        assert_eq!(rendered.matches("# Agent explanation").count(), 1, "{rendered}");
-        assert_eq!(crate::policy::parse_toml_document(&rendered).unwrap(), json!({"agents":{"worker":{"agent_id":"agt-123","lifecycle":{"paused":true}}}}));
+        let expected =
+            json!({"agents":{"worker":{"agent_id":"agt-123","lifecycle":{"paused":true}}}});
+        for replace_document in [false, true] {
+            let (mut document, mut context) = crate::policy::parse_toml_for_edit(original).unwrap();
+            if replace_document {
+                merge_json_into_document(&mut document, &expected, &mut context).unwrap();
+            } else {
+                set_json_table_entry(
+                    &mut document,
+                    &["agents", "worker", "lifecycle"],
+                    &json!({"paused":true}),
+                    &mut context,
+                )
+                .unwrap();
+            }
+            let rendered = document.to_string();
+            assert_eq!(
+                rendered.matches("# Agent explanation").count(),
+                1,
+                "{rendered}"
+            );
+            assert_eq!(
+                crate::policy::parse_toml_document(&rendered).unwrap(),
+                expected
+            );
+        }
     }
 
     #[test]

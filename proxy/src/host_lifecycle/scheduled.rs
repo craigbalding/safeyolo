@@ -748,7 +748,8 @@ pub(crate) async fn command(
     operation: &str,
     file: Option<&str>,
 ) -> Result<Value, Error> {
-    let agents = crate::host_agents::list()?;
+    let path = crate::host_agents::policy_path()?;
+    let agents = crate::policy::Policy::from_native_path(&path)?.configured_agents()?;
     let agent = agents
         .iter()
         .find(|agent| agent.name == name)
@@ -778,7 +779,6 @@ pub(crate) async fn command(
     };
     let _setup =
         SetupLock::acquire_in_async(&host_platform::config_dir().join("agents").join(name)).await?;
-    let path = crate::host_agents::policy_path()?;
     let _policy = crate::approvals::lock_policy(&path)?;
     let (mut document, mut context) =
         crate::policy::parse_toml_for_edit(&std::fs::read_to_string(&path)?)?;
