@@ -9,11 +9,13 @@ permissions:
 jobs:
   affected-clippy:
     name: PR 2211 affected Clippy
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     env:
       SAFEYOLO_BUILD_REVISION: 1ec068a49d56f7008790c5b0b9c68448cadf07b1
       SAFEYOLO_CARGO_SPACE_POLL_SECONDS: "1"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - name: Check out the exact PR source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -26,6 +28,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$SAFEYOLO_BUILD_REVISION"
           git diff --exit-code HEAD
+          test "$(uname -m)" = aarch64
           rustup show active-toolchain
           cargo clippy --version
 
@@ -40,9 +43,14 @@ jobs:
           cache-bin: false
           save-if: false
 
-      - name: Lint the extracted host, archive and CLI crates
-        working-directory: proxy
+      - name: Lint the extracted host and CLI crates
         run: |
-          ../scripts/cargo_with_space.sh clippy --no-deps --release --locked \
-            -p safeyolo-host -p safeyolo-guest-archive -p safeyolo-cli-commands \
-            --features safeyolo-guest-archive/oci --all-targets -- -D warnings
+          scripts/cargo_with_space.sh clippy --no-deps -p safeyolo-host -p safeyolo-cli-commands \
+            --all-targets --manifest-path proxy/Cargo.toml --locked \
+            --target=aarch64-unknown-linux-gnu -- -D warnings
+
+      - name: Lint the extracted OCI archive crate
+        run: |
+          scripts/cargo_with_space.sh clippy --no-deps -p safeyolo-guest-archive --features oci \
+            --all-targets --manifest-path proxy/Cargo.toml --locked \
+            --target=aarch64-unknown-linux-gnu -- -D warnings
