@@ -883,4 +883,61 @@ mod tests {
         assert_eq!(second.as_ptr(), unsafe { content.as_ptr().add(6) });
         assert!(body.frame().await.is_none());
     }
+
+    #[tokio::test]
+    async fn interleaved_trailer_overflow_and_zero_limit_preserve_frame_order() {
+        let mut trailers = HeaderMap::new();
+        trailers.insert("x-mid", "1".parse().unwrap());
+        let source = Source::new([
+            data(b"ab"),
+            Ok(Frame::trailers(trailers)),
+            data(b"cd"),
+            data(b"ef"),
+        ]);
+        let Prepared {
+            mut body,
+            unvalidated_content,
+        } = prepare_limited(source, None, false, 4).await.unwrap();
+        assert!(
+            unvalidated_content.is_none(),
+            "overflowing frame must switch to streamed (no unvalidated_content)"
+        );
+        assert_eq!(
+            body.frame().await.unwrap().unwrap().into_data().unwrap(),
+            b"ab".as_slice()
+        );
+        assert_eq!(
+            body.frame()
+                .await
+                .unwrap()
+                .unwrap()
+                .into_trailers()
+                .unwrap()["x-mid"],
+            "1"
+        );
+        assert_eq!(
+            body.frame().await.unwrap().unwrap().into_data().unwrap(),
+            b"cd".as_slice()
+        );
+        assert_eq!(
+            body.frame().await.unwrap().unwrap().into_data().unwrap(),
+            b"ef".as_slice()
+        );
+        assert!(body.frame().await.is_none());
+
+        // limit == 0: empty body completes cleanly; non-empty body overflows without dropping data.
+        let empty = prepare_limited(Source::new([]), Some(0), false, 0)
+            .await
+            .unwrap();
+        assert!(empty.unvalidated_empty_body());
+
+        let non_empty = prepare_limited(Source::new([data(b"x")]), None, false, 0)
+            .await
+            .unwrap();
+        assert!(non_empty.unvalidated_content.is_none());
+        assert_eq!(
+            non_empty.body.collect().await.unwrap().to_bytes().as_ref(),
+            b"x"
+        );
+    }
 }

@@ -2511,3 +2511,61 @@ fn regex_set_prefilter_preserves_mixed_rule_order_and_verbose_or_lookaround_rule
         .unwrap_err();
     assert_eq!(err.kind, ErrorKind::ContentDecode);
 }
+
+#[test]
+fn python_upper_bounded_quantifier_rules_match_through_regex_set_prefilter() {
+    // Include >= 2 non-fancy rules in both body and url buckets so RegexSet
+    // prefiltering is definitely active.
+    let scanner = make_scanner(json!([
+        {"name": "unrelated-body", "pattern": "UNRELATED_CANARY", "scope": ["body"], "target": "request", "action": "log"},
+        {"name": "upper-only", "pattern": "fo{,2}bar", "scope": ["body"], "target": "request", "action": "block"},
+        {"name": "unbounded-comma", "pattern": "sk-[a-z]{,}TEST", "scope": ["body"], "target": "request", "action": "block", "case_sensitive": false},
+        {"name": "lazy-upper", "pattern": "pre.{,3}?END", "scope": ["body"], "target": "request", "action": "block"},
+        {"name": "unrelated-url", "pattern": "UNRELATED_URL", "scope": ["url"], "target": "request", "action": "log"},
+        {"name": "url-upper-only", "pattern": "tok_[0-9]{,2}_end", "scope": ["url"], "target": "request", "action": "block", "case_sensitive": false}
+    ]));
+
+    let d1 = scanner
+        .scan_http_request_bytes(
+            UrlInput::Text("/ok"),
+            &[(b"content-type", b"application/json")],
+            Some(b"prefix foobar suffix"),
+            block(),
+        )
+        .unwrap();
+    assert_eq!(d1.outcome, Outcome::MatchBlocked);
+    assert_eq!(d1.finding.unwrap().rule_name, "upper-only");
+
+    let d2 = scanner
+        .scan_http_request_bytes(
+            UrlInput::Text("/ok"),
+            &[(b"content-type", b"application/json")],
+            Some(b"SK-abcdeTest"),
+            block(),
+        )
+        .unwrap();
+    assert_eq!(d2.outcome, Outcome::MatchBlocked);
+    assert_eq!(d2.finding.unwrap().rule_name, "unbounded-comma");
+
+    let d3 = scanner
+        .scan_http_request_bytes(
+            UrlInput::Text("/ok"),
+            &[(b"content-type", b"application/json")],
+            Some(b"prexyEND"),
+            block(),
+        )
+        .unwrap();
+    assert_eq!(d3.outcome, Outcome::MatchBlocked);
+    assert_eq!(d3.finding.unwrap().rule_name, "lazy-upper");
+
+    let d4 = scanner
+        .scan_http_request_bytes(
+            UrlInput::Text("/v1?k=TOK__END"),
+            &[(b"content-type", b"application/json")],
+            Some(b"clean"),
+            block(),
+        )
+        .unwrap();
+    assert_eq!(d4.outcome, Outcome::MatchBlocked);
+    assert_eq!(d4.finding.unwrap().rule_name, "url-upper-only");
+}

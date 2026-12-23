@@ -52,7 +52,7 @@
 //! General HTTP matching errors return Error. The old HTTP hook propagated those
 //! exceptions; only URL inspection failures have a shipped unconditional block.
 
-use fancy_regex::{Regex, RegexBuilder, RegexInput};
+use fancy_regex::{Regex, RegexBuilder, RegexInput, RegexSet, RegexSetOptions};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
@@ -244,7 +244,7 @@ pub struct LoadReport {
 struct Rule {
     name: String,
     rule_id: String,
-    pattern: Regex,
+    pattern: Arc<Regex>,
     target: String,
     scopes: Vec<String>,
     action: String,
@@ -275,11 +275,13 @@ impl Rule {
 #[derive(Default)]
 struct ScopeBucket {
     rule_indices: Vec<usize>,
-    /// Sound single-pass prefilter for `regex`-compatible rules in this bucket.
-    /// Any positive match still verifies against `Rule.pattern` in original order.
-    regex_set: Option<regex::RegexSet>,
+    /// Sound single-pass prefilter built via `fancy_regex::RegexSet::from_regexes`
+    /// directly from the compiled `Arc<Regex>` instances (eliminating any
+    /// parser divergence). Any positive match still verifies against
+    /// `Rule.pattern` in original rule order.
+    regex_set: Option<RegexSet>,
     /// Rule indices in this bucket not covered by `regex_set` (lookaround,
-    /// backreferences, verbose flags, or oversized automata).
+    /// backreferences, conditionals, or when the multi-DFA build exceeds limits).
     non_set_indices: Vec<usize>,
     has_block_rule: bool,
 }
@@ -582,11 +584,11 @@ pub fn compile_python_pattern(
 fn compile_scanner_pattern(
     pattern: &str,
     insensitive: bool,
-) -> std::result::Result<(Regex, String, bool), PatternIssue> {
+) -> std::result::Result<(Arc<Regex>, bool), PatternIssue> {
     let adapted = crate::credential_text::source_pattern(pattern);
-    let (adapted, had_verbose) = python_pattern(&adapted, insensitive)?;
+    let (adapted, is_fancy) = python_pattern(&adapted, insensitive)?;
     let regex = compile_engine_pattern(&adapted, insensitive)?;
-    Ok((regex, adapted, had_verbose))
+    Ok((Arc::new(regex), is_fancy))
 }
 fn compile_engine_pattern(
     adapted: &str,
@@ -840,7 +842,7 @@ fn python_pattern(
         insensitive,
         verbose: false,
     };
-    let mut had_verbose = false;
+    let mut is_fancy = false;
     let mut groups: Vec<PatternGroup> = Vec::new();
     let mut captures = vec![false];
     let mut names: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
@@ -942,6 +944,7 @@ fn python_pattern(
                 continue;
             }
             if escape.is_ascii_digit() {
+                is_fancy = true;
                 let end = if chars.get(index + 2).is_some_and(char::is_ascii_digit) {
                     index + 3
                 } else {
@@ -981,6 +984,7 @@ fn python_pattern(
                 match escape {
                     'Z' => result.push_str(r"\z"),
                     'b' | 'B' => {
+                        is_fancy = true;
                         let word = if mode.ascii {
                             "(?-i:[A-Za-z0-9_])"
                         } else {
@@ -1071,7 +1075,6 @@ fn python_pattern(
                     }
                     if positive.contains('x') {
                         changed.verbose = true;
-                        had_verbose = true;
                     }
                     if negative.contains('x') {
                         changed.verbose = false;
@@ -1108,6 +1111,7 @@ fn python_pattern(
                     continue;
                 }
                 if chars.get(index + 1..index + 4) == Some(&['?', 'P', '=']) {
+                    is_fancy = true;
                     let end = (index + 4..chars.len())
                         .find(|&i| chars[i] == ')')
                         .ok_or(PatternIssue::Invalid)?;
@@ -1145,6 +1149,7 @@ fn python_pattern(
                     continue;
                 }
                 if chars.get(index + 1..index + 3) == Some(&['?', '(']) {
+                    is_fancy = true;
                     let end = (index + 3..chars.len())
                         .find(|&i| chars[i] == ')')
                         .ok_or(PatternIssue::Invalid)?;
@@ -1159,10 +1164,14 @@ fn python_pattern(
                     continue;
                 }
                 let width = if matches!(chars.get(index + 2), Some(':' | '=' | '!' | '>')) {
+                    if chars.get(index + 2) != Some(&':') {
+                        is_fancy = true;
+                    }
                     3
                 } else if chars.get(index + 2) == Some(&'<')
                     && matches!(chars.get(index + 3), Some('=' | '!'))
                 {
+                    is_fancy = true;
                     4
                 } else {
                     return Err(PatternIssue::Invalid);
@@ -1195,6 +1204,7 @@ fn python_pattern(
             lookbehind_start = group.lookbehind_start;
         }
         if ch == '$' {
+            is_fancy = true;
             result.push_str(r"(?:(?=\n\z)|$)");
         } else if mode.insensitive
             && (matches!(ch, 'I' | 'i' | 'İ' | 'ı')
@@ -1211,12 +1221,10 @@ fn python_pattern(
     if !groups.is_empty() {
         return Err(PatternIssue::Invalid);
     }
-    Ok((result, had_verbose))
+    Ok((result, is_fancy))
 }
 
-const REGEX_SET_SIZE_LIMIT: usize = 10 * 1024 * 1024;
-
-fn build_compiled_rules(rules: Vec<Rule>, metadata: &[(String, bool, bool)]) -> CompiledRules {
+fn build_compiled_rules(rules: Vec<Rule>, fancy_flags: &[bool]) -> CompiledRules {
     let mut buckets: [ScopeBucket; 6] = Default::default();
     let pairs = [
         (Direction::Request, "url"),
@@ -1228,7 +1236,7 @@ fn build_compiled_rules(rules: Vec<Rule>, metadata: &[(String, bool, bool)]) -> 
     ];
     for (slot, (direction, scope)) in pairs.into_iter().enumerate() {
         let mut rule_indices = Vec::new();
-        let mut set_candidates: Vec<(usize, String)> = Vec::new();
+        let mut set_candidates: Vec<usize> = Vec::new();
         let mut non_set_indices = Vec::new();
         let mut has_block_rule = false;
         for (index, rule) in rules.iter().enumerate() {
@@ -1237,39 +1245,29 @@ fn build_compiled_rules(rules: Vec<Rule>, metadata: &[(String, bool, bool)]) -> 
             }
             rule_indices.push(index);
             has_block_rule |= rule.action == "block";
-            let (adapted, insensitive, had_verbose) = &metadata[index];
-            if *had_verbose {
+            if fancy_flags[index] {
                 non_set_indices.push(index);
-                continue;
-            }
-            let expr = if *insensitive {
-                format!("(?i:{adapted})")
             } else {
-                adapted.clone()
-            };
-            if regex::RegexBuilder::new(&expr)
-                .size_limit(REGEX_SET_SIZE_LIMIT)
-                .build()
-                .is_ok()
-            {
-                set_candidates.push((index, expr));
-            } else {
-                non_set_indices.push(index);
+                set_candidates.push(index);
             }
         }
-        let regex_set = if !set_candidates.is_empty() {
-            match regex::RegexSetBuilder::new(set_candidates.iter().map(|(_, expr)| expr.as_str()))
-                .size_limit(REGEX_SET_SIZE_LIMIT)
-                .build()
-            {
+        let regex_set = if set_candidates.len() >= 2 {
+            match RegexSet::from_regexes(
+                set_candidates
+                    .iter()
+                    .map(|&idx| Arc::clone(&rules[idx].pattern)),
+                RegexSetOptions::new(),
+            ) {
                 Ok(set) => Some(set),
                 Err(_) => {
-                    non_set_indices.extend(set_candidates.into_iter().map(|(idx, _)| idx));
+                    non_set_indices.extend(set_candidates);
                     non_set_indices.sort_unstable();
                     None
                 }
             }
         } else {
+            non_set_indices.extend(set_candidates);
+            non_set_indices.sort_unstable();
             None
         };
         buckets[slot] = ScopeBucket {
@@ -1280,6 +1278,30 @@ fn build_compiled_rules(rules: Vec<Rule>, metadata: &[(String, bool, bool)]) -> 
         };
     }
     CompiledRules { rules, buckets }
+}
+
+fn prefilter_matched(set: &RegexSet, text: &str, cancel: Option<&AtomicBool>) -> Result<bool> {
+    check_cancelled(cancel)?;
+    let input = RegexInput::new(text);
+    let input = match cancel {
+        Some(flag) => input.with_cancel_flag(flag),
+        None => input,
+    };
+    match set.find_input(input) {
+        Ok(matched) => {
+            check_cancelled(cancel)?;
+            Ok(matched.is_some())
+        }
+        Err(fancy_regex::Error::RuntimeError(fancy_regex::RuntimeError::Cancelled)) => {
+            Err(error(ErrorKind::Cancelled, None))
+        }
+        // Fall back to the per-rule loop on any other runtime error so the
+        // exact failing rule index is reported.
+        Err(_) => {
+            check_cancelled(cancel)?;
+            Ok(true)
+        }
+    }
 }
 
 fn compile_rules(sensor: &Value) -> Result<(CompiledRules, LoadReport)> {
@@ -1331,7 +1353,7 @@ fn compile_rules(sensor: &Value) -> Result<(CompiledRules, LoadReport)> {
         );
     }
     let mut rules = Vec::new();
-    let mut metadata = Vec::new();
+    let mut fancy_flags = Vec::new();
     for (index, config) in configs.iter().enumerate() {
         let config = config
             .as_object()
@@ -1408,7 +1430,7 @@ fn compile_rules(sensor: &Value) -> Result<(CompiledRules, LoadReport)> {
             .unwrap_or("medium")
             .to_owned();
         let insensitive = !config.get("case_sensitive").map(truthy).unwrap_or(true);
-        let (compiled, adapted, had_verbose) = match compile_scanner_pattern(pattern, insensitive) {
+        let (compiled, is_fancy) = match compile_scanner_pattern(pattern, insensitive) {
             Ok(compiled) => compiled,
             Err(PatternIssue::Invalid) => {
                 skipped.push(SkippedRule {
@@ -1434,14 +1456,14 @@ fn compile_rules(sensor: &Value) -> Result<(CompiledRules, LoadReport)> {
             action,
             severity,
         });
-        metadata.push((adapted, insensitive, had_verbose));
+        fancy_flags.push(is_fancy);
     }
     let report = LoadReport {
         rules_total: rules.len(),
         skipped,
         compatibility_gaps: compatibility_gaps().to_vec(),
     };
-    let compiled = build_compiled_rules(rules, &metadata);
+    let compiled = build_compiled_rules(rules, &fancy_flags);
     Ok((compiled, report))
 }
 
@@ -1657,7 +1679,7 @@ impl Scanner {
         let mut findings = Vec::new();
         if let Some(bucket) = compiled.bucket(Direction::Request, "body") {
             let candidates = match &bucket.regex_set {
-                Some(set) if !set.is_match(text) => &bucket.non_set_indices,
+                Some(set) if !prefilter_matched(set, text, None)? => &bucket.non_set_indices,
                 _ => &bucket.rule_indices,
             };
             for &index in candidates {
@@ -1792,26 +1814,10 @@ impl Scanner {
             if distinct != 0 {
                 self.count_cancellable(distinct, 0, 0, cancel)?;
             }
-            check_cancelled(cancel)?;
-            let Some(body) = body.filter(|body| !body.is_empty()) else {
-                return Ok(Decision::plain(Outcome::NoMatch));
-            };
-            let encoding = combined_raw_header(headers, b"content-encoding");
-            let raw_ct = combined_raw_header(headers, b"content-type");
-            let ct_owned;
-            let content_type = if raw_ct.is_empty() {
-                None
-            } else if let Ok(text) = std::str::from_utf8(raw_ct.as_ref()) {
-                Some(text)
-            } else {
-                ct_owned = crate::credential_text::source_text(raw_ct.as_ref());
-                Some(ct_owned.as_str())
-            };
-            return self.scan_http_body_decoded(
+            return self.scan_http_body_raw_headers(
                 &compiled,
                 Direction::Request,
-                encoding.as_ref(),
-                content_type,
+                headers,
                 body,
                 options,
                 cancel,
@@ -1888,26 +1894,10 @@ impl Scanner {
             if distinct != 0 {
                 self.count_cancellable(distinct, 0, 0, cancel)?;
             }
-            check_cancelled(cancel)?;
-            let Some(body) = body.filter(|body| !body.is_empty()) else {
-                return Ok(Decision::plain(Outcome::NoMatch));
-            };
-            let encoding = combined_raw_header(headers, b"content-encoding");
-            let raw_ct = combined_raw_header(headers, b"content-type");
-            let ct_owned;
-            let content_type = if raw_ct.is_empty() {
-                None
-            } else if let Ok(text) = std::str::from_utf8(raw_ct.as_ref()) {
-                Some(text)
-            } else {
-                ct_owned = crate::credential_text::source_text(raw_ct.as_ref());
-                Some(ct_owned.as_str())
-            };
-            return self.scan_http_body_decoded(
+            return self.scan_http_body_raw_headers(
                 &compiled,
                 Direction::Response,
-                encoding.as_ref(),
-                content_type,
+                headers,
                 body,
                 options,
                 cancel,
@@ -1944,6 +1934,44 @@ impl Scanner {
         )?;
         check_cancelled(cancel)?;
         Ok(decision)
+    }
+
+    fn scan_http_body_raw_headers(
+        &self,
+        compiled: &CompiledRules,
+        direction: Direction,
+        headers: &[(&[u8], &[u8])],
+        body: Option<&[u8]>,
+        options: Options,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Decision> {
+        check_cancelled(cancel)?;
+        let Some(body) = body.filter(|body| !body.is_empty()) else {
+            return Ok(Decision::plain(Outcome::NoMatch));
+        };
+        if !compiled.has_scope(direction, "body") {
+            return Ok(Decision::plain(Outcome::NoMatch));
+        }
+        let encoding = combined_raw_header(headers, b"content-encoding");
+        let raw_ct = combined_raw_header(headers, b"content-type");
+        let ct_owned;
+        let content_type = if raw_ct.is_empty() {
+            None
+        } else if let Ok(text) = std::str::from_utf8(raw_ct.as_ref()) {
+            Some(text)
+        } else {
+            ct_owned = crate::credential_text::source_text(raw_ct.as_ref());
+            Some(ct_owned.as_str())
+        };
+        self.scan_http_body_decoded(
+            compiled,
+            direction,
+            encoding.as_ref(),
+            content_type,
+            body,
+            options,
+            cancel,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2029,10 +2057,7 @@ impl Scanner {
             return Ok(None);
         }
         let candidates = if let Some(set) = &bucket.regex_set {
-            check_cancelled(cancel)?;
-            let matched = set.is_match(text);
-            check_cancelled(cancel)?;
-            if matched {
+            if prefilter_matched(set, text, cancel)? {
                 &bucket.rule_indices
             } else {
                 &bucket.non_set_indices
@@ -2077,9 +2102,8 @@ impl Scanner {
             return Ok(None);
         };
         let candidates = if let Some(set) = &bucket.regex_set {
-            check_cancelled(cancel)?;
-            let matched = set.is_match(&text.raw) || set.is_match(&text.decoded);
-            check_cancelled(cancel)?;
+            let matched = prefilter_matched(set, &text.raw, cancel)?
+                || prefilter_matched(set, &text.decoded, cancel)?;
             if matched {
                 &bucket.rule_indices
             } else {

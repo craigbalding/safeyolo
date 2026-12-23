@@ -1,6 +1,8 @@
 //! Bounded lexical evidence from content the HTTP completion owners already have.
 //! No decoding, body storage or policy decision.
 
+use std::sync::LazyLock;
+
 use hyper::{HeaderMap, header};
 use ring::digest::{SHA256, digest};
 use zeroize::Zeroizing;
@@ -155,8 +157,6 @@ struct Findings {
 fn word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || !byte.is_ascii()
 }
-
-use std::sync::LazyLock;
 
 static PROMPT_PREFILTER: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
     let mut parts = Vec::new();

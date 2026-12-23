@@ -45,7 +45,7 @@ fn encode_source_char(output: &mut String, value: char) {
 /// character or lossy fallback is introduced.
 pub fn source_text(bytes: &[u8]) -> String {
     if bytes.is_ascii() {
-        // SAFETY: ASCII is valid UTF-8 and contains no bridge-private scalars.
+        // ASCII is valid UTF-8 and contains no bridge-private scalars.
         return str::from_utf8(bytes)
             .expect("ASCII is valid UTF-8")
             .to_owned();
