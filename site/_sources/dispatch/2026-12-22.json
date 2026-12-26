@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-22",
+    "end": "2026-12-22"
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Choose how the agent works",
+          "title": "Review network and content rules before first launch",
+          "body": "A fresh interactive agent launch now offers network and content choices before creating the first agent. Operators can choose a maintained threat list, approved development destinations or unrestricted destinations. Existing custom rules keep their normal precedence. Content choices are separate: selected secret patterns can block traffic, while personal-information patterns log matches without blocking disclosure. The review shows the proposed policy before Apply; preview and cancellation leave policy unchanged. With the proxy stopped, setup saves validated policy and reports live activation as unverified. First launch checks activation before starting the new agent. Existing agents and supplied policies are retained. The change does not configure protective Domain Name System (DNS) filtering, and an unlisted destination is not necessarily safe.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "First-use policy choices",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1813"
+            },
+            {
+              "kind": "document",
+              "label": "Choices, activation and limits",
+              "url": "https://github.com/craigbalding/safeyolo/blob/2b70c0639cc325340febe4b2100d3e204745f00d/docs/policy-setup.md"
+            }
+          ]
+        },
+        {
+          "theme": "Choose how the agent works",
+          "title": "Save a coding-client version and roll back explicitly",
+          "body": "Operators can save an exact Codex, Claude Code or Pi version for one agent. The bundled harness-version command shows installed and selected versions, identifies the selection source and checks available releases on request. Selection checks the package before saving the choice; the next launch uses that choice. Rollback names an exact older release, and default restores the reviewed default. Sessions, authentication and settings stay in their current locations. Launch does not search for a newer release. Package checks do not establish provider readiness or qualify a version for supervised work. The merged source does not upgrade running workers; broader Pi and recovery qualification remains open.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Persistent client version selection",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2155"
+            },
+            {
+              "kind": "document",
+              "label": "Version selection and recovery",
+              "url": "https://github.com/craigbalding/safeyolo/blob/2b70c0639cc325340febe4b2100d3e204745f00d/contrib/HOST_SCRIPT_GUIDE.md"
+            }
+          ]
+        },
+        {
+          "theme": "Delegate a narrower GitHub action",
+          "title": "Grant retries of failed workflow jobs in one repository",
+          "body": "The new rerun_failed_actions capability lets an operator bind a caller to one GitHub repository and permit retries of failed jobs in an existing workflow run. The separate capability leaves read-only access unchanged. It permits optional debug logging, but excludes full-run retries, workflow dispatch, cancellation and artifact deletion. Adoption needs the operator binding and the provider’s Actions read/write permission. Controlled-origin tests checked allowed requests and refusals without retrying a real GitHub job. This is scoped request-enforcement evidence, not proof of installed access.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Repository-bound failed-job retries",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2186"
+            },
+            {
+              "kind": "document",
+              "label": "Capability and provider scope",
+              "url": "https://github.com/craigbalding/safeyolo/blob/2b70c0639cc325340febe4b2100d3e204745f00d/docs/factories/backlog-native/github-access.md"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
