@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "weekly",
+    "start": "2026-12-14",
+    "end": "2026-12-20"
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Preserve running work",
+          "title": "Recover a stalled proxy while sandboxes keep running",
+          "body": "Operators can diagnose a stalled agent request and save private evidence before confirming a proxy restart. Recovery preserves agent sandboxes and the managed message broker. If graceful shutdown times out, killing the verified proxy needs separate confirmation. Linux host and terminal tests cover capture, cancellation, stale inputs and recovery. Those fixtures do not establish recovery of a live coding client or the complete macOS journey.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Proxy diagnosis and recovery",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2024"
+            }
+          ]
+        },
+        {
+          "theme": "Preserve running work",
+          "title": "Repair a desktop connection on its healthy display",
+          "body": "When the display remains healthy, SafeYOLO can repair a failed VNC server or preview bridge and reuse that display. Re-sharing an existing preview also attempts repair. Failed setup preserves the existing application session. Tests with real display servers retained application identities during the exercised repairs. Creating a new display does not restore earlier applications, and the original display-server crash remains unexplained.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Desktop connection recovery",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2063"
+            }
+          ]
+        },
+        {
+          "theme": "Make policy activation coherent",
+          "title": "Apply permission and schedule changes at activation",
+          "body": "Approval authority and scheduled worker activity now use successfully activated policy. Saving an edit alone does not change those live settings. If activation fails, the previous permissions and schedules remain active, including permissions a rejected edit tried to remove. Correct the edit and verify successful activation to apply that removal. Approval and scheduler tests cover the changed consumers; the scheduler witness did not establish a successful guest launch or a live-backend stop. These merges do not establish an installed upgrade or completion of every policy consumer.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Activated approval authority",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2126"
+            },
+            {
+              "kind": "pr",
+              "label": "Activated schedules",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2146"
+            }
+          ]
+        },
+        {
+          "theme": "Make policy activation coherent",
+          "title": "Recover from repeated watcher errors without continuous retries",
+          "body": "The policy watcher reuses activated dependency information and spaces reconciliation retries after failures. Tests kept the previous policy active and errors visible through repeated failures, then verified recovery after access returned. Time-driven feed updates continued. This focused evidence does not establish a measured startup improvement.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Watcher reconciliation recovery",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2143"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
