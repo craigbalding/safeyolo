@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-11",
+    "end": "2026-12-11"
+  },
+  "definitions": {},
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Build what the change needs",
+          "title": "Give website validation its own build",
+          "body": "SafeYOLO is reducing the time a small change spends waiting for continuous integration (CI). A website edit exposed an expensive dependency: checking public pages first compiled the full native command-line application. The merged replacement builds a small site tool from the existing Dispatch validator and command-reference renderer. Generated content, links, metadata, credential hygiene and publication scope still get checked. The complete Jekyll site build and protected deployment remain. A local boundary probe showed that a Dispatch source edit rebuilt only the Dispatch component and site executable. It excluded the proxy and its runtime dependencies. The hosted publication check also passed: the tool build took 15 seconds. The earlier website-only sample spent 1 minute 46 seconds building the full application. Those runs changed different inputs, so they do not establish a matched speedup. They do show a useful boundary: publication can validate its actual content without building the whole product.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Merged site-tool extraction and evidence limits",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1962"
+            },
+            {
+              "kind": "runtime",
+              "label": "Passing hosted publication check",
+              "url": "https://github.com/craigbalding/safeyolo/actions/runs/48513577417"
+            }
+          ]
+        },
+        {
+          "theme": "Build what the change needs",
+          "title": "Make diagnostic archives an explicit choice",
+          "body": "A second merged change removes development debug-runtime builds and uploads from routine pushes. Operators can still request those archives in a full manual native-contract run. One earlier macOS job spent 2 minutes 46 seconds building and staging the debug runtime, then five seconds uploading 49 MB. That is the observed old cost, not a measured saving after the merge. Production packaging keeps its existing path.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Merged manual diagnostic-runtime selection",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1975"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "worth_knowing",
+      "items": [
+        {
+          "title": "Skipped work still needs a truthful required result",
+          "body": "Removing CI work exposed a separate integration problem. Skipping entire matrix jobs changed the check names reported to GitHub. A merged correction admits the existing jobs so their required names remain stable, while guards keep heavy setup and tests conditional on the affected change. The guards still fail when selection fails or returns invalid data. Faster checks must preserve the result that branch protection actually consumes.",
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Required check-name correction and failure controls",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1969"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
