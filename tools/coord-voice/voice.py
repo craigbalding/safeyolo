@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import collections
 import contextlib
 import ipaddress
 import json
@@ -33,10 +34,20 @@ except ImportError:
 LOG = logging.getLogger("coord-voice")
 TAILNETS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 MAX_REQUEST = 24 * 1024
-LEASE = 24
+LEASE = 300
 RECORD_RATE = 16000
 PLAY_RATE = 48000
 FRAME = 960
+
+# Continuous hands-free endpointing parameters (16 kHz mono PCM).
+VAD_SPEECH_RMS = 0.018
+VAD_SILENCE_RMS = 0.010
+VAD_ONSET_SECONDS = 0.18
+VAD_SILENCE_SECONDS = 0.90
+VAD_MIN_SPEECH_SECONDS = 0.30
+VAD_MAX_UTTERANCE_SECONDS = 45.0
+VAD_PREROLL_CHUNKS = 20
+VAD_POST_TTS_GUARD_SECONDS = 0.45
 
 
 def tailnet_address(value):
@@ -171,6 +182,16 @@ class Call:
         self.speech_parts = []
         self.transcribing = False
         self.speaking = False
+        self.stop_requested = False
+        self.handsfree = False
+        self.muted = False
+        self.mute_vad_until = 0.0
+        self.preroll = collections.deque(maxlen=VAD_PREROLL_CHUNKS)
+        self.vad_active = False
+        self.vad_speech_seconds = 0.0
+        self.vad_onset_seconds = 0.0
+        self.vad_silence_seconds = 0.0
+        self.vad_total_seconds = 0.0
         self.tasks = set()
         self.updated = time.monotonic()
         self.peer.on("track", self.on_track)
@@ -196,6 +217,14 @@ class Call:
         if self.channel is not None and self.channel.readyState == "open":
             self.channel.send(json.dumps(dict(type=kind, **properties)))
 
+    def _reset_vad(self):
+        self.vad_active = False
+        self.vad_speech_seconds = 0.0
+        self.vad_onset_seconds = 0.0
+        self.vad_silence_seconds = 0.0
+        self.vad_total_seconds = 0.0
+        self.preroll.clear()
+
     def receive(self, message):
         if not isinstance(message, str) or len(message) > 4000:
             return
@@ -206,21 +235,35 @@ class Call:
         if not isinstance(event, dict):
             return
         kind = event.get("type")
-        if kind == "begin":
+        if kind == "handsfree":
+            enabled = bool(event.get("enabled"))
+            self.handsfree = enabled
+            self.discard_recording()
+            self._reset_vad()
+            self.send("handsfree_state", enabled=self.handsfree, muted=self.muted)
+        elif kind == "mute":
+            self.muted = bool(event.get("muted"))
+            if self.muted and self.vad_active:
+                self.discard_recording()
+                self._reset_vad()
+            self.send("handsfree_state", enabled=self.handsfree, muted=self.muted)
+        elif kind == "begin":
             if self.audio is None and not self.transcribing and not self.speaking:
+                self._reset_vad()
                 try:
                     self.audio = tempfile.TemporaryFile()
                 except OSError:
                     self.send("error", message="The host could not start the recording.")
                 else:
-                    self.send("recording")
+                    self.send("recording", auto=False)
             else:
                 self.send("error", message="Wait for the current voice action to finish.")
         elif kind == "finish" and self.audio is not None and not self.transcribing:
             self.transcribing = True
-            self.launch(self.finish())
+            self.launch(self.finish(auto=False))
         elif kind == "cancel":
             self.discard_recording()
+            self._reset_vad()
         elif kind == "stop_speaking":
             self.stop_requested = True
             self.output.audio = b""
@@ -244,40 +287,113 @@ class Call:
         if audio is not None:
             audio.close()
 
+    def _feed_vad(self, chunk: bytes):
+        if not self.handsfree or self.muted or self.transcribing or self.speaking:
+            self.preroll.clear()
+            return
+        if time.monotonic() < self.mute_vad_until:
+            self.preroll.clear()
+            return
+        if not chunk:
+            return
+        samples = np.frombuffer(chunk, dtype=np.int16).astype(np.float32) / 32768.0
+        if not samples.size:
+            return
+        rms = float(np.sqrt(np.mean(samples * samples)))
+        dt = samples.size / float(RECORD_RATE)
+
+        if not self.vad_active:
+            self.preroll.append(chunk)
+            if rms >= VAD_SPEECH_RMS:
+                self.vad_onset_seconds += dt
+                if self.vad_onset_seconds >= VAD_ONSET_SECONDS:
+                    try:
+                        self.audio = tempfile.TemporaryFile()
+                        for pre in self.preroll:
+                            self.audio.write(pre)
+                    except OSError:
+                        self.discard_recording()
+                        self._reset_vad()
+                        self.send("error", message="The host could not buffer hands-free audio.")
+                        return
+                    self.preroll.clear()
+                    self.vad_active = True
+                    self.vad_speech_seconds = self.vad_onset_seconds
+                    self.vad_silence_seconds = 0.0
+                    self.vad_total_seconds = self.vad_onset_seconds
+                    self.send("recording", auto=True)
+            else:
+                self.vad_onset_seconds = 0.0
+            return
+
+        # Currently buffering a hands-free utterance.
+        if self.audio is None:
+            self._reset_vad()
+            return
+        try:
+            self.audio.write(chunk)
+        except OSError:
+            self.discard_recording()
+            self._reset_vad()
+            self.send("error", message="The host ran out of space for this recording.")
+            return
+        self.vad_total_seconds += dt
+        if rms >= VAD_SILENCE_RMS:
+            self.vad_speech_seconds += dt
+            self.vad_silence_seconds = 0.0
+        else:
+            self.vad_silence_seconds += dt
+
+        if self.vad_silence_seconds >= VAD_SILENCE_SECONDS or self.vad_total_seconds >= VAD_MAX_UTTERANCE_SECONDS:
+            enough_speech = self.vad_speech_seconds >= VAD_MIN_SPEECH_SECONDS
+            self._reset_vad()
+            if enough_speech:
+                self.transcribing = True
+                self.send("transcribing", auto=True)
+                self.launch(self.finish(auto=True))
+            else:
+                self.discard_recording()
+                self.send("handsfree_state", enabled=self.handsfree, muted=self.muted)
+
     async def consume(self, track):
         resample = av.AudioResampler(format="s16", layout="mono", rate=RECORD_RATE)
         with contextlib.suppress(MediaStreamError):
             while True:
                 frame = await track.recv()
-                if self.audio is None:
+                if self.audio is None and not self.handsfree:
                     continue
-                try:
-                    for sample in resample.resample(frame):
-                        self.audio.write(bytes(sample.planes[0])[:sample.samples * 2])
-                except OSError:
-                    self.discard_recording()
-                    self.send("error", message="The host ran out of space for this recording.")
+                for sample in resample.resample(frame):
+                    chunk = bytes(sample.planes[0])[:sample.samples * 2]
+                    if self.handsfree and (self.vad_active or self.audio is None):
+                        self._feed_vad(chunk)
+                    elif self.audio is not None:
+                        try:
+                            self.audio.write(chunk)
+                        except OSError:
+                            self.discard_recording()
+                            self.send("error", message="The host ran out of space for this recording.")
 
-    async def finish(self):
+    async def finish(self, *, auto=False):
         try:
-            # RTP audio and the control message use separate channels.
-            await asyncio.sleep(0.20)
+            if not auto:
+                # RTP audio and the control message use separate channels.
+                await asyncio.sleep(0.20)
             audio, self.audio = self.audio, None
             if audio is None:
-                self.send("transcript", text="")
+                self.send("transcript", text="", auto=auto)
                 return
             with audio:
                 audio.seek(0)
                 samples = np.fromfile(audio, dtype=np.int16)
             if not samples.size:
-                self.send("transcript", text="")
+                self.send("transcript", text="", auto=auto)
                 return
             async with self.models.recognition:
                 text = await asyncio.to_thread(self.models.transcribe, samples)
             while len(text) > 4000:
-                self.send("transcript_part", text=text[:4000])
+                self.send("transcript_part", text=text[:4000], auto=auto)
                 text = text[4000:]
-            self.send("transcript", text=text)
+            self.send("transcript", text=text, auto=auto)
         except Exception:
             LOG.exception("The host could not transcribe the recording")
             self.send("error", message="The host could not transcribe this recording.")
@@ -309,6 +425,7 @@ class Call:
         finally:
             self.output.audio = b""
             self.speaking = False
+            self.mute_vad_until = time.monotonic() + VAD_POST_TTS_GUARD_SECONDS
             self.send("spoken")
 
     async def answer(self, sdp):
@@ -325,6 +442,7 @@ class Call:
 
     async def close(self):
         self.discard_recording()
+        self._reset_vad()
         self.output.stop()
         active = list(self.tasks)
         for task in active:

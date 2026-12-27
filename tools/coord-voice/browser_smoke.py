@@ -109,6 +109,7 @@ async def exercise(models_dir, temporary):
 
             await page.route("http://127.0.0.1:8900/coord-chat/**", handle)
             await page.goto("http://127.0.0.1:8900/coord-chat/?room=build")
+            await page.get_by_role("tab", name="Work").click()
             await expect(page.get_by_role("button", name="Review first · done")).to_be_visible()
             # Select the first Work after the server changes ordering. The old
             # displayed callback must still bind the first Work, not position 1.
@@ -144,7 +145,7 @@ async def exercise(models_dir, temporary):
             await expect(page.locator("#status")).to_have_text("Recorded Work work-a · Version 4")
             assert requests[-1]["intent"]["member"]["id"] == "agent-bob"
             assert requests[-1]["intent"]["confirm_version"] == requests[-1]["intent"]["work"]["version"] == 3
-            await page.get_by_text("Room chat and voice").click()
+            await page.get_by_role("tab", name="Chat & voice").click()
             await page.get_by_role("button", name="Load earlier messages").click()
             await expect(page.get_by_text("Earlier message", exact=True)).to_be_visible()
             assert await page.locator("#messages p").all_text_contents() == ["Earlier message", "Most recent message"]
@@ -162,6 +163,7 @@ async def exercise(models_dir, temporary):
             await page.get_by_role("button", name="Send message").click()
             await expect(page.locator("#message-text")).to_have_value("")
             assert messages[-1]["text"] == long_message
+            await page.locator("#voice-mode").select_option("ptt")
             await page.get_by_role("button", name="Connect voice").click()
             try:
                 await expect(page.get_by_role("button", name="Hold to talk")).to_be_enabled(timeout=20000)
@@ -187,6 +189,7 @@ async def exercise(models_dir, temporary):
             before = len(requests)
             await page.get_by_role("button", name="Use as task details").click()
             await expect(page.get_by_label("Details", exact=True)).to_have_value(transcript)
+            await page.get_by_role("tab", name="Chat & voice").click()
             await page.locator("#message-text").fill("Task for Alice. Title Check the workshop. Details Confirm the meeting time.")
             await page.get_by_role("button", name="Prepare task action").click()
             await expect(page.get_by_label("Title", exact=True)).to_have_value("Check the workshop")
@@ -196,8 +199,9 @@ async def exercise(models_dir, temporary):
             assert requests[-1]["intent"]["member"]["id"] == "agent-alice"
             await page.get_by_role("button", name="Review first · done").click()
             await page.get_by_role("button", name="Read summary aloud").click()
+            await page.get_by_role("tab", name="Chat & voice").click()
             await expect(page.locator("#voice-status")).to_have_text("Playing audio from the host.")
-            await expect(page.locator("#voice-status")).to_have_text("Voice is connected.", timeout=15000)
+            await expect(page.locator("#voice-status")).to_contain_text("Voice is connected.", timeout=15000)
             assert not errors, errors
             await page.get_by_role("button", name="Disconnect").click()
             await expect(page.locator("#voice-status")).to_have_text("Voice disconnected.")

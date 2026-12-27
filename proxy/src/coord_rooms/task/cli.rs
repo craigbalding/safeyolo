@@ -206,7 +206,7 @@ async fn review(config: &Path, room: &str) -> Result<(), Error> {
         let Some(decision) = prompt(options)? else {
             return Ok(());
         };
-        match (artifact, decision.as_str()) {
+        match (artifact, decision.to_ascii_lowercase().as_str()) {
             (Some(artifact), "export") => {
                 let Some(path) = prompt("Save retained output to a new file: ")? else {
                     return Ok(());

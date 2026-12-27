@@ -15,6 +15,23 @@ let workPages = null;
 let nextWorkPage = null;
 let workPageSequence = 0;
 
+function activateTab(name) {
+    for (const key of ["chat", "work", "notices"]) {
+        const active = key === name;
+        const tab = byId("tab-" + key);
+        const panel = byId("panel-" + key);
+        if (tab) {
+            tab.classList.toggle("is-active", active);
+            tab.setAttribute("aria-selected", active ? "true" : "false");
+        }
+        if (panel) panel.hidden = !active;
+    }
+}
+
+for (const key of ["chat", "work", "notices"]) {
+    byId("tab-" + key)?.addEventListener("click", () => activateTab(key));
+}
+
 async function call(route, value = {}, signal) {
     const response = await fetch("api/" + route, {
         method: "POST",
@@ -110,11 +127,34 @@ async function refresh() {
 }
 
 function showWork(name, rows) {
-    byId("work").replaceChildren(...rows.map(work => {
+    const ordered = [...rows];
+    if (ordered.some(work => Number.isFinite(work.updated_at))) {
+        ordered.sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
+    }
+    const count = byId("work-count");
+    if (count) count.textContent = ordered.length ? String(ordered.length) : "";
+    byId("work").replaceChildren(...ordered.map(work => {
         const entry = document.createElement("li");
         const button = document.createElement("button");
         button.type = "button";
-        button.textContent = work.title + " · " + work.state;
+        const head = document.createElement("span");
+        head.className = "work-row-head";
+        const title = document.createElement("span");
+        title.className = "work-row-title";
+        title.textContent = work.title;
+        const state = document.createElement("span");
+        state.className = "work-row-state";
+        state.textContent = work.state;
+        head.append(title, state);
+        button.append(head);
+        const summary = work.output?.summary || work.short_result || "";
+        if (summary) {
+            const sub = document.createElement("span");
+            sub.className = "work-row-summary";
+            sub.textContent = summary;
+            button.append(sub);
+        }
+        button.setAttribute("aria-label", work.title + " · " + work.state);
         const snapshot = {room: name, work_id: work.work_id, version: work.version};
         button.addEventListener("click", () => review(snapshot).catch(report));
         entry.append(button);

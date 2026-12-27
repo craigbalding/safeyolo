@@ -2,13 +2,17 @@
 
 const voiceStatus = byId("voice-status");
 const talk = byId("talk");
+const pttWrap = byId("ptt-wrap");
 const audio = byId("audio");
-const chat = byId("chat");
 const autoSpeakToggle = byId("auto-speak");
-const autoSendToggle = byId("auto-send");
+const voiceModeSelect = byId("voice-mode");
 const stopVoiceBtn = byId("stop-voice");
+const muteVoiceBtn = byId("mute-voice");
 
 let voice = null;
+let wantVoice = false;
+let voiceMuted = false;
+let reconnectTimer = null;
 let voiceSequence = 0;
 let chatSequence = 0;
 let cursor = null;
@@ -19,34 +23,56 @@ let sendingChat = false;
 let chatWatch = null;
 let speechQueue = [];
 let wakeLock = null;
-let pressStart = 0;
-let latchedMic = false;
 
 function setVoiceState(message, state = "idle") {
     voiceStatus.textContent = message;
     voiceStatus.dataset.state = state;
 }
 
+function isHandsFree() {
+    return voiceModeSelect.value === "handsfree";
+}
+
 function loadVoicePrefs() {
     try {
         const saved = JSON.parse(localStorage.getItem("safeyolo.coord.voice_prefs") || "{}");
         if (typeof saved.autoSpeak === "boolean") autoSpeakToggle.checked = saved.autoSpeak;
-        if (typeof saved.autoSend === "boolean") autoSendToggle.checked = saved.autoSend;
+        if (saved.mode === "handsfree" || saved.mode === "ptt") voiceModeSelect.value = saved.mode;
     } catch {}
+    syncModeUi();
 }
 
 function saveVoicePrefs() {
     try {
         localStorage.setItem("safeyolo.coord.voice_prefs", JSON.stringify({
             autoSpeak: autoSpeakToggle.checked,
-            autoSend: autoSendToggle.checked,
+            mode: voiceModeSelect.value,
         }));
     } catch {}
 }
 
+function syncModeUi() {
+    const ptt = !isHandsFree();
+    pttWrap.hidden = !ptt;
+    if (voice && voice.channel?.readyState === "open") {
+        if (ptt) {
+            mediaMessage(voice, "handsfree", {enabled: false});
+            voice.track.enabled = !!voice.recording;
+        } else {
+            voice.track.enabled = !voiceMuted;
+            mediaMessage(voice, "handsfree", {enabled: true});
+            mediaMessage(voice, "mute", {muted: voiceMuted});
+        }
+    }
+    voiceButtons();
+}
+
 loadVoicePrefs();
 autoSpeakToggle.addEventListener("change", saveVoicePrefs);
-autoSendToggle.addEventListener("change", saveVoicePrefs);
+voiceModeSelect.addEventListener("change", () => {
+    saveVoicePrefs();
+    syncModeUi();
+});
 
 async function acquireWakeLock() {
     try {
@@ -64,6 +90,15 @@ function releaseWakeLock() {
     }
 }
 
+function syncMediaSession() {
+    if (!("mediaSession" in navigator)) return;
+    try {
+        navigator.mediaSession.playbackState = voice ? (voiceMuted ? "paused" : "playing") : "none";
+        navigator.mediaSession.setActionHandler("play", () => { if (voice && voiceMuted) toggleMute(); });
+        navigator.mediaSession.setActionHandler("pause", () => { if (voice && !voiceMuted) toggleMute(); });
+    } catch {}
+}
+
 function mediaMessage(connection, type, fields = {}) {
     if (connection?.channel?.readyState !== "open") return false;
     connection.channel.send(JSON.stringify({type, ...fields}));
@@ -75,8 +110,10 @@ function voiceButtons() {
     byId("connect-voice").disabled = !!voice;
     byId("close-voice").hidden = !voice;
     byId("speak-output").hidden = !connected;
+    muteVoiceBtn.hidden = !(connected && isHandsFree());
+    muteVoiceBtn.textContent = voiceMuted ? "Unmute mic" : "Mute mic";
     stopVoiceBtn.hidden = !(connected && (voice.speaking || speechQueue.length > 0));
-    talk.disabled = !connected || voice.speaking || voice.transcribing;
+    talk.disabled = !connected || voice.speaking || voice.transcribing || isHandsFree();
     talk.dataset.recording = voice?.recording ? "true" : "false";
 }
 
@@ -85,16 +122,20 @@ function clearMic(connection, finish) {
     const commit = finish && connection.recording;
     connection.pending = false;
     connection.recording = false;
-    latchedMic = false;
-    connection.track.enabled = false;
+    if (!isHandsFree()) connection.track.enabled = false;
     connection.transcribing = commit;
     mediaMessage(connection, commit ? "finish" : "cancel");
     talk.textContent = "Hold to talk";
-    if (commit) setVoiceState("Transcribing on the host…", "transcribing");
+    if (commit) setVoiceState("Transcribing…", "transcribing");
     voiceButtons();
 }
 
-function closeVoice(message = "Voice disconnected.") {
+function closeVoice(message = "Voice disconnected.", {userInitiated = false} = {}) {
+    if (userInitiated) {
+        wantVoice = false;
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+    }
     voiceSequence++;
     speechQueue = [];
     releaseWakeLock();
@@ -110,6 +151,23 @@ function closeVoice(message = "Voice disconnected.") {
     }
     audio.srcObject = null;
     setVoiceState(message, "idle");
+    syncMediaSession();
+    voiceButtons();
+    if (!userInitiated && wantVoice && !document.hidden) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(() => {
+            if (wantVoice && !voice && !document.hidden) connectVoice();
+        }, 2500);
+    }
+}
+
+function toggleMute() {
+    if (!voice || !isHandsFree()) return;
+    voiceMuted = !voiceMuted;
+    if (voice.track) voice.track.enabled = !voiceMuted;
+    mediaMessage(voice, "mute", {muted: voiceMuted});
+    setVoiceState(voiceMuted ? "Mic muted. Tap Unmute or press earbud button to resume." : "Listening hands-free…", "connected");
+    syncMediaSession();
     voiceButtons();
 }
 
@@ -135,10 +193,10 @@ function enqueueSpeech(text) {
 
 function stopSpeaking() {
     speechQueue = [];
-    if (voice) {
+    if (voice && voice.speaking) {
+        // Wait for host "spoken" confirmation before unlocking mic/next speech.
         mediaMessage(voice, "stop_speaking");
-        voice.speaking = false;
-        setVoiceState("Voice is connected.", "connected");
+        setVoiceState("Stopping audio…", "connected");
     }
     voiceButtons();
 }
@@ -154,7 +212,12 @@ async function sendRoomMessage(text) {
     try {
         await call("message", {room: room.value, text});
         byId("message-text").value = "";
-        setVoiceState("Message sent.", voice?.channel?.readyState === "open" ? "connected" : "idle");
+        setVoiceState(
+            voice?.channel?.readyState === "open"
+                ? (isHandsFree() ? (voiceMuted ? "Mic muted." : "Listening hands-free…") : "Voice is connected.")
+                : "Message sent.",
+            voice?.channel?.readyState === "open" ? "connected" : "idle",
+        );
         await refreshChat();
         return true;
     } catch (error) {
@@ -166,52 +229,78 @@ async function sendRoomMessage(text) {
     }
 }
 
+function idleConnectedStatus() {
+    if (!isHandsFree()) return "Voice is connected. Hold to talk.";
+    return voiceMuted ? "Mic muted." : "Listening hands-free — just speak.";
+}
+
 function voiceMessage(connection, raw) {
     if (voice !== connection) return;
     const event = JSON.parse(raw);
     switch (event.type) {
+        case "handsfree_state":
+            setVoiceState(idleConnectedStatus(), "connected");
+            break;
         case "recording":
-            if (connection.pending) {
+            if (event.auto) {
+                connection.recording = true;
+                connection.transcript = "";
+                setVoiceState("Hearing you…", "recording");
+            } else if (connection.pending) {
                 connection.recording = true;
                 connection.track.enabled = true;
-                talk.textContent = latchedMic ? "Recording… tap to stop" : "Recording…";
-                setVoiceState(latchedMic ? "Speak now, then tap to finish." : "Release to transcribe.", "recording");
+                talk.textContent = "Recording…";
+                setVoiceState("Release to transcribe.", "recording");
             } else {
                 mediaMessage(connection, "cancel");
             }
             break;
+        case "transcribing":
+            connection.recording = false;
+            connection.transcribing = true;
+            setVoiceState("Transcribing…", "transcribing");
+            break;
         case "transcript": {
+            connection.recording = false;
             connection.transcribing = false;
-            const fullText = (connection.transcript || "") + (event.text || "");
-            if (fullText.trim()) {
+            const fullText = ((connection.transcript || "") + (event.text || "")).trim();
+            connection.transcript = "";
+            if (fullText) {
                 const draft = byId("message-text");
-                if (autoSendToggle.checked && !draft.value.trim() && !command(fullText) && !fullText.trim().startsWith("/")) {
+                const isTaskCmd = fullText.startsWith("/") || !!command(fullText);
+                if (event.auto && isHandsFree() && !draft.value.trim() && !isTaskCmd) {
                     sendRoomMessage(fullText);
                 } else {
                     draft.value += (draft.value.trim() ? "\n" : "") + fullText;
-                    setVoiceState("Review the transcript before sending or preparing a task.", "connected");
+                    setVoiceState(
+                        isTaskCmd
+                            ? "Spoken task command held for review — tap Prepare task action."
+                            : "Review the transcript before sending or preparing a task.",
+                        "connected",
+                    );
                 }
             } else {
-                setVoiceState("No speech was transcribed.", "connected");
+                setVoiceState(event.auto ? idleConnectedStatus() : "No speech was transcribed.", "connected");
             }
             drainSpeechQueue();
             break;
         }
         case "transcript_part":
-            connection.transcript += event.text;
+            connection.transcript = (connection.transcript || "") + event.text;
             break;
         case "speaking":
-            clearMic(connection, false);
+            if (!isHandsFree()) clearMic(connection, false);
             connection.speaking = true;
             setVoiceState("Playing audio from the host.", "speaking");
             break;
         case "spoken":
             connection.speaking = false;
-            setVoiceState("Voice is connected.", "connected");
+            setVoiceState(idleConnectedStatus(), "connected");
             drainSpeechQueue();
             break;
         case "error":
-            clearMic(connection, false);
+            if (!isHandsFree()) clearMic(connection, false);
+            connection.recording = false;
             connection.transcribing = false;
             connection.speaking = false;
             setVoiceState(event.message, "idle");
@@ -243,8 +332,11 @@ async function connectVoice() {
         setVoiceState("Open the paired HTTPS URL in Chrome to use the microphone.", "idle");
         return;
     }
+    wantVoice = true;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
     const sequence = ++voiceSequence;
-    const connection = {room: room.value, pending: false, recording: false, speaking: false};
+    const connection = {room: room.value, pending: false, recording: false, speaking: false, transcribing: false, transcript: ""};
     voice = connection;
     voiceButtons();
     setVoiceState("Connecting voice…", "connecting");
@@ -253,7 +345,7 @@ async function connectVoice() {
             echoCancellation: true, noiseSuppression: true, autoGainControl: true,
         }});
         connection.track = stream.getAudioTracks()[0];
-        connection.track.enabled = false;
+        connection.track.enabled = isHandsFree() && !voiceMuted;
         if (sequence !== voiceSequence) {
             connection.track.stop();
             return;
@@ -263,12 +355,12 @@ async function connectVoice() {
         peer.ontrack = event => {
             audio.srcObject = new MediaStream([event.track]);
             audio.play().catch(() => {
-                if (voice === connection) setVoiceState("Tap a Read aloud button to start speaker playback.", "connected");
+                if (voice === connection) setVoiceState("Tap a Read aloud button once to unlock speaker playback.", "connected");
             });
         };
         peer.onconnectionstatechange = () => {
             if (voice === connection && ["failed", "closed"].includes(peer.connectionState)) {
-                closeVoice("The Tailnet media connection ended.");
+                closeVoice("The Tailnet media connection ended. Reconnecting…");
             }
         };
         peer.addTransceiver(connection.track, {direction: "sendrecv", streams: [stream]});
@@ -277,7 +369,13 @@ async function connectVoice() {
         channel.onopen = () => {
             if (voice !== connection) return;
             acquireWakeLock();
-            setVoiceState("Voice is connected. Hold to talk.", "connected");
+            syncMediaSession();
+            if (isHandsFree()) {
+                connection.track.enabled = !voiceMuted;
+                mediaMessage(connection, "handsfree", {enabled: true});
+                mediaMessage(connection, "mute", {muted: voiceMuted});
+            }
+            setVoiceState(idleConnectedStatus(), "connected");
             voiceButtons();
             watchChat();
         };
@@ -300,7 +398,7 @@ async function connectVoice() {
             }
         }, 12000);
     } catch (error) {
-        if (voice === connection) closeVoice(error.message || "Voice connection failed.");
+        if (voice === connection) closeVoice(error.message || "Voice connection failed.", {userInitiated: true});
     }
 }
 
@@ -325,64 +423,50 @@ function speak(text) {
 }
 
 talk.addEventListener("pointerdown", event => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || isHandsFree()) return;
     event.preventDefault();
-    if (voice && (voice.recording || voice.pending) && latchedMic) {
-        clearMic(voice, true);
-        return;
-    }
-    pressStart = performance.now();
-    latchedMic = false;
     try { talk.setPointerCapture(event.pointerId); } catch {}
     beginTalk();
 });
-talk.addEventListener("pointerup", () => {
-    if (!voice || (!voice.pending && !voice.recording)) return;
-    if (latchedMic) return;
-    if (performance.now() - pressStart < 350) {
-        latchedMic = true;
-        if (voice.recording) {
-            talk.textContent = "Recording… tap to stop";
-            setVoiceState("Speak now, then tap to finish.", "recording");
-        }
-        return;
-    }
-    clearMic(voice, true);
-});
-for (const name of ["pointercancel", "lostpointercapture"]) {
+for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
     talk.addEventListener(name, () => {
-        if (!latchedMic) clearMic(voice, false);
+        if (!isHandsFree()) clearMic(voice, name === "pointerup");
     });
 }
 talk.addEventListener("contextmenu", event => event.preventDefault());
 talk.addEventListener("keydown", event => {
-    if (![" ", "Enter"].includes(event.key)) return;
+    if (isHandsFree() || ![" ", "Enter"].includes(event.key)) return;
     event.preventDefault();
     if (!event.repeat) beginTalk();
 });
 talk.addEventListener("keyup", event => {
-    if ([" ", "Enter"].includes(event.key)) {
+    if (!isHandsFree() && [" ", "Enter"].includes(event.key)) {
         event.preventDefault();
         clearMic(voice, true);
     }
 });
-window.addEventListener("blur", () => clearMic(voice, false));
+window.addEventListener("blur", () => { if (!isHandsFree()) clearMic(voice, false); });
 document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
-        clearMic(voice, false);
+        if (!isHandsFree()) clearMic(voice, false);
         if (!voice) stopChatWatch();
     } else {
         if (voice) acquireWakeLock();
+        else if (wantVoice) connectVoice();
         refreshChat();
     }
 });
+window.addEventListener("online", () => {
+    if (wantVoice && !voice && !document.hidden) connectVoice();
+});
 window.addEventListener("pagehide", () => {
-    closeVoice();
+    closeVoice("Voice disconnected.", {userInitiated: true});
     stopChatWatch();
 });
 
 byId("connect-voice").addEventListener("click", connectVoice);
-byId("close-voice").addEventListener("click", () => closeVoice());
+byId("close-voice").addEventListener("click", () => closeVoice("Voice disconnected.", {userInitiated: true}));
+muteVoiceBtn.addEventListener("click", toggleMute);
 stopVoiceBtn.addEventListener("click", stopSpeaking);
 byId("speak-output").addEventListener("click", () => speak(byId("output").textContent));
 
@@ -412,10 +496,12 @@ function chatRow(message) {
 
 function appendNewMessages(page, live = false) {
     const list = byId("messages");
-    const atEnd = list.scrollHeight - list.scrollTop <= list.clientHeight + 24;
+    const nearBottom = (window.innerHeight + window.scrollY) >= (document.documentElement.scrollHeight - 120);
     const incoming = page.messages.filter(message => cursor === null || message.sequence > cursor);
     list.append(...incoming.map(chatRow));
-    if (atEnd || live) list.scrollTop = list.scrollHeight;
+    if (incoming.length && (nearBottom || live) && !byId("panel-chat").hidden) {
+        window.scrollTo({top: document.documentElement.scrollHeight, behavior: live ? "smooth" : "auto"});
+    }
     if (cursor === null || page.next_cursor > cursor) cursor = page.next_cursor;
     if (live && autoSpeakToggle.checked && voice?.channel?.readyState === "open") {
         for (const msg of incoming) {
@@ -470,9 +556,9 @@ async function refreshChat(earlier = false) {
         if (earlier) {
             const page = await call("history", {room: name, before: olderCursor});
             if (sequence !== chatSequence) return;
-            const originalHeight = list.scrollHeight;
+            const priorHeight = document.documentElement.scrollHeight;
             list.prepend(...page.messages.map(chatRow));
-            list.scrollTop += list.scrollHeight - originalHeight;
+            window.scrollBy(0, document.documentElement.scrollHeight - priorHeight);
             olderCursor = page.older ?? null;
         } else {
             const wasEmpty = cursor === null;
@@ -535,6 +621,7 @@ byId("prepare-command").addEventListener("click", () => {
         setVoiceState("Choose a task command or send the text as a room message.", "idle");
         return;
     }
+    activateTab("work");
     if (draft.action === "assign") {
         byId("assign").open = true;
         byId("title").value = draft.title;
@@ -565,6 +652,7 @@ byId("prepare-command").addEventListener("click", () => {
 });
 
 byId("draft-details").addEventListener("click", () => {
+    activateTab("work");
     byId("assign").open = true;
     byId("details").value = byId("message-text").value;
     byId("details").focus();
@@ -572,7 +660,7 @@ byId("draft-details").addEventListener("click", () => {
 });
 
 room.addEventListener("change", () => {
-    closeVoice("Connect voice to use it in this room.");
+    closeVoice("Connect voice to use it in this room.", {userInitiated: true});
     stopChatWatch();
     chatSequence++;
     cursor = null;
@@ -590,7 +678,7 @@ setInterval(async () => {
             await call("voice", {action: "renew", room: connection.room, call: connection.call});
         } catch (error) {
             if (voice === connection && [401, 403, 409].includes(error.status)) {
-                closeVoice(error.message || "The host ended the voice call.");
+                closeVoice(error.message || "The host ended the voice call.", {userInitiated: true});
             }
         }
     }

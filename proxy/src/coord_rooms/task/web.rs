@@ -405,7 +405,10 @@ async fn dispatch(
                     .filter(|item| item["check"].is_null() && item["challenge"].is_null())
                     .map(|item| {
                         json!({"work_id": item["work_id"], "version": item["version"],
-                        "title": item["title"], "state": item["state"]})
+                        "title": item["title"], "state": item["state"],
+                        "short_result": item["short_result"],
+                        "updated_at": item["updated_at"],
+                        "output": item["output"]})
                     })
                     .collect();
                 Ok(json!({"work": items, "next_after": page["next_after"]}))

@@ -20,6 +20,11 @@
         <button id="refresh" type="button" class="btn-ghost">Refresh</button>
       </div>
     </div>
+    <nav class="tabs" role="tablist" aria-label="Views">
+      <button id="tab-chat" type="button" role="tab" aria-selected="true" aria-controls="panel-chat" class="tab is-active">Chat &amp; voice</button>
+      <button id="tab-work" type="button" role="tab" aria-selected="false" aria-controls="panel-work" class="tab">Work <span id="work-count" class="badge"></span></button>
+      <button id="tab-notices" type="button" role="tab" aria-selected="false" aria-controls="panel-notices" class="tab">Notices</button>
+    </nav>
     <div class="recovery-bar">
       <button id="retry" hidden>Retry saved operation</button>
       <button id="dismiss" class="btn-ghost" hidden>Clear saved operation</button>
@@ -27,38 +32,48 @@
   </header>
 
   <main>
-    <div id="tasking" class="layout" hidden>
-      <section class="card chat-shell" id="chat">
-        <div class="chat-header">
-          <div>
-            <h2>Room chat and voice</h2>
-            <p id="voice-status" class="voice-state" role="status">Connect voice for hands-free talk and audio replies.</p>
+    <div id="tasking" hidden>
+      <!-- TAB 1: CHAT & VOICE (full-page scroll, zero nested scroll boxes) -->
+      <section id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" class="panel">
+        <div class="voice-strip">
+          <div class="voice-strip-top">
+            <div>
+              <span class="voice-label">Voice</span>
+              <p id="voice-status" class="voice-state" role="status">Tap Connect voice for hands-free pocket listening.</p>
+            </div>
+            <div class="voice-controls">
+              <button id="connect-voice" type="button" class="btn-primary">Connect voice</button>
+              <button id="mute-voice" type="button" class="btn-ghost" hidden>Mute mic</button>
+              <button id="stop-voice" type="button" class="btn-ghost" hidden>Stop audio</button>
+              <button id="close-voice" type="button" class="btn-danger-ghost" hidden>Disconnect</button>
+            </div>
           </div>
-          <div class="voice-controls">
-            <button id="connect-voice" type="button" class="btn-primary">Connect voice</button>
-            <button id="stop-voice" type="button" class="btn-ghost" hidden>Stop audio</button>
-            <button id="close-voice" type="button" class="btn-danger-ghost" hidden>Disconnect</button>
-          </div>
-        </div>
 
-        <div class="handsfree-bar" aria-label="Hands-free voice settings">
-          <label class="toggle"><input id="auto-speak" type="checkbox" checked><span>Auto-speak replies</span></label>
-          <label class="toggle"><input id="auto-send" type="checkbox"><span>Auto-send speech</span></label>
-          <button id="refresh-chat" type="button" class="btn-chip">Refresh messages</button>
-          <button id="older-messages" type="button" class="btn-chip" hidden>Load earlier messages</button>
+          <div class="voice-options">
+            <label class="mode-picker">
+              <span>Mode</span>
+              <select id="voice-mode">
+                <option value="handsfree" selected>Hands-free (open mic)</option>
+                <option value="ptt">Push-to-talk (desktop)</option>
+              </select>
+            </label>
+            <label class="toggle"><input id="auto-speak" type="checkbox" checked><span>Auto-speak replies</span></label>
+            <button id="older-messages" type="button" class="btn-chip" hidden>Load earlier messages</button>
+            <button id="refresh-chat" type="button" class="btn-chip">Refresh</button>
+          </div>
+
+          <div id="ptt-wrap" class="ptt-dock" hidden>
+            <button id="talk" type="button" class="btn-talk" disabled>Hold to talk</button>
+          </div>
         </div>
 
         <audio id="audio" autoplay playsinline></audio>
 
-        <ol id="messages" class="transcript" aria-label="Recent room messages"></ol>
-
-        <div class="ptt-dock">
-          <button id="talk" type="button" class="btn-talk" disabled>Hold to talk</button>
-        </div>
+        <ol id="messages" class="transcript" aria-label="Room messages"></ol>
 
         <form id="message" class="composer">
           <label class="sr-only" for="message-text">Message or task command</label>
-          <textarea id="message-text" rows="2" placeholder="Hold to talk, or type a message or /task command…" required></textarea>
+          <textarea id="message-text" rows="2" placeholder="Type a message or /task command…" required></textarea>
           <div class="composer-actions">
             <button type="submit" class="btn-primary">Send message</button>
             <button id="prepare-command" type="button" class="btn-ghost">Prepare task action</button>
@@ -72,17 +87,20 @@
         </form>
       </section>
 
-      <aside class="side-rail">
+      <!-- TAB 2: WORK -->
+      <section id="panel-work" role="tabpanel" aria-labelledby="tab-work" class="panel" hidden>
         <section class="card">
-          <h2>Work</h2>
+          <div class="section-head">
+            <h2>Work</h2>
+            <div class="pager">
+              <button id="browse-work" type="button" class="btn-chip" hidden>Browse all</button>
+              <button id="back-work" type="button" class="btn-chip" hidden>Previous</button>
+              <button id="next-work" type="button" class="btn-chip" hidden>Next</button>
+              <button id="recent-work" type="button" class="btn-chip" hidden>Recent</button>
+            </div>
+          </div>
           <p id="list-info" class="muted" hidden></p>
           <ol id="work" class="work-list"></ol>
-          <div class="pager">
-            <button id="browse-work" type="button" class="btn-ghost" hidden>Browse all work</button>
-            <button id="back-work" type="button" class="btn-ghost" hidden>Previous page</button>
-            <button id="next-work" type="button" class="btn-ghost" hidden>Next page</button>
-            <button id="recent-work" type="button" class="btn-ghost" hidden>Back to recent work</button>
-          </div>
         </section>
 
         <section id="review" class="card review-card" hidden>
@@ -124,9 +142,12 @@
             <button type="submit" class="btn-primary">Assign</button>
           </form>
         </details>
+      </section>
 
-        <details class="card">
-          <summary>Work notices</summary>
+      <!-- TAB 3: NOTICES -->
+      <section id="panel-notices" role="tabpanel" aria-labelledby="tab-notices" class="panel" hidden>
+        <section class="card">
+          <h2>Work notices</h2>
           <div class="notice-controls">
             <label>Work to watch
               <select id="notice-type">
@@ -139,8 +160,8 @@
             <button id="notice-toggle" type="button" class="btn-ghost">Mute member</button>
           </div>
           <ul id="notices" class="notices-list" aria-live="polite"></ul>
-        </details>
-      </aside>
+        </section>
+      </section>
     </div>
   </main>
 </body>

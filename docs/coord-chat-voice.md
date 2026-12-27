@@ -66,7 +66,7 @@ It keeps the two speech models in memory. Audio uses WebRTC over the host's
 Tailscale interface. The browser uses the existing Tailnet HTTPS address for
 pairing, chat, and call setup. Keep the existing Tailnet access policy in force.
 
-From a checkout containing this feature, use Python 3.12 to install the voice
+From a checkout containing this feature, use Python 3.12+ (`python3`) to install the voice
 dependencies and download the two model files under your account. Set
 `coord_instance_data` to the actual data directory of the running instance.
 The download needs network access once. The voice process then loads the local
@@ -76,14 +76,16 @@ model files.
 coord_instance_data="/path/to/selected/instance/data"
 coord_voice_home="$HOME/.local/share/safeyolo-coord-voice"
 mkdir -p "$coord_voice_home"
-python3.12 -m venv "$coord_voice_home/venv"
+python3 -m venv "$coord_voice_home/venv"
 "$coord_voice_home/venv/bin/python" -m pip install -r tools/coord-voice/requirements.txt
-"$coord_voice_home/venv/bin/python" -m piper_tts.download_voices \
-  --download-dir "$coord_voice_home" en_US-lessac-medium
 "$coord_voice_home/venv/bin/python" -c \
   'from faster_whisper.utils import download_model; import sys; download_model("base.en", output_dir=sys.argv[1])' \
   "$coord_voice_home/base.en"
 ```
+
+Download a Piper `.onnx` voice model (for example `en_GB-cori-medium` or
+`en_US-lessac-medium`) into `"$coord_voice_home"` using `python -m piper.download_voices`
+(or `piper_tts.download_voices` on `piper-tts` 1.9+).
 
 Start the voice process in the foreground. It uses `tailscale0` by default.
 Supply `--tailnet-interface` if Tailscale uses a different interface name.
@@ -98,11 +100,12 @@ Supply `--tailnet-interface` if Tailscale uses a different interface name.
 The process reports when voice is ready. Ctrl-C closes its calls and removes
 the socket. The model files remain in the account's voice directory.
 
-In Chrome, open **Room chat and voice**, choose **Connect voice**, and allow
-the microphone. Hold **Hold to talk** until the browser shows **Recording**.
-Release it when you finish speaking. The host transcribes the recording and
-discards the audio. Edit the transcript before sending it to the room
-or using it as a task draft. **Prepare task action** fills the normal task form.
-Confirm in the form. **Read aloud** plays a room message or selected Work
-summary through the voice call. Use **Load earlier messages** to go back in
-the retained room history.
+In Chrome, open **Chat & voice** and choose **Connect voice**, then allow the
+microphone. **Hands-free (open mic)** is active by default: speak naturally and
+the host endpoints your speech on silence, sends ordinary chat to the room, and
+reads incoming agent replies aloud automatically. Use **Mute mic** (or your
+Bluetooth headset play/pause button) to pause listening, or **Stop audio** to
+interrupt playback. Switch **Mode** to **Push-to-talk (desktop)** to hold a
+button or Spacebar and edit transcripts before sending. Spoken task commands
+always hold for confirmation in the **Work** tab's form. Use **Load earlier
+messages** to go back in retained room history.
