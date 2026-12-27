@@ -295,7 +295,7 @@ NATIVE_PREFIXES = (
     "proxy/src/", "proxy/component-tests/", "proxy/tests/", "proxy/examples/",
     "proxy/config/", "proxy/data/", "proxy/licenses/", "proxy/tools/", "proxy/vendor/",
     "proxy/coord/", "proxy/coord-client/", "proxy/coord-timeline/", "proxy/github-checks/",
-    "proxy/project/", "proxy/python-json/", "proxy/records/", "proxy/observations/",
+    "proxy/project/", "proxy/python-json/", "proxy/records/",
     "host-executor/src/", "host-executor/tests/", "host-executor/examples/", "host-executor/run-identity/",
     "guest/command/src/", "guest/command/tests/",
     "jobs/hyperlight-host/", "jobs/hyperlight-guest/", "jobs/checks/", "jobs/licenses/",
@@ -469,6 +469,7 @@ def runtime_integration_targets(paths: list[str]) -> list[str]:
 
 
 RUNTIME_PRIVATE_TEST_INPUTS = {
+    "proxy/src/observations/tests.rs",
     "proxy/component-tests/runtime/network_trace.rs",
     *(f"proxy/component-tests/runtime/agent_api/{name}.rs" for name in (
         "agent_api", "agent_api_agents", "agent_api_declarations", "agent_api_explain",
@@ -493,7 +494,7 @@ FOCUSED_COMPONENTS = {
     "operator_cli_component_tests": ("safeyolo-operator-output", "proxy/operator-output/"),
     "cli_commands_tests": ("safeyolo-cli-commands", "proxy/src/cli_commands/"),
     "host_component_tests": ("safeyolo-host", "proxy/src/host/"),
-    "observations_tests": ("safeyolo-observations", "proxy/observations/"),
+    "observations_tests": ("safeyolo-observations", "proxy/src/observations/"),
 }
 
 # These files are compiled only by their owning component's test targets.
@@ -505,9 +506,9 @@ COMPONENT_PRIVATE_TESTS = {
     "proxy/component-tests/inspection/": "inspection_tests",
     "proxy/src/dispatch/content_tests.rs": "dispatch_component_tests",
     "proxy/src/host/tests/": "host_component_tests",
-    "proxy/observations/src/observations/tests.rs": "observations_tests",
-    "proxy/observations/src/packet_capture/tests.rs": "observations_tests",
-    "proxy/observations/src/packet_capture/pcapng/tests.rs": "observations_tests",
+    "proxy/src/observations/observations/tests.rs": "observations_tests",
+    "proxy/src/observations/packet_capture/tests.rs": "observations_tests",
+    "proxy/src/observations/packet_capture/pcapng/tests.rs": "observations_tests",
 }
 
 
@@ -552,14 +553,13 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
                   ("safeyolo-operator-cli", "proxy/src/operator_cli/"),
                   ("safeyolo-policy", "proxy/src/policy/"),
                   ("safeyolo-circuits", "proxy/src/circuits/"))
-    changed = {package for package, prefix in components if any(path.startswith(prefix) for path in paths)}
+    changed = {package for package, prefix in components if any(path.startswith(prefix) and path not in RUNTIME_PRIVATE_TEST_INPUTS for path in paths)}
     production_changed = {package for package, prefix in components
-                          if any(path.startswith(prefix) and not path.startswith(prefix + "tests/")
+                          if any(path.startswith(prefix) and path not in RUNTIME_PRIVATE_TEST_INPUTS
+                                 and not path.startswith(prefix + "tests/")
                                  and not private_component_test(path) for path in paths)}
     if changed:
         closures = locked_dependency_closures(read_git_text(Path.cwd(), head, "proxy/Cargo.lock"))
-        if "safeyolo-observations" in production_changed:
-            selected["runtime_private_tests"] = True
         for flag, (package, _) in FOCUSED_COMPONENTS.items():
             dependencies = {row["name"] for row in closures.get(package, {}).values()}
             if package in changed:
@@ -576,7 +576,7 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
         "proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway/task_action_tests.rs",
         "proxy/src/project/reconciliation.rs", "proxy/src/project/contributions.rs",
     }
-    if any(path in RUNTIME_PRIVATE_TEST_INPUTS or
+    if "safeyolo-observations" in production_changed or any(path in RUNTIME_PRIVATE_TEST_INPUTS or
            (path.startswith("proxy/src/") and path not in separately_tested_paths
             and not path.startswith((*component_paths, "proxy/src/bin/")))
            for path in paths):
@@ -2399,7 +2399,7 @@ def check_changed_lock_roots(before: dict, after: dict, base: str, head: str, pa
         "safeyolo-proxy-runtime": "proxy/runtime/Cargo.toml",
         "safeyolo-operator-output": "proxy/operator-output/Cargo.toml",
         "safeyolo-host": "proxy/src/host/Cargo.toml",
-        "safeyolo-observations": "proxy/observations/Cargo.toml",
+        "safeyolo-observations": "proxy/src/observations/Cargo.toml",
         "safeyolo-cli-commands": "proxy/src/cli_commands/Cargo.toml",
     }
     for name in before.keys() ^ after.keys():

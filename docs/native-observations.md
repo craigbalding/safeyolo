@@ -474,7 +474,7 @@ live consumer can subscribe after a session gap.
 Release output uses the owning organization's assigned Internet Assigned
 Numbers Authority (IANA) Private Enterprise Number (PEN). The assigned number
 and owning registry name have one authoritative location:
-`ENTERPRISE` in [the shared encoder](../proxy/observations/src/packet_capture/pcapng.rs).
+`ENTERPRISE` in [the shared encoder](../proxy/src/observations/packet_capture/pcapng.rs).
 All Custom Blocks and Custom Options use that assignment.
 
 Select `profile = "pcapng"` in the existing `[packet_capture]` table.

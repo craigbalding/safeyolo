@@ -3582,7 +3582,7 @@ def test_invalid_lock_comparison_emits_no_build_selection(history, damage):
     ("safeyolo-proxy-runtime", "proxy/runtime/Cargo.toml"),
     ("safeyolo-operator-output", "proxy/operator-output/Cargo.toml"),
     ("safeyolo-host", "proxy/src/host/Cargo.toml"),
-    ("safeyolo-observations", "proxy/observations/Cargo.toml"),
+    ("safeyolo-observations", "proxy/src/observations/Cargo.toml"),
     ("safeyolo-cli-commands", "proxy/src/cli_commands/Cargo.toml"),
 ])
 @pytest.mark.parametrize("change", ["add-root", "remove-root", "unknown-root", "wrong-owner", "lock-only"])
@@ -4097,9 +4097,9 @@ def test_general_consumer_families_still_refuse_multiline_path_records(path):
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("path,flag", [
     ("proxy/src/dispatch/content_tests.rs", "dispatch_component_tests"),
-    ("proxy/observations/src/observations/tests.rs", "observations_tests"),
-    ("proxy/observations/src/packet_capture/tests.rs", "observations_tests"),
-    ("proxy/observations/src/packet_capture/pcapng/tests.rs", "observations_tests"),
+    ("proxy/src/observations/observations/tests.rs", "observations_tests"),
+    ("proxy/src/observations/packet_capture/tests.rs", "observations_tests"),
+    ("proxy/src/observations/packet_capture/pcapng/tests.rs", "observations_tests"),
     ("proxy/component-tests/audit/durability.rs", "audit_tests"),
     ("proxy/component-tests/boot.rs", "boot_tests"),
     ("proxy/component-tests/guest_archive/oci.rs", "archive_tests"),
@@ -5477,8 +5477,8 @@ def test_host_changes_select_their_component_without_unrelated_rust_tests(histor
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("path", [
-    "proxy/observations/src/observations.rs",
-    "proxy/observations/src/packet_capture.rs",
+    "proxy/src/observations/observations.rs",
+    "proxy/src/observations/packet_capture.rs",
 ])
 def test_observations_production_changes_keep_runtime_and_component_consumers(history, event, path):
     root, _ = history
@@ -5497,3 +5497,18 @@ def test_observations_production_changes_keep_runtime_and_component_consumers(hi
     step = next(step for step in select_ci_checks.focused_runtime_steps()
                 if step.get("name") == "Test the affected observations component")
     assert "-p safeyolo-observations --all-targets -- -D warnings" in step["run"]
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+def test_retained_observation_runtime_tests_do_not_select_the_leaf_crate(history, event):
+    root, _ = history
+    (root / "proxy/Cargo.lock").write_text((ROOT / "proxy/Cargo.lock").read_text())
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "actual observations dependency graph")
+    base = git(root, "rev-parse", "HEAD")
+    path = root / "proxy/src/observations/tests.rs"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_candidate(path)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "changed runtime-owned observation tests")
+    assert run_native(root, base, event) == {"runtime_private_tests": "true"}

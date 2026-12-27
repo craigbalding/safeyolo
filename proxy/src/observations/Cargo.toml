@@ -4,7 +4,10 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.94"
 publish = false
-license-file = "../../LICENSE"
+license-file = "../../../LICENSE"
+
+[lib]
+path = "lib.rs"
 
 [features]
 runtime-tests = []
