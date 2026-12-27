@@ -34,13 +34,18 @@ async def exercise(models_dir, temporary):
         file.setnchannels(1)
         file.setsampwidth(2)
         file.setframerate(voice.PLAY_RATE)
-        file.writeframes(models.synthesize("Please check the workshop. Confirm the meeting time."))
+        introduction = models.synthesize("Please check the workshop. Confirm the meeting time.")
+        late_phrase = models.synthesize("The lighthouse is ready. Please check the lighthouse.")
+        file.writeframes(introduction)
+        file.writeframes(bytes(voice.PLAY_RATE * 2 * 31 - len(introduction)))
+        file.writeframes(late_phrase)
     voice_worker = voice.Voice(models)
     addresses = aioice.ice.get_host_addresses(True, False)
     assert addresses
     # Use only the disposable test machine's address for this media session.
     aioice.ice.get_host_addresses = lambda use_ipv4, use_ipv6: addresses if use_ipv4 else []
     reorders = False
+    needs_pairing = True
     async with async_playwright() as playwright:
         async with await playwright.chromium.launch(args=[
             "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
@@ -52,10 +57,14 @@ async def exercise(models_dir, temporary):
             page.on("pageerror", lambda error: errors.append(str(error)))
 
             async def handle(route):
+                nonlocal needs_pairing
                 name = route.request.url.split("/coord-chat/", 1)[1].split("?")[0]
                 value = route.request.post_data_json if route.request.method == "POST" else {}
                 if name == "api/rooms":
                     return await route.fulfill(json=["build", "other"])
+                if name == "api/pair":
+                    needs_pairing = False
+                    return await route.fulfill(json={})
                 if name == "api/room":
                     return await route.fulfill(json={"members": list(reversed(members)) if reorders else members,
                         "work":list(reversed(items)) if reorders else items})
@@ -73,6 +82,8 @@ async def exercise(models_dir, temporary):
                     requests.append(value)
                     if len(requests) == 1:
                         return await route.abort()
+                    if needs_pairing:
+                        return await route.fulfill(status=401, json={"error": "Pair this browser from the owning host."})
                     if value.get("intent", {}).get("reason") == "stale conflict":
                         return await route.fulfill(status=409, json={"error": "Work changed."})
                     return await route.fulfill(json={"work_id":"work-a","version":4,"operation_id":value["operation_id"]})
@@ -80,7 +91,15 @@ async def exercise(models_dir, temporary):
                     messages.append(value)
                     return await route.fulfill(json={"sequence": len(messages) + 1})
                 if name == "api/history":
-                    return await route.fulfill(json={"messages":[],"next_cursor":1})
+                    if value.get("wait"):
+                        await asyncio.sleep(0.25)
+                    if value.get("before") == 2:
+                        return await route.fulfill(json={"messages":[{"sequence":1,"body":"Earlier message",
+                            "sender_kind":"operator"}],"next_cursor":1})
+                    if value.get("since") is None:
+                        return await route.fulfill(json={"messages":[{"sequence":2,"body":"Most recent message",
+                            "sender_kind":"operator"}],"next_cursor":2,"older":2})
+                    return await route.fulfill(json={"messages":[],"next_cursor":2})
                 if name == "api/voice":
                     calls.append(value["action"])
                     result = await voice_worker.dispatch(dict(value, owner="test-browser", room=value["room"]))
@@ -105,8 +124,13 @@ async def exercise(models_dir, temporary):
             await expect(page.get_by_role("button", name="Retry saved operation")).to_be_visible()
             await page.reload()
             await page.get_by_role("button", name="Retry saved operation").click()
+            await expect(page.locator("#status")).to_contain_text("Pair this browser")
+            await expect(page.get_by_role("button", name="Retry saved operation")).to_be_visible()
+            await page.goto("http://127.0.0.1:8900/coord-chat/?room=build#new-pairing")
+            await expect(page.locator("#status")).to_have_text("A saved operation is ready to retry.")
+            await page.get_by_role("button", name="Retry saved operation").click()
             await expect(page.locator("#status")).to_have_text("Recorded Work work-a · Version 4")
-            assert requests[0] == requests[1]
+            assert requests[0] == requests[1] == requests[2]
             # A canonical 409 rejection must clear recovery state so forms stay usable.
             await page.get_by_role("button", name="Review first · done").click()
             await page.get_by_label("Reason", exact=True).fill("stale conflict")
@@ -114,7 +138,16 @@ async def exercise(models_dir, temporary):
             await expect(page.locator("#status")).to_contain_text("Refresh before preparing a new decision.")
             await expect(page.get_by_role("button", name="Retry saved operation")).to_be_hidden()
             await expect(page.get_by_role("button", name="Record decision")).to_be_enabled()
+            await page.get_by_label("Decision", exact=True).select_option("reassign")
+            await page.get_by_label("New member", exact=True).select_option("agent-bob")
+            await page.get_by_role("button", name="Confirm reassignment").click()
+            await expect(page.locator("#status")).to_have_text("Recorded Work work-a · Version 4")
+            assert requests[-1]["intent"]["member"]["id"] == "agent-bob"
+            assert requests[-1]["intent"]["confirm_version"] == requests[-1]["intent"]["work"]["version"] == 3
             await page.get_by_text("Room chat and voice").click()
+            await page.get_by_role("button", name="Load earlier messages").click()
+            await expect(page.get_by_text("Earlier message", exact=True)).to_be_visible()
+            assert await page.locator("#messages p").all_text_contents() == ["Earlier message", "Most recent message"]
             # Plain English starting with "Continue" sends to room chat; leading "/" command is blocked.
             await page.locator("#message-text").fill("/accept looks good")
             await page.get_by_role("button", name="Send message").click()
@@ -124,6 +157,11 @@ async def exercise(models_dir, temporary):
             await page.get_by_role("button", name="Send message").click()
             await expect(page.locator("#voice-status")).to_have_text("Message sent.")
             assert messages[-1]["text"] == "Continue with step two please"
+            long_message = "The workshop and all its details. " * 1000
+            await page.locator("#message-text").fill(long_message)
+            await page.get_by_role("button", name="Send message").click()
+            await expect(page.locator("#message-text")).to_have_value("")
+            assert messages[-1]["text"] == long_message
             await page.get_by_role("button", name="Connect voice").click()
             try:
                 await expect(page.get_by_role("button", name="Hold to talk")).to_be_enabled(timeout=20000)
@@ -133,11 +171,17 @@ async def exercise(models_dir, temporary):
             await page.get_by_role("button", name="Hold to talk").focus()
             await page.keyboard.down("Space")
             await expect(page.get_by_role("button", name="Recording…")).to_be_visible()
-            await page.wait_for_timeout(4200)
+            await page.wait_for_timeout(36000)
+            await expect(page.get_by_role("button", name="Recording…")).to_be_visible()
             await page.keyboard.up("Space")
-            await expect(page.locator("#message-text")).not_to_have_value("", timeout=15000)
+            try:
+                await expect(page.locator("#message-text")).not_to_have_value("", timeout=60000)
+            except Exception:
+                print("transcription status", await page.locator("#voice-status").inner_text(), errors, flush=True)
+                raise
             transcript = await page.locator("#message-text").input_value()
             assert "workshop" in transcript.lower(), transcript
+            assert "lighthouse" in transcript.lower(), transcript
             # Use the recognized transcript for the normal form. No submission
             # is made until the distinct Assign button is pressed.
             before = len(requests)

@@ -11,14 +11,18 @@ let readSequence = 0;
 let sending = false;
 let ready = false;
 let previous = new Map();
+let workPages = null;
+let nextWorkPage = null;
+let workPageSequence = 0;
 
-async function call(route, value = {}) {
+async function call(route, value = {}, signal) {
     const response = await fetch("api/" + route, {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify(value),
         cache: "no-store",
         redirect: "error",
+        signal,
     });
     const data = await response.json();
     if (!response.ok) {
@@ -85,7 +89,6 @@ function notices(next, name) {
             entry.textContent = work.title + " · " + (work.output ? "Output available" : work.state);
             list.prepend(entry);
         }
-        while (list.children.length > 10) list.lastElementChild.remove();
     }
     previous.set(name, new Map(next.work.map(work => [work.work_id, work.version])));
 }
@@ -101,9 +104,13 @@ async function refresh() {
         choices(byId(id), view.members, entry => entry.id, entry => entry.name, "Select a member");
     }
     byId("member").disabled = !view.members.length;
-    byId("list-info").hidden = !view.work_list_truncated && !view.members_truncated;
-    byId("list-info").textContent = "This view shows a limited list. Use the Coord CLI for older work.";
-    byId("work").replaceChildren(...view.work.map(work => {
+    if (!workPages) showRecentWork();
+    notices(next, name);
+    showPreferences(preferences());
+}
+
+function showWork(name, rows) {
+    byId("work").replaceChildren(...rows.map(work => {
         const entry = document.createElement("li");
         const button = document.createElement("button");
         button.type = "button";
@@ -113,8 +120,30 @@ async function refresh() {
         entry.append(button);
         return entry;
     }));
-    notices(next, name);
-    showPreferences(preferences());
+}
+
+function showRecentWork() {
+    workPages = null;
+    for (const id of ["back-work", "next-work", "recent-work"]) byId(id).hidden = true;
+    byId("browse-work").hidden = !view?.work_list_truncated;
+    byId("list-info").hidden = true;
+    showWork(room.value, view?.work ?? []);
+}
+
+async function showWorkPage(pages) {
+    const name = room.value;
+    const sequence = ++workPageSequence;
+    const page = await call("work-list", {room: name, after: pages.at(-1)});
+    if (sequence !== workPageSequence || name !== room.value) return;
+    workPages = pages;
+    nextWorkPage = page.next_after;
+    showWork(name, page.work);
+    byId("list-info").hidden = page.work.length > 0;
+    byId("list-info").textContent = "No work on this page.";
+    byId("browse-work").hidden = true;
+    byId("recent-work").hidden = false;
+    byId("back-work").hidden = pages.length === 1;
+    byId("next-work").hidden = !nextWorkPage;
 }
 
 function reassignFields() {
@@ -122,8 +151,8 @@ function reassignFields() {
     byId("reassign").hidden = !reassigning;
     byId("reason-label").hidden = reassigning;
     byId("reason").required = !reassigning;
-    byId("confirm-version").required = reassigning;
     byId("new-member").required = reassigning;
+    byId("record-decision").textContent = reassigning ? "Confirm reassignment" : "Record decision";
 }
 
 function decodeDetails(record) {
@@ -143,7 +172,7 @@ async function review(snapshot) {
     byId("review").hidden = false;
     byId("review-title").textContent = data.title;
     byId("review-state").textContent = data.selection.state + " · " +
-        nameFor(data.claim_agent_id || data.assignee?.id) + " · Version " + data.selection.version +
+        nameFor(data.claim_agent_id || data.assignee?.id) +
         (data.acceptance_status?.state ? " · Acceptance: " + data.acceptance_status.state.replaceAll("_", " ") : "");
     byId("output-state").textContent = data.summary
         ? "Agent summary (untrusted) · " + nameFor(data.producer?.id) + (data.outcome ? " · " + data.outcome : "")
@@ -165,9 +194,7 @@ async function review(snapshot) {
     decision.value = data.can_decide ? "accept" : (data.selection.state === "done" ? "continue" : "reassign");
     byId("claim-warning").textContent = data.selection.state === "claimed"
         ? "This changes the active claim. An existing command may still be running." : "";
-    byId("version-label").textContent = "Type version " + data.selection.version + " to confirm";
     byId("reason").value = "";
-    byId("confirm-version").value = "";
     reassignFields();
     byId("review-title").focus();
 }
@@ -185,6 +212,7 @@ async function submit(pending) {
     if (sending) return;
     sending = true;
     updateRecovery();
+    status.textContent = "Saving your change…";
     try {
         const result = await call("change", pending);
         sessionStorage.removeItem(recoveryKey);
@@ -200,11 +228,11 @@ async function submit(pending) {
     } catch (error) {
         const work = pending.intent.work?.work_id;
         const subject = work ? "Work " + work : "Create operation " + pending.operation_id;
-        const rejected = typeof error.status === "number" && error.status >= 400 && error.status < 500;
+        const rejected = [400, 409, 413, 422].includes(error.status);
         if (rejected) sessionStorage.removeItem(recoveryKey);
         const guidance = error.status === 409
             ? " Refresh before preparing a new decision."
-            : (rejected ? "" : " Use Retry saved operation to send the same request.");
+            : (rejected ? "" : " Your change is saved here. Use Retry saved operation when you can reconnect.");
         status.textContent = subject + ". " + error.message + guidance;
     } finally {
         sending = false;
@@ -234,15 +262,10 @@ byId("decide").addEventListener("submit", event => {
     if (!selected || selected.room !== room.value) return;
     const decision = byId("decision").value;
     const reassign = decision === "reassign";
-    const version = byId("confirm-version").value;
-    if (reassign && version !== String(selected.work.version)) {
-        status.textContent = "Type the displayed Work version to confirm.";
-        return;
-    }
     change(selected.room, {action: "decide", decision, work: selected.work,
         reason: reassign ? "" : byId("reason").value,
         member: reassign ? member(byId("new-member")) : null,
-        confirm_version: reassign ? Number(version) : null});
+        confirm_version: reassign ? selected.work.version : null});
 });
 byId("download").addEventListener("click", () => {
     if (!selected?.artifact) return;
@@ -268,14 +291,29 @@ byId("dismiss").addEventListener("click", () => {
 });
 room.addEventListener("change", () => {
     readSequence++;
+    workPageSequence++;
     selected = null;
     view = null;
     byId("review").hidden = true;
     byId("notices").replaceChildren();
-    byId("work").replaceChildren();
+    showRecentWork();
     refresh().catch(report);
 });
-byId("refresh").addEventListener("click", () => refresh().catch(report));
+byId("refresh").addEventListener("click", () => {
+    if (workPages) showWorkPage(workPages).catch(report);
+    refresh().catch(report);
+});
+byId("browse-work").addEventListener("click", () => showWorkPage([null]).catch(report));
+byId("recent-work").addEventListener("click", () => {
+    workPageSequence++;
+    showRecentWork();
+});
+byId("back-work").addEventListener("click", () => {
+    if (workPages?.length > 1) showWorkPage(workPages.slice(0, -1)).catch(report);
+});
+byId("next-work").addEventListener("click", () => {
+    if (workPages && nextWorkPage) showWorkPage([...workPages, nextWorkPage]).catch(report);
+});
 byId("notice-member").addEventListener("change", () => showPreferences(preferences()));
 byId("notice-type").addEventListener("change", () => savePreferences({
     ...preferences(), mode: byId("notice-type").value,
@@ -290,8 +328,8 @@ byId("notice-toggle").addEventListener("click", () => {
 async function start() {
     const invite = location.hash.slice(1);
     if (invite) {
-        history.replaceState(null, "", location.pathname + location.search);
         await call("pair", {invite});
+        history.replaceState(null, "", location.pathname + location.search);
     }
     const names = await call("rooms");
     choices(room, names, name => name, name => name);
@@ -303,9 +341,13 @@ async function start() {
     if (sessionStorage.getItem(recoveryKey)) status.textContent = "A saved operation is ready to retry.";
     await refresh();
     ready = true;
+    document.dispatchEvent(new Event("coord-ready"));
 }
 
 start().catch(report);
+window.addEventListener("hashchange", () => {
+    if (location.hash) start().catch(report);
+});
 setInterval(() => {
     if (ready && !document.hidden && !sending) refresh().catch(report);
 }, 15000);

@@ -295,10 +295,12 @@ async fn operator_task_browser_session_is_scoped_to_the_paired_listener() {
             .await
             .starts_with("HTTP/1.1 401")
     );
+    let restored = exchange(port, rooms, origin, cookie, json!({})).await;
+    assert!(restored.starts_with("HTTP/1.1 200"));
     assert!(
-        exchange(port, rooms, origin, cookie, json!({}))
-            .await
-            .starts_with("HTTP/1.1 200")
+        restored
+            .lines()
+            .any(|line| line.starts_with("set-cookie: ") && line.contains(cookie))
     );
     assert!(
         exchange(port, rooms, origin_wrong, cookie, json!({}))
@@ -336,6 +338,16 @@ async fn operator_task_browser_session_is_scoped_to_the_paired_listener() {
     .await;
     assert!(review.starts_with("HTTP/1.1 200"), "{review}");
     assert_eq!(payload(&review)["assignee"]["id"], "alice");
+    let browse = exchange(
+        port,
+        "/coord-chat/api/work-list",
+        origin,
+        cookie,
+        json!({"room":"owned"}),
+    )
+    .await;
+    assert!(browse.starts_with("HTTP/1.1 200"), "{browse}");
+    assert_eq!(payload(&browse)["work"][0]["work_id"], receipt["work_id"]);
     let sessions = devices::browser::list(&data).unwrap();
     assert!(
         devices::browser::revoke(&data, sessions["sessions"][0]["id"].as_str().unwrap()).unwrap()

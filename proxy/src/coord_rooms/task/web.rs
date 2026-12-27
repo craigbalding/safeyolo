@@ -64,7 +64,10 @@ fn error(status: Status, message: &str) -> Response<AdminBody> {
     json_response(status, json!({"error":message}))
 }
 
-fn browser_session(headers: &header::HeaderMap, data: &std::path::Path) -> Option<String> {
+fn browser_session<'a>(
+    headers: &'a header::HeaderMap,
+    data: &std::path::Path,
+) -> Result<Option<(&'a str, String)>, crate::Error> {
     let mut sessions = headers
         .get_all(header::COOKIE)
         .iter()
@@ -72,11 +75,18 @@ fn browser_session(headers: &header::HeaderMap, data: &std::path::Path) -> Optio
         .flat_map(|value| value.split(';'))
         .filter_map(|part| part.trim().split_once('='))
         .filter_map(|(name, value)| (name == browser::COOKIE).then_some(value));
-    let session = sessions.next()?;
-    if sessions.next().is_some() {
-        return None;
+    match (sessions.next(), sessions.next()) {
+        (Some(session), None) => Ok(browser::session_id(data, session)?.map(|id| (session, id))),
+        _ => Ok(None),
     }
-    browser::session_id(data, session).ok().flatten()
+}
+
+fn pairing_cookie(token: &str) -> String {
+    format!(
+        "{}={token}; Path=/coord-chat/; Max-Age={}; Secure; HttpOnly; SameSite=Strict",
+        browser::COOKIE,
+        browser::COOKIE_MAX_AGE,
+    )
 }
 
 pub(crate) async fn serve(
@@ -147,67 +157,109 @@ pub(crate) async fn serve(
     let Some(root) = root else {
         return error(Status::SERVICE_UNAVAILABLE, "Coord is unavailable.");
     };
-    let session = if route == "api/pair" {
-        None
+    let (session, renewed_cookie) = if route == "api/pair" {
+        (None, None)
     } else {
-        let Some(id) = browser_session(headers, &data) else {
-            return error(
-                Status::UNAUTHORIZED,
-                "Pair this browser from the owning host.",
-            );
+        let (token, id) = match browser_session(headers, &data) {
+            Ok(Some(session)) => session,
+            Ok(None) => {
+                return error(
+                    Status::UNAUTHORIZED,
+                    "Pair this browser from the owning host.",
+                );
+            }
+            Err(_) => {
+                return error(
+                    Status::SERVICE_UNAVAILABLE,
+                    "The host could not check your pairing. Try again.",
+                );
+            }
         };
-        Some(id)
+        (
+            Some((token.to_owned(), id)),
+            (route == "api/rooms").then(|| pairing_cookie(token)),
+        )
     };
     let limit = match route.as_str() {
         "api/change" => work::MAX_REQUEST_BYTES,
-        "api/voice" | "api/message" => 16 * 1024,
+        "api/voice" => 16 * 1024,
+        // A message that exceeds the broker's whole-envelope bound cannot be published.
+        "api/message" => super::super::COLLABORATION_MAX_ENVELOPE_BYTES,
         _ => 4096,
     };
     let Ok(body) = Limited::new(request.into_body(), limit).collect().await else {
         return error(
             Status::PAYLOAD_TOO_LARGE,
-            "The request exceeds the supported size.",
+            if route == "api/message" {
+                "This message is too long to send. Your draft is still here. Send it in parts."
+            } else {
+                "This request is too large. Shorten the details and try again."
+            },
         );
     };
     let Ok(body) = serde_json::from_slice::<Value>(&body.to_bytes()) else {
         return error(Status::BAD_REQUEST, "Invalid task request.");
     };
     if route == "api/pair" {
-        let result = body["invite"]
-            .as_str()
-            .and_then(|invite| browser::exchange(&data, invite).ok().flatten());
-        let Some(token) = result else {
-            return error(
-                Status::UNAUTHORIZED,
-                "Get a fresh one-time link from the owning host.",
-            );
+        let token = match browser::exchange(&data, body["invite"].as_str().unwrap_or_default()) {
+            Ok(Some(token)) => token,
+            Ok(None) => {
+                return error(
+                    Status::UNAUTHORIZED,
+                    "Get a fresh one-time link from the owning host.",
+                );
+            }
+            Err(_) => {
+                return error(
+                    Status::SERVICE_UNAVAILABLE,
+                    "The host could not save the pairing. Reload this link to try again.",
+                );
+            }
         };
-        let cookie = format!(
-            "{}={}; Path=/coord-chat/; Max-Age={}; Secure; HttpOnly; SameSite=Strict",
-            browser::COOKIE,
-            token.as_str(),
-            browser::LIFETIME
-        );
         return response(
             Status::OK,
             "application/json",
             Bytes::from_static(b"{}"),
-            Some(&cookie),
+            Some(&pairing_cookie(&token)),
         );
     }
+    let waiting_history = route == "api/history" && body["wait"] == true;
     let result = if route == "api/voice" {
         voice::dispatch(
             &root,
             &data,
-            session.as_deref().expect("authenticated voice request"),
+            &session.as_ref().expect("authenticated voice request").1,
             body,
         )
         .await
     } else {
         dispatch(state, root, &route, body).await
     };
+    if waiting_history {
+        let (token, id) = session.expect("authenticated history request");
+        match browser::session_id(&data, &token) {
+            Ok(Some(current)) if current == id => {}
+            Ok(_) => {
+                return error(
+                    Status::UNAUTHORIZED,
+                    "Pair this browser from the owning host.",
+                );
+            }
+            Err(_) => {
+                return error(
+                    Status::SERVICE_UNAVAILABLE,
+                    "The host could not check your pairing. Try again.",
+                );
+            }
+        }
+    }
     match result {
-        Ok(value) => json_response(Status::OK, value),
+        Ok(value) => response(
+            Status::OK,
+            "application/json",
+            Bytes::from(value.to_string()),
+            renewed_cookie.as_deref(),
+        ),
         Err(WorkError(status, message)) => error(
             Status::from_u16(status).unwrap_or(Status::INTERNAL_SERVER_ERROR),
             &message,
@@ -221,6 +273,63 @@ struct ReadWork {
     room: String,
     work_id: String,
     version: i64,
+}
+
+const CHAT_PAGE: usize = 25;
+
+async fn chat_history(
+    coord: &crate::agent_api::coord::OperatorCoord,
+    room: &str,
+    body: &Value,
+) -> Result<Value, WorkError> {
+    let unavailable = || WorkError(503, "Room history is unavailable. Try again.".into());
+    let before = body["before"].as_u64();
+    let wait = body["wait"] == true && body["since"].is_u64();
+    let (mut since, through, older) = if let Some(since) = body["since"].as_u64() {
+        (since, None, None)
+    } else {
+        let (first, last) = coord
+            .history_bounds(room)
+            .await
+            .map_err(|_| unavailable())?;
+        let through = before.map_or(last, |end| last.min(end.saturating_sub(1)));
+        let since = through.saturating_sub(CHAT_PAGE as u64);
+        let older = (first > 0 && since >= first).then_some(since + 1);
+        (since, Some(through), older)
+    };
+    let (_stop, cancel) = tokio::sync::watch::channel(false);
+    let mut messages = Vec::new();
+    loop {
+        let page = coord
+            .read(room, since, CHAT_PAGE, wait, cancel.clone())
+            .await
+            .map_err(|_| unavailable())?;
+        messages.extend(
+            page["messages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|message| {
+                    let sequence = message["sequence"].as_u64()?;
+                    if through.is_some_and(|end| sequence > end) {
+                        return None;
+                    }
+                    Some(
+                        json!({"sequence": sequence, "sender_kind": message["sender_kind"],
+                "sender_agent_name": message["sender_agent_name"], "body": message["body"]}),
+                    )
+                }),
+        );
+        let next = page["next_cursor"].as_u64().unwrap_or(since);
+        let more = page["has_more"] == true && next > since;
+        if through.is_none() || through.is_some_and(|end| next >= end) || !more {
+            return Ok(
+                json!({"messages": messages, "next_cursor": through.unwrap_or(next),
+                "has_more": through.is_none() && more, "older": older}),
+            );
+        }
+        since = next;
+    }
 }
 
 async fn dispatch(
@@ -259,10 +368,50 @@ async fn dispatch(
             let shortened = ["active_work", "completed_work", "cancelled_work"]
                 .iter()
                 .any(|k| view[*k]["truncated"] == true);
-            Ok(
-                json!({"members":members(&view),"work":work,"work_list_truncated":shortened,
-                "members_truncated":view["bounds"]["members"]["truncated"]}),
-            )
+            let roster = if view["bounds"]["members"]["truncated"] == true {
+                crate::agent_api::coord::operator_task_members(state, room)
+                    .await
+                    .map_err(|_| unavailable())?
+                    .into_iter()
+                    .map(|(id, name)| super::Member { id, name })
+                    .collect()
+            } else {
+                members(&view)
+            };
+            Ok(json!({"members":roster,"work":work,"work_list_truncated":shortened}))
+        }
+        "api/work-list" => {
+            let room = body["room"]
+                .as_str()
+                .ok_or_else(|| invalid("Select a room."))?
+                .to_owned();
+            let after = body["after"].as_str().unwrap_or_default().to_owned();
+            let policy = state.read().map_err(|_| unavailable())?.policy.clone();
+            tokio::task::spawn_blocking(move || {
+                let mut conn = open(&root).map_err(|_| unavailable())?;
+                let page = work::list_with_policy(
+                    &mut conn,
+                    &room,
+                    Actor::Operator,
+                    &after,
+                    50,
+                    None,
+                    policy.as_deref(),
+                )?;
+                let items: Vec<_> = page["items"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|item| item["check"].is_null() && item["challenge"].is_null())
+                    .map(|item| {
+                        json!({"work_id": item["work_id"], "version": item["version"],
+                        "title": item["title"], "state": item["state"]})
+                    })
+                    .collect();
+                Ok(json!({"work": items, "next_after": page["next_after"]}))
+            })
+            .await
+            .map_err(|_| unavailable())?
         }
         "api/work" => {
             let selected: ReadWork = serde_json::from_value(body)
@@ -303,49 +452,21 @@ async fn dispatch(
                     .send(name, message, "text/plain", json!("room"))
                     .await
                     .map_err(|error| {
+                        let message = error.to_string();
+                        if matches!(message.as_str(), "body too large" | "serialized message exceeds the broker or room ceiling") {
+                            return WorkError(413, "This room could not store the full message. Your draft is still here. Send it in parts.".into());
+                        }
                         WorkError(
                             if error.unknown || error.unavailable {
                                 503
                             } else {
                                 400
                             },
-                            error.to_string(),
+                            message,
                         )
                     });
             }
-            let since = match body["since"].as_u64() {
-                Some(cursor) => cursor,
-                None => coord
-                    .history_end(name)
-                    .await
-                    .map_err(|_| unavailable())?
-                    .saturating_sub(25),
-            };
-            let (_stop, cancel) = tokio::sync::watch::channel(false);
-            let page = coord
-                .read(name, since, 25, false, cancel)
-                .await
-                .map_err(|error| {
-                    if error.unavailable {
-                        unavailable()
-                    } else {
-                        WorkError(404, "Room history unavailable.".into())
-                    }
-                })?;
-            let messages: Vec<_> = page["messages"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|message| {
-                    json!({
-                        "sequence":message["sequence"], "sender_kind":message["sender_kind"],
-                        "sender_agent_name":message["sender_agent_name"], "body":message["body"],
-                    })
-                })
-                .collect();
-            Ok(
-                json!({"messages":messages,"next_cursor":page["next_cursor"],"has_more":page["has_more"]}),
-            )
+            chat_history(&coord, name, &body).await
         }
         "api/change" => {
             let request: Request =
@@ -359,7 +480,16 @@ async fn dispatch(
                 Some(&request.operation_id),
                 None,
             )
-            .await?;
+            .await.map_err(|WorkError(status, message)| {
+                let message = match message.as_str() {
+                    "review record exceeds 32768 serialized UTF-8 bytes" =>
+                        "These details are too long to save with the task. Keep the main instructions here and add a reference to the full details.".into(),
+                    "summary/reason must contain 1..1024 UTF-8 bytes; evidence_refs at most 16 strings of 1024 bytes each" =>
+                        "Enter a short reason for this decision. Your draft is still here.".into(),
+                    _ => message,
+                };
+                WorkError(status, message)
+            })?;
             Ok(
                 json!({"work_id":result["work"]["work_id"],"version":result["work"]["version"],
                 "operation_id":result["operation_id"]}),

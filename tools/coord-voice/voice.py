@@ -11,6 +11,8 @@ import re
 import signal
 import stat
 import subprocess
+import tempfile
+import textwrap
 import time
 import uuid
 from fractions import Fraction
@@ -28,10 +30,8 @@ from piper_tts import PiperVoice
 LOG = logging.getLogger("coord-voice")
 TAILNETS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 MAX_REQUEST = 24 * 1024
-MAX_PEERS = 4
 LEASE = 24
 RECORD_RATE = 16000
-RECORD_SECONDS = 30
 PLAY_RATE = 48000
 FRAME = 960
 
@@ -88,7 +88,7 @@ def speakable(text):
     text = re.sub(r"(`+)\S*?.*?\1", " ", text)
     text = re.sub(r"!?\[([^\]]+)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"https?://\S+|<[^>]+>", " ", text)
-    return " ".join(re.sub(r"[#*_>|~`]", " ", text).split())[:800]
+    return " ".join(re.sub(r"[#*_>|~`]", " ", text).split())
 
 
 class Models:
@@ -99,7 +99,7 @@ class Models:
         self.synthesis = asyncio.Lock()
 
     def transcribe(self, audio):
-        samples = np.frombuffer(audio, dtype=np.int16).astype(np.float32) / 32768
+        samples = audio.astype(np.float32) / 32768
         segments, _ = self.stt.transcribe(
             samples, language="en", beam_size=1, best_of=1, temperature=0,
             condition_on_previous_text=False, vad_filter=True,
@@ -115,8 +115,6 @@ class Models:
             frame.sample_rate = chunk.sample_rate
             for converted in resample.resample(frame):
                 audio.extend(bytes(converted.planes[0])[:converted.samples * 2])
-            if len(audio) >= PLAY_RATE * 2 * 60:
-                break
         for converted in resample.resample(None):
             audio.extend(bytes(converted.planes[0])[:converted.samples * 2])
         return audio
@@ -154,7 +152,7 @@ class Call:
         self.output = Speaker()
         self.channel = None
         self.audio = None
-        self.recording_until = 0
+        self.speech_parts = []
         self.transcribing = False
         self.speaking = False
         self.tasks = set()
@@ -194,21 +192,37 @@ class Call:
         kind = event.get("type")
         if kind == "begin":
             if self.audio is None and not self.transcribing and not self.speaking:
-                self.audio = bytearray()
-                self.recording_until = time.monotonic() + RECORD_SECONDS
-                self.send("recording")
+                try:
+                    self.audio = tempfile.TemporaryFile()
+                except OSError:
+                    self.send("error", message="The host could not start the recording.")
+                else:
+                    self.send("recording")
             else:
                 self.send("error", message="Wait for the current voice action to finish.")
         elif kind == "finish" and self.audio is not None and not self.transcribing:
             self.transcribing = True
             self.launch(self.finish())
         elif kind == "cancel":
-            self.audio = None
-        elif kind == "speak" and self.audio is None and not self.transcribing and not self.speaking:
+            self.discard_recording()
+        elif kind in {"speak_part", "speak"} and self.audio is None and not self.transcribing and not self.speaking:
             text = event.get("text")
-            if isinstance(text, str) and (text := speakable(text)):
-                self.speaking = True
-                self.launch(self.playback(text))
+            if not isinstance(text, str):
+                return
+            self.speech_parts.append(text)
+            if kind == "speak":
+                text = speakable("".join(self.speech_parts))
+                self.speech_parts.clear()
+                if text:
+                    self.speaking = True
+                    self.launch(self.playback(text))
+                else:
+                    self.send("error", message="There is no plain text to read aloud.")
+
+    def discard_recording(self):
+        audio, self.audio = self.audio, None
+        if audio is not None:
+            audio.close()
 
     async def consume(self, track):
         resample = av.AudioResampler(format="s16", layout="mono", rate=RECORD_RATE)
@@ -217,25 +231,35 @@ class Call:
                 frame = await track.recv()
                 if self.audio is None:
                     continue
-                if time.monotonic() > self.recording_until:
-                    self.audio = None
-                    self.send("error", message="Recording ended after 30 seconds.")
-                    continue
-                for sample in resample.resample(frame):
-                    self.audio.extend(bytes(sample.planes[0])[:sample.samples * 2])
+                try:
+                    for sample in resample.resample(frame):
+                        self.audio.write(bytes(sample.planes[0])[:sample.samples * 2])
+                except OSError:
+                    self.discard_recording()
+                    self.send("error", message="The host ran out of space for this recording.")
 
     async def finish(self):
         try:
             # RTP audio and the control message use separate channels.
             await asyncio.sleep(0.20)
             audio, self.audio = self.audio, None
-            if not audio or len(audio) < RECORD_RATE // 3:
+            if audio is None:
+                self.send("transcript", text="")
+                return
+            with audio:
+                audio.seek(0)
+                samples = np.fromfile(audio, dtype=np.int16)
+            if not samples.size:
                 self.send("transcript", text="")
                 return
             async with self.models.recognition:
-                text = await asyncio.to_thread(self.models.transcribe, audio)
-            self.send("transcript", text=text[:4000])
+                text = await asyncio.to_thread(self.models.transcribe, samples)
+            while len(text) > 4000:
+                self.send("transcript_part", text=text[:4000])
+                text = text[4000:]
+            self.send("transcript", text=text)
         except Exception:
+            LOG.exception("The host could not transcribe the recording")
             self.send("error", message="The host could not transcribe this recording.")
         finally:
             self.transcribing = False
@@ -243,11 +267,16 @@ class Call:
     async def playback(self, text):
         try:
             self.send("speaking")
-            async with self.models.synthesis:
-                self.output.audio = bytes(await asyncio.to_thread(self.models.synthesize, text))
-                self.output.offset = 0
-            while self.output.offset < len(self.output.audio) and self.peer.connectionState == "connected":
-                await asyncio.sleep(0.05)
+            # Synthesize a little at a time so long messages can start playing
+            # promptly and each speaker stores only the audio it is playing.
+            for passage in textwrap.wrap(text, width=500):
+                if self.peer.connectionState != "connected":
+                    break
+                async with self.models.synthesis:
+                    self.output.audio = bytes(await asyncio.to_thread(self.models.synthesize, passage))
+                    self.output.offset = 0
+                while self.output.offset < len(self.output.audio) and self.peer.connectionState == "connected":
+                    await asyncio.sleep(0.05)
         except Exception:
             self.send("error", message="The host could not speak this text.")
         finally:
@@ -268,7 +297,7 @@ class Call:
         return description
 
     async def close(self):
-        self.audio = None
+        self.discard_recording()
         self.output.stop()
         active = list(self.tasks)
         for task in active:
@@ -281,6 +310,7 @@ class Voice:
     def __init__(self, models):
         self.models = models
         self.calls = {}
+        self.connecting = set()
 
     async def dispose(self, key):
         call = self.calls.pop(key, None)
@@ -292,17 +322,25 @@ class Voice:
         room = request["room"]
         operation = request["action"]
         if operation == "offer":
-            if len(self.calls) >= MAX_PEERS:
-                return {"error": "The host already has its maximum number of voice calls."}
+            if owner in self.connecting:
+                return {"error": "This browser is already connecting to voice."}
+            self.connecting.add(owner)
             call = Call(self.models)
             id = uuid.uuid4().hex
             key = (owner, room, id)
-            self.calls[key] = call
             try:
                 sdp = await asyncio.wait_for(call.answer(request["sdp"]), 10)
             except Exception:
-                await self.dispose(key)
+                await call.close()
                 return {"error": "The host could not negotiate Tailnet audio."}
+            finally:
+                self.connecting.discard(owner)
+            # A browser can move the mic between tabs and rooms. Wait until
+            # the new offer is ready before closing its previous call.
+            previous = [current for current in self.calls if current[0] == owner]
+            self.calls[key] = call
+            for current in previous:
+                await self.dispose(current)
             return {"call": id, "type": "answer", "sdp": sdp}
         key = (owner, room, request["call"])
         call = self.calls.get(key)

@@ -34,6 +34,13 @@ async fn read(config: &Path, path: &str) -> Result<Value, Error> {
         Duration::from_secs(8),
     )
     .await
+    .map_err(|error| {
+        if error.is::<tokio::time::error::Elapsed>() {
+            "The host did not answer the Work read. Try again when it is available.".into()
+        } else {
+            error
+        }
+    })
 }
 
 pub(super) async fn state(config: &Path, room: &str) -> Result<Value, Error> {
@@ -116,8 +123,13 @@ async fn submit(config: &Path, request: &Request, receipt: &Path) -> Result<(), 
                 || format!("Create operation {}", request.operation_id),
                 |id| format!("Work {}", safe(id)),
             );
+            let detail = if error.is::<tokio::time::error::Elapsed>() {
+                "The host did not confirm the change. It may already be recorded.".into()
+            } else {
+                error.to_string()
+            };
             Err(format!(
-                "{work}. {error}\nRecover with safeyolo --instance-dir {} coord task retry {}",
+                "{work}. {detail}\nRetry the same saved change with safeyolo --instance-dir {} coord task retry {}",
                 shlex::try_quote(&root)?,
                 shlex::try_quote(&path)?
             )
@@ -249,9 +261,10 @@ async fn review(config: &Path, room: &str) -> Result<(), Error> {
                 "Reassigning changes the active claim. An existing command may still be running."
             );
         }
-        let expected = work.version.to_string();
-        let typed = prompt(&format!("Type version {expected} to confirm: "))?;
-        if typed.as_deref() != Some(expected.as_str()) {
+        let confirmation = prompt(&format!("Reassign to {}? [y/N]: ", safe(&member.name)))?;
+        if !confirmation.is_some_and(|answer| {
+            answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes")
+        }) {
             return Ok(());
         }
         (String::new(), Some(member), Some(work.version))
@@ -292,7 +305,10 @@ pub(in crate::coord_rooms) async fn run(config: &Path, args: &[String]) -> Resul
             let origin = host.browser_origin()?;
             let invite = browser::invite(&config.data_dir())?;
             println!("{origin}/coord-chat/#{}", invite.as_str());
-            eprintln!("Open this one-time link in Chrome within five minutes.");
+            eprintln!(
+                "Open this one-time link in Chrome within {} minutes.",
+                browser::INVITE_MINUTES
+            );
         }
         ["sessions"] => print!(
             "{}",

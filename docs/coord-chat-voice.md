@@ -12,9 +12,10 @@ Use an instance that already shares Command Centre on your Tailnet. Run this com
 safeyolo --instance-dir INSTANCE_ROOT coord task pair
 ```
 
-Open the link in Chrome within five minutes. It works once. The browser session
-lasts 12 hours. The pairing cookie grants access to the Coord browser surface.
-It cannot authenticate other Admin commands.
+Open the link in Chrome within ten minutes. It works once. On that browser,
+return to the Coord page whenever you need it. The owning host keeps the
+pairing until you revoke it. Pair again if your browser clears its site data.
+The paired session grants access only to the Coord browser surface.
 
 Run `safeyolo coord task sessions` on the same host to list browser sessions.
 Run `safeyolo coord task revoke SESSION` to revoke one. Use the same instance
@@ -30,7 +31,8 @@ Select a room and member, then enter a title and details. Coord commits the
 assignment and details together. In **Work**, open an item to see its current
 version, output references, and the agent's untrusted summary. Download the
 retained artifact from the review when an agent attached it. Select a decision
-and give the reason. Reassignment asks you to type the version you reviewed.
+and give the reason. To reassign, choose the new member and confirm. SafeYOLO
+carries the reviewed version and asks you to review again if Work changed.
 An existing command can keep running after an active claim changes.
 
 In the CLI, use a display name to assign work and a displayed number to review
@@ -46,6 +48,9 @@ the CLI prints the command to retry the saved request. In the browser, use
 **Retry saved operation**. Both send the original operation ID and payload.
 If the Work changed before the request took effect, refresh and review it
 before making a new decision.
+
+If the browser asks you to pair again while it holds a saved change, open the
+new pairing link in the same tab. Then choose **Retry saved operation** there.
 
 Work notices start with operator tasks from this surface. Each browser keeps
 its own notice preferences. In the CLI, `safeyolo coord task notices ROOM`
@@ -95,7 +100,9 @@ the socket. The model files remain in the account's voice directory.
 
 In Chrome, open **Room chat and voice**, choose **Connect voice**, and allow
 the microphone. Hold **Hold to talk** until the browser shows **Recording**.
-Release it to transcribe. Edit the transcript before sending it to the room
+Release it when you finish speaking. The host transcribes the recording and
+discards the audio. Edit the transcript before sending it to the room
 or using it as a task draft. **Prepare task action** fills the normal task form.
-Use **Assign** or **Record decision** to confirm. **Read aloud** plays a room
-message or selected Work summary through the voice call.
+Confirm in the form. **Read aloud** plays a room message or selected Work
+summary through the voice call. Use **Load earlier messages** to go back in
+the retained room history.

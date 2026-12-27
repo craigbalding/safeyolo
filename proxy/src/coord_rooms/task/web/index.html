@@ -23,7 +23,7 @@
         <h2>Assign work</h2>
         <form id="create">
           <label>Member <select id="member" required></select></label>
-          <label>Title <input id="title" required maxlength="250"></label>
+          <label>Title <input id="title" required></label>
           <label>Details <textarea id="details" required rows="5"></textarea></label>
           <button type="submit">Assign</button>
         </form>
@@ -32,6 +32,10 @@
         <h2>Work</h2>
         <p id="list-info" class="muted" hidden></p>
         <ol id="work"></ol>
+        <button id="browse-work" type="button" hidden>Browse all work</button>
+        <button id="back-work" type="button" hidden>Previous page</button>
+        <button id="next-work" type="button" hidden>Next page</button>
+        <button id="recent-work" type="button" hidden>Back to recent work</button>
       </section>
       <section id="review" class="card" hidden>
         <h2 id="review-title" tabindex="-1"></h2>
@@ -43,23 +47,21 @@
         <ul id="refs"></ul>
         <button id="download" type="button" hidden>Download retained output</button>
         <form id="decide">
-          <label>Decision
-            <select id="decision">
-              <option value="accept">Accept output</option>
-              <option value="reject">Reject output</option>
-              <option value="continue">Continue</option>
-              <option value="reassign">Reassign</option>
-              <option value="cancel">Cancel work</option>
-            </select>
-          </label>
+          <label for="decision">Decision</label>
+          <select id="decision">
+            <option value="accept">Accept output</option>
+            <option value="reject">Reject output</option>
+            <option value="continue">Continue</option>
+            <option value="reassign">Reassign</option>
+            <option value="cancel">Cancel work</option>
+          </select>
           <label id="reason-label">Reason <textarea id="reason" rows="2" required></textarea></label>
           <div id="reassign" hidden>
-            <label>New member <select id="new-member"></select></label>
+            <label for="new-member">New member</label>
+            <select id="new-member"></select>
             <p id="claim-warning"></p>
-            <label id="version-label" for="confirm-version"></label>
-            <input id="confirm-version" inputmode="numeric">
           </div>
-          <button type="submit">Record decision</button>
+          <button id="record-decision" type="submit">Record decision</button>
         </form>
       </section>
       <details class="card" id="chat">
@@ -71,11 +73,12 @@
         </div>
         <audio id="audio" autoplay playsinline></audio>
         <p id="voice-status" role="status"></p>
+        <button id="older-messages" type="button" hidden>Load earlier messages</button>
         <ol id="messages" class="transcript" aria-label="Recent room messages"></ol>
         <button id="refresh-chat" type="button">Refresh messages</button>
         <form id="message">
           <label>Message or task command
-            <textarea id="message-text" rows="3" maxlength="4000" required></textarea>
+            <textarea id="message-text" rows="3" required></textarea>
           </label>
           <div class="voice-controls">
             <button type="submit">Send message</button>

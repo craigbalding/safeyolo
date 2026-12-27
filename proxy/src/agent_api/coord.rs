@@ -3502,6 +3502,52 @@ pub(crate) async fn operator_state(
     }
 }
 
+pub(crate) async fn operator_task_members(
+    state: &crate::RuntimeState,
+    room: &str,
+) -> Result<Vec<(String, String)>, crate::Error> {
+    let operator = OperatorCoord::from_runtime(state)?;
+    let client = operator.client.with_runtime(Some(state));
+    let access = client
+        .sender_access(room, Sender::Operator)
+        .await
+        .map_err(|_| "Coord room is unavailable")?;
+    if !access
+        .permissions
+        .iter()
+        .any(|permission| permission == "receive")
+    {
+        return Err("Coord room receive permission is required".into());
+    }
+    let ids = access
+        .members
+        .into_iter()
+        .filter(|member| {
+            member.principal_kind == "agent"
+                && ["send", "receive"].iter().all(|required| {
+                    member
+                        .permissions
+                        .iter()
+                        .any(|permission| permission == required)
+                })
+        })
+        .map(|member| member.principal_id)
+        .collect::<Vec<_>>();
+    let policy = client
+        .current_policy()
+        .map_err(|_| "Coord policy is unavailable")?;
+    let mut members = inventory::configured_agents(policy.as_deref(), &ids)
+        .into_iter()
+        .map(|(id, configured)| (id, configured.name))
+        .collect::<Vec<_>>();
+    members.sort_by(|(left_id, left_name), (right_id, right_name)| {
+        left_name
+            .cmp(right_name)
+            .then_with(|| left_id.cmp(right_id))
+    });
+    Ok(members)
+}
+
 impl OperatorCoord {
     pub(crate) fn from_runtime(state: &crate::RuntimeState) -> Result<Self, crate::Error> {
         let client = state
@@ -3547,6 +3593,10 @@ impl OperatorCoord {
     /// Select a bounded retained tail without replaying the room transcript.
     /// The subsequent message read checks the current room grant again.
     pub async fn history_end(&self, room: &str) -> Result<u64, crate::Error> {
+        Ok(self.history_bounds(room).await?.1)
+    }
+
+    pub(crate) async fn history_bounds(&self, room: &str) -> Result<(u64, u64), crate::Error> {
         let access = self
             .client
             .sender_access(room, Sender::Operator)
@@ -3563,7 +3613,8 @@ impl OperatorCoord {
         let mut stream = jetstream::new(connection)
             .get_stream(room_stream(&access.room_id))
             .await?;
-        Ok(stream.info().await?.state.last_sequence)
+        let state = &stream.info().await?.state;
+        Ok((state.first_sequence, state.last_sequence))
     }
 
     pub async fn send(

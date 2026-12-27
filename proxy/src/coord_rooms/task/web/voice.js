@@ -8,8 +8,10 @@ let voice = null;
 let voiceSequence = 0;
 let chatSequence = 0;
 let cursor = null;
+let olderCursor = null;
 let chatBusy = false;
 let sendingChat = false;
+let chatWatch = null;
 
 function mediaMessage(connection, type, fields = {}) {
     if (connection?.channel?.readyState !== "open") return false;
@@ -71,12 +73,16 @@ function voiceMessage(connection, raw) {
             break;
         case "transcript":
             connection.transcribing = false;
-            if (event.text) {
-                byId("message-text").value = event.text;
+            if (connection.transcript || event.text) {
+                const draft = byId("message-text");
+                draft.value += (draft.value.trim() ? "\n" : "") + connection.transcript + event.text;
                 voiceStatus.textContent = "Review the transcript before sending or preparing a task.";
             } else {
                 voiceStatus.textContent = "No speech was transcribed.";
             }
+            break;
+        case "transcript_part":
+            connection.transcript += event.text;
             break;
         case "speaking":
             clearMic(connection, false);
@@ -181,14 +187,24 @@ async function connectVoice() {
 
 function beginTalk() {
     if (!voice || talk.disabled || voice.pending || voice.recording) return;
+    voice.transcript = "";
     voice.pending = mediaMessage(voice, "begin");
     if (voice.pending) voiceStatus.textContent = "Opening the microphone…";
 }
 
 function speak(text) {
-    if (!voice || voice.speaking || voice.recording || voice.transcribing || !text.trim()) return;
+    if (!voice || voice.speaking || voice.pending || voice.recording || voice.transcribing || !text.trim()) return;
     audio.play().catch(() => {});
-    mediaMessage(voice, "speak", {text: text.slice(0, 2500)});
+    // Keep individual channel messages small. The host joins them before
+    // stripping markup, so formatting can span a message boundary.
+    const characters = Array.from(text);
+    for (let offset = 0; offset < characters.length; offset += 500) {
+        const type = offset + 500 < characters.length ? "speak_part" : "speak";
+        if (!mediaMessage(voice, type, {text: characters.slice(offset, offset + 500).join("")})) return;
+    }
+    voice.speaking = true;
+    voiceStatus.textContent = "Preparing to read aloud…";
+    voiceButtons();
 }
 
 talk.addEventListener("pointerdown", event => {
@@ -214,51 +230,120 @@ talk.addEventListener("keyup", event => {
 });
 window.addEventListener("blur", () => clearMic(voice, false));
 document.addEventListener("visibilitychange", () => {
-    if (document.hidden) clearMic(voice, false);
+    if (document.hidden) {
+        clearMic(voice, false);
+        stopChatWatch();
+    } else {
+        refreshChat();
+    }
 });
-window.addEventListener("pagehide", () => closeVoice());
+window.addEventListener("pagehide", () => {
+    closeVoice();
+    stopChatWatch();
+});
 if (new URLSearchParams(location.search).get("voice") === "1") chat.open = true;
 byId("connect-voice").addEventListener("click", connectVoice);
 byId("close-voice").addEventListener("click", () => closeVoice());
 byId("speak-output").addEventListener("click", () => speak(byId("output").textContent));
 
-async function refreshChat() {
+function chatRow(message) {
+    const row = document.createElement("li");
+    const label = document.createElement("strong");
+    label.textContent = message.sender_kind === "operator" ? "operator"
+        : (message.sender_agent_name || message.sender_kind || "Unknown sender") + " (untrusted)";
+    const body = document.createElement("p");
+    body.textContent = message.body;
+    const play = document.createElement("button");
+    play.type = "button";
+    play.textContent = "Read aloud";
+    play.addEventListener("click", () => {
+        if (!voice) voiceStatus.textContent = "Connect voice to play the message.";
+        else speak(body.textContent);
+    });
+    row.append(label, body, play);
+    return row;
+}
+
+function appendNewMessages(page) {
+    const list = byId("messages");
+    const atEnd = list.scrollHeight - list.scrollTop <= list.clientHeight + 8;
+    const incoming = page.messages.filter(message => cursor === null || message.sequence > cursor);
+    list.append(...incoming.map(chatRow));
+    if (atEnd) list.scrollTop = list.scrollHeight;
+    if (cursor === null || page.next_cursor > cursor) cursor = page.next_cursor;
+}
+
+function stopChatWatch() {
+    chatWatch?.abort();
+    chatWatch = null;
+}
+
+async function watchChat() {
+    if (chatWatch || cursor === null || !chat.open || document.hidden) return;
+    const controller = new AbortController();
+    chatWatch = controller;
+    try {
+        while (!controller.signal.aborted) {
+            try {
+                const page = await call("history", {room: room.value, since: cursor, wait: true}, controller.signal);
+                if (!controller.signal.aborted) appendNewMessages(page);
+            } catch (error) {
+                if (controller.signal.aborted) return;
+                voiceStatus.textContent = error.message || "Room chat is unavailable.";
+                if (error.status === 401 || error.status === 403 || error.status === 404) return;
+                await new Promise(resolve => setTimeout(resolve, 2000));
+            }
+        }
+    } finally {
+        if (chatWatch === controller) chatWatch = null;
+    }
+}
+
+async function refreshChat(earlier = false) {
     if (chatBusy || !room.value || !chat.open) return;
+    if (earlier && olderCursor === null) return;
     const sequence = chatSequence;
     const name = room.value;
     chatBusy = true;
+    const older = byId("older-messages");
+    older.disabled = true;
     try {
-        const page = await call("history", {room: name, since: cursor});
-        if (sequence !== chatSequence) return;
         const list = byId("messages");
-        for (const message of page.messages) {
-            const row = document.createElement("li");
-            const label = document.createElement("strong");
-            label.textContent = message.sender_kind === "operator" ? "operator"
-                : (message.sender_agent_name || message.sender_kind || "Unknown sender") + " (untrusted)";
-            const body = document.createElement("p");
-            body.textContent = message.body;
-            const play = document.createElement("button");
-            play.type = "button";
-            play.textContent = "Read aloud";
-            play.addEventListener("click", () => {
-                if (!voice) voiceStatus.textContent = "Connect voice to play the message.";
-                else speak(body.textContent);
-            });
-            row.append(label, body, play);
-            list.append(row);
+        if (earlier) {
+            const page = await call("history", {room: name, before: olderCursor});
+            if (sequence !== chatSequence) return;
+            const originalHeight = list.scrollHeight;
+            list.prepend(...page.messages.map(chatRow));
+            list.scrollTop += list.scrollHeight - originalHeight;
+            olderCursor = page.older ?? null;
+        } else {
+            let more;
+            do {
+                const page = await call("history", {room: name, since: cursor});
+                if (sequence !== chatSequence) return;
+                if (cursor === null) olderCursor = page.older ?? null;
+                more = page.has_more && page.next_cursor > cursor;
+                appendNewMessages(page);
+            } while (more);
         }
-        while (list.children.length > 50) list.firstElementChild.remove();
-        cursor = page.next_cursor;
+        older.hidden = olderCursor === null;
     } catch (error) {
         voiceStatus.textContent = error.message || "Room chat is unavailable.";
     } finally {
         chatBusy = false;
+        older.disabled = false;
+        if (sequence !== chatSequence) refreshChat();
+        else watchChat();
     }
 }
 
-chat.addEventListener("toggle", refreshChat);
-byId("refresh-chat").addEventListener("click", refreshChat);
+chat.addEventListener("toggle", () => {
+    if (chat.open) refreshChat();
+    else stopChatWatch();
+});
+document.addEventListener("coord-ready", () => refreshChat());
+byId("refresh-chat").addEventListener("click", () => refreshChat());
+byId("older-messages").addEventListener("click", () => refreshChat(true));
 byId("message").addEventListener("submit", async event => {
     event.preventDefault();
     if (sendingChat || !room.value) return;
@@ -326,7 +411,6 @@ byId("prepare-command").addEventListener("click", () => {
         }
         choice.value = draft.action;
         byId("reason").value = draft.reason;
-        byId("confirm-version").value = "";
         reassignFields();
         if (draft.action === "reassign") {
             if (!named(draft.member, byId("new-member"))) byId("new-member").value = "";
@@ -346,8 +430,11 @@ byId("draft-details").addEventListener("click", () => {
 
 room.addEventListener("change", () => {
     closeVoice("Connect voice to use it in this room.");
+    stopChatWatch();
     chatSequence++;
     cursor = null;
+    olderCursor = null;
+    byId("older-messages").hidden = true;
     byId("messages").replaceChildren();
     byId("message-text").value = "";
     refreshChat();
@@ -359,8 +446,9 @@ setInterval(async () => {
         try {
             await call("voice", {action: "renew", room: connection.room, call: connection.call});
         } catch (error) {
-            if (voice === connection) closeVoice(error.message || "The host ended the voice call.");
+            if (voice === connection && [401, 403, 409].includes(error.status)) {
+                closeVoice(error.message || "The host ended the voice call.");
+            }
         }
     }
-    if (!document.hidden) await refreshChat();
 }, 8000);
