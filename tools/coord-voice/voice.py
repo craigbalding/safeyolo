@@ -40,11 +40,13 @@ PLAY_RATE = 48000
 FRAME = 960
 
 # Continuous hands-free endpointing parameters (16 kHz mono PCM).
-VAD_SPEECH_RMS = 0.018
-VAD_SILENCE_RMS = 0.010
-VAD_ONSET_SECONDS = 0.18
-VAD_SILENCE_SECONDS = 0.90
-VAD_MIN_SPEECH_SECONDS = 0.30
+# Tuned sensitive enough for quiet/whispered speech; faster-whisper's Silero
+# vad_filter=True still drops non-speech noise before posting.
+VAD_SPEECH_RMS = 0.006
+VAD_SILENCE_RMS = 0.0035
+VAD_ONSET_SECONDS = 0.14
+VAD_SILENCE_SECONDS = 0.85
+VAD_MIN_SPEECH_SECONDS = 0.25
 VAD_MAX_UTTERANCE_SECONDS = 45.0
 VAD_PREROLL_CHUNKS = 20
 VAD_POST_TTS_GUARD_SECONDS = 0.45
@@ -240,6 +242,7 @@ class Call:
             self.handsfree = enabled
             self.discard_recording()
             self._reset_vad()
+            LOG.info("Hands-free mode %s (muted=%s)", "enabled" if self.handsfree else "disabled", self.muted)
             self.send("handsfree_state", enabled=self.handsfree, muted=self.muted)
         elif kind == "mute":
             self.muted = bool(event.get("muted"))
@@ -321,6 +324,7 @@ class Call:
                     self.vad_speech_seconds = self.vad_onset_seconds
                     self.vad_silence_seconds = 0.0
                     self.vad_total_seconds = self.vad_onset_seconds
+                    LOG.info("Hands-free speech onset (rms=%.4f)", rms)
                     self.send("recording", auto=True)
             else:
                 self.vad_onset_seconds = 0.0
@@ -390,6 +394,7 @@ class Call:
                 return
             async with self.models.recognition:
                 text = await asyncio.to_thread(self.models.transcribe, samples)
+            LOG.info("Transcribed (%s): %r", "handsfree" if auto else "ptt", text[:120])
             while len(text) > 4000:
                 self.send("transcript_part", text=text[:4000], auto=auto)
                 text = text[4000:]
