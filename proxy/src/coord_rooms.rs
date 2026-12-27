@@ -1078,7 +1078,6 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
     {
         if options == ["--help"] {
             println!("{}", room_status::HELP);
-            println!("  coord task --help   Create, review, and decide on operator tasks");
             return Ok(());
         }
         let (room, json) = match options {
@@ -1269,7 +1268,6 @@ pub fn print_help_with_cli(
         println!("{catch_up_help}");
     }
     println!("{}", room_status::HELP);
-    println!("  coord task --help   Create, review, and decide on operator tasks");
     println!("{}", crate::factory_proposals::HELP);
     println!("{}", crate::dispatch::request::HELP);
     if !mattermost_help.is_empty() {

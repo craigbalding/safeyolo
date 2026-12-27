@@ -237,6 +237,14 @@ pub(super) fn owner(handler: Handler) -> Owner {
         | CoordWorkSelectReview
         | CoordWorkSelectContext
         | CoordWorkDecideAcceptance
+        | CoordTaskPair
+        | CoordTaskSessions
+        | CoordTaskRevoke
+        | CoordTaskList
+        | CoordTaskCreate
+        | CoordTaskReview
+        | CoordTaskRetry
+        | CoordTaskNotices
         | CoordRecordsRetain
         | CoordRecordsImport
         | CoordRecordsShow

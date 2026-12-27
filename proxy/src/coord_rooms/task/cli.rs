@@ -13,18 +13,6 @@ use crate::{
     terminal_input::prompt,
 };
 
-const HELP: &str = "safeyolo coord task pair
-safeyolo coord task sessions
-safeyolo coord task revoke SESSION
-safeyolo coord task list ROOM
-safeyolo coord task create ROOM MEMBER TITLE DETAILS_FILE
-safeyolo coord task review ROOM
-safeyolo coord task retry RECEIPT_FILE
-safeyolo coord task notices ROOM [all|operator|mute [NAME]|subscribe [NAME]]
-
-Use a display name for MEMBER. Use - to read the details from standard input.
-Review uses numbers from the list it displays.";
-
 async fn read(config: &Path, path: &str) -> Result<Value, Error> {
     admin(
         config,
@@ -291,7 +279,7 @@ async fn review(config: &Path, room: &str) -> Result<(), Error> {
 pub(in crate::coord_rooms) async fn run(config: &Path, args: &[String]) -> Result<(), Error> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
-        [] | ["--help"] => println!("{HELP}"),
+        [] | ["--help"] => println!("{}", crate::cli_spec::usage::COORD_TASK),
         ["pair"] => {
             let owner = read(config, "/admin/instance").await?;
             let config = crate::native_config::read(config)?;
@@ -372,7 +360,7 @@ pub(in crate::coord_rooms) async fn run(config: &Path, args: &[String]) -> Resul
             }
             submit(config, &request, path).await?;
         }
-        _ => return Err(HELP.into()),
+        _ => return Err(crate::cli_spec::usage::COORD_TASK.into()),
     }
     Ok(())
 }

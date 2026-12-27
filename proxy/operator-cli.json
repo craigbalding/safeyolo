@@ -10169,6 +10169,118 @@
         1,
         1
       ]
+    },
+    {
+      "path": "coord task pair",
+      "args": "",
+      "purpose": "Mint a one-time Tailnet browser pairing link for Coord tasks, chat, and voice.",
+      "options": [],
+      "aliases": [],
+      "example": "coord task pair",
+      "json": false,
+      "handler": "CoordTaskPair",
+      "positionals": [
+        0,
+        0
+      ]
+    },
+    {
+      "path": "coord task sessions",
+      "args": "",
+      "purpose": "List paired Coord browser sessions.",
+      "options": [],
+      "aliases": [],
+      "example": "coord task sessions",
+      "json": true,
+      "handler": "CoordTaskSessions",
+      "positionals": [
+        0,
+        0
+      ]
+    },
+    {
+      "path": "coord task revoke",
+      "args": "SESSION",
+      "purpose": "Revoke a paired Coord browser session.",
+      "options": [],
+      "aliases": [],
+      "example": "coord task revoke SESSION",
+      "json": false,
+      "handler": "CoordTaskRevoke",
+      "positionals": [
+        1,
+        1
+      ]
+    },
+    {
+      "path": "coord task list",
+      "args": "ROOM",
+      "purpose": "List operator tasks and eligible members in a Coord room.",
+      "options": [],
+      "aliases": [],
+      "example": "coord task list backlog",
+      "json": true,
+      "handler": "CoordTaskList",
+      "positionals": [
+        1,
+        1
+      ]
+    },
+    {
+      "path": "coord task create",
+      "args": "ROOM MEMBER TITLE DETAILS_FILE",
+      "purpose": "Create and assign an operator task with attached details.",
+      "options": [],
+      "aliases": [],
+      "example": "coord task create backlog alice \"Check build\" -",
+      "json": true,
+      "handler": "CoordTaskCreate",
+      "positionals": [
+        4,
+        4
+      ]
+    },
+    {
+      "path": "coord task review",
+      "args": "ROOM",
+      "purpose": "Interactively review and decide on Work in a Coord room.",
+      "options": [],
+      "aliases": [],
+      "example": "coord task review backlog",
+      "json": false,
+      "handler": "CoordTaskReview",
+      "positionals": [
+        1,
+        1
+      ]
+    },
+    {
+      "path": "coord task retry",
+      "args": "RECEIPT_FILE",
+      "purpose": "Retry a saved Coord task operation using its original operation ID.",
+      "options": [],
+      "aliases": [],
+      "example": "coord task retry coord-task-ID.json",
+      "json": true,
+      "handler": "CoordTaskRetry",
+      "positionals": [
+        1,
+        1
+      ]
+    },
+    {
+      "path": "coord task notices",
+      "args": "ROOM [all|operator|mute [NAME]|subscribe [NAME]]",
+      "purpose": "Watch or configure local Coord task notice preferences for a room.",
+      "options": [],
+      "aliases": [],
+      "example": "coord task notices backlog",
+      "json": false,
+      "handler": "CoordTaskNotices",
+      "positionals": [
+        1,
+        3
+      ]
     }
   ],
   "outputs": {
@@ -12225,8 +12337,10 @@
       "coord inventory": "Manage advertised room capabilities and resources.",
       "coord mattermost": "Check or run the Mattermost adapter.",
       "coord proposals": "Inspect and reconcile work proposals.",
+      "coord records": "Retain, resolve, query and export immutable records.",
       "coord room": "Create or list rooms.",
       "coord signal": "Inspect or manage room signals.",
+      "coord task": "Create, review, pair browser chat/voice, and decide on operator tasks.",
       "coord work": "Manage assignments, review and acceptance.",
       "credentials": "Manage the host credential store.",
       "dispatch": "Generate or check publication artifacts.",
@@ -12250,8 +12364,7 @@
       "support": "Inspect scoped support access and operations.",
       "tls": "Inspect certificates and TLS settings.",
       "tls passthrough": "Manage TLS passthrough rules.",
-      "traffic": "Inspect retained connection evidence.",
-      "coord records": "Retain, resolve, query and export immutable records."
+      "traffic": "Inspect retained connection evidence."
     },
     "global_descriptions": {
       "--instance-dir": "Select an instance directory.",

@@ -113,7 +113,7 @@ pub(super) async fn run(config: &Path, room: &str, arguments: &[&str]) -> Result
         }
         _ => {
             return Err(
-                "Use coord task notices ROOM [all|operator|mute [NAME]|subscribe [NAME]].".into(),
+                "Unknown notice mode. Run safeyolo coord task notices --help for options.".into(),
             );
         }
     }
