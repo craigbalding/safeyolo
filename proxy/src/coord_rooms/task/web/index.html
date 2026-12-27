@@ -2,109 +2,145 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SafeYOLO Coord tasks</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>SafeYOLO Coord</title>
   <link rel="stylesheet" href="task.css">
   <script defer src="task.js"></script>
   <script defer src="voice.js"></script>
 </head>
 <body>
-  <header><h1>Coord tasks</h1></header>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <h1>SafeYOLO Coord</h1>
+        <span id="status" class="status-pill" role="status" aria-live="polite"></span>
+      </div>
+      <div class="toolbar" aria-label="Room">
+        <label class="room-picker"><span class="sr-only">Room</span><select id="room"></select></label>
+        <button id="refresh" type="button" class="btn-ghost">Refresh</button>
+      </div>
+    </div>
+    <div class="recovery-bar">
+      <button id="retry" hidden>Retry saved operation</button>
+      <button id="dismiss" class="btn-ghost" hidden>Clear saved operation</button>
+    </div>
+  </header>
+
   <main>
-    <p id="status" role="status" aria-live="polite"></p>
-    <button id="retry" hidden>Retry saved operation</button>
-    <button id="dismiss" hidden>Clear saved operation</button>
-    <div id="tasking" hidden>
-      <section class="toolbar" aria-label="Room">
-        <label>Room <select id="room"></select></label>
-        <button id="refresh" type="button">Refresh</button>
-      </section>
-      <section class="card" id="assign">
-        <h2>Assign work</h2>
-        <form id="create">
-          <label>Member <select id="member" required></select></label>
-          <label>Title <input id="title" required></label>
-          <label>Details <textarea id="details" required rows="5"></textarea></label>
-          <button type="submit">Assign</button>
-        </form>
-      </section>
-      <section class="card">
-        <h2>Work</h2>
-        <p id="list-info" class="muted" hidden></p>
-        <ol id="work"></ol>
-        <button id="browse-work" type="button" hidden>Browse all work</button>
-        <button id="back-work" type="button" hidden>Previous page</button>
-        <button id="next-work" type="button" hidden>Next page</button>
-        <button id="recent-work" type="button" hidden>Back to recent work</button>
-      </section>
-      <section id="review" class="card" hidden>
-        <h2 id="review-title" tabindex="-1"></h2>
-        <p id="review-state"></p>
-        <details id="context" hidden><summary>Task details</summary><pre id="details-view"></pre></details>
-        <p id="output-state"></p>
-        <pre id="output"></pre>
-        <button id="speak-output" type="button" hidden>Read summary aloud</button>
-        <ul id="refs"></ul>
-        <button id="download" type="button" hidden>Download retained output</button>
-        <form id="decide">
-          <label for="decision">Decision</label>
-          <select id="decision">
-            <option value="accept">Accept output</option>
-            <option value="reject">Reject output</option>
-            <option value="continue">Continue</option>
-            <option value="reassign">Reassign</option>
-            <option value="cancel">Cancel work</option>
-          </select>
-          <label id="reason-label">Reason <textarea id="reason" rows="2" required></textarea></label>
-          <div id="reassign" hidden>
-            <label for="new-member">New member</label>
-            <select id="new-member"></select>
-            <p id="claim-warning"></p>
+    <div id="tasking" class="layout" hidden>
+      <section class="card chat-shell" id="chat">
+        <div class="chat-header">
+          <div>
+            <h2>Room chat and voice</h2>
+            <p id="voice-status" class="voice-state" role="status">Connect voice for hands-free talk and audio replies.</p>
           </div>
-          <button id="record-decision" type="submit">Record decision</button>
-        </form>
-      </section>
-      <details class="card" id="chat">
-        <summary>Room chat and voice</summary>
-        <div class="voice-controls">
-          <button id="connect-voice" type="button">Connect voice</button>
-          <button id="talk" type="button" disabled>Hold to talk</button>
-          <button id="close-voice" type="button" hidden>Disconnect</button>
-        </div>
-        <audio id="audio" autoplay playsinline></audio>
-        <p id="voice-status" role="status"></p>
-        <button id="older-messages" type="button" hidden>Load earlier messages</button>
-        <ol id="messages" class="transcript" aria-label="Recent room messages"></ol>
-        <button id="refresh-chat" type="button">Refresh messages</button>
-        <form id="message">
-          <label>Message or task command
-            <textarea id="message-text" rows="3" required></textarea>
-          </label>
           <div class="voice-controls">
-            <button type="submit">Send message</button>
-            <button id="prepare-command" type="button">Prepare task action</button>
-            <button id="draft-details" type="button">Use as task details</button>
+            <button id="connect-voice" type="button" class="btn-primary">Connect voice</button>
+            <button id="stop-voice" type="button" class="btn-ghost" hidden>Stop audio</button>
+            <button id="close-voice" type="button" class="btn-danger-ghost" hidden>Disconnect</button>
           </div>
-          <details>
+        </div>
+
+        <div class="handsfree-bar" aria-label="Hands-free voice settings">
+          <label class="toggle"><input id="auto-speak" type="checkbox" checked><span>Auto-speak replies</span></label>
+          <label class="toggle"><input id="auto-send" type="checkbox"><span>Auto-send speech</span></label>
+          <button id="refresh-chat" type="button" class="btn-chip">Refresh messages</button>
+          <button id="older-messages" type="button" class="btn-chip" hidden>Load earlier messages</button>
+        </div>
+
+        <audio id="audio" autoplay playsinline></audio>
+
+        <ol id="messages" class="transcript" aria-label="Recent room messages"></ol>
+
+        <div class="ptt-dock">
+          <button id="talk" type="button" class="btn-talk" disabled>Hold to talk</button>
+        </div>
+
+        <form id="message" class="composer">
+          <label class="sr-only" for="message-text">Message or task command</label>
+          <textarea id="message-text" rows="2" placeholder="Hold to talk, or type a message or /task command…" required></textarea>
+          <div class="composer-actions">
+            <button type="submit" class="btn-primary">Send message</button>
+            <button id="prepare-command" type="button" class="btn-ghost">Prepare task action</button>
+            <button id="draft-details" type="button" class="btn-ghost">Use as task details</button>
+          </div>
+          <details class="cmd-help">
             <summary>Task commands</summary>
             <p>Say or type “Assign to Alice, title Check the workshop, details Confirm the time”. Use a member name from this room.</p>
             <p>Open a Work item before saying or typing “Accept”, “Reject”, “Continue”, “Reassign to Alice”, or “Cancel”. Give a reason and confirm in the Work form.</p>
           </details>
         </form>
-      </details>
-      <details class="card">
-        <summary>Work notices</summary>
-        <label>Work to watch
-          <select id="notice-type">
-            <option value="operator">Operator tasks</option>
-            <option value="all">All work</option>
-            <option value="off">Mute this room</option>
-          </select>
-        </label>
-        <label>Member <select id="notice-member"></select></label>
-        <button id="notice-toggle" type="button">Mute member</button>
-        <ul id="notices" aria-live="polite"></ul>
-      </details>
+      </section>
+
+      <aside class="side-rail">
+        <section class="card">
+          <h2>Work</h2>
+          <p id="list-info" class="muted" hidden></p>
+          <ol id="work" class="work-list"></ol>
+          <div class="pager">
+            <button id="browse-work" type="button" class="btn-ghost" hidden>Browse all work</button>
+            <button id="back-work" type="button" class="btn-ghost" hidden>Previous page</button>
+            <button id="next-work" type="button" class="btn-ghost" hidden>Next page</button>
+            <button id="recent-work" type="button" class="btn-ghost" hidden>Back to recent work</button>
+          </div>
+        </section>
+
+        <section id="review" class="card review-card" hidden>
+          <h2 id="review-title" tabindex="-1"></h2>
+          <p id="review-state" class="muted"></p>
+          <details id="context" hidden><summary>Task details</summary><pre id="details-view"></pre></details>
+          <p id="output-state" class="muted"></p>
+          <pre id="output" class="output-box"></pre>
+          <div class="voice-controls">
+            <button id="speak-output" type="button" class="btn-ghost" hidden>Read summary aloud</button>
+            <button id="download" type="button" class="btn-ghost" hidden>Download retained output</button>
+          </div>
+          <ul id="refs" class="refs"></ul>
+          <form id="decide">
+            <label for="decision">Decision</label>
+            <select id="decision">
+              <option value="accept">Accept output</option>
+              <option value="reject">Reject output</option>
+              <option value="continue">Continue</option>
+              <option value="reassign">Reassign</option>
+              <option value="cancel">Cancel work</option>
+            </select>
+            <label id="reason-label">Reason <textarea id="reason" rows="2" required></textarea></label>
+            <div id="reassign" hidden>
+              <label for="new-member">New member</label>
+              <select id="new-member"></select>
+              <p id="claim-warning" class="warning-text"></p>
+            </div>
+            <button id="record-decision" type="submit" class="btn-primary">Record decision</button>
+          </form>
+        </section>
+
+        <details class="card" id="assign">
+          <summary>Assign work</summary>
+          <form id="create" class="assign-form">
+            <label>Member <select id="member" required></select></label>
+            <label>Title <input id="title" required></label>
+            <label>Details <textarea id="details" required rows="4"></textarea></label>
+            <button type="submit" class="btn-primary">Assign</button>
+          </form>
+        </details>
+
+        <details class="card">
+          <summary>Work notices</summary>
+          <div class="notice-controls">
+            <label>Work to watch
+              <select id="notice-type">
+                <option value="operator">Operator tasks</option>
+                <option value="all">All work</option>
+                <option value="off">Mute this room</option>
+              </select>
+            </label>
+            <label>Member <select id="notice-member"></select></label>
+            <button id="notice-toggle" type="button" class="btn-ghost">Mute member</button>
+          </div>
+          <ul id="notices" class="notices-list" aria-live="polite"></ul>
+        </details>
+      </aside>
     </div>
   </main>
 </body>

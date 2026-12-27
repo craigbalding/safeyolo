@@ -1,4 +1,4 @@
-aiortc==1.18.0
-aioice==0.15.1
-faster-whisper==1.2.1
-piper-tts==1.9.2
+aiortc
+aioice
+faster-whisper
+piper-tts

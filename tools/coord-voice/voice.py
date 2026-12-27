@@ -25,7 +25,10 @@ from aiortc import AudioStreamTrack, RTCBundlePolicy, RTCConfiguration, RTCPeerC
 from aiortc import RTCSessionDescription
 from aiortc.mediastreams import MediaStreamError
 from faster_whisper import WhisperModel
-from piper_tts import PiperVoice
+try:
+    from piper_tts import PiperVoice
+except ImportError:
+    from piper.voice import PiperVoice
 
 LOG = logging.getLogger("coord-voice")
 TAILNETS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
@@ -88,12 +91,20 @@ def speakable(text):
     text = re.sub(r"(`+)\S*?.*?\1", " ", text)
     text = re.sub(r"!?\[([^\]]+)\]\([^)]*\)", r"\1", text)
     text = re.sub(r"https?://\S+|<[^>]+>", " ", text)
-    return " ".join(re.sub(r"[#*_>|~`]", " ", text).split())
+    # Never read opaque machine/request/work IDs or long hex tokens aloud.
+    text = re.sub(r"\b(?:req|work|apr|ag|msg|rm|ev|flow|case|claim|eval|exch)-[0-9a-fA-F]{6,}\b", " ", text)
+    text = re.sub(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b", " ", text)
+    text = re.sub(r"\b[0-9a-fA-F]{12,}\b", " ", text)
+    text = re.sub(r"\(\s*[,;:\s]*\)", " ", text)
+    text = re.sub(r"[#*_>|~`]", " ", text)
+    text = re.sub(r"\s*[,;:]\s*([.)])", r"\1", text)
+    return " ".join(text.split())
 
 
 class Models:
     def __init__(self, whisper, voice):
-        self.stt = WhisperModel(str(whisper), device="cpu", compute_type="int8", local_files_only=True)
+        local_only = Path(str(whisper)).exists()
+        self.stt = WhisperModel(str(whisper), device="cpu", compute_type="int8", local_files_only=local_only)
         self.tts = PiperVoice.load(str(voice), use_cuda=False)
         self.recognition = asyncio.Lock()
         self.synthesis = asyncio.Lock()
@@ -103,16 +114,21 @@ class Models:
         segments, _ = self.stt.transcribe(
             samples, language="en", beam_size=1, best_of=1, temperature=0,
             condition_on_previous_text=False, vad_filter=True,
+            repetition_penalty=1.15, no_repeat_ngram_size=3,
+            compression_ratio_threshold=2.2,
         )
         return " ".join(segment.text.strip() for segment in segments).strip()
 
     def synthesize(self, text):
         resample = av.AudioResampler(format="s16", layout="mono", rate=PLAY_RATE)
         audio = bytearray()
+        default_rate = getattr(getattr(self.tts, "config", None), "sample_rate", 22050)
         for chunk in self.tts.synthesize(text):
-            samples = np.frombuffer(chunk.audio_int16_bytes, dtype=np.int16).reshape(1, -1)
+            raw = chunk.audio_int16_bytes if hasattr(chunk, "audio_int16_bytes") else bytes(chunk)
+            rate = getattr(chunk, "sample_rate", default_rate)
+            samples = np.frombuffer(raw, dtype=np.int16).reshape(1, -1)
             frame = av.AudioFrame.from_ndarray(samples, format="s16", layout="mono")
-            frame.sample_rate = chunk.sample_rate
+            frame.sample_rate = rate
             for converted in resample.resample(frame):
                 audio.extend(bytes(converted.planes[0])[:converted.samples * 2])
         for converted in resample.resample(None):
@@ -205,6 +221,10 @@ class Call:
             self.launch(self.finish())
         elif kind == "cancel":
             self.discard_recording()
+        elif kind == "stop_speaking":
+            self.stop_requested = True
+            self.output.audio = b""
+            self.output.offset = 0
         elif kind in {"speak_part", "speak"} and self.audio is None and not self.transcribing and not self.speaking:
             text = event.get("text")
             if not isinstance(text, str):
@@ -265,17 +285,24 @@ class Call:
             self.transcribing = False
 
     async def playback(self, text):
+        self.stop_requested = False
         try:
             self.send("speaking")
             # Synthesize a little at a time so long messages can start playing
             # promptly and each speaker stores only the audio it is playing.
             for passage in textwrap.wrap(text, width=500):
-                if self.peer.connectionState != "connected":
+                if self.peer.connectionState != "connected" or self.stop_requested:
                     break
                 async with self.models.synthesis:
+                    if self.stop_requested:
+                        break
                     self.output.audio = bytes(await asyncio.to_thread(self.models.synthesize, passage))
                     self.output.offset = 0
-                while self.output.offset < len(self.output.audio) and self.peer.connectionState == "connected":
+                while (
+                    self.output.offset < len(self.output.audio)
+                    and self.peer.connectionState == "connected"
+                    and not self.stop_requested
+                ):
                     await asyncio.sleep(0.05)
         except Exception:
             self.send("error", message="The host could not speak this text.")
