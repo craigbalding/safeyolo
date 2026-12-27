@@ -273,7 +273,7 @@ async fn capture_tls(root: &Path, native: bool, enabled: bool, exhausted: bool) 
         .unwrap();
     timeout(WAIT, origin_ready).await.unwrap().unwrap();
     capture.flush().await;
-    let end = capture.encoded_through.load(Ordering::Acquire);
+    let end = capture.encoded_through();
     timeout(WAIT, async {
         while through.load(Ordering::Acquire) < end {
             tokio::task::yield_now().await
@@ -354,7 +354,7 @@ async fn capture_tls(root: &Path, native: bool, enabled: bool, exhausted: bool) 
     drop(agent);
     drop(origin_stream);
     proxy.shutdown().await;
-    let last = capture.encoded_through.load(Ordering::Acquire);
+    let last = capture.encoded_through();
     timeout(WAIT, async {
         while through.load(Ordering::Acquire) < last {
             tokio::task::yield_now().await

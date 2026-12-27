@@ -24,7 +24,11 @@ pub(crate) fn sample(bus: &Arc<ObservationBus>) -> Observation {
     let identity = identity();
     Observation {
         packet: None,
-        id: bus.id(0),
+        id: ObservationId {
+            instance_id: bus.session().instance_id.clone(),
+            runtime_id: bus.session().runtime_id.clone(),
+            sequence: 0,
+        },
         timestamp: Timestamp {
             wall_unix_ns: 0,
             monotonic_ns: 0,

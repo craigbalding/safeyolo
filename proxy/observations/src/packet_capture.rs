@@ -354,6 +354,26 @@ impl Capture {
     }
 
     #[cfg(feature = "runtime-tests")]
+    pub fn active_sink_count(&self) -> usize {
+        self.sinks
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|sink| sink.strong_count() > 0)
+            .count()
+    }
+
+    #[cfg(feature = "runtime-tests")]
+    pub fn encoded_through(&self) -> u64 {
+        self.encoded_through.load(Ordering::Acquire)
+    }
+
+    #[cfg(feature = "runtime-tests")]
+    pub fn close_outputs_for_test(&self) {
+        self.close();
+    }
+
+    #[cfg(feature = "runtime-tests")]
     pub fn sink_queue(&self, kind: Sink) -> Option<(usize, usize)> {
         let sinks = self.sinks.lock().unwrap();
         let sink = sinks

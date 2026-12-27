@@ -2,7 +2,7 @@ use super::*;
 use crate::observations::{ConsumerKind, Layer, Limits, ObservationBus, Record};
 use crate::observations::{Observation, State};
 use safeyolo_observations::packet_capture::Capture;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     net::{Ipv4Addr, SocketAddr},
     sync::{Arc, atomic::Ordering},
@@ -190,7 +190,7 @@ async fn shared_output_keeps_slow_sink_bounded_and_healthy_pipe_ordered() {
     bus.emit_payload(crate::observations::tests::sample(&bus), b"p");
     let record = timeout(WAIT, canonical.recv()).await.unwrap().unwrap();
     capture.flush().await;
-    capture.close();
+    capture.close_outputs_for_test();
     timeout(WAIT, task).await.unwrap().unwrap();
     let bytes = timeout(WAIT, reader).await.unwrap().unwrap();
     let mut expected = expected.to_vec();
@@ -247,7 +247,7 @@ async fn tcp_reconnect_headers_and_two_clients_preserve_shared_bytes_without_rep
     bus.emit_payload(crate::observations::tests::sample(&bus), b"live");
     let record = timeout(WAIT, canonical.recv()).await.unwrap().unwrap();
     capture.flush().await;
-    capture.close();
+    capture.close_outputs_for_test();
     let mut a = Vec::new();
     let mut b = Vec::new();
     timeout(WAIT, one.read_to_end(&mut a))
@@ -898,16 +898,7 @@ async fn dual_stack_capture_refuses_native_agent_connect_without_capture_bytes()
             .unwrap();
         assert_eq!(body, crate::admin_shield::REJECTION.body);
     }
-    assert_eq!(
-        capture
-            .sinks
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|sink| sink.strong_count() > 0)
-            .count(),
-        1
-    );
+    assert_eq!(capture.active_sink_count(), 1);
     assert!(
         !runtime
             .admin_shield
