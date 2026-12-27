@@ -39,15 +39,20 @@ RECORD_RATE = 16000
 PLAY_RATE = 48000
 FRAME = 960
 
-# Continuous hands-free endpointing parameters (16 kHz mono PCM).
-# Tuned sensitive enough for quiet/whispered speech; faster-whisper's Silero
-# vad_filter=True still drops non-speech noise before posting.
-VAD_SPEECH_RMS = 0.006
-VAD_SILENCE_RMS = 0.0035
+# Continuous hands-free endpointing parameters (16 kHz mono PCM) with adaptive
+# ambient noise floor so whispers work in quiet rooms and traffic/fans never
+# pin VAD open.
+VAD_MIN_SPEECH_RMS = 0.008
+VAD_MIN_SILENCE_RMS = 0.005
+VAD_SPEECH_RATIO = 2.5
+VAD_SILENCE_RATIO = 1.5
+VAD_NOISE_FLOOR_INIT = 0.004
+VAD_NOISE_FLOOR_MIN = 0.0015
+VAD_NOISE_FLOOR_MAX = 0.025
 VAD_ONSET_SECONDS = 0.14
 VAD_SILENCE_SECONDS = 0.85
 VAD_MIN_SPEECH_SECONDS = 0.25
-VAD_MAX_UTTERANCE_SECONDS = 45.0
+VAD_MAX_UTTERANCE_SECONDS = 30.0
 VAD_PREROLL_CHUNKS = 20
 VAD_POST_TTS_GUARD_SECONDS = 0.45
 
@@ -127,6 +132,7 @@ class Models:
         segments, _ = self.stt.transcribe(
             samples, language="en", beam_size=1, best_of=1, temperature=0,
             condition_on_previous_text=False, vad_filter=True,
+            vad_parameters={"threshold": 0.35, "min_speech_duration_ms": 150},
             repetition_penalty=1.15, no_repeat_ngram_size=3,
             compression_ratio_threshold=2.2,
         )
@@ -189,6 +195,7 @@ class Call:
         self.muted = False
         self.mute_vad_until = 0.0
         self.preroll = collections.deque(maxlen=VAD_PREROLL_CHUNKS)
+        self.noise_floor = VAD_NOISE_FLOOR_INIT
         self.vad_active = False
         self.vad_speech_seconds = 0.0
         self.vad_onset_seconds = 0.0
@@ -305,9 +312,18 @@ class Call:
         rms = float(np.sqrt(np.mean(samples * samples)))
         dt = samples.size / float(RECORD_RATE)
 
+        speech_thresh = max(VAD_MIN_SPEECH_RMS, self.noise_floor * VAD_SPEECH_RATIO)
+        silence_thresh = max(VAD_MIN_SILENCE_RMS, self.noise_floor * VAD_SILENCE_RATIO)
+
         if not self.vad_active:
             self.preroll.append(chunk)
-            if rms >= VAD_SPEECH_RMS:
+            if rms < speech_thresh:
+                # Track ambient room noise slowly when idle.
+                self.noise_floor = min(
+                    VAD_NOISE_FLOOR_MAX,
+                    max(VAD_NOISE_FLOOR_MIN, self.noise_floor * 0.96 + rms * 0.04),
+                )
+            if rms >= speech_thresh:
                 self.vad_onset_seconds += dt
                 if self.vad_onset_seconds >= VAD_ONSET_SECONDS:
                     try:
@@ -324,7 +340,7 @@ class Call:
                     self.vad_speech_seconds = self.vad_onset_seconds
                     self.vad_silence_seconds = 0.0
                     self.vad_total_seconds = self.vad_onset_seconds
-                    LOG.info("Hands-free speech onset (rms=%.4f)", rms)
+                    LOG.info("Hands-free speech onset (rms=%.4f floor=%.4f thresh=%.4f)", rms, self.noise_floor, speech_thresh)
                     self.send("recording", auto=True)
             else:
                 self.vad_onset_seconds = 0.0
@@ -342,7 +358,7 @@ class Call:
             self.send("error", message="The host ran out of space for this recording.")
             return
         self.vad_total_seconds += dt
-        if rms >= VAD_SILENCE_RMS:
+        if rms >= silence_thresh:
             self.vad_speech_seconds += dt
             self.vad_silence_seconds = 0.0
         else:
