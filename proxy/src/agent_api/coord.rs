@@ -3503,6 +3503,16 @@ pub(crate) async fn operator_state(
 }
 
 impl OperatorCoord {
+    pub(crate) fn from_runtime(state: &crate::RuntimeState) -> Result<Self, crate::Error> {
+        let client = state
+            .read()
+            .map_err(|_| "Coord is unavailable.")?
+            .coord
+            .as_ref()
+            .clone();
+        Ok(Self { client })
+    }
+
     pub async fn send_job_result(
         &self,
         room: &str,

@@ -361,6 +361,7 @@ fn cancelled_work_has_its_own_status_and_open_work_needs_creator_authority() {
         "owned",
         Actor::Agent("bob"),
         Mutation::Create {
+            task_context: None,
             factory: None,
             assignee: None,
             title: "My open work".into(),

@@ -1100,6 +1100,7 @@ async fn apply(
                 room,
                 Actor::Operator,
                 Mutation::Create {
+                    task_context: None,
                     title: format!("{title} ({agent}; signal rule {rule_name})"),
                     external_ref: Some(format!("coord://{room}/{sequence}")),
                     assignee: Some(Principal {

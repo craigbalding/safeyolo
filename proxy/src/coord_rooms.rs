@@ -29,6 +29,7 @@ mod records_cli;
 pub mod room_status;
 pub(crate) mod signals;
 mod signals_cli;
+pub(crate) mod task;
 pub(crate) mod work;
 mod work_cli;
 pub use inventory::HELP as INVENTORY_HELP;
@@ -1077,6 +1078,7 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
     {
         if options == ["--help"] {
             println!("{}", room_status::HELP);
+            println!("  coord task --help   Create, review, and decide on operator tasks");
             return Ok(());
         }
         let (room, json) = match options {
@@ -1116,6 +1118,11 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             print!("{}", room_status::render(&state));
         }
         return Ok(());
+    }
+    if let [kind, arguments @ ..] = arguments
+        && kind == "task"
+    {
+        return task::run(config, arguments).await;
     }
     let result = match arguments {
         [kind, arguments @ ..] if kind == "federation" => federation::run(root, arguments).await?,
@@ -1262,6 +1269,7 @@ pub fn print_help_with_cli(
         println!("{catch_up_help}");
     }
     println!("{}", room_status::HELP);
+    println!("  coord task --help   Create, review, and decide on operator tasks");
     println!("{}", crate::factory_proposals::HELP);
     println!("{}", crate::dispatch::request::HELP);
     if !mattermost_help.is_empty() {

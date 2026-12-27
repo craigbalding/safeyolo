@@ -39,6 +39,7 @@ fn create(conn: &mut Connection) -> Value {
         "owned",
         Actor::Operator,
         Mutation::Create {
+            task_context: None,
             factory: None,
             assignee: None,
             title: "Private title π".into(),
@@ -380,6 +381,7 @@ fn bounded_reads_cross_room_refusal_and_untrusted_inputs() {
             "owned",
             Actor::Operator,
             Mutation::Create {
+                task_context: None,
                 factory: None,
                 assignee: None,
                 title: " ".into(),
@@ -396,6 +398,7 @@ fn bounded_reads_cross_room_refusal_and_untrusted_inputs() {
             "owned",
             Actor::Operator,
             Mutation::Create {
+                task_context: None,
                 factory: None,
                 assignee: None,
                 title: "x".repeat(MAX_REQUEST_BYTES),
@@ -420,6 +423,7 @@ fn bounded_reads_cross_room_refusal_and_untrusted_inputs() {
             "owned",
             Actor::Agent("alice"),
             Mutation::Create {
+                task_context: None,
                 factory: None,
                 assignee: None,
                 title: format!("item {n}"),

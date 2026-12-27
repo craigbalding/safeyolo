@@ -187,3 +187,164 @@ async fn paired_listener_scopes_requests_and_closes_revoked_event_streams() {
     listener.stop().await.unwrap();
     proxy.shutdown().await;
 }
+
+#[tokio::test]
+async fn operator_task_browser_session_is_scoped_to_the_paired_listener() {
+    async fn exchange(port: u16, path: &str, origin: &str, cookie: &str, body: Value) -> String {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+            .await
+            .unwrap();
+        let body = body.to_string();
+        let wire = format!(
+            "POST {path} HTTP/1.1\r\nHost: fixture.invalid\r\nConnection: close\r\nOrigin: {origin}\r\nCookie: {cookie}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(wire.as_bytes()).await.unwrap();
+        let mut response = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut response))
+            .await
+            .unwrap()
+            .unwrap();
+        String::from_utf8(response).unwrap()
+    }
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = super::stats_tests::config(directory.path());
+    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let data = config.data_dir();
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(
+        data.join("instance_id"),
+        "sy-11111111111111111111111111111111",
+    )
+    .unwrap();
+    let reservation = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = reservation.local_addr().unwrap().port();
+    drop(reservation);
+    let mut settings = crate::native_config::Settings::default();
+    settings.command_centre.enabled = true;
+    settings.command_centre.share = "tailnet".into();
+    settings.command_centre.events_port = port;
+    std::fs::write(
+        data.join("command-centre-tailnet-status.json"),
+        json!({
+            "state":"healthy", "admin_url":"https://fixture.invalid:9443/",
+            "events_url":"wss://fixture.invalid:9444/admin/events",
+            "admin_port":settings.command_centre.tailnet_admin_port,
+            "events_port":settings.command_centre.tailnet_events_port,
+        })
+        .to_string(),
+    )
+    .unwrap();
+    config.native_settings = Some(settings);
+    config.native_config_dir = Some(directory.path().to_owned());
+    Arc::make_mut(&mut proxy.runtime.write().unwrap())
+        .config
+        .native_config_dir = config.native_config_dir.clone();
+    std::fs::write(
+        directory.path().join("config.toml"),
+        format!("data_dir={data:?}\n"),
+    )
+    .unwrap();
+    crate::coord_rooms::bootstrap(directory.path()).unwrap();
+    let conn = crate::coord_rooms::open(directory.path()).unwrap();
+    conn.execute("INSERT INTO rooms VALUES ('rm-browser','owned',0)", [])
+        .unwrap();
+    conn.execute(
+        "INSERT INTO memberships(room_id,principal_kind,principal_id,permissions,granted_at)
+         VALUES ('rm-browser','agent','alice','send,receive',1)",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    let listener = Prepared::bind(&config)
+        .await
+        .unwrap()
+        .unwrap()
+        .start(proxy.runtime.clone());
+
+    let origin = "https://fixture.invalid:9444";
+    let origin_wrong = "https://different.invalid";
+    let pair_path = "/coord-chat/api/pair";
+    let rooms = "/coord-chat/api/rooms";
+    let invite = devices::browser::invite(&data).unwrap();
+    let body = json!({"invite":invite.as_str()});
+    assert!(
+        exchange(port, pair_path, origin_wrong, "", body.clone())
+            .await
+            .starts_with("HTTP/1.1 403")
+    );
+    let paired = exchange(port, pair_path, origin, "", body.clone()).await;
+    assert!(paired.starts_with("HTTP/1.1 200"));
+    let header = paired
+        .lines()
+        .find(|line| line.starts_with("set-cookie: "))
+        .unwrap();
+    for attribute in ["; Secure", "; HttpOnly", "; SameSite=Strict"] {
+        assert!(header.contains(attribute));
+    }
+    let cookie = header
+        .strip_prefix("set-cookie: ")
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    assert!(
+        exchange(port, pair_path, origin, "", body)
+            .await
+            .starts_with("HTTP/1.1 401")
+    );
+    assert!(
+        exchange(port, rooms, origin, cookie, json!({}))
+            .await
+            .starts_with("HTTP/1.1 200")
+    );
+    assert!(
+        exchange(port, rooms, origin_wrong, cookie, json!({}))
+            .await
+            .starts_with("HTTP/1.1 403")
+    );
+    assert!(
+        exchange(port, "/admin/instance", origin, cookie, json!({}))
+            .await
+            .starts_with("HTTP/1.1 401")
+    );
+    let create = json!({
+        "room":"owned", "operation_id":uuid::Uuid::new_v4().to_string(),
+        "intent":{"action":"create","member":{"id":"alice","name":"Alice"},
+            "title":"Check browser result","details":"Retain the room result."}
+    });
+    let changes = "/coord-chat/api/change";
+    let recorded = exchange(port, changes, origin, cookie, create.clone()).await;
+    assert!(recorded.starts_with("HTTP/1.1 200"), "{recorded}");
+    let payload = |response: &str| {
+        serde_json::from_str::<Value>(response.split_once("\r\n\r\n").unwrap().1).unwrap()
+    };
+    let receipt = payload(&recorded);
+    let replay = exchange(port, changes, origin, cookie, create).await;
+    assert_eq!(payload(&replay), receipt);
+    let review = exchange(
+        port,
+        "/coord-chat/api/work",
+        origin,
+        cookie,
+        json!({
+            "room":"owned","work_id":receipt["work_id"],"version":receipt["version"],
+        }),
+    )
+    .await;
+    assert!(review.starts_with("HTTP/1.1 200"), "{review}");
+    assert_eq!(payload(&review)["assignee"]["id"], "alice");
+    let sessions = devices::browser::list(&data).unwrap();
+    assert!(
+        devices::browser::revoke(&data, sessions["sessions"][0]["id"].as_str().unwrap()).unwrap()
+    );
+    assert!(
+        exchange(port, rooms, origin, cookie, json!({}))
+            .await
+            .starts_with("HTTP/1.1 401")
+    );
+    listener.stop().await.unwrap();
+    proxy.shutdown().await;
+}

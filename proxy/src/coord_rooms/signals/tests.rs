@@ -447,6 +447,7 @@ fn completion_retains_one_result_without_manufacturing_a_signal() {
         "owned",
         Actor::Agent("alice"),
         work::Mutation::Create {
+            task_context: None,
             factory: None,
             assignee: None,
             title: "Real work".into(),
@@ -599,6 +600,7 @@ fn host_result_checks_claim_and_permissions_after_concurrent_authority_change() 
             "owned",
             Actor::Operator,
             work::Mutation::Create {
+                task_context: None,
                 title: "Host result".into(),
                 external_ref: None,
                 assignee: None,

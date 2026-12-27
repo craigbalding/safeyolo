@@ -150,6 +150,20 @@ impl Host {
             .is_none_or(|tailnet| tailnet.allow_remote_admin_token)
     }
 
+    pub(crate) fn browser_origin(&self) -> Result<String, Error> {
+        let profile = self.tailnet_profile()?;
+        let endpoint = profile["events_url"]
+            .as_str()
+            .and_then(|url| url.strip_prefix("wss://"))
+            .and_then(|url| url.strip_suffix("/admin/events"))
+            .ok_or("Published Commander listener URL unavailable.")?;
+        let authority: hyper::http::uri::Authority = endpoint.parse()?;
+        if authority.as_str().contains('@') {
+            return Err("Invalid published Commander listener address.".into());
+        }
+        Ok(format!("https://{authority}"))
+    }
+
     pub fn tailnet_profile(&self) -> Result<Value, Error> {
         let tailnet = self
             .tailnet

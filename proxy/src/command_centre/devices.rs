@@ -17,6 +17,7 @@ use crate::policy::snapshot::source_revision as digest;
 const INVITE_SECONDS: i64 = 300;
 const CHALLENGE_SECONDS: i64 = 60;
 pub(super) const SESSION_SECONDS: i64 = 300;
+pub(crate) mod browser;
 
 fn now() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()

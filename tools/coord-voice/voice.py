@@ -1,0 +1,388 @@
+"""Host-only WebRTC audio for the paired Coord browser. No Coord API access."""
+
+import argparse
+import asyncio
+import contextlib
+import ipaddress
+import json
+import logging
+import os
+import re
+import signal
+import stat
+import subprocess
+import time
+import uuid
+from fractions import Fraction
+from pathlib import Path
+
+import aioice.ice
+import av
+import numpy as np
+from aiortc import AudioStreamTrack, RTCBundlePolicy, RTCConfiguration, RTCPeerConnection
+from aiortc import RTCSessionDescription
+from aiortc.mediastreams import MediaStreamError
+from faster_whisper import WhisperModel
+from piper_tts import PiperVoice
+
+LOG = logging.getLogger("coord-voice")
+TAILNETS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+MAX_REQUEST = 24 * 1024
+MAX_PEERS = 4
+LEASE = 24
+RECORD_RATE = 16000
+RECORD_SECONDS = 30
+PLAY_RATE = 48000
+FRAME = 960
+
+
+def tailnet_address(value):
+    try:
+        addr = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return any(addr in network for network in TAILNETS)
+
+
+def configure_ice(interface):
+    output = subprocess.run(
+        ["ip", "-json", "address", "show", "dev", interface],
+        check=True, capture_output=True, text=True, timeout=5,
+    )
+    addresses = [
+        address["local"] for device in json.loads(output.stdout)
+        for address in device["addr_info"] if tailnet_address(address["local"])
+    ]
+    if not addresses:
+        raise ValueError("The selected interface has no Tailnet address.")
+
+    # aioice has no interface selector. Restrict its candidate enumeration in
+    # this dedicated process. No other client or SafeYOLO listener is patched.
+    def host_addresses(use_ipv4, use_ipv6):
+        return [
+            address for address in addresses
+            if (use_ipv6 if ":" in address else use_ipv4)
+        ]
+
+    aioice.ice.get_host_addresses = host_addresses
+
+
+def tailnet_offer(sdp, allows=tailnet_address):
+    kept = []
+    for line in sdp.splitlines():
+        if line.startswith("a=candidate:"):
+            fields = line.split()
+            if len(fields) < 8 or fields[2].lower() != "udp" or not allows(fields[4]):
+                continue
+        elif line == "a=end-of-candidates":
+            # A browser can learn its VPN interface through an incoming ICE
+            # check when it advertises only obfuscated local addresses.
+            continue
+        kept.append(line)
+    return "\r\n".join(kept) + "\r\n"
+
+
+def speakable(text):
+    text = re.sub(r"(?ms)^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1[^\n]*$|\Z)", " ", text)
+    text = re.sub(r"(?m)^(?: {4}|\t).*?$", " ", text)
+    text = re.sub(r"(`+)\S*?.*?\1", " ", text)
+    text = re.sub(r"!?\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"https?://\S+|<[^>]+>", " ", text)
+    return " ".join(re.sub(r"[#*_>|~`]", " ", text).split())[:800]
+
+
+class Models:
+    def __init__(self, whisper, voice):
+        self.stt = WhisperModel(str(whisper), device="cpu", compute_type="int8", local_files_only=True)
+        self.tts = PiperVoice.load(str(voice), use_cuda=False)
+        self.recognition = asyncio.Lock()
+        self.synthesis = asyncio.Lock()
+
+    def transcribe(self, audio):
+        samples = np.frombuffer(audio, dtype=np.int16).astype(np.float32) / 32768
+        segments, _ = self.stt.transcribe(
+            samples, language="en", beam_size=1, best_of=1, temperature=0,
+            condition_on_previous_text=False, vad_filter=True,
+        )
+        return " ".join(segment.text.strip() for segment in segments).strip()
+
+    def synthesize(self, text):
+        resample = av.AudioResampler(format="s16", layout="mono", rate=PLAY_RATE)
+        audio = bytearray()
+        for chunk in self.tts.synthesize(text):
+            samples = np.frombuffer(chunk.audio_int16_bytes, dtype=np.int16).reshape(1, -1)
+            frame = av.AudioFrame.from_ndarray(samples, format="s16", layout="mono")
+            frame.sample_rate = chunk.sample_rate
+            for converted in resample.resample(frame):
+                audio.extend(bytes(converted.planes[0])[:converted.samples * 2])
+            if len(audio) >= PLAY_RATE * 2 * 60:
+                break
+        for converted in resample.resample(None):
+            audio.extend(bytes(converted.planes[0])[:converted.samples * 2])
+        return audio
+
+
+class Speaker(AudioStreamTrack):
+    def __init__(self):
+        super().__init__()
+        self.audio = b""
+        self.offset = 0
+        self.started = None
+        self.samples = 0
+
+    async def recv(self):
+        if self.readyState != "live":
+            raise MediaStreamError
+        if self.started is None:
+            self.started = time.monotonic()
+        await asyncio.sleep(max(0, self.started + self.samples / PLAY_RATE - time.monotonic()))
+        frame = av.AudioFrame(format="s16", layout="mono", samples=FRAME)
+        block = self.audio[self.offset:self.offset + FRAME * 2]
+        self.offset += len(block)
+        frame.planes[0].update(block.ljust(frame.planes[0].buffer_size, b"\0"))
+        frame.sample_rate = PLAY_RATE
+        frame.pts = self.samples
+        frame.time_base = Fraction(1, PLAY_RATE)
+        self.samples += FRAME
+        return frame
+
+
+class Call:
+    def __init__(self, models):
+        self.models = models
+        self.peer = RTCPeerConnection(RTCConfiguration(iceServers=[], bundlePolicy=RTCBundlePolicy.MAX_BUNDLE))
+        self.output = Speaker()
+        self.channel = None
+        self.audio = None
+        self.recording_until = 0
+        self.transcribing = False
+        self.speaking = False
+        self.tasks = set()
+        self.updated = time.monotonic()
+        self.peer.on("track", self.on_track)
+        self.peer.on("datachannel", self.on_channel)
+
+    def launch(self, coroutine):
+        task = asyncio.create_task(coroutine)
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    def on_track(self, track):
+        if track.kind == "audio":
+            self.launch(self.consume(track))
+
+    def on_channel(self, channel):
+        if channel.label != "coord-voice" or self.channel is not None:
+            channel.close()
+            return
+        self.channel = channel
+        channel.on("message", self.receive)
+
+    def send(self, kind, **properties):
+        if self.channel is not None and self.channel.readyState == "open":
+            self.channel.send(json.dumps(dict(type=kind, **properties)))
+
+    def receive(self, message):
+        if not isinstance(message, str) or len(message) > 4000:
+            return
+        try:
+            event = json.loads(message)
+        except ValueError:
+            return
+        if not isinstance(event, dict):
+            return
+        kind = event.get("type")
+        if kind == "begin":
+            if self.audio is None and not self.transcribing and not self.speaking:
+                self.audio = bytearray()
+                self.recording_until = time.monotonic() + RECORD_SECONDS
+                self.send("recording")
+            else:
+                self.send("error", message="Wait for the current voice action to finish.")
+        elif kind == "finish" and self.audio is not None and not self.transcribing:
+            self.transcribing = True
+            self.launch(self.finish())
+        elif kind == "cancel":
+            self.audio = None
+        elif kind == "speak" and self.audio is None and not self.transcribing and not self.speaking:
+            text = event.get("text")
+            if isinstance(text, str) and (text := speakable(text)):
+                self.speaking = True
+                self.launch(self.playback(text))
+
+    async def consume(self, track):
+        resample = av.AudioResampler(format="s16", layout="mono", rate=RECORD_RATE)
+        with contextlib.suppress(MediaStreamError):
+            while True:
+                frame = await track.recv()
+                if self.audio is None:
+                    continue
+                if time.monotonic() > self.recording_until:
+                    self.audio = None
+                    self.send("error", message="Recording ended after 30 seconds.")
+                    continue
+                for sample in resample.resample(frame):
+                    self.audio.extend(bytes(sample.planes[0])[:sample.samples * 2])
+
+    async def finish(self):
+        try:
+            # RTP audio and the control message use separate channels.
+            await asyncio.sleep(0.20)
+            audio, self.audio = self.audio, None
+            if not audio or len(audio) < RECORD_RATE // 3:
+                self.send("transcript", text="")
+                return
+            async with self.models.recognition:
+                text = await asyncio.to_thread(self.models.transcribe, audio)
+            self.send("transcript", text=text[:4000])
+        except Exception:
+            self.send("error", message="The host could not transcribe this recording.")
+        finally:
+            self.transcribing = False
+
+    async def playback(self, text):
+        try:
+            self.send("speaking")
+            async with self.models.synthesis:
+                self.output.audio = bytes(await asyncio.to_thread(self.models.synthesize, text))
+                self.output.offset = 0
+            while self.output.offset < len(self.output.audio) and self.peer.connectionState == "connected":
+                await asyncio.sleep(0.05)
+        except Exception:
+            self.send("error", message="The host could not speak this text.")
+        finally:
+            self.output.audio = b""
+            self.speaking = False
+            self.send("spoken")
+
+    async def answer(self, sdp):
+        media = [line.split(None, 1)[0] for line in sdp.splitlines() if line.startswith("m=")]
+        if sorted(media) != ["m=application", "m=audio"]:
+            raise ValueError("A voice call requires one audio track and one control channel.")
+        await self.peer.setRemoteDescription(RTCSessionDescription(sdp=tailnet_offer(sdp), type="offer"))
+        self.peer.addTrack(self.output)
+        await self.peer.setLocalDescription(await self.peer.createAnswer())
+        description = self.peer.localDescription.sdp
+        if "a=candidate:" not in description:
+            raise ValueError("The host did not gather a Tailnet candidate.")
+        return description
+
+    async def close(self):
+        self.audio = None
+        self.output.stop()
+        active = list(self.tasks)
+        for task in active:
+            task.cancel()
+        await self.peer.close()
+        await asyncio.gather(*active, return_exceptions=True)
+
+
+class Voice:
+    def __init__(self, models):
+        self.models = models
+        self.calls = {}
+
+    async def dispose(self, key):
+        call = self.calls.pop(key, None)
+        if call is not None:
+            await call.close()
+
+    async def dispatch(self, request):
+        owner = request["owner"]
+        room = request["room"]
+        operation = request["action"]
+        if operation == "offer":
+            if len(self.calls) >= MAX_PEERS:
+                return {"error": "The host already has its maximum number of voice calls."}
+            call = Call(self.models)
+            id = uuid.uuid4().hex
+            key = (owner, room, id)
+            self.calls[key] = call
+            try:
+                sdp = await asyncio.wait_for(call.answer(request["sdp"]), 10)
+            except Exception:
+                await self.dispose(key)
+                return {"error": "The host could not negotiate Tailnet audio."}
+            return {"call": id, "type": "answer", "sdp": sdp}
+        key = (owner, room, request["call"])
+        call = self.calls.get(key)
+        if call is None:
+            return {"error": "This voice call ended. Connect voice again."}
+        if operation == "close":
+            await self.dispose(key)
+        elif operation == "renew":
+            call.updated = time.monotonic()
+        else:
+            return {"error": "Unknown voice action."}
+        return {}
+
+    async def expire(self):
+        while True:
+            await asyncio.sleep(2)
+            for key, call in list(self.calls.items()):
+                if time.monotonic() - call.updated > LEASE or call.peer.connectionState in {"closed", "failed"}:
+                    await self.dispose(key)
+
+    async def connection(self, reader, writer):
+        try:
+            source = await asyncio.wait_for(reader.readline(), 2)
+            result = await self.dispatch(json.loads(source))
+            writer.write(json.dumps(result).encode() + b"\n")
+            await writer.drain()
+        except (ValueError, KeyError, TypeError, TimeoutError, ConnectionError):
+            return
+        finally:
+            writer.close()
+            with contextlib.suppress(ConnectionError):
+                await writer.wait_closed()
+
+
+async def serve(args):
+    configure_ice(args.tailnet_interface)
+    private = args.socket.parent
+    private.mkdir(mode=0o700, exist_ok=True)
+    metadata = private.stat()
+    if metadata.st_uid != os.getuid() or stat.S_IMODE(metadata.st_mode) != 0o700:
+        raise ValueError("The voice socket directory must be owned by this user with mode 0700.")
+    voice = Voice(Models(args.whisper_model, args.voice_model))
+    # asyncio will replace a stale socket. Probe a live listener first.
+    if args.socket.exists():
+        try:
+            _, writer = await asyncio.open_unix_connection(args.socket)
+        except ConnectionRefusedError:
+            pass
+        else:
+            writer.close()
+            await writer.wait_closed()
+            raise ValueError("A voice worker is already listening on this socket.")
+    server = await asyncio.start_unix_server(voice.connection, path=args.socket, limit=MAX_REQUEST)
+    args.socket.chmod(0o600)
+    stop = asyncio.Event()
+    for signum in (signal.SIGINT, signal.SIGTERM):
+        asyncio.get_running_loop().add_signal_handler(signum, stop.set)
+    expiry = asyncio.create_task(voice.expire())
+    LOG.info("Coord voice is ready.")
+    try:
+        async with server:
+            await stop.wait()
+    finally:
+        expiry.cancel()
+        await asyncio.gather(expiry, return_exceptions=True)
+        for key in list(voice.calls):
+            await voice.dispose(key)
+        args.socket.unlink(missing_ok=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--socket", type=Path, required=True)
+    parser.add_argument("--voice-model", type=Path, required=True)
+    parser.add_argument("--whisper-model", default="base.en")
+    parser.add_argument("--tailnet-interface", default="tailscale0")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    asyncio.run(serve(args))
+
+
+if __name__ == "__main__":
+    main()

@@ -2153,6 +2153,7 @@ fn claim_host_work(f: &Fixture) -> WorkLink {
         "host-test",
         Actor::Operator,
         Mutation::Create {
+            task_context: None,
             title: "Check host service".into(),
             external_ref: None,
             assignee: None,

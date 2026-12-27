@@ -390,6 +390,7 @@ pub(super) async fn run(root: &Path, arguments: &[String]) -> Result<Value, Erro
                 room,
                 Actor::Operator,
                 Mutation::Create {
+                    task_context: None,
                     factory: options
                         .get("factory")
                         .cloned()

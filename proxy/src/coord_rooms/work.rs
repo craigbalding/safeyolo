@@ -90,6 +90,8 @@ pub(crate) enum Mutation {
         assignee: Option<subjects::Principal>,
         #[serde(skip_serializing_if = "Option::is_none")]
         factory: Option<crate::factory::work::Reference>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        task_context: Option<context::Input>,
     },
     ReceiveAction {
         work_id: String,
@@ -290,6 +292,8 @@ pub(crate) struct Work {
     pub work_id: String,
     pub room_id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub operator_task: bool,
     pub external_ref: Option<String>,
     #[serde(default)]
     pub context_generation: i64,
@@ -562,6 +566,7 @@ fn new_work(
         work_id: format!("work-{}", uuid::Uuid::new_v4().simple()),
         room_id: room_id.into(),
         title,
+        operator_task: false,
         external_ref,
         context_generation: 0,
         selected_context: None,
@@ -620,11 +625,16 @@ fn validate_request(
     let room_id = authorize_with_policy(conn, room, actor, true, policy)?;
     if matches!(
         mutation,
-        Mutation::Continue { .. } | Mutation::SelectContext { .. }
+        Mutation::Continue { .. }
+            | Mutation::SelectContext { .. }
+            | Mutation::Create {
+                task_context: Some(_),
+                ..
+            }
     ) && operation.is_none()
     {
         return Err(invalid(
-            "continuation and context selection require a caller-selected operation ID",
+            "task creation, continuation, and context selection require a caller-selected operation ID",
         ));
     }
     let generated = match mutation {
@@ -929,6 +939,7 @@ fn prepare_change(
             external_ref,
             assignee,
             factory,
+            task_context,
         } => {
             if title.trim().is_empty() {
                 return Err(invalid("work title must be nonempty"));
@@ -941,6 +952,42 @@ fn prepare_change(
             }
             let mut work = new_work(room_id, actor, title, external_ref, changed_at);
             work.assignee = assignee;
+            if let Some(context) = task_context {
+                if !matches!(actor, Actor::Operator) {
+                    return Err(WorkError(403, "only the operator may create a task".into()));
+                }
+                if work.assignee.is_none() || automatic.factory.is_some() || factory.is_some() {
+                    return Err(invalid(
+                        "an operator task requires a member and no factory reference",
+                    ));
+                }
+                work.operator_task = true;
+                let policy = configured.policy.as_deref();
+                context::select(
+                    conn,
+                    &mut work,
+                    actor,
+                    0,
+                    Some(context),
+                    "Select the operator task details".into(),
+                    changed_at,
+                    policy,
+                )?;
+                acceptance::set_requirements(
+                    conn,
+                    &mut work,
+                    actor,
+                    0,
+                    vec![actor.principal()],
+                    vec![actor.principal()],
+                    true,
+                    vec![],
+                    vec![],
+                    "The operator decides on published output".into(),
+                    changed_at,
+                    policy,
+                )?;
+            }
             if let Some(reference) = automatic.factory.clone().or(factory) {
                 factory_policy::select(
                     factory_files,
@@ -1471,12 +1518,13 @@ fn record_change(
         "coord-work://{}/{}@{}",
         work.room_id, work.work_id, work.version
     );
+    let selected_context = matches!(action, "create" | "select_context");
     let selected_profile = work
         .selected_context
         .as_ref()
         .and_then(|s| s.profile.as_ref());
     let assessment = work.output.as_ref().and_then(|o| o.assessment.as_ref());
-    if let Some(record) = if action == "select_context" {
+    if let Some(record) = if selected_context {
         selected_profile
     } else if action == "publish_output" {
         assessment
@@ -1492,7 +1540,7 @@ fn record_change(
             policy,
         )?;
     }
-    if action == "select_context"
+    if selected_context
         && let Some(record) = work
             .selected_context
             .as_ref()

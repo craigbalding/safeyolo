@@ -1682,6 +1682,11 @@ its `--version` source/profile identity with any diagnostic capture.
 `RUST_BACKTRACE=1` does not enable core dumps or produce a backtrace after
 `SIGKILL`. Core capture needs separately configured private storage and limits.
 
+## Assign and review Coord Work
+
+Use [Coord tasks, chat, and voice](coord-chat-voice.md) to assign Work,
+review its output, and decide from the owning host or a paired browser.
+
 ## Optional: inspect a factory
 
 A factory runs agents with approved roles and declared handoffs. It is not

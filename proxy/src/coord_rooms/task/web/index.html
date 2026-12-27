@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SafeYOLO Coord tasks</title>
+  <link rel="stylesheet" href="task.css">
+  <script defer src="task.js"></script>
+  <script defer src="voice.js"></script>
+</head>
+<body>
+  <header><h1>Coord tasks</h1></header>
+  <main>
+    <p id="status" role="status" aria-live="polite"></p>
+    <button id="retry" hidden>Retry saved operation</button>
+    <button id="dismiss" hidden>Clear saved operation</button>
+    <div id="tasking" hidden>
+      <section class="toolbar" aria-label="Room">
+        <label>Room <select id="room"></select></label>
+        <button id="refresh" type="button">Refresh</button>
+      </section>
+      <section class="card" id="assign">
+        <h2>Assign work</h2>
+        <form id="create">
+          <label>Member <select id="member" required></select></label>
+          <label>Title <input id="title" required maxlength="250"></label>
+          <label>Details <textarea id="details" required rows="5"></textarea></label>
+          <button type="submit">Assign</button>
+        </form>
+      </section>
+      <section class="card">
+        <h2>Work</h2>
+        <p id="list-info" class="muted" hidden></p>
+        <ol id="work"></ol>
+      </section>
+      <section id="review" class="card" hidden>
+        <h2 id="review-title" tabindex="-1"></h2>
+        <p id="review-state"></p>
+        <details id="context" hidden><summary>Task details</summary><pre id="details-view"></pre></details>
+        <p id="output-state"></p>
+        <pre id="output"></pre>
+        <button id="speak-output" type="button" hidden>Read summary aloud</button>
+        <ul id="refs"></ul>
+        <button id="download" type="button" hidden>Download retained output</button>
+        <form id="decide">
+          <label>Decision
+            <select id="decision">
+              <option value="accept">Accept output</option>
+              <option value="reject">Reject output</option>
+              <option value="continue">Continue</option>
+              <option value="reassign">Reassign</option>
+              <option value="cancel">Cancel work</option>
+            </select>
+          </label>
+          <label id="reason-label">Reason <textarea id="reason" rows="2" required></textarea></label>
+          <div id="reassign" hidden>
+            <label>New member <select id="new-member"></select></label>
+            <p id="claim-warning"></p>
+            <label id="version-label" for="confirm-version"></label>
+            <input id="confirm-version" inputmode="numeric">
+          </div>
+          <button type="submit">Record decision</button>
+        </form>
+      </section>
+      <details class="card" id="chat">
+        <summary>Room chat and voice</summary>
+        <div class="voice-controls">
+          <button id="connect-voice" type="button">Connect voice</button>
+          <button id="talk" type="button" disabled>Hold to talk</button>
+          <button id="close-voice" type="button" hidden>Disconnect</button>
+        </div>
+        <audio id="audio" autoplay playsinline></audio>
+        <p id="voice-status" role="status"></p>
+        <ol id="messages" class="transcript" aria-label="Recent room messages"></ol>
+        <button id="refresh-chat" type="button">Refresh messages</button>
+        <form id="message">
+          <label>Message or task command
+            <textarea id="message-text" rows="3" maxlength="4000" required></textarea>
+          </label>
+          <div class="voice-controls">
+            <button type="submit">Send message</button>
+            <button id="prepare-command" type="button">Prepare task action</button>
+            <button id="draft-details" type="button">Use as task details</button>
+          </div>
+          <details>
+            <summary>Task commands</summary>
+            <p>Say or type “Assign to Alice, title Check the workshop, details Confirm the time”. Use a member name from this room.</p>
+            <p>Open a Work item before saying or typing “Accept”, “Reject”, “Continue”, “Reassign to Alice”, or “Cancel”. Give a reason and confirm in the Work form.</p>
+          </details>
+        </form>
+      </details>
+      <details class="card">
+        <summary>Work notices</summary>
+        <label>Work to watch
+          <select id="notice-type">
+            <option value="operator">Operator tasks</option>
+            <option value="all">All work</option>
+            <option value="off">Mute this room</option>
+          </select>
+        </label>
+        <label>Member <select id="notice-member"></select></label>
+        <button id="notice-toggle" type="button">Mute member</button>
+        <ul id="notices" aria-live="polite"></ul>
+      </details>
+    </div>
+  </main>
+</body>
+</html>

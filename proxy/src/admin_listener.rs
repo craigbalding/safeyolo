@@ -466,6 +466,14 @@ async fn serve_connection(
             let device_data = runtime.config.data_dir();
             let route = request.uri().path();
             if access.events_only
+                && crate::coord_rooms::task::web::matches(route)
+                && let Some(host) = &access.command_centre
+            {
+                return Ok::<_, admin_api::Error>(close_http_response(
+                    crate::coord_rooms::task::web::serve(&state, host, request).await,
+                ));
+            }
+            if access.events_only
                 && request.method() == hyper::Method::POST
                 && request.uri().authority().is_none()
                 && request.uri().query().is_none()
