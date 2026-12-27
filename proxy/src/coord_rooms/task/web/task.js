@@ -200,8 +200,12 @@ async function submit(pending) {
     } catch (error) {
         const work = pending.intent.work?.work_id;
         const subject = work ? "Work " + work : "Create operation " + pending.operation_id;
-        status.textContent = subject + ". " + error.message +
-            (error.status === 409 ? " Refresh before preparing a new decision." : " Use Retry saved operation to send the same request.");
+        const rejected = typeof error.status === "number" && error.status >= 400 && error.status < 500;
+        if (rejected) sessionStorage.removeItem(recoveryKey);
+        const guidance = error.status === 409
+            ? " Refresh before preparing a new decision."
+            : (rejected ? "" : " Use Retry saved operation to send the same request.");
+        status.textContent = subject + ". " + error.message + guidance;
     } finally {
         sending = false;
         updateRecovery();

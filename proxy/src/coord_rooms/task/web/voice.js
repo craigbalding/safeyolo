@@ -264,7 +264,7 @@ byId("message").addEventListener("submit", async event => {
     if (sendingChat || !room.value) return;
     const text = byId("message-text").value;
     if (!text.trim()) return;
-    if (command(text)) {
+    if (text.trim().startsWith("/") && command(text)) {
         voiceStatus.textContent = "Use Prepare task action to review and confirm this command.";
         return;
     }

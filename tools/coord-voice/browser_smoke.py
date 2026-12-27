@@ -24,6 +24,7 @@ items = [
 members = [dict(id="agent-alice", name="Alice"), dict(id="agent-bob", name="Bob")]
 requests = []
 reads = []
+messages = []
 calls = []
 async def exercise(models_dir, temporary):
     model_path = Path(models_dir)
@@ -72,7 +73,12 @@ async def exercise(models_dir, temporary):
                     requests.append(value)
                     if len(requests) == 1:
                         return await route.abort()
+                    if value.get("intent", {}).get("reason") == "stale conflict":
+                        return await route.fulfill(status=409, json={"error": "Work changed."})
                     return await route.fulfill(json={"work_id":"work-a","version":4,"operation_id":value["operation_id"]})
+                if name == "api/message":
+                    messages.append(value)
+                    return await route.fulfill(json={"sequence": len(messages) + 1})
                 if name == "api/history":
                     return await route.fulfill(json={"messages":[],"next_cursor":1})
                 if name == "api/voice":
@@ -101,7 +107,23 @@ async def exercise(models_dir, temporary):
             await page.get_by_role("button", name="Retry saved operation").click()
             await expect(page.locator("#status")).to_have_text("Recorded Work work-a · Version 4")
             assert requests[0] == requests[1]
+            # A canonical 409 rejection must clear recovery state so forms stay usable.
+            await page.get_by_role("button", name="Review first · done").click()
+            await page.get_by_label("Reason", exact=True).fill("stale conflict")
+            await page.get_by_role("button", name="Record decision").click()
+            await expect(page.locator("#status")).to_contain_text("Refresh before preparing a new decision.")
+            await expect(page.get_by_role("button", name="Retry saved operation")).to_be_hidden()
+            await expect(page.get_by_role("button", name="Record decision")).to_be_enabled()
             await page.get_by_text("Room chat and voice").click()
+            # Plain English starting with "Continue" sends to room chat; leading "/" command is blocked.
+            await page.locator("#message-text").fill("/accept looks good")
+            await page.get_by_role("button", name="Send message").click()
+            await expect(page.locator("#voice-status")).to_contain_text("Use Prepare task action")
+            assert not messages
+            await page.locator("#message-text").fill("Continue with step two please")
+            await page.get_by_role("button", name="Send message").click()
+            await expect(page.locator("#voice-status")).to_have_text("Message sent.")
+            assert messages[-1]["text"] == "Continue with step two please"
             await page.get_by_role("button", name="Connect voice").click()
             try:
                 await expect(page.get_by_role("button", name="Hold to talk")).to_be_enabled(timeout=20000)
