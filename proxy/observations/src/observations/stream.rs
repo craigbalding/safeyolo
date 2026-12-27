@@ -1,17 +1,21 @@
 use super::*;
-use crate::{ConnectionIdentity, tunnels::BoxStream};
 use std::{
     pin::Pin,
     task::{Context, Poll},
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
-pub(crate) struct Source {
+#[derive(Clone)]
+pub struct SourceIdentity {
+    pub agent: Option<String>,
+    pub attribution: safeyolo_audit_log::Attribution,
+}
+
+pub struct Source {
     bus: Arc<ObservationBus>,
-    identity: ConnectionIdentity,
-    attribution: crate::audit::Attribution,
+    identity: SourceIdentity,
     connection_id: String,
-    pub(crate) point: Point,
+    pub point: Point,
     layer: Layer,
     transport: Transport,
     parent: Option<Arc<Source>>,
@@ -21,9 +25,9 @@ pub(crate) struct Source {
     tls_secrets: std::sync::OnceLock<Option<Arc<crate::packet_capture::secrets::Secrets>>>,
 }
 impl Source {
-    pub(crate) fn new(
+    pub fn new(
         bus: Arc<ObservationBus>,
-        identity: &ConnectionIdentity,
+        identity: &SourceIdentity,
         connection_id: &str,
         point: Point,
         layer: Layer,
@@ -32,7 +36,6 @@ impl Source {
     ) -> Arc<Self> {
         Arc::new(Self {
             bus,
-            attribution: identity.audit_attribution(),
             identity: identity.clone(),
             connection_id: connection_id.into(),
             point,
@@ -45,7 +48,7 @@ impl Source {
             tls_secrets: std::sync::OnceLock::new(),
         })
     }
-    pub(crate) fn tls(self: &Arc<Self>, point: Point) -> Arc<Self> {
+    pub fn tls(self: &Arc<Self>, point: Point) -> Arc<Self> {
         Self::new(
             self.bus.clone(),
             &self.identity,
@@ -127,8 +130,8 @@ impl Source {
             connection_id: self.connection_id.clone(),
             request_id: None,
             protocol_stream_id: None,
-            agent: self.identity.request_agent().map(str::to_owned),
-            attribution: self.attribution.clone(),
+            agent: self.identity.agent.clone(),
+            attribution: self.identity.attribution.clone(),
             // Inbound TLS consumes ciphertext. Outbound cleartext is observed
             // before encryption; it must not claim already-written ciphertext.
             input_span: if direction == Direction::ToProxy {
@@ -146,7 +149,7 @@ impl Source {
             packet: None,
         }
     }
-    pub(crate) fn packet(
+    pub fn packet(
         &self,
         packet: crate::packet_capture::Packet,
         wall_ns: i128,
@@ -167,10 +170,10 @@ impl Source {
         record.packet = Some(packet);
         self.bus.emit_payload(record, bytes);
     }
-    pub(crate) fn wire(&self) -> Option<&Arc<crate::packet_capture::wire::Connections>> {
+    pub fn wire(&self) -> Option<&Arc<crate::packet_capture::wire::Connections>> {
         self.bus.wire.get()
     }
-    pub(crate) fn key_log(&self) -> Option<crate::packet_capture::secrets::Handshake> {
+    pub fn key_log(&self) -> Option<crate::packet_capture::secrets::Handshake> {
         if let Some(parent) = &self.parent {
             return parent.key_log();
         }
@@ -253,7 +256,7 @@ impl Source {
         self.bus
             .emit(self.record(direction, Some(offset), Some(0), state));
     }
-    pub(crate) fn connection_state(&self, state: State) {
+    pub fn connection_state(&self, state: State) {
         let mut root = self;
         while let Some(parent) = &root.parent {
             root = parent;
@@ -279,7 +282,7 @@ impl Source {
         root.bus
             .emit(root.record(Direction::Both, None, Some(0), state));
     }
-    pub(crate) fn parser_error(&self, error: &hyper::Error) -> bool {
+    pub fn parser_error(&self, error: &hyper::Error) -> bool {
         use std::error::Error;
         let mut cause = error.source();
         let mut h2_parse_error = false;
@@ -333,7 +336,7 @@ impl Source {
         self.bus.emit(record);
         true
     }
-    pub(crate) fn http2_stream_parse_error(&self, stream_id: u32) {
+    pub fn http2_stream_parse_error(&self, stream_id: u32) {
         if self.bus.fast_path_active()
             && !matches!(
                 self.bus.emit_fast(
@@ -361,7 +364,7 @@ impl Source {
         record.input_span = self.prefix(Direction::ToProxy);
         self.bus.emit(record);
     }
-    pub(crate) fn application(
+    pub fn application(
         self: &Arc<Self>,
         request_id: &str,
         protocol_stream_id: Option<u32>,
@@ -433,7 +436,7 @@ impl Source {
     }
 }
 
-pub(crate) struct Application {
+pub struct Application {
     source: Arc<Source>,
     request_id: String,
     protocol_stream_id: Option<u32>,
@@ -443,7 +446,7 @@ pub(crate) struct Application {
     parser_offsets_match_source: bool,
 }
 impl Application {
-    pub(crate) fn complete(&self, length: Option<u64>, transformed: bool) {
+    pub fn complete(&self, length: Option<u64>, transformed: bool) {
         if self.completed.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -510,25 +513,28 @@ impl Drop for Application {
     }
 }
 
-struct Observed {
-    stream: BoxStream,
+struct Observed<S> {
+    stream: S,
     source: Arc<Source>,
     read_offset: u64,
     write_offset: u64,
     read_end: bool,
     write_end: bool,
 }
-pub(crate) fn observe(stream: BoxStream, source: Arc<Source>) -> BoxStream {
-    Box::new(Observed {
+pub fn observe<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: S,
+    source: Arc<Source>,
+) -> impl AsyncRead + AsyncWrite + Unpin {
+    Observed {
         stream,
         source,
         read_offset: 0,
         write_offset: 0,
         read_end: false,
         write_end: false,
-    })
+    }
 }
-impl AsyncRead for Observed {
+impl<S: AsyncRead + Unpin> AsyncRead for Observed<S> {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -563,7 +569,7 @@ impl AsyncRead for Observed {
         result
     }
 }
-impl AsyncWrite for Observed {
+impl<S: AsyncWrite + Unpin> AsyncWrite for Observed<S> {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -613,7 +619,7 @@ impl AsyncWrite for Observed {
         result
     }
 }
-impl Drop for Observed {
+impl<S> Drop for Observed<S> {
     fn drop(&mut self) {
         if !self.read_end {
             self.source
@@ -638,14 +644,9 @@ mod tests {
                 Limits::default(),
                 Arc::default(),
             ),
-            &ConnectionIdentity {
-                authorization_principal: None,
-                policy_checks: Vec::new(),
-                ingress_binding: None,
-                agent_id: "alice".into(),
-                run: None,
-                connection_id: "connection".into(),
-                source_id: None,
+            &SourceIdentity {
+                agent: Some("alice".into()),
+                attribution: safeyolo_audit_log::Attribution::default(),
             },
             "connection",
             Point::AgentUds,
@@ -736,14 +737,9 @@ mod tests {
             vec![Layer::TransportStream],
         );
         let mut consumer = bus.subscribe(ConsumerKind::Capture, Limits::default());
-        let identity = ConnectionIdentity {
-            authorization_principal: None,
-            policy_checks: Vec::new(),
-            ingress_binding: None,
-            agent_id: "alice".into(),
-            run: None,
-            connection_id: "conn".into(),
-            source_id: None,
+        let identity = SourceIdentity {
+            agent: Some("alice".into()),
+            attribution: safeyolo_audit_log::Attribution::default(),
         };
         let source = Source::new(
             bus.clone(),

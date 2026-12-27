@@ -228,7 +228,10 @@ impl ConnectionEvents {
         }
         let source = crate::observations::Source::new(
             self.observations.clone(),
-            identity,
+            &crate::observations::SourceIdentity {
+                agent: identity.request_agent().map(str::to_owned),
+                attribution: identity.audit_attribution(),
+            },
             id,
             if leg == "client_to_proxy" {
                 if identity.ingress_binding.is_some() {

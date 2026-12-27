@@ -15,12 +15,12 @@ use std::{
 use tokio::sync::watch;
 
 #[derive(Clone, Copy)]
-pub(super) struct Format {
+pub struct Format {
     pub link_type: u32,
     pub precision_ns: u64,
 }
 impl Format {
-    pub(super) fn header(self) -> Vec<u8> {
+    pub fn header(self) -> Vec<u8> {
         let mut out = Vec::with_capacity(24);
         let magic: u32 = if self.precision_ns == 1 {
             0xa1b23c4d
@@ -35,7 +35,7 @@ impl Format {
         out.extend(self.link_type.to_le_bytes());
         out
     }
-    pub(super) fn encode(self, record: &Record, limit: usize) -> Result<Vec<u8>, ()> {
+    pub fn encode(self, record: &Record, limit: usize) -> Result<Vec<u8>, ()> {
         let Record::Observation(o) = record else {
             return Err(());
         };
@@ -64,7 +64,7 @@ impl Format {
 }
 
 type Tuple = (SocketAddr, SocketAddr);
-pub(crate) struct Connections {
+pub struct Connections {
     owned: Mutex<HashMap<Tuple, Arc<Owned>>>,
     capacity: usize,
     active: AtomicBool,
@@ -75,7 +75,7 @@ struct Owned {
     start_ns: u64,
     closed_ns: AtomicU64,
 }
-pub(crate) struct Ownership(Arc<Owned>);
+pub struct Ownership(Arc<Owned>);
 fn wall_ns() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -89,10 +89,10 @@ impl Drop for Ownership {
     }
 }
 impl Connections {
-    pub(crate) fn is_active(&self) -> bool {
+    pub fn is_active(&self) -> bool {
         self.active.load(Ordering::Acquire)
     }
-    pub(crate) fn register(
+    pub fn register(
         self: &Arc<Self>,
         local: SocketAddr,
         remote: SocketAddr,
@@ -499,7 +499,7 @@ impl Source {
     }
 }
 
-fn tcp_tuple(link: u32, bytes: &[u8]) -> Option<Tuple> {
+pub fn tcp_tuple(link: u32, bytes: &[u8]) -> Option<Tuple> {
     let mut at = match link {
         0 | 108 => 4,
         1 => {
@@ -578,25 +578,17 @@ fn tcp_tuple(link: u32, bytes: &[u8]) -> Option<Tuple> {
 }
 
 #[cfg(test)]
-pub(super) fn tcp_tuple_for_test(link: u32, bytes: &[u8]) -> Option<Tuple> {
-    tcp_tuple(link, bytes)
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::observations::{ConsumerKind, Layer, ObservationBus, Point, Transport};
+    use crate::observations::{
+        ConsumerKind, Layer, ObservationBus, Point, SourceIdentity, Transport,
+    };
     fn source(bus: &Arc<ObservationBus>) -> Arc<ObservationSource> {
         ObservationSource::new(
             bus.clone(),
-            &crate::ConnectionIdentity {
-                authorization_principal: None,
-                policy_checks: Vec::new(),
-                ingress_binding: None,
-                agent_id: "owned".into(),
-                connection_id: "ingress".into(),
-                source_id: None,
-                run: None,
+            &SourceIdentity {
+                agent: Some("owned".into()),
+                attribution: safeyolo_audit_log::Attribution::default(),
             },
             "upstream",
             Point::Upstream,

@@ -204,7 +204,7 @@ struct Connection {
 }
 
 #[derive(Default)]
-pub(super) struct TransportMetrics {
+pub struct TransportMetrics {
     series: BTreeMap<Labels, Measurements>,
     connections: HashMap<ConnectionKey, Connection>,
     retained_chunks: usize,
@@ -212,7 +212,7 @@ pub(super) struct TransportMetrics {
     accounting_loss: u64,
 }
 impl TransportMetrics {
-    pub(super) fn record(&mut self, record: &Record) {
+    pub fn record(&mut self, record: &Record) {
         match record {
             Record::Gap(gap) => {
                 self.canonical_loss += gap.count;
@@ -397,7 +397,7 @@ impl TransportMetrics {
             _ => {}
         }
     }
-    pub(super) fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         let series = self
             .series
             .iter()
@@ -416,7 +416,7 @@ impl TransportMetrics {
             "canonical_admission_unavailable": self.canonical_loss,
             "metrics_accounting_capacity": self.accounting_loss}})
     }
-    pub(super) fn prometheus(&self) -> String {
+    pub fn prometheus(&self) -> String {
         let mut out = String::new();
         for (name, _) in Measurements::default().counters() {
             out += &format!("# TYPE safeyolo_{name} counter\n");

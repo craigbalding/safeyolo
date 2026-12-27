@@ -8,12 +8,12 @@ use crate::observations::{
     Direction, Layer, Observation, Point, Record, Session, State, Timestamp, Transport,
 };
 
-pub(super) const CONTROL_BYTES: usize = 32 * 1024;
-pub(super) const PAYLOAD_BYTES: usize = 1200;
+pub const CONTROL_BYTES: usize = 32 * 1024;
+pub const PAYLOAD_BYTES: usize = 1200;
 const MAGIC: &[u8] = b"SAFEYOLO-PCAP-COMPAT/1\n";
 const METADATA_BYTES: usize = 8192;
 
-pub(crate) mod read;
+pub mod read;
 
 struct Bounded(Vec<u8>);
 impl Write for Bounded {
@@ -34,7 +34,7 @@ fn metadata(value: &impl Serialize) -> Result<Vec<u8>, ()> {
     bytes.extend(json_bytes(value)?);
     Ok(bytes)
 }
-pub(super) fn json_bytes(value: &impl Serialize) -> Result<Vec<u8>, ()> {
+pub fn json_bytes(value: &impl Serialize) -> Result<Vec<u8>, ()> {
     let mut bytes = Bounded(Vec::new());
     serde_json::to_writer(&mut bytes, value).map_err(|_| ())?;
     Ok(bytes.0)
@@ -48,7 +48,7 @@ fn now() -> Timestamp {
         monotonic_ns: 0,
     }
 }
-pub(super) fn session(session: &Session, sink: &str, limit: usize) -> Result<Vec<u8>, ()> {
+pub fn session(session: &Session, sink: &str, limit: usize) -> Result<Vec<u8>, ()> {
     let metadata = metadata(
         &json!({"type":"session", "sink":sink, "profile":"pcap:compat", "schema_version":1,
         "representation":"reconstructed", "pcap_timestamp_unit":"nanoseconds", "session":session}),
@@ -63,7 +63,7 @@ pub(super) fn session(session: &Session, sink: &str, limit: usize) -> Result<Vec
     packet(&mut out, &metadata, 17, &[0; 32], 0, 0, now(), limit)?;
     Ok(out)
 }
-pub(super) fn loss(
+pub fn loss(
     session: &Session,
     sink: &str,
     first: u64,
@@ -79,7 +79,7 @@ pub(super) fn loss(
     packet(&mut out, &bytes, 17, &[0; 32], 0, 0, now(), CONTROL_BYTES)?;
     Ok(out)
 }
-pub(super) fn encode(record: &Record, limit: usize) -> Result<Vec<u8>, ()> {
+pub fn encode(record: &Record, limit: usize) -> Result<Vec<u8>, ()> {
     let mut out = Vec::new();
     let Record::Observation(o) = record else {
         let bytes = metadata(record)?;

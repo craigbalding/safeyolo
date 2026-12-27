@@ -109,7 +109,7 @@ struct State {
     lines: Zeroizing<String>,
     pending: usize,
 }
-pub(crate) struct Secrets {
+pub struct Secrets {
     state: Mutex<State>,
     failed: AtomicBool,
     budget: Arc<Budget>,
@@ -117,7 +117,7 @@ pub(crate) struct Secrets {
     metadata_bytes: usize,
 }
 impl Secrets {
-    pub(crate) fn begin(self: &Arc<Self>) -> Handshake {
+    pub fn begin(self: &Arc<Self>) -> Handshake {
         // Source setup and callbacks never wait for a capture-side lock.
         match self.state.try_lock() {
             Ok(mut state) => state.pending += 1,
@@ -136,11 +136,11 @@ impl Drop for Secrets {
             .fetch_sub(self.metadata_bytes + state.lines.len(), Ordering::Relaxed);
     }
 }
-pub(crate) struct Handshake {
+pub struct Handshake {
     secrets: Arc<Secrets>,
 }
 impl Handshake {
-    pub(crate) fn logger(&self) -> Arc<dyn rustls::KeyLog> {
+    pub fn logger(&self) -> Arc<dyn rustls::KeyLog> {
         self.secrets.clone()
     }
 }

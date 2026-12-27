@@ -370,14 +370,14 @@ must_contain = "{mebibytes} MiB"
 
 [[assertion]]
 name = "classic-compat-segment-payload"
-source = "proxy/src/packet_capture/compat.rs"
+source = "proxy/observations/src/packet_capture/compat.rs"
 pattern = 'PAYLOAD_BYTES: usize = (?P<bytes>\d+);'
 docs = ["docs/native-observations.md"]
 must_contain = "at most {bytes}"
 
 [[assertion]]
 name = "classic-compat-metadata-bound"
-source = "proxy/src/packet_capture/compat.rs"
+source = "proxy/observations/src/packet_capture/compat.rs"
 pattern = 'METADATA_BYTES: usize = (?P<bytes>\d+);'
 docs = ["docs/native-observations.md"]
 must_contain = "at most {bytes} bytes total"

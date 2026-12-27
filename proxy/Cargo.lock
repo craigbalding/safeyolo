@@ -2897,6 +2897,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-observations"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "h2",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "ring",
+ "rustls",
+ "safeyolo-audit-log",
+ "safeyolo-inspection",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "safeyolo-operator-cli"
 version = "0.1.0"
 dependencies = [
@@ -3032,6 +3054,7 @@ dependencies = [
  "safeyolo-guest-archive",
  "safeyolo-host-executor",
  "safeyolo-inspection",
+ "safeyolo-observations",
  "safeyolo-operator-cli",
  "safeyolo-operator-output",
  "safeyolo-policy",

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::{MAGIC, METADATA_BYTES};
 
-pub(crate) fn scan(
+pub fn scan(
     path: &Path,
     mut metadata: impl FnMut(u64, u64, Value) -> Result<(), &'static str>,
 ) -> Value {

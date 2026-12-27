@@ -1664,6 +1664,28 @@ scope = "Packet capture collectors and sinks"
 adapter = "Controlled file, pipe and socket sinks; agent traffic continues on sink failure"
 
 [[witnesses]]
+paths = ["proxy/observations/src/observations/tests.rs"]
+controls = ["BB-41"]
+kind = "cargo"
+target = "lib"
+package = "safeyolo-observations"
+module = "observations::tests"
+owner = "proxy/observations/src/observations.rs"
+scope = "Transport observation queues and counters"
+adapter = "Controlled byte streams; payload-free records and canonical loss reporting"
+
+[[witnesses]]
+paths = ["proxy/observations/src/packet_capture/tests.rs"]
+controls = ["BB-41"]
+kind = "cargo"
+target = "lib"
+package = "safeyolo-observations"
+module = "packet_capture::tests"
+owner = "proxy/observations/src/packet_capture.rs"
+scope = "Packet capture encoding and queue limits"
+adapter = "Controlled encoding and bounded sink queues"
+
+[[witnesses]]
 paths = ["proxy/component-tests/audit/nsm.rs"]
 controls = ["BB-41"]
 kind = "cargo"
