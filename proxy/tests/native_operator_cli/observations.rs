@@ -38,6 +38,21 @@ fn total(observations: &Value, metric: &str) -> u64 {
         .sum()
 }
 
+fn assert_observations_failure(output: &std::process::Output) {
+    assert!(!output.status.success());
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report.as_object().unwrap().len(), 3);
+    assert_eq!(report["command"], "observations");
+    assert_eq!(report["ok"], false);
+    assert!(!report["error"].as_str().unwrap().is_empty());
+    for stream in [&output.stdout, &output.stderr] {
+        let text = String::from_utf8_lossy(stream);
+        for private in [TOKEN, "wrong-token", "private-content", "\u{1b}"] {
+            assert!(!text.contains(private), "{text}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn observations_live_metadata_matches_stats_and_keeps_reload_restart_scope() {
     let root = tempfile::tempdir().unwrap();
@@ -206,8 +221,7 @@ async fn observations_live_metadata_matches_stats_and_keeps_reload_restart_scope
     assert_eq!(reloaded, view);
     proxy.shutdown().await;
     let unavailable = cli(root.path(), &["observations", "--json"]).await;
-    assert!(!unavailable.status.success());
-    assert!(unavailable.stdout.is_empty());
+    assert_observations_failure(&unavailable);
 
     let proxy = Proxy::start(config).await.unwrap();
     let restarted = success(root.path(), &["observations", "--json"]).await;
@@ -223,8 +237,7 @@ async fn observations_live_metadata_matches_stats_and_keeps_reload_restart_scope
         &["observations", "--runtime", previous_runtime, "--json"],
     )
     .await;
-    assert!(!historical.status.success());
-    assert!(historical.stdout.is_empty());
+    assert_observations_failure(&historical);
     assert!(String::from_utf8_lossy(&historical.stderr).contains("does not match --runtime"));
     proxy.shutdown().await;
 }
@@ -281,8 +294,7 @@ async fn observations_explicit_configs_and_wrong_readiness_do_not_cross_instance
     )
     .unwrap();
     let cross = cli(a.path(), &["observations", "--json"]).await;
-    assert!(!cross.status.success());
-    assert!(cross.stdout.is_empty());
+    assert_observations_failure(&cross);
     assert!(
         String::from_utf8_lossy(&cross.stderr).contains("does not match the selected installation")
     );
@@ -415,8 +427,7 @@ async fn observations_missing_data_auth_and_interrupted_reply_fail_without_discl
     let original = stats(&root.path().join("config.toml")).await;
     fs::write(root.path().join("data/admin_token"), "wrong-token").unwrap();
     let auth = cli(root.path(), &["observations", "--json"]).await;
-    assert!(!auth.status.success());
-    assert!(auth.stdout.is_empty());
+    assert_observations_failure(&auth);
     assert!(!String::from_utf8_lossy(&auth.stderr).contains("wrong-token"));
     proxy.shutdown().await;
     fs::write(root.path().join("data/admin_token"), TOKEN).unwrap();
@@ -446,8 +457,7 @@ async fn observations_missing_data_auth_and_interrupted_reply_fail_without_discl
     fake_reply(root.path(), 200, &original.to_string(), true).await;
     fs::remove_file(root.path().join("data/instance_id")).unwrap();
     let missing = cli(root.path(), &["observations", "--json"]).await;
-    assert!(!missing.status.success());
-    assert!(missing.stdout.is_empty());
+    assert_observations_failure(&missing);
     assert!(String::from_utf8_lossy(&missing.stderr).contains("identity unavailable"));
     for option in ["--agent", "--file", "--filter"] {
         let unsupported = cli(root.path(), &["observations", option, "worker"]).await;
@@ -482,10 +492,5 @@ async fn fake_reply(root: &Path, status: u16, body: &str, interrupted: bool) {
     });
     let output = cli(root, &["observations", "--json"]).await;
     server.await.unwrap();
-    assert!(!output.status.success());
-    assert!(output.stdout.is_empty());
-    let diagnostic = String::from_utf8_lossy(&output.stderr);
-    for private in [TOKEN, "private-content", "\u{1b}"] {
-        assert!(!diagnostic.contains(private), "{diagnostic}");
-    }
+    assert_observations_failure(&output);
 }
