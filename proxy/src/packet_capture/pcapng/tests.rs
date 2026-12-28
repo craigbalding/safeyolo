@@ -103,9 +103,9 @@ async fn token_file_whitespace_cannot_grant_secrets_to_the_capture_reader() {
             let mut reader = crate::websocket::Reader::new(stream, false, None);
             let initial = timeout(WAIT, reader.read()).await.unwrap().unwrap();
             assert!(matches!(initial, crate::websocket::Event::Message(_)));
-            let observation = crate::observations::tests::sample(
-                &runtime.connection_events.as_ref().unwrap().observations,
-            );
+            let bus = &runtime.connection_events.as_ref().unwrap().observations;
+            let mut observation = crate::observations::tests::sample(bus);
+            observation.id.sequence = bus.next_sequence();
             let record = crate::observations::Record::Observation(Box::new(observation));
             capture
                 .dispatch_secret_batch_for_test(&record, b"CLIENT_RANDOM controlled-test-canary\n")
