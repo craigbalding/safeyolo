@@ -529,7 +529,7 @@ pub struct Runtime {
     pub policy: Option<Arc<policy::Policy>>,
     /// Lazy, process-owned vault and refresh flights. Only credential consumers
     /// load it; Runtime publication never reads or unlocks credential storage.
-    pub gateway_vault: GatewayVault,
+    gateway_vault: GatewayVault,
     credential_activation: CredentialActivation,
     operator_modes: Arc<OperatorModes>,
     /// One process-owned store for contract bindings and risky grants. Clones
@@ -577,6 +577,38 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    /// Read the selected storage kind without exposing its backing path.
+    pub fn credential_storage(
+        &self,
+    ) -> Result<Option<credentials::Storage>, credentials::VaultError> {
+        credentials::storage(&self.gateway_vault.data_dir)
+    }
+
+    /// Read metadata through the process-owned credential loader.
+    pub async fn credential_metadata(
+        &self,
+    ) -> Result<Vec<credentials::CredentialMetadata>, credential_injection::VaultUnavailable> {
+        use credential_injection::VaultUnavailable;
+        match self.gateway_vault.load_async().await {
+            Ok(Some(loaded)) => loaded
+                .vault
+                .metadata()
+                .map_err(|_| VaultUnavailable::Unavailable),
+            Ok(None) => Err(self.gateway_vault.unavailable_reason()),
+            Err(_) => Err(VaultUnavailable::Unavailable),
+        }
+    }
+
+    /// Run on a blocking worker, as credential storage can wait on file locks.
+    pub fn unlock_credentials(&self, passphrase: &credentials::Secret) -> Result<(), Error> {
+        self.gateway_vault.unlock(passphrase)
+    }
+
+    /// Run on a blocking worker, as credential storage can wait on file locks.
+    pub fn lock_credentials(&self) -> Result<(), Error> {
+        self.gateway_vault.lock()
+    }
+
     #[cfg(test)]
     fn new(
         config: Config,
@@ -1764,15 +1796,15 @@ fn gateway_vault_material(data_dir: &Path) -> Option<VaultMaterial> {
 }
 
 #[derive(Clone)]
-pub struct LoadedGatewayVault {
-    pub vault: credentials::Vault,
+struct LoadedGatewayVault {
+    vault: credentials::Vault,
     oauth: oauth::OAuthRefresh,
     identity: VaultIdentity,
 }
 
 #[derive(Clone)]
-pub struct GatewayVault {
-    pub data_dir: PathBuf,
+struct GatewayVault {
+    data_dir: PathBuf,
     loaded: Arc<Mutex<Option<LoadedGatewayVault>>>,
     activation: CredentialActivation,
 }
@@ -1827,7 +1859,7 @@ impl GatewayVault {
         Ok(loaded.clone())
     }
 
-    pub fn unlock(&self, passphrase: &credentials::Secret) -> Result<(), Error> {
+    fn unlock(&self, passphrase: &credentials::Secret) -> Result<(), Error> {
         let mut loaded = self
             .loaded
             .lock()
@@ -1855,7 +1887,7 @@ impl GatewayVault {
         Ok(())
     }
 
-    pub fn lock(&self) -> Result<(), Error> {
+    fn lock(&self) -> Result<(), Error> {
         if credentials::storage(&self.data_dir)? != Some(credentials::Storage::Passphrase) {
             return Err("passphrase storage is not selected".into());
         }
@@ -1867,7 +1899,7 @@ impl GatewayVault {
     }
 
     // This is a diagnostic after an unsuccessful load, never authority to use a key.
-    pub fn unavailable_reason(&self) -> credential_injection::VaultUnavailable {
+    fn unavailable_reason(&self) -> credential_injection::VaultUnavailable {
         use credential_injection::VaultUnavailable;
         match std::fs::metadata(self.data_dir.join("credentials.enc")) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => VaultUnavailable::Absent,
@@ -1889,7 +1921,7 @@ impl GatewayVault {
         .await?
     }
 
-    pub async fn load_async(&self) -> Result<Option<LoadedGatewayVault>, Error> {
+    async fn load_async(&self) -> Result<Option<LoadedGatewayVault>, Error> {
         let owner = self.clone();
         tokio::task::spawn_blocking(move || owner.load()).await?
     }

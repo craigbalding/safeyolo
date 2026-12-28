@@ -1267,32 +1267,24 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
                 json!({"error":"runtime is unavailable"}),
             ));
         };
-        let owner = state
-            .read()
-            .map_err(|_| Error::ServiceMutation)?
-            .gateway_vault
-            .clone();
-        let storage = match safeyolo_proxy::credentials::storage(&owner.data_dir) {
+        let runtime = state.read().map_err(|_| Error::ServiceMutation)?.clone();
+        let storage = match runtime.credential_storage() {
             Ok(Some(safeyolo_proxy::credentials::Storage::Local)) => "local",
             Ok(Some(safeyolo_proxy::credentials::Storage::Passphrase)) => "passphrase",
             Ok(None) => "absent",
             Err(_) => "unavailable",
         };
         let mut credentials = Value::Null;
-        let availability = match owner.load_async().await {
-            Ok(Some(loaded)) => match loaded.vault.metadata() {
-                Ok(metadata) => {
-                    credentials = json!(metadata);
-                    "available"
-                }
-                Err(_) => "unavailable",
-            },
-            Ok(None) => match owner.unavailable_reason() {
-                safeyolo_proxy::credential_injection::VaultUnavailable::Locked => "locked",
-                safeyolo_proxy::credential_injection::VaultUnavailable::Absent => "absent",
-                _ => "unavailable",
-            },
-            Err(_) => "unavailable",
+        let availability = match runtime.credential_metadata().await {
+            Ok(metadata) => {
+                credentials = json!(metadata);
+                "available"
+            }
+            Err(safeyolo_proxy::credential_injection::VaultUnavailable::Locked) => "locked",
+            Err(safeyolo_proxy::credential_injection::VaultUnavailable::Absent) => "absent",
+            Err(safeyolo_proxy::credential_injection::VaultUnavailable::Unavailable) => {
+                "unavailable"
+            }
         };
         return Ok(response(
             StatusCode::OK,
@@ -1327,14 +1319,10 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
         } else {
             None
         };
-        let owner = state
-            .read()
-            .map_err(|_| Error::ServiceMutation)?
-            .gateway_vault
-            .clone();
+        let runtime = state.read().map_err(|_| Error::ServiceMutation)?.clone();
         let result = tokio::task::spawn_blocking(move || match passphrase {
-            Some(passphrase) => owner.unlock(&passphrase),
-            None => owner.lock(),
+            Some(passphrase) => runtime.unlock_credentials(&passphrase),
+            None => runtime.lock_credentials(),
         })
         .await
         .map_err(|_| Error::ServiceMutation)?;
