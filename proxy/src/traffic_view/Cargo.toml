@@ -1,0 +1,37 @@
+[package]
+name = "safeyolo-traffic-view"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+license-file = "../../../LICENSE"
+
+[features]
+runtime-tests = ["dep:tempfile"]
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+safeyolo-inspection.workspace = true
+safeyolo-python-json.workspace = true
+base64.workspace = true
+bytes.workspace = true
+encoding_rs.workspace = true
+fancy-regex.workspace = true
+flate2.workspace = true
+hyper.workspace = true
+indexmap.workspace = true
+memmap2.workspace = true
+percent-encoding.workspace = true
+regex.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+tokio.workspace = true
+zeroize.workspace = true
+tempfile = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true

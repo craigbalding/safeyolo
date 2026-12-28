@@ -240,6 +240,7 @@ jobs:
       cli_commands_tests: ${{ steps.changes.outputs.cli_commands_tests }}
       host_component_tests: ${{ steps.changes.outputs.host_component_tests }}
       observations_tests: ${{ steps.changes.outputs.observations_tests }}
+      traffic_view_tests: ${{ steps.changes.outputs.traffic_view_tests }}
       cli_tests: ${{ steps.changes.outputs.cli_tests }}
       host_tests: ${{ steps.changes.outputs.host_tests }}
       host_journey_tests: ${{ steps.changes.outputs.host_journey_tests }}
@@ -2502,6 +2503,12 @@ jobs:
             fi
           done
           printf 'CARGO_INCREMENTAL=1\n' >> "$GITHUB_ENV"
+
+      - name: Test the affected traffic view component
+        if: needs.native-changes.outputs.traffic_view_tests == 'true'
+        run: |
+          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-traffic-view --no-deps --all-targets -- -D warnings
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-traffic-view
 
       - name: Test the affected observations component
         if: needs.native-changes.outputs.observations_tests == 'true'

@@ -1344,7 +1344,7 @@ def test_verifier_and_gateway_fixtures_select_their_required_jobs(history, paths
      {"circuit_tests", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "coord_policy_tests",
       "project_tests", "project_launch_tests", "project_coord_tests", "delegated_expiry_tests", "runtime_private_tests", "component_tests",
       "gateway_refresh_tests", "circuit_unit_tests", "inspection_tests", "audit_tests", "archive_tests", "boot_tests",
-      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests", "cli_commands_tests", "host_component_tests", "observations_tests"}, ["focused-pr", "macos-pr"]),
+      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests", "cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests"}, ["focused-pr", "macos-pr"]),
     (["proxy/src/circuits/config.rs", "unclassified-input"], None, []),
 ])
 def test_circuit_inputs_use_affected_proxy_checks(history, paths, expected, producers, event):
@@ -3583,6 +3583,7 @@ def test_invalid_lock_comparison_emits_no_build_selection(history, damage):
     ("safeyolo-operator-output", "proxy/operator-output/Cargo.toml"),
     ("safeyolo-host", "proxy/src/host/Cargo.toml"),
     ("safeyolo-observations", "proxy/src/observations/Cargo.toml"),
+    ("safeyolo-traffic-view", "proxy/src/traffic_view/Cargo.toml"),
     ("safeyolo-cli-commands", "proxy/src/cli_commands/Cargo.toml"),
 ])
 @pytest.mark.parametrize("change", ["add-root", "remove-root", "unknown-root", "wrong-owner", "lock-only"])
@@ -4097,6 +4098,10 @@ def test_general_consumer_families_still_refuse_multiline_path_records(path):
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("path,flag", [
     ("proxy/src/dispatch/content_tests.rs", "dispatch_component_tests"),
+    ("proxy/src/traffic_view/tests.rs", "traffic_view_tests"),
+    ("proxy/src/traffic_view/export/har_tests.rs", "traffic_view_tests"),
+    ("proxy/src/traffic_view/filter/tests.rs", "traffic_view_tests"),
+    ("proxy/src/traffic_view/filter/tests/source_replay.rs", "traffic_view_tests"),
     ("proxy/src/observations/observations/tests.rs", "observations_tests"),
     ("proxy/src/observations/packet_capture/tests.rs", "observations_tests"),
     ("proxy/src/observations/packet_capture/pcapng/tests.rs", "observations_tests"),
@@ -4384,6 +4389,7 @@ def test_coord_accounting_selects_authorization_inputs_without_unrelated_rust(hi
     ("flow_tests", "flow store"), ("trace_tests", "request trace"),
     ("client_tests", "Coord client"), ("dispatch_component_tests", "Dispatch"),
     ("host_component_tests", "host"), ("observations_tests", "observations"),
+    ("traffic_view_tests", "traffic view"),
 ])
 def test_added_component_test_step_selects_its_own_crate(history, event, flag, name):
     root, _ = history
@@ -5515,4 +5521,36 @@ def test_retained_observation_runtime_tests_do_not_select_the_leaf_crate(history
     write_candidate(path)
     git(root, "add", ".")
     git(root, "commit", "-qm", "changed runtime-owned observation tests")
+    assert run_native(root, base, event) == {"runtime_private_tests": "true"}
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("path", [
+    "proxy/src/traffic_view/lib.rs", "proxy/src/traffic_view/export.rs",
+    "proxy/src/traffic_view/message.rs",
+])
+def test_traffic_view_production_changes_keep_runtime_and_component_consumers(history, event, path):
+    root, _ = history
+    (root / "proxy/Cargo.lock").write_text((ROOT / "proxy/Cargo.lock").read_text())
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "actual traffic view dependency graph")
+    base = git(root, "rev-parse", "HEAD")
+    changed = root / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "changed traffic view implementation")
+    selected = run_native(root, base, event)
+    for flag in ("traffic_view_tests", "runtime_private_tests", "cli_commands_tests", "host_component_tests"):
+        assert selected[flag] == "true"
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+def test_retained_traffic_view_runtime_tests_do_not_select_the_leaf_crate(history, event):
+    root, base = history
+    path = root / "proxy/src/traffic_view_runtime_tests.rs"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_candidate(path)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "changed runtime-owned traffic view tests")
     assert run_native(root, base, event) == {"runtime_private_tests": "true"}

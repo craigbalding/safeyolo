@@ -37,7 +37,7 @@ fn headers(input: &Value) -> Vec<(String, String)> {
         })
         .collect()
 }
-fn flow(input: &Value, sensitive: bool) -> (Arc<TrafficView>, Arc<crate::traffic_view::Exchange>) {
+fn flow(input: &Value, sensitive: bool) -> (Arc<TrafficView>, Arc<crate::Exchange>) {
     let view = Arc::new(TrafficView::with_case_mode(10, usize::MAX, sensitive));
     let request = &input["request"];
     let exchange = view.begin(RequestInfo {
@@ -66,9 +66,9 @@ fn flow(input: &Value, sensitive: bool) -> (Arc<TrafficView>, Arc<crate::traffic
         exchange.websocket_start(2.);
         for message in messages {
             let kind = if message["type"] == "text" {
-                crate::websocket::MessageType::Text
+                crate::message::MessageType::Text
             } else {
-                crate::websocket::MessageType::Binary
+                crate::message::MessageType::Binary
             };
             let id = exchange
                 .websocket_message(
@@ -104,7 +104,7 @@ fn direct(expression: &str, sensitive: bool) -> Result<UserFilter> {
 }
 fn fixture() -> Value {
     serde_json::from_str(include_str!(concat!(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../.."),
         "/tests/traffic_filter_source.json"
     )))
     .unwrap()

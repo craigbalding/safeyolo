@@ -11,6 +11,7 @@ name = "safeyolo_proxy"
 path = "../src/lib.rs"
 
 [dependencies]
+safeyolo-traffic-view.workspace = true
 safeyolo-observations.workspace = true
 safeyolo-dispatch.workspace = true
 safeyolo-coord-client.workspace = true
@@ -79,6 +80,7 @@ zstd.workspace = true
 russh.workspace = true
 
 [dev-dependencies]
+safeyolo-traffic-view = { workspace = true, features = ["runtime-tests"] }
 safeyolo-observations = { workspace = true, features = ["runtime-tests"] }
 safeyolo-operator-output.workspace = true
 rusqlite = { workspace = true, features = ["trace"] }

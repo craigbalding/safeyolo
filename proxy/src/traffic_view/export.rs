@@ -38,7 +38,7 @@ impl ExportFormat {
         })
     }
 
-    pub(crate) fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Raw => "raw",
             Self::RawRequest => "raw_request",
@@ -52,7 +52,7 @@ impl ExportFormat {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ExportError {
+pub enum ExportError {
     MissingFlow,
     MissingRequest,
     MissingResponse,
@@ -95,10 +95,10 @@ struct ExportWebsocket {
 }
 
 struct ExportWebsocketMessage {
-    kind: crate::websocket::MessageType,
+    kind: crate::message::MessageType,
     from_client: bool,
     timestamp: f64,
-    content: Arc<crate::websocket::MessageContent>,
+    content: Arc<crate::message::MessageContent>,
 }
 
 pub(super) struct ExportSnapshot {
@@ -119,7 +119,7 @@ enum ExportPart {
         offset: usize,
     },
     Message {
-        content: Arc<crate::websocket::MessageContent>,
+        content: Arc<crate::message::MessageContent>,
         offset: u64,
     },
     HarMessage(har::MessagePart),
@@ -135,8 +135,8 @@ struct ZlibState {
 
 /// A preflighted source-shaped export. Parts retain immutable content owners;
 /// no complete transcript or rendered archive is held in one response buffer.
-pub(crate) struct ExportPlan {
-    _resource_work: crate::operator_stats::resources::Work,
+pub struct ExportPlan {
+    _resource_work: safeyolo_inspection::resources::Work,
     format: ExportFormat,
     parts: Vec<ExportPart>,
     position: usize,
@@ -144,14 +144,14 @@ pub(crate) struct ExportPlan {
 }
 
 impl ExportPlan {
-    pub(crate) fn format(&self) -> ExportFormat {
+    pub fn format(&self) -> ExportFormat {
         self.format
     }
 
     /// Called by the private response worker. A storage failure after headers
     /// have been sent becomes a body error, so the response cannot claim a
     /// successfully completed artifact.
-    pub(crate) fn next_chunk(&mut self) -> Result<Option<Zeroizing<Vec<u8>>>, ExportError> {
+    pub fn next_chunk(&mut self) -> Result<Option<Zeroizing<Vec<u8>>>, ExportError> {
         if self.zlib.is_some() {
             return self.next_compressed_chunk();
         }
@@ -286,7 +286,7 @@ impl ExportPlan {
         mut snapshot: ExportSnapshot,
         format: ExportFormat,
     ) -> Result<Self, ExportError> {
-        let mut resource_work = crate::operator_stats::resources::EXPORT.begin();
+        let mut resource_work = safeyolo_inspection::resources::EXPORT.begin();
         let mut parts = Vec::new();
         match format {
             ExportFormat::Curl | ExportFormat::Httpie => {
@@ -467,13 +467,17 @@ fn prepare_http(
     }
     let encoding = header_value(&side.headers, "content-encoding")
         .unwrap_or_else(|| Zeroizing::new(String::new()));
-    let decoded = match crate::http_content::decode(raw, encoding.as_bytes()) {
+    let decoded = match safeyolo_inspection::http_content::decode(raw, encoding.as_bytes()) {
         Ok(decoded) => decoded,
         // mitmproxy's decode(strict=False) removes an invalid encoding and
         // falls back to the retained raw content.
-        Err(crate::http_content::ContentError::Value) => Zeroizing::new(raw.to_vec()),
-        Err(crate::http_content::ContentError::Type) => return Err(ExportError::Decode),
-        Err(crate::http_content::ContentError::Allocation) => return Err(ExportError::Allocation),
+        Err(safeyolo_inspection::http_content::ContentError::Value) => Zeroizing::new(raw.to_vec()),
+        Err(safeyolo_inspection::http_content::ContentError::Type) => {
+            return Err(ExportError::Decode);
+        }
+        Err(safeyolo_inspection::http_content::ContentError::Allocation) => {
+            return Err(ExportError::Allocation);
+        }
     };
     remove_header(&mut side.headers, "content-encoding");
     if !has_header(&side.headers, "transfer-encoding") {
@@ -770,7 +774,7 @@ fn request_content_for_console(
 #[cfg(test)]
 mod har_tests;
 
-pub(crate) fn decode_text(
+pub fn decode_text(
     body: &[u8],
     content_type: Option<&str>,
 ) -> Result<Zeroizing<String>, ExportError> {

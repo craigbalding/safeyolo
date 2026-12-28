@@ -3062,6 +3062,7 @@ dependencies = [
  "safeyolo-python-json",
  "safeyolo-records",
  "safeyolo-request-trace",
+ "safeyolo-traffic-view",
  "schemars",
  "serde",
  "serde_json",
@@ -3132,6 +3133,31 @@ checksum = "2f874456e72520ff1375a06c588eaf074b0f01f9e9e1aada45bd9b7954a6e42c"
 dependencies = [
  "cfg-if",
  "cipher 0.5.2",
+]
+
+[[package]]
+name = "safeyolo-traffic-view"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "bytes",
+ "encoding_rs",
+ "fancy-regex",
+ "flate2",
+ "hyper",
+ "indexmap",
+ "memmap2",
+ "percent-encoding",
+ "regex",
+ "ring",
+ "safeyolo-inspection",
+ "safeyolo-python-json",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
+ "zeroize",
 ]
 
 [[package]]

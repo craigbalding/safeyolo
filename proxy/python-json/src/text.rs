@@ -50,3 +50,34 @@ pub fn printable(character: char) -> bool {
     let index = unicode().nonprintable.partition_point(|row| row.0 <= point);
     index == 0 || point > unicode().nonprintable[index - 1].1
 }
+
+// Shared Python string representation for API errors and circuit denial summaries.
+pub fn repr(value: &str) -> String {
+    let quote = if value.contains('\'') && !value.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut output = String::from(quote);
+    for character in value.chars() {
+        if character == quote || character == '\\' {
+            output.push('\\');
+            output.push(character);
+        } else if matches!(character, '\t' | '\r' | '\n') {
+            output.push_str(&character.escape_debug().to_string());
+        } else if printable(character) {
+            output.push(character);
+        } else {
+            let point = character as u32;
+            output.push_str(&if point <= 255 {
+                format!("\\x{point:02x}")
+            } else if point <= 65535 {
+                format!("\\u{point:04x}")
+            } else {
+                format!("\\U{point:08x}")
+            });
+        }
+    }
+    output.push(quote);
+    output
+}

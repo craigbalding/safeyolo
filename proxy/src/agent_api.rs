@@ -59,7 +59,7 @@ use crate::{
     policy::{
         BudgetStatsError, Effect, EngineStatsError, NetworkRequest, Policy, python_whitespace,
     },
-    python_text::{decimal, printable, uppercase},
+    python_text::{decimal, uppercase},
 };
 
 const API_HOST: &str = "_safeyolo.proxy.internal";
@@ -1203,36 +1203,8 @@ fn lookup(request: Request<'_>, policy: PolicyState<'_>, now_ms: f64) -> Outcome
     outcome
 }
 
-// Shared Python string representation for API errors and circuit denial summaries.
-pub(crate) fn repr(value: &str) -> String {
-    let quote = if value.contains('\'') && !value.contains('"') {
-        '"'
-    } else {
-        '\''
-    };
-    let mut output = String::from(quote);
-    for character in value.chars() {
-        if character == quote || character == '\\' {
-            output.push('\\');
-            output.push(character);
-        } else if matches!(character, '\t' | '\r' | '\n') {
-            output.push_str(&character.escape_debug().to_string());
-        } else if printable(character) {
-            output.push(character);
-        } else {
-            let point = character as u32;
-            output.push_str(&if point <= 255 {
-                format!("\\x{point:02x}")
-            } else if point <= 65535 {
-                format!("\\u{point:04x}")
-            } else {
-                format!("\\U{point:08x}")
-            });
-        }
-    }
-    output.push(quote);
-    output
-}
+pub(crate) use crate::python_text::repr;
+
 fn parse_port(source: &str) -> Result<u16, String> {
     let invalid = || {
         format!(

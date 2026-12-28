@@ -45,8 +45,7 @@ impl Default for Settings {
     }
 }
 
-pub(crate) use safeyolo_inspection::resources::{DECODE, HTTP_BUFFER, Temporary, Work};
-pub(crate) static EXPORT: Temporary = Temporary::new();
+pub(crate) use safeyolo_inspection::resources::{DECODE, EXPORT, HTTP_BUFFER};
 
 #[derive(Default)]
 pub(crate) struct History {
