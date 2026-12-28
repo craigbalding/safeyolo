@@ -1,4 +1,4 @@
-//! Owned runtime observations with synthetic process samples and ordinary H1.
+//! Owned runtime memory observations and ordinary H1 body accounting.
 
 use std::{io::Write, path::Path, sync::Arc, time::Duration};
 
@@ -148,7 +148,10 @@ async fn original_body_accounting_survives_hygiene_and_runtime_reload() {
         .collect();
     assert_eq!(events.len(), 2, "{events:?}");
     assert_eq!(events[0]["event"], "ops.startup");
-    assert_eq!(events[0]["details"], json!({"rss_start_mb":0.0}));
+    assert_eq!(
+        events[0]["details"],
+        json!({"rss_start_mb":report["rss_start_mb"]})
+    );
     assert_eq!(events[1]["event"], "ops.memory.conn_closed");
     assert_eq!(events[1]["host"], host);
     assert_eq!(events[1]["details"]["flow_count"], 2);
@@ -208,6 +211,7 @@ async fn report_workflow(directory: &Path) {
     let mut proxy = Proxy::start(configuration.clone()).await.unwrap();
     let runtime = proxy.runtime.read().unwrap().clone();
     let mut lengths = Vec::new();
+    let mut baseline = None;
     for (prior, agent) in ["alice", "bob", "alice"].into_iter().enumerate() {
         if prior > 0 {
             // Source SSE classification also excludes local JSON response
@@ -230,9 +234,12 @@ async fn report_workflow(directory: &Path) {
         // observation. This is the documented self-counting gap, not source
         // parity: each next agent sees all earlier agents' completed calls.
         assert_eq!(report["total_flows"], prior);
-        assert_eq!(report["rss_mb"], 0.0);
-        assert_eq!(report["rss_hwm_mb"], 0.0);
-        assert_eq!(report["rss_start_mb"], 0.0);
+        for field in ["rss_mb", "rss_hwm_mb", "rss_start_mb"] {
+            let value = report[field].as_f64().unwrap();
+            assert!(value >= 0.0, "{field}: {value}");
+        }
+        let baseline = baseline.get_or_insert_with(|| report["rss_start_mb"].clone());
+        assert_eq!(report["rss_start_mb"], *baseline);
         assert!(!report.to_string().contains("forged"));
         let mut rest = Vec::new();
         timeout(LIMIT, client.read_to_end(&mut rest))
@@ -256,12 +263,14 @@ async fn report_workflow(directory: &Path) {
         .map(|line| serde_json::from_str(line).unwrap())
         .filter(|event: &Value| event["addon"] == "memory-monitor")
         .collect();
+    let startup: Vec<_> = events
+        .iter()
+        .filter(|event| event["event"] == "ops.startup")
+        .collect();
+    assert_eq!(startup.len(), 1);
     assert_eq!(
-        events
-            .iter()
-            .filter(|event| event["event"] == "ops.startup")
-            .count(),
-        1
+        startup[0]["details"],
+        json!({"rss_start_mb":baseline.unwrap()})
     );
     let closed: Vec<_> = events
         .iter()
