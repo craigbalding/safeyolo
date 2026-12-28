@@ -6,7 +6,7 @@ pub(crate) use safeyolo_observations::packet_capture::{
 #[cfg(test)]
 use safeyolo_observations::packet_capture::{Delivery, write_stream};
 #[cfg(test)]
-pub(crate) use safeyolo_observations::packet_capture::{Packet, Profile, SecretOutput, Tcp};
+pub(crate) use safeyolo_observations::packet_capture::{Profile, SecretOutput, Tcp};
 
 pub(crate) async fn bind_tcp(config: &mut crate::Config) -> Option<Result<BoundTcp, ()>> {
     let settings = &mut config.native_settings.as_mut()?.packet_capture;
