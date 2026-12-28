@@ -2230,7 +2230,7 @@ def test_linux_build_environment_uses_runner_cpus_and_incremental_compilation(tm
     ("guest/command/check-ci.sh", {"guest": "true", "guest_command_tests": "true"}, "available"),
     ("proxy/examples/verify_guest_oci.rs", {"guest_verifier": "true"}, "available"),
     (("proxy/examples/verify_guest_oci.rs", "proxy/src/policy/budgets.rs"),
-     {"guest_verifier": "true", "policy": "true", "policy_source": "true", "policy_tests": "true", "policy_unit_tests": "true", "cli_commands_tests": "true", "host_component_tests": "true", "component_tests": "true", "admin_api_tests": "true"}, "available"),
+     {"guest_verifier": "true", "policy": "true", "policy_source": "true", "policy_tests": "true", "policy_unit_tests": "true", "cli_commands_tests": "true", "host_component_tests": "true", "component_tests": "true", "admin_api_tests": "true", "http_proxy_tests": "true"}, "available"),
     ("proxy/src/host_execution/gateway/tests.rs", {"gateway_tests": "true"}, "available"),
     (("proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway/task_action_tests.rs"),
      {"gateway_tests": "true"}, "available"),

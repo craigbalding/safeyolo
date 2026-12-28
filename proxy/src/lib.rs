@@ -854,6 +854,11 @@ impl Runtime {
         Ok(())
     }
 
+    #[cfg(any(test, feature = "runtime-tests"))]
+    pub fn replace_traces_for_test(&mut self, traces: trace::TraceStore) {
+        self.traces = Arc::new(traces);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn load(
         mut config: Config,

@@ -1941,7 +1941,7 @@ async fn pooled_shutdown_submits_terminal_network_records_before_audit_stops() {
         .await
         .ends_with(b"ok")
     );
-    assert_eq!(runtime.http_handler().upstream_pool().idle_len(), 1);
+    assert_eq!(crate::http::pool(&runtime).idle_len(), 1);
     proxy.shutdown().await;
     timeout(LIMIT, peer).await.unwrap().unwrap();
     let rows: Vec<Value> = std::fs::read_to_string(directory.path().join("audit.jsonl"))

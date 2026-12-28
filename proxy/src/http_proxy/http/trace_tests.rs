@@ -771,7 +771,7 @@ async fn trace_store_failure_does_not_change_guard_decision_or_counts() {
             crate::http::handler(),
         )
         .unwrap();
-        runtime.traces() = Arc::new(TraceStore::new(Settings {
+        runtime.replace_traces_for_test(TraceStore::new(Settings {
             ttl_s: json!("owned-invalid-ttl").into(),
             ..Settings::default()
         }));

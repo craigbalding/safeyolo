@@ -3,7 +3,7 @@ use crate::{
     Config, Proxy, Runtime,
     test_context::{Context as TestContext, ContextSource},
 };
-use std::{io::Write, time::Duration};
+use std::{io::Write, path::Path, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
