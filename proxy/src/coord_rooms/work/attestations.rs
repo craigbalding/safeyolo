@@ -6,7 +6,7 @@ const MAX_PAGE_BYTES: usize = 64 * 1024;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Verdict {
+pub enum Verdict {
     Approve,
     Reject,
     Abstain,

@@ -186,7 +186,7 @@ impl Registry {
 
     /// Remove a registered document. If it is active, the caller must publish
     /// the baseline-only policy at the same activation boundary.
-    pub(crate) fn clear(&self, task_id: &str) -> Result<bool, Error> {
+    pub fn clear(&self, task_id: &str) -> Result<bool, Error> {
         crate::policy::validate_task_id(task_id).map_err(|_| Error::InvalidId)?;
         let mut state = self.state.lock().map_err(|_| Error::Poisoned)?;
         let mut candidate = state.clone();

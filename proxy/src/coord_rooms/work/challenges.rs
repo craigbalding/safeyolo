@@ -28,7 +28,7 @@ pub(crate) struct Response {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Decision {
+pub enum Decision {
     Upheld,
     Dismissed,
     Withdrawn,

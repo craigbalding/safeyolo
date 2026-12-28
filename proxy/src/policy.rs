@@ -561,7 +561,7 @@ impl Policy {
 
     /// Count the validated canonical permissions after host-centric simple-rule
     /// extraction, without serializing unrelated (possibly temporal) fields.
-    pub(crate) fn baseline_permissions_count(&self) -> Option<usize> {
+    pub fn baseline_permissions_count(&self) -> Option<usize> {
         self.baseline.as_ref().map(|baseline| {
             baseline.value["permissions"]
                 .as_array()

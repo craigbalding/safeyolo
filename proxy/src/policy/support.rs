@@ -15,7 +15,7 @@ pub(crate) use safeyolo_coord_client::capability_inputs::Lifecycle;
     schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize,
 )]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Notification {
+pub enum Notification {
     LaunchFailed,
     SandboxAvailability,
     ControlAvailability,
@@ -32,7 +32,7 @@ pub(crate) enum Notification {
 
 #[derive(schemars::JsonSchema, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct FactoryDirection {
+pub struct FactoryDirection {
     pub factory: String,
     pub snapshot_id: String,
     pub types: Vec<String>,
@@ -67,7 +67,7 @@ pub struct Grant {
 }
 
 impl Grant {
-    pub(crate) fn revision(&self) -> String {
+    pub fn revision(&self) -> String {
         let mut value = json!(self);
         value
             .as_object_mut()
@@ -221,7 +221,7 @@ pub(crate) fn parse(document: &Value) -> Result<BTreeMap<String, Grant>> {
 }
 
 impl Policy {
-    pub(crate) fn support_grants(&self) -> BTreeMap<String, Grant> {
+    pub fn support_grants(&self) -> BTreeMap<String, Grant> {
         self.native
             .as_ref()
             .and_then(|native| parse(&native.authored).ok())

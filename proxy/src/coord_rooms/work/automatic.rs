@@ -17,7 +17,7 @@ pub(crate) mod prerequisite;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum State {
+pub enum State {
     Pending,
     Dispatching,
     Satisfied,

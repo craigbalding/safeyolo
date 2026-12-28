@@ -50,7 +50,7 @@ pub struct Answer {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Exchange {
-    pub(crate) context_id: String,
+    pub context_id: String,
     authority_digest: String,
     requested_at: i64,
     deadline: i64,

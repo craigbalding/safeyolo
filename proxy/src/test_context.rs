@@ -772,7 +772,7 @@ impl TestContext {
         let mut state = self.lock()?;
         lookup(&mut state, identity, now)
     }
-    pub(crate) fn expiring_declarations(
+    pub fn expiring_declarations(
         &self,
         now: f64,
         wall_now: i64,
@@ -791,7 +791,7 @@ impl TestContext {
             .collect())
     }
 
-    pub(crate) fn extend_declaration(
+    pub fn extend_declaration(
         &self,
         id: uuid::Uuid,
         revision: u64,

@@ -49,10 +49,10 @@ impl Writer {
         self.approvals_enabled = true;
         self
     }
-    pub(crate) fn approvals(&self) -> &crate::approvals::pending::Store {
+    pub fn approvals(&self) -> &crate::approvals::pending::Store {
         &self.approvals
     }
-    pub(crate) fn approvals_enabled(&self) -> bool {
+    pub fn approvals_enabled(&self) -> bool {
         self.approvals_enabled
     }
     #[cfg(test)]

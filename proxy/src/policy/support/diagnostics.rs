@@ -7,7 +7,7 @@ use crate::policy::{Result, invalid};
 
 #[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct History {
+pub struct History {
     pub since: Option<String>,
     pub until: Option<String>,
     pub future: bool,
@@ -19,7 +19,7 @@ pub(crate) fn timestamp(value: &str) -> Option<time::OffsetDateTime> {
 
 #[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Room {
+pub struct Room {
     pub room_id: String,
     pub history: bool,
     pub membership: bool,
@@ -28,7 +28,7 @@ pub(crate) struct Room {
 
 #[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Scope {
+pub struct Scope {
     pub audit: bool,
     pub runtime: bool,
     /// Raw outer-VM evidence needs explicit scope for that durable subject.
@@ -48,7 +48,7 @@ pub(crate) struct Scope {
 /// Traffic evidence dimensions are independent; false fields grant no access.
 #[derive(schemars::JsonSchema, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Traffic {
+pub struct Traffic {
     #[serde(default, skip_serializing_if = "is_false")]
     pub metadata: bool,
     #[serde(default, skip_serializing_if = "is_false")]

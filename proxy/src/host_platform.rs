@@ -1398,7 +1398,7 @@ pub async fn open_guest_port(name: &str, port: u16) -> io::Result<BoxStream> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) async fn exec_guest_command(name: &str, command: &str) -> io::Result<i32> {
+pub async fn exec_guest_command(name: &str, command: &str) -> io::Result<i32> {
     // runsc changes donated stdio ownership and open-file flags. Donate
     // pipes, then stream diagnostics to the caller's private descriptors.
     let mut child = spawn_guest_command_with_output(name, command, true, false).await?;

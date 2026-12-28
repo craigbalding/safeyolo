@@ -127,7 +127,7 @@ mod tests;
     schemars::JsonSchema, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize,
 )]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Participant {
+pub struct Participant {
     pub principal_kind: String,
     pub principal_id: String,
     pub permissions: Vec<String>,

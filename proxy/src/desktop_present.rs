@@ -109,7 +109,7 @@ pub(crate) fn instance_id() -> Result<String, Diagnostic> {
 }
 
 #[derive(Debug)]
-pub(crate) struct Diagnostic {
+pub struct Diagnostic {
     pub(crate) code: &'static str,
     pub(crate) message: &'static str,
     operator_details: Option<Value>,
@@ -120,7 +120,7 @@ impl Diagnostic {
         json!({"code":self.code,"message":self.message,"graph":"triage-desktop-preview"})
     }
 
-    pub(crate) fn operator_json(&self) -> Value {
+    pub fn operator_json(&self) -> Value {
         let mut value = self.json();
         if let Some(details) = &self.operator_details {
             value["operator_details"] = details.clone();

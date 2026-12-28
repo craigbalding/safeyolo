@@ -529,7 +529,7 @@ pub struct Runtime {
     pub policy: Option<Arc<policy::Policy>>,
     /// Lazy, process-owned vault and refresh flights. Only credential consumers
     /// load it; Runtime publication never reads or unlocks credential storage.
-    gateway_vault: GatewayVault,
+    pub gateway_vault: GatewayVault,
     credential_activation: CredentialActivation,
     operator_modes: Arc<OperatorModes>,
     /// One process-owned store for contract bindings and risky grants. Clones
@@ -1764,15 +1764,15 @@ fn gateway_vault_material(data_dir: &Path) -> Option<VaultMaterial> {
 }
 
 #[derive(Clone)]
-struct LoadedGatewayVault {
-    vault: credentials::Vault,
+pub struct LoadedGatewayVault {
+    pub vault: credentials::Vault,
     oauth: oauth::OAuthRefresh,
     identity: VaultIdentity,
 }
 
 #[derive(Clone)]
-struct GatewayVault {
-    data_dir: PathBuf,
+pub struct GatewayVault {
+    pub data_dir: PathBuf,
     loaded: Arc<Mutex<Option<LoadedGatewayVault>>>,
     activation: CredentialActivation,
 }
@@ -1827,7 +1827,7 @@ impl GatewayVault {
         Ok(loaded.clone())
     }
 
-    fn unlock(&self, passphrase: &credentials::Secret) -> Result<(), Error> {
+    pub fn unlock(&self, passphrase: &credentials::Secret) -> Result<(), Error> {
         let mut loaded = self
             .loaded
             .lock()
@@ -1855,7 +1855,7 @@ impl GatewayVault {
         Ok(())
     }
 
-    fn lock(&self) -> Result<(), Error> {
+    pub fn lock(&self) -> Result<(), Error> {
         if credentials::storage(&self.data_dir)? != Some(credentials::Storage::Passphrase) {
             return Err("passphrase storage is not selected".into());
         }
@@ -1867,7 +1867,7 @@ impl GatewayVault {
     }
 
     // This is a diagnostic after an unsuccessful load, never authority to use a key.
-    fn unavailable_reason(&self) -> credential_injection::VaultUnavailable {
+    pub fn unavailable_reason(&self) -> credential_injection::VaultUnavailable {
         use credential_injection::VaultUnavailable;
         match std::fs::metadata(self.data_dir.join("credentials.enc")) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => VaultUnavailable::Absent,
@@ -1889,7 +1889,7 @@ impl GatewayVault {
         .await?
     }
 
-    async fn load_async(&self) -> Result<Option<LoadedGatewayVault>, Error> {
+    pub async fn load_async(&self) -> Result<Option<LoadedGatewayVault>, Error> {
         let owner = self.clone();
         tokio::task::spawn_blocking(move || owner.load()).await?
     }

@@ -5,7 +5,7 @@ pub(crate) use safeyolo_records::{RecordLink, RecordRef};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Input {
+pub struct Input {
     pub reference: RecordRef,
     #[serde(default)]
     pub record_set_base64: String,
