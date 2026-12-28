@@ -700,6 +700,7 @@ async fn live_evidence_sink_failure_keeps_transport_and_capture_distinct_from_re
     let fixture_host = fixture_ip.to_string();
     drop(fixture_listener);
     let mut healthy = config(directory.path(), true);
+    healthy.audit_log_request_start = true;
     std::fs::write(
         healthy.policy_file.as_ref().unwrap(),
         json!({
