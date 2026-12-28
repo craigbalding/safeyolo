@@ -63,40 +63,7 @@ pub struct AdminShield {
     ingress_endpoints: Arc<RwLock<Vec<BoundTcpEndpoint>>>,
 }
 
-/// The bound TCP address and the socket's effective address-family scope.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct BoundTcpEndpoint {
-    pub(crate) address: SocketAddr,
-    pub(crate) ipv6_only: bool,
-}
-
-impl BoundTcpEndpoint {
-    pub(crate) fn new(listener: &tokio::net::TcpListener) -> std::io::Result<Self> {
-        use std::os::fd::AsRawFd;
-        let address = listener.local_addr()?;
-        let mut ipv6_only: libc::c_int = 0;
-        if address.is_ipv6() {
-            let mut length = std::mem::size_of_val(&ipv6_only) as libc::socklen_t;
-            // The live socket and writable option buffer remain valid for this call.
-            if unsafe {
-                libc::getsockopt(
-                    listener.as_raw_fd(),
-                    libc::IPPROTO_IPV6,
-                    libc::IPV6_V6ONLY,
-                    (&mut ipv6_only as *mut libc::c_int).cast(),
-                    &mut length,
-                )
-            } != 0
-            {
-                return Err(std::io::Error::last_os_error());
-            }
-        }
-        Ok(Self {
-            address,
-            ipv6_only: ipv6_only != 0,
-        })
-    }
-}
+pub(crate) use crate::packet_capture::BoundTcpEndpoint;
 
 // A wildcard ingress also listens on host interfaces. Resolve their current
 // addresses at the egress check, so an interface added after bind cannot open

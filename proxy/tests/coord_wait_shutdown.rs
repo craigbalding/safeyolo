@@ -73,6 +73,7 @@ fn config(root: &Path) -> Config {
         readiness_file: root.join("ready.json"),
         reload_id: None,
         audit_log_path: Some(root.join("audit.jsonl")),
+        audit_log_request_start: false,
         retired_event_log: Default::default(),
         parent_proxy: None,
         parent_proxy_agents: Vec::new(),

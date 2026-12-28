@@ -469,6 +469,7 @@ def runtime_integration_targets(paths: list[str]) -> list[str]:
 
 
 RUNTIME_PRIVATE_TEST_INPUTS = {
+    "proxy/src/observations/tests.rs",
     "proxy/component-tests/runtime/network_trace.rs",
     *(f"proxy/component-tests/runtime/agent_api/{name}.rs" for name in (
         "agent_api", "agent_api_agents", "agent_api_declarations", "agent_api_explain",
@@ -493,6 +494,7 @@ FOCUSED_COMPONENTS = {
     "operator_cli_component_tests": ("safeyolo-operator-output", "proxy/operator-output/"),
     "cli_commands_tests": ("safeyolo-cli-commands", "proxy/src/cli_commands/"),
     "host_component_tests": ("safeyolo-host", "proxy/src/host/"),
+    "observations_tests": ("safeyolo-observations", "proxy/src/observations/"),
 }
 
 # These files are compiled only by their owning component's test targets.
@@ -504,6 +506,9 @@ COMPONENT_PRIVATE_TESTS = {
     "proxy/component-tests/inspection/": "inspection_tests",
     "proxy/src/dispatch/content_tests.rs": "dispatch_component_tests",
     "proxy/src/host/tests/": "host_component_tests",
+    "proxy/src/observations/observations/tests.rs": "observations_tests",
+    "proxy/src/observations/packet_capture/tests.rs": "observations_tests",
+    "proxy/src/observations/packet_capture/pcapng/tests.rs": "observations_tests",
 }
 
 
@@ -548,9 +553,10 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
                   ("safeyolo-operator-cli", "proxy/src/operator_cli/"),
                   ("safeyolo-policy", "proxy/src/policy/"),
                   ("safeyolo-circuits", "proxy/src/circuits/"))
-    changed = {package for package, prefix in components if any(path.startswith(prefix) for path in paths)}
+    changed = {package for package, prefix in components if any(path.startswith(prefix) and path not in RUNTIME_PRIVATE_TEST_INPUTS for path in paths)}
     production_changed = {package for package, prefix in components
-                          if any(path.startswith(prefix) and not path.startswith(prefix + "tests/")
+                          if any(path.startswith(prefix) and path not in RUNTIME_PRIVATE_TEST_INPUTS
+                                 and not path.startswith(prefix + "tests/")
                                  and not private_component_test(path) for path in paths)}
     if changed:
         closures = locked_dependency_closures(read_git_text(Path.cwd(), head, "proxy/Cargo.lock"))
@@ -570,7 +576,7 @@ def focused_native_checks(paths: list[str], head: str) -> dict[str, bool]:
         "proxy/src/host_execution/gateway/tests.rs", "proxy/src/host_execution/gateway/task_action_tests.rs",
         "proxy/src/project/reconciliation.rs", "proxy/src/project/contributions.rs",
     }
-    if any(path in RUNTIME_PRIVATE_TEST_INPUTS or
+    if "safeyolo-observations" in production_changed or any(path in RUNTIME_PRIVATE_TEST_INPUTS or
            (path.startswith("proxy/src/") and path not in separately_tested_paths
             and not path.startswith((*component_paths, "proxy/src/bin/")))
            for path in paths):
@@ -1820,14 +1826,14 @@ def focused_runtime_steps() -> list[dict]:
                'retention-days': 7}}])
     names = {"inspection_tests": "inspection", "audit_tests": "audit", "archive_tests": "guest archive",
              "boot_tests": "boot", "flow_tests": "flow store", "trace_tests": "request trace", "client_tests": "Coord client",
-             "dispatch_component_tests": "Dispatch"}
+             "dispatch_component_tests": "Dispatch", "observations_tests": "observations"}
     for flag, name in names.items():
         guard = f"needs.native-changes.outputs.{flag} == 'true'"
         if flag == "client_tests":
             guard += " && needs.native-changes.outputs.coord_tests != 'true'"
         test_target = " --lib" if flag == "dispatch_component_tests" else ""
         steps.append({"name": f"Test the affected {name} component", "if": guard,
-                      "run": "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p " + FOCUSED_COMPONENTS[flag][0] + " --all-targets -- -D warnings\n"
+                      "run": "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p " + FOCUSED_COMPONENTS[flag][0] + {"observations_tests": " --no-deps"}.get(flag, "") + " --all-targets -- -D warnings\n"
                              "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p " + FOCUSED_COMPONENTS[flag][0] + test_target + "\n"})
     for name, flag, packages, guard in (
         ("operator CLI", "operator_cli_component_tests", "safeyolo-operator-cli -p safeyolo-operator-output", ""),
@@ -2393,6 +2399,7 @@ def check_changed_lock_roots(before: dict, after: dict, base: str, head: str, pa
         "safeyolo-proxy-runtime": "proxy/runtime/Cargo.toml",
         "safeyolo-operator-output": "proxy/operator-output/Cargo.toml",
         "safeyolo-host": "proxy/src/host/Cargo.toml",
+        "safeyolo-observations": "proxy/src/observations/Cargo.toml",
         "safeyolo-cli-commands": "proxy/src/cli_commands/Cargo.toml",
     }
     for name in before.keys() ^ after.keys():
@@ -2601,13 +2608,12 @@ def classify_native_inputs(paths: list[str], base: str, head: str, event: str) -
             changed_dependencies = changed_proxy_dependencies(base, head, event, paths)
         except (ValueError, KeyError, TypeError) as error:
             raise ValueError(f"invalid Cargo dependency comparison: {error}") from error
-        if "safeyolo-cli-commands" in changed_dependencies:
-            workflow_checks.update(cli_commands_tests=True, component_tests=True)
-        if "safeyolo-host" in changed_dependencies:
-            workflow_checks.update(host_component_tests=True, component_tests=True)
+        for flag in ("cli_commands_tests", "host_component_tests", "observations_tests"):
+            if FOCUSED_COMPONENTS[flag][0] in changed_dependencies:
+                workflow_checks.update({flag: True, "component_tests": True})
         if (not changed_dependencies or (
             "safeyolo-proxy-runtime" in changed_dependencies
-            and set(changed_dependencies) <= {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-cli-commands", "safeyolo-host"}
+            and set(changed_dependencies) <= {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-cli-commands", "safeyolo-host", "safeyolo-observations"}
         )):
             native_paths.remove("proxy/Cargo.lock")
             if changed_dependencies:

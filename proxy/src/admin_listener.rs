@@ -900,7 +900,9 @@ async fn serve_capture(
         .and_then(|events| events.observations.capture.get())
         .filter(|capture| capture.settings.wss);
     let secrets = match capture {
-        Some(capture) => capture.authorize_secrets(request.headers())?,
+        Some(capture) => {
+            capture.authorize_secrets(request.headers(), crate::admin_api::authenticate)?
+        }
         None => false,
     };
     if !read && !secrets {

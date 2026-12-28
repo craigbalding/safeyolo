@@ -9,25 +9,25 @@ mod tests;
 
 /// IANA Private Enterprise Number and owning registry name for SafeYolo captures.
 /// https://www.iana.org/assignments/enterprise-numbers.txt
-pub(super) const ENTERPRISE: Enterprise = Enterprise {
+pub const ENTERPRISE: Enterprise = Enterprise {
     number: 67476,
     name: "Threatspotting Ltd.",
 };
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Enterprise {
+pub struct Enterprise {
     pub number: u32,
     pub name: &'static str,
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Format {
+pub struct Format {
     pub wire: Option<wire::Format>,
     pub compatibility: bool,
     pub wire_unavailable: Option<&'static str>,
 }
 
-const COPYABLE: u32 = 0x00000bad;
+pub const COPYABLE: u32 = 0x00000bad;
 const NONCOPYABLE: u32 = 0x40000bad;
 const CUSTOM_STRING: u16 = 2988;
 const SECTION_STRING: u16 = 19372;
@@ -91,12 +91,7 @@ impl Format {
         body.extend_from_slice(payload);
         block(kind, body, limit)
     }
-    pub(super) fn session(
-        &self,
-        session: &Session,
-        sink: &str,
-        limit: usize,
-    ) -> Result<Vec<u8>, ()> {
+    pub fn session(&self, session: &Session, sink: &str, limit: usize) -> Result<Vec<u8>, ()> {
         let mut body = 0x1a2b3c4du32.to_le_bytes().to_vec();
         body.extend(1u16.to_le_bytes());
         body.extend(0u16.to_le_bytes());
@@ -188,7 +183,7 @@ impl Format {
         }
         block(6, body, limit)
     }
-    pub(super) fn encode(&self, record: &Record, limit: usize) -> Result<Vec<u8>, ()> {
+    pub fn encode(&self, record: &Record, limit: usize) -> Result<Vec<u8>, ()> {
         if let Record::Observation(o) = record
             && let Some(packet) = o.packet
         {
@@ -246,7 +241,7 @@ impl Format {
         }
         Ok(out)
     }
-    pub(super) fn loss(
+    pub fn loss(
         &self,
         session: &Session,
         sink: &str,
@@ -263,21 +258,16 @@ impl Format {
             compat::CONTROL_BYTES - 128,
         )
     }
-    pub(super) fn limitation(
-        &self,
-        record: &Record,
-        reason: &str,
-        limit: usize,
-    ) -> Result<Vec<u8>, ()> {
+    pub fn limitation(&self, record: &Record, reason: &str, limit: usize) -> Result<Vec<u8>, ()> {
         let Record::Observation(o) = record else {
             return Ok(Vec::new());
         };
         self.custom(COPYABLE, &json!({"schema_version":1,"type":"decryption_limitation","observation_id":o.id,"reason":reason}), &[], limit)
     }
-    pub(super) fn source_limitation(&self, session: &Session, reason: &str) -> Result<Vec<u8>, ()> {
+    pub fn source_limitation(&self, session: &Session, reason: &str) -> Result<Vec<u8>, ()> {
         self.custom(COPYABLE,&json!({"schema_version":1,"type":"wire_unavailable","instance_id":session.instance_id,"runtime_id":session.runtime_id,"reason":reason}),&[],compat::CONTROL_BYTES)
     }
-    pub(super) fn statistics(
+    pub fn statistics(
         &self,
         ns: i128,
         received: u64,
@@ -303,7 +293,7 @@ impl Format {
         block(5, body, limit)
     }
 }
-pub(super) fn secrets(lines: &[u8], limit: usize) -> Result<Vec<u8>, ()> {
+pub fn secrets(lines: &[u8], limit: usize) -> Result<Vec<u8>, ()> {
     if lines.is_empty() {
         return Ok(Vec::new());
     }

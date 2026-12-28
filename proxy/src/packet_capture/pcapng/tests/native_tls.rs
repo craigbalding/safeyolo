@@ -204,7 +204,7 @@ async fn capture_tls(root: &Path, native: bool, enabled: bool, exhausted: bool) 
             "native acquisition must be available"
         );
     }
-    assert_eq!(capture.secrets.is_some(), enabled);
+    assert_eq!(capture.secrets_enabled(), enabled);
     let mut reservations = Vec::new();
     if exhausted {
         while let Some(entry) =
@@ -273,7 +273,7 @@ async fn capture_tls(root: &Path, native: bool, enabled: bool, exhausted: bool) 
         .unwrap();
     timeout(WAIT, origin_ready).await.unwrap().unwrap();
     capture.flush().await;
-    let end = capture.encoded_through.load(Ordering::Acquire);
+    let end = capture.encoded_through();
     timeout(WAIT, async {
         while through.load(Ordering::Acquire) < end {
             tokio::task::yield_now().await
@@ -294,7 +294,7 @@ async fn capture_tls(root: &Path, native: bool, enabled: bool, exhausted: bool) 
         .collect::<Vec<_>>();
     if enabled && !exhausted {
         assert!(!groups.is_empty());
-        let (lines, reason) = capture.secrets.as_ref().unwrap().snapshot(&groups[0]).await;
+        let (lines, reason) = capture.secret_snapshot(&groups[0]).await;
         assert!(!lines.is_empty(), "secret snapshot reason={reason:?}");
         assert!(reason.is_none());
         let audit = std::fs::read(root.join("audit.jsonl")).unwrap();
@@ -354,7 +354,7 @@ async fn capture_tls(root: &Path, native: bool, enabled: bool, exhausted: bool) 
     drop(agent);
     drop(origin_stream);
     proxy.shutdown().await;
-    let last = capture.encoded_through.load(Ordering::Acquire);
+    let last = capture.encoded_through();
     timeout(WAIT, async {
         while through.load(Ordering::Acquire) < last {
             tokio::task::yield_now().await
@@ -388,7 +388,7 @@ async fn capture_tls(root: &Path, native: bool, enabled: bool, exhausted: bool) 
             wire_unavailable: None,
         };
         let mut packet_file = packet_format
-            .session(&capture.session, "file", 65536)
+            .session(capture.session(), "file", 65536)
             .unwrap();
         let mut expected = Vec::new();
         for record in records.lock().unwrap().iter() {
@@ -398,8 +398,7 @@ async fn capture_tls(root: &Path, native: bool, enabled: bool, exhausted: bool) 
             {
                 assert_eq!(o.agent.as_deref(), Some("alice"));
                 let bytes = o.payload.as_ref().unwrap();
-                let tuple =
-                    crate::packet_capture::wire::tcp_tuple_for_test(wire.link_type, bytes).unwrap();
+                let tuple = crate::packet_capture::wire::tcp_tuple(wire.link_type, bytes).unwrap();
                 assert!(tuple.0 == address || tuple.1 == address);
                 expected.push((o.timestamp.wall_unix_ns, bytes.to_vec()));
                 classic.extend(wire.encode(record, 65536).unwrap());

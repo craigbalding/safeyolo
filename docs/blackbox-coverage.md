@@ -1493,6 +1493,10 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-proxy-src-observations-tests-rs).
 - [proxy/src/packet_capture/tests.rs](../proxy/src/packet_capture/tests.rs) — Packet capture collectors and sinks. Evidence: Controlled file, pipe and socket sinks; agent traffic continues on sink failure.
   Exact identities: [source inventory](#witness-proxy-src-packet-capture-tests-rs).
+- [proxy/src/observations/observations/tests.rs](../proxy/src/observations/observations/tests.rs) — Transport observation queues and counters. Evidence: Controlled byte streams; payload-free records and canonical loss reporting.
+  Exact identities: [source inventory](#witness-proxy-src-observations-observations-tests-rs).
+- [proxy/src/observations/packet_capture/tests.rs](../proxy/src/observations/packet_capture/tests.rs) — Packet capture encoding and queue limits. Evidence: Controlled encoding and bounded sink queues.
+  Exact identities: [source inventory](#witness-proxy-src-observations-packet-capture-tests-rs).
 - [proxy/component-tests/audit/nsm.rs](../proxy/component-tests/audit/nsm.rs) — Network security monitoring records. Evidence: Schema, bounds and measured-evidence checks; no live network.
   Exact identities: [source inventory](#witness-proxy-component-tests-audit-nsm-rs).
 - [proxy/src/connection_events/novelty/tests.rs](../proxy/src/connection_events/novelty/tests.rs) — Connection-history and TLS fingerprint changes. Evidence: Controlled ClientHello and connection histories.
@@ -4076,51 +4080,66 @@ Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI
 
 Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client-macos](../.github/workflows/proxy-rust.yml) (conditional CI); [focused-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
 
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::item_and_byte_limits_report_exact_canonical_loss_including_tail -- --exact`](../proxy/src/observations/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::a_slow_consumer_loses_only_its_own_sequences -- --exact`](../proxy/src/observations/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::concurrent_admission_preserves_order_and_explicit_gaps -- --exact`](../proxy/src/observations/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::namespaces_and_reconnect_sessions_do_not_reuse_observation_identity -- --exact`](../proxy/src/observations/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::native_receiver_chunks_preserve_offsets_and_application_result_without_payload -- --exact`](../proxy/src/observations/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::native_traffic_completes_during_canonical_admission_loss -- --exact`](../proxy/src/observations/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::native_partial_head_retains_input_and_eof_without_a_parsed_message -- --exact`](../proxy/src/observations/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::native_parser_failure_and_aborted_body_preserve_bytes_without_successful_messages -- --exact`](../proxy/src/observations/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::native_compat_capture_does_not_feed_behavioural_metrics -- --exact`](../proxy/src/observations/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::native_http2_frame_parser_failure_is_not_a_completed_message -- --exact`](../proxy/src/observations/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::wall_clock_correction_does_not_reorder_monotonic_observations -- --exact`](../proxy/src/observations/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::final_source_drop_flushes_queued_observations_before_consumer_eof -- --exact`](../proxy/src/observations/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::late_session_clips_a_canonical_loss_range_to_its_starting_sequence -- --exact`](../proxy/src/observations/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::consumer_byte_limit_and_sequence_exhaustion_remain_bounded -- --exact`](../proxy/src/observations/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::busy_source_prefix_cannot_claim_unobserved_parser_coverage -- --exact`](../proxy/src/observations/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::http1_parser_ranges_exclude_read_ahead_and_include_body_framing -- --exact`](../proxy/src/observations/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::operational_metrics_have_fixed_labels_and_no_encoded_or_payload_bytes -- --exact`](../proxy/src/observations/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::fast_path_subscribe_transition_preserves_parent_and_produces_no_gaps -- --exact`](../proxy/src/observations/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib observations::tests::drain_reconciles_fast_path_progress_without_hiding_real_loss -- --exact`](../proxy/src/observations/tests.rs)
 
 <a id="witness-proxy-src-packet-capture-tests-rs"></a>
 ### [`proxy/src/packet_capture/tests.rs`](../proxy/src/packet_capture/tests.rs)
 
 Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client-macos](../.github/workflows/proxy-rust.yml) (conditional CI); [focused-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
 
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::compat_projection_is_deterministic_segmented_and_self_identifying -- --exact`](../proxy/src/packet_capture/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::refused_profiles_remote_tcp_and_secret_config_remain_explicit -- --exact`](../proxy/src/packet_capture/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::shared_output_keeps_slow_sink_bounded_and_healthy_pipe_ordered -- --exact`](../proxy/src/packet_capture/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::tcp_reconnect_headers_and_two_clients_preserve_shared_bytes_without_replay -- --exact`](../proxy/src/packet_capture/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::native_file_capture_preserves_one_many_and_partial_observed_bytes -- --exact`](../proxy/src/packet_capture/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::failed_file_sink_keeps_agent_traffic_and_reports_only_metadata -- --exact`](../proxy/src/packet_capture/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::wss_authorization_binary_frames_and_session_start_cross_real_tls -- --exact`](../proxy/src/packet_capture/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::unavailable_profiles_leave_metadata_and_traffic_running_without_capture -- --exact`](../proxy/src/packet_capture/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::a_gap_crossing_a_new_sink_starts_at_that_sessions_first_sequence -- --exact`](../proxy/src/packet_capture/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::capture_endpoint_shield_covers_mapped_addresses_without_claiming_other_hosts -- --exact`](../proxy/src/packet_capture/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::dual_stack_capture_refuses_native_agent_connect_without_capture_bytes -- --exact`](../proxy/src/packet_capture/tests.rs) — `#[cfg(target_os = "linux")]`
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::ipv6_only_capture_leaves_an_unrelated_ipv4_listener_accessible -- --exact`](../proxy/src/packet_capture/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::stdout_pipe_shutdown_is_bounded_with_a_stopped_or_draining_collector -- --exact`](../proxy/src/packet_capture/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::failed_tcp_bind_and_reload_do_not_shield_an_unowned_capture_port -- --exact`](../proxy/src/packet_capture/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::encoder_shutdown_failure_names_the_active_sinks -- --exact`](../proxy/src/packet_capture/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::wire_source_failure_refuses_later_collectors_but_sink_gaps_allow_reconnect -- --exact`](../proxy/src/packet_capture/tests.rs) — `#[cfg(target_os = "linux")]`
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::pcapng_source_failure_is_explicit_for_existing_and_later_collectors -- --exact`](../proxy/src/packet_capture/tests.rs) — `#[cfg(target_os = "linux")]`
 Selection: ignored by default.
 
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::native_wire_acquisition_excludes_unrelated_and_live_export_transports -- --exact --ignored`](../proxy/src/packet_capture/tests.rs) — `#[ignore = "requires native packet access and SAFEYOLO_WIRE_INTERFACE/SAFEYOLO_WIRE_PROOF_DIR"]`
+Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client-macos](../.github/workflows/proxy-rust.yml) (conditional CI); [focused-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
+
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::current_encoder_observation_and_both_loss_forms_reach_the_audit_consumer -- --exact`](../proxy/src/packet_capture/tests.rs)
+
+<a id="witness-proxy-src-observations-observations-tests-rs"></a>
+### [`proxy/src/observations/observations/tests.rs`](../proxy/src/observations/observations/tests.rs)
+
+Selection: [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
+
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-observations --lib observations::tests::item_and_byte_limits_report_exact_canonical_loss_including_tail -- --exact`](../proxy/src/observations/observations/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-observations --lib observations::tests::a_slow_consumer_loses_only_its_own_sequences -- --exact`](../proxy/src/observations/observations/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-observations --lib observations::tests::concurrent_admission_preserves_order_and_explicit_gaps -- --exact`](../proxy/src/observations/observations/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-observations --lib observations::tests::namespaces_and_reconnect_sessions_do_not_reuse_observation_identity -- --exact`](../proxy/src/observations/observations/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-observations --lib observations::tests::native_http2_frame_parser_failure_is_not_a_completed_message -- --exact`](../proxy/src/observations/observations/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-observations --lib observations::tests::wall_clock_correction_does_not_reorder_monotonic_observations -- --exact`](../proxy/src/observations/observations/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-observations --lib observations::tests::final_source_drop_flushes_queued_observations_before_consumer_eof -- --exact`](../proxy/src/observations/observations/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-observations --lib observations::tests::late_session_clips_a_canonical_loss_range_to_its_starting_sequence -- --exact`](../proxy/src/observations/observations/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-observations --lib observations::tests::consumer_byte_limit_and_sequence_exhaustion_remain_bounded -- --exact`](../proxy/src/observations/observations/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-observations --lib observations::tests::busy_source_prefix_cannot_claim_unobserved_parser_coverage -- --exact`](../proxy/src/observations/observations/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-observations --lib observations::tests::http1_parser_ranges_exclude_read_ahead_and_include_body_framing -- --exact`](../proxy/src/observations/observations/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-observations --lib observations::tests::operational_metrics_have_fixed_labels_and_no_encoded_or_payload_bytes -- --exact`](../proxy/src/observations/observations/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-observations --lib observations::tests::fast_path_subscribe_transition_preserves_parent_and_produces_no_gaps -- --exact`](../proxy/src/observations/observations/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-observations --lib observations::tests::drain_reconciles_fast_path_progress_without_hiding_real_loss -- --exact`](../proxy/src/observations/observations/tests.rs)
+
+<a id="witness-proxy-src-observations-packet-capture-tests-rs"></a>
+### [`proxy/src/observations/packet_capture/tests.rs`](../proxy/src/observations/packet_capture/tests.rs)
+
+Selection: [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
+
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-observations --lib packet_capture::tests::compat_projection_is_deterministic_segmented_and_self_identifying -- --exact`](../proxy/src/observations/packet_capture/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-observations --lib packet_capture::tests::refused_profiles_remote_tcp_and_secret_config_remain_explicit -- --exact`](../proxy/src/observations/packet_capture/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-observations --lib packet_capture::tests::a_gap_crossing_a_new_sink_starts_at_that_sessions_first_sequence -- --exact`](../proxy/src/observations/packet_capture/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-observations --lib packet_capture::tests::encoder_shutdown_failure_names_the_active_sinks -- --exact`](../proxy/src/observations/packet_capture/tests.rs)
 
 <a id="witness-proxy-component-tests-audit-nsm-rs"></a>
 ### [`proxy/component-tests/audit/nsm.rs`](../proxy/component-tests/audit/nsm.rs)

@@ -127,6 +127,8 @@ async fn native_correlation(supervised: bool) {
         config.native_config_dir = Some(root.path().to_owned());
     }
     let capture_path = (!supervised).then(|| {
+        // The decision pivots below need detailed allow records.
+        config.audit_log_request_start = true;
         let path = capture::configure(&mut config, root.path());
         config
             .native_settings

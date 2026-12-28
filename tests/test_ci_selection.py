@@ -1344,7 +1344,7 @@ def test_verifier_and_gateway_fixtures_select_their_required_jobs(history, paths
      {"circuit_tests", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "coord_policy_tests",
       "project_tests", "project_launch_tests", "project_coord_tests", "delegated_expiry_tests", "runtime_private_tests", "component_tests",
       "gateway_refresh_tests", "circuit_unit_tests", "inspection_tests", "audit_tests", "archive_tests", "boot_tests",
-      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests", "cli_commands_tests", "host_component_tests"}, ["focused-pr", "macos-pr"]),
+      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests", "cli_commands_tests", "host_component_tests", "observations_tests"}, ["focused-pr", "macos-pr"]),
     (["proxy/src/circuits/config.rs", "unclassified-input"], None, []),
 ])
 def test_circuit_inputs_use_affected_proxy_checks(history, paths, expected, producers, event):
@@ -3582,6 +3582,7 @@ def test_invalid_lock_comparison_emits_no_build_selection(history, damage):
     ("safeyolo-proxy-runtime", "proxy/runtime/Cargo.toml"),
     ("safeyolo-operator-output", "proxy/operator-output/Cargo.toml"),
     ("safeyolo-host", "proxy/src/host/Cargo.toml"),
+    ("safeyolo-observations", "proxy/src/observations/Cargo.toml"),
     ("safeyolo-cli-commands", "proxy/src/cli_commands/Cargo.toml"),
 ])
 @pytest.mark.parametrize("change", ["add-root", "remove-root", "unknown-root", "wrong-owner", "lock-only"])
@@ -4096,6 +4097,9 @@ def test_general_consumer_families_still_refuse_multiline_path_records(path):
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("path,flag", [
     ("proxy/src/dispatch/content_tests.rs", "dispatch_component_tests"),
+    ("proxy/src/observations/observations/tests.rs", "observations_tests"),
+    ("proxy/src/observations/packet_capture/tests.rs", "observations_tests"),
+    ("proxy/src/observations/packet_capture/pcapng/tests.rs", "observations_tests"),
     ("proxy/component-tests/audit/durability.rs", "audit_tests"),
     ("proxy/component-tests/boot.rs", "boot_tests"),
     ("proxy/component-tests/guest_archive/oci.rs", "archive_tests"),
@@ -4379,7 +4383,7 @@ def test_coord_accounting_selects_authorization_inputs_without_unrelated_rust(hi
     ("archive_tests", "guest archive"), ("boot_tests", "boot"),
     ("flow_tests", "flow store"), ("trace_tests", "request trace"),
     ("client_tests", "Coord client"), ("dispatch_component_tests", "Dispatch"),
-    ("host_component_tests", "host"),
+    ("host_component_tests", "host"), ("observations_tests", "observations"),
 ])
 def test_added_component_test_step_selects_its_own_crate(history, event, flag, name):
     root, _ = history
@@ -5469,3 +5473,46 @@ def test_host_changes_select_their_component_without_unrelated_rust_tests(histor
     step = next(step for step in steps if step.get("name") == "Test the affected host component after a shared build")
     assert step["if"] == "needs.native-changes.outputs.host_component_tests == 'true'"
     assert step in select_ci_checks.focused_runtime_steps()
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+@pytest.mark.parametrize("path", [
+    "proxy/src/observations/observations.rs",
+    "proxy/src/observations/packet_capture.rs",
+])
+def test_observations_production_changes_keep_runtime_and_component_consumers(history, event, path):
+    root, _ = history
+    (root / "proxy/Cargo.lock").write_text((ROOT / "proxy/Cargo.lock").read_text())
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "actual observations dependency graph")
+    base = git(root, "rev-parse", "HEAD")
+    changed = root / path
+    changed.parent.mkdir(parents=True, exist_ok=True)
+    write_candidate(changed)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "changed observations implementation")
+    selected = run_native(root, base, event)
+    for flag in ("observations_tests", "runtime_private_tests", "cli_commands_tests", "host_component_tests"):
+        assert selected[flag] == "true"
+    step = next(step for step in select_ci_checks.focused_runtime_steps()
+                if step.get("name") == "Test the affected observations component")
+    assert "-p safeyolo-observations --no-deps --all-targets -- -D warnings" in step["run"]
+    workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
+    steps = workflow["jobs"]["focused-pr-component-tests"]["steps"]
+    names = [entry.get("name") for entry in steps]
+    assert names.index(step["name"]) < names.index("Check Rust formatting and lint")
+
+
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+def test_retained_observation_runtime_tests_do_not_select_the_leaf_crate(history, event):
+    root, _ = history
+    (root / "proxy/Cargo.lock").write_text((ROOT / "proxy/Cargo.lock").read_text())
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "actual observations dependency graph")
+    base = git(root, "rev-parse", "HEAD")
+    path = root / "proxy/src/observations/tests.rs"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_candidate(path)
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "changed runtime-owned observation tests")
+    assert run_native(root, base, event) == {"runtime_private_tests": "true"}
