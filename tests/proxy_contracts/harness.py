@@ -188,6 +188,7 @@ def launch_proxy(backend, directory, policy_text, *, parent_proxy=None, parent_p
             # back to the host's /safeyolo/data path.
             "readiness_file": str(directory / "ready"),
             "audit_log_path": str(directory / "audit.jsonl"),
+            "audit_log_request_start": True,
             # Keep native policy/evidence state inside this fixture. The Rust
             # default (/safeyolo/data) is unavailable in ordinary runs.
             "data_dir": str(directory / "data"),

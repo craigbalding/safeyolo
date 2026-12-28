@@ -1,6 +1,6 @@
 //! Imported operator credentials cross the real UDS, CONNECT and verified TLS.
 use super::*;
-use safeyolo_admin_api::start_proxy;
+use safeyolo_http_proxy::start_proxy;
 use safeyolo_proxy::credentials;
 
 const CLIENT: &str = safeyolo_proxy::credential_guard::codex::CLIENT_ID;

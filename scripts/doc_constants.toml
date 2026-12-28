@@ -279,8 +279,8 @@ must_contain = "port {port}"
 
 [[assertion]]
 name = "approval-audit-http-confirmed"
-source = "proxy/src/http.rs"
-pattern = 'let submission = if audit\.kind == agent_api::AuditKind::FlowReadAll[\s\S]*?is_some_and\(\|approval\| approval\.required\)[\s\S]*?runtime\.audit\.emit_confirmed\(event\)\.await'
+source = "proxy/http-proxy/http/mod.rs"
+pattern = 'let submission = if audit\.kind == agent_api::AuditKind::FlowReadAll[\s\S]*?is_some_and\(\|approval\| approval\.required\)[\s\S]*?runtime\.audit\(\)\.emit_confirmed\(event\)\.await'
 docs = ["docs/proxy-parity.md"]
 must_contain = "Approval-bearing Agent API requests"
 
@@ -355,7 +355,7 @@ must_contain = "noVNC {version}"
 
 [[assertion]]
 name = "http2-upstream-idle-timeout"
-source = "proxy/src/http/upstream_h2.rs"
+source = "proxy/http-proxy/http/upstream_h2.rs"
 pattern = 'const IDLE_TIMEOUT: Duration = Duration::from_secs\((?P<seconds>\d+)\);'
 docs = ["docs/TLS_CERTIFICATE.md"]
 must_contain = "after {seconds} seconds"

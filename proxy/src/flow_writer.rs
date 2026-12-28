@@ -22,7 +22,7 @@ use crate::{
 
 /// Owned data waiting for the existing flow-store write operation. Private
 /// headers and body content must never be included in diagnostic formatting.
-pub(crate) struct QueuedRecord {
+pub struct QueuedRecord {
     pub metadata: Map<String, Value>,
     /// A source surrogateescape Host or Content-Type cannot encode for SQLite.
     /// Preserve queue admission and count the failure in the writer, after the

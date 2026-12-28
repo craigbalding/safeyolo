@@ -1,7 +1,8 @@
 //! SafeYolo proxy: trusted per-agent UDS ingress, HTTP/TLS and admitted CONNECT
 //! streams. Policy, credential and content controls run natively in this process.
 
-pub(crate) mod active_requests;
+#[doc(hidden)]
+pub mod active_requests;
 #[cfg(test)]
 #[path = "admin_api/api.rs"]
 mod admin_api;
@@ -15,7 +16,8 @@ pub mod agent_api;
 pub mod agent_watch;
 pub mod approvals;
 pub mod audit;
-mod circuit_runtime;
+#[doc(hidden)]
+pub mod circuit_runtime;
 pub use circuit_runtime::now as circuit_time;
 pub mod circuits;
 pub mod proxy_latency;
@@ -25,9 +27,12 @@ pub mod codex_package;
 pub use safeyolo_coord_client::coding_client;
 #[doc(hidden)]
 pub mod command_centre;
-mod config;
-mod connection_events;
-mod connection_tasks;
+#[doc(hidden)]
+pub mod config;
+#[doc(hidden)]
+pub mod connection_events;
+#[doc(hidden)]
+pub mod connection_tasks;
 pub mod contracts;
 pub use safeyolo_coord_client::coord_acp_attention;
 pub use safeyolo_coord_client::coord_claude_attention;
@@ -42,7 +47,8 @@ mod credential_hmac;
 pub mod credential_injection;
 pub mod credential_resolver;
 pub mod credential_source;
-mod credential_text;
+#[doc(hidden)]
+pub mod credential_text;
 pub mod credentials;
 pub(crate) mod desktop_diagnostics;
 #[doc(hidden)]
@@ -53,7 +59,8 @@ pub mod dispatch;
 pub mod external_ingress;
 pub mod factory;
 pub mod factory_proposals;
-mod flow_recorder;
+#[doc(hidden)]
+pub mod flow_recorder;
 #[cfg(test)]
 mod flow_runtime_tests;
 pub use safeyolo_flow_store as flow_store;
@@ -104,11 +111,16 @@ pub fn recover_guest_probe(
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod heap_release;
 pub use safeyolo_inspection::host_names;
+mod declaration_clock;
 pub mod host_package;
 #[doc(hidden)]
 pub mod host_platform;
+#[cfg(test)]
+#[path = "../http-proxy/http/mod.rs"]
 mod http;
-pub use http::declaration_time;
+pub mod http_support;
+pub use declaration_clock::declaration_time;
+pub mod tls_client;
 pub use safeyolo_inspection::http_content;
 pub mod ignored_host_logger;
 pub use safeyolo_inspection as inspection;
@@ -116,7 +128,8 @@ pub mod jobs;
 mod kernel_kfence;
 mod kernel_vmcore;
 pub mod memory_monitor;
-mod memory_runtime;
+#[doc(hidden)]
+pub mod memory_runtime;
 pub mod metrics;
 pub mod native_client;
 pub mod native_config;
@@ -137,14 +150,18 @@ pub mod policy_feeds;
 mod policy_runtime;
 pub mod policy_setup;
 pub mod project;
-mod prompt_injection;
-mod provider_stream;
+#[doc(hidden)]
+pub mod prompt_injection;
+#[doc(hidden)]
+pub mod provider_stream;
 pub use safeyolo_python_json as python_json;
 #[doc(hidden)]
 pub mod expiring_access;
-mod python_text;
+#[doc(hidden)]
+pub mod python_text;
 pub use safeyolo_coord_client::repo_map;
-mod request_headers;
+#[doc(hidden)]
+pub mod request_headers;
 pub mod request_logger;
 #[doc(hidden)]
 pub mod request_trace;
@@ -162,6 +179,7 @@ pub mod tasks;
 pub mod test_context;
 #[cfg(test)]
 pub(crate) mod test_owned_endpoint;
+#[doc(hidden)]
 pub mod tls;
 mod tls_identity;
 pub use safeyolo_request_trace as trace;
@@ -169,6 +187,7 @@ pub use safeyolo_request_trace as trace;
 pub use safeyolo_traffic_view as traffic_view;
 #[cfg(test)]
 mod traffic_view_runtime_tests;
+#[doc(hidden)]
 pub mod tunnels;
 pub mod websocket;
 mod websocket_relay;
@@ -232,7 +251,7 @@ pub fn definition_version() -> &'static str {
     DEFINITION_VERSION.get().copied().unwrap_or("unknown")
 }
 pub type RuntimeState = Arc<RwLock<Arc<Runtime>>>;
-pub(crate) type UpgradeTasks = Arc<connection_tasks::ConnectionTasks>;
+pub type UpgradeTasks = Arc<connection_tasks::ConnectionTasks>;
 
 /// Acquire the published policy without retaining a runtime lock. Its identity
 /// root and shared budgets stay bound to the owning runtime. Acquire again at
@@ -340,11 +359,11 @@ impl OperatorModes {
         Some(())
     }
 
-    pub(crate) fn network_block(&self) -> bool {
+    pub fn network_block(&self) -> bool {
         self.network_block.load(Ordering::Acquire)
     }
 
-    pub(crate) fn credential_block(&self) -> bool {
+    pub fn credential_block(&self) -> bool {
         self.credential_block.load(Ordering::Acquire)
     }
 
@@ -398,24 +417,24 @@ impl CredentialActivation {
 }
 
 #[derive(Clone)]
-pub(crate) struct ConnectionIdentity {
-    agent_id: String,
-    authorization_principal: Option<String>,
-    policy_checks: Vec<String>,
-    run: Option<host_runs::AgentRun>,
-    connection_id: String,
-    source_id: Option<String>,
-    ingress_binding: Option<String>,
+pub struct ConnectionIdentity {
+    pub agent_id: String,
+    pub authorization_principal: Option<String>,
+    pub policy_checks: Vec<String>,
+    pub run: Option<host_runs::AgentRun>,
+    pub connection_id: String,
+    pub source_id: Option<String>,
+    pub ingress_binding: Option<String>,
 }
 
 impl ConnectionIdentity {
-    fn ingress(&self) -> String {
+    pub fn ingress(&self) -> String {
         self.ingress_binding
             .as_ref()
             .map_or_else(|| "agent-uds".into(), |name| format!("switchboard/{name}"))
     }
 
-    fn request_agent(&self) -> Option<&str> {
+    pub fn request_agent(&self) -> Option<&str> {
         if let Some(principal) = &self.authorization_principal {
             return Some(principal);
         }
@@ -423,7 +442,7 @@ impl ConnectionIdentity {
         (!agent.is_empty() && !matches!(agent, "unknown" | "default")).then_some(agent)
     }
 
-    fn request_identity(&self) -> network_guard::Identity<'_> {
+    pub fn request_identity(&self) -> network_guard::Identity<'_> {
         if let Some(principal) = &self.authorization_principal {
             return network_guard::Identity::Resolved(principal);
         }
@@ -436,14 +455,14 @@ impl ConnectionIdentity {
         )
     }
 
-    fn current_agent_run(&self) -> Option<&host_runs::AgentRun> {
+    pub fn current_agent_run(&self) -> Option<&host_runs::AgentRun> {
         self.authorization_principal
             .is_none()
             .then_some(self.run.as_ref())
             .flatten()
     }
 
-    fn audit_attribution(&self) -> audit::Attribution {
+    pub fn audit_attribution(&self) -> audit::Attribution {
         if let Some(principal) = &self.authorization_principal {
             return audit::Attribution {
                 evidence_owner: Some(self.agent_id.clone()),
@@ -491,7 +510,7 @@ impl ConnectionIdentity {
 
     /// Correlate request observations with the accepted listener identity.
     /// The connection ID is transport-owned, never supplied by request headers.
-    fn request_event(
+    pub fn request_event(
         &self,
         name: &str,
         kind: audit::Kind,
@@ -519,7 +538,7 @@ pub struct Runtime {
     parent: Option<config::ParentProxy>,
     tls: Option<Arc<rustls::ClientConfig>>,
     tls_h2: Option<Arc<rustls::ClientConfig>>,
-    upstream_h1: Arc<http::upstream_h1::Pool>,
+    http: Arc<dyn http_support::HttpHandler>,
     certificate_authority: Option<Arc<tls::CertificateAuthority>>,
     /// Live operator updates replace this set without rebuilding listeners.
     /// A connection copies its match before relaying, so later updates do not
@@ -577,6 +596,94 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    pub fn parent(&self) -> &Option<config::ParentProxy> {
+        &self.parent
+    }
+    pub fn tls(&self) -> &Option<Arc<rustls::ClientConfig>> {
+        &self.tls
+    }
+    pub fn tls_h2(&self) -> &Option<Arc<rustls::ClientConfig>> {
+        &self.tls_h2
+    }
+    pub fn certificate_authority(&self) -> &Option<Arc<tls::CertificateAuthority>> {
+        &self.certificate_authority
+    }
+    pub fn passthrough(&self) -> &Arc<RwLock<tunnels::Passthrough>> {
+        &self.passthrough
+    }
+    pub fn scanner(&self) -> &inspection::Scanner {
+        &self.scanner
+    }
+    pub fn operator_modes(&self) -> &Arc<OperatorModes> {
+        &self.operator_modes
+    }
+    pub fn gateway_grant_view(&self) -> &Option<grants::PublishedGrants> {
+        &self.gateway_grant_view
+    }
+    pub fn docker_projects(&self) -> &Arc<tokio::sync::Mutex<()>> {
+        &self.docker_projects
+    }
+    pub fn credential_guard(&self) -> &Option<credential_guard::CredentialGuard> {
+        &self.credential_guard
+    }
+    pub fn credential_key_empty(&self) -> bool {
+        self.credential_key_empty
+    }
+    pub fn tasks(&self) -> &tasks::Registry {
+        &self.tasks
+    }
+    pub fn admin_address(&self) -> Option<std::net::SocketAddr> {
+        self.admin_address
+    }
+    pub fn admin_shield(&self) -> &admin_shield::AdminShield {
+        &self.admin_shield
+    }
+    pub fn network_guard(&self) -> &network_guard::NetworkGuard {
+        &self.network_guard
+    }
+    pub fn circuits(&self) -> &circuits::CircuitBreaker {
+        &self.circuits
+    }
+    pub fn flow_recorder(&self) -> &Arc<flow_recorder::FlowRecorder> {
+        &self.flow_recorder
+    }
+    pub fn traffic_view(&self) -> &Arc<traffic_view::TrafficView> {
+        &self.traffic_view
+    }
+    pub fn audit(&self) -> &Arc<audit::Writer> {
+        &self.audit
+    }
+    pub fn connection_events(&self) -> &Option<Arc<connection_events::ConnectionEvents>> {
+        &self.connection_events
+    }
+    pub fn active_requests(&self) -> &Arc<active_requests::ActiveRequests> {
+        &self.active_requests
+    }
+    pub fn proxy_latency(&self) -> &Arc<proxy_latency::ProxyLatency> {
+        &self.proxy_latency
+    }
+    pub fn prompt_exposure(&self) -> &Arc<prompt_injection::Exposure> {
+        &self.prompt_exposure
+    }
+    pub fn request_logger(&self) -> &Arc<request_logger::RequestLogger> {
+        &self.request_logger
+    }
+    pub fn agent_activity(&self) -> &Arc<agent_activity::AgentActivity> {
+        &self.agent_activity
+    }
+    pub fn traces(&self) -> &Arc<trace::TraceStore> {
+        &self.traces
+    }
+    pub fn memory_monitor(&self) -> &Arc<memory_monitor::MemoryMonitor> {
+        &self.memory_monitor
+    }
+    pub fn via_token(&self) -> &String {
+        &self.via_token
+    }
+    pub fn http_handler(&self) -> &Arc<dyn http_support::HttpHandler> {
+        &self.http
+    }
+
     /// Read the selected storage kind without exposing its backing path.
     pub fn credential_storage(
         &self,
@@ -616,10 +723,23 @@ impl Runtime {
         previous: Option<&Runtime>,
         admin_address: Option<std::net::SocketAddr>,
     ) -> Result<Self, Error> {
+        let http = previous.map_or_else(http::handler, |runtime| runtime.http.after_reload());
+        Self::new_with_http(config, default_via, previous, admin_address, http)
+    }
+
+    #[cfg(any(test, feature = "runtime-tests"))]
+    pub fn new_with_http(
+        config: Config,
+        default_via: &str,
+        previous: Option<&Runtime>,
+        admin_address: Option<std::net::SocketAddr>,
+        http: Arc<dyn http_support::HttpHandler>,
+    ) -> Result<Self, Error> {
         Self::load(
             config,
             default_via,
             previous,
+            http,
             admin_address,
             None,
             None,
@@ -627,10 +747,68 @@ impl Runtime {
         )
     }
 
+    pub fn activate_credential_snapshot(
+        &self,
+        phase: credentials::ActivationPhase,
+        metadata: &[credentials::CredentialMetadata],
+    ) -> std::result::Result<(), ()> {
+        self.credential_activation.activate(phase, metadata)
+    }
+
+    /// Select credentials for one injection without exposing the process vault.
+    pub async fn prepare_gateway_injection(
+        &self,
+        credential: services::CredentialSelection,
+        request: credential_injection::RequestInfo<'_>,
+    ) -> Result<
+        (
+            std::result::Result<credential_injection::Start, credential_injection::Error>,
+            Option<oauth::OAuthRefresh>,
+        ),
+        Error,
+    > {
+        let loaded = if credential.auth_kind.is_some() {
+            self.gateway_vault.load_for_injection().await?
+        } else {
+            Err(credential_injection::VaultUnavailable::Unavailable)
+        };
+        let vault = loaded
+            .as_ref()
+            .map(|loaded| &loaded.vault)
+            .map_err(|reason| *reason);
+        if let Ok(vault) = vault {
+            let _ = vault.reload_if_changed();
+        }
+        let start = credential_injection::prepare(
+            credential,
+            vault,
+            request,
+            time::OffsetDateTime::now_utc(),
+        );
+        Ok((start, loaded.ok().map(|loaded| loaded.oauth)))
+    }
+
+    pub async fn codex_credentials(&self) -> Result<Option<http_support::CodexCredentials>, Error> {
+        Ok(self
+            .gateway_vault
+            .load_async()
+            .await?
+            .map(|loaded| http_support::CodexCredentials::new(loaded.vault)))
+    }
+
+    #[cfg(any(test, feature = "runtime-tests"))]
+    pub fn install_grants_for_test(&mut self, store: grants::Store) -> Result<(), Error> {
+        self.gateway_grant_view = Some(store.view()?);
+        self.gateway_grants = Some(store);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn load(
         mut config: Config,
         default_via: &str,
         previous: Option<&Runtime>,
+        http: Arc<dyn http_support::HttpHandler>,
         admin_address: Option<std::net::SocketAddr>,
         event_address: Option<std::net::SocketAddr>,
         capture_address: Option<admin_shield::BoundTcpEndpoint>,
@@ -964,7 +1142,7 @@ impl Runtime {
                 || certificate_authority.is_some()
                 || config.upstream_ca_file.is_some()
             {
-                Some(http::parent_tls(&config)?)
+                Some(tls_client::parent_tls(&config)?)
             } else {
                 None
             };
@@ -973,11 +1151,6 @@ impl Runtime {
                 h2.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
                 Arc::new(h2)
             });
-            let upstream_h1 = Arc::new(
-                previous.map_or_else(http::upstream_h1::Pool::new, |runtime| {
-                    http::upstream_h1::Pool::after_reload(&runtime.upstream_h1)
-                }),
-            );
             if previous.is_none()
                 && let Some(path) = circuit_runtime::state_path(&config)
             {
@@ -997,7 +1170,7 @@ impl Runtime {
                 parent,
                 tls,
                 tls_h2,
-                upstream_h1,
+                http,
                 certificate_authority,
                 passthrough,
                 scanner,
@@ -1176,7 +1349,7 @@ fn prepare_policy_runtime(previous: &Runtime, policy: policy::Policy) -> Result<
         config,
         operator_modes,
         scanner,
-        upstream_h1: Arc::new(http::upstream_h1::Pool::after_reload(&previous.upstream_h1)),
+        http: previous.http.after_reload(),
         ..previous.clone()
     })
 }
@@ -1664,7 +1837,7 @@ pub fn activate_registered_task(
     let runtime = Arc::new(Runtime {
         policy: Some(Arc::new(candidate)),
         credential_guard: Some(credential_guard),
-        upstream_h1: Arc::new(http::upstream_h1::Pool::after_reload(&current.upstream_h1)),
+        http: current.http.after_reload(),
         ..current.as_ref().clone()
     });
     runtime
@@ -1703,7 +1876,7 @@ pub(crate) fn resume_host_task(
     let runtime = Arc::new(Runtime {
         policy: Some(Arc::new(candidate)),
         credential_guard: Some(credential_guard),
-        upstream_h1: Arc::new(http::upstream_h1::Pool::after_reload(&current.upstream_h1)),
+        http: current.http.after_reload(),
         ..current.as_ref().clone()
     });
     runtime.configure_declarations()?;
@@ -1747,7 +1920,7 @@ pub fn clear_registered_task(
     let runtime = Arc::new(Runtime {
         policy: Some(Arc::new(candidate)),
         credential_guard: Some(credential_guard),
-        upstream_h1: Arc::new(http::upstream_h1::Pool::after_reload(&current.upstream_h1)),
+        http: current.http.after_reload(),
         ..current.as_ref().clone()
     });
     runtime
@@ -1979,13 +2152,13 @@ fn record_service_problem(writer: &audit::Writer, problem: &services::ServiceLoa
 
 pub(crate) const PROBE_HOST: &str = "_safeyolo.probe.internal";
 
-pub(crate) fn is_probe_host(host: &str) -> bool {
+pub fn is_probe_host(host: &str) -> bool {
     host.strip_suffix('.')
         .unwrap_or(host)
         .eq_ignore_ascii_case(PROBE_HOST)
 }
 
-pub(crate) fn is_reserved(host: &str) -> bool {
+pub fn is_reserved(host: &str) -> bool {
     // A DNS root dot denotes the same endpoint. Classify that spelling locally
     // too, so a parent proxy never receives a reserved API request or token.
     host.strip_suffix('.')
@@ -2356,13 +2529,11 @@ async fn serve_connection(
 ) -> Result<(), Error> {
     let request_upgrades = upgrades.clone();
     let service = service_fn(move |request| {
-        http::serve_request(
+        http_support::serve_request(
             runtime.clone(),
             identity.clone(),
             request,
-            None,
             request_upgrades.clone(),
-            true,
         )
     });
     let connection = hyper::server::conn::http1::Builder::new()
@@ -2418,12 +2589,13 @@ pub struct Proxy {
 impl Proxy {
     #[cfg(test)]
     async fn start(config: Config) -> Result<Self, Error> {
-        Self::start_with_admin(config, admin_api::route).await
+        Self::start_with_handlers(config, admin_api::route, http::handler()).await
     }
 
-    pub async fn start_with_admin(
+    pub async fn start_with_handlers(
         mut config: Config,
         admin_router: admin_support::AdminRouter,
+        http: Arc<dyn http_support::HttpHandler>,
     ) -> Result<Self, Error> {
         let mut startup = startup_timings::StartupTimings::new("proxy");
         config.validate()?;
@@ -2453,6 +2625,7 @@ impl Proxy {
                     config,
                     &default_via,
                     None,
+                    http,
                     admin_address,
                     event_address,
                     capture_address,
@@ -2675,6 +2848,11 @@ impl Proxy {
     /// Wait for the next process-owned catalog check. With no configured
     /// catalog this stays pending. The caller can cancel this wait on shutdown
     /// or explicit reload, then arm it again with the accepted configuration.
+    #[cfg(any(test, feature = "runtime-tests"))]
+    pub fn runtime_for_test(&self) -> RuntimeState {
+        self.runtime.clone()
+    }
+
     pub async fn wait_for_service_catalog_check(&self) {
         match self.service_check_at {
             Some(deadline) => tokio::time::sleep_until(deadline).await,
@@ -2932,6 +3110,7 @@ impl Proxy {
             config.clone(),
             &self.default_via,
             Some(&previous),
+            previous.http.after_reload(),
             self.admin.as_ref().map(admin_listener::Running::address),
             self.admin
                 .as_ref()
@@ -3085,7 +3264,8 @@ impl Proxy {
         self.runtime
             .read()
             .unwrap_or_else(|error| error.into_inner())
-            .upstream_h1
+            .http
+            .upstream_pool()
             .clear();
         for task in self.draining.drain(..) {
             if let Err(error) = task.await {
@@ -3098,8 +3278,8 @@ impl Proxy {
             .runtime
             .read()
             .unwrap_or_else(|error| error.into_inner())
-            .upstream_h1
-            .clone();
+            .http
+            .upstream_pool();
         upstream_h1.shutdown().await;
         if let Some(capture) = self.capture.take() {
             capture.stop().await;

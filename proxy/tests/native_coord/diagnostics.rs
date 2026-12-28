@@ -1,6 +1,6 @@
 //! Real native HTTP/MCP boundaries; canned responses vary only the failure.
 use super::*;
-use safeyolo_admin_api::start_proxy;
+use safeyolo_http_proxy::start_proxy;
 use std::sync::{Arc, Mutex};
 
 const ORIGINAL: &str = "req-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

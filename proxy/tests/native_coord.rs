@@ -3,7 +3,7 @@
 #[path = "support/coord_binary.rs"]
 mod coord_binary;
 use coord_binary::coord_binary;
-use safeyolo_admin_api::start_proxy;
+use safeyolo_http_proxy::start_proxy;
 
 use safeyolo_proxy::{coord_rooms, coord_tools::Client, native_config};
 use serde_json::{Value, json};

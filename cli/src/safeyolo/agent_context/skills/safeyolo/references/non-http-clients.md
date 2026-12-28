@@ -27,7 +27,7 @@ Check these conditions before choosing a service:
   can enter the HTTP parser and fail. A successful CONNECT is not proof of
   application compatibility. Opaque payloads do not receive HTTP inspection or
   credential scanning. See the [classifier](https://github.com/craigbalding/safeyolo/blob/master/proxy/src/tunnels.rs)
-  and [CONNECT handling](https://github.com/craigbalding/safeyolo/blob/master/proxy/src/http.rs).
+  and [CONNECT handling](https://github.com/craigbalding/safeyolo/blob/master/proxy/http-proxy/http/mod.rs).
 - **Encryption:** Transport Layer Security (TLS) does not imply HTTPS.
   When TLS starts immediately after CONNECT, non-HTTP payloads need the operator's
   [TLS passthrough setting](https://github.com/craigbalding/safeyolo/blob/master/docs/TLS_CERTIFICATE.md#certificate-pinning-and-passthrough).

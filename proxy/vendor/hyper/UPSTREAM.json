@@ -203,7 +203,7 @@
     ],
     "validation": [
       "proxy/src/observations/tests.rs",
-      "proxy/src/http/traffic/tests.rs"
+      "proxy/http-proxy/http/traffic/tests.rs"
     ],
     "license": "MIT (existing LICENSE unchanged)"
   },
@@ -248,7 +248,7 @@
       }
     ],
     "validation": [
-      "proxy/src/http/traffic/tests.rs::h2_stream_parser_failures_preserve_a_healthy_tunnel"
+      "proxy/http-proxy/http/traffic/tests.rs::h2_stream_parser_failures_preserve_a_healthy_tunnel"
     ],
     "license": "MIT (existing LICENSE unchanged)"
   }

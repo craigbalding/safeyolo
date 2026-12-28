@@ -1,4 +1,4 @@
-use safeyolo_admin_api::start_proxy;
+use safeyolo_http_proxy::start_proxy;
 use std::{
     convert::Infallible,
     path::Path,
@@ -76,7 +76,7 @@ fn config(directory: &TempDir) -> Config {
         readiness_file: directory.path().join("ready.json"),
         reload_id: None,
         audit_log_path: Some(directory.path().join("audit.jsonl")),
-        audit_log_request_start: false,
+        audit_log_request_start: true,
         retired_event_log: Default::default(),
         parent_proxy: None,
         parent_proxy_agents: Vec::new(),

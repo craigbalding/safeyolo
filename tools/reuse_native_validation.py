@@ -56,6 +56,7 @@ WITNESSES = {
         "observations_tests": ("Test the affected observations component",),
         "traffic_view_tests": ("Test the affected traffic view component",),
         "admin_api_tests": ("Test the affected admin API component",),
+        "http_proxy_tests": ("Test the affected HTTP proxy component",),
         "rust operator_cli_component_tests": ("Test the affected operator CLI component after a shared build",),
         "rust circuit_unit_tests": ("Test the affected circuit component after a shared build",),
         "guest": ("Test guest command staging and bounded native recovery",),

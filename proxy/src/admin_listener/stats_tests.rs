@@ -56,7 +56,7 @@ fn seed(runtime: &Runtime) {
             &test_context::TrustedIdentity::new("owned-live-source", "alice").unwrap(),
             test_context::Context::parse("run=live;agent=alice").unwrap(),
             Some(&json!(300)),
-            crate::http::declaration_time(),
+            crate::declaration_time(),
         )
         .unwrap();
 }

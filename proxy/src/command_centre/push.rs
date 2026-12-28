@@ -151,7 +151,7 @@ async fn post(
     bearer: Option<&str>,
 ) -> Result<Value, Error> {
     tokio::time::timeout(Duration::from_secs(8), async {
-        let config = crate::http::client_tls(None)?;
+        let config = crate::tls_client::client_tls(None)?;
         let socket = TcpStream::connect((host, 443)).await?;
         let socket = tokio_rustls::TlsConnector::from(config)
             .connect(rustls::pki_types::ServerName::try_from(host)?, socket)

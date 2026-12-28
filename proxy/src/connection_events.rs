@@ -17,18 +17,18 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::{ConnectionIdentity, Runtime, audit, tunnels::BoxStream};
 
-pub(crate) mod novelty;
+pub mod novelty;
 
-pub(crate) struct ConnectionEvents {
+pub struct ConnectionEvents {
     writer: Arc<audit::Writer>,
     instance_id: String,
     runtime_id: String,
     novelty: Mutex<novelty::History>,
-    pub(crate) observations: Arc<crate::observations::ObservationBus>,
+    pub observations: Arc<crate::observations::ObservationBus>,
 }
 
 impl ConnectionEvents {
-    pub(crate) fn new(
+    pub fn new(
         config: &crate::Config,
         runtime_id: &str,
         writer: Arc<audit::Writer>,
@@ -80,7 +80,7 @@ impl ConnectionEvents {
 
     /// Add scope without submitting: the caller retains its ordinary or
     /// confirmed audit write and pending-approval binding.
-    pub(crate) fn bind_request(&self, identity: &ConnectionIdentity, event: &mut audit::Event) {
+    pub fn bind_request(&self, identity: &ConnectionIdentity, event: &mut audit::Event) {
         // A delegated job has its own trusted job_run attribution, without
         // the managed-agent sandbox authority represented by sandbox_run.
         event.bind_request_scope(
@@ -93,7 +93,7 @@ impl ConnectionEvents {
         event.attribution = Some(identity.audit_attribution());
     }
 
-    pub(crate) fn request_scope(&self, identity: &ConnectionIdentity) -> audit::RequestScope {
+    pub fn request_scope(&self, identity: &ConnectionIdentity) -> audit::RequestScope {
         audit::RequestScope {
             instance_id: self.instance_id.clone(),
             runtime_id: self.runtime_id.clone(),
@@ -102,12 +102,7 @@ impl ConnectionEvents {
         }
     }
 
-    pub(crate) fn emit(
-        &self,
-        identity: &ConnectionIdentity,
-        mut event: audit::Event,
-        mut details: Value,
-    ) {
+    pub fn emit(&self, identity: &ConnectionIdentity, mut event: audit::Event, mut details: Value) {
         details["instance_id"] = json!(self.instance_id);
         details["runtime_id"] = json!(self.runtime_id);
         // Historical provenance is the accepted ingress snapshot. A late close
@@ -127,7 +122,7 @@ impl ConnectionEvents {
         }
     }
 
-    pub(crate) fn ingress(
+    pub fn ingress(
         self: &Arc<Self>,
         identity: &ConnectionIdentity,
         socket: &tokio::net::UnixStream,
@@ -156,7 +151,7 @@ impl ConnectionEvents {
         connection
     }
 
-    pub(crate) fn tcp_ingress(
+    pub fn tcp_ingress(
         self: &Arc<Self>,
         identity: &ConnectionIdentity,
         local: Option<SocketAddr>,
@@ -177,7 +172,7 @@ impl ConnectionEvents {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn upstream(
+    pub fn upstream(
         self: &Arc<Self>,
         identity: &ConnectionIdentity,
         id: &str,
@@ -278,7 +273,7 @@ fn unix_endpoint(path: Option<&std::path::Path>) -> Value {
     json!({"type":"unix", "path":path.and_then(std::path::Path::to_str)})
 }
 
-pub(crate) fn ip_endpoint(address: SocketAddr) -> Value {
+pub fn ip_endpoint(address: SocketAddr) -> Value {
     json!({"type":"ip", "address":address})
 }
 
@@ -425,17 +420,17 @@ impl Drop for ConnectionEnd {
 }
 
 #[derive(Clone)]
-pub(crate) struct Connection(Arc<ConnectionEnd>);
+pub struct Connection(Arc<ConnectionEnd>);
 
 impl Connection {
-    pub(crate) fn wire_connected(&self, local: SocketAddr, remote: SocketAddr) {
+    pub fn wire_connected(&self, local: SocketAddr, remote: SocketAddr) {
         let source = self.source();
         if let Some(wire) = source.wire() {
             *self.0.wire.lock().unwrap_or_else(|e| e.into_inner()) =
                 wire.register(local, remote, source.clone());
         }
     }
-    pub(crate) fn connected(
+    pub fn connected(
         &self,
         local: Option<Value>,
         remote: Option<Value>,
@@ -463,7 +458,7 @@ impl Connection {
             Some(self.0.emit_observation(facts.details.clone(), None, true));
     }
 
-    pub(crate) fn source(&self) -> Arc<crate::observations::Source> {
+    pub fn source(&self) -> Arc<crate::observations::Source> {
         self.0
             .source
             .lock()
@@ -471,17 +466,13 @@ impl Connection {
             .clone()
     }
 
-    pub(crate) fn observe_tls(
-        &self,
-        stream: BoxStream,
-        point: crate::observations::Point,
-    ) -> BoxStream {
+    pub fn observe_tls(&self, stream: BoxStream, point: crate::observations::Point) -> BoxStream {
         let mut source = self.0.source.lock().unwrap_or_else(|e| e.into_inner());
         *source = source.tls(point);
         crate::observations::observe(stream, source.clone())
     }
 
-    pub(crate) fn failed(&self, category: &'static str) {
+    pub fn failed(&self, category: &'static str) {
         self.0
             .facts
             .lock()
@@ -490,7 +481,7 @@ impl Connection {
             .get_or_insert(category);
     }
 
-    pub(crate) fn http_error(&self, error: &(dyn std::error::Error + 'static)) {
+    pub fn http_error(&self, error: &(dyn std::error::Error + 'static)) {
         let mut cause = Some(error);
         while let Some(error) = cause {
             if let Some(error) = error.downcast_ref::<hyper::Error>()
@@ -503,7 +494,7 @@ impl Connection {
         self.failed("http_error");
     }
 
-    pub(crate) fn tls(&self, name: &str) {
+    pub fn tls(&self, name: &str) {
         // Rustls omits SNI for an IP verification name.
         if name.parse::<std::net::IpAddr>().is_ok() {
             return;
@@ -516,7 +507,7 @@ impl Connection {
         facts.details["tls_server_name"] = json!(name);
     }
 
-    pub(crate) fn client_hello(&self, hello: crate::tls_identity::ClientHello) {
+    pub fn client_hello(&self, hello: crate::tls_identity::ClientHello) {
         let mut facts = self
             .0
             .facts
@@ -548,7 +539,7 @@ impl Connection {
 
     /// The CONNECT attempt can connect before its client sends TLS bytes.
     /// The byte observer calls this when that attempt acquires a ClientHello.
-    pub(crate) fn observe_client_destination(&self) {
+    pub fn observe_client_destination(&self) {
         let facts = self.0.facts.lock().unwrap_or_else(|e| e.into_inner());
         let (Some(client), Some(observation)) = (
             self.0.client_hello_observation(),
@@ -566,7 +557,7 @@ impl Connection {
             .compare_client_destination(&mut history, client, observation.clone());
     }
 
-    pub(crate) fn tls_session(&self, peer: &str, name: &str, session: &rustls::ClientConnection) {
+    pub fn tls_session(&self, peer: &str, name: &str, session: &rustls::ClientConnection) {
         let session = crate::tls_identity::observed_session(peer, name, session);
         if let Some(name) = session.sni.as_deref() {
             self.tls(name);
@@ -582,7 +573,7 @@ impl Connection {
         });
     }
 
-    pub(crate) fn server_hello(&self, hello: crate::tls_identity::ServerHelloObservation) {
+    pub fn server_hello(&self, hello: crate::tls_identity::ServerHelloObservation) {
         let mut facts = self
             .0
             .facts
@@ -619,7 +610,7 @@ struct ObservedStream {
     progress: safeyolo_audit_log::SocketProgress,
 }
 
-pub(crate) fn observe(stream: BoxStream, connection: Option<Connection>) -> BoxStream {
+pub fn observe(stream: BoxStream, connection: Option<Connection>) -> BoxStream {
     match connection {
         Some(connection) => Box::new(ObservedStream {
             stream: Some(crate::observations::observe(stream, connection.source())),
@@ -713,29 +704,25 @@ impl AsyncWrite for ObservedStream {
 
 /// One correlation record per exchange, including local replies and failures.
 /// This owner contains no bodies, and never enables FlowStore capture.
-pub(crate) struct Flow {
+pub struct Flow {
     events: Arc<ConnectionEvents>,
     identity: ConnectionIdentity,
     request_id: String,
-    pub(crate) server_connection_id: Option<String>,
-    pub(crate) connect_request_id: Option<String>,
-    pub(crate) route: Option<&'static str>,
-    pub(crate) upstream_status: Option<u16>,
-    pub(crate) prepared_status: Option<u16>,
-    pub(crate) method: Option<String>,
-    pub(crate) host: Option<String>,
-    pub(crate) path: Option<String>,
-    pub(crate) response_progress: Option<Value>,
+    pub server_connection_id: Option<String>,
+    pub connect_request_id: Option<String>,
+    pub route: Option<&'static str>,
+    pub upstream_status: Option<u16>,
+    pub prepared_status: Option<u16>,
+    pub method: Option<String>,
+    pub host: Option<String>,
+    pub path: Option<String>,
+    pub response_progress: Option<Value>,
     started: std::time::Instant,
     first_failure: Option<Value>,
 }
 
 impl Flow {
-    pub(crate) fn new(
-        runtime: &Runtime,
-        identity: &ConnectionIdentity,
-        request_id: &str,
-    ) -> Option<Self> {
+    pub fn new(runtime: &Runtime, identity: &ConnectionIdentity, request_id: &str) -> Option<Self> {
         Some(Self {
             events: runtime.connection_events.clone()?,
             identity: identity.clone(),
@@ -753,12 +740,7 @@ impl Flow {
             first_failure: None,
         })
     }
-    pub(crate) fn failed(
-        &mut self,
-        stage: &'static str,
-        category: &'static str,
-        status: Option<u16>,
-    ) {
+    pub fn failed(&mut self, stage: &'static str, category: &'static str, status: Option<u16>) {
         self.first_failure.get_or_insert_with(|| {
             json!({
                 "component":"proxy","stage":stage,"category":category,"hop_status":status,
@@ -811,4 +793,4 @@ impl Drop for Flow {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+pub mod tests;

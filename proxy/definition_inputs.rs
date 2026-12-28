@@ -93,6 +93,7 @@ pub fn paths(root: &Path) -> Vec<PathBuf> {
     // Host package types and their validators also back capability discovery.
     for directory in [
         "src",
+        "http-proxy",
         "coord-client/src",
         "vendor",
         "../host-executor/src",

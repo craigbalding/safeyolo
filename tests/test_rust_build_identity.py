@@ -99,6 +99,7 @@ class RustBuildIdentityTests(unittest.TestCase):
         revision = re.compile(r'(?:option_)?env!\s*\(\s*"SAFEYOLO_(?:BUILD_REVISION|DEFINITION_VERSION)"')
         sources = [
             *(REPO / "proxy/src").rglob("*.rs"),
+            *(REPO / "proxy/http-proxy").rglob("*.rs"),
             *(REPO / "proxy/component-tests/runtime").rglob("*.rs"),
         ]
         for source in sources:

@@ -26,7 +26,7 @@ const INTERNAL_AND_HOP: &[&[u8]] = &[
 ];
 
 // Deliberately no Debug, Serialize, Clone, or implicit textual value access.
-pub(crate) struct RequestHeaders {
+pub struct RequestHeaders {
     fields: Vec<Field>,
     original: Vec<Field>,
 }
@@ -37,7 +37,7 @@ struct Field {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Error {
+pub enum Error {
     MissingOriginalFields,
     InvalidOriginalName,
 }
@@ -54,21 +54,21 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Hygiene {
+pub struct Hygiene {
     /// The combined trace field is nonempty. The caller retains an earlier
     /// trusted trace opt-in, if any; false does not revoke it.
-    pub(crate) trace_requested: bool,
+    pub trace_requested: bool,
     /// Source RequestIdGenerator's header predicate, not complete WS validation.
-    pub(crate) websocket: bool,
+    pub websocket: bool,
     /// Docker's raw exec/attach switch. Authorization belongs to the gateway.
-    pub(crate) docker_stream: bool,
-    pub(crate) upgrade_requested: bool,
+    pub docker_stream: bool,
+    pub upgrade_requested: bool,
 }
 
 impl RequestHeaders {
     /// Take the appropriate parser extension exactly once, before mutations.
     /// H1 servers must enable preserve_header_case(true) for this capture.
-    pub(crate) fn take<B>(request: &mut Request<B>) -> Result<Self, Error> {
+    pub fn take<B>(request: &mut Request<B>) -> Result<Self, Error> {
         if request.version() == Version::HTTP_2 {
             let original = request
                 .extensions_mut()
@@ -139,7 +139,7 @@ impl RequestHeaders {
 
     /// First name spelling/arrival position, with duplicate values joined by
     /// exactly comma-space. Callers must not log or serialize these raw values.
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (&[u8], &[u8])> {
+    pub fn iter(&self) -> impl Iterator<Item = (&[u8], &[u8])> {
         self.fields
             .iter()
             .map(|field| (field.name.as_bytes(), field.value.as_slice()))
@@ -148,7 +148,7 @@ impl RequestHeaders {
     /// Credential inspection and authorized retained evidence use each original
     /// pair in arrival order, after request-hook hygiene. The caller supplies
     /// later removals at its application boundary.
-    pub(crate) fn recording_pairs(&self) -> impl Iterator<Item = (&[u8], &[u8])> {
+    pub fn recording_pairs(&self) -> impl Iterator<Item = (&[u8], &[u8])> {
         self.original
             .iter()
             .map(|field| (field.name.as_bytes(), field.value.as_slice()))
@@ -157,7 +157,7 @@ impl RequestHeaders {
     /// Synchronize one transport header mutation into the ordered inspection
     /// view. Original parser pairs remain available through recording_pairs;
     /// only the value seen by a later security guard changes.
-    pub(crate) fn replace_value(&mut self, name: &hyper::header::HeaderName, value: &[u8]) {
+    pub fn replace_value(&mut self, name: &hyper::header::HeaderName, value: &[u8]) {
         if let Some(index) = self
             .fields
             .iter()
@@ -193,7 +193,7 @@ impl RequestHeaders {
         }
     }
 
-    pub(crate) fn remove(&mut self, name: &hyper::header::HeaderName) {
+    pub fn remove(&mut self, name: &hyper::header::HeaderName) {
         self.fields
             .retain(|field| !field.name.eq_ignore_ascii_case(name.as_str()));
     }
@@ -207,15 +207,11 @@ impl RequestHeaders {
     /// Apply the source request hook's deletions to the ordered inspection view
     /// and transport map. Surviving map values, body, and framing are untouched.
     /// Request IDs/timing and response correlation remain the caller's concern.
-    pub(crate) fn apply_hygiene(&mut self, headers: &mut HeaderMap) -> Hygiene {
+    pub fn apply_hygiene(&mut self, headers: &mut HeaderMap) -> Hygiene {
         self.apply_hygiene_for_docker(headers, false)
     }
 
-    pub(crate) fn apply_hygiene_for_docker(
-        &mut self,
-        headers: &mut HeaderMap,
-        docker: bool,
-    ) -> Hygiene {
+    pub fn apply_hygiene_for_docker(&mut self, headers: &mut HeaderMap, docker: bool) -> Hygiene {
         let connection = self.get(b"connection");
         let facts = Hygiene {
             trace_requested: !self.get(b"x-safeyolo-trace").is_empty(),

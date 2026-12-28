@@ -136,7 +136,7 @@ impl Passthrough {
         self.hosts.len() + self.networks.len()
     }
 
-    pub(crate) fn matches(&self, host: &str, port: u16, peer: Option<Ipv4Addr>) -> bool {
+    pub fn matches(&self, host: &str, port: u16, peer: Option<Ipv4Addr>) -> bool {
         // The source logger considers both the logical address and the
         // resolved peer address.  Keep the logical authority as the event
         // identity, but do not lose an exact configured address when DNS
@@ -172,7 +172,7 @@ impl Passthrough {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Protocol {
+pub enum Protocol {
     Tls,
     Http,
     Opaque,
@@ -245,7 +245,7 @@ fn method_separator(byte: u8) -> bool {
     matches!(byte, 0x09..=0x0d | 0x1c..=0x20 | 0x85 | 0xa0)
 }
 
-pub(crate) struct Prefixed {
+pub struct Prefixed {
     stream: BoxStream,
     prefix: Vec<u8>,
     offset: usize,
@@ -254,11 +254,11 @@ pub(crate) struct Prefixed {
 /// Classification preserves the buffered bytes and the SNI observed in a
 /// complete ClientHello. The caller still receives prefixed streams, so no
 /// handshake bytes are consumed by the matcher.
-pub(crate) struct Classification {
-    pub(crate) protocol: Protocol,
-    pub(crate) client: BoxStream,
-    pub(crate) server: Option<BoxStream>,
-    pub(crate) tls_server_name: Option<String>,
+pub struct Classification {
+    pub protocol: Protocol,
+    pub client: BoxStream,
+    pub server: Option<BoxStream>,
+    pub tls_server_name: Option<String>,
 }
 impl Prefixed {
     pub fn new(stream: BoxStream, prefix: Vec<u8>) -> Self {
@@ -304,13 +304,13 @@ impl AsyncWrite for Prefixed {
 /// Matches Hyper's current HTTP/1 header buffer limit. Once a possible method
 /// reaches that bound, its HTTP parser owns the rejection; never select raw.
 const PREFIX_LIMIT: usize = 8192 + 4096 * 100;
-pub(crate) const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(600);
 /// A client that must supply routing information cannot hold admission forever,
 /// including by sending a partial ClientHello one byte at a time.
-pub(crate) const ROUTE_WAIT: Duration = Duration::from_secs(30);
+pub const ROUTE_WAIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
-pub(crate) enum RouteWaitEnded {
+pub enum RouteWaitEnded {
     Timeout,
     Cancelled,
     ClientClosed,
@@ -327,7 +327,7 @@ impl std::fmt::Display for RouteWaitEnded {
 }
 impl std::error::Error for RouteWaitEnded {}
 
-pub(crate) async fn classify(
+pub async fn classify(
     mut client: BoxStream,
     mut server: Option<BoxStream>,
     stop: &mut watch::Receiver<bool>,
@@ -447,7 +447,7 @@ fn client_hello_server_name(prefix: &[u8]) -> ClientHelloName {
     }
 }
 
-pub(crate) struct RelayResult {
+pub struct RelayResult {
     pub uploaded: u64,
     pub downloaded: u64,
     pub outcome: &'static str,
@@ -455,14 +455,14 @@ pub(crate) struct RelayResult {
 }
 
 #[derive(Debug, serde::Serialize)]
-pub(crate) struct RelayError {
+pub struct RelayError {
     direction: &'static str,
     operation: &'static str,
     kind: String,
     os_error: Option<i32>,
 }
 
-pub(crate) async fn relay(
+pub async fn relay(
     mut client: BoxStream,
     mut server: BoxStream,
     mut stop: watch::Receiver<bool>,

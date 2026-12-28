@@ -81,7 +81,7 @@ async fn production_connection_events_queue_directly_encoded_records() {
     assert_eq!(row["details"]["attribution"]["evidence_owner"], "alice");
 }
 
-pub(crate) fn config(directory: &Path) -> Config {
+pub fn config(directory: &Path) -> Config {
     let policy = directory.join("policy.json");
     std::fs::write(
         &policy,
@@ -101,7 +101,7 @@ pub(crate) fn config(directory: &Path) -> Config {
     })).unwrap()
 }
 
-pub(crate) fn records(runtime: &Runtime, directory: &Path) -> Vec<Value> {
+pub fn records(runtime: &Runtime, directory: &Path) -> Vec<Value> {
     assert!(runtime.audit.wait_for_drain(LIMIT).unwrap());
     std::fs::read_to_string(directory.join("audit.jsonl"))
         .unwrap()
@@ -110,7 +110,7 @@ pub(crate) fn records(runtime: &Runtime, directory: &Path) -> Vec<Value> {
         .collect()
 }
 
-pub(crate) async fn head(stream: &mut (impl AsyncRead + Unpin)) -> Vec<u8> {
+pub async fn head(stream: &mut (impl AsyncRead + Unpin)) -> Vec<u8> {
     timeout(LIMIT, async {
         let mut bytes = Vec::new();
         while !bytes.ends_with(b"\r\n\r\n") {
@@ -122,7 +122,7 @@ pub(crate) async fn head(stream: &mut (impl AsyncRead + Unpin)) -> Vec<u8> {
     .unwrap()
 }
 
-pub(crate) fn connections(rows: &[Value], leg: &str, state: &str) -> Vec<Value> {
+pub fn connections(rows: &[Value], leg: &str, state: &str) -> Vec<Value> {
     rows.iter()
         .filter(|row| {
             row["event"] == "network.connection"
@@ -135,7 +135,7 @@ pub(crate) fn connections(rows: &[Value], leg: &str, state: &str) -> Vec<Value> 
         .collect()
 }
 
-pub(crate) fn assert_pairs(rows: &[Value]) {
+pub fn assert_pairs(rows: &[Value]) {
     let opened: Vec<_> = rows
         .iter()
         .filter(|row| row["event"] == "network.connection" && row["details"]["state"] == "open")

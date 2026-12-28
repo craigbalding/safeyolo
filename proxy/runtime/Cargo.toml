@@ -83,6 +83,7 @@ zstd.workspace = true
 russh.workspace = true
 
 [dev-dependencies]
+safeyolo-http-proxy = { workspace = true, features = ["runtime-tests"] }
 safeyolo-admin-api.workspace = true
 safeyolo-traffic-view = { workspace = true, features = ["runtime-tests"] }
 safeyolo-observations = { workspace = true, features = ["runtime-tests"] }

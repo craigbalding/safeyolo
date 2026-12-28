@@ -1,6 +1,6 @@
 //! Native doctor consumes the real probe and source-scoped trace API.
 
-use safeyolo_admin_api::start_proxy;
+use safeyolo_http_proxy::start_proxy;
 use std::{path::Path, time::Duration};
 
 use serde_json::json;

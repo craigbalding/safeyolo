@@ -162,7 +162,7 @@ remain unknown coverage.
 | Circuit breaker | [circuits.rs](../proxy/src/circuits.rs) |
 | Service gateway | [admin_api/gateway.rs](../proxy/src/admin_api/gateway.rs) |
 | Admin API auth | [api.rs](../proxy/src/admin_support.rs) |
-| Request ID generation | [http.rs](../proxy/src/http.rs) |
+| Request ID generation | [http.rs](../proxy/http-proxy/http/mod.rs) |
 | Request decision trace | [request_trace.rs](../proxy/src/request_trace.rs) |
 | Request logging | [request_logger.rs](../proxy/src/request_logger.rs) |
 | Proxy startup | [host_commands.rs](../proxy/src/host_commands.rs), [main.rs](../proxy/src/main.rs) |

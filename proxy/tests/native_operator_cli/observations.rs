@@ -1,7 +1,7 @@
 //! Owned native traffic reaches the actual operator CLI with content disabled.
 
 use super::*;
-use safeyolo_admin_api::start_proxy;
+use safeyolo_http_proxy::start_proxy;
 use safeyolo_proxy::{Config, native_client, native_config};
 use tokio::net::UnixStream;
 

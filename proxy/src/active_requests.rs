@@ -26,7 +26,7 @@ struct Entry {
     started_at: Instant,
 }
 
-pub(crate) struct ActiveRequests {
+pub struct ActiveRequests {
     next_id: AtomicU64,
     shards: [Mutex<HashMap<u64, Entry>>; SHARDS],
 }
@@ -41,7 +41,7 @@ impl Default for ActiveRequests {
 }
 
 impl ActiveRequests {
-    pub(crate) fn track(
+    pub fn track(
         self: &Arc<Self>,
         request_id: &str,
         agent: Option<&str>,
@@ -69,7 +69,7 @@ impl ActiveRequests {
         }
     }
 
-    pub(crate) fn set_stage(&self, token: u64, stage: &'static str) {
+    pub fn set_stage(&self, token: u64, stage: &'static str) {
         let shard = (token as usize) & (SHARDS - 1);
         if let Some(entry) = self.shards[shard]
             .lock()
@@ -88,7 +88,7 @@ impl ActiveRequests {
             .remove(&token);
     }
 
-    pub(crate) fn snapshot(&self, max_items: usize) -> Value {
+    pub fn snapshot(&self, max_items: usize) -> Value {
         let mut items = Vec::new();
         let mut total = 0usize;
         let now = Instant::now();
@@ -121,13 +121,13 @@ impl ActiveRequests {
     }
 }
 
-pub(crate) struct ActiveRequestGuard {
+pub struct ActiveRequestGuard {
     owner: Arc<ActiveRequests>,
     token: u64,
 }
 
 impl ActiveRequestGuard {
-    pub(crate) fn set_stage(&self, stage: &'static str) {
+    pub fn set_stage(&self, stage: &'static str) {
         self.owner.set_stage(self.token, stage);
     }
 }

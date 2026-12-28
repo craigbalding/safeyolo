@@ -7,7 +7,7 @@ use zeroize::Zeroizing;
 
 use crate::{Runtime, audit::Writer, circuit_runtime::now, memory_monitor};
 
-pub(crate) fn observe(result: memory_monitor::Result<()>) {
+pub fn observe(result: memory_monitor::Result<()>) {
     if let Err(error) = result {
         // In the source production container this exception can skip later
         // security hooks. Contain it here so monitoring cannot bypass them.
@@ -20,7 +20,7 @@ pub(crate) fn observe(result: memory_monitor::Result<()>) {
 }
 
 #[cfg(not(test))]
-pub(crate) fn sample() -> Result<memory_monitor::MemorySample, memory_monitor::SampleError> {
+pub fn sample() -> Result<memory_monitor::MemorySample, memory_monitor::SampleError> {
     // Request hooks are synchronous. Let a multithread runtime replace this
     // executor worker while procfs is read; sync/current-thread callers remain
     // valid and use the same direct sampler without inventing a new task.
@@ -34,7 +34,7 @@ pub(crate) fn sample() -> Result<memory_monitor::MemorySample, memory_monitor::S
 }
 
 #[cfg(test)]
-pub(crate) fn sample() -> Result<memory_monitor::MemorySample, memory_monitor::SampleError> {
+pub fn sample() -> Result<memory_monitor::MemorySample, memory_monitor::SampleError> {
     Ok(memory_monitor::MemorySample {
         rss_kb: 0.into(),
         peak_kb: 0.into(),
@@ -54,7 +54,7 @@ pub(crate) struct Client {
 }
 
 impl Client {
-    pub(crate) fn new(runtime: &Runtime, id: &str) -> Self {
+    pub fn new(runtime: &Runtime, id: &str) -> Self {
         observe(runtime.memory_monitor.client_connected(id, now));
         Self {
             monitor: runtime.memory_monitor.clone(),
@@ -75,14 +75,14 @@ impl Drop for Client {
 
 /// One upgraded relay owns the terminal call. Readers clone only its monitor,
 /// so a canceled blocking scanner cannot retain the session's cleanup owner.
-pub(crate) struct WebSocket {
+pub struct WebSocket {
     monitor: Arc<memory_monitor::MemoryMonitor>,
     writer: Arc<Writer>,
     id: Zeroizing<String>,
 }
 
 impl WebSocket {
-    pub(crate) fn new(runtime: &Runtime, id: &str, host: &str) -> Self {
+    pub fn new(runtime: &Runtime, id: &str, host: &str) -> Self {
         observe(runtime.memory_monitor.websocket_start(id, host, now));
         Self {
             monitor: runtime.memory_monitor.clone(),
@@ -91,7 +91,7 @@ impl WebSocket {
         }
     }
 
-    pub(crate) fn monitor(&self) -> Arc<memory_monitor::MemoryMonitor> {
+    pub fn monitor(&self) -> Arc<memory_monitor::MemoryMonitor> {
         self.monitor.clone()
     }
 }

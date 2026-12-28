@@ -710,7 +710,7 @@ Doctor probes a local destination. Its findings apply to that probe alone.
 
 The implementation is in `proxy/src/trace/lib.rs`, `proxy/src/request_trace.rs`
 and the reached HTTP hooks. `proxy/src/policy/native.rs` names controls on
-the response in `proxy/src/http.rs`. The existing consumer
+the response in `proxy/http-proxy/http/mod.rs`. The existing consumer
 `tests/proxy_contracts/test_native_policy_cli.py::test_installed_context_declare_injection_expiry_clear_and_evidence`
 checks named trace steps and foreign-owner refusal. These source references
 are for repository contributors; an installed agent diagnoses the returned

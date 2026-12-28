@@ -2907,6 +2907,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "safeyolo-http-proxy"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "bytes",
+ "flate2",
+ "futures-util",
+ "h2",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "percent-encoding",
+ "rand 0.10.2",
+ "rcgen",
+ "ring",
+ "rustls",
+ "safeyolo-admin-api",
+ "safeyolo-observations",
+ "safeyolo-proxy-runtime",
+ "safeyolo-traffic-view",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "toml",
+ "tungstenite",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "safeyolo-inspection"
 version = "0.1.0"
 dependencies = [
@@ -3027,6 +3061,7 @@ dependencies = [
  "safeyolo-github-checks",
  "safeyolo-guest-archive",
  "safeyolo-host",
+ "safeyolo-http-proxy",
  "safeyolo-operator-output",
  "safeyolo-proxy-runtime",
  "safeyolo-request-trace",
@@ -3085,6 +3120,7 @@ dependencies = [
  "safeyolo-github-checks",
  "safeyolo-guest-archive",
  "safeyolo-host-executor",
+ "safeyolo-http-proxy",
  "safeyolo-inspection",
  "safeyolo-observations",
  "safeyolo-operator-cli",

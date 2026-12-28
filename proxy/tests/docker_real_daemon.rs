@@ -2,7 +2,7 @@
 //! an owned disposable daemon, authenticated HTTPS endpoint and private inputs.
 //! This test does not provision a daemon or establish nested sandbox isolation.
 
-use safeyolo_admin_api::start_proxy;
+use safeyolo_http_proxy::start_proxy;
 use safeyolo_proxy::{
     Config, Proxy,
     credentials::{Credential, Secret},

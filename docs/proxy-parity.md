@@ -474,7 +474,7 @@ silently reduce accepted message sizes to a library default.
 | D51 | Source cache loading accepts malformed state records and can fail later while reconciling or reading stats, after prior mutations. | The existing native cache restore validates structural records before publication. Typed numeric/JSON operations now preserve source kinds and reached errors, but structural malformed-cache publication and some Python sequence arithmetic remain unresolved. Valid Python/Rust cache interchange and restart behavior are tested separately. |
 | D52 | Source circuit configure replaces its InMemoryCircuitState without stopping the former snapshot worker. Shutdown stops only the currently selected state worker. | Native uses one process-owned worker. Runtime publication and snapshot path selection share a lock; file changes attempt to save the former state before selecting new domains. A failed save is reported without preventing selection. Actual Proxy tests cover file switching, clearing persistence and final writer join. Abrupt process termination and blocked filesystem I/O remain outside graceful-shutdown evidence. |
 | D53 | A malformed JSON or UTF-8 circuit-reset body makes the source operator parser and handler send two final 400 responses. No circuit mutation or reset audit follows. | Native sends one terminal 400 and retains state, following the same framing correction as task PUT in D47. Valid reset keys and source exception/audit behavior have separate actual-source comparisons. |
-| D54 | An upstream HTTP/2 response with status 500, partial DATA and RST_STREAM(NO_ERROR) reaches the native downstream as status 500, the partial body and StreamEnded. Python sends a 502 error response. A retained binary from `d089f995` reproduces the native result before circuit completion metadata was added. | The application now keeps the upstream status and already-delivered DATA prefix, then fails the downstream body stream when the shared completion observer reports reset/truncation. A same-prefix END_STREAM control remains clean. Only validated parser completion reaches circuit counting: reset and downstream cancellation release a once grant and emit no circuit failure, while a complete 503 retains the grant and counts once. The live TLS/HTTP2 control is [`full_proxy_h2_partial_reset_fails_while_same_prefix_end_stream_is_clean`](../proxy/tests/transport.rs); the H2 grant/circuit/recording control is [`actual_h2_terminal_outcomes_release_once_grants_once_and_count_only_complete`](../proxy/src/http/circuit_completion.rs). A current-head versus frozen-source witness reruns the same 503/`body` frame sequence: current `14eb717b` ends the reset case with `reset_error`, while frozen `d089f995` emits an empty extra frame and then clean EOF; END_STREAM is clean in both. Current reset emits no circuit event or domain state (the persisted `states` object is empty) and complete emits one event/domain entry; frozen predates the completion module and has no circuit event/state. Python's 502 formatting remains a documented wire difference. |
+| D54 | An upstream HTTP/2 response with status 500, partial DATA and RST_STREAM(NO_ERROR) reaches the native downstream as status 500, the partial body and StreamEnded. Python sends a 502 error response. A retained binary from `d089f995` reproduces the native result before circuit completion metadata was added. | The application now keeps the upstream status and already-delivered DATA prefix, then fails the downstream body stream when the shared completion observer reports reset/truncation. A same-prefix END_STREAM control remains clean. Only validated parser completion reaches circuit counting: reset and downstream cancellation release a once grant and emit no circuit failure, while a complete 503 retains the grant and counts once. The live TLS/HTTP2 control is [`full_proxy_h2_partial_reset_fails_while_same_prefix_end_stream_is_clean`](../proxy/tests/transport.rs); the H2 grant/circuit/recording control is [`actual_h2_terminal_outcomes_release_once_grants_once_and_count_only_complete`](../proxy/http-proxy/http/circuit_completion.rs). A current-head versus frozen-source witness reruns the same 503/`body` frame sequence: current `14eb717b` ends the reset case with `reset_error`, while frozen `d089f995` emits an empty extra frame and then clean EOF; END_STREAM is clean in both. Current reset emits no circuit event or domain state (the persisted `states` object is empty) and complete emits one event/domain entry; frozen predates the completion module and has no circuit event/state. Python's 502 formatting remains a documented wire difference. |
 | D55 | With a request above 10 MiB, the source forwards the reserved test-context header before its late request hook removes it. A missing-context request sends all 10,485,761 bytes to the origin; the origin 200 then replaces the hook's attempted 428, despite a deny event. | Native test-context admission now rejects missing required context and strips the reserved field before origin contact. Completed streamed bodies retain the source's empty evidence snippet. The native HTTP regression separately checks blocking, stripping and complete payload forwarding. |
 | D56 | The inherited native HTTP/2 parser accepted pseudo-header trailers and dropped those fields before publishing successful completion. It also ignored the decoder's existing oversized-header marker for trailers, which can hide discarded pseudo fields. | Shared request/response trailer admission now rejects retained pseudo fields with connection PROTOCOL_ERROR and the existing oversized marker with ENHANCE_YOUR_CALM. Valid ordinary trailers still complete. Actual Python execution confirms ordinary versus pseudo-header behavior; the oversized source error path has static evidence only. Existing configured size limits are reused; exact-limit differential parity is unverified. |
 | D57 | A source flow-record tag failure can leave the inserted flow pending on its SQLite connection. A later successful operation commits that failed record. | Native recording rolls the row and provenance tags back together, while retaining separate best-effort body search indexing. The [storage comparison](../proxy/component-tests/flow-store/flow_store.rs) preserves the source witness and checks that the failed record stays absent after another commit and reopen. The live [`live_evidence_sink_failure_keeps_transport_and_capture_distinct_from_recovery`](../proxy/src/flow_runtime_tests.rs) control replaces the response-phase event sink with writable `/dev/full`: the origin still returns 200, the response marks the evidence failure, the captured row survives reopen, and a later healthy write has no stale failure marker. That live sink control covers one response-phase event sink. Agent API approval submissions separately wait for the canonical audit append before reporting a pending request; [`approval_audit_delivery`](../proxy/tests/approval_audit_delivery.rs) checks an unwritable destination, empty operator views and same-process recovery. The retained Python AgentAPI now waits for append/close before claiming operator review for service access, contract binding, desktop presentation or a collaboration request; failed writes return 500, while ordinary audit events stay asynchronous. These waits run off the event loop so other AgentAPI calls remain available. The [real-proxy control](https://github.com/craigbalding/safeyolo/blob/e91f69ef85df55341db530bab421f67c4afb83f5/tests/proxy_migration/test_python_agent_api_approval_audit.py) checks failure, both operator views and same-process recovery. Native and retained Python service-gateway risky-route approval prompts also wait for the audit append before returning 428. With an unwritable destination, native returns its existing 502 proxy error and retained Python returns its existing 503 failure response; neither failed request appears in the operator approval views. After the destination is restored, a new prompt becomes visible in the same process. The [shared real-proxy control](../tests/proxy_contracts/test_gateway_risk_approval.py) checks failure, recovery and an ordinary allowed route on both backends. Native and retained Python network-guard egress and credential-guard prompts also wait for the canonical audit append before reporting a pending approval. If the append fails, native returns 502 and retained Python returns 503 without forwarding to the origin or adding a new request to either operator approval view. A new prompt becomes visible after storage recovers in the same process. The [shared guard control](../tests/proxy_contracts/test_guard_approval_audit.py) checks both backends, both operator views, credential isolation, and unrelated allow and deny decisions. These confirmations do not promise fsync or crash durability. |
@@ -1075,7 +1075,7 @@ when a selected file cannot be read.
 The [reader tests](../proxy/component-tests/audit/explain.rs) exercise current native
 events, ownership, retained-file windows and the real writer's bounded drain.
 The [API tests](../proxy/component-tests/runtime/agent_api/agent_api_explain.rs) check authentication, identity,
-query ordering and typed error responses. The [HTTP test](../proxy/src/http/agent_audit_tests.rs)
+query ordering and typed error responses. The [HTTP test](../proxy/http-proxy/http/agent_audit_tests.rs)
 uses two private agent sockets and checks shared-writer continuity after reload.
 
 Matching records preserve current JSON values, including integers larger than
@@ -1998,7 +1998,7 @@ evidence owner. Canonical target operands use the policy's typed view, including
 temporal values and reached source errors. A required-context block returns 428
 at the request head, correcting D55. Configured warnings still forward.
 
-The [request application owner](../proxy/src/http/request_context.rs) waits for
+The [request application owner](../proxy/http-proxy/http/request_context.rs) waits for
 the ingress parser's successful message completion. Small bodies are buffered
 before origin contact; larger bodies stream with bounded evidence retention.
 Neither a body stream ending nor a reset proves parser success. Request metadata
@@ -2032,7 +2032,7 @@ source behavior. Direct baseline flow-store settings are read once at startup.
 Reload preserves the same store and writer and changes recording admission.
 Enabling recording after a disabled startup does not create a new store.
 
-The [HTTP recorder](../proxy/src/http/flow_recording.rs) now records eligible
+The [HTTP recorder](../proxy/http-proxy/http/flow_recording.rs) now records eligible
 contextual requests after validated request completion and makes one terminal
 recording attempt. It retains original header order, accepted response status
 and reason, decoded body sizes and configured body prefixes. Streamed bodies
@@ -2050,7 +2050,7 @@ Inactive service-gateway and replay producers remain outside this slice.
 Reserved probes are excluded before capture and record building; reached
 response/error recording still increments the skipped counter once.
 
-[HTTP recording tests](../proxy/src/http/flow_recording/tests.rs) compare source
+[HTTP recording tests](../proxy/http-proxy/http/flow_recording/tests.rs) compare source
 metadata and stored rows, then exercise real UDS forwarding, compressed content,
 streaming, decode failure, refused connections and cancellation during an owned
 TLS parent handshake. H2 tests cover an unread response and an early response
@@ -2192,11 +2192,11 @@ invented. Trusted local outcomes supply blocked attribution; an upstream
 X-Blocked-By header cannot supply it. Parser validation before API mutations
 under HTTP/2 resets remains unverified; the logging check alone does not prove it.
 
-[HTTP traffic tests](../proxy/src/http/traffic/tests.rs) cover actual owned
+[HTTP traffic tests](../proxy/http-proxy/http/traffic/tests.rs) cover actual owned
 HTTP/1 and HTTP/2 exchanges, compressed and quiet content, streaming, early
-responses and cancellation. [Local tests](../proxy/src/http/traffic/local_tests.rs)
+responses and cancellation. [Local tests](../proxy/http-proxy/http/traffic/local_tests.rs)
 cover API body sizes and header cleanup, completed empty local denials, unsent
-body omission and request-circuit exceptions. [Upgrade and operator tests](../proxy/src/http/traffic/upgrade_stats_tests.rs)
+body omission and request-circuit exceptions. [Upgrade and operator tests](../proxy/http-proxy/http/traffic/upgrade_stats_tests.rs)
 check one traffic response for a WebSocket 101 handshake, unchanged counts after
 frames, and authenticated request logger statistics. These are implementation-team
 evidence. The canonical security and administrative producers below share this
@@ -2226,7 +2226,7 @@ The [guard oracle](../proxy/tests/network_guard.rs) compares complete native
 JSONL envelopes for resolved UDS identities and counters at submission with
 actual source calls. Native
 submission-failure cases check the retained partial effects.
-[Owned HTTP tests](../proxy/src/http/traffic/tests.rs) check deny, warn, prompt
+[Owned HTTP tests](../proxy/http-proxy/http/traffic/tests.rs) check deny, warn, prompt
 and homoglyph records, trusted identity, traffic ordering, denied-request
 containment and separate CONNECT correlation. These checks do not prove approval
 consumption, other security producers, file durability or independent acceptance.
@@ -2286,9 +2286,9 @@ header.
 [Circuit source controls](../proxy/tests/circuit_audit_order_source.py),
 [TestContext source controls](../proxy/tests/test_context_audit_source.py),
 [Agent API controls](../proxy/component-tests/runtime/agent_api_audit.rs) and the existing reset
-oracles compare canonical fields and partial effects. [Owned circuit tests](../proxy/src/http/circuit_audit_tests.rs)
+oracles compare canonical fields and partial effects. [Owned circuit tests](../proxy/http-proxy/http/circuit_audit_tests.rs)
 check response and denial ordering, early-response field omissions and later
-response hooks after synchronous submission failure. [Owned Agent API tests](../proxy/src/http/agent_audit_tests.rs)
+response hooks after synchronous submission failure. [Owned Agent API tests](../proxy/http-proxy/http/agent_audit_tests.rs)
 check actual shared-writer ordering through ordinary HTTP/1 dispatch.
 [Operator tests](../proxy/tests/admin_transport.rs) compare parsed source auth
 facts with current owned listener records. Accepted source payload specimens
@@ -2454,7 +2454,7 @@ while preserving a capped record's retained step timestamp. Native reads return
 a snapshot under the store lock; they do not reproduce Python's mutable-record
 serialization races.
 
-[NetworkGuard observation](../proxy/src/http/network_trace.rs) runs only at a
+[NetworkGuard observation](../proxy/http-proxy/http/network_trace.rs) runs only at a
 reached source step point. An allowed CONNECT records its allowance before
 submitting its audit event. A subsequent synchronous audit failure adds an
 error step. A denied request whose audit submission fails has no completed
@@ -2473,12 +2473,12 @@ construction succeed. An error records its typed category and preserves the
 existing partial state. Diagnostic event-write failure remains separate from
 hook failure. A circuit response exception still skips later response hooks.
 
-[TestContext](../proxy/src/http/request_context.rs) records actual context
+[TestContext](../proxy/http-proxy/http/request_context.rs) records actual context
 application, warning, block or nontarget outcomes. Deferred request timing
 starts when the existing completion owner applies the hook; it excludes upload
 time. Head-selected errors and blocks use their preparation interval. These
 native intervals do not reproduce the source's single request-hook interval.
-The existing [response capture](../proxy/src/http/test_context.rs) records
+The existing [response capture](../proxy/http-proxy/http/test_context.rs) records
 `response_recorded` after successful context audit, or `not_applicable` when no
 context has been applied. A request decode or audit error can leave applied
 metadata for a separately reached response. An aborted response has no response
@@ -2507,7 +2507,7 @@ traces. The diagnostic probe uses the real native producers described below.
 
 ### Reserved probe and doctor diagnostics
 
-The [probe route](../proxy/src/http/probe.rs) recognizes
+The [probe route](../proxy/http-proxy/http/probe.rs) recognizes
 `_safeyolo.probe.internal` without regard to ASCII case and accepts one trailing
 DNS root dot, matching Python's local probe matcher. The intrinsic native
 network and credential decisions use the same host predicate before user deny
@@ -2548,9 +2548,9 @@ establish HTTP/2 probe behavior.
 The [source oracle](../proxy/tests/probe_doctor_source.py) retains eight host
 inputs, twelve actual selected sink-hook cases and twelve actual doctor
 classifier cases. Classifier inputs are synthetic steps, not producer receipts.
-The native [probe tests](../proxy/src/http/probe/tests.rs) compare source sink
+The native [probe tests](../proxy/http-proxy/http/probe/tests.rs) compare source sink
 bytes and steps and exercise owned HTTP/1 requests, context response evidence,
-memory accounting and flow exclusion. [Upload controls](../proxy/src/http/probe/tests/body.rs)
+memory accounting and flow exclusion. [Upload controls](../proxy/http-proxy/http/probe/tests/body.rs)
 cover held chunked input, threshold crossing, truncated requests and request-hook
 errors. The active [doctor/API test](../proxy/src/host/tests/doctor_api.rs)
 uses synthetic tokens and owned Unix-domain socket (UDS) listeners. It runs
@@ -2576,12 +2576,12 @@ The [source corpus](../proxy/tests/trace_source.py) exercises actual trace
 storage and Agent API dispatch. [Native API tests](../proxy/component-tests/runtime/agent_api/agent_api_trace.rs)
 compare exact source response bytes, query ordering, identity and errors.
 [Producer tests](../proxy/component-tests/runtime/network_trace.rs) verify reached trace/audit
-order and single policy charging. [HTTP controls](../proxy/src/http/trace_tests.rs)
+order and single policy charging. [HTTP controls](../proxy/http-proxy/http/trace_tests.rs)
 cover opt-in removal, agent scope, reload, CONNECT correlation, context request
 and response effects, and failed observation. The [security-hook source corpus](../proxy/tests/security_trace_source.py)
 uses 36 selected workflows and 47 actual decorated hook calls. Its ordered
 audit and trace attempts retain partial effects and swallowed trace failures.
-Native component comparisons and [HTTP circuit controls](../proxy/src/http/circuit_audit_tests.rs)
+Native component comparisons and [HTTP circuit controls](../proxy/http-proxy/http/circuit_audit_tests.rs)
 check the corresponding outcomes, open/deny sequence, early response and later
 hook suppression. Source audit fault injection raises `RuntimeError`; native
 poisoned-writer controls retain their separate native error categories. These
@@ -2732,7 +2732,7 @@ listeners retain their paths. No directory scan, discovery daemon or agent map
 supplies identity.
 
 The [API tests](../proxy/component-tests/runtime/agent_api/agent_api_agents.rs) cover authentication, global
-reporting and unread bodies. The [HTTP tests](../proxy/src/http/agent_audit_tests.rs)
+reporting and unread bodies. The [HTTP tests](../proxy/http-proxy/http/agent_audit_tests.rs)
 exercise distinct listener owners with the same source IP, forged claims,
 ownerless refusals, retired-map changes, activity and removal. The
 [transport tests](../proxy/tests/transport.rs) cover HTTP and CONNECT policy,
@@ -2811,7 +2811,7 @@ reload, while new connections use the new configuration.
 Audit submission failures retain the source's reached state and do not deny an
 otherwise allowed connection. A failed start submission still leaves an end
 attempt due. Failed error/end submissions do not resurrect their sessions.
-The [transport owner](../proxy/src/http/ignored_host.rs) closes its socket before
+The [transport owner](../proxy/http-proxy/http/ignored_host.rs) closes its socket before
 finalizing evidence and uses the existing shutdown lifetime. It adds no timer,
 body reader or permission decision. The canonical `traffic.tunnel` event retains
 relay coverage, byte counts, duration and outcome in the same event log.
@@ -2887,7 +2887,7 @@ The [source oracle](../proxy/tests/ignored_host_source.py) passes eighteen
 workflows. Four component tests include replay of all 71 lifecycle callbacks
 from sixteen applicable workflows and comparison of 26 accepted canonical
 records. Ten source matching observations remain separate from native matching.
-The [nine connection controls](../proxy/src/http/ignored_host_tests.rs) cover
+The [nine connection controls](../proxy/http-proxy/http/ignored_host_tests.rs) cover
 owned traffic, both half-close orders, refusal, the protected admin port under
 a broad `127.0.0.0/8` CIDR, unmatched and policy-denied controls, reload,
 graceful shutdown, resolved-peer ownership and explicit ownership/failure
@@ -3153,7 +3153,7 @@ export formatting; original-IP curl export remains unimplemented.
 
 The [row tests](../proxy/src/traffic_view/tests.rs) cover phase separation,
 repeated callbacks, constructed address records and unavailable parent phases.
-The [egress test](../proxy/src/http/ignored_host_tests.rs) checks an actual owned
+The [egress test](../proxy/http-proxy/http/ignored_host_tests.rs) checks an actual owned
 direct IPv4 connection and transfers its owner through a tunnel slot. The
 [HTTP runtime test](../proxy/src/traffic_view_runtime_tests.rs) holds the origin
 response while checking the observed peer, connection phases and absence of

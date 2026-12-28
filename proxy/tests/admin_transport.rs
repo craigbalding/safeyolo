@@ -6,7 +6,7 @@
 //! reloads protect the operator listener. These tests use no operational token
 //! or external resolver; listeners and request data are test-owned.
 
-use safeyolo_admin_api::start_proxy;
+use safeyolo_http_proxy::start_proxy;
 use std::{
     io::ErrorKind,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
