@@ -1,10 +1,8 @@
 //! Readiness check for synthetic Linux `runsc-sandbox` test backends.
 //!
-//! `Command::spawn` returns as soon as `fork()` completes, before `execve()`
-//! updates `/proc/<pid>/cmdline`. Production `host_runs::authority` validates
-//! `/proc/<pid>/cmdline` via `host_boot::is_runsc_boot`, so synthetic test
-//! spawners must wait until `cmdline` reflects the exec'd `runsc-sandbox`
-//! argv before exposing the backend PID to the proxy.
+//! Production `host_runs::authority` validates `/proc/<pid>/cmdline` via
+//! `host_boot::is_runsc_boot`. Synthetic test spawners wait for the same
+//! host-visible boot arguments before exposing the backend PID to the proxy.
 
 use std::{
     ffi::OsStr,

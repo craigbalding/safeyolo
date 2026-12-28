@@ -105,10 +105,8 @@ def child_exited(process_id: int) -> bool:
 
 def _matches_runsc_boot(cmdline: bytes, sandbox_id: str, runsc_root: Path) -> bool:
     fields = cmdline.split(b"\0")
-    if not fields:
-        return False
-    exe_name = os.path.basename(fields[0])
-    if exe_name not in (b"runsc", b"runsc-sandbox"):
+    exe_name = Path(os.fsdecode(fields[0])).name
+    if exe_name not in ("runsc", "runsc-sandbox"):
         return False
     root_bytes = os.fsencode(runsc_root)
     has_root = any(
@@ -125,7 +123,7 @@ def wait_for_runsc_cmdline(
     *,
     timeout: float = 5.0,
 ) -> None:
-    """Wait until a spawned synthetic Linux runsc-sandbox process finishes execve()."""
+    """Wait for the synthetic Linux backend's host-visible runsc boot arguments."""
     if not sys.platform.startswith("linux"):
         return
 
@@ -136,7 +134,8 @@ def wait_for_runsc_cmdline(
     while True:
         try:
             cmdline = cmdline_path.read_bytes()
-        except OSError:
+        except (FileNotFoundError, ProcessLookupError):
+            # The child can exit before the proc read. Report its status below.
             cmdline = b""
         if _matches_runsc_boot(cmdline, sandbox_id, root_path):
             return
