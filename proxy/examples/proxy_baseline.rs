@@ -34,7 +34,8 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, Response, StatusCode, body::Incoming, header, service::service_fn};
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use safeyolo_proxy::{AgentListener, Config, Inspection, Proxy};
+use safeyolo_admin_api::start_proxy;
+use safeyolo_proxy::{AgentListener, Config, Inspection};
 use safeyolo_request_trace::{Settings as TraceSettings, Step as TraceStep, TraceStore};
 use serde_json::json;
 use tempfile::TempDir;
@@ -1080,7 +1081,7 @@ fn main() {
     let tls_base = setup_tls(&dir_base, &mut cfg_base, "localhost");
     let audit_base = cfg_base.audit_log_path.clone().unwrap();
 
-    let proxy_base = proxy_rt.block_on(async { Proxy::start(cfg_base).await.unwrap() });
+    let proxy_base = proxy_rt.block_on(async { start_proxy(cfg_base).await.unwrap() });
 
     let small_resp = Bytes::from_static(br#"{"ok":true,"status":"ready"}"#);
     let llm_resp = Bytes::from(format!(
@@ -1250,7 +1251,7 @@ fn main() {
     let mut cfg_llm = make_proxy_config(&dir_llm, &policy_llm, &sock_llm, true);
     let tls_llm = setup_tls(&dir_llm, &mut cfg_llm, "localhost");
     let audit_llm = cfg_llm.audit_log_path.clone().unwrap();
-    let proxy_llm = proxy_rt.block_on(async { Proxy::start(cfg_llm).await.unwrap() });
+    let proxy_llm = proxy_rt.block_on(async { start_proxy(cfg_llm).await.unwrap() });
 
     harness_rt.block_on(async {
         let accepts = Arc::new(AtomicUsize::new(0));

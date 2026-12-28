@@ -1,7 +1,7 @@
 //! Native local audit pivots, including one owned producer-to-CLI boundary.
 
 use safeyolo_admin_api::start_proxy;
-use safeyolo_proxy::{Config, Proxy, audit::parse_record};
+use safeyolo_proxy::{Config, audit::parse_record};
 use serde_json::{Value, json};
 use std::{fs, path::Path, time::Duration};
 use tokio::{

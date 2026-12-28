@@ -14,7 +14,7 @@
 
 use rusqlite::Connection;
 use safeyolo_admin_api::start_proxy;
-use safeyolo_proxy::{AgentListener, Config, Proxy};
+use safeyolo_proxy::{AgentListener, Config};
 use serde_json::{Value, json};
 use std::{
     fs,
