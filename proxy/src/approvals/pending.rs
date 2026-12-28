@@ -383,7 +383,7 @@ impl Store {
         Ok(record)
     }
 
-    pub(crate) fn get(&self, id: &str) -> Result<Option<Record>> {
+    pub fn get(&self, id: &str) -> Result<Option<Record>> {
         read(&self.connect()?, id)
     }
 

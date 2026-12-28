@@ -282,7 +282,7 @@ async fn attention<B: Body<Data = Bytes>>(
     let (policy, writer, state) = (policy.clone(), writer.clone(), state.cloned());
     tokio::task::spawn_blocking(move || {
         let claim = || -> safeyolo_proxy::approvals::Result<_> {
-            let Some(record) = pending::lookup(&writer, &id)? else {
+            let Some(record) = writer.approvals().get(&id)? else {
                 return Ok((false, None));
             };
             let current = pending::current_view(&writer, &policy, &record, state.as_ref())?;
@@ -295,7 +295,7 @@ async fn attention<B: Body<Data = Bytes>>(
             let notify = writer
                 .approvals()
                 .claim_attention(&id, "operator", &policy)?;
-            let record = pending::lookup(&writer, &id)?;
+            let record = writer.approvals().get(&id)?;
             Ok((notify, record))
         };
         Ok(match claim() {
