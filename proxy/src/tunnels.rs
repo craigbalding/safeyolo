@@ -27,13 +27,13 @@ pub type BoxStream = Box<dyn Stream>;
 /// The production CLI already applies normalize_ignore_hosts before launch.
 /// This boundary accepts its canonical ASCII host or host:port output.
 #[derive(Clone)]
-pub(crate) struct Passthrough {
+pub struct Passthrough {
     hosts: Vec<(String, Option<u16>)>,
     networks: Vec<(u32, u32)>,
 }
 
 impl Passthrough {
-    pub(crate) fn normalize_hosts(values: &[String]) -> Result<Vec<String>, Error> {
+    pub fn normalize_hosts(values: &[String]) -> Result<Vec<String>, Error> {
         let mut normalized = Vec::with_capacity(values.len());
         for value in values {
             let (host, port) = Self::parse_host(value)?;
@@ -82,7 +82,7 @@ impl Passthrough {
         Ok((host.to_ascii_lowercase(), port))
     }
 
-    pub(crate) fn new(hosts: &[String], cidrs: &str) -> Result<Self, Error> {
+    pub fn new(hosts: &[String], cidrs: &str) -> Result<Self, Error> {
         let mut result = Self {
             hosts: vec![("api.asterfold.ai".into(), Some(7000))],
             networks: Vec::new(),
@@ -132,7 +132,7 @@ impl Passthrough {
         Ok(result)
     }
 
-    pub(crate) fn pattern_count(&self) -> usize {
+    pub fn pattern_count(&self) -> usize {
         self.hosts.len() + self.networks.len()
     }
 
@@ -261,7 +261,7 @@ pub(crate) struct Classification {
     pub(crate) tls_server_name: Option<String>,
 }
 impl Prefixed {
-    pub(crate) fn new(stream: BoxStream, prefix: Vec<u8>) -> Self {
+    pub fn new(stream: BoxStream, prefix: Vec<u8>) -> Self {
         Self {
             stream,
             prefix,

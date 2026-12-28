@@ -41,7 +41,7 @@ pub(crate) struct FactoryDirection {
 #[derive(schemars::JsonSchema, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[schemars(extend("x-scope" = "Explicit durable support and target identities in the owning instance", "x-lifetime" = "Optional expiry; acknowledgment and current identities/trust required", "x-effects" = "Permit inspection and selected guest administration, logs, lifecycle, notices and factory directions. Guest administration reaches target-accessible credentials, mounts and delegations.", "x-dependencies" = "Operator-owned support preview/apply; live target and control for guest execution; current peer trust for remote support", "x-gaps" = "Static validation does not verify identities, trust, runtime or grant acknowledgment."))]
-pub(crate) struct Grant {
+pub struct Grant {
     pub instance_id: String,
     pub support: Agent,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,11 +1,11 @@
 //! Canonical events for the active operator mutations and authentication.
 
 use super::{Audit, Error, Outcome, response};
-use crate::{
+use hyper::StatusCode;
+use safeyolo_proxy::{
     audit::{Event, Kind, Severity, Writer},
     network_guard::sanitize,
 };
-use hyper::StatusCode;
 use serde_json::json;
 
 fn event(name: &str, kind: Kind, severity: Severity, summary: String, addon: &str) -> Event {
@@ -119,7 +119,7 @@ impl Audit {
                     "Desktop presentation failed".into(),
                     "admin-api",
                 );
-                event.decision = Some(crate::audit::Decision::Deny);
+                event.decision = Some(safeyolo_proxy::audit::Decision::Deny);
                 event.details = json!({
                     "agent_id": failure.agent_id,
                     "status": failure.status,
@@ -154,19 +154,9 @@ impl Audit {
                 vec![event]
             }
             Self::AuthenticationFailed => {
-                let mut event = event(
-                    "admin.auth_failure",
-                    Kind::Admin,
-                    Severity::High,
-                    format!(
-                        "Auth failure from {} on {}",
-                        sanitize(client_ip),
-                        sanitize(target)
-                    ),
-                    "admin-api",
-                );
-                event.details = json!({"client_ip":client_ip,"path":target,"reason":"invalid_or_missing_token"}).into();
-                vec![event]
+                vec![safeyolo_proxy::admin_support::authentication_failure(
+                    client_ip, target,
+                )]
             }
             Self::TaskUpdated {
                 task_id,
@@ -294,7 +284,7 @@ impl Outcome {
         self,
         client_ip: &str,
         target: &str,
-        mut submit: impl FnMut(Event) -> crate::audit::Result<()>,
+        mut submit: impl FnMut(Event) -> safeyolo_proxy::audit::Result<()>,
     ) -> Result<Self, Error> {
         if let Some(intent) = self.audit() {
             for (index, event) in intent
@@ -318,4 +308,5 @@ impl Outcome {
 }
 
 #[cfg(test)]
+#[path = "audit_events/tests.rs"]
 mod tests;

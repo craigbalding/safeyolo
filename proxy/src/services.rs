@@ -9,7 +9,7 @@ pub mod authoring;
 mod catalog;
 pub mod docker;
 pub mod effects;
-pub(crate) use catalog::{CatalogMetadata, CatalogReload, ServiceLoadProblem, scan_service_files};
+pub use catalog::{CatalogMetadata, CatalogReload, ServiceLoadProblem, scan_service_files};
 use std::sync::Arc;
 
 use ring::rand::{SecureRandom, SystemRandom};
@@ -115,7 +115,7 @@ pub(crate) fn canonical_origin(value: &str) -> Result<String, Error> {
     Ok(format!("{scheme}://{host}:{port}"))
 }
 
-pub(crate) fn bind_service_origin(
+pub fn bind_service_origin(
     document: &mut toml_edit::DocumentMut,
     origin: &str,
     service: &str,

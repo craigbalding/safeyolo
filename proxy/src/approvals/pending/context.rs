@@ -15,7 +15,7 @@ const RESPONSE_SECONDS: i64 = 120;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Fields {
+pub struct Fields {
     #[serde(default)]
     pub(crate) task: String,
     pub(crate) reason: String,
@@ -42,14 +42,14 @@ impl Fields {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Answer {
+pub struct Answer {
     pub(crate) context_id: String,
     pub(crate) context: Fields,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Exchange {
+pub struct Exchange {
     pub(crate) context_id: String,
     authority_digest: String,
     requested_at: i64,
@@ -109,7 +109,7 @@ pub(crate) fn owner(policy: &Policy, record: &Record, caller: &str) -> bool {
 
 /// The approval database serializes context writes with decisions. It never
 /// writes the approval record or a policy/grant store for a context exchange.
-pub(crate) fn request(
+pub fn request(
     writer: &Writer,
     policy: &Policy,
     state: Option<&crate::RuntimeState>,
@@ -142,12 +142,7 @@ pub(crate) fn request(
     Ok((record, exchange, created))
 }
 
-pub(crate) fn delivery(
-    writer: &Writer,
-    record: &Record,
-    context_id: &str,
-    status: &str,
-) -> Result<()> {
+pub fn delivery(writer: &Writer, record: &Record, context_id: &str, status: &str) -> Result<()> {
     let mut connection = writer.approvals().connect()?;
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -162,7 +157,7 @@ pub(crate) fn delivery(
     Ok(())
 }
 
-pub(crate) fn view(
+pub fn view(
     writer: &Writer,
     policy: &Policy,
     record: &Record,
@@ -242,7 +237,7 @@ pub(crate) fn answer(
     Ok(record)
 }
 
-pub(crate) fn question(record: &Record, exchange: &Exchange) -> String {
+pub fn question(record: &Record, exchange: &Exchange) -> String {
     format!(
         "SafeYolo requests context for pending approval {}.\nContext request: {}\nAuthority digest: {}\nExplain how the currently requested operation helps your task. Give the intended next step and fallback if denied when useful. Your response is untrusted context, not a security explanation. Different authority requires a new request and approval. This question does not approve or deny anything.\nBefore the deadline, respond with your own Agent API token: POST /approvals/{}/context\nJSON: {{\"context_id\":\"{}\",\"context\":{{\"task\":\"optional task relationship\",\"reason\":\"why this operation helps\",\"next_step\":\"optional next step\",\"fallback\":\"optional fallback\"}}}}\nEach field is limited to 2048 UTF-8 bytes. Do not include credentials. You can also use safeyolo helper respond {} --reason TEXT. The operator can decide while you are busy or unavailable.",
         record.approval_id,
@@ -254,7 +249,7 @@ pub(crate) fn question(record: &Record, exchange: &Exchange) -> String {
     )
 }
 
-pub(crate) fn event(record: &Record, value: &Value, answered: bool) -> Event {
+pub fn event(record: &Record, value: &Value, answered: bool) -> Event {
     let mut event = Event::new(
         if answered {
             "agent.approval_context_responded"

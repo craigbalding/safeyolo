@@ -1,7 +1,7 @@
 //! Room-authorized timeline and optional current participant-read observation.
 use super::*;
 
-pub(crate) fn read(
+pub fn read(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,
@@ -36,7 +36,7 @@ pub(crate) fn read(
 
 /// Operator list rows need the current state and waits, without the event page,
 /// supervisor invocations or private publication metadata of a detail read.
-pub(crate) fn list_summary(
+pub fn list_summary(
     conn: &mut Connection,
     room: &str,
     id: &str,

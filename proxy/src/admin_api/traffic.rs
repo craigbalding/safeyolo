@@ -1,10 +1,10 @@
 //! Authorized access to the process-owned live traffic view.
 
 use super::{Audit, Error, Json, Outcome, ParsedBody, TrafficScopeAudit, read_json, response};
-use crate::traffic_view::{ExportError, ExportFormat, FilterError, Side, TrafficView};
 use bytes::Bytes;
 use hyper::{Method, Request, StatusCode, body::Body};
 use percent_encoding::percent_decode_str;
+use safeyolo_proxy::traffic_view::{ExportError, ExportFormat, FilterError, Side, TrafficView};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -381,7 +381,9 @@ fn not_found() -> Outcome {
 }
 
 #[cfg(test)]
+#[path = "traffic/tests.rs"]
 mod tests;
 
 #[cfg(test)]
+#[path = "traffic/har_tests.rs"]
 mod har_tests;

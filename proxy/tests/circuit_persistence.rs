@@ -2,6 +2,7 @@
 //! Live counter/settings observations belong to the separately isolated wire
 //! fixtures; these tests use neither operational tokens nor private Runtime state.
 
+use safeyolo_admin_api::start_proxy;
 use std::{
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -117,7 +118,7 @@ async fn startup_reconciliation_final_save_and_restart_use_the_actual_proxy() {
     let path = directory.path().join("state.json");
     std::fs::write(&path, r#"{"states":{"stale.invalid":{"state":"open","opened_at":0,"failure_streak":4,"success_count":9,"half_open_requests":2,"metadata":{"owned":true}},"closed.invalid":{"state":"closed","failure_count":2}},"saved_at":0.0}"#).unwrap();
     let config = config(directory.path(), Some(path.clone()));
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     assert!(config.readiness_file.exists());
     shutdown(proxy, &config).await;
     let first = snapshot(&path);
@@ -148,7 +149,7 @@ async fn startup_reconciliation_final_save_and_restart_use_the_actual_proxy() {
     );
     assert!(saved_at(&first) > 0.0);
 
-    let restarted = Proxy::start(config.clone()).await.unwrap();
+    let restarted = start_proxy(config.clone()).await.unwrap();
     shutdown(restarted, &config).await;
     let second = snapshot(&path);
     assert_eq!(
@@ -163,7 +164,7 @@ async fn absent_and_empty_paths_leave_no_circuit_persistence_artifacts() {
     for path in [None, Some(PathBuf::new())] {
         let directory = TempDir::new().unwrap();
         let config = config(directory.path(), path);
-        let proxy = Proxy::start(config.clone()).await.unwrap();
+        let proxy = start_proxy(config.clone()).await.unwrap();
         shutdown(proxy, &config).await;
         assert!(!directory.path().join("circuit-state.json").exists());
     }
@@ -183,7 +184,7 @@ async fn reload_selects_file_states_and_disabling_persistence_clears_live_state(
     let parent = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut initial = config(directory.path(), None);
     initial.parent_proxy = Some(format!("http://{}", parent.local_addr().unwrap()));
-    let mut proxy = Proxy::start(initial.clone()).await.unwrap();
+    let mut proxy = start_proxy(initial.clone()).await.unwrap();
     let mut selected = initial.clone();
     selected.circuit_state_file = Some(a.clone());
     proxy.reload(selected.clone()).await.unwrap();
@@ -267,7 +268,7 @@ async fn periodic_snapshot_and_shutdown_final_publication_finish_without_tempora
     let directory = TempDir::new().unwrap();
     let path = directory.path().join("state.json");
     let config = config(directory.path(), Some(path.clone()));
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     assert!(
         !path.exists(),
         "startup alone does not fabricate a saved snapshot"

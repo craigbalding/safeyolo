@@ -1,8 +1,8 @@
 //! Native doctor consumes the real probe and source-scoped trace API.
 
+use safeyolo_admin_api::start_proxy;
 use std::{path::Path, time::Duration};
 
-use safeyolo_proxy::Proxy;
 use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -78,7 +78,7 @@ async fn native_doctor_probes_each_uds_and_reports_missing_or_failed_controls() 
         ),
     )
     .unwrap();
-    let mut proxy = Proxy::start(safeyolo_proxy::native_config::read(&config).unwrap())
+    let mut proxy = start_proxy(safeyolo_proxy::native_config::read(&config).unwrap())
         .await
         .unwrap();
     let report = safeyolo_host::host_doctor::pipeline(&config).await;

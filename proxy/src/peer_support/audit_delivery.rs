@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::{Error, audit};
 
-pub(crate) const PENDING: &str = "pending; the result is saved. Canonical audit delivery will retry without repeating the operation.";
+pub const PENDING: &str = "pending; the result is saved. Canonical audit delivery will retry without repeating the operation.";
 
 pub(super) fn directory(name: &str) -> Result<PathBuf, Error> {
     use std::os::unix::fs::PermissionsExt;
@@ -83,7 +83,7 @@ pub(super) fn grant_saved(id: &str) -> Result<(), Error> {
 
 /// The same lock covers staging, the native policy transaction and its saved
 /// outcome. A recovery worker cannot publish an in-progress transaction.
-pub(crate) async fn deliver_grant(writer: &audit::Writer, id: &str) -> Result<(), Error> {
+pub async fn deliver_grant(writer: &audit::Writer, id: &str) -> Result<(), Error> {
     let path = grant_path(id)?;
     let _lock = crate::host_platform::try_lock_host_state(&path.with_file_name("change.lock"))?;
     let Some(event) = crate::guest_commands::read_state_bounded(&path, 1024 * 1024)? else {

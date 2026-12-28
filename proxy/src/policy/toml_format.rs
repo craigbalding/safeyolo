@@ -17,7 +17,7 @@ use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Val
 /// under `[hosts]`) keep their compact single-line form when the updated value
 /// is still a flat scalar/array object.
 /// Use the document's integer context and restore its markers before saving.
-pub(crate) fn merge_json_into_document(
+pub fn merge_json_into_document(
     document: &mut DocumentMut,
     value: &Value,
     context: &mut LargeIntegerContext,

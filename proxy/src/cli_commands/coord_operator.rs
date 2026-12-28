@@ -11,7 +11,8 @@ use std::{
 use rustyline::{DefaultEditor, ExternalPrinter, error::ReadlineError};
 use serde_json::{Value, json};
 
-use safeyolo_proxy::{Error, agent_api::coord::OperatorCoord, coord_timeline};
+use crate::coord_timeline;
+use safeyolo_proxy::{Error, agent_api::coord::OperatorCoord};
 pub(crate) mod catch_up;
 pub(crate) mod signals;
 pub async fn watch(config: &Path, arguments: &[String]) -> Result<(), Error> {

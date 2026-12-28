@@ -18,7 +18,7 @@ use tungstenite::protocol::frame::{
 
 use crate::Error;
 pub use crate::traffic_view::message::MessageType;
-pub(crate) use crate::traffic_view::message::{MessageContent, StoredBytes};
+pub use crate::traffic_view::message::{MessageContent, StoredBytes};
 
 const MEMORY_BYTES: usize = 64 * 1024;
 const CHUNK: usize = 16 * 1024;

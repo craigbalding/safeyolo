@@ -83,7 +83,7 @@ async fn token_file_whitespace_cannot_grant_secrets_to_the_capture_reader() {
         );
         assert_eq!(
             capture
-                .authorize_secrets(&authorization, crate::admin_api::authenticate)
+                .authorize_secrets(&authorization, crate::admin_support::authenticate)
                 .unwrap(),
             secret_bearer.is_some()
         );

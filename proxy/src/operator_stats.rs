@@ -6,7 +6,7 @@ use serde_json::json;
 
 mod allocator;
 pub mod process;
-pub(crate) mod resources;
+pub mod resources;
 
 pub(crate) fn document(runtime: &Runtime, allocator: bool) -> CircuitValue {
     document_with_memory(

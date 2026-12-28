@@ -46,7 +46,7 @@ pub(crate) fn disclosure_effect(scope: &Scope) -> String {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Request {
+pub struct Request {
     pub operation_id: String,
     pub instance_id: String,
     pub subjects: Vec<String>,
@@ -234,7 +234,7 @@ pub(super) fn issue(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Selection {
+pub struct Selection {
     pub expected_authority_digest: String,
     pub expected_selection_revision: Option<String>,
     pub subject_ids: Vec<String>,
@@ -243,7 +243,7 @@ pub(crate) struct Selection {
 }
 
 /// Prepare a narrower choice, then use the ordinary canonical decision.
-pub(crate) fn narrow(
+pub fn narrow(
     state: &crate::RuntimeState,
     writer: &Writer,
     id: &str,

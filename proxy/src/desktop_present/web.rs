@@ -5,7 +5,7 @@ use super::*;
 #[derive(schemars::JsonSchema, Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 #[schemars(extend("x-scope" = "Requesting worker run and exact guest HTTP port/audience", "x-lifetime" = "Finite ttl_seconds; stop or expiry disconnects only this publication", "x-effects" = "Open a gated local or tailnet HTTP publication without a desktop", "x-dependencies" = "Existing preview authority, verified guest-port transport and host Tailscale Serve authority for tailnet", "x-gaps" = "A URL is not evidence of app health or operator-device reachability"))]
-pub(crate) struct Parameters {
+pub struct Parameters {
     pub(crate) guest_port: u16,
     pub(crate) audience: Route,
     #[serde(default)]
@@ -54,7 +54,7 @@ pub(crate) fn invalid_parameters() -> Diagnostic {
 }
 
 impl Parameters {
-    pub(crate) fn validate(&self) -> Result<(), &'static str> {
+    pub fn validate(&self) -> Result<(), &'static str> {
         if self.guest_port == 0 || self.tailnet_port == Some(0) {
             return Err("guest and tailnet ports must be from 1 to 65535");
         }
@@ -126,7 +126,7 @@ pub(crate) async fn prerequisites(
     Ok(parameters.audience)
 }
 
-pub(crate) async fn present(
+pub async fn present(
     state: &crate::RuntimeState,
     agent_id: &str,
     parameters: &Parameters,
@@ -194,7 +194,7 @@ pub(crate) async fn present(
     Ok(result)
 }
 
-pub(crate) async fn stop(agent_id: &str, parameters: &Parameters) -> Value {
+pub async fn stop(agent_id: &str, parameters: &Parameters) -> Value {
     let key = parameters.key(agent_id);
     let mut presentations = PRESENTATIONS.lock().await;
     let removed = presentations.remove(&key);
@@ -205,7 +205,7 @@ pub(crate) async fn stop(agent_id: &str, parameters: &Parameters) -> Value {
     json!({"agent_id":agent_id,"guest_port":parameters.guest_port,"audience":parameters.audience,"publication_id":key,"stopped":stopped})
 }
 
-pub(crate) async fn list(agent_id: &str) -> Value {
+pub async fn list(agent_id: &str) -> Value {
     let mut presentations = PRESENTATIONS.lock().await;
     let mut selected = Vec::new();
     for (key, presentation) in presentations

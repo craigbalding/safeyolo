@@ -19,8 +19,8 @@ use crate::policy::{
     restore_large_toml_integers, split_destination,
 };
 
-pub(crate) mod delegations;
-pub(crate) mod network_action;
+pub mod delegations;
+pub mod network_action;
 pub mod pending;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,8 +52,8 @@ impl From<std::io::Error> for ApprovalError {
         }
     }
 }
-pub(crate) type Result<T> = std::result::Result<T, ApprovalError>;
-pub(crate) fn invalid(message: impl Into<String>) -> ApprovalError {
+pub type Result<T> = std::result::Result<T, ApprovalError>;
+pub fn invalid(message: impl Into<String>) -> ApprovalError {
     ApprovalError {
         kind: ErrorKind::Invalid,
         message: message.into(),
@@ -339,7 +339,7 @@ pub fn allow_credentials(
 }
 
 /// Reuse the same host edit inside the running proxy's policy transaction.
-pub(crate) fn insert_credentials(
+pub fn insert_credentials(
     document: &mut DocumentMut,
     destination: &str,
     credentials: &[String],
@@ -662,7 +662,7 @@ pub(crate) fn before_next_policy_lock(path: PathBuf, callback: impl FnOnce() + S
     assert!(pending.insert(path, Box::new(callback)).is_none());
 }
 
-pub(crate) fn update_policy<T>(
+pub fn update_policy<T>(
     path: &Path,
     skip_unchanged: bool,
     mutate: impl FnOnce(&mut DocumentMut, &mut LargeIntegerContext) -> Result<T>,

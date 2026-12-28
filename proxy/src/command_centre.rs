@@ -10,7 +10,7 @@ use tokio::sync::oneshot;
 use crate::Error;
 
 pub mod devices;
-pub(crate) mod push;
+pub mod push;
 
 #[derive(Clone)]
 pub struct Host {

@@ -4,6 +4,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::{Request as HttpRequest, Response as HttpResponse, body::Bytes, service::service_fn};
 use hyper_util::rt::TokioIo;
 use ring::signature::{Ed25519KeyPair, KeyPair};
+use safeyolo_admin_api::start_proxy;
 use safeyolo_proxy::{host_execution::*, services::ServiceDefinition};
 use serde_json::{Value, json};
 use std::{
@@ -1334,7 +1335,7 @@ async fn same_authenticated_http_protocol_on_standalone_and_safeyolo_targets() {
             std::fs::create_dir(root.path().join("data")).unwrap();
             std::fs::write(root.path().join("policy.toml"),"[agents.alice]\nagent_id='ag-alice'\n[hosts.'*']\negress='deny'\n[controls.credentials]\nenabled=false\n").unwrap();
             let config=serde_json::from_value(json!({"native_product":true,"policy_file":root.path().join("policy.toml"),"data_dir":root.path().join("data"),"listeners":[],"admin_port":0,"readiness_file":root.path().join("ready.json"),"audit_log_path":root.path().join("audit.jsonl"),"flow_store_enabled":false,"circuit_breaker_enabled":false})).unwrap();
-            let proxy = safeyolo_proxy::Proxy::start(config).await.unwrap();
+            let proxy = start_proxy(config).await.unwrap();
             assert!(root.path().join("ready.json").exists());
             Some(proxy)
         } else {

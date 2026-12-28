@@ -1,8 +1,9 @@
+use safeyolo_admin_api::start_proxy;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty, Full};
 use hyper::{Request, Uri, body::Incoming, service::service_fn};
 use hyper_util::{rt::TokioExecutor, rt::TokioIo};
-use safeyolo_proxy::{AgentListener, Config, Inspection, Proxy};
+use safeyolo_proxy::{AgentListener, Config, Inspection};
 use serde_json::{Value, json};
 use std::{
     convert::Infallible,
@@ -641,7 +642,7 @@ async fn run_h2_response_content_case(
         block_websocket_request: false,
         block_websocket_response: false,
     });
-    let proxy = Proxy::start(proxy_config).await.unwrap();
+    let proxy = start_proxy(proxy_config).await.unwrap();
     let tls_stream =
         connect_h2_through_proxy(&socket, &authority, &origin_host, tls.proxy_ca).await;
     let (mut sender, connection) =

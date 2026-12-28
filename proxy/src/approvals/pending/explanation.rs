@@ -28,7 +28,7 @@ fn diagnostic_authority(action: &Value) -> Value {
     }
 }
 
-pub(crate) fn explain(
+pub fn explain(
     writer: &Writer,
     policy: &Policy,
     record: &Record,
@@ -47,7 +47,7 @@ pub(crate) fn explain(
     explain_view(writer, policy, record, state, option, &view)
 }
 
-pub(super) fn explain_view(
+pub fn explain_view(
     writer: &Writer,
     policy: &Policy,
     record: &Record,
@@ -554,7 +554,7 @@ pub(super) fn explain_view(
     Ok(result)
 }
 
-pub(crate) fn explain_policy_changes(changes: &[Value], effective: bool) -> Vec<Value> {
+pub fn explain_policy_changes(changes: &[Value], effective: bool) -> Vec<Value> {
     changes.iter().map(|change| {
         let path = change["path"].as_array().expect("change path");
         let root = path.first().and_then(Value::as_str).unwrap_or("");

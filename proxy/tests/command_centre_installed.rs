@@ -1,6 +1,7 @@
 //! Installed host Command Centre boundary: durable identity, real host inventory,
 //! authenticated lifecycle routes, and the configured live event socket.
 
+use safeyolo_admin_api::start_proxy;
 use std::{
     net::{Ipv4Addr, TcpListener as StdTcpListener},
     os::unix::fs::PermissionsExt,
@@ -118,7 +119,7 @@ fi
         "audit_log_path":root.join("audit.jsonl"),}))
     .unwrap();
 
-    let mut proxy = Proxy::start(config.clone()).await.unwrap();
+    let mut proxy = start_proxy(config.clone()).await.unwrap();
     assert_agent_cannot_reach_events(&config, events_port).await;
     proxy.reload(config.clone()).await.unwrap();
     assert_agent_cannot_reach_events(&config, events_port).await;
@@ -285,7 +286,7 @@ fi
     assert_eq!(admin(events_port, TOKEN, "GET", follow, b"").await.0, 404);
 
     proxy.shutdown().await;
-    let restarted = Proxy::start(config.clone()).await.unwrap();
+    let restarted = start_proxy(config.clone()).await.unwrap();
     let restarted_port = admin_port(&config);
     assert_eq!(
         admin(restarted_port, TOKEN, "GET", "/admin/instance", b"")
@@ -310,7 +311,7 @@ fi
             &tailnet_state,
         );
     }
-    let published = Proxy::start(config.clone()).await.unwrap();
+    let published = start_proxy(config.clone()).await.unwrap();
     let status: Value = serde_json::from_slice(&std::fs::read(&tailnet_state).unwrap()).unwrap();
     assert_eq!(status["state"], "healthy");
     assert_eq!(status["admin_url"], "https://host.test.ts.net:10443/");
@@ -340,7 +341,7 @@ fi
     unsafe {
         std::env::set_var("SAFEYOLO_COMMAND_CENTRE_ALLOW_REMOTE_ADMIN_TOKEN", "1");
     }
-    let republished = Proxy::start(config.clone()).await.unwrap();
+    let republished = start_proxy(config.clone()).await.unwrap();
     assert_eq!(
         serde_json::from_slice::<Value>(&std::fs::read(&tailnet_state).unwrap()).unwrap()["state"],
         "healthy"
@@ -368,7 +369,7 @@ fi
     assert!(!root.join("tailnet/10444.target").exists());
     std::fs::write(root.join("tailnet/10443.target"), "http://127.0.0.1:9999").unwrap();
     assert!(
-        Proxy::start(config).await.is_err(),
+        start_proxy(config).await.is_err(),
         "an existing Tailnet mapping must not be replaced"
     );
     assert_eq!(

@@ -22,7 +22,7 @@ mod tests;
 #[path = "circuit_runtime/trace_tests.rs"]
 mod trace_tests;
 
-pub(crate) fn now() -> f64 {
+pub fn now() -> f64 {
     match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(duration) => duration.as_secs_f64(),
         Err(error) => -error.duration().as_secs_f64(),

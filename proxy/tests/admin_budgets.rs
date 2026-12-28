@@ -2,8 +2,8 @@
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, StatusCode, body::Body, header};
+use safeyolo_admin_api::{self as admin_api, Audit, Error, Outcome};
 use safeyolo_proxy::{
-    admin_api::{self, Audit, Error, Outcome},
     policy::{BudgetStatsError, Effect, Format, NetworkRequest, Policy},
     tasks::Registry,
 };

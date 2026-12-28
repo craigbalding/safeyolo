@@ -34,9 +34,9 @@ mod sensor_config;
 pub mod snapshot;
 mod source;
 mod stats;
-pub(crate) mod support;
+pub mod support;
 mod test_context_targets;
-pub(crate) mod toml_format;
+pub mod toml_format;
 pub(crate) mod watch;
 
 #[cfg(test)]
@@ -78,9 +78,9 @@ pub use safeyolo_policy::{
     GatewayRequest, NetworkRequest, PolicyError, RiskyRouteRequest,
 };
 use safeyolo_policy::{Evaluation, exact_resource, specificity_score};
-pub(crate) use safeyolo_policy::{glob, host_matches, split_destination};
+pub use safeyolo_policy::{glob, host_matches, split_destination};
 use source::ParsedPolicy;
-pub(crate) use source::{TemporalValue, TimestampPaths};
+pub use source::{TemporalValue, TimestampPaths};
 pub use stats::EngineStatsError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1665,7 +1665,7 @@ pub(crate) use safeyolo_python_json::temporal::{expiry_has_offset, parse_expiry}
 /// Resolve typed TOML datetimes before converting to JSON. An authored table
 /// resembling serde's private datetime marker must remain an invalid expiry.
 pub(crate) use safeyolo_python_json::document::LargeIntegerContext;
-pub(crate) fn parse_toml_document(source: &str) -> Result<Value> {
+pub fn parse_toml_document(source: &str) -> Result<Value> {
     Ok(safeyolo_python_json::document::parse_toml_document(source)?)
 }
 pub(crate) fn parse_toml_with_timestamps(source: &str) -> Result<(Value, TimestampPaths)> {
@@ -1691,7 +1691,7 @@ pub(crate) fn deserialize_json_value<'de, D: serde::Deserializer<'de>>(
     let raw = Box::<serde_json::value::RawValue>::deserialize(deserializer)?;
     parse_json(raw.get(), true).map_err(serde::de::Error::custom)
 }
-pub(crate) use safeyolo_python_json::document::parse_json;
+pub use safeyolo_python_json::document::parse_json;
 use safeyolo_python_json::document::{YamlNode, parse_yaml_node_with_keys};
 
 pub(crate) fn parse_yaml(source: &str) -> Result<Value> {

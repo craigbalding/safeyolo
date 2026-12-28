@@ -1,7 +1,8 @@
 use super::*;
-use crate::{admin_api, tasks::Registry, traffic_view::RequestInfo};
+use crate::admin_api;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use http_body_util::{BodyExt, Full};
+use safeyolo_proxy::{tasks::Registry, traffic_view::RequestInfo};
 use std::sync::Arc;
 
 const TOKEN: &str = "owned-traffic-view-fixture";
@@ -220,8 +221,10 @@ async fn audit_enqueue_failure_does_not_undo_committed_scope() {
     )
     .await;
     let directory = tempfile::tempdir().unwrap();
-    let writer =
-        crate::audit::Writer::new(directory.path().join("unused.jsonl"), Default::default());
+    let writer = safeyolo_proxy::audit::Writer::new(
+        directory.path().join("unused.jsonl"),
+        Default::default(),
+    );
     writer.poison_for_test();
     assert!(matches!(
         outcome.submit_audit(&writer, "127.0.0.1", "/admin/traffic/scope"),
@@ -565,7 +568,7 @@ fn fixture_export_bytes(
 }
 
 fn replay_fixture_row(row: &Value) -> Arc<TrafficView> {
-    use crate::websocket::{MessageContent, MessageType};
+    use safeyolo_proxy::websocket::{MessageContent, MessageType};
 
     let input = &row["input"];
     let request = &input["request"];
@@ -2388,7 +2391,7 @@ async fn selected_export_snapshot_survives_row_prune() {
 
 #[tokio::test]
 async fn selected_export_includes_large_dropped_websocket_messages() {
-    use crate::websocket::{MessageContent, MessageType};
+    use safeyolo_proxy::websocket::{MessageContent, MessageType};
 
     let view = Arc::new(TrafficView::new(5000, 2 * 1024 * 1024));
     let exchange = view.begin(RequestInfo {
@@ -2446,7 +2449,7 @@ async fn selected_export_includes_large_dropped_websocket_messages() {
 
 #[test]
 fn selected_export_reads_spilled_websocket_storage_and_releases_failed_owner() {
-    use crate::websocket::{MessageContent, MessageType};
+    use safeyolo_proxy::websocket::{MessageContent, MessageType};
 
     let view = Arc::new(TrafficView::new(1, 2 * 1024 * 1024));
     let exchange = view.begin(RequestInfo {
@@ -2541,7 +2544,7 @@ fn selected_export_reads_spilled_websocket_storage_and_releases_failed_owner() {
     assert!(weak_canceled.upgrade().is_none());
 }
 
-fn websocket_exchange(view: &Arc<TrafficView>) -> Arc<crate::traffic_view::Exchange> {
+fn websocket_exchange(view: &Arc<TrafficView>) -> Arc<safeyolo_proxy::traffic_view::Exchange> {
     let exchange = view.begin(RequestInfo {
         id: "owned/id".into(),
         connection_id: "connection".into(),
@@ -2559,7 +2562,7 @@ fn websocket_exchange(view: &Arc<TrafficView>) -> Arc<crate::traffic_view::Excha
 
 #[tokio::test]
 async fn websocket_pages_reconstruct_all_retained_bytes_without_changing_scope() {
-    use crate::websocket::{MessageContent, MessageType};
+    use safeyolo_proxy::websocket::{MessageContent, MessageType};
 
     let view = Arc::new(TrafficView::new(5000, 1024 * 1024));
     let exchange = websocket_exchange(&view);
@@ -2628,7 +2631,7 @@ async fn websocket_pages_reconstruct_all_retained_bytes_without_changing_scope()
 
 #[tokio::test]
 async fn websocket_reads_distinguish_invalid_queries_and_trimmed_messages() {
-    use crate::websocket::{MessageContent, MessageType};
+    use safeyolo_proxy::websocket::{MessageContent, MessageType};
 
     let view = Arc::new(TrafficView::new(5000, 4));
     let exchange = websocket_exchange(&view);

@@ -134,7 +134,7 @@ pub(super) async fn respond(
 
 // The authenticated Admin listener is the operator boundary. It returns only
 // metadata in lists; watch must fetch the requested immutable revision.
-pub(crate) async fn operator_read(
+pub async fn operator_read(
     state: &crate::RuntimeState,
     id: Option<String>,
     revision: Option<i64>,
@@ -165,7 +165,7 @@ pub(crate) async fn operator_read(
     .await
 }
 
-pub(crate) async fn with_operator_store(
+pub async fn with_operator_store(
     state: &crate::RuntimeState,
     read: impl FnOnce(&rusqlite::Connection) -> Result<Value, SignalError> + Send + 'static,
 ) -> Result<Value, SignalError> {

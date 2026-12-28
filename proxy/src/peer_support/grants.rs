@@ -10,14 +10,14 @@ use serde_json::{Value, json};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Proposal {
+pub struct Proposal {
     pub expected_revision: Option<String>,
     pub grant: Grant,
     #[serde(default)]
     pub authority: super::authority::Selection,
 }
 
-pub(crate) fn preview(policy: &Policy, name: &str, proposal: &Proposal) -> Result<Value> {
+pub fn preview(policy: &Policy, name: &str, proposal: &Proposal) -> Result<Value> {
     if !crate::host_platform::valid_agent_name(name) {
         return Err(invalid("invalid support grant name"));
     }
@@ -145,7 +145,7 @@ pub(crate) fn preview(policy: &Policy, name: &str, proposal: &Proposal) -> Resul
     )
 }
 
-pub(crate) fn apply(
+pub fn apply(
     state: &RuntimeState,
     name: &str,
     proposal: Proposal,
@@ -212,7 +212,7 @@ pub(crate) fn apply(
     saved_change(result, pending)
 }
 
-pub(crate) fn revoke(state: &RuntimeState, name: &str, expected_revision: &str) -> Result<Value> {
+pub fn revoke(state: &RuntimeState, name: &str, expected_revision: &str) -> Result<Value> {
     let _audit_lock =
         super::audit_delivery::lock_grants().map_err(|error| invalid(error.to_string()))?;
     let mut pending = None;

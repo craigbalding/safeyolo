@@ -20,13 +20,13 @@ pub(crate) const METADATA_PATH: &str = "/support/authority/metadata";
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Principal {
+pub struct Principal {
     pub instance_id: String,
     pub agent_id: String,
 }
 
 impl Principal {
-    pub(crate) fn new(instance: &str, agent: &str) -> Self {
+    pub fn new(instance: &str, agent: &str) -> Self {
         Self {
             instance_id: instance.into(),
             agent_id: agent.into(),
@@ -162,7 +162,7 @@ impl Snapshot {
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Selection {
+pub struct Selection {
     #[serde(default)]
     pub owners: Vec<Owner>,
     #[serde(default)]
@@ -171,7 +171,7 @@ pub(crate) struct Selection {
 
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Owner {
+pub struct Owner {
     pub instance_id: String,
     /// None selects the local owner. Remote entries name an existing route.
     pub home: Option<String>,
@@ -212,24 +212,24 @@ pub(crate) struct Reach {
 }
 
 #[derive(Clone, Serialize)]
-pub(crate) struct Report {
-    pub report_id: String,
-    pub evidence_revision: String,
-    pub proposal_revision: String,
-    pub inventory: Vec<Owner>,
-    pub collection_started_at: i64,
-    pub collection_finished_at: i64,
-    pub coverage: Vec<Coverage>,
-    pub snapshots: Vec<Snapshot>,
-    pub proposed_facts: Vec<Fact>,
-    pub before: Reach,
-    pub after: Reach,
-    pub added: Option<Vec<Effect>>,
-    pub removed: Option<Vec<Effect>>,
-    pub remaining: Vec<Effect>,
-    pub unresolved_frontier: Vec<String>,
-    pub summary: String,
-    pub limits: String,
+pub struct Report {
+    pub(crate) report_id: String,
+    pub(crate) evidence_revision: String,
+    pub(crate) proposal_revision: String,
+    pub(crate) inventory: Vec<Owner>,
+    pub(crate) collection_started_at: i64,
+    pub(crate) collection_finished_at: i64,
+    pub(crate) coverage: Vec<Coverage>,
+    pub(crate) snapshots: Vec<Snapshot>,
+    pub(crate) proposed_facts: Vec<Fact>,
+    pub(crate) before: Reach,
+    pub(crate) after: Reach,
+    pub(crate) added: Option<Vec<Effect>>,
+    pub(crate) removed: Option<Vec<Effect>>,
+    pub(crate) remaining: Vec<Effect>,
+    pub(crate) unresolved_frontier: Vec<String>,
+    pub(crate) summary: String,
+    pub(crate) limits: String,
 }
 
 pub(crate) fn now() -> i64 {
@@ -314,7 +314,7 @@ pub(crate) fn snapshot(
 
 /// Build the same report for support and approval previews. A missing selection
 /// explicitly means local coverage, never a fleet-wide independence claim.
-pub(crate) async fn report(
+pub async fn report(
     state: &RuntimeState,
     selection: &Selection,
     name: Option<&str>,
@@ -363,7 +363,7 @@ pub(crate) async fn report(
     )
 }
 
-pub(crate) fn attach(view: &mut Value, selection: &Selection, report: Report) {
+pub fn attach(view: &mut Value, selection: &Selection, report: Report) {
     view["impact_summary"] = json!(&report.summary);
     view["authority"] = json!(Selection {
         owners: selection.owners.clone(),
@@ -371,7 +371,7 @@ pub(crate) fn attach(view: &mut Value, selection: &Selection, report: Report) {
     });
 }
 
-pub(crate) fn acknowledged(selection: &Selection, current: &Report) -> bool {
+pub fn acknowledged(selection: &Selection, current: &Report) -> bool {
     selection.considered.as_ref().is_some_and(|considered| {
         if !serde_json::to_vec(considered).is_ok_and(|bytes| bytes.len() <= MAX_REPORT_BYTES)
             || considered["collection_finished_at"]
@@ -421,7 +421,7 @@ fn observation_independent(mut report: Value) -> Value {
     report
 }
 
-pub(crate) async fn delegation_report(
+pub async fn delegation_report(
     state: &RuntimeState,
     selection: &Selection,
     name: &str,

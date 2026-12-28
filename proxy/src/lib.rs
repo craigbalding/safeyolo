@@ -2,7 +2,11 @@
 //! streams. Policy, credential and content controls run natively in this process.
 
 pub(crate) mod active_requests;
-pub mod admin_api;
+#[cfg(test)]
+#[path = "admin_api/api.rs"]
+mod admin_api;
+pub mod admin_support;
+extern crate self as safeyolo_proxy;
 mod admin_listener;
 pub mod admin_shield;
 pub mod agent_activity;
@@ -12,6 +16,7 @@ pub mod agent_watch;
 pub mod approvals;
 pub mod audit;
 mod circuit_runtime;
+pub use circuit_runtime::now as circuit_time;
 pub mod circuits;
 pub mod proxy_latency;
 pub use safeyolo_operator_cli::cli_spec;
@@ -31,7 +36,6 @@ pub mod coord_rooms;
 pub use safeyolo_coord_client::coord_setup;
 pub mod coord_supervisor;
 #[doc(hidden)]
-pub mod coord_timeline;
 pub use safeyolo_coord_client::coord_tools;
 pub mod credential_guard;
 mod credential_hmac;
@@ -77,7 +81,6 @@ pub mod host_root;
 pub mod host_runs;
 mod host_sudo;
 pub mod instance;
-pub mod lab;
 pub mod linux_host;
 #[cfg(target_os = "macos")]
 mod macos_mounts;
@@ -88,7 +91,6 @@ pub mod operator_output;
 pub mod operator_views;
 mod packet_capture;
 pub use safeyolo_operator_cli::terminal_input;
-pub mod tls_commands;
 mod vm_incidents;
 
 /// Run the bounded PID-1/shared-home diagnostic without guest SSH.
@@ -106,6 +108,7 @@ pub mod host_package;
 #[doc(hidden)]
 pub mod host_platform;
 mod http;
+pub use http::declaration_time;
 pub use safeyolo_inspection::http_content;
 pub mod ignored_host_logger;
 pub use safeyolo_inspection as inspection;
@@ -136,7 +139,7 @@ pub mod policy_setup;
 pub mod project;
 mod prompt_injection;
 mod provider_stream;
-use safeyolo_python_json as python_json;
+pub use safeyolo_python_json as python_json;
 #[doc(hidden)]
 pub mod expiring_access;
 mod python_text;
@@ -166,7 +169,7 @@ pub use safeyolo_request_trace as trace;
 pub use safeyolo_traffic_view as traffic_view;
 #[cfg(test)]
 mod traffic_view_runtime_tests;
-mod tunnels;
+pub mod tunnels;
 pub mod websocket;
 mod websocket_relay;
 
@@ -228,7 +231,7 @@ pub fn set_definition_version(version: &'static str) {
 pub fn definition_version() -> &'static str {
     DEFINITION_VERSION.get().copied().unwrap_or("unknown")
 }
-pub(crate) type RuntimeState = Arc<RwLock<Arc<Runtime>>>;
+pub type RuntimeState = Arc<RwLock<Arc<Runtime>>>;
 pub(crate) type UpgradeTasks = Arc<connection_tasks::ConnectionTasks>;
 
 /// Acquire the published policy without retaining a runtime lock. Its identity
@@ -241,7 +244,7 @@ pub(crate) type UpgradeTasks = Arc<connection_tasks::ConnectionTasks>;
         reason = "Consumers migrate in the separate #2096 children."
     )
 )]
-pub(crate) fn active_policy(state: &RuntimeState) -> Result<Arc<policy::Policy>, Error> {
+pub fn active_policy(state: &RuntimeState) -> Result<Arc<policy::Policy>, Error> {
     // DOC: docs/DEVELOPERS.md
     state
         .read()
@@ -254,7 +257,7 @@ pub(crate) fn active_policy(state: &RuntimeState) -> Result<Arc<policy::Policy>,
 /// Errors returned while preparing a task overlay for the process-owned
 /// runtime snapshot. The registry is changed only after policy and detector
 /// preparation have succeeded.
-pub(crate) enum TaskPolicyActivationError {
+pub enum TaskPolicyActivationError {
     Unavailable,
     Invalid,
     Registry(tasks::Error),
@@ -263,7 +266,7 @@ pub(crate) enum TaskPolicyActivationError {
 /// Register a raw document through the same process state lock used by task
 /// activation. Registration alone intentionally leaves the active generation
 /// unchanged.
-pub(crate) fn register_task(
+pub fn register_task(
     state: &RuntimeState,
     task_id: &str,
     document: Value,
@@ -290,7 +293,7 @@ struct CredentialActivation {
 /// shared snapshot so a mode change reaches existing agent connections and
 /// survives ordinary Runtime publications/reloads.
 #[derive(Clone)]
-pub(crate) struct OperatorModes {
+pub struct OperatorModes {
     network_block: Arc<AtomicBool>,
     credential_block: Arc<AtomicBool>,
     pattern_request: Arc<AtomicBool>,
@@ -320,7 +323,7 @@ impl OperatorModes {
         }
     }
 
-    pub(crate) fn set(&self, addon: &str, block: bool) -> Option<()> {
+    pub fn set(&self, addon: &str, block: bool) -> Option<()> {
         match addon {
             "network-guard" => self.network_block.store(block, Ordering::Release),
             "credential-guard" => self.credential_block.store(block, Ordering::Release),
@@ -345,7 +348,7 @@ impl OperatorModes {
         self.credential_block.load(Ordering::Acquire)
     }
 
-    pub(crate) fn options(&self, addon: &str) -> Option<Vec<(&'static str, bool)>> {
+    pub fn options(&self, addon: &str) -> Option<Vec<(&'static str, bool)>> {
         Some(match addon {
             "network-guard" => vec![("network_guard_block", self.network_block())],
             "credential-guard" => vec![("credguard_block", self.credential_block())],
@@ -511,8 +514,8 @@ impl ConnectionIdentity {
 }
 
 #[derive(Clone)]
-pub(crate) struct Runtime {
-    config: Config,
+pub struct Runtime {
+    pub config: Config,
     parent: Option<config::ParentProxy>,
     tls: Option<Arc<rustls::ClientConfig>>,
     tls_h2: Option<Arc<rustls::ClientConfig>>,
@@ -523,7 +526,7 @@ pub(crate) struct Runtime {
     /// change an already-admitted session.
     passthrough: Arc<RwLock<tunnels::Passthrough>>,
     scanner: inspection::Scanner,
-    policy: Option<Arc<policy::Policy>>,
+    pub policy: Option<Arc<policy::Policy>>,
     /// Lazy, process-owned vault and refresh flights. Only credential consumers
     /// load it; Runtime publication never reads or unlocks credential storage.
     gateway_vault: GatewayVault,
@@ -531,7 +534,7 @@ pub(crate) struct Runtime {
     operator_modes: Arc<OperatorModes>,
     /// One process-owned store for contract bindings and risky grants. Clones
     /// share reservations; reloads reconcile its durable view before publish.
-    gateway_grants: Option<grants::Store>,
+    pub gateway_grants: Option<grants::Store>,
     gateway_grant_view: Option<grants::PublishedGrants>,
     /// Serialize project admission through durable effect recording. This is
     /// process-local; Docker's other administrators retain their own access.
@@ -542,9 +545,9 @@ pub(crate) struct Runtime {
     credential_guard: Option<credential_guard::CredentialGuard>,
     credential_key_empty: bool,
     tasks: tasks::Registry,
-    service_mutations: admin_api::ServiceMutationOwner,
+    service_mutations: admin_support::ServiceMutationOwner,
     /// Failed catalogue attempts must remain visible while accepted policy stays active.
-    service_reload: Arc<RwLock<services::CatalogReload>>,
+    pub service_reload: Arc<RwLock<services::CatalogReload>>,
     admin_address: Option<std::net::SocketAddr>,
     operator_event_address: Option<std::net::SocketAddr>,
     operator_feed_health: Arc<std::sync::Mutex<operator_events::Health>>,
@@ -552,7 +555,7 @@ pub(crate) struct Runtime {
     admin_shield: admin_shield::AdminShield,
     network_guard: network_guard::NetworkGuard,
     circuits: circuits::CircuitBreaker,
-    test_context: test_context::TestContext,
+    pub test_context: test_context::TestContext,
     flow_recorder: Arc<flow_recorder::FlowRecorder>,
     traffic_view: Arc<traffic_view::TrafficView>,
     audit: Arc<audit::Writer>,
@@ -562,13 +565,13 @@ pub(crate) struct Runtime {
     prompt_exposure: Arc<prompt_injection::Exposure>,
     request_logger: Arc<request_logger::RequestLogger>,
     agent_activity: Arc<agent_activity::AgentActivity>,
-    metrics: Arc<metrics::Metrics>,
+    pub metrics: Arc<metrics::Metrics>,
     traces: Arc<trace::TraceStore>,
     memory_monitor: Arc<memory_monitor::MemoryMonitor>,
     /// Runtime-scoped facade over the process-owned SQLite/NATS coordination
     /// substrate. Runtime reloads replace this facade while its owner,
     /// transport, namespace, and cleanup remain stable.
-    pub(crate) coord: Arc<agent_api::CoordClient>,
+    pub coord: Arc<agent_api::CoordClient>,
     via_token: String,
     instance_id: String,
 }
@@ -1148,7 +1151,7 @@ fn prepare_policy_runtime(previous: &Runtime, policy: policy::Policy) -> Result<
 
 /// Reuse the durable transaction and its rollback callback. The file lock is
 /// acquired before the runtime lock, as in expiry and service mutations.
-pub(crate) fn apply_native_policy(
+pub fn apply_native_policy(
     state: &RuntimeState,
     source: &str,
     expected_source: Option<&str>,
@@ -1349,7 +1352,7 @@ pub(crate) fn adopt_native_policy(
 
 /// Document edits use the policy apply transaction, preserving grants,
 /// current counters, and exact rollback.
-pub(crate) fn edit_native_policy_document<T>(
+pub fn edit_native_policy_document<T>(
     state: &RuntimeState,
     edit: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<T, approvals::ApprovalError>,
 ) -> Result<T, Error> {
@@ -1367,7 +1370,7 @@ pub(crate) fn edit_native_policy_document<T>(
     })
 }
 
-fn native_policy_activation(
+pub fn native_policy_activation(
     state: &RuntimeState,
     path: PathBuf,
 ) -> impl FnMut(&str, approvals::PolicyActivation, Option<grants::PublishedGrants>) -> Result<(), String>
@@ -1535,7 +1538,7 @@ fn reload_native_policy(
     }
 }
 
-pub(crate) fn native_policy_status(state: &RuntimeState) -> Result<Value, Error> {
+pub fn native_policy_status(state: &RuntimeState) -> Result<Value, Error> {
     let path = state
         .read()
         .map_err(|_| "runtime lock is unavailable")?
@@ -1599,7 +1602,7 @@ pub(crate) fn native_policy_status(state: &RuntimeState) -> Result<Value, Error>
 /// Compile and publish an already registered task at the explicit activation
 /// boundary. The outer RuntimeState lock makes enforcement, `/config`, hash,
 /// and operator reads switch to one immutable generation together.
-pub(crate) fn activate_registered_task(
+pub fn activate_registered_task(
     state: &RuntimeState,
     task_id: &str,
 ) -> Result<usize, TaskPolicyActivationError> {
@@ -1679,7 +1682,7 @@ pub(crate) fn resume_host_task(
 
 /// Clear a registered task. When that task is active, prepare the baseline
 /// generation first and then publish it with the registry removal.
-pub(crate) fn clear_registered_task(
+pub fn clear_registered_task(
     state: &RuntimeState,
     task_id: &str,
 ) -> Result<bool, TaskPolicyActivationError> {
@@ -2381,7 +2384,15 @@ pub struct Proxy {
 }
 
 impl Proxy {
-    pub async fn start(mut config: Config) -> Result<Self, Error> {
+    #[cfg(test)]
+    async fn start(config: Config) -> Result<Self, Error> {
+        Self::start_with_admin(config, admin_api::route).await
+    }
+
+    pub async fn start_with_admin(
+        mut config: Config,
+        admin_router: admin_support::AdminRouter,
+    ) -> Result<Self, Error> {
         let mut startup = startup_timings::StartupTimings::new("proxy");
         config.validate()?;
         let capture_tcp = packet_capture::bind_tcp(&mut config).await;
@@ -2474,7 +2485,8 @@ impl Proxy {
                 .clone(),
             capture_tcp,
         );
-        proxy.admin = prepared_admin.map(|listener| listener.start(proxy.runtime.clone()));
+        proxy.admin =
+            prepared_admin.map(|listener| listener.start(proxy.runtime.clone(), admin_router));
         if let (Some(host), Some(admin), Some(events)) =
             (command_centre.as_ref(), admin_address, event_address)
         {

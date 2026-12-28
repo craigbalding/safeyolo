@@ -378,7 +378,7 @@ pub(super) fn evaluate(
     Ok(Some(value))
 }
 
-pub(crate) fn read(
+pub fn read(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,

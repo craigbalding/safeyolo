@@ -162,7 +162,7 @@ fn mcp(item: &Value, phase: &str) -> String {
     if item["server"] == "safeyolo-coord"
         && item["tool"] == "send"
         && let Some(body) = item["arguments"]["body"].as_str()
-        && let Some((kind, fields)) = crate::coord_supervisor::header(body)
+        && let Some((kind, fields)) = safeyolo_proxy::coord_supervisor::header(body)
         && matches!(
             kind.as_str(),
             "TASK" | "DONE" | "BLOCKED" | "FAILED" | "REVIEW_READY" | "READY" | "CHANGES_REQUIRED"
@@ -717,7 +717,7 @@ mod tests {
     #[test]
     fn compact_matches_updated_python_watcher_sequences() {
         let fixture: Value = serde_json::from_str(include_str!(
-            "../../tests/proxy_contracts/coord_watch_compact.json"
+            "../../../tests/proxy_contracts/coord_watch_compact.json"
         ))
         .unwrap();
         for case in fixture["cases"].as_array().unwrap() {

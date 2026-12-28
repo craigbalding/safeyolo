@@ -1,14 +1,14 @@
 use super::*;
-use crate::{
-    admin_api,
+use crate::admin_api;
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full};
+use hyper::{Request, header};
+use safeyolo_proxy::{
     audit::{ErrorKind, Settings},
     circuits::CircuitBreaker,
     policy::{Effect, Format, NetworkRequest, Policy},
     tasks::Registry,
 };
-use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
-use hyper::{Request, header};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -168,7 +168,7 @@ async fn synchronous_submission_errors_preserve_mutations_and_stop_later_events(
             .unwrap_or_default()
             .lines()
             .map(|line| {
-                let mut event = crate::audit::parse_record(line).unwrap();
+                let mut event = safeyolo_proxy::audit::parse_record(line).unwrap();
                 assert_eq!(
                     event.as_object_mut().unwrap().remove("schema_version"),
                     Some(json!(2))

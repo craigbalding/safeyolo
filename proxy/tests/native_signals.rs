@@ -1,4 +1,5 @@
 //! Real KV push, local policy activation and existing approval/effect owners.
+use safeyolo_admin_api::start_proxy;
 use safeyolo_proxy::{
     Proxy, coord_rooms, native_config,
     signals::{Evidence, Subject, Update},
@@ -355,7 +356,7 @@ async fn renewed_finding_refreshes_the_list_without_repeating_approval() {
         value["sources"]["advisories"]["max_age_seconds"] = toml::Value::Integer(60);
     })
     .await;
-    let mut proxy = Proxy::start(native_config::read(&root.join("config.toml")).unwrap())
+    let mut proxy = start_proxy(native_config::read(&root.join("config.toml")).unwrap())
         .await
         .unwrap();
     let mut finding = advisory(1, 9);
@@ -473,10 +474,10 @@ async fn push_two_instances_recovery_local_changes_and_real_scoped_response() {
         })
         .await
         .unwrap();
-    let mut ap = Proxy::start(native_config::read(&a.join("config.toml")).unwrap())
+    let mut ap = start_proxy(native_config::read(&a.join("config.toml")).unwrap())
         .await
         .unwrap();
-    let mut bp = Proxy::start(native_config::read(&b.join("config.toml")).unwrap())
+    let mut bp = start_proxy(native_config::read(&b.join("config.toml")).unwrap())
         .await
         .unwrap();
     #[cfg(target_os = "linux")]
@@ -605,7 +606,7 @@ async fn push_two_instances_recovery_local_changes_and_real_scoped_response() {
         body: "new-listed.test\n".into(),
     };
     publish(&kv, &list2).await;
-    bp = Proxy::start(native_config::read(&b.join("config.toml")).unwrap())
+    bp = start_proxy(native_config::read(&b.join("config.toml")).unwrap())
         .await
         .unwrap();
     drive(
@@ -943,7 +944,7 @@ async fn push_two_instances_recovery_local_changes_and_real_scoped_response() {
         serde_json::to_vec(&interrupted).unwrap(),
     )
     .unwrap();
-    ap = Proxy::start(native_config::read(&a.join("config.toml")).unwrap())
+    ap = start_proxy(native_config::read(&a.join("config.toml")).unwrap())
         .await
         .unwrap();
     drive(
@@ -971,7 +972,7 @@ async fn push_two_instances_recovery_local_changes_and_real_scoped_response() {
         serde_json::to_vec(&interrupted).unwrap(),
     )
     .unwrap();
-    ap = Proxy::start(native_config::read(&a.join("config.toml")).unwrap())
+    ap = start_proxy(native_config::read(&a.join("config.toml")).unwrap())
         .await
         .unwrap();
     drive(

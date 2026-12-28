@@ -33,7 +33,10 @@ use tokio::{
 use zeroize::Zeroizing;
 
 use crate::websocket::{Event as WebSocketEvent, Handshake, Reader, Writer};
-use crate::{Config, Error, RuntimeState, admin_api, command_centre, policy::python_whitespace};
+use crate::{
+    Config, Error, RuntimeState, admin_support as admin_api, command_centre,
+    policy::python_whitespace,
+};
 use tungstenite::protocol::frame::coding::Control;
 
 pub(crate) struct Prepared {
@@ -174,7 +177,7 @@ impl Prepared {
         self.command_centre.clone()
     }
 
-    pub(crate) fn start(self, state: RuntimeState) -> Running {
+    pub(crate) fn start(self, state: RuntimeState, router: admin_api::AdminRouter) -> Running {
         let (stop, receiver) = watch::channel(false);
         let event_tasks = Arc::new(AsyncMutex::new(JoinSet::new()));
         let delegation_tasks = Arc::new(AsyncMutex::new(JoinSet::new()));
@@ -193,6 +196,7 @@ impl Prepared {
                 event_tasks,
                 delegation_tasks,
                 stats_tasks,
+                router,
             ))),
         }
     }
@@ -269,6 +273,7 @@ async fn accept(
     event_tasks: ListenerTasks,
     delegation_tasks: ListenerTasks,
     stats_tasks: Arc<StatsTasks>,
+    router: admin_api::AdminRouter,
 ) {
     let events =
         crate::operator_events::Feed::start(state.clone(), stop.clone(), &event_tasks).await;
@@ -317,6 +322,7 @@ async fn accept(
                         stop.clone(),
                         event_tasks.clone(),
                         stats_tasks.clone(),
+                        router,
                     ));
                 }
                 Err(_) => {
@@ -349,6 +355,7 @@ async fn accept(
                         stop.clone(),
                         event_tasks.clone(),
                         stats_tasks.clone(),
+                        router,
                     ));
                 }
                 Err(_) => {
@@ -422,6 +429,7 @@ async fn serve_connection(
     mut stop: watch::Receiver<bool>,
     event_tasks: ListenerTasks,
     stats_tasks: Arc<StatsTasks>,
+    router: admin_api::AdminRouter,
 ) {
     let event_stop = stop.clone();
     let service = service_fn(move |request: hyper::Request<hyper::body::Incoming>| {
@@ -571,7 +579,7 @@ async fn serve_connection(
                         serde_json::json!({"error":"Commander alert operation unavailable. Check this instance’s Firebase setup."}),
                     ),
                 };
-                return Ok::<_, admin_api::Error>(close_http_response(outcome.into_response()));
+                return Ok::<_, admin_api::Error>(close_http_response(outcome));
             }
             if access.events_only
                 && device_session.is_none()
@@ -580,11 +588,11 @@ async fn serve_connection(
                     .as_ref()
                     .is_some_and(|host| !host.accepts_events_admin_token())
             {
-                return Ok::<_, admin_api::Error>(close_http_response(
-                    admin_api::unauthorized()
-                        .submit_audit(&runtime.audit, &client_ip, &path)?
-                        .into_response(),
-                ));
+                return Ok::<_, admin_api::Error>(close_http_response(admin_api::unauthorized(
+                    &runtime.audit,
+                    &client_ip,
+                    &path,
+                )?));
             }
             if request.method() == hyper::Method::GET && request.uri().path() == "/admin/capture" {
                 return serve_capture(
@@ -622,9 +630,9 @@ async fn serve_connection(
                 });
             }
             if access.events_only && device_session.is_none() {
-                return Ok::<_, admin_api::Error>(close_http_response(
-                    admin_api::event_not_found().into_response(),
-                ));
+                return Ok::<_, admin_api::Error>(
+                    close_http_response(admin_api::event_not_found()),
+                );
             }
             if crate::jobs::network::route(request.uri().path()) {
                 return crate::jobs::network::serve(
@@ -641,7 +649,7 @@ async fn serve_connection(
                 let runtime = runtime.clone();
                 stats_tasks.spawn(move || crate::operator_stats::document(&runtime, allocator))
             };
-            let outcome = admin_api::respond_with_context(
+            let outcome = router(
                 request,
                 device_session
                     .as_deref()
@@ -672,10 +680,8 @@ async fn serve_connection(
                     task_state: Some(&state),
                 },
             )
-            .await?
-            .submit_audit_with_desktop_confirmation(&runtime.audit, &client_ip, &path)
             .await?;
-            let response = outcome.into_response();
+            let response = outcome;
             Ok::<_, admin_api::Error>(close_http_response(response))
         }
     });
@@ -719,7 +725,7 @@ async fn serve_events(
     stop: watch::Receiver<bool>,
     audit_request: (String, String),
     event_tasks: ListenerTasks,
-) -> Result<hyper::Response<crate::admin_api::AdminBody>, admin_api::Error> {
+) -> Result<hyper::Response<crate::admin_support::AdminBody>, admin_api::Error> {
     let (client_ip, target) = audit_request;
     if !admin_api::authenticate(
         request.headers(),
@@ -730,9 +736,7 @@ async fn serve_events(
     )
     .map_err(|_| admin_api::Error::AuthenticationEncoding)?
     {
-        let mut response = admin_api::unauthorized()
-            .submit_audit(&runtime.audit, &client_ip, &target)?
-            .into_response();
+        let mut response = admin_api::unauthorized(&runtime.audit, &client_ip, &target)?;
         response.headers_mut().insert(
             hyper::header::CONNECTION,
             hyper::header::HeaderValue::from_static("close"),
@@ -891,7 +895,7 @@ async fn serve_capture(
     client_ip: String,
     target: String,
     tasks: ListenerTasks,
-) -> Result<hyper::Response<crate::admin_api::AdminBody>, admin_api::Error> {
+) -> Result<hyper::Response<crate::admin_support::AdminBody>, admin_api::Error> {
     // DOC: docs/native-observations.md
     let read = admin_api::authenticate(request.headers(), token)?;
     let capture = runtime
@@ -901,17 +905,19 @@ async fn serve_capture(
         .filter(|capture| capture.settings.wss);
     let secrets = match capture {
         Some(capture) => {
-            capture.authorize_secrets(request.headers(), crate::admin_api::authenticate)?
+            capture.authorize_secrets(request.headers(), crate::admin_support::authenticate)?
         }
         None => false,
     };
     if !read && !secrets {
-        return Ok(admin_api::unauthorized()
-            .submit_audit(&runtime.audit, &client_ip, &target)?
-            .into_response());
+        return Ok(admin_api::unauthorized(
+            &runtime.audit,
+            &client_ip,
+            &target,
+        )?);
     }
     let Some(capture) = capture else {
-        return Ok(admin_api::event_not_found().into_response());
+        return Ok(admin_api::event_not_found());
     };
     let handshake = Handshake::request(&mut request).map_err(|_| admin_api::Error::BodyFraming)?;
     let Ok(receiver) = capture.subscribe_authorized(crate::packet_capture::Sink::Wss, secrets)

@@ -15,33 +15,33 @@ use crate::{
     policy::Policy,
 };
 
-pub(crate) mod attention;
-pub(crate) mod context;
+pub mod attention;
+pub mod context;
 pub(crate) mod coord;
 pub(crate) mod delegation;
-pub(crate) mod diagnostics;
+pub mod diagnostics;
 mod explanation;
 mod gateway;
-pub(crate) mod policy_assessment;
-pub(crate) mod policy_change;
+pub mod policy_assessment;
+pub mod policy_change;
 pub(crate) mod policy_snapshot;
 pub(crate) mod results;
 pub(crate) mod route_challenge;
-pub(crate) use explanation::{explain, explain_policy_changes};
+pub use explanation::{explain, explain_policy_changes};
 pub(crate) use gateway::{bind_agent_request, bind_risky};
 
 const STORED_PENDING_ROWS: &str =
     "SELECT record FROM approvals WHERE status='pending' ORDER BY rowid";
 
 #[derive(Clone)]
-pub(crate) struct Store {
+pub struct Store {
     path: PathBuf,
     pub(crate) session_id: String,
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct OptionScope {
+pub struct OptionScope {
     pub(crate) id: String,
     pub(crate) effect: String,
     pub(crate) session_id: Option<String>,
@@ -50,9 +50,9 @@ pub(crate) struct OptionScope {
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Authority {
+pub struct Authority {
     #[serde(deserialize_with = "crate::policy::deserialize_json_value")]
-    pub(crate) action: Value,
+    pub action: Value,
     pub(crate) revision: String,
     pub(crate) method: String,
     pub(crate) scheme: String,
@@ -132,10 +132,10 @@ pub(super) fn run_option(effect: &str) -> OptionScope {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Record {
+pub struct Record {
     pub(crate) approval_id: String,
     pub(crate) request_id: String,
-    pub(crate) authority: Authority,
+    pub authority: Authority,
     pub(crate) authority_digest: String,
     pub(crate) created_at: i64,
     pub(crate) status: String,
@@ -145,7 +145,7 @@ pub(crate) struct Record {
     pub(crate) request_count: u64,
     pub(crate) last_requested_at: i64,
     pub(crate) decided_at: Option<i64>,
-    pub(crate) attention: std::collections::BTreeMap<String, attention::Delivery>,
+    pub attention: std::collections::BTreeMap<String, attention::Delivery>,
     #[serde(default)]
     pub(crate) reviewer_delivery: std::collections::BTreeMap<String, String>,
     pub(crate) result_delivery: results::Delivery,
@@ -744,7 +744,7 @@ impl Record {
         Ok(Some(result))
     }
 
-    pub(crate) fn view(&self, policy: &Policy) -> Result<Value> {
+    pub fn view(&self, policy: &Policy) -> Result<Value> {
         let receipt = if self.status == "pending" {
             self.committed(policy)?
         } else {
@@ -1147,7 +1147,7 @@ pub(crate) fn correlate_credential(policy: &Policy, event: &mut Event) {
     }
 }
 
-pub(crate) fn lookup(writer: &Writer, id: &str) -> Result<Option<Record>> {
+pub fn lookup(writer: &Writer, id: &str) -> Result<Option<Record>> {
     if writer.approvals_enabled() || id.starts_with("apr-") {
         writer.approvals().get(id)
     } else {
@@ -1155,7 +1155,7 @@ pub(crate) fn lookup(writer: &Writer, id: &str) -> Result<Option<Record>> {
     }
 }
 
-pub(crate) fn current_view(
+pub fn current_view(
     writer: &Writer,
     policy: &Policy,
     record: &Record,
@@ -1451,7 +1451,7 @@ pub(crate) fn current_view(
     Ok(view)
 }
 
-pub(crate) fn inspect(
+pub fn inspect(
     writer: &Writer,
     policy: &Policy,
     record: &Record,
@@ -1620,7 +1620,7 @@ pub(crate) fn check_saved_grants(
         && route_challenge::assessment_current(&saved, record, grants)?)
 }
 
-pub(crate) fn resolve(
+pub fn resolve(
     state: &crate::RuntimeState,
     writer: &Writer,
     id: &str,

@@ -63,11 +63,7 @@ fn authorized_projection(
     Ok(result)
 }
 
-pub(crate) fn operator(
-    state: &crate::RuntimeState,
-    writer: &Writer,
-    input: &Candidate,
-) -> Result<Value> {
+pub fn operator(state: &crate::RuntimeState, writer: &Writer, input: &Candidate) -> Result<Value> {
     let retained = snapshot(writer, input)?;
     let (policy, store, path) = {
         let runtime = state.read().map_err(unavailable)?;

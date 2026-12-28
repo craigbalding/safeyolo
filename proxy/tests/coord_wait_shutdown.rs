@@ -13,6 +13,7 @@
 //! database or substitute a fake provider.
 
 use rusqlite::Connection;
+use safeyolo_admin_api::start_proxy;
 use safeyolo_proxy::{AgentListener, Config, Proxy};
 use serde_json::{Value, json};
 use std::{
@@ -446,7 +447,7 @@ async fn native_attention_wait_is_reclaimed_by_proxy_shutdown() {
     let root = TempDir::new().unwrap();
     write_fixture(root.path());
     let config = config(root.path());
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     wait_for_path(&config.listeners[0].socket_path).await;
     wait_for_path(&config.readiness_file).await;
     let readiness: Value =
@@ -547,7 +548,7 @@ async fn native_attention_wait_is_reclaimed_by_proxy_shutdown() {
 
     // Reopen the exact same state and socket paths. The new process must have
     // a fresh identity and must be able to admit the same real wait again.
-    let restarted = Proxy::start(config.clone()).await.unwrap();
+    let restarted = start_proxy(config.clone()).await.unwrap();
     wait_for_path(&config.listeners[0].socket_path).await;
     wait_for_path(&config.readiness_file).await;
     let restarted_readiness: Value =
@@ -696,7 +697,7 @@ async fn native_room_wait_consumer_is_reclaimed_by_proxy_shutdown() {
     let root = TempDir::new().unwrap();
     write_fixture(root.path());
     let config = config(root.path());
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     wait_for_path(&config.listeners[0].socket_path).await;
     wait_for_path(&config.readiness_file).await;
     let readiness: Value =
@@ -787,7 +788,7 @@ async fn native_room_wait_consumer_is_reclaimed_by_proxy_shutdown() {
     // Repeat the same owner boundary on the same state/socket paths. This
     // catches stale consumer state and verifies a second process can admit the
     // worker after the first process has drained it.
-    let restarted = Proxy::start(config.clone()).await.unwrap();
+    let restarted = start_proxy(config.clone()).await.unwrap();
     wait_for_path(&config.listeners[0].socket_path).await;
     wait_for_path(&config.readiness_file).await;
     let restarted_readiness: Value =

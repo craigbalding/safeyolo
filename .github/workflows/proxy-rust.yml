@@ -241,6 +241,7 @@ jobs:
       host_component_tests: ${{ steps.changes.outputs.host_component_tests }}
       observations_tests: ${{ steps.changes.outputs.observations_tests }}
       traffic_view_tests: ${{ steps.changes.outputs.traffic_view_tests }}
+      admin_api_tests: ${{ steps.changes.outputs.admin_api_tests }}
       cli_tests: ${{ steps.changes.outputs.cli_tests }}
       host_tests: ${{ steps.changes.outputs.host_tests }}
       host_journey_tests: ${{ steps.changes.outputs.host_journey_tests }}
@@ -2509,6 +2510,12 @@ jobs:
         run: |
           scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-traffic-view --no-deps --all-targets -- -D warnings
           scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-traffic-view
+
+      - name: Test the affected admin API component
+        if: needs.native-changes.outputs.admin_api_tests == 'true'
+        run: |
+          scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-admin-api --no-deps --all-targets -- -D warnings
+          scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-admin-api
 
       - name: Test the affected observations component
         if: needs.native-changes.outputs.observations_tests == 'true'

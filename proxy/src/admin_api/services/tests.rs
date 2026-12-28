@@ -1,8 +1,8 @@
 use super::*;
 use crate::admin_api::{OperatorContext, respond_with_context};
-#[cfg(target_os = "linux")]
-use crate::audit::{Event, Kind, Settings as AuditSettings, Severity, Submission};
 use http_body_util::{BodyExt, Full};
+#[cfg(target_os = "linux")]
+use safeyolo_proxy::audit::{Event, Kind, Settings as AuditSettings, Severity, Submission};
 #[cfg(target_os = "linux")]
 use std::{
     ffi::CString,
@@ -24,9 +24,9 @@ const INITIAL: &str = "version = '2.0'\n# retained comment\n[hosts]\n'*' = {rate
 struct Fixture {
     directory: tempfile::TempDir,
     path: PathBuf,
-    registry: Arc<crate::services::Registry>,
+    registry: Arc<safeyolo_proxy::services::Registry>,
     policy: Arc<Policy>,
-    writer: Arc<crate::audit::Writer>,
+    writer: Arc<safeyolo_proxy::audit::Writer>,
     mutation_owner: crate::admin_api::ServiceMutationOwner,
 }
 impl Fixture {
@@ -50,7 +50,7 @@ impl Fixture {
         .unwrap();
         std::fs::create_dir(directory.path().join("no-builtins")).unwrap();
         let registry = Arc::new(
-            crate::services::Registry::from_directories(
+            safeyolo_proxy::services::Registry::from_directories(
                 &directory.path().join("no-builtins"),
                 &services,
             )
@@ -58,9 +58,9 @@ impl Fixture {
         );
         let policy =
             Policy::from_path_with_registry_at(&path, Some(registry.clone()), 1000.).unwrap();
-        let writer = Arc::new(crate::audit::Writer::new(
+        let writer = Arc::new(safeyolo_proxy::audit::Writer::new(
             directory.path().join("audit.jsonl"),
-            crate::audit::Settings::default(),
+            safeyolo_proxy::audit::Settings::default(),
         ));
         Self {
             writer,
@@ -72,7 +72,7 @@ impl Fixture {
         }
     }
     async fn call(&self, agent: &str, body: &str) -> Result<Outcome, Error> {
-        let tasks = crate::tasks::Registry::default();
+        let tasks = safeyolo_proxy::tasks::Registry::default();
         let request = Request::builder()
             .method("POST")
             .uri(format!("/admin/agents/{agent}/services"))
@@ -123,7 +123,8 @@ impl Fixture {
             .collect()
     }
     fn persisted(&self) -> Value {
-        crate::policy::parse_toml_document(&std::fs::read_to_string(&self.path).unwrap()).unwrap()
+        safeyolo_proxy::policy::parse_toml_document(&std::fs::read_to_string(&self.path).unwrap())
+            .unwrap()
     }
 }
 async fn body(outcome: Outcome) -> Value {
@@ -140,7 +141,7 @@ async fn body(outcome: Outcome) -> Value {
 }
 
 async fn revoke(fixture: &Fixture, agent: &str, service: &str) -> Result<Outcome, Error> {
-    let tasks = crate::tasks::Registry::default();
+    let tasks = safeyolo_proxy::tasks::Registry::default();
     let request = Request::builder()
         .method("DELETE")
         .uri(format!("/admin/agents/{agent}/services/{service}"))
@@ -329,7 +330,7 @@ impl Body for NeverPoll {
 }
 #[tokio::test]
 async fn service_authentication_precedes_body_and_policy_access() {
-    let tasks = crate::tasks::Registry::default();
+    let tasks = safeyolo_proxy::tasks::Registry::default();
     let request = Request::builder()
         .method("POST")
         .uri("/admin/agents/alice/services")
@@ -389,7 +390,7 @@ async fn service_persistence_failure_emits_no_authorization_and_audit_failure_ke
 #[tokio::test]
 async fn service_missing_registry_or_policy_path_never_mutates() {
     let fixture = Fixture::new();
-    let tasks = crate::tasks::Registry::default();
+    let tasks = safeyolo_proxy::tasks::Registry::default();
     for (policy, path, message) in [
         (
             None,
@@ -634,7 +635,7 @@ async fn admitted_service_mutation_distinguishes_queue_full_submission_failure()
     let sink = fixture.directory.path().join("held-audit-fifo");
     let name = CString::new(sink.as_os_str().as_bytes()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-    fixture.writer = Arc::new(crate::audit::Writer::new(
+    fixture.writer = Arc::new(safeyolo_proxy::audit::Writer::new(
         sink.clone(),
         AuditSettings {
             max_queue: 1.into(),

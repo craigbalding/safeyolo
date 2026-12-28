@@ -400,7 +400,7 @@ impl Adoption {
 
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct AdoptionRequest {
+pub struct AdoptionRequest {
     pub operation_id: String,
     pub project: Adoption,
     #[serde(default)]

@@ -4,7 +4,7 @@ include!("../support/credential_http_ghcr.rs");
 async fn repeated_public_pull_reuse_concurrency_replacement_and_restart() {
     for h2 in [false, true] {
         let fixture = Fixture::new(default_policy()).await;
-        let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+        let proxy = start_proxy(fixture.config.clone()).await.unwrap();
         let policy_before = std::fs::read(fixture.config.policy_file.as_ref().unwrap()).unwrap();
         let first = fixture.token(h2).await;
         let second = fixture.token(h2).await;
@@ -82,7 +82,7 @@ async fn repeated_public_pull_reuse_concurrency_replacement_and_restart() {
             })
         }));
         // Restart over the same data/policy retains no token approval or cache.
-        let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+        let proxy = start_proxy(fixture.config.clone()).await.unwrap();
         let auth = format!("Bearer {second}");
         assert_eq!(
             fixture
@@ -112,7 +112,7 @@ async fn learned_tokens_keep_repeated_field_inspection_approvals_and_budgets() {
         let data = fixture.config.data_dir.as_ref().unwrap();
         std::fs::create_dir_all(data).unwrap();
         std::fs::write(data.join("hmac_secret"), KEY).unwrap();
-        let mut proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+        let mut proxy = start_proxy(fixture.config.clone()).await.unwrap();
         let first = fixture.token(h2).await;
         let second = fixture.token(h2).await;
         fixture.response_mode.store(5, Ordering::SeqCst);
@@ -312,7 +312,7 @@ async fn acquisition_origin_scope_authentication_and_redirects_do_not_register()
         let mut policy = default_policy();
         policy["hosts"]["ghcr.io"] = json!({"rules":[{"action":"credential:use","resource":"ghcr.io/*","effect":"allow","condition":{"path_prefix":"/token"}}]});
         let fixture = Fixture::new(policy).await;
-        let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+        let proxy = start_proxy(fixture.config.clone()).await.unwrap();
         let cases = [
             (
                 "ghcr.io",
@@ -442,7 +442,7 @@ async fn acquisition_origin_scope_authentication_and_redirects_do_not_register()
 #[tokio::test]
 async fn learned_token_still_obeys_credential_and_network_denials_after_reload() {
     let fixture = Fixture::new(default_policy()).await;
-    let mut proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+    let mut proxy = start_proxy(fixture.config.clone()).await.unwrap();
     fixture.response_mode.store(5, Ordering::SeqCst);
     let token = fixture.token(false).await;
     let auth = format!("Bearer {token}");
@@ -553,7 +553,7 @@ capabilities:
             Secret::new("private-upstream-account"),
         ))
         .unwrap();
-    let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+    let proxy = start_proxy(fixture.config.clone()).await.unwrap();
     let (status, _) = fixture
         .fetch(
             "ghcr.io",
@@ -593,7 +593,7 @@ async fn unverified_upstream_tls_cannot_register_a_token() {
         unrelated.cert.pem(),
     )
     .unwrap();
-    let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+    let proxy = start_proxy(fixture.config.clone()).await.unwrap();
     assert!(fixture.fetch("ghcr.io", "GET", QUERY, &[], false).await.0 >= 500);
     let auth = format!("Bearer {FIRST}");
     assert_eq!(
@@ -609,7 +609,7 @@ async fn unverified_upstream_tls_cannot_register_a_token() {
 #[tokio::test]
 async fn discovery_token_without_repository_scope_cannot_read_a_repository() {
     let fixture = Fixture::new(default_policy()).await;
-    let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+    let proxy = start_proxy(fixture.config.clone()).await.unwrap();
     assert_eq!(
         fixture
             .fetch(
@@ -646,7 +646,7 @@ async fn h2_empty_data_is_anonymous_but_authentication_trailers_are_not() {
     use hyper::{HeaderMap, body::Frame};
     for authenticated in [false, true] {
         let fixture = Fixture::new(default_policy()).await;
-        let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+        let proxy = start_proxy(fixture.config.clone()).await.unwrap();
         let tls = connect_h2_through_proxy(
             &fixture.config.listeners[0].socket_path,
             "ghcr.io:443",
@@ -707,7 +707,7 @@ async fn h2_delayed_empty_data_keeps_anonymous_issuance_and_trailer_isolation() 
     use hyper::{HeaderMap, body::Frame};
     for authenticated in [false, true] {
         let fixture = Fixture::new(default_policy()).await;
-        let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+        let proxy = start_proxy(fixture.config.clone()).await.unwrap();
         let tls = connect_h2_through_proxy(
             &fixture.config.listeners[0].socket_path,
             "ghcr.io:443",
@@ -784,7 +784,7 @@ async fn live_public_manifest_and_small_blob() {
         .filter(|value| !value.is_empty());
     let event_log = config.audit_log_path.as_ref().unwrap().clone();
     let audit_path = config.audit_log_path.clone().unwrap();
-    let proxy = Proxy::start(config).await.unwrap();
+    let proxy = start_proxy(config).await.unwrap();
     let repository = "craigbalding/safeyolo-guest";
     let token_path = format!("/token?service=ghcr.io&scope=repository:{repository}:pull");
     let mut previous = None::<Secret>;

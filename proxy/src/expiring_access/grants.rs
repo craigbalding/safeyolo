@@ -82,7 +82,7 @@ fn grants(
     })
 }
 
-pub(crate) fn policy_grants(
+pub fn policy_grants(
     runtime: &Runtime,
     policy: &Policy,
     agent: Option<&str>,
@@ -110,7 +110,7 @@ pub(crate) fn policy_grants(
         .collect()
 }
 
-pub(crate) fn extend_policy_grant(
+pub fn extend_policy_grant(
     state: &RuntimeState,
     request: &Extend,
 ) -> std::result::Result<Extension, crate::Error> {

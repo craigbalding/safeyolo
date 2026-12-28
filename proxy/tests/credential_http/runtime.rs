@@ -86,7 +86,7 @@ async fn native_guard_allowed_h1_forwarding_preserves_headers_and_body_bytes() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let ready = Arc::new(Notify::new());
     let origin_task = tokio::spawn(full_origin(listener, seen.clone(), ready.clone()));
-    let proxy = Proxy::start(config(&directory, &policy_path, &socket, true))
+    let proxy = start_proxy(config(&directory, &policy_path, &socket, true))
         .await
         .unwrap();
 
@@ -181,7 +181,7 @@ async fn native_guard_parser_boundary_preserves_signed_target_duplicates_and_bod
     let seen = Arc::new(Mutex::new(Vec::new()));
     let ready = Arc::new(Notify::new());
     let origin_task = tokio::spawn(full_origin(listener, seen.clone(), ready.clone()));
-    let proxy = Proxy::start(config(&directory, &policy_path, &socket, false))
+    let proxy = start_proxy(config(&directory, &policy_path, &socket, false))
         .await
         .unwrap();
 
@@ -290,7 +290,7 @@ async fn native_guard_classifies_unknown_bearers_and_keeps_other_headers_uninspe
     let seen = Arc::new(Mutex::new(Vec::new()));
     let ready = Arc::new(Notify::new());
     let origin_task = tokio::spawn(origin(listener, seen.clone(), ready.clone()));
-    let mut proxy = Proxy::start(config(&directory, &policy_path, &socket, true))
+    let mut proxy = start_proxy(config(&directory, &policy_path, &socket, true))
         .await
         .unwrap();
 
@@ -473,7 +473,7 @@ async fn native_guard_concurrent_identities_retain_approval_scope_and_audit_owne
     for listener in &mut configuration.listeners {
         listener.source_id = Some("192.0.2.10".into());
     }
-    let proxy = Proxy::start(configuration).await.unwrap();
+    let proxy = start_proxy(configuration).await.unwrap();
 
     let alice_stream = UnixStream::connect(&socket).await.unwrap();
     let (mut alice_sender, alice_connection) =
@@ -626,7 +626,7 @@ async fn native_guard_live_budget_counts_credential_and_network_charges() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let ready = Arc::new(Notify::new());
     let origin_task = tokio::spawn(origin(listener, seen.clone(), ready.clone()));
-    let proxy = Proxy::start(config(&directory, &policy_path, &socket, true))
+    let proxy = start_proxy(config(&directory, &policy_path, &socket, true))
         .await
         .unwrap();
     let stream = UnixStream::connect(&socket).await.unwrap();
@@ -729,7 +729,7 @@ async fn native_parser_to_guard_invalid_utf8_keeps_known_and_unknown_bearers() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let ready = Arc::new(Notify::new());
     let origin_task = tokio::spawn(origin(listener, seen.clone(), ready.clone()));
-    let proxy = Proxy::start(config(&directory, &policy_path, &socket, true))
+    let proxy = start_proxy(config(&directory, &policy_path, &socket, true))
         .await
         .unwrap();
 
@@ -788,7 +788,7 @@ async fn native_pattern_scanner_http_request_and_response_boundaries() {
         block_websocket_request: false,
         block_websocket_response: false,
     });
-    let proxy = Proxy::start(proxy_config.clone()).await.unwrap();
+    let proxy = start_proxy(proxy_config.clone()).await.unwrap();
     let matching_request = format!(
         "POST http://127.0.0.1:{origin_port}/scan HTTP/1.1\r\nHost: 127.0.0.1:{origin_port}\r\nContent-Type: text/plain\r\nContent-Length: 6\r\nConnection: close\r\n\r\nSECRET"
     );
@@ -891,7 +891,7 @@ async fn native_pattern_scanner_url_block_without_body_keeps_local_response() {
         block_websocket_request: false,
         block_websocket_response: false,
     });
-    let proxy = Proxy::start(proxy_config).await.unwrap();
+    let proxy = start_proxy(proxy_config).await.unwrap();
 
     let url_request = format!(
         "GET http://127.0.0.1:{origin_port}/clean?key=SYNTHETIC-SECRET-621 HTTP/1.1\r\nHost: 127.0.0.1:{origin_port}\r\nConnection: close\r\n\r\n"
@@ -1056,7 +1056,7 @@ async fn native_pattern_scanner_decodes_gzip_request_and_response_on_real_h1() {
         block_websocket_request: false,
         block_websocket_response: false,
     });
-    let proxy = Proxy::start(proxy_config).await.unwrap();
+    let proxy = start_proxy(proxy_config).await.unwrap();
 
     let blocked_body = gzip_bytes(b"request-SECRET");
     let blocked_request = format!(
@@ -1183,7 +1183,7 @@ async fn native_pattern_scanner_rejects_unsupported_request_encoding_before_orig
         block_websocket_request: false,
         block_websocket_response: false,
     });
-    let proxy = Proxy::start(proxy_config).await.unwrap();
+    let proxy = start_proxy(proxy_config).await.unwrap();
 
     let body = b"request-secret-canary";
     let mut request = format!(
@@ -1319,7 +1319,7 @@ async fn native_pattern_scanner_rejects_unsupported_response_encoding_after_cred
         block_websocket_request: false,
         block_websocket_response: false,
     });
-    let proxy = Proxy::start(proxy_config).await.unwrap();
+    let proxy = start_proxy(proxy_config).await.unwrap();
 
     let request = format!(
         "GET http://127.0.0.1:{origin_port}/unsupported-response HTTP/1.1\r\nHost: 127.0.0.1:{origin_port}\r\nAuthorization: Bearer key-unsupported\r\nConnection: close\r\n\r\n"
@@ -1529,7 +1529,7 @@ async fn native_pattern_scanner_rejects_unsupported_request_encoding_on_real_h2(
         block_websocket_request: false,
         block_websocket_response: false,
     });
-    let proxy = Proxy::start(proxy_config).await.unwrap();
+    let proxy = start_proxy(proxy_config).await.unwrap();
     let tls_stream =
         connect_h2_through_proxy(&socket, &authority, logical_host, tls.proxy_ca).await;
     let (mut sender, connection) =
@@ -1703,7 +1703,7 @@ async fn native_http_client_disconnect_cancels_scan_without_late_publication() {
         block_websocket_request: false,
         block_websocket_response: false,
     });
-    let proxy = Proxy::start(proxy_config).await.unwrap();
+    let proxy = start_proxy(proxy_config).await.unwrap();
     let mut peer = UnixStream::connect(&socket).await.unwrap();
     let body = vec![b'a'; 4096];
     let head = format!(
@@ -1793,7 +1793,7 @@ async fn native_guard_precedes_observation_failure_and_reserved_api_stays_local(
         block_websocket_request: false,
         block_websocket_response: false,
     });
-    let proxy = Proxy::start(proxy_config).await.unwrap();
+    let proxy = start_proxy(proxy_config).await.unwrap();
 
     // The invalid gzip is an observation failure after the request header has
     // already crossed the credential guard.  The guard must publish its
@@ -1911,7 +1911,7 @@ async fn native_guard_invalid_utf8_h1_warn_block_and_origin_bytes() {
     let ready = Arc::new(Notify::new());
     let origin_task = tokio::spawn(origin(listener, seen.clone(), ready.clone()));
     let proxy_config = config(&directory, &policy_path, &socket, false);
-    let mut proxy = Proxy::start(proxy_config.clone()).await.unwrap();
+    let mut proxy = start_proxy(proxy_config.clone()).await.unwrap();
     let matching = invalid_h1_request(origin_port, "invalid-match", 0xff);
     let warned = raw_round_trip(&socket, &matching).await;
     assert!(warned.starts_with(b"HTTP/1.1 200"), "{warned:?}");
@@ -2088,7 +2088,7 @@ async fn native_guard_invalid_utf8_h2_warn_block_and_origin_bytes() {
         block_websocket_request: false,
         block_websocket_response: false,
     });
-    let proxy = Proxy::start(proxy_config.clone()).await.unwrap();
+    let proxy = start_proxy(proxy_config.clone()).await.unwrap();
     let mut upstream = UnixStream::connect(&socket).await.unwrap();
     upstream
         .write_all(format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\n\r\n").as_bytes())
@@ -2347,7 +2347,7 @@ async fn native_guard_allows_origin_bytes_blocks_forbidden_host_and_reuses_h1() 
     let seen = Arc::new(Mutex::new(Vec::new()));
     let ready = Arc::new(Notify::new());
     let origin_task = tokio::spawn(origin(listener, seen.clone(), ready.clone()));
-    let mut proxy = Proxy::start(config(&directory, &policy_path, &socket, true))
+    let mut proxy = start_proxy(config(&directory, &policy_path, &socket, true))
         .await
         .unwrap();
 
@@ -2635,7 +2635,7 @@ async fn native_guard_allowed_then_forbidden_live_receiver_no_bytes() {
         allowed_seen.clone(),
         allowed_ready.clone(),
     ));
-    let proxy = Proxy::start(config(&directory, &policy_path, &socket, true))
+    let proxy = start_proxy(config(&directory, &policy_path, &socket, true))
         .await
         .unwrap();
 
@@ -2756,7 +2756,7 @@ async fn native_guard_reused_h1_decisions_keep_counter_and_identity() {
         allowed_seen.clone(),
         allowed_ready.clone(),
     ));
-    let proxy = Proxy::start(config(&directory, &policy_path, &socket, true))
+    let proxy = start_proxy(config(&directory, &policy_path, &socket, true))
         .await
         .unwrap();
     let stream = UnixStream::connect(&socket).await.unwrap();
@@ -2926,7 +2926,7 @@ async fn native_guard_header_match_blocks_streaming_chunked_upload_before_live_r
         receiver_ready.clone(),
     ));
     receiver_ready.notified().await;
-    let proxy = Proxy::start(config(&directory, &policy_path, &socket, true))
+    let proxy = start_proxy(config(&directory, &policy_path, &socket, true))
         .await
         .unwrap();
 
@@ -3016,7 +3016,7 @@ async fn native_guard_warn_mode_delivers_and_reports_trace_audit_and_stats() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let ready = Arc::new(Notify::new());
     let origin_task = tokio::spawn(origin(listener, seen.clone(), ready.clone()));
-    let proxy = Proxy::start(config(&directory, &policy_path, &socket, false))
+    let proxy = start_proxy(config(&directory, &policy_path, &socket, false))
         .await
         .unwrap();
 
@@ -3102,7 +3102,7 @@ async fn native_guard_hmac_exception_survives_reload_and_rejects_other_credentia
     let seen = Arc::new(Mutex::new(Vec::new()));
     let ready = Arc::new(Notify::new());
     let origin_task = tokio::spawn(origin(listener, seen.clone(), ready.clone()));
-    let mut proxy = Proxy::start(config(&directory, &policy_path, &socket, true))
+    let mut proxy = start_proxy(config(&directory, &policy_path, &socket, true))
         .await
         .unwrap();
     let stream = UnixStream::connect(&socket).await.unwrap();
@@ -3230,7 +3230,7 @@ async fn native_guard_policy_disabled_domain_and_client_bypasses_forward() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let ready = Arc::new(Notify::new());
     let origin_task = tokio::spawn(origin(listener, seen.clone(), ready.clone()));
-    let mut proxy = Proxy::start(config(&directory, &policy_path, &socket, true))
+    let mut proxy = start_proxy(config(&directory, &policy_path, &socket, true))
         .await
         .unwrap();
     let stream = UnixStream::connect(&socket).await.unwrap();

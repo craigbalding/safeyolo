@@ -8,7 +8,7 @@ pub(crate) const INSTANCE_NOTICES: i64 = 20;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Delivery {
+pub struct Delivery {
     pub(crate) status: String,
     pub(crate) attempted_at: i64,
 }
@@ -160,7 +160,7 @@ fn claim_delivery(
     Ok((admitted, status))
 }
 
-pub(crate) fn event(record: &Record, recipient: &str) -> Event {
+pub fn event(record: &Record, recipient: &str) -> Event {
     let mut event = Event::new(
         "security.approval_attention",
         crate::audit::Kind::Security,

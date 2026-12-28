@@ -3,8 +3,9 @@
 #[path = "support/coord_binary.rs"]
 mod coord_binary;
 use coord_binary::coord_binary;
+use safeyolo_admin_api::start_proxy;
 
-use safeyolo_proxy::{Proxy, coord_rooms, coord_tools::Client, native_config};
+use safeyolo_proxy::{coord_rooms, coord_tools::Client, native_config};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -427,7 +428,7 @@ responses=['DONE','BLOCKED','FAILED']
     };
     // Room creation and grants already have immutable outcomes and audit rows.
     let initial = counts();
-    let proxy = Proxy::start(native_config::read(&root.join("config.toml")).unwrap())
+    let proxy = start_proxy(native_config::read(&root.join("config.toml")).unwrap())
         .await
         .unwrap();
     let client = |name: &str| Client {
@@ -1467,10 +1468,10 @@ async fn explicit_listener_ports_isolate_instances_and_refuse_conflicts() {
     assert_ne!(a_room["room_id"], b_room["room_id"]);
     coord_json(&a, &["grant", "shared", "alice"]).await;
     coord_json(&b, &["grant", "shared", "alice"]).await;
-    let a_proxy = Proxy::start(native_config::read(&a.join("config.toml")).unwrap())
+    let a_proxy = start_proxy(native_config::read(&a.join("config.toml")).unwrap())
         .await
         .unwrap();
-    let b_proxy = Proxy::start(native_config::read(&b.join("config.toml")).unwrap())
+    let b_proxy = start_proxy(native_config::read(&b.join("config.toml")).unwrap())
         .await
         .unwrap();
     let client = |root: &Path| Client {
@@ -2091,7 +2092,7 @@ async fn send_receipt_identifies_each_recipient_request() {
         socket: Some(root.join("carol.sock")),
         ..alice.clone()
     };
-    let proxy = Proxy::start(native_config::read(&root.join("config.toml")).unwrap())
+    let proxy = start_proxy(native_config::read(&root.join("config.toml")).unwrap())
         .await
         .unwrap();
     let mut cursor = 0;
@@ -2287,7 +2288,7 @@ async fn fresh_rooms_restart_authorization_mcp_and_nats_failure() {
         token_file: root.join("data/agent_token"),
         home: None,
     };
-    let proxy = Proxy::start(native_config::read(&config_path).unwrap())
+    let proxy = start_proxy(native_config::read(&config_path).unwrap())
         .await
         .unwrap();
     let alice_join = alice
@@ -2403,7 +2404,7 @@ async fn fresh_rooms_restart_authorization_mcp_and_nats_failure() {
     coord_rooms::start(root, Some(&binary), None, None)
         .await
         .unwrap();
-    let proxy = Proxy::start(native_config::read(&config_path).unwrap())
+    let proxy = start_proxy(native_config::read(&config_path).unwrap())
         .await
         .unwrap();
     let joined = alice

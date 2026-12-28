@@ -12,9 +12,9 @@ use super::{Error, Json, Outcome, ParsedBody, ServiceAudit, read_json, response}
 pub(super) async fn respond<B: Body<Data = Bytes>>(
     request: Request<B>,
     path: &str,
-    policy: Option<&crate::policy::Policy>,
+    policy: Option<&safeyolo_proxy::policy::Policy>,
     audit: Option<&ServiceAudit<'_>>,
-    state: Option<&crate::RuntimeState>,
+    state: Option<&safeyolo_proxy::RuntimeState>,
 ) -> Result<Outcome, Error> {
     let Some(audit) = audit else {
         return Ok(response(
@@ -74,7 +74,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
                 "Gateway grant revoked",
                 None,
                 json!({"client_ip":client_ip,"grant_id":grant_id}),
-                crate::audit::Decision::Allow,
+                safeyolo_proxy::audit::Decision::Allow,
             )?;
             Ok(response(
                 StatusCode::OK,
@@ -115,7 +115,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         };
         let default_lifetime = Value::String("once".into());
         let lifetime = fields.get("lifetime").unwrap_or(&default_lifetime);
-        let scope = match crate::grants::GrantScope::from_admin_lifetime(lifetime) {
+        let scope = match safeyolo_proxy::grants::GrantScope::from_admin_lifetime(lifetime) {
             Ok(scope) => scope,
             Err(_) => {
                 return Ok(response(
@@ -135,7 +135,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         return run_mutation(owner, move || {
             let addition = store
                 .add_grant(
-                    crate::grants::GrantRequest {
+                    safeyolo_proxy::grants::GrantRequest {
                         agent: agent.clone(),
                         service: service.clone(),
                         method: request_method.clone(),
@@ -161,7 +161,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
                     "path":scope_path,
                     "scope":addition.grant.scope,
                 }),
-                crate::audit::Decision::Allow,
+                safeyolo_proxy::audit::Decision::Allow,
             )?;
             Ok(response(
                 StatusCode::OK,
@@ -212,7 +212,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
                 ));
             }
         };
-        let binding = crate::contracts::ContractBinding {
+        let binding = safeyolo_proxy::contracts::ContractBinding {
             binding_id: String::new(),
             agent: agent.to_owned(),
             service: service.to_owned(),
@@ -222,8 +222,8 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
             grantable_operations: operations,
         };
         let Some(registry) = policy
-            .and_then(crate::policy::Policy::gateway)
-            .and_then(crate::services::GatewaySnapshot::registry)
+            .and_then(safeyolo_proxy::policy::Policy::gateway)
+            .and_then(safeyolo_proxy::services::GatewaySnapshot::registry)
         else {
             return Ok(response(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -280,7 +280,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
                     "template":addition.binding.binding.template,
                     "binding_fields":binding_fields,
                 }),
-                crate::audit::Decision::Allow,
+                safeyolo_proxy::audit::Decision::Allow,
             )?;
             Ok(response(
                 StatusCode::OK,
@@ -296,15 +296,16 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
 }
 
 fn activation<'a>(
-    state: Option<&'a crate::RuntimeState>,
+    state: Option<&'a safeyolo_proxy::RuntimeState>,
     path: &std::path::Path,
 ) -> impl FnMut(
     &str,
-    crate::approvals::PolicyActivation,
-    Option<crate::grants::PublishedGrants>,
+    safeyolo_proxy::approvals::PolicyActivation,
+    Option<safeyolo_proxy::grants::PublishedGrants>,
 ) -> Result<(), String>
 + 'a {
-    let mut activate = state.map(|state| crate::native_policy_activation(state, path.to_owned()));
+    let mut activate =
+        state.map(|state| safeyolo_proxy::native_policy_activation(state, path.to_owned()));
     move |source, activation, view| match activate.as_mut() {
         Some(activate) => activate(source, activation, view),
         None => Ok(()),
@@ -337,23 +338,23 @@ async fn run_mutation(
 }
 
 fn emit_writer(
-    writer: &crate::audit::Writer,
+    writer: &safeyolo_proxy::audit::Writer,
     name: &str,
     summary: &str,
     agent: Option<&str>,
     details: Value,
-    decision: crate::audit::Decision,
+    decision: safeyolo_proxy::audit::Decision,
 ) -> Result<(), Error> {
-    let mut event = crate::audit::Event::new(
+    let mut event = safeyolo_proxy::audit::Event::new(
         name,
-        crate::audit::Kind::Admin,
-        crate::audit::Severity::Medium,
+        safeyolo_proxy::audit::Kind::Admin,
+        safeyolo_proxy::audit::Severity::Medium,
         summary,
     );
     event.addon = Some("admin-api".into());
     event.decision = Some(decision);
     event.agent = agent.map(str::to_owned);
-    event.details = crate::circuits::CircuitValue::from(details);
+    event.details = safeyolo_proxy::circuits::CircuitValue::from(details);
     writer
         .emit(event)
         .map(|_| ())
@@ -366,14 +367,16 @@ mod tests {
     use http_body_util::{BodyExt, Full};
     use std::sync::Arc;
 
-    fn binding_policy() -> crate::policy::Policy {
+    fn binding_policy() -> safeyolo_proxy::policy::Policy {
         let source = "schema_version: 1\nname: mail\ncapabilities:\n  send:\n    routes: []\n    contract:\n      template: mail.v1\n      operations:\n        - name: send\n          request: {method: POST, path: /v1/send}\n      enforcement: {request_shape: enforced}\n";
-        let registry =
-            crate::services::Registry::from_sources(&[("mail.yaml".into(), source.into())], &[])
-                .unwrap();
-        crate::policy::Policy::parse_with_registry_at(
+        let registry = safeyolo_proxy::services::Registry::from_sources(
+            &[("mail.yaml".into(), source.into())],
+            &[],
+        )
+        .unwrap();
+        safeyolo_proxy::policy::Policy::parse_with_registry_at(
             "[hosts]\n[agents.alice]\n",
-            crate::policy::Format::Toml,
+            safeyolo_proxy::policy::Format::Toml,
             Some(Arc::new(registry)),
             1000.,
         )
@@ -381,8 +384,8 @@ mod tests {
     }
 
     async fn call(
-        store: &crate::grants::Store,
-        writer: &Arc<crate::audit::Writer>,
+        store: &safeyolo_proxy::grants::Store,
+        writer: &Arc<safeyolo_proxy::audit::Writer>,
         owner: &crate::admin_api::ServiceMutationOwner,
         path: &str,
         method: Method,
@@ -420,10 +423,11 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let policy = directory.path().join("policy.toml");
         std::fs::write(&policy, "[agents.alice]\n").unwrap();
-        let store = crate::grants::Store::open(&policy, time::OffsetDateTime::now_utc()).unwrap();
-        let writer = Arc::new(crate::audit::Writer::new(
+        let store =
+            safeyolo_proxy::grants::Store::open(&policy, time::OffsetDateTime::now_utc()).unwrap();
+        let writer = Arc::new(safeyolo_proxy::audit::Writer::new(
             directory.path().join("audit.jsonl"),
-            crate::audit::Settings::default(),
+            safeyolo_proxy::audit::Settings::default(),
         ));
         let owner = crate::admin_api::ServiceMutationOwner::default();
 
@@ -533,10 +537,11 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let policy = directory.path().join("policy.toml");
         std::fs::write(&policy, "[agents.alice]\n").unwrap();
-        let store = crate::grants::Store::open(&policy, time::OffsetDateTime::now_utc()).unwrap();
-        let writer = Arc::new(crate::audit::Writer::new(
+        let store =
+            safeyolo_proxy::grants::Store::open(&policy, time::OffsetDateTime::now_utc()).unwrap();
+        let writer = Arc::new(safeyolo_proxy::audit::Writer::new(
             directory.path().join("audit.jsonl"),
-            crate::audit::Settings::default(),
+            safeyolo_proxy::audit::Settings::default(),
         ));
         let owner = crate::admin_api::ServiceMutationOwner::default();
         let (status, body) = call(
@@ -564,10 +569,11 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let policy = directory.path().join("policy.toml");
         std::fs::write(&policy, "[agents.alice]\n").unwrap();
-        let store = crate::grants::Store::open(&policy, time::OffsetDateTime::now_utc()).unwrap();
-        let writer = Arc::new(crate::audit::Writer::new(
+        let store =
+            safeyolo_proxy::grants::Store::open(&policy, time::OffsetDateTime::now_utc()).unwrap();
+        let writer = Arc::new(safeyolo_proxy::audit::Writer::new(
             directory.path().join("audit.jsonl"),
-            crate::audit::Settings::default(),
+            safeyolo_proxy::audit::Settings::default(),
         ));
         let owner = crate::admin_api::ServiceMutationOwner::default();
 
@@ -709,11 +715,12 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let policy = directory.path().join("policy.toml");
         std::fs::write(&policy, "[agents.alice]\n").unwrap();
-        let store =
-            Arc::new(crate::grants::Store::open(&policy, time::OffsetDateTime::now_utc()).unwrap());
-        let writer = Arc::new(crate::audit::Writer::new(
+        let store = Arc::new(
+            safeyolo_proxy::grants::Store::open(&policy, time::OffsetDateTime::now_utc()).unwrap(),
+        );
+        let writer = Arc::new(safeyolo_proxy::audit::Writer::new(
             directory.path().join("audit.jsonl"),
-            crate::audit::Settings::default(),
+            safeyolo_proxy::audit::Settings::default(),
         ));
         let owner = crate::admin_api::ServiceMutationOwner::default();
         let lock = std::fs::OpenOptions::new()
@@ -773,10 +780,11 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let policy = directory.path().join("policy.toml");
         std::fs::write(&policy, "[agents.alice]\n").unwrap();
-        let store = crate::grants::Store::open(&policy, time::OffsetDateTime::now_utc()).unwrap();
-        let writer = Arc::new(crate::audit::Writer::new(
+        let store =
+            safeyolo_proxy::grants::Store::open(&policy, time::OffsetDateTime::now_utc()).unwrap();
+        let writer = Arc::new(safeyolo_proxy::audit::Writer::new(
             directory.path().join("audit.jsonl"),
-            crate::audit::Settings::default(),
+            safeyolo_proxy::audit::Settings::default(),
         ));
         let owner = crate::admin_api::ServiceMutationOwner::default();
         let body = r#"{"agent":"alice","service":"mail","method":"POST","path":"/v1/send"}"#;

@@ -1,4 +1,5 @@
 use super::*;
+use safeyolo_admin_api::start_proxy;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 fn instance() -> tempfile::TempDir {
@@ -123,7 +124,7 @@ async fn owned_json_requires_real_native_approval_and_cleanup_preserves_peer() {
         listeners.push(listener);
         source["listeners"] = Item::ArrayOfTables(listeners);
         fs::write(root.path().join("config.toml"), source.to_string()).unwrap();
-        let mut proxy = safeyolo_proxy::Proxy::start(
+        let mut proxy = start_proxy(
             safeyolo_proxy::native_config::read(&root.path().join("config.toml")).unwrap(),
         )
         .await

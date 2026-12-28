@@ -1,5 +1,6 @@
 //! Real native HTTP/MCP boundaries; canned responses vary only the failure.
 use super::*;
+use safeyolo_admin_api::start_proxy;
 use std::sync::{Arc, Mutex};
 
 const ORIGINAL: &str = "req-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -470,7 +471,7 @@ async fn real_agent_api_refusal_uses_its_existing_scoped_audit_reader() {
     )
     .unwrap();
     // This disposable instance has no Coord backend. Production is untouched.
-    let proxy = Proxy::start(native_config::read(&root.join("config.toml")).unwrap())
+    let proxy = start_proxy(native_config::read(&root.join("config.toml")).unwrap())
         .await
         .unwrap();
     let result = mcp(root, &root.join("alice.sock"), "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"read_room\",\"arguments\":{\"room_name\":\"shared\"}}}\n").await;

@@ -1,6 +1,7 @@
 //! The accepted owned model-binding setup, exercised through the actual CLI.
 
 use super::*;
+use safeyolo_admin_api::start_proxy;
 use safeyolo_proxy::credentials::{Credential, Secret, Vault};
 use std::sync::Arc;
 use tokio::io::AsyncRead;
@@ -174,7 +175,7 @@ async fn native_correlation(supervised: bool) {
     if supervised {
         bindings.push(super::sandbox_runs::recorded_binding(root.path()));
     }
-    let proxy = Proxy::start(config).await.unwrap();
+    let proxy = start_proxy(config).await.unwrap();
     let mut stale: Option<(UnixStream, String)> = None;
     let mut stale_connection = String::new();
     for round in 0..rounds {
