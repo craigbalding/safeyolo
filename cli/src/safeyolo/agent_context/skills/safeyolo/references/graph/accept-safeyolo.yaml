@@ -278,9 +278,9 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: cfa0a6927f74fbcbc854c695d0adce8d627ea2319a5500e395c8d4814d204a25
+          sha256: 356a7e07d28057e6a7dfb9a68aaa0365536d81180be74310ddba19324bad406a
         - path: proxy/Cargo.lock
-          sha256: 77c2333a7b07330a9c4248deabb64b6988c8947f69201bf009b23103a766fb2f
+          sha256: b535c73e8f658dbe99477fe01b3917f13db24f00d1fef24d06e46d0e87afdc30
         - path: proxy/src/lib.rs
           sha256: 7ed11fa02ef161f6369245354273f2d939a9f633d1c4578445857719787b9a30
         - path: proxy/src/bin/safeyolo.rs
@@ -387,9 +387,9 @@ nodes:
         - path: tests/blackbox/host/job_network.py
           sha256: 4bd279712e00d68e8addc0dd2a1321b8eb39decd94a1835c8de918d2a855d209
         - path: proxy/Cargo.toml
-          sha256: cfa0a6927f74fbcbc854c695d0adce8d627ea2319a5500e395c8d4814d204a25
+          sha256: 356a7e07d28057e6a7dfb9a68aaa0365536d81180be74310ddba19324bad406a
         - path: proxy/Cargo.lock
-          sha256: 77c2333a7b07330a9c4248deabb64b6988c8947f69201bf009b23103a766fb2f
+          sha256: b535c73e8f658dbe99477fe01b3917f13db24f00d1fef24d06e46d0e87afdc30
         - path: proxy/src/lib.rs
           sha256: 7ed11fa02ef161f6369245354273f2d939a9f633d1c4578445857719787b9a30
         - path: proxy/src/bin/safeyolo.rs

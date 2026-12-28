@@ -4107,6 +4107,9 @@ Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI
 Selection: ignored by default.
 
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::native_wire_acquisition_excludes_unrelated_and_live_export_transports -- --exact --ignored`](../proxy/src/packet_capture/tests.rs) — `#[ignore = "requires native packet access and SAFEYOLO_WIRE_INTERFACE/SAFEYOLO_WIRE_PROOF_DIR"]`
+Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client](../.github/workflows/proxy-rust.yml) (conditional CI); [coord-client-macos](../.github/workflows/proxy-rust.yml) (conditional CI); [focused-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual); [macos-pr-runtime-tests](../.github/workflows/proxy-rust.yml) (conditional CI).
+
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib packet_capture::tests::current_encoder_observation_and_both_loss_forms_reach_the_audit_consumer -- --exact`](../proxy/src/packet_capture/tests.rs)
 
 <a id="witness-proxy-src-observations-observations-tests-rs"></a>
 ### [`proxy/src/observations/observations/tests.rs`](../proxy/src/observations/observations/tests.rs)

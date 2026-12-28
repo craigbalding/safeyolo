@@ -1,6 +1,7 @@
 use super::*;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
+    net::UnixStream,
     time::{Duration, timeout},
 };
 

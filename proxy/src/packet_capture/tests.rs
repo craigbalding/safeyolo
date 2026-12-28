@@ -72,7 +72,6 @@ fn metadata(frame: &[u8]) -> Value {
 fn session(bytes: &[u8]) -> Value {
     metadata(packets(bytes)[0].1)["session"].clone()
 }
-#[cfg(target_os = "linux")]
 pub(super) fn encode_session() -> crate::observations::Session {
     crate::observations::Session {
         instance_id: "instance".into(),
@@ -1662,4 +1661,86 @@ async fn native_wire_acquisition_excludes_unrelated_and_live_export_transports()
         format.precision_ns,
         root.display()
     );
+}
+
+#[test]
+fn current_encoder_observation_and_both_loss_forms_reach_the_audit_consumer() {
+    use crate::{
+        audit::pivot::{Query, capture},
+        observations::{Gap, LossReason},
+    };
+    use serde_json::json;
+
+    let session = encode_session();
+    let bus = ObservationBus::new(
+        "instance".into(),
+        "runtime".into(),
+        Limits::default(),
+        Arc::default(),
+    );
+    let mut observation = crate::observations::tests::sample(&bus);
+    observation.timestamp.wall_unix_ns = 1_234_567_890;
+    observation.timestamp.monotonic_ns = 123;
+    observation.id.sequence = 1;
+    let metadata = serde_json::to_value(&observation).unwrap();
+    let mut attribution = metadata["attribution"].clone();
+    attribution["attribution_status"] = attribution
+        .as_object_mut()
+        .unwrap()
+        .remove("status")
+        .unwrap();
+    let mut pivot = json!({"records":[{"line":3,"record":{"agent":observation.agent,
+        "event":"network.connection","details":{"connection_id":observation.connection_id,
+        "attribution":attribution}}}]});
+    let mut bytes = compat::session(&session, "file", 65536).unwrap();
+    bytes.extend(
+        compat::encode(&Record::Observation(Box::new(observation.clone())), 65536).unwrap(),
+    );
+    bytes.extend(
+        compat::encode(
+            &Record::Gap(Gap {
+                instance_id: session.instance_id.clone(),
+                runtime_id: session.runtime_id.clone(),
+                first_sequence: 2,
+                last_sequence: 3,
+                count: 2,
+                reason: LossReason::ConsumerAdmissionUnavailable,
+            }),
+            65536,
+        )
+        .unwrap(),
+    );
+    bytes.extend(compat::loss(&session, "file", 4, 5, "encoder_admission_unavailable").unwrap());
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("capture.pcap");
+    std::fs::write(&path, bytes).unwrap();
+    let query = Query {
+        instance: &session.instance_id,
+        runtime: &session.runtime_id,
+        kind: "connection",
+        id: &observation.connection_id,
+        agent: None,
+        sandbox_run: None,
+        lines: 100,
+    };
+    let result = capture::read(&path, &mut pivot, &query);
+    assert_eq!(result["status"], "partial", "{result}");
+    assert_eq!(result["scan"]["read_to_eof"], true, "{result}");
+    assert_eq!(
+        result["observations"].as_array().unwrap().len(),
+        1,
+        "{result}"
+    );
+    let loss = result["loss"].as_array().unwrap();
+    assert_eq!(loss.len(), 2);
+    assert_eq!(loss[0]["kind"], "canonical_gap");
+    assert_eq!(loss[1]["kind"], "sink_gap");
+    assert!(loss.iter().all(|gap| gap["scope"] == "runtime"
+        && gap["connection_request_attribution"] == "unavailable"
+        && gap["count"] == 2));
+    let mut conflicting = pivot;
+    conflicting["records"][0]["conflicting"] = json!(true);
+    let refused = capture::read(&path, &mut conflicting, &query);
+    assert_eq!(refused["status"], "unavailable");
+    assert!(refused["observations"].as_array().unwrap().is_empty());
 }
