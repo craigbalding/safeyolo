@@ -7,4 +7,4 @@ if [ ! -x "$linkers/ld.lld" ]; then
     printf 'Bundled Rust linker is unavailable: %s/ld.lld\n' "$linkers" >&2
     exit 1
 fi
-exec cc -fuse-ld=lld "-B$linkers" "$@"
+exec gcc -fuse-ld=lld "-B$linkers" "$@"

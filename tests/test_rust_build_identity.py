@@ -34,7 +34,7 @@ def test_arm64_linker_uses_active_toolchain_and_preserves_arguments(tmp_path, wo
     rustc = commands / "selected-rustc"
     rustc.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$RUSTC_CALLS"\nprintf "%s\\n" "$TARGET_LIBDIR"\n')
     rustc.chmod(0o755)
-    driver = commands / "cc"
+    driver = commands / "gcc"
     driver.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$DRIVER_CALLS"\nexit "$DRIVER_STATUS"\n')
     driver.chmod(0o755)
     root_config = tomllib.loads((REPO / ".cargo/config.toml").read_text())
@@ -63,7 +63,7 @@ def test_arm64_linker_reports_missing_toolchain_without_system_linker_fallback(t
     rustc = tmp_path / "rustc"
     rustc.write_text('#!/bin/sh\nprintf "%s\\n" "$TARGET_LIBDIR"\nexit "$RUSTC_STATUS"\n')
     rustc.chmod(0o755)
-    driver = tmp_path / "cc"
+    driver = tmp_path / "gcc"
     driver.write_text('#!/bin/sh\nprintf "unexpected compiler invocation\\n" > "$DRIVER_CALLS"\n')
     driver.chmod(0o755)
     result = subprocess.run([str(REPO / "proxy/tools/link-aarch64-linux-gnu.sh")], capture_output=True, text=True,
