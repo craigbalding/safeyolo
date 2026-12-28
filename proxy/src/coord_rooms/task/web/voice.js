@@ -6,6 +6,7 @@ const pttWrap = byId("ptt-wrap");
 const audio = byId("audio");
 const autoSpeakToggle = byId("auto-speak");
 const reviewDraftToggle = byId("review-draft");
+const rawMicToggle = byId("raw-mic");
 const voiceModeSelect = byId("voice-mode");
 const stopVoiceBtn = byId("stop-voice");
 const muteVoiceBtn = byId("mute-voice");
@@ -39,6 +40,7 @@ function loadVoicePrefs() {
         const saved = JSON.parse(localStorage.getItem("safeyolo.coord.voice_prefs") || "{}");
         if (typeof saved.autoSpeak === "boolean") autoSpeakToggle.checked = saved.autoSpeak;
         if (typeof saved.reviewDraft === "boolean") reviewDraftToggle.checked = saved.reviewDraft;
+        if (typeof saved.rawMic === "boolean" && rawMicToggle) rawMicToggle.checked = saved.rawMic;
         if (saved.mode === "handsfree" || saved.mode === "ptt") voiceModeSelect.value = saved.mode;
     } catch {}
     syncModeUi();
@@ -49,6 +51,7 @@ function saveVoicePrefs() {
         localStorage.setItem("safeyolo.coord.voice_prefs", JSON.stringify({
             autoSpeak: autoSpeakToggle.checked,
             reviewDraft: reviewDraftToggle.checked,
+            rawMic: rawMicToggle ? rawMicToggle.checked : true,
             mode: voiceModeSelect.value,
         }));
     } catch {}
@@ -73,6 +76,15 @@ function syncModeUi() {
 loadVoicePrefs();
 autoSpeakToggle.addEventListener("change", saveVoicePrefs);
 reviewDraftToggle.addEventListener("change", saveVoicePrefs);
+if (rawMicToggle) {
+    rawMicToggle.addEventListener("change", () => {
+        saveVoicePrefs();
+        if (voice) {
+            closeVoice("Applying mic audio mode…");
+            connectVoice();
+        }
+    });
+}
 voiceModeSelect.addEventListener("change", () => {
     saveVoicePrefs();
     syncModeUi();
@@ -345,8 +357,12 @@ async function connectVoice() {
     voiceButtons();
     setVoiceState("Connecting voice…", "connecting");
     try {
+        const rawMic = rawMicToggle ? rawMicToggle.checked : true;
         const stream = await navigator.mediaDevices.getUserMedia({video: false, audio: {
-            echoCancellation: true, noiseSuppression: true, autoGainControl: true,
+            echoCancellation: !rawMic,
+            noiseSuppression: !rawMic,
+            autoGainControl: true,
+            channelCount: 1,
         }});
         connection.track = stream.getAudioTracks()[0];
         connection.track.enabled = isHandsFree() && !voiceMuted;

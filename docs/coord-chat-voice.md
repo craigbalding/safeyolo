@@ -79,8 +79,8 @@ mkdir -p "$coord_voice_home"
 python3 -m venv "$coord_voice_home/venv"
 "$coord_voice_home/venv/bin/python" -m pip install -r tools/coord-voice/requirements.txt
 "$coord_voice_home/venv/bin/python" -c \
-  'from faster_whisper.utils import download_model; import sys; download_model("base.en", output_dir=sys.argv[1])' \
-  "$coord_voice_home/base.en"
+  'from faster_whisper.utils import download_model; import sys; download_model("Systran/faster-distil-whisper-medium.en", output_dir=sys.argv[1])' \
+  "$coord_voice_home/distil-medium.en"
 ```
 
 Download a Piper `.onnx` voice model (for example `en_GB-cori-medium` or
@@ -89,11 +89,16 @@ Download a Piper `.onnx` voice model (for example `en_GB-cori-medium` or
 
 Start the voice process in the foreground. It uses `tailscale0` by default.
 Supply `--tailnet-interface` if Tailscale uses a different interface name.
+Optional flags: `--stt-backend parakeet` (uses `onnx-asr[cpu,hub]` with
+`nemo-parakeet-tdt-0.6b-v2` INT8 for fast CPU recognition without 30 s padding),
+`--whisper-beam-size` (default `3`), `--whisper-prompt` (vocabulary hint string),
+and `--stt-url` / `--stt-model` / `--stt-api-key-env` to offload speech-to-text
+to an OpenAI-compatible `/v1/audio/transcriptions` endpoint with local fallback.
 
 ```sh
 "$coord_voice_home/venv/bin/python" tools/coord-voice/voice.py \
   --socket "$coord_instance_data/coord-voice/voice.sock" \
-  --whisper-model "$coord_voice_home/base.en" \
+  --whisper-model "$coord_voice_home/distil-medium.en" \
   --voice-model "$coord_voice_home/en_US-lessac-medium.onnx"
 ```
 

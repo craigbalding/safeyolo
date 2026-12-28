@@ -407,6 +407,8 @@ async fn dispatch(
                         json!({"work_id": item["work_id"], "version": item["version"],
                         "title": item["title"], "state": item["state"],
                         "short_result": item["short_result"],
+                        "created_at": item["created_at"],
+                        "claimed_at": item["claimed_at"],
                         "updated_at": item["updated_at"],
                         "output": item["output"]})
                     })

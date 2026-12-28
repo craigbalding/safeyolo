@@ -212,6 +212,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .work-row-head { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; width: 100%; }
 .work-row-title { font-weight: 600; }
 .work-row-state { font-size: .78rem; color: var(--muted); white-space: nowrap; }
+.work-row-meta { font-size: .76rem; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
 .work-row-summary { font-size: .84rem; color: var(--muted); font-weight: 400; overflow-wrap: anywhere; }
 
 .output-box {

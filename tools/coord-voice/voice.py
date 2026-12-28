@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import collections
 import contextlib
+import io
 import ipaddress
 import json
 import logging
@@ -15,7 +16,10 @@ import subprocess
 import tempfile
 import textwrap
 import time
+import urllib.request
 import uuid
+import wave
+from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
 
@@ -40,23 +44,84 @@ PLAY_RATE = 48000
 FRAME = 960
 
 # Continuous hands-free endpointing parameters (16 kHz mono PCM) with adaptive
-# ambient noise floor tuned for normal speech so room noise never triggers
-# phantom transcripts.
-VAD_MIN_SPEECH_RMS = 0.020
-VAD_MIN_SILENCE_RMS = 0.011
-VAD_SPEECH_RATIO = 3.2
-VAD_SILENCE_RATIO = 1.7
+# ambient noise floor and 1.0 s byte-counted pre-roll so soft opening words are
+# preserved while Silero + Whisper confidence gates block room-noise phantoms.
+VAD_MIN_SPEECH_RMS = 0.014
+VAD_MIN_SILENCE_RMS = 0.008
+VAD_SPEECH_RATIO = 2.6
+VAD_SILENCE_RATIO = 1.5
 VAD_NOISE_FLOOR_INIT = 0.005
 VAD_NOISE_FLOOR_MIN = 0.002
 VAD_NOISE_FLOOR_MAX = 0.025
-VAD_ONSET_SECONDS = 0.18
-VAD_SILENCE_SECONDS = 0.85
-VAD_MIN_SPEECH_SECONDS = 0.40
+VAD_ONSET_SECONDS = 0.12
+VAD_SILENCE_SECONDS = 1.25
+VAD_MIN_SPEECH_SECONDS = 0.35
 VAD_MAX_UTTERANCE_SECONDS = 30.0
-VAD_PREROLL_CHUNKS = 20
+VAD_PREROLL_SECONDS = 1.0
+VAD_PREROLL_BYTES = int(RECORD_RATE * 2 * VAD_PREROLL_SECONDS)
 VAD_POST_TTS_GUARD_SECONDS = 0.45
 MAX_NO_SPEECH_PROB = 0.45
 MIN_AVG_LOGPROB = -0.75
+DEFAULT_WHISPER_MODEL = "Systran/faster-distil-whisper-medium.en"
+DEFAULT_WHISPER_BEAM_SIZE = 3
+DEFAULT_PARAKEET_MODEL = "nemo-parakeet-tdt-0.6b-v2"
+DEFAULT_PARAKEET_QUANTIZATION = "int8"
+NORMALIZE_TARGET_PEAK = 0.70
+NORMALIZE_MAX_GAIN = 8.0
+NORMALIZE_MIN_PEAK = 0.008
+NORMALIZE_MIN_RMS = 0.002
+
+
+def normalize_audio(samples):
+    """Gently normalize quiet speech without boosting pure room silence."""
+    if not samples.size:
+        return samples
+    peak = float(np.max(np.abs(samples)))
+    if peak < NORMALIZE_MIN_PEAK:
+        return samples
+    rms = float(np.sqrt(np.mean(samples * samples)))
+    if rms < NORMALIZE_MIN_RMS:
+        return samples
+    gain = min(NORMALIZE_MAX_GAIN, NORMALIZE_TARGET_PEAK / peak)
+    if gain <= 1.05:
+        return samples
+    return np.clip(samples * gain, -1.0, 1.0).astype(np.float32)
+
+
+def encode_wav_bytes(samples):
+    """Encode float32 [-1, 1] mono samples at RECORD_RATE as 16-bit PCM WAV bytes."""
+    pcm = np.clip(samples * 32767.0, -32768.0, 32767.0).astype(np.int16)
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(RECORD_RATE)
+        wav.writeframes(pcm.tobytes())
+    return buf.getvalue()
+
+
+def build_multipart_audio(wav_bytes, *, model, language="en", prompt=None):
+    """Build a standard OpenAI /v1/audio/transcriptions multipart/form-data body."""
+    boundary = f"----coordvoice{uuid.uuid4().hex}"
+    parts = []
+    fields = [("model", model), ("language", language), ("response_format", "json")]
+    if prompt:
+        fields.append(("prompt", prompt))
+    for name, value in fields:
+        parts.append(
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="{name}"\r\n\r\n'
+            f"{value}\r\n".encode("utf-8")
+        )
+    parts.append(
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="speech.wav"\r\n'
+        f"Content-Type: audio/wav\r\n\r\n".encode("utf-8")
+        + wav_bytes
+        + b"\r\n"
+    )
+    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return f"multipart/form-data; boundary={boundary}", b"".join(parts)
 
 
 def tailnet_address(value):
@@ -105,7 +170,130 @@ def tailnet_offer(sdp, allows=tailnet_address):
     return "\r\n".join(kept) + "\r\n"
 
 
-def speakable(text):
+# Generic computing/networking pronunciation defaults for Piper TTS.
+# Written chat stays technically exact; only spoken audio uses these hints.
+# Domain-specific or team terms belong in --pronunciation-file (JSON map).
+DEFAULT_PRONUNCIATIONS = {
+    "SafeYOLO": "Safe Yolo",
+    "WebRTC": "Web R T C",
+    "NATS": "nats",
+    "SQLite": "sequel lite",
+    "SQL": "sequel",
+    "JSON": "jay-son",
+    "YAML": "yammel",
+    "TOML": "tommel",
+    "API": "ay-pee-eye",
+    "APIs": "ay-pee-eyes",
+    "URL": "U R L",
+    "URLs": "U R Ls",
+    "URI": "you-are-eye",
+    "HTTP": "H T T P",
+    "HTTPS": "H T T P S",
+    "TLS": "T L S",
+    "SSL": "S S L",
+    "TCP": "T C P",
+    "UDP": "U D P",
+    "DNS": "D N S",
+    "SSH": "S S H",
+    "VPN": "V P N",
+    "CLI": "C L I",
+    "UUID": "U U I D",
+    "UUIDs": "U U I Ds",
+    "GUID": "goo-id",
+    "CORS": "cores",
+    "OAuth": "oh-auth",
+    "OAuth2": "oh-auth two",
+    "stdout": "standard out",
+    "stderr": "standard error",
+    "stdin": "standard in",
+    "localhost": "local host",
+    "nginx": "engine X",
+    "kubectl": "kube control",
+    "chmod": "change mod",
+    "sudo": "sue-doo",
+    "regex": "rej-ex",
+    "async": "ay-sink",
+    "repo": "ree-po",
+    "repos": "ree-pose",
+    "config": "con-fig",
+    "configs": "con-figs",
+    "venv": "V env",
+    "SHA-256": "shah 256",
+    "SHA256": "shah 256",
+    "SHA-1": "shah 1",
+    "SHA1": "shah 1",
+    "MD5": "M D 5",
+    "RS256": "R S 256",
+    "HS256": "H S 256",
+    "ES256": "E S 256",
+    "UTF-8": "U T F 8",
+    "Base64": "base 64",
+    "36KB": "36 kilobytes",
+}
+
+_SNAKE_IDENT_RE = re.compile(r"\b([A-Za-z][A-Za-z0-9]*)_([A-Za-z0-9]+(?:_[A-Za-z0-9]+)*)\b")
+_SIZE_UNIT_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*(KB|MB|GB|ms)\b")
+_UNIT_SPOKEN = {"KB": "kilobytes", "MB": "megabytes", "GB": "gigabytes", "ms": "milliseconds"}
+
+
+class PronunciationLexicon:
+    """Applies word-boundary pronunciation hints for TTS with mtime hot-reload."""
+
+    def __init__(self, path=None, defaults=None):
+        self.path = Path(path) if path else None
+        self.defaults = dict(defaults or DEFAULT_PRONUNCIATIONS)
+        self._mtime = None
+        self._rules = []
+        self._compile(self.defaults)
+        self.reload_if_needed()
+
+    def _compile(self, mapping):
+        # Longer terms first so e.g. "OAuth2" matches before "OAuth", "APIs" before "API".
+        items = sorted(
+            ((str(k).strip(), str(v).strip()) for k, v in mapping.items() if str(k).strip() and str(v).strip()),
+            key=lambda kv: len(kv[0]),
+            reverse=True,
+        )
+        rules = []
+        for term, spoken in items:
+            # Case-sensitive for ALL-CAPS/mixed-case short tokens (<=3 chars) to avoid normal words;
+            # case-insensitive for longer distinctive terms.
+            flags = 0 if len(term) <= 3 and term.isupper() else re.IGNORECASE
+            pat = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(term)}(?![A-Za-z0-9_])", flags)
+            rules.append((pat, spoken))
+        self._rules = rules
+
+    def reload_if_needed(self):
+        if self.path is None or not self.path.exists():
+            return
+        try:
+            mtime = self.path.stat().st_mtime_ns
+        except OSError:
+            return
+        if mtime == self._mtime:
+            return
+        try:
+            custom = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(custom, dict):
+                merged = dict(self.defaults)
+                merged.update({str(k): str(v) for k, v in custom.items() if not str(k).startswith("_")})
+                self._compile(merged)
+                self._mtime = mtime
+                LOG.info("Loaded %d pronunciation rules from %s", len(self._rules), self.path)
+        except Exception:
+            LOG.warning("Could not load pronunciation file %s", self.path, exc_info=True)
+
+    def apply(self, text):
+        self.reload_if_needed()
+        s = _SIZE_UNIT_RE.sub(lambda m: f"{m.group(1)} {_UNIT_SPOKEN[m.group(2)]}", text)
+        for pat, spoken in self._rules:
+            s = pat.sub(spoken, s)
+        # Convert snake_case identifiers like peer_b -> "peer b" after explicit rules.
+        s = _SNAKE_IDENT_RE.sub(lambda m: f"{m.group(1)} {m.group(2).replace('_', ' ')}", s)
+        return " ".join(s.split())
+
+
+def speakable(text, lexicon=None):
     text = re.sub(r"(?ms)^ {0,3}(`{3,}|~{3,}).*?(?:^ {0,3}\1[^\n]*$|\Z)", " ", text)
     text = re.sub(r"(?m)^(?: {4}|\t).*?$", " ", text)
     text = re.sub(r"(`+)\S*?.*?\1", " ", text)
@@ -116,30 +304,140 @@ def speakable(text):
     text = re.sub(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b", " ", text)
     text = re.sub(r"\b[0-9a-fA-F]{12,}\b", " ", text)
     text = re.sub(r"\(\s*[,;:\s]*\)", " ", text)
-    text = re.sub(r"[#*_>|~`]", " ", text)
+    text = re.sub(r"[#*>|~`]", " ", text)
     text = re.sub(r"\s*[,;:]\s*([.)])", r"\1", text)
-    return " ".join(text.split())
+    cleaned = " ".join(text.split())
+    if lexicon is not None and cleaned:
+        cleaned = lexicon.apply(cleaned)
+    cleaned = " ".join(cleaned.replace("_", " ").split())
+    return cleaned
+
+
+def _utc_iso():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+_SPEAKER_PREFIX_RE = re.compile(r"^\s*([A-Za-z][A-Za-z0-9_-]{0,24}):\s+(.+)$", re.DOTALL)
+
+
+def parse_voice_map(entries):
+    mapping = {}
+    for entry in entries or ():
+        if "=" not in entry:
+            raise ValueError(f"Invalid --voice-map {entry!r}; expected NAME=PATH")
+        name, path = entry.split("=", 1)
+        key = name.strip().lower()
+        target = path.strip()
+        if not key or not target:
+            raise ValueError(f"Invalid --voice-map {entry!r}; expected NAME=PATH")
+        mapping[key] = Path(target)
+    return mapping
 
 
 class Models:
-    def __init__(self, whisper, voice):
-        local_only = Path(str(whisper)).exists()
-        self.stt = WhisperModel(str(whisper), device="cpu", compute_type="int8", local_files_only=local_only)
+    def __init__(
+        self,
+        whisper,
+        voice,
+        *,
+        voice_map=None,
+        stt_backend="whisper",
+        beam_size=DEFAULT_WHISPER_BEAM_SIZE,
+        prompt=None,
+        parakeet_model=DEFAULT_PARAKEET_MODEL,
+        parakeet_quantization=DEFAULT_PARAKEET_QUANTIZATION,
+        stt_url=None,
+        stt_model="whisper-1",
+        stt_api_key=None,
+        debug_wav_dir=None,
+        log_jsonl=None,
+        pronunciation_file=None,
+    ):
+        self.pronunciations = PronunciationLexicon(pronunciation_file)
+        self.stt_backend = (stt_backend or "whisper").strip().lower()
+        self.beam_size = max(1, int(beam_size))
+        self.prompt = prompt.strip() if isinstance(prompt, str) and prompt.strip() else None
+        self.stt_url = stt_url.strip() if isinstance(stt_url, str) and stt_url.strip() else None
+        self.stt_model = stt_model or "whisper-1"
+        self.stt_api_key = stt_api_key
+        self.debug_wav_dir = Path(debug_wav_dir) if debug_wav_dir else None
+        if self.debug_wav_dir is not None:
+            self.debug_wav_dir.mkdir(parents=True, exist_ok=True)
+        self.log_jsonl = Path(log_jsonl) if log_jsonl else None
+        if self.log_jsonl is not None:
+            self.log_jsonl.parent.mkdir(parents=True, exist_ok=True)
+        self.stt = None
+        self.parakeet = None
+        if self.stt_backend == "parakeet":
+            import onnx_asr
+            self.parakeet = onnx_asr.load_model(parakeet_model, quantization=parakeet_quantization)
+            LOG.info("Loaded Parakeet STT (%s, %s)", parakeet_model, parakeet_quantization)
+        elif whisper:
+            local_only = Path(str(whisper)).exists()
+            self.stt = WhisperModel(str(whisper), device="cpu", compute_type="int8", local_files_only=local_only)
+        elif not self.stt_url:
+            raise ValueError("Either --whisper-model, --stt-backend parakeet, or --stt-url must be provided.")
+        default_path = Path(str(voice)).resolve()
         self.tts = PiperVoice.load(str(voice), use_cuda=False)
+        loaded_by_path = {default_path: self.tts}
+        self.voices = {}
+        for key, vpath in (voice_map or {}).items():
+            resolved = Path(str(vpath)).resolve()
+            if resolved not in loaded_by_path:
+                loaded_by_path[resolved] = PiperVoice.load(str(vpath), use_cuda=False)
+            self.voices[key.strip().lower()] = loaded_by_path[resolved]
+            LOG.info("Mapped TTS voice %r -> %s", key.strip().lower(), vpath)
         self.recognition = asyncio.Lock()
         self.synthesis = asyncio.Lock()
 
-    def transcribe(self, audio):
-        samples = audio.astype(np.float32) / 32768
-        segments, _ = self.stt.transcribe(
-            samples, language="en", beam_size=1, best_of=1, temperature=0,
-            condition_on_previous_text=False, vad_filter=True,
-            vad_parameters={"threshold": 0.55, "min_speech_duration_ms": 250},
-            no_speech_threshold=MAX_NO_SPEECH_PROB,
-            log_prob_threshold=MIN_AVG_LOGPROB,
-            repetition_penalty=1.15, no_repeat_ngram_size=3,
-            compression_ratio_threshold=2.2,
+    def resolve_voice(self, text, requested_voice=None):
+        """Select a mapped Piper voice by explicit key or leading `Name:` prefix."""
+        match = _SPEAKER_PREFIX_RE.match(text)
+        if match:
+            prefix_key = match.group(1).lower()
+            if prefix_key in self.voices:
+                return self.voices[prefix_key], prefix_key, match.group(2).strip()
+        if isinstance(requested_voice, str):
+            req_key = requested_voice.strip().lower()
+            if req_key in self.voices:
+                return self.voices[req_key], req_key, text
+        return self.tts, "default", text
+
+    def _transcribe_remote(self, samples):
+        wav_bytes = encode_wav_bytes(samples)
+        content_type, body = build_multipart_audio(
+            wav_bytes, model=self.stt_model, language="en", prompt=self.prompt,
         )
+        headers = {"Content-Type": content_type}
+        if self.stt_api_key:
+            headers["Authorization"] = f"Bearer {self.stt_api_key}"
+        req = urllib.request.Request(self.stt_url, data=body, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+        return str(payload.get("text") or "").strip()
+
+    def _transcribe_local(self, samples):
+        kwargs = {
+            "language": "en",
+            "beam_size": self.beam_size,
+            "best_of": self.beam_size,
+            "temperature": 0,
+            "condition_on_previous_text": False,
+            "vad_filter": True,
+            "vad_parameters": {
+                "threshold": 0.40,
+                "min_speech_duration_ms": 150,
+                "speech_pad_ms": 350,
+            },
+            "no_speech_threshold": MAX_NO_SPEECH_PROB,
+            "log_prob_threshold": MIN_AVG_LOGPROB,
+            "repetition_penalty": 1.15,
+            "no_repeat_ngram_size": 3,
+            "compression_ratio_threshold": 2.2,
+        }
+        if self.prompt:
+            kwargs["initial_prompt"] = self.prompt
+        segments, _ = self.stt.transcribe(samples, **kwargs)
         kept = []
         for segment in segments:
             text = segment.text.strip()
@@ -156,11 +454,72 @@ class Models:
             kept.append(text)
         return " ".join(kept).strip()
 
-    def synthesize(self, text):
+    def _transcribe_parakeet(self, samples):
+        result = self.parakeet.recognize(samples, sample_rate=RECORD_RATE)
+        if isinstance(result, list):
+            return " ".join(str(item).strip() for item in result if str(item).strip()).strip()
+        return str(result or "").strip()
+
+    def _transcribe_local_dispatch(self, samples):
+        if self.parakeet is not None:
+            return self._transcribe_parakeet(samples)
+        return self._transcribe_local(samples)
+
+    def record_event(self, event, **fields):
+        if self.log_jsonl is None:
+            return
+        try:
+            payload = {"ts": _utc_iso(), "event": event, **fields}
+            with self.log_jsonl.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        except OSError:
+            LOG.warning("Could not append voice trace event", exc_info=True)
+
+    def transcribe(self, audio):
+        raw = audio.astype(np.float32) / 32768.0
+        raw_peak = float(np.max(np.abs(raw))) if raw.size else 0.0
+        raw_rms = float(np.sqrt(np.mean(raw * raw))) if raw.size else 0.0
+        samples = normalize_audio(raw)
+        if self.debug_wav_dir is not None and raw.size:
+            stamp = time.strftime("%Y%m%d-%H%M%S") + f"-{int((time.time() % 1) * 1000):03d}"
+            (self.debug_wav_dir / f"{stamp}-raw.wav").write_bytes(encode_wav_bytes(raw))
+            (self.debug_wav_dir / f"{stamp}-norm.wav").write_bytes(encode_wav_bytes(samples))
+        t0 = time.monotonic()
+        if self.stt_url:
+            try:
+                text = self._transcribe_remote(samples)
+            except Exception:
+                if self.stt is None and self.parakeet is None:
+                    raise
+                LOG.warning("Remote STT request failed; falling back to local STT", exc_info=True)
+                text = self._transcribe_local_dispatch(samples)
+        else:
+            text = self._transcribe_local_dispatch(samples)
+        dt = time.monotonic() - t0
+        dur = raw.size / float(RECORD_RATE)
+        backend = "remote" if self.stt_url else self.stt_backend
+        LOG.info(
+            "STT stats (%s): audio=%.2fs stt=%.2fs raw_peak=%.3f raw_rms=%.4f",
+            backend, dur, dt, raw_peak, raw_rms,
+        )
+        self.record_event(
+            "stt",
+            backend=backend,
+            audio_s=round(dur, 3),
+            stt_s=round(dt, 3),
+            raw_peak=round(raw_peak, 4),
+            raw_rms=round(raw_rms, 5),
+            chars=len(text),
+        )
+        return text
+
+    def synthesize(self, text, *, voice=None, voice_label="default"):
+        t0 = time.monotonic()
+        tts = voice if voice is not None else self.tts
         resample = av.AudioResampler(format="s16", layout="mono", rate=PLAY_RATE)
         audio = bytearray()
-        default_rate = getattr(getattr(self.tts, "config", None), "sample_rate", 22050)
-        for chunk in self.tts.synthesize(text):
+        default_rate = getattr(getattr(tts, "config", None), "sample_rate", 22050)
+        for chunk in tts.synthesize(text):
             raw = chunk.audio_int16_bytes if hasattr(chunk, "audio_int16_bytes") else bytes(chunk)
             rate = getattr(chunk, "sample_rate", default_rate)
             samples = np.frombuffer(raw, dtype=np.int16).reshape(1, -1)
@@ -170,16 +529,107 @@ class Models:
                 audio.extend(bytes(converted.planes[0])[:converted.samples * 2])
         for converted in resample.resample(None):
             audio.extend(bytes(converted.planes[0])[:converted.samples * 2])
+        dt = time.monotonic() - t0
+        audio_s = len(audio) / float(PLAY_RATE * 2)
+        LOG.info("TTS stats (%s): chars=%d tts=%.2fs audio=%.2fs", voice_label, len(text), dt, audio_s)
+        self.record_event("tts", voice=voice_label, chars=len(text), tts_s=round(dt, 3), audio_s=round(audio_s, 3))
         return audio
+
+
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+
+
+def split_passages(text, *, first_max=220, max_chars=450):
+    """Split text into sentence-aligned passages so TTS never pauses mid-sentence."""
+    sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(text.strip()) if s.strip()]
+    if not sentences:
+        return []
+    passages = []
+    current = ""
+    limit = first_max
+    for sentence in sentences:
+        if len(sentence) > max_chars:
+            if current:
+                passages.append(current)
+                current = ""
+                limit = max_chars
+            passages.extend(textwrap.wrap(sentence, width=max_chars))
+            continue
+        if not current:
+            current = sentence
+        elif len(current) + 1 + len(sentence) <= limit:
+            current = f"{current} {sentence}"
+        else:
+            passages.append(current)
+            current = sentence
+            limit = max_chars
+    if current:
+        passages.append(current)
+    return passages
+
+
+def synthesize_chime(rate=PLAY_RATE):
+    """Generate a warm ~600ms resonant bell 'bing' as 48kHz mono s16 PCM."""
+    dur_s = 0.62
+    n = int(rate * dur_s)
+    t = np.arange(n, dtype=np.float32) / float(rate)
+
+    def _bell(freq, start_s=0.0, amp=0.18, decay=4.2):
+        ts = np.maximum(0.0, t - start_s)
+        active = (t >= start_s).astype(np.float32)
+        attack = np.minimum(1.0, ts / 0.008)
+        env = active * attack * np.exp(-ts * decay)
+        tone = (
+            np.sin(2.0 * np.pi * freq * ts)
+            + 0.30 * np.sin(2.0 * np.pi * (freq * 2.0) * ts) * np.exp(-ts * 4.0)
+            + 0.12 * np.sin(2.0 * np.pi * (freq * 3.0) * ts) * np.exp(-ts * 8.0)
+        )
+        return tone * env * amp
+
+    # Warm blooming bell chord: D5 -> A5 soft bloom with smooth fade-out tail
+    mix = _bell(587.33, start_s=0.0, amp=0.17, decay=4.4) + _bell(880.00, start_s=0.055, amp=0.12, decay=4.8)
+    fade = min(n, int(rate * 0.040))
+    if fade > 0:
+        mix[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+    return np.clip(mix * 32767.0, -32768.0, 32767.0).astype(np.int16).tobytes()
 
 
 class Speaker(AudioStreamTrack):
     def __init__(self):
         super().__init__()
-        self.audio = b""
+        self.chunks = collections.deque()
+        self.current = b""
         self.offset = 0
         self.started = None
         self.samples = 0
+
+    def enqueue(self, pcm):
+        if pcm:
+            self.chunks.append(bytes(pcm))
+
+    def clear(self):
+        self.chunks.clear()
+        self.current = b""
+        self.offset = 0
+
+    def is_playing(self):
+        return self.offset < len(self.current) or bool(self.chunks)
+
+    def queued_chunks(self):
+        return len(self.chunks) + (1 if self.offset < len(self.current) else 0)
+
+    def _pull(self, nbytes):
+        out = bytearray()
+        while len(out) < nbytes:
+            if self.offset >= len(self.current):
+                if not self.chunks:
+                    break
+                self.current = self.chunks.popleft()
+                self.offset = 0
+            take = min(nbytes - len(out), len(self.current) - self.offset)
+            out.extend(self.current[self.offset:self.offset + take])
+            self.offset += take
+        return bytes(out)
 
     async def recv(self):
         if self.readyState != "live":
@@ -188,8 +638,7 @@ class Speaker(AudioStreamTrack):
             self.started = time.monotonic()
         await asyncio.sleep(max(0, self.started + self.samples / PLAY_RATE - time.monotonic()))
         frame = av.AudioFrame(format="s16", layout="mono", samples=FRAME)
-        block = self.audio[self.offset:self.offset + FRAME * 2]
-        self.offset += len(block)
+        block = self._pull(FRAME * 2)
         frame.planes[0].update(block.ljust(frame.planes[0].buffer_size, b"\0"))
         frame.sample_rate = PLAY_RATE
         frame.pts = self.samples
@@ -212,7 +661,8 @@ class Call:
         self.handsfree = False
         self.muted = False
         self.mute_vad_until = 0.0
-        self.preroll = collections.deque(maxlen=VAD_PREROLL_CHUNKS)
+        self.preroll = collections.deque()
+        self.preroll_bytes = 0
         self.noise_floor = VAD_NOISE_FLOOR_INIT
         self.vad_active = False
         self.vad_speech_seconds = 0.0
@@ -244,13 +694,24 @@ class Call:
         if self.channel is not None and self.channel.readyState == "open":
             self.channel.send(json.dumps(dict(type=kind, **properties)))
 
+    def _clear_preroll(self):
+        self.preroll.clear()
+        self.preroll_bytes = 0
+
+    def _append_preroll(self, chunk: bytes):
+        self.preroll.append(chunk)
+        self.preroll_bytes += len(chunk)
+        while self.preroll and self.preroll_bytes > VAD_PREROLL_BYTES:
+            old = self.preroll.popleft()
+            self.preroll_bytes -= len(old)
+
     def _reset_vad(self):
         self.vad_active = False
         self.vad_speech_seconds = 0.0
         self.vad_onset_seconds = 0.0
         self.vad_silence_seconds = 0.0
         self.vad_total_seconds = 0.0
-        self.preroll.clear()
+        self._clear_preroll()
 
     def receive(self, message):
         if not isinstance(message, str) or len(message) > 4000:
@@ -294,19 +755,28 @@ class Call:
             self._reset_vad()
         elif kind == "stop_speaking":
             self.stop_requested = True
-            self.output.audio = b""
-            self.output.offset = 0
+            self.output.clear()
+        elif kind == "chime" and self.audio is None and not self.transcribing and not self.speaking:
+            self.speaking = True
+            self.launch(self.play_chime())
         elif kind in {"speak_part", "speak"} and self.audio is None and not self.transcribing and not self.speaking:
             text = event.get("text")
             if not isinstance(text, str):
                 return
             self.speech_parts.append(text)
             if kind == "speak":
-                text = speakable("".join(self.speech_parts))
+                raw_text = "".join(self.speech_parts)
                 self.speech_parts.clear()
+                requested_voice = event.get("voice") if isinstance(event.get("voice"), str) else None
+                voice_obj, voice_label, stripped = self.models.resolve_voice(raw_text, requested_voice)
+                if stripped.strip() in {"...", "…", "[chime]", "[ack]"}:
+                    self.speaking = True
+                    self.launch(self.play_chime())
+                    return
+                text = speakable(stripped, lexicon=self.models.pronunciations)
                 if text:
                     self.speaking = True
-                    self.launch(self.playback(text))
+                    self.launch(self.playback(text, voice=voice_obj, voice_label=voice_label))
                 else:
                     self.send("error", message="There is no plain text to read aloud.")
 
@@ -317,10 +787,10 @@ class Call:
 
     def _feed_vad(self, chunk: bytes):
         if not self.handsfree or self.muted or self.transcribing or self.speaking:
-            self.preroll.clear()
+            self._clear_preroll()
             return
         if time.monotonic() < self.mute_vad_until:
-            self.preroll.clear()
+            self._clear_preroll()
             return
         if not chunk:
             return
@@ -334,7 +804,7 @@ class Call:
         silence_thresh = max(VAD_MIN_SILENCE_RMS, self.noise_floor * VAD_SILENCE_RATIO)
 
         if not self.vad_active:
-            self.preroll.append(chunk)
+            self._append_preroll(chunk)
             if rms < speech_thresh:
                 # Track ambient room noise slowly when idle.
                 self.noise_floor = min(
@@ -353,7 +823,7 @@ class Call:
                         self._reset_vad()
                         self.send("error", message="The host could not buffer hands-free audio.")
                         return
-                    self.preroll.clear()
+                    self._clear_preroll()
                     self.vad_active = True
                     self.vad_speech_seconds = self.vad_onset_seconds
                     self.vad_silence_seconds = 0.0
@@ -439,30 +909,63 @@ class Call:
         finally:
             self.transcribing = False
 
-    async def playback(self, text):
+    async def play_chime(self):
         self.stop_requested = False
+        self.output.clear()
         try:
             self.send("speaking")
-            # Synthesize a little at a time so long messages can start playing
-            # promptly and each speaker stores only the audio it is playing.
-            for passage in textwrap.wrap(text, width=500):
+            self.output.enqueue(synthesize_chime())
+            while (
+                self.output.is_playing()
+                and self.peer.connectionState == "connected"
+                and not self.stop_requested
+            ):
+                await asyncio.sleep(0.03)
+        except Exception:
+            LOG.warning("Could not play acknowledgement chime", exc_info=True)
+        finally:
+            self.output.clear()
+            self.speaking = False
+            self.mute_vad_until = time.monotonic() + VAD_POST_TTS_GUARD_SECONDS
+            self.send("spoken")
+
+    async def playback(self, text, *, voice=None, voice_label="default"):
+        self.stop_requested = False
+        self.output.clear()
+        try:
+            self.send("speaking")
+            # Split on sentence boundaries and pipeline synthesis ahead of playback
+            # so there is zero mid-sentence cut and zero inter-chunk silence gap.
+            for passage in split_passages(text):
+                while (
+                    self.output.queued_chunks() >= 2
+                    and self.peer.connectionState == "connected"
+                    and not self.stop_requested
+                ):
+                    await asyncio.sleep(0.05)
                 if self.peer.connectionState != "connected" or self.stop_requested:
                     break
                 async with self.models.synthesis:
                     if self.stop_requested:
                         break
-                    self.output.audio = bytes(await asyncio.to_thread(self.models.synthesize, passage))
-                    self.output.offset = 0
-                while (
-                    self.output.offset < len(self.output.audio)
-                    and self.peer.connectionState == "connected"
-                    and not self.stop_requested
-                ):
-                    await asyncio.sleep(0.05)
+                    pcm = bytes(
+                        await asyncio.to_thread(
+                            self.models.synthesize, passage, voice=voice, voice_label=voice_label,
+                        )
+                    )
+                if self.peer.connectionState != "connected" or self.stop_requested:
+                    break
+                self.output.enqueue(pcm)
+            while (
+                self.output.is_playing()
+                and self.peer.connectionState == "connected"
+                and not self.stop_requested
+            ):
+                await asyncio.sleep(0.05)
         except Exception:
             self.send("error", message="The host could not speak this text.")
         finally:
-            self.output.audio = b""
+            self.output.clear()
             self.speaking = False
             self.mute_vad_until = time.monotonic() + VAD_POST_TTS_GUARD_SECONDS
             self.send("spoken")
@@ -566,7 +1069,26 @@ async def serve(args):
     metadata = private.stat()
     if metadata.st_uid != os.getuid() or stat.S_IMODE(metadata.st_mode) != 0o700:
         raise ValueError("The voice socket directory must be owned by this user with mode 0700.")
-    voice = Voice(Models(args.whisper_model, args.voice_model))
+    stt_api_key = os.environ.get(args.stt_api_key_env) if args.stt_api_key_env else None
+    voice_map = parse_voice_map(args.voice_map)
+    voice = Voice(
+        Models(
+            args.whisper_model,
+            args.voice_model,
+            voice_map=voice_map,
+            stt_backend=args.stt_backend,
+            beam_size=args.whisper_beam_size,
+            prompt=args.whisper_prompt,
+            parakeet_model=args.parakeet_model,
+            parakeet_quantization=args.parakeet_quantization,
+            stt_url=args.stt_url,
+            stt_model=args.stt_model,
+            stt_api_key=stt_api_key,
+            debug_wav_dir=args.debug_wav_dir,
+            log_jsonl=args.log_jsonl,
+            pronunciation_file=args.pronunciation_file,
+        )
+    )
     # asyncio will replace a stale socket. Probe a live listener first.
     if args.socket.exists():
         try:
@@ -599,10 +1121,26 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--socket", type=Path, required=True)
     parser.add_argument("--voice-model", type=Path, required=True)
-    parser.add_argument("--whisper-model", default="base.en")
+    parser.add_argument("--voice-map", action="append", default=[], help="Optional speaker=path.onnx voice mapping (repeatable)")
+    parser.add_argument("--stt-backend", choices=("whisper", "parakeet"), default="whisper")
+    parser.add_argument("--whisper-model", default=DEFAULT_WHISPER_MODEL)
+    parser.add_argument("--whisper-beam-size", type=int, default=DEFAULT_WHISPER_BEAM_SIZE)
+    parser.add_argument("--whisper-prompt", default=None)
+    parser.add_argument("--parakeet-model", default=DEFAULT_PARAKEET_MODEL)
+    parser.add_argument("--parakeet-quantization", default=DEFAULT_PARAKEET_QUANTIZATION)
+    parser.add_argument("--stt-url", default=None)
+    parser.add_argument("--stt-model", default="whisper-1")
+    parser.add_argument("--stt-api-key-env", default=None)
+    parser.add_argument("--debug-wav-dir", type=Path, default=None)
+    parser.add_argument("--log-jsonl", type=Path, default=None)
+    parser.add_argument("--pronunciation-file", type=Path, default=None, help="Optional JSON map of term -> spoken pronunciation for TTS (hot-reloaded)")
     parser.add_argument("--tailnet-interface", default="tailscale0")
     args = parser.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    handler = logging.StreamHandler()
+    formatter = logging.Formatter("%(asctime)s.%(msecs)03dZ %(message)s", "%Y-%m-%dT%H:%M:%S")
+    formatter.converter = time.gmtime
+    handler.setFormatter(formatter)
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
     asyncio.run(serve(args))
 
 

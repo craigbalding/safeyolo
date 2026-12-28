@@ -126,6 +126,61 @@ async function refresh() {
     showPreferences(preferences());
 }
 
+function formatWorkStart(ms) {
+    if (!Number.isFinite(ms) || ms <= 0) return "";
+    const date = new Date(ms);
+    if (Number.isNaN(date.getTime())) return "";
+    const now = new Date();
+    const hm = date.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", hour12: false});
+    const sameDay = (a, b) =>
+        a.getFullYear() === b.getFullYear() &&
+        a.getMonth() === b.getMonth() &&
+        a.getDate() === b.getDate();
+    if (sameDay(date, now)) return hm;
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    if (sameDay(date, yesterday)) return "Yesterday " + hm;
+    const day = date.toLocaleDateString([], {month: "short", day: "numeric"});
+    return day + ", " + hm;
+}
+
+function formatWorkDuration(ms) {
+    if (!Number.isFinite(ms) || ms < 0) return "";
+    if (ms < 1000) return "<1s";
+    const totalSec = Math.round(ms / 1000);
+    if (totalSec < 60) return totalSec + "s";
+    const totalMin = Math.floor(totalSec / 60);
+    const sec = totalSec % 60;
+    if (totalMin < 60) return sec ? totalMin + "m " + sec + "s" : totalMin + "m";
+    const hr = Math.floor(totalMin / 60);
+    const min = totalMin % 60;
+    return min ? hr + "h " + min + "m" : hr + "h";
+}
+
+function workTiming(work) {
+    const claimed = Number.isFinite(work.claimed_at) && work.claimed_at > 0 ? work.claimed_at : null;
+    const created = Number.isFinite(work.created_at) && work.created_at > 0 ? work.created_at : null;
+    const updated = Number.isFinite(work.updated_at) && work.updated_at > 0 ? work.updated_at : null;
+    const startMs = claimed ?? created;
+    if (!startMs) return {text: "", title: ""};
+    const startLabel = formatWorkStart(startMs);
+    let durLabel = "";
+    if (work.state === "done" || work.state === "cancelled") {
+        const endMs = updated;
+        if (endMs && endMs >= startMs) {
+            durLabel = formatWorkDuration(endMs - startMs);
+        } else if (endMs && created && endMs >= created) {
+            durLabel = formatWorkDuration(endMs - created);
+        }
+    } else if (work.state === "claimed") {
+        const elapsed = Date.now() - startMs;
+        if (elapsed >= 0) durLabel = formatWorkDuration(elapsed) + " elapsed";
+    }
+    const text = durLabel ? startLabel + " · " + durLabel : startLabel;
+    const title = new Date(startMs).toLocaleString();
+    return {text, title};
+}
+
 function showWork(name, rows) {
     const ordered = [...rows];
     if (ordered.some(work => Number.isFinite(work.updated_at))) {
@@ -147,6 +202,14 @@ function showWork(name, rows) {
         state.textContent = work.state;
         head.append(title, state);
         button.append(head);
+        const timing = workTiming(work);
+        if (timing.text) {
+            const meta = document.createElement("span");
+            meta.className = "work-row-meta";
+            meta.textContent = timing.text;
+            if (timing.title) meta.title = timing.title;
+            button.append(meta);
+        }
         const summary = work.output?.summary || work.short_result || "";
         if (summary) {
             const sub = document.createElement("span");
@@ -154,7 +217,10 @@ function showWork(name, rows) {
             sub.textContent = summary;
             button.append(sub);
         }
-        button.setAttribute("aria-label", work.title + " · " + work.state);
+        button.setAttribute(
+            "aria-label",
+            work.title + " · " + work.state + (timing.text ? " · " + timing.text : ""),
+        );
         const snapshot = {room: name, work_id: work.work_id, version: work.version};
         button.addEventListener("click", () => review(snapshot).catch(report));
         entry.append(button);
