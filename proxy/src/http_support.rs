@@ -21,16 +21,17 @@ pub trait HttpHandler: std::any::Any + Send + Sync {
     ) -> RequestFuture;
 }
 
-pub fn serve_request(
+pub async fn serve_request(
     state: RuntimeState,
     identity: ConnectionIdentity,
     request: Request<Incoming>,
     upgrades: UpgradeTasks,
-) -> RequestFuture {
+) -> Result<Response<Body>, std::convert::Infallible> {
     let runtime = state.read().expect("runtime read lock").clone();
     runtime
         .http_handler()
         .serve_request(runtime.clone(), state, identity, request, upgrades)
+        .await
 }
 
 pub mod security_indicators {

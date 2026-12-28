@@ -6178,16 +6178,23 @@ async fn serve_tunnel_http(
 ) -> Result<(), Error> {
     let request_upgrades = upgrades.clone();
     let service = hyper::service::service_fn(move |request| {
-        let runtime = state.read().expect("runtime read lock").clone();
-        serve_request(
-            runtime,
-            state.clone(),
-            identity.clone(),
-            request,
-            Some(tunnel.clone()),
-            request_upgrades.clone(),
-            !http2,
-        )
+        let state = state.clone();
+        let identity = identity.clone();
+        let tunnel = tunnel.clone();
+        let upgrades = request_upgrades.clone();
+        async move {
+            let runtime = state.read().expect("runtime read lock").clone();
+            serve_request(
+                runtime,
+                state,
+                identity,
+                request,
+                Some(tunnel),
+                upgrades,
+                !http2,
+            )
+            .await
+        }
     });
     let result = if http2 {
         let mut builder = hyper::server::conn::http2::Builder::new(Executor(upgrades.clone()));
