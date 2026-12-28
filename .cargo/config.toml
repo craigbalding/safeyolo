@@ -1,0 +1,4 @@
+# Rust 1.94 already selects bundled LLD for x86_64-unknown-linux-gnu.
+# Keep the ARM64 default here so root and proxy builds use the same linker.
+[target.aarch64-unknown-linux-gnu]
+linker = ".cargo/link-aarch64-linux-gnu.sh"

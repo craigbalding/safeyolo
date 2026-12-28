@@ -2561,7 +2561,7 @@ def test_unknown_comparison_or_scope_fails_selectors_and_required_checks(history
 
 @pytest.mark.parametrize("path", [
     "guest/command/Cargo.toml", "proxy/tests/fixtures/host_execution/package.json",
-    "pyproject.toml", "uv.lock",
+    "pyproject.toml", "uv.lock", ".cargo/config.toml", ".cargo/link-aarch64-linux-gnu.sh",
 ])
 def test_known_shared_and_component_inputs_keep_their_general_consumers(history, path):
     root, base = history

@@ -608,7 +608,7 @@ NATIVE_FILES = {
     "proxy/runtime/build.rs",
     "proxy/runtime/tests/delegated_credential_expiry.rs",
     *EMBEDDED_PROXY_INPUTS,
-    ".cargo/config.toml", "proxy/.cargo/config.toml", "proxy/.gitignore",
+    ".cargo/config.toml", ".cargo/link-aarch64-linux-gnu.sh", "proxy/.cargo/config.toml", "proxy/.gitignore",
     "proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/build.rs", "proxy/definition_inputs.rs",
     "proxy/operator-cli.json", "proxy/operator_cli_codegen.rs", "proxy/rust-toolchain.toml",
     "host-executor/.gitignore", "host-executor/Cargo.toml", "host-executor/Cargo.lock", "host-executor/build.rs",
@@ -1905,7 +1905,7 @@ def focused_runtime_steps() -> list[dict]:
 def focused_workspace_cache_steps(guard: str) -> list[dict]:
     """Classify the cache steps under the existing job's build guard."""
     prefix = "native-focused-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-"
-    cache_hash = "${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/cargo_cache_source_times.py') }}"
+    cache_hash = "${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/**', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/cargo_cache_source_times.py') }}"
     save_guard = "${{ !cancelled() && steps.workspace_cache.outcome == 'success' && steps.workspace_cache.outputs.cache-hit != 'true' }}"
     return [{
         "name": "Restore focused workspace outputs", "id": "workspace_cache", "if": guard,

@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -18,6 +19,56 @@ PANIC_FRAME = re.compile(
     r"(?m)^[ \t]*[0-9]+: (?:version::)?controlled_panic\n"
     r"[ \t]+at .*tests/fixtures/build_identity_panic\.rs:[1-9][0-9]*(?::[1-9][0-9]*)?[ \t]*$"
 )
+
+
+@pytest.mark.parametrize("working_directory", [".", "proxy"])
+@pytest.mark.parametrize("driver_status", [0, 37])
+def test_arm64_linker_uses_active_toolchain_and_preserves_arguments(tmp_path, working_directory, driver_status):
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    libdir = tmp_path / "Rust toolchain/rustlib/aarch64-unknown-linux-gnu/lib"
+    libdir.mkdir(parents=True)
+    linkers = libdir.parent / "bin/gcc-ld"
+    linkers.mkdir(parents=True)
+    (linkers / "ld.lld").touch(mode=0o755)
+    rustc = commands / "selected-rustc"
+    rustc.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$RUSTC_CALLS"\nprintf "%s\\n" "$TARGET_LIBDIR"\n')
+    rustc.chmod(0o755)
+    driver = commands / "cc"
+    driver.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$DRIVER_CALLS"\nexit "$DRIVER_STATUS"\n')
+    driver.chmod(0o755)
+    config = tomllib.loads((REPO / ".cargo/config.toml").read_text())
+    linker = REPO / config["target"]["aarch64-unknown-linux-gnu"]["linker"]
+    arguments = ["object with spaces.o", "@linker arguments", "-o", "output file"]
+    result = subprocess.run([str(linker), *arguments], cwd=REPO / working_directory,
+                            capture_output=True, text=True,
+                            env=dict(os.environ, PATH=str(commands), RUSTC=str(rustc), TARGET_LIBDIR=str(libdir),
+                                     RUSTC_CALLS=str(tmp_path / "rustc-calls"), DRIVER_CALLS=str(tmp_path / "driver-calls"),
+                                     DRIVER_STATUS=str(driver_status)))
+    assert result.returncode == driver_status, result.stderr
+    assert (tmp_path / "rustc-calls").read_text().splitlines() == [
+        "--target=aarch64-unknown-linux-gnu", "--print", "target-libdir",
+    ]
+    assert (tmp_path / "driver-calls").read_text().splitlines() == [
+        "-fuse-ld=lld", f"-B{libdir}/../bin/gcc-ld", *arguments,
+    ]
+
+
+@pytest.mark.parametrize("rustc_status", [0, 41])
+def test_arm64_linker_reports_missing_toolchain_without_system_linker_fallback(tmp_path, rustc_status):
+    rustc = tmp_path / "rustc"
+    rustc.write_text('#!/bin/sh\nprintf "%s\\n" "$TARGET_LIBDIR"\nexit "$RUSTC_STATUS"\n')
+    rustc.chmod(0o755)
+    driver = tmp_path / "cc"
+    driver.write_text('#!/bin/sh\nprintf "unexpected compiler invocation\\n" > "$DRIVER_CALLS"\n')
+    driver.chmod(0o755)
+    result = subprocess.run([str(REPO / ".cargo/link-aarch64-linux-gnu.sh")], capture_output=True, text=True,
+                            env=dict(os.environ, PATH=str(tmp_path), RUSTC=str(rustc), RUSTC_STATUS=str(rustc_status),
+                                     TARGET_LIBDIR=str(tmp_path / "missing/lib"), DRIVER_CALLS=str(tmp_path / "driver-calls")))
+    assert result.returncode == (rustc_status or 1)
+    if rustc_status == 0:
+        assert "Bundled Rust linker is unavailable:" in result.stderr
+    assert not (tmp_path / "driver-calls").exists()
 
 
 class PanicBacktraceFrameTests(unittest.TestCase):
