@@ -15,7 +15,6 @@ use tungstenite::protocol::frame::{
     FrameHeader,
     coding::{CloseCode, Control, Data, OpCode},
 };
-use zeroize::{Zeroize, Zeroizing};
 
 use crate::Error;
 pub use crate::traffic_view::message::MessageType;
