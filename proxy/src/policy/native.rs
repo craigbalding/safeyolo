@@ -841,7 +841,7 @@ impl Policy {
         self.native.as_ref().map(|native| &native.catalogues)
     }
 
-    pub(crate) fn native_source_text(&self) -> Option<&str> {
+    pub fn native_source_text(&self) -> Option<&str> {
         self.native.as_ref().map(|native| native.source.as_str())
     }
 

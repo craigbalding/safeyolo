@@ -602,7 +602,7 @@ mod tests {
             self.state
                 .read()
                 .unwrap()
-                .circuits
+                .circuits()
                 .snapshot(crate::circuit_runtime::now())
                 .unwrap()["states"]["owned.invalid"]
                 .get("failure_count")
@@ -614,7 +614,7 @@ mod tests {
                 self.state
                     .read()
                     .unwrap()
-                    .audit
+                    .audit()
                     .wait_for_drain(LIMIT)
                     .unwrap()
             );
@@ -1026,7 +1026,7 @@ mod tests {
                 .unwrap()
                 .reload_native_source(&source, &policy)
                 .unwrap();
-            let mut runtime = crate::prepare_policy_runtime(&current, candidate).unwrap();
+            let mut runtime = current.with_policy_for_test(candidate).unwrap();
             runtime.config.policy_file = Some(policy.clone());
             runtime.install_grants_for_test(store.clone()).unwrap();
             *current = Arc::new(runtime);
@@ -1651,7 +1651,7 @@ mod tests {
             .state
             .read()
             .unwrap()
-            .circuits
+            .circuits()
             .stats_document(
                 true,
                 crate::circuit_runtime::now(),

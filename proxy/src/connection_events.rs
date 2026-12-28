@@ -792,5 +792,9 @@ impl Drop for Flow {
     }
 }
 
+#[cfg(any(test, feature = "runtime-tests"))]
+#[path = "connection_events/tests/shared.rs"]
+pub mod test_support;
+
 #[cfg(test)]
 pub mod tests;

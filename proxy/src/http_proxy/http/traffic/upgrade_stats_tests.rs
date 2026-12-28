@@ -535,7 +535,7 @@ async fn active_websocket_shutdown_joins_direct_and_connect_owners_across_reload
         proxy.reload(configuration).await.unwrap();
         assert!(std::sync::Arc::ptr_eq(
             runtime.memory_monitor(),
-            &proxy.runtime.read().unwrap().memory_monitor
+            proxy.runtime.read().unwrap().memory_monitor()
         ));
         let shutdown = tokio::spawn(proxy.shutdown());
         let Event::Close(payload) = frame(&mut Reader::new(&mut client, false, None)).await else {

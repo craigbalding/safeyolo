@@ -187,7 +187,7 @@ pub(crate) fn process_is_absent(pid: i32) -> bool {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) fn saved_process_is_dead(run: &Value, key: &str) -> bool {
+pub fn saved_process_is_dead(run: &Value, key: &str) -> bool {
     let Some(pid) = run[format!("{key}_pid")]
         .as_i64()
         .and_then(|pid| i32::try_from(pid).ok())

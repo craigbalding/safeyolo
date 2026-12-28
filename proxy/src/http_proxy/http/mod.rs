@@ -6184,7 +6184,7 @@ async fn serve_tunnel_http(
         let upgrades = request_upgrades.clone();
         async move {
             let runtime = state.read().expect("runtime read lock").clone();
-            serve_request(
+            serve_http_request(
                 runtime,
                 state,
                 identity,
@@ -6243,7 +6243,7 @@ async fn serve_tunnel_http(
     Ok(())
 }
 
-pub(crate) fn serve_request(
+pub(crate) fn serve_http_request(
     runtime: Arc<Runtime>,
     state: RuntimeState,
     identity: ConnectionIdentity,
@@ -7890,6 +7890,6 @@ impl crate::http_support::HttpHandler for Handler {
         request: Request<Incoming>,
         upgrades: UpgradeTasks,
     ) -> crate::http_support::RequestFuture {
-        serve_request(runtime, state, identity, request, None, upgrades, true)
+        serve_http_request(runtime, state, identity, request, None, upgrades, true)
     }
 }

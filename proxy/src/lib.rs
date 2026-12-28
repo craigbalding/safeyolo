@@ -859,6 +859,16 @@ impl Runtime {
         self.traces = Arc::new(traces);
     }
 
+    #[cfg(any(test, feature = "runtime-tests"))]
+    pub fn replace_audit_for_test(&mut self, audit: audit::Writer) {
+        self.audit = Arc::new(audit);
+    }
+
+    #[cfg(any(test, feature = "runtime-tests"))]
+    pub fn with_policy_for_test(&self, policy: policy::Policy) -> Result<Self, Error> {
+        prepare_policy_runtime(self, policy)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn load(
         mut config: Config,

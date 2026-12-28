@@ -39,6 +39,7 @@ FLAGS = dict.fromkeys(
         "observations_tests",
         "traffic_view_tests",
         "admin_api_tests",
+        "http_proxy_tests",
         "operator_cli_component_tests",
         "guest",
         "guest_command_tests",
@@ -410,6 +411,7 @@ def test_each_platform_requires_its_selected_witnesses(push, platform, witness_n
     ("cli_commands_tests", "Test the affected CLI commands component after a shared build"),
     ("host_component_tests", "Test the affected host component after a shared build"),
     ("admin_api_tests", "Test the affected admin API component"),
+    ("http_proxy_tests", "Test the affected HTTP proxy component"),
 ])
 @pytest.mark.parametrize("selected", [False, True])
 def test_component_reuse_requires_only_selected_proof(push, selected, flag, witness):

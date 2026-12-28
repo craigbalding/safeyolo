@@ -118,7 +118,7 @@ fn drained(proxy: &Proxy, directory: &Path) -> Vec<Value> {
             .runtime
             .read()
             .unwrap()
-            .audit
+            .audit()
             .wait_for_drain(LIMIT)
             .unwrap()
     );
@@ -222,7 +222,7 @@ fn canonical_agent_events_precede_traffic_and_preserve_local_responses() {
 async fn owned_child(directory: &Path) {
     let mut configuration = config(directory);
     let mut proxy = Proxy::start(configuration.clone()).await.unwrap();
-    let writer = proxy.runtime.read().unwrap().audit.clone();
+    let writer = proxy.runtime.read().unwrap().audit().clone();
     let startup = drained(&proxy, directory);
     assert_eq!(names(&startup), ["ops.policy_reload", "ops.startup"]);
     assert_eq!(startup[0]["addon"], "policy-loader");
@@ -279,7 +279,7 @@ async fn owned_child(directory: &Path) {
     proxy.reload(configuration).await.unwrap();
     assert!(std::sync::Arc::ptr_eq(
         &writer,
-        &proxy.runtime.read().unwrap().audit
+        proxy.runtime.read().unwrap().audit()
     ));
     let reload = drained(&proxy, directory);
     assert_eq!(names(&reload[previous..]), ["ops.policy_reload"]);
@@ -422,7 +422,7 @@ async fn explain_child(directory: &Path) {
     bob.source_id = Some("192.0.2.11".into());
     configuration.listeners.push(bob);
     let mut proxy = Proxy::start(configuration.clone()).await.unwrap();
-    let writer = proxy.runtime.read().unwrap().audit.clone();
+    let writer = proxy.runtime.read().unwrap().audit().clone();
     let alice = send_as(directory, "alice", "GET", "/health", Some(TOKEN), b"").await;
     let bob = send_as(directory, "bob", "GET", "/health", Some(TOKEN), b"").await;
     assert!(alice.starts_with(b"HTTP/1.1 200") && bob.starts_with(b"HTTP/1.1 200"));
@@ -464,7 +464,7 @@ async fn explain_child(directory: &Path) {
     proxy.reload(configuration).await.unwrap();
     assert!(std::sync::Arc::ptr_eq(
         &writer,
-        &proxy.runtime.read().unwrap().audit
+        proxy.runtime.read().unwrap().audit()
     ));
     assert_eq!(
         explained(directory, "alice", &alice_id, "").await,
@@ -633,12 +633,12 @@ async fn listener_child(directory: &Path) {
     }
     let rejected = send(directory, "GET", "/agents", None, b"").await;
     assert!(rejected.starts_with(b"HTTP/1.1 401"));
-    let before = proxy.runtime.read().unwrap().agent_activity.clone();
+    let before = proxy.runtime.read().unwrap().agent_activity().clone();
     std::fs::write(&map, b"not-json").unwrap();
     proxy.reload(configuration.clone()).await.unwrap();
     assert!(std::sync::Arc::ptr_eq(
         &before,
-        &proxy.runtime.read().unwrap().agent_activity
+        proxy.runtime.read().unwrap().agent_activity()
     ));
     for (stream, agent) in [(&mut alice, "alice"), (&mut bob, "bob")] {
         let reply =

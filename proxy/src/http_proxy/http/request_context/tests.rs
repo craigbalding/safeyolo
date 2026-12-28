@@ -161,7 +161,7 @@ async fn memory_original_decode_failure_does_not_skip_reached_test_context() {
         .runtime
         .memory_monitor()
         .client_connected(
-            &fixture.identity().connection_id,
+            fixture.identity().connection_id(),
             crate::circuit_runtime::now,
         )
         .unwrap();
@@ -226,7 +226,7 @@ async fn memory_request_audit_error_keeps_partial_effects_without_terminal_failu
         .runtime
         .memory_monitor()
         .running(
-            &fixture.runtime.audit(),
+            fixture.runtime.audit(),
             crate::memory_runtime::sample,
             || 0.,
         )
@@ -234,7 +234,7 @@ async fn memory_request_audit_error_keeps_partial_effects_without_terminal_failu
     fixture
         .runtime
         .memory_monitor()
-        .client_connected(&fixture.identity().connection_id, || 0.)
+        .client_connected(fixture.identity().connection_id(), || 0.)
         .unwrap();
     assert!(fixture.runtime.audit().wait_for_drain(LIMIT).unwrap());
     fixture.runtime.audit().poison_for_test();
@@ -583,8 +583,8 @@ async fn forwarded_request_body_publishes_reached_trailers_to_live_export() {
         .traffic_view()
         .begin(crate::traffic_view::RequestInfo {
             id: "request-trailer-observer".into(),
-            connection_id: fixture.identity().connection_id.clone(),
-            agent: Some(fixture.identity().agent_id.clone()),
+            connection_id: fixture.identity().connection_id().to_owned(),
+            agent: Some(fixture.identity().agent_id().to_owned()),
             method: "POST".into(),
             url: "http://owned.invalid/path".into(),
             headers: vec![],
@@ -678,8 +678,8 @@ async fn upstream_response_body_publishes_reached_trailers_to_live_export() {
         .traffic_view()
         .begin(crate::traffic_view::RequestInfo {
             id: "response-trailer-observer".into(),
-            connection_id: fixture.identity().connection_id.clone(),
-            agent: Some(fixture.identity().agent_id.clone()),
+            connection_id: fixture.identity().connection_id().to_owned(),
+            agent: Some(fixture.identity().agent_id().to_owned()),
             method: "GET".into(),
             url: "http://owned.invalid/path".into(),
             headers: vec![],
@@ -1223,10 +1223,12 @@ fn head_audit_error_returns_hook_error_without_committing_block() {
 #[tokio::test]
 async fn canonical_sink_fallback_keeps_context_counters_and_response_children() {
     let mut fixture = Fixture::new(true, json!(["owned.invalid"]), false);
-    Arc::get_mut(&mut fixture.runtime).unwrap().audit = Arc::new(crate::audit::Writer::new(
-        "/dev/full".into(),
-        crate::audit::Settings::default(),
-    ));
+    Arc::get_mut(&mut fixture.runtime)
+        .unwrap()
+        .replace_audit_for_test(crate::audit::Writer::new(
+            "/dev/full".into(),
+            crate::audit::Settings::default(),
+        ));
     let mut peer = H1::new().await;
     let mut request = peer.request(0, Some(CLAIM), "identity").await;
     let context = pending(fixture.prepare(&mut request).unwrap());

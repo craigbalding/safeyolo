@@ -587,7 +587,12 @@ async fn native_policy_change_during_service_wait_cannot_restore_old_admission()
         let mut config = setup(root.path(), definition(port, 5000), true, true);
         config.parent_proxy = Some(format!("http://{}", target.local_addr().unwrap()));
         config.parent_proxy_agents = vec!["alice".into()];
-        crate::policy_feeds::tests::write_check_feed(root.path(), "A", "other.example", 7200);
+        crate::policy_feeds::test_support::write_check_feed(
+            root.path(),
+            "A",
+            "other.example",
+            7200,
+        );
         let path = root.path().join("policy.toml");
         let mut source = std::fs::read_to_string(&path).unwrap();
         source.push_str(
@@ -682,10 +687,13 @@ on_unavailable='unresolved'
                 std::fs::write(&path, source.replace("selected-1", "selected-2")).unwrap();
                 proxy.reload(config).await.unwrap();
             }
-            "feed" => {
-                crate::policy_feeds::tests::write_check_feed(root.path(), "B", "example.test", 7200)
-            }
-            "feed_configuration" => crate::policy_feeds::tests::write_check_feed(
+            "feed" => crate::policy_feeds::test_support::write_check_feed(
+                root.path(),
+                "B",
+                "example.test",
+                7200,
+            ),
+            "feed_configuration" => crate::policy_feeds::test_support::write_check_feed(
                 root.path(),
                 "A",
                 "other.example",

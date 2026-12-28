@@ -852,7 +852,7 @@ mod tests {
                 .state
                 .read()
                 .unwrap()
-                .audit
+                .audit()
                 .wait_for_drain(std::time::Duration::from_secs(2))
             {
                 Ok(true) => (),

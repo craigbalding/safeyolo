@@ -2924,6 +2924,7 @@ dependencies = [
  "rand 0.10.2",
  "rcgen",
  "ring",
+ "rusqlite",
  "rustls",
  "safeyolo-admin-api",
  "safeyolo-audit-log",

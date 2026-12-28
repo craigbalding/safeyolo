@@ -61,7 +61,7 @@ fn counters(proxy: &Proxy) -> Value {
         .runtime
         .read()
         .unwrap()
-        .request_logger
+        .request_logger()
         .stats()
         .unwrap()
         .document()
@@ -257,7 +257,7 @@ async fn owned_local_child() {
                 .runtime
                 .read()
                 .unwrap()
-                .audit
+                .audit()
                 .wait_for_drain(LIMIT)
                 .unwrap()
         );
@@ -407,7 +407,7 @@ async fn circuit_request_exception_skips_later_request_hooks_but_allows_response
                 .checks_total,
             if invalid { 0 } else { 1 }
         );
-        let recorder = proxy.runtime.read().unwrap().flow_recorder.stats();
+        let recorder = proxy.runtime.read().unwrap().flow_recorder().stats();
         assert_eq!(recorder["skipped"], if invalid { 1 } else { 0 });
         assert_eq!(recorder["recorded"], if invalid { 0 } else { 1 });
         proxy.shutdown().await;
@@ -477,7 +477,7 @@ async fn local_response_circuit_exception_skips_later_recorder_and_logger() {
         json!({"requests_total":1,"requests_quieted":0,"responses_total":0,"blocks_total":0})
     );
     assert_eq!(
-        proxy.runtime.read().unwrap().flow_recorder.stats()["skipped"],
+        proxy.runtime.read().unwrap().flow_recorder().stats()["skipped"],
         0
     );
     assert_eq!(

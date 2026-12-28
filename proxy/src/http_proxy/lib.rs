@@ -16,5 +16,5 @@ mod test_proxy;
 use test_proxy::Proxy;
 
 #[cfg(test)]
-#[path = "../../tests/test_owned_endpoint/mod.rs"]
+#[path = "../test_owned_endpoint.rs"]
 mod test_owned_endpoint;

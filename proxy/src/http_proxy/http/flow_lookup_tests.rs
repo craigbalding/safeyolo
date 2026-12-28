@@ -267,7 +267,7 @@ async fn response_header_lookup_scopes_bodies_search_and_read_all_token() {
         (404, json!({"error":"Flow not found"}))
     );
 
-    let recorder = proxy.runtime.read().unwrap().flow_recorder.clone();
+    let recorder = proxy.runtime.read().unwrap().flow_recorder().clone();
     assert_eq!(recorder.stats()["recorded"], 2);
     let store = recorder.store().unwrap().clone();
     // The response completes before the asynchronous flow writer commits.
@@ -700,7 +700,7 @@ async fn read_all_lookup_does_not_release_a_body_when_audit_append_fails() {
         .runtime
         .read()
         .unwrap()
-        .flow_recorder
+        .flow_recorder()
         .store()
         .unwrap()
         .clone();

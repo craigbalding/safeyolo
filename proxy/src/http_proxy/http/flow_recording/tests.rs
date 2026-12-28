@@ -275,13 +275,19 @@ fn producer_attribution_requires_a_matching_trusted_run() {
             None,
             None,
         ));
-        let mut connection = identity("alice");
-        connection.run = run_agent.map(|agent| crate::host_runs::AgentRun {
-            agent: agent.into(),
-            agent_id: "ag-11111111111111111111111111111111".into(),
-            run_id: "22222222222222222222222222222222".into(),
-        });
-        connection.authorization_principal = delegated.then(|| "job-principal".into());
+        let connection = ConnectionIdentity::for_test(
+            "alice".into(),
+            delegated.then(|| "job-principal".into()),
+            Vec::new(),
+            run_agent.map(|agent| crate::host_runs::AgentRun {
+                agent: agent.into(),
+                agent_id: "ag-11111111111111111111111111111111".into(),
+                run_id: "22222222222222222222222222222222".into(),
+            }),
+            "owned-connection".into(),
+            Some("192.0.2.20".into()),
+            None,
+        );
         let recording = Recording::new(recorder.clone(), connection, ID.into(), true);
         let request = Request::builder()
             .method("POST")
@@ -1080,10 +1086,10 @@ async fn circuit_response_exception_stops_later_hooks_but_keeps_wire_and_committ
             if fail_audit {
                 // A synchronous canonical submission error cannot undo delivery.
                 peer_runtime
-                    .audit
+                    .audit()
                     .wait_for_drain(Duration::from_secs(2))
                     .unwrap();
-                peer_runtime.audit.poison_for_test();
+                peer_runtime.audit().poison_for_test();
             }
             stream
                 .write_all(

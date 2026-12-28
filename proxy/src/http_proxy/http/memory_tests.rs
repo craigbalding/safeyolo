@@ -113,7 +113,7 @@ async fn original_body_accounting_survives_hygiene_and_runtime_reload() {
             proxy.reload(configuration.clone()).await.unwrap();
             assert!(Arc::ptr_eq(
                 runtime.memory_monitor(),
-                &proxy.runtime.read().unwrap().memory_monitor
+                proxy.runtime.read().unwrap().memory_monitor()
             ));
         }
         let connection = if round == 0 { "keep-alive" } else { "close" };
@@ -216,7 +216,7 @@ async fn report_workflow(directory: &Path) {
             proxy.reload(configuration.clone()).await.unwrap();
             assert!(Arc::ptr_eq(
                 runtime.memory_monitor(),
-                &proxy.runtime.read().unwrap().memory_monitor
+                proxy.runtime.read().unwrap().memory_monitor()
             ));
         }
         let mut client = UnixStream::connect(directory.join(format!("{agent}.sock")))

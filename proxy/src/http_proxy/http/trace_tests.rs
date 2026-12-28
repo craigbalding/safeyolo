@@ -495,7 +495,7 @@ fn traced_http_and_connect_remain_owned_across_reload() {
 async fn owned_workflow(directory: &Path) {
     let mut configured = config(directory, "allow");
     let mut proxy = Proxy::start(configured.clone()).await.unwrap();
-    let store = proxy.runtime.read().unwrap().traces.clone();
+    let store = proxy.runtime.read().unwrap().traces().clone();
     let (origin_address, peer) = origin().await;
     let host = origin_address.ip().to_string();
     let response = fetch(directory, origin_address, true).await;
@@ -516,7 +516,7 @@ async fn owned_workflow(directory: &Path) {
 
     // A fresh native snapshot keeps the old store and its startup settings.
     proxy.reload(configured.clone()).await.unwrap();
-    assert!(Arc::ptr_eq(&store, &proxy.runtime.read().unwrap().traces));
+    assert!(Arc::ptr_eq(&store, proxy.runtime.read().unwrap().traces()));
     assert_eq!(trace(directory, "alice", &rid).await, (200, first));
 
     let (connect_origin, peer) = origin().await;
@@ -562,7 +562,7 @@ async fn owned_workflow(directory: &Path) {
         .runtime
         .read()
         .unwrap()
-        .operator_modes
+        .operator_modes()
         .set("network-guard", false)
         .unwrap();
     proxy.reload(configured.clone()).await.unwrap();

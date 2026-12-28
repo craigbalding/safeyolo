@@ -36,6 +36,7 @@ uuid.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+rusqlite.workspace = true
 safeyolo-proxy-runtime = { workspace = true, features = ["runtime-tests"] }
 safeyolo-traffic-view = { workspace = true, features = ["runtime-tests"] }
 safeyolo-observations = { workspace = true, features = ["runtime-tests"] }

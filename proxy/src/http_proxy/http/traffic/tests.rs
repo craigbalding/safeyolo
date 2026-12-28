@@ -1316,12 +1316,12 @@ async fn ordinary_h2_inside_owned_tls_logs_inner_exchange_only() {
     assert_eq!(credentials[3]["decision"], "deny");
     assert_eq!(credentials[3]["agent"], "alice");
     owned_egress(directory.path(), &host, port, 1);
-    let rows = crate::connection_events::tests::records(&runtime, directory.path());
-    crate::connection_events::tests::assert_pairs(&rows);
+    let rows = crate::connection_events::test_support::records(&runtime, directory.path());
+    crate::connection_events::test_support::assert_pairs(&rows);
     let clients =
-        crate::connection_events::tests::connections(&rows, "client_to_proxy", "terminal");
+        crate::connection_events::test_support::connections(&rows, "client_to_proxy", "terminal");
     let servers =
-        crate::connection_events::tests::connections(&rows, "proxy_to_upstream", "terminal");
+        crate::connection_events::test_support::connections(&rows, "proxy_to_upstream", "terminal");
     assert_eq!(clients.len(), 1);
     for connection in clients.iter().chain(servers.iter()) {
         if connection["state"] == "failed" {
@@ -1949,9 +1949,10 @@ async fn pooled_shutdown_submits_terminal_network_records_before_audit_stops() {
         .lines()
         .map(|line| crate::audit::parse_record(line).unwrap())
         .collect();
-    crate::connection_events::tests::assert_pairs(&rows);
+    crate::connection_events::test_support::assert_pairs(&rows);
     assert_eq!(
-        crate::connection_events::tests::connections(&rows, "proxy_to_upstream", "terminal").len(),
+        crate::connection_events::test_support::connections(&rows, "proxy_to_upstream", "terminal")
+            .len(),
         1
     );
     assert_eq!(runtime.audit().pending_count().unwrap(), 0);
