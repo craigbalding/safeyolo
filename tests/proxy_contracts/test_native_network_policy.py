@@ -106,10 +106,9 @@ def child_processes(pid):
 
 @contextmanager
 def policy_proxy(backend, directory, policy, **options):
+    options.setdefault("audit_log_request_start", True)
     before = child_processes(os.getpid())
-    with launch_proxy(
-        backend, directory, policy, native_policy=True, audit_log_request_start=True, **options
-    ) as proxy:
+    with launch_proxy(backend, directory, policy, native_policy=True, **options) as proxy:
         if backend == "rust":
             assert_no_adapter(proxy, directory, before)
         yield proxy

@@ -505,9 +505,11 @@ async fn nested_parent_tls_keeps_both_sessions_and_preserves_parent_on_origin_fa
         } else {
             assert_eq!(servers[0]["error"], "origin_tls_failed");
         }
+        // Each completed TLS session emits one update. ServerHello facts are
+        // retained in the terminal record without a separate update.
         assert_eq!(
             connections(&rows, "proxy_to_upstream", "updated").len(),
-            sessions.len() + 1
+            sessions.len()
         );
         assert!(
             connections(&rows, "proxy_to_upstream", "updated")[0]["tls_server_hello"].is_null()
