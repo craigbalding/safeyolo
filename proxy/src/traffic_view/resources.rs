@@ -9,9 +9,9 @@ const MAX_DUPLICATE_BODIES: usize = 4096;
 const MAX_EXAMINED_FLOWS: usize = 20_000;
 const MAX_EXAMINED_MESSAGES: usize = 20_000;
 
-pub(crate) struct ResourceSubject {
-    pub(crate) agent_id: String,
-    pub(crate) runs: Vec<String>,
+pub struct ResourceSubject {
+    pub agent_id: String,
+    pub runs: Vec<String>,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -86,12 +86,12 @@ fn endpoint(url: &str) -> String {
 }
 
 impl TrafficView {
-    pub(crate) fn resource_totals(&self) -> Value {
+    pub fn resource_totals(&self) -> Value {
         self.resource_measurements(None, false, false)
     }
     /// None is an explicit instance-wide read. Some selects only named subjects.
     /// Busy sampling is a gap, never a zero measurement.
-    pub(crate) fn resources(&self, subjects: Option<&[ResourceSubject]>, deep: bool) -> Value {
+    pub fn resources(&self, subjects: Option<&[ResourceSubject]>, deep: bool) -> Value {
         self.resource_measurements(subjects, deep, true)
     }
     fn resource_measurements(

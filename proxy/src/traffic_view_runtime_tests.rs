@@ -909,3 +909,119 @@ async fn live_operator_inspector_browses_native_websocket_transcript() {
     .await
     .expect("live native WebSocket inspector workflow must finish");
 }
+
+#[test]
+fn upgrade_rejection_from_actual_validation_remains_an_http_observation() {
+    use crate::websocket::Handshake;
+
+    for accept in ["s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", "invalid"] {
+        let view = Arc::new(traffic_view::TrafficView::new(10, 1024));
+        let exchange = view.begin(RequestInfo {
+            id: "validation".into(),
+            connection_id: "owned".into(),
+            agent: Some("alice".into()),
+            method: "GET".into(),
+            url: "http://owned.invalid/socket".into(),
+            headers: vec![],
+            started: 1.0,
+        });
+        let mut request = hyper::Request::builder()
+            .uri("http://owned.invalid/socket")
+            .header("connection", "Upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .header("sec-websocket-version", "13")
+            .body(())
+            .unwrap();
+        let handshake = Handshake::request(&mut request).unwrap();
+        let response = hyper::Response::builder()
+            .status(101)
+            .header("connection", "Upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-accept", accept)
+            .body(())
+            .unwrap();
+        let headers = response
+            .headers()
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_owned()))
+            .collect();
+        exchange.response_head(101, headers);
+        exchange.response_body(Some(&[]));
+        exchange.finish(None);
+        let mut expected = view.detail("validation").unwrap();
+        match handshake.response(&response) {
+            Ok(_) => assert_ne!(accept, "invalid"),
+            Err(error) => {
+                assert_eq!(accept, "invalid");
+                let reason = error.to_string();
+                exchange.websocket_rejected(&reason);
+                expected["state"] = json!("error");
+                expected["error"] = json!(reason);
+            }
+        }
+        assert_eq!(view.detail("validation").unwrap(), expected);
+        assert!(view.websocket_messages("validation").is_none());
+    }
+}
+
+#[tokio::test]
+async fn complete_spilled_message_search_crosses_pages_without_changing_forwarded_bytes() {
+    use crate::websocket::{Event, MessageType, Reader, Writer};
+    use std::io::Cursor;
+    let mut payload = vec![b'x'; 65_534];
+    payload.extend_from_slice(b"NEEDLE");
+    payload.extend_from_slice(&[255, 0]);
+    let mut wire = vec![0x82, 127];
+    wire.extend_from_slice(&(payload.len() as u64).to_be_bytes());
+    wire.extend_from_slice(&payload);
+    let Event::Message(message) = Reader::new(Cursor::new(wire), false, None)
+        .read()
+        .await
+        .unwrap()
+    else {
+        panic!("message missing")
+    };
+    assert!(message.spilled());
+    let view = Arc::new(traffic_view::TrafficView::new(10, 1024 * 1024));
+    let exchange = view.begin(RequestInfo {
+        id: "spilled".into(),
+        connection_id: "owned".into(),
+        agent: Some("alice".into()),
+        method: "GET".into(),
+        url: "http://owned.invalid/socket".into(),
+        headers: vec![],
+        started: 1.0,
+    });
+    exchange.websocket_start(2.);
+    exchange
+        .websocket_message(MessageType::Binary, false, 3., message.content())
+        .unwrap();
+    view.set_user_filter("~bs xNEEDLE").unwrap();
+    let worker_view = view.clone();
+    let flows = tokio::task::spawn_blocking(move || worker_view.flows())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(flows["flows"].as_array().unwrap().len(), 1);
+    let mut forwarded = Vec::new();
+    Writer::new(&mut forwarded, false, None)
+        .message(message)
+        .await
+        .unwrap();
+    let Event::Message(delivered) = Reader::new(Cursor::new(forwarded), false, None)
+        .read()
+        .await
+        .unwrap()
+    else {
+        panic!("forwarded message missing")
+    };
+    assert_eq!(
+        delivered
+            .content()
+            .read_range(0, payload.len())
+            .unwrap()
+            .as_slice(),
+        payload
+    );
+}

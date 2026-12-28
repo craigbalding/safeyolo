@@ -1,8 +1,8 @@
 use super::*;
-use crate::traffic_view::{RequestInfo, TrafficView};
+use crate::{RequestInfo, TrafficView};
 use serde_json::json;
 
-fn observed(case_sensitive: bool) -> (Arc<TrafficView>, Arc<crate::traffic_view::Exchange>) {
+fn observed(case_sensitive: bool) -> (Arc<TrafficView>, Arc<crate::Exchange>) {
     let view = Arc::new(TrafficView::with_case_mode(10, 1_000_000, case_sensitive));
     let exchange = view.begin(RequestInfo {
         id: "owned".into(),
@@ -279,7 +279,7 @@ fn websocket_filter_snapshots_retain_trimmed_bytes_but_new_queries_do_not() {
     ));
     let weak = Arc::downgrade(&content);
     let first = exchange
-        .websocket_message(crate::websocket::MessageType::Binary, true, 3., content)
+        .websocket_message(crate::message::MessageType::Binary, true, 3., content)
         .unwrap();
     exchange.websocket_message_dropped(first, true);
     view.set_user_filter("~bq matching").unwrap();
@@ -291,7 +291,7 @@ fn websocket_filter_snapshots_retain_trimmed_bytes_but_new_queries_do_not() {
         )
     };
     exchange.websocket_message(
-        crate::websocket::MessageType::Text,
+        crate::message::MessageType::Text,
         false,
         4.,
         Arc::new(MessageContent::from_bytes_for_test(b"later".to_vec())),
@@ -307,58 +307,6 @@ fn websocket_filter_snapshots_retain_trimmed_bytes_but_new_queries_do_not() {
     assert!(weak.upgrade().is_some());
     drop(snapshot);
     assert!(weak.upgrade().is_none());
-}
-
-#[tokio::test]
-async fn complete_spilled_message_search_crosses_pages_without_changing_forwarded_bytes() {
-    use crate::websocket::{Event, MessageType, Reader, Writer};
-    use std::io::Cursor;
-    let mut payload = vec![b'x'; 65_534];
-    payload.extend_from_slice(b"NEEDLE");
-    payload.extend_from_slice(&[255, 0]);
-    let mut wire = vec![0x82, 127];
-    wire.extend_from_slice(&(payload.len() as u64).to_be_bytes());
-    wire.extend_from_slice(&payload);
-    let Event::Message(message) = Reader::new(Cursor::new(wire), false, None)
-        .read()
-        .await
-        .unwrap()
-    else {
-        panic!("message missing")
-    };
-    assert!(message.spilled());
-    let (view, exchange) = observed(false);
-    exchange.websocket_start(2.);
-    exchange
-        .websocket_message(MessageType::Binary, false, 3., message.content())
-        .unwrap();
-    view.set_user_filter("~bs xNEEDLE").unwrap();
-    let worker_view = view.clone();
-    let flows = tokio::task::spawn_blocking(move || worker_view.flows())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(flows["flows"].as_array().unwrap().len(), 1);
-    let mut forwarded = Vec::new();
-    Writer::new(&mut forwarded, false, None)
-        .message(message)
-        .await
-        .unwrap();
-    let Event::Message(delivered) = Reader::new(Cursor::new(forwarded), false, None)
-        .read()
-        .await
-        .unwrap()
-    else {
-        panic!("forwarded message missing")
-    };
-    assert_eq!(
-        delivered
-            .content()
-            .read_range(0, payload.len())
-            .unwrap()
-            .as_slice(),
-        payload
-    );
 }
 
 #[test]

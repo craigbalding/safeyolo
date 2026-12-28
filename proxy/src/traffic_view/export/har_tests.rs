@@ -8,7 +8,7 @@ use super::super::{
     Exchange, ExportError, ExportFormat, RequestInfo, TrafficView, UpstreamConnectionObservation,
     UpstreamRoute,
 };
-use crate::websocket::{MessageContent, MessageType};
+use crate::message::{MessageContent, MessageType};
 
 fn export(view: &TrafficView, id: &str, format: ExportFormat) -> Result<Vec<u8>, ExportError> {
     let mut plan = view.export(id, format)?;
@@ -84,7 +84,7 @@ fn input_pairs(value: &Value) -> Vec<(String, String)> {
 }
 
 fn replay_input_flow(flow: &Value) -> Arc<TrafficView> {
-    use crate::websocket::{MessageContent, MessageType};
+    use crate::message::{MessageContent, MessageType};
 
     let request = &flow["request"];
     let id = flow["name"].as_str().expect("input flow name");

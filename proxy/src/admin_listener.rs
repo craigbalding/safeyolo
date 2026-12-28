@@ -801,7 +801,7 @@ enum EventSubscription {
 impl EventSubscription {
     async fn next(&mut self) -> Result<Bytes, crate::Error> {
         match self {
-            Self::Traffic(stream) => stream.next().await,
+            Self::Traffic(stream) => stream.next().await.map_err(Into::into),
             Self::Operator(stream) => loop {
                 let line = stream.next().await?;
                 let mut event = serde_json::from_slice::<serde_json::Value>(&line)?;

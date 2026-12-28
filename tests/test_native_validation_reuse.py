@@ -37,6 +37,7 @@ FLAGS = dict.fromkeys(
         "cli_commands_tests",
         "host_component_tests",
         "observations_tests",
+        "traffic_view_tests",
         "operator_cli_component_tests",
         "guest",
         "guest_command_tests",

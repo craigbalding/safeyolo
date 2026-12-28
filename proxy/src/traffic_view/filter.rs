@@ -8,7 +8,8 @@ use serde_json::Value;
 use zeroize::Zeroizing;
 
 use super::{Body, Row, python_text, wipe_json};
-use crate::{http_content, inspection, websocket::MessageContent};
+use crate::message::MessageContent;
+use safeyolo_inspection::{self as inspection, http_content};
 
 mod bytes;
 use bytes::ByteRegex;

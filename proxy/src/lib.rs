@@ -163,7 +163,7 @@ pub mod tls;
 mod tls_identity;
 pub use safeyolo_request_trace as trace;
 #[doc(hidden)]
-pub mod traffic_view;
+pub use safeyolo_traffic_view as traffic_view;
 #[cfg(test)]
 mod traffic_view_runtime_tests;
 mod tunnels;

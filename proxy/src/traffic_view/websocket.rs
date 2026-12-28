@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::{Exchange, Row, State, TrafficView};
-use crate::websocket::{MessageContent, MessageType};
+use crate::message::{MessageContent, MessageType};
 
 pub(super) struct Session {
     started: f64,
@@ -174,7 +174,7 @@ impl Exchange {
     /// Native validation can reject an already-completed HTTP 101. Annotate
     /// that rejection without replacing the parser's response or end time.
     /// Ordinary HTTP completion and a started WebSocket retain their owners.
-    pub(crate) fn websocket_rejected(&self, error: &str) {
+    pub fn websocket_rejected(&self, error: &str) {
         self.update(|row| {
             if row.status == Some(101)
                 && row.ended.is_some()
@@ -189,7 +189,7 @@ impl Exchange {
 
     /// Promote a validated upgrade's existing HTTP row. HTTP end remains in
     /// Row::ended for source completion-time fallback; session end is separate.
-    pub(crate) fn websocket_start(&self, started: f64) {
+    pub fn websocket_start(&self, started: f64) {
         self.update(|row| {
             if row.websocket.is_none() {
                 row.websocket = Some(Session::new(started));
@@ -199,7 +199,7 @@ impl Exchange {
 
     /// Observe a complete message before the scanner. Stable per-flow IDs are
     /// not reused when an older message is trimmed from the retained vector.
-    pub(crate) fn websocket_message(
+    pub fn websocket_message(
         &self,
         kind: MessageType,
         from_client: bool,
@@ -234,7 +234,7 @@ impl Exchange {
 
     /// A reached scanner result is distinct from confirmed delivery. It may
     /// arrive after session end; already-observed retained messages still update.
-    pub(crate) fn websocket_message_dropped(&self, id: u64, dropped: bool) {
+    pub fn websocket_message_dropped(&self, id: u64, dropped: bool) {
         self.update(|row| {
             if let Some(message) = row
                 .websocket
@@ -248,7 +248,7 @@ impl Exchange {
 
     /// Explicit supervisor cancellation, distinct from a peer close or a
     /// protocol/transport error. Late worker handles do not defer this state.
-    pub(crate) fn websocket_cancel(&self, ended: f64) {
+    pub fn websocket_cancel(&self, ended: f64) {
         self.update(|row| {
             if let Some(session) = &mut row.websocket {
                 session.cancel(ended);
@@ -256,7 +256,7 @@ impl Exchange {
         });
     }
 
-    pub(crate) fn websocket_end(
+    pub fn websocket_end(
         &self,
         ended: f64,
         closed_by_client: Option<bool>,
@@ -281,7 +281,7 @@ impl Exchange {
 }
 
 impl TrafficView {
-    pub(crate) fn websocket_messages(&self, id: &str) -> Option<Value> {
+    pub fn websocket_messages(&self, id: &str) -> Option<Value> {
         let state = self.lock();
         let session = state.rows.get(id)?.websocket.as_ref()?;
         Some(json!({
@@ -292,7 +292,7 @@ impl TrafficView {
 
     /// Read one requested page after releasing the view lock. A storage failure
     /// is a display result, and cannot modify forwarding or scanner decisions.
-    pub(crate) fn websocket_message_body(
+    pub fn websocket_message_body(
         &self,
         id: &str,
         message_id: u64,
@@ -414,7 +414,7 @@ mod resource_tests {
     #[test]
     fn resource_message_scan_is_bounded_without_pruning_retained_content() {
         let view = Arc::new(TrafficView::new(20, 1024 * 1024));
-        let exchange = view.begin(crate::traffic_view::RequestInfo {
+        let exchange = view.begin(crate::RequestInfo {
             id: "many-messages".into(),
             connection_id: "c".into(),
             agent: Some("alice".into()),

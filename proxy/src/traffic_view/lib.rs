@@ -13,12 +13,20 @@ use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 use zeroize::{Zeroize, Zeroizing};
 
-pub(crate) mod export;
+pub mod export;
 mod filter;
-pub(crate) mod follow;
+pub mod follow;
 mod resources;
-pub(crate) use resources::ResourceSubject;
+pub use resources::ResourceSubject;
+pub mod message;
 mod websocket;
+
+/// Trusted run metadata supplied by the connection owner.
+pub struct AgentRunSummary {
+    pub agent: String,
+    pub agent_id: String,
+    pub run_id: String,
+}
 
 pub use filter::FilterError;
 
@@ -60,7 +68,7 @@ pub enum Side {
 }
 
 pub struct TrafficView {
-    pub(crate) followers: follow::Followers,
+    pub followers: follow::Followers,
     state: Mutex<State>,
     case_sensitive: bool,
 }
@@ -83,7 +91,7 @@ pub struct Exchange {
 }
 
 struct Row {
-    resource_subject: Option<crate::host_runs::AgentRun>,
+    resource_subject: Option<AgentRunSummary>,
     handle: Weak<Exchange>,
     request: RequestInfo,
     metadata: Value,
@@ -109,25 +117,25 @@ struct Row {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum UpstreamRoute {
+pub enum UpstreamRoute {
     Direct,
     Parent,
     Provider,
 }
 
 #[derive(Clone)]
-pub(crate) struct UpstreamConnectionObservation {
-    pub(crate) id: Zeroizing<String>,
-    pub(crate) route: UpstreamRoute,
-    pub(crate) peer: Option<SocketAddr>,
-    pub(crate) started: Option<f64>,
-    pub(crate) tcp_setup: Option<f64>,
-    pub(crate) tls_setup: Option<f64>,
-    pub(crate) target: Value,
+pub struct UpstreamConnectionObservation {
+    pub id: Zeroizing<String>,
+    pub route: UpstreamRoute,
+    pub peer: Option<SocketAddr>,
+    pub started: Option<f64>,
+    pub tcp_setup: Option<f64>,
+    pub tls_setup: Option<f64>,
+    pub target: Value,
 }
 
 impl UpstreamConnectionObservation {
-    pub(crate) fn new(id: String, route: UpstreamRoute, started: Option<f64>) -> Self {
+    pub fn new(id: String, route: UpstreamRoute, started: Option<f64>) -> Self {
         Self {
             id: Zeroizing::new(id),
             route,
@@ -139,7 +147,7 @@ impl UpstreamConnectionObservation {
         }
     }
 
-    pub(crate) fn snapshot(&self) -> Value {
+    pub fn snapshot(&self) -> Value {
         let mut snapshot = json!({
             "id": self.id.as_str(),
             "route": match self.route {
@@ -166,7 +174,7 @@ enum Body {
 }
 
 pub use export::ExportFormat;
-pub(crate) use export::{ExportError, ExportPlan};
+pub use export::{ExportError, ExportPlan};
 
 impl Body {
     fn observe(bytes: Option<&[u8]>) -> Self {
@@ -391,7 +399,7 @@ impl TrafficView {
 
     /// A caller may observe only its own pending request, with no headers,
     /// URLs, body content or sibling requests in the result.
-    pub(crate) fn pending_request(&self, id: &str, agent: &str) -> Option<Value> {
+    pub fn pending_request(&self, id: &str, agent: &str) -> Option<Value> {
         let state = self.lock();
         let row = state.rows.get(id)?;
         if row.request.agent.as_deref() != Some(agent) || row.state != "pending" {
@@ -430,11 +438,11 @@ impl TrafficView {
 
     /// Snapshot all selected-flow owners while the row is coherent, then do
     /// decoding and retained-message reads after releasing the view lock.
-    pub(crate) fn export(&self, id: &str, format: ExportFormat) -> Result<ExportPlan, ExportError> {
+    pub fn export(&self, id: &str, format: ExportFormat) -> Result<ExportPlan, ExportError> {
         self.export_in_scope(id, format, None)
     }
 
-    pub(crate) fn selected_export(
+    pub fn selected_export(
         &self,
         id: &str,
         format: ExportFormat,
@@ -505,7 +513,7 @@ impl TrafficView {
 }
 
 impl Exchange {
-    pub(crate) fn follow_body(&self, side: Side, data: &[u8]) {
+    pub fn follow_body(&self, side: Side, data: &[u8]) {
         if let Some(view) = self.view.upgrade() {
             view.followers
                 .body(self.agent.as_deref(), &self.id, side, data);
@@ -513,10 +521,10 @@ impl Exchange {
     }
 
     /// Only the trusted connection owner supplies durable subject/run identity.
-    pub(crate) fn resource_subject(&self, run: &crate::host_runs::AgentRun) {
+    pub fn resource_subject(&self, run: AgentRunSummary) {
         self.update(|row| {
             if row.request.agent.as_deref() == Some(run.agent.as_str()) {
-                row.resource_subject = Some(run.clone());
+                row.resource_subject = Some(run);
             }
         });
     }
@@ -533,7 +541,7 @@ impl Exchange {
         }
     }
 
-    pub(crate) fn send_started(&self) {
+    pub fn send_started(&self) {
         self.update(|row| row.send_started = true);
     }
 
@@ -549,7 +557,7 @@ impl Exchange {
 
     /// Request protocol and target are captured from the parser-owned request
     /// before the relay rewrites its URI or version for the upstream leg.
-    pub(crate) fn request_line(&self, version: &str, target: &str) {
+    pub fn request_line(&self, version: &str, target: &str) {
         let version = Zeroizing::new(version.to_owned());
         let target = Zeroizing::new(target.to_owned());
         self.update(|row| {
@@ -594,7 +602,7 @@ impl Exchange {
     /// Preserve parser-observed protocol and reason bytes when available. A
     /// missing reason remains missing; export never synthesizes one from the
     /// status code.
-    pub(crate) fn response_head_observed(
+    pub fn response_head_observed(
         &self,
         status: u16,
         version: Option<&str>,
@@ -638,7 +646,7 @@ impl Exchange {
 
     /// Update protocol-only response facts without replacing the ordered
     /// header projection captured by the reached parser owner.
-    pub(crate) fn response_details(&self, version: Option<&str>, reason: Option<&[u8]>) {
+    pub fn response_details(&self, version: Option<&str>, reason: Option<&[u8]>) {
         let version = version.map(|version| Zeroizing::new(version.to_owned()));
         let reason = reason.map(|reason| Zeroizing::new(reason.to_vec()));
         self.update(|row| {
@@ -651,7 +659,7 @@ impl Exchange {
         });
     }
 
-    pub(crate) fn response_trailers(&self, trailers: Vec<(String, String)>) {
+    pub fn response_trailers(&self, trailers: Vec<(String, String)>) {
         let mut trailers = trailers;
         self.update(|row| {
             wipe_headers(&mut row.response_trailers);
@@ -660,7 +668,7 @@ impl Exchange {
         wipe_headers(&mut trailers);
     }
 
-    pub(crate) fn request_trailers(&self, trailers: Vec<(String, String)>) {
+    pub fn request_trailers(&self, trailers: Vec<(String, String)>) {
         let mut trailers = trailers;
         self.update(|row| {
             wipe_headers(&mut row.request_trailers);
@@ -673,15 +681,15 @@ impl Exchange {
         self.update(|row| row.response_body = Body::observe(bytes));
     }
 
-    pub(crate) fn response_body_complete(&self, bytes: Option<&[u8]>) {
+    pub fn response_body_complete(&self, bytes: Option<&[u8]>) {
         self.response_body_complete_at(bytes, now());
     }
 
-    pub(crate) fn upstream_connection(&self, observation: UpstreamConnectionObservation) {
+    pub fn upstream_connection(&self, observation: UpstreamConnectionObservation) {
         self.update(|row| row.upstream = Some(observation));
     }
 
-    pub(crate) fn upstream_tls(&self, completed: f64) {
+    pub fn upstream_tls(&self, completed: f64) {
         self.update(|row| {
             if let Some(upstream) = &mut row.upstream
                 && upstream.tls_setup.is_none()
@@ -1029,17 +1037,19 @@ fn python_text(value: &Value) -> String {
     while let Some(part) = pending.pop() {
         match part {
             Part::Text(text) => output.push_str(text),
-            Part::Key(text) => output.push_str(&Zeroizing::new(crate::agent_api::repr(text))),
+            Part::Key(text) => {
+                output.push_str(&Zeroizing::new(safeyolo_python_json::text::repr(text)))
+            }
             Part::Value(Value::Null, _) => output.push_str("None"),
             Part::Value(Value::Bool(value), _) => {
                 output.push_str(if *value { "True" } else { "False" })
             }
             Part::Value(Value::String(value), true) => output.push_str(value),
             Part::Value(Value::String(value), false) => {
-                output.push_str(&Zeroizing::new(crate::agent_api::repr(value)))
+                output.push_str(&Zeroizing::new(safeyolo_python_json::text::repr(value)))
             }
             Part::Value(value @ Value::Number(_), _) => {
-                crate::python_json::write(value, &mut output).expect("String sink");
+                safeyolo_python_json::write(value, &mut output).expect("String sink");
             }
             Part::Value(Value::Array(values), _) => {
                 output.push('[');

@@ -41,13 +41,13 @@ fn resource_ownership_distinguishes_variants_shared_references_and_spooled_bytes
     let d = begin(&view, "d", Some("alice"), 1.);
     let e = begin(&view, "ws", Some("alice"), 1.);
     for exchange in [&a, &b, &d, &e] {
-        exchange.resource_subject(&crate::host_runs::AgentRun {
+        exchange.resource_subject(AgentRunSummary {
             agent: "alice".into(),
             agent_id: "ag-alice".into(),
             run_id: "run-alice".into(),
         });
     }
-    c.resource_subject(&crate::host_runs::AgentRun {
+    c.resource_subject(AgentRunSummary {
         agent: "bob".into(),
         agent_id: "ag-bob".into(),
         run_id: "run-bob".into(),
@@ -66,17 +66,17 @@ fn resource_ownership_distinguishes_variants_shared_references_and_spooled_bytes
         state.rows["d"].response_body = Body::Bytes(shared);
     }
     e.websocket_start(2.);
-    let spool = Arc::new(crate::websocket::MessageContent::from_file_for_test(
+    let spool = Arc::new(crate::message::MessageContent::from_file_for_test(
         b"spooled-private",
         15,
     ));
     e.websocket_message(
-        crate::websocket::MessageType::Binary,
+        crate::message::MessageType::Binary,
         false,
         2.,
         spool.clone(),
     );
-    e.websocket_message(crate::websocket::MessageType::Binary, false, 3., spool);
+    e.websocket_message(crate::message::MessageType::Binary, false, 3., spool);
     let report = view.resources(None, true);
     assert_eq!(report["http_logical_bytes"], 60);
     assert_eq!(report["http_owned_capacity_bytes"], 45);
@@ -670,8 +670,8 @@ fn native_literal_selector_behavior_is_explicitly_distinct_from_source_lexer() {
     assert_eq!(ids(&view), vec!["literal"]);
 }
 
-fn ws_content(bytes: &[u8]) -> Arc<crate::websocket::MessageContent> {
-    Arc::new(crate::websocket::MessageContent::from_bytes_for_test(
+fn ws_content(bytes: &[u8]) -> Arc<crate::message::MessageContent> {
+    Arc::new(crate::message::MessageContent::from_bytes_for_test(
         bytes.to_vec(),
     ))
 }
@@ -687,7 +687,7 @@ fn ws_ids(view: &TrafficView, id: &str) -> Vec<u64> {
 
 #[test]
 fn websocket_session_promotes_handshake_keeps_pages_and_preserves_first_close() {
-    use crate::websocket::MessageType;
+    use crate::message::MessageType;
     let view = view(10, 1 << 20);
     let exchange = begin(&view, "socket", Some("alice"), 1.0);
     exchange.response_head(101, vec![("Upgrade".into(), "websocket".into())]);
@@ -767,7 +767,7 @@ fn websocket_session_promotes_handshake_keeps_pages_and_preserves_first_close() 
 
 #[test]
 fn websocket_cancel_is_immediate_with_late_handles_and_drop_is_fallback_only() {
-    use crate::websocket::MessageType;
+    use crate::message::MessageType;
     let view = view(10, 100);
     let exchange = begin(&view, "cancel", None, 1.0);
     exchange.finish_at(None, 2.0);
@@ -810,7 +810,7 @@ fn websocket_cancel_is_immediate_with_late_handles_and_drop_is_fallback_only() {
 
 #[test]
 fn websocket_pressure_is_global_and_uses_timestamp_flow_id_then_position() {
-    use crate::websocket::MessageType;
+    use crate::message::MessageType;
     let view = view(10, 1000);
     let a = begin(&view, "a", Some("hidden"), 1.0);
     let b = begin(&view, "b", Some("visible"), 2.0);
@@ -852,7 +852,7 @@ fn websocket_pressure_is_global_and_uses_timestamp_flow_id_then_position() {
 
 #[test]
 fn websocket_terminal_flows_precede_trimming_and_latest_empty_or_oversized_survives() {
-    use crate::websocket::MessageType;
+    use crate::message::MessageType;
     let view = view(20, 1000);
     let open = begin(&view, "open", None, 1.0);
     open.websocket_start(2.0);
@@ -890,7 +890,7 @@ fn websocket_terminal_flows_precede_trimming_and_latest_empty_or_oversized_survi
 
 #[test]
 fn websocket_close_time_controls_whole_flow_eviction_and_retains_closed_messages() {
-    use crate::websocket::MessageType;
+    use crate::message::MessageType;
     let view = view(10, 1000);
     let later_ws = begin(&view, "later-ws", None, 1.0);
     later_ws.finish_at(None, 2.0);
@@ -979,53 +979,6 @@ fn upgrade_rejection_does_not_replace_other_completion_owners() {
     }
 }
 
-#[test]
-fn upgrade_rejection_from_actual_validation_remains_an_http_observation() {
-    use crate::websocket::Handshake;
-
-    for accept in ["s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", "invalid"] {
-        let view = view(10, 1024);
-        let exchange = begin(&view, "validation", Some("alice"), 1.0);
-        let mut request = hyper::Request::builder()
-            .uri("http://owned.invalid/socket")
-            .header("connection", "Upgrade")
-            .header("upgrade", "websocket")
-            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
-            .header("sec-websocket-version", "13")
-            .body(())
-            .unwrap();
-        let handshake = Handshake::request(&mut request).unwrap();
-        let response = hyper::Response::builder()
-            .status(101)
-            .header("connection", "Upgrade")
-            .header("upgrade", "websocket")
-            .header("sec-websocket-accept", accept)
-            .body(())
-            .unwrap();
-        let headers = response
-            .headers()
-            .iter()
-            .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_owned()))
-            .collect();
-        exchange.response_head(101, headers);
-        exchange.response_body(Some(&[]));
-        exchange.finish_at(None, 2.0);
-        let mut expected = view.detail("validation").unwrap();
-        match handshake.response(&response) {
-            Ok(_) => assert_ne!(accept, "invalid"),
-            Err(error) => {
-                assert_eq!(accept, "invalid");
-                let reason = error.to_string();
-                exchange.websocket_rejected(&reason);
-                expected["state"] = json!("error");
-                expected["error"] = json!(reason);
-            }
-        }
-        assert_eq!(view.detail("validation").unwrap(), expected);
-        assert!(view.websocket_messages("validation").is_none());
-    }
-}
-
 // Regenerate with proxy/tests/traffic_websocket_source.py. These comparisons
 // cover pruning selection, independently of the native observation schedule.
 #[test]
@@ -1033,7 +986,7 @@ fn six_actual_source_websocket_retention_controls() {
     let fixture: Value =
         serde_json::from_str(include_str!("../../tests/traffic_websocket_source.json")).unwrap();
     let rows = &fixture["rows"];
-    use crate::websocket::MessageType;
+    use crate::message::MessageType;
     fn bytes(hex: &str) -> Vec<u8> {
         hex.as_bytes()
             .chunks_exact(2)

@@ -52,7 +52,11 @@ pub(super) fn begin<B>(
         started: crate::circuit_runtime::now(),
     });
     if let Some(run) = identity.current_agent_run() {
-        exchange.resource_subject(run);
+        exchange.resource_subject(crate::traffic_view::AgentRunSummary {
+            agent: run.agent.clone(),
+            agent_id: run.agent_id.clone(),
+            run_id: run.run_id.clone(),
+        });
     }
     if identity.ingress_binding.is_some() {
         exchange.metadata(&serde_json::Map::from_iter([

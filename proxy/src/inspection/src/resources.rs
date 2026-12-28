@@ -11,6 +11,7 @@ pub struct Temporary {
     completed: AtomicU64,
 }
 pub static DECODE: Temporary = Temporary::new();
+pub static EXPORT: Temporary = Temporary::new();
 pub static HTTP_BUFFER: Temporary = Temporary::new();
 impl Temporary {
     pub const fn new() -> Self {

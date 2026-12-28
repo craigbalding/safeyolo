@@ -9,7 +9,7 @@ use tokio::sync::broadcast;
 use zeroize::Zeroizing;
 
 #[derive(Default)]
-pub(crate) struct Followers(RwLock<Vec<Weak<Client>>>);
+pub struct Followers(RwLock<Vec<Weak<Client>>>);
 
 struct Client {
     agent: Option<String>,
@@ -18,19 +18,19 @@ struct Client {
     sender: broadcast::Sender<Bytes>,
 }
 
-pub(crate) struct Subscription {
+pub struct Subscription {
     _client: Arc<Client>,
     receiver: broadcast::Receiver<Bytes>,
 }
 
 impl Subscription {
-    pub(crate) async fn next(&mut self) -> Result<Bytes, crate::Error> {
+    pub async fn next(&mut self) -> Result<Bytes, broadcast::error::RecvError> {
         match self.receiver.recv().await {
             Ok(bytes) => Ok(bytes),
             Err(broadcast::error::RecvError::Lagged(count)) => Ok(Bytes::from(
                 serde_json::json!({"event":"gap","missed":count}).to_string(),
             )),
-            Err(error) => Err(error.into()),
+            Err(error) => Err(error),
         }
     }
 }
@@ -80,7 +80,7 @@ impl Client {
 }
 
 impl Followers {
-    pub(crate) fn subscribe(&self, query: &str) -> Option<Subscription> {
+    pub fn subscribe(&self, query: &str) -> Option<Subscription> {
         let mut agent = None;
         let mut headers = false;
         let mut body = false;

@@ -5,10 +5,8 @@ use std::{str, sync::Arc};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::{
-    http_content::ContentError,
-    websocket::{MessageContent, MessageType},
-};
+use crate::message::{MessageContent, MessageType};
+use safeyolo_inspection::http_content::ContentError;
 
 use super::{ExportError, ExportHttp, ExportPart, ExportSnapshot};
 
@@ -457,7 +455,7 @@ fn write_entry(
     builder.field("timings");
     write_timings(builder, phases);
     if let Some(upstream) = snapshot.upstream.as_ref()
-        && upstream.route == crate::traffic_view::UpstreamRoute::Direct
+        && upstream.route == crate::UpstreamRoute::Direct
         && let Some(peer) = upstream.peer
     {
         builder.field("serverIPAddress");
@@ -929,7 +927,7 @@ fn phases(snapshot: &ExportSnapshot) -> [f64; 5] {
     let connect = snapshot
         .upstream
         .as_ref()
-        .filter(|upstream| upstream.route == crate::traffic_view::UpstreamRoute::Direct)
+        .filter(|upstream| upstream.route == crate::UpstreamRoute::Direct)
         .and_then(|upstream| {
             upstream
                 .started
@@ -940,7 +938,7 @@ fn phases(snapshot: &ExportSnapshot) -> [f64; 5] {
     let ssl = snapshot
         .upstream
         .as_ref()
-        .filter(|upstream| upstream.route == crate::traffic_view::UpstreamRoute::Direct)
+        .filter(|upstream| upstream.route == crate::UpstreamRoute::Direct)
         .and_then(|upstream| {
             upstream
                 .tcp_setup
@@ -996,7 +994,7 @@ fn format_ms(value: f64) -> String {
 
 fn decoded_body(headers: &[HeaderPair], body: &[u8]) -> Result<Zeroizing<Vec<u8>>, ExportError> {
     let encoding = header_bytes(headers, "content-encoding");
-    match crate::http_content::decode(body, &encoding) {
+    match safeyolo_inspection::http_content::decode(body, &encoding) {
         Ok(decoded) => Ok(decoded),
         Err(ContentError::Value) => Ok(super::copy_bytes(body)),
         Err(ContentError::Type) => Err(ExportError::Decode),
