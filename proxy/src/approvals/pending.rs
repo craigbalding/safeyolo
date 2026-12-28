@@ -517,7 +517,7 @@ impl Store {
 
     /// Shared host recovery uses the same current view as the operator API.
     /// Retain one record at a time rather than a second pending-work store.
-    pub(crate) fn for_each_pending_view(
+    pub fn for_each_pending_view(
         &self,
         writer: &Writer,
         policy: &Policy,

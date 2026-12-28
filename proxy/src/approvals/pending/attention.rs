@@ -16,12 +16,7 @@ pub struct Delivery {
 impl Store {
     /// A claim precedes publication. Lost replies and reconnects cannot repeat
     /// the interruption. Suppression leaves canonical reads and decisions open.
-    pub(crate) fn claim_attention(
-        &self,
-        id: &str,
-        recipient: &str,
-        policy: &Policy,
-    ) -> Result<bool> {
+    pub fn claim_attention(&self, id: &str, recipient: &str, policy: &Policy) -> Result<bool> {
         self.claim_attention_at(
             id,
             recipient,
