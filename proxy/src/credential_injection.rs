@@ -241,7 +241,7 @@ impl HeaderReplacement {
     pub fn name(&self) -> &HeaderName {
         &self.name
     }
-    pub(crate) fn subscription_client(&self) -> Option<crate::credentials::SubscriptionClient> {
+    pub fn subscription_client(&self) -> Option<crate::credentials::SubscriptionClient> {
         self.subscription_client
     }
     pub fn changed_headers(&self) -> impl Iterator<Item = HeaderName> + '_ {

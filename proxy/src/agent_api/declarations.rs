@@ -110,7 +110,7 @@ where
 
 /// Internal production entry point that supplies runtime approval checks.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn respond_with_body_and_audit_id_with_state<'p, B>(
+pub async fn respond_with_body_and_audit_id_with_state<'p, B>(
     request: Request<'_>,
     token_path: &Path,
     policy: PolicyState<'p>,

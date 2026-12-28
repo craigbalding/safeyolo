@@ -192,6 +192,35 @@ pub struct ProxyLatency {
 }
 
 impl ProxyLatency {
+    #[inline]
+    pub fn observe_tls_origin_handshake(&self, duration: Duration) {
+        self.tls_origin_handshake.observe(duration);
+    }
+    #[inline]
+    pub fn observe_tls_client_handshake(&self, duration: Duration) {
+        self.tls_client_handshake.observe(duration);
+    }
+    #[inline]
+    pub fn observe_stage_policy(&self, duration: Duration) {
+        self.stage_policy.observe(duration);
+    }
+    #[inline]
+    pub fn observe_stage_scanner(&self, duration: Duration) {
+        self.stage_scanner.observe(duration);
+    }
+    #[inline]
+    pub fn observe_request_overhead(&self, duration: Duration) {
+        self.request_overhead.observe(duration);
+    }
+    #[inline]
+    pub fn observe_upstream_ttfb(&self, duration: Duration) {
+        self.upstream_ttfb.observe(duration);
+    }
+    #[inline]
+    pub fn observe_response_overhead(&self, duration: Duration) {
+        self.response_overhead.observe(duration);
+    }
+
     #[doc(hidden)]
     #[inline]
     pub fn record_request_overhead_us(&self, us: u64) {

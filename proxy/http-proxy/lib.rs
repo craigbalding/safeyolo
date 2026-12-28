@@ -1,4 +1,5 @@
 //! HTTP forwarding above the shared proxy runtime.
+use http_support::{security_indicators, tls_identity, websocket_relay};
 pub(crate) use safeyolo_proxy::*;
 mod http;
 

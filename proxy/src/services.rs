@@ -921,7 +921,7 @@ impl GatewaySnapshot {
         self.registry.clone()
     }
 
-    pub(crate) fn docker_service(&self, name: &str) -> Option<&ServiceDefinition> {
+    pub fn docker_service(&self, name: &str) -> Option<&ServiceDefinition> {
         self.registry
             .as_deref()?
             .services
@@ -929,7 +929,7 @@ impl GatewaySnapshot {
             .filter(|service| service.docker.is_some())
     }
 
-    pub(crate) fn docker_for_endpoint(&self, host: &str, port: u16) -> Option<&ServiceDefinition> {
+    pub fn docker_for_endpoint(&self, host: &str, port: u16) -> Option<&ServiceDefinition> {
         self.registry.as_deref()?.services.values().find(|service| {
             service
                 .docker
@@ -944,7 +944,7 @@ impl GatewaySnapshot {
             .then_some(name.as_str())
     }
 
-    pub(crate) fn provider_for_authority(&self, host: &str, port: u16) -> Option<&str> {
+    pub fn provider_for_authority(&self, host: &str, port: u16) -> Option<&str> {
         self.provider_for_host(host).or_else(|| {
             self.canonical["origin_map"]
                 .as_object()?
@@ -962,14 +962,14 @@ impl GatewaySnapshot {
         })
     }
 
-    pub(crate) fn provider_for_request(&self, request: &GatewayRequest<'_>) -> Option<&str> {
+    pub fn provider_for_request(&self, request: &GatewayRequest<'_>) -> Option<&str> {
         let hosts = self.hosts_for_request(request);
         let name = hosts.get(&request.host.to_lowercase())?;
         let (name, _) = self.registry.as_ref()?.services.get_key_value(name)?;
         self.agents.contains_key(name).then_some(name.as_str())
     }
 
-    pub(crate) fn configured_agent_id(&self, name: &str) -> Option<&str> {
+    pub fn configured_agent_id(&self, name: &str) -> Option<&str> {
         self.agents.get(name)?.as_deref()
     }
 
@@ -1463,7 +1463,7 @@ impl GatewaySnapshot {
 
     /// A selected capability contract can inspect the complete body. This is
     /// only a buffering decision; `select` still performs all authorization.
-    pub(crate) fn requires_request_body(&self, request: &GatewayRequest<'_>) -> bool {
+    pub fn requires_request_body(&self, request: &GatewayRequest<'_>) -> bool {
         let Some(registry) = self.registry.as_deref() else {
             return false;
         };
@@ -2100,7 +2100,7 @@ fn folded_header(headers: &[(String, String)], name: &str) -> String {
 // Raw NEL/NBSP bytes and valid UTF-8 whitespace must give the same decision.
 const GATEWAY_TOKEN_SEPARATORS: &[u8] = b", \t\n\x0b\x0c\r\x1c\x1d\x1e\x1f\x85\xa0";
 
-pub(crate) fn has_gateway_token(raw_value: &[u8]) -> bool {
+pub fn has_gateway_token(raw_value: &[u8]) -> bool {
     // Selection requires exactly one Basic value. Detection also recognizes a
     // synthetic token in a malformed combined header, so it cannot fall through.
     if raw_value.split(|byte| *byte == b',').any(|part| {

@@ -1703,8 +1703,7 @@ async fn open_outbound(
         .await;
         runtime
             .proxy_latency()
-            .tls_origin_handshake
-            .observe(origin_tls_started.elapsed());
+            .observe_tls_origin_handshake(origin_tls_started.elapsed());
         drop(handshake);
         let tls = match tls {
             Ok(tls) => tls,
@@ -1889,7 +1888,7 @@ async fn decide(
                 return Err(error.into());
             }
             if let Some(record) = pending.as_ref() {
-                crate::approvals::pending::delegation::notify(runtime, record).await;
+                crate::approvals::pending::notify_delegation(runtime, record).await;
             }
             if let Some(intent) = approval_trace.as_ref() {
                 network_trace::observe(trace.as_ref(), intent);
@@ -1935,7 +1934,10 @@ async fn decide(
                 let body = String::from_utf8(response.body_bytes())?;
                 let mut headers = response.headers;
                 if let Some(record) = &pending {
-                    headers.push(("x-safeyolo-approval-id".into(), record.approval_id.clone()));
+                    headers.push((
+                        "x-safeyolo-approval-id".into(),
+                        record.approval_id().to_owned(),
+                    ));
                 }
                 (Some(response.status), headers, Some(body))
             }
@@ -2195,10 +2197,10 @@ where
         )
         .await?;
         if let Some(record) = &pending {
-            outcome
-                .response
-                .headers
-                .push(("x-safeyolo-approval-id".into(), record.approval_id.clone()));
+            outcome.response.headers.push((
+                "x-safeyolo-approval-id".into(),
+                record.approval_id().to_owned(),
+            ));
         }
         let submission = if audit.kind == agent_api::AuditKind::FlowReadAll
             || audit
@@ -2224,7 +2226,7 @@ where
                 evidence_failed |= runtime.audit().emit(guard.to_event()).is_err();
             }
         } else if let Some(record) = &pending {
-            crate::approvals::pending::delegation::notify(runtime, record).await;
+            crate::approvals::pending::notify_delegation(runtime, record).await;
         }
     }
     evidence_failed |= record_agent_api(runtime, identity, request_id, &outcome).is_err();
@@ -3046,9 +3048,7 @@ where
                     _ = stop.changed() => Err("client TLS cancelled".into()),
                     result = TlsAcceptor::from(config).accept(client) => result.map_err(|error| -> Error { error.into() }),
                 };
-                runtime.proxy_latency()
-                    .tls_client_handshake
-                    .observe(client_tls_started.elapsed());
+                runtime.proxy_latency().observe_tls_client_handshake(client_tls_started.elapsed());
                 drop(handshake);
                 let tls = match tls {
                     Ok(tls) => tls,
@@ -3270,7 +3270,7 @@ where
             }
         }
         if let Some(record) = pending.as_ref() {
-            crate::approvals::pending::delegation::notify(runtime, record).await;
+            crate::approvals::pending::notify_delegation(runtime, record).await;
         }
         if outcome.kind != crate::credential_guard::OutcomeKind::NoDetection
             || pending.is_some()
@@ -3300,7 +3300,7 @@ where
         }
         if codex_routing::routing_discovery(request.method(), &destination.path)
             && let Some(record) = pending.as_ref()
-            && codex_routing::wait_for_decision(state, &record.approval_id, upgrades.stop.clone())
+            && codex_routing::wait_for_decision(state, record.approval_id(), upgrades.stop.clone())
                 .await?
         {
             // Codex follows same-origin redirects for this GET. Its new request
@@ -3310,7 +3310,7 @@ where
                 .status(StatusCode::TEMPORARY_REDIRECT)
                 .header(header::LOCATION, &destination.path)
                 .header(header::CACHE_CONTROL, "no-store")
-                .header("x-safeyolo-approval-id", &record.approval_id)
+                .header("x-safeyolo-approval-id", record.approval_id())
                 .body(full(Bytes::new()))?;
             traffic::local_reply(
                 traffic,
@@ -3337,7 +3337,7 @@ where
             if let Some(record) = &pending {
                 blocked
                     .headers_mut()
-                    .insert("x-safeyolo-approval-id", record.approval_id.parse()?);
+                    .insert("x-safeyolo-approval-id", record.approval_id().parse()?);
             }
             strip_hop_headers(blocked.headers_mut());
             traffic::local_reply(
@@ -3604,9 +3604,8 @@ where
                         "credential":credential.vault_token,"binding_id":credential.binding_id,"run":identity.current_agent_run(),
                         "host":destination.policy_host,"scheme":destination.scheme,"port":destination.port,
                         "method":gateway_method,"path":gateway_path.split('?').next().unwrap_or("/")});
-                    let assessed = crate::approvals::pending::route_challenge::assessment(
-                        runtime, policy, &action,
-                    )?;
+                    let assessed =
+                        crate::approvals::pending::assess_route(runtime, policy, &action)?;
                     let risk: crate::policy::Decision =
                         serde_json::from_value(assessed["risk_policy"].clone())?;
                     // A configured effect prohibition applies before every grant
@@ -3695,7 +3694,7 @@ where
                             ));
                         }
                     }
-                    grant_lease = crate::approvals::pending::route_challenge::grant(
+                    grant_lease = crate::approvals::pending::route_grant(
                         runtime,
                         run,
                         &credential,
@@ -3880,11 +3879,12 @@ where
                                 gateway_trace.as_ref(),
                             )?;
                             if let Some(record) = pending {
-                                crate::approvals::pending::delegation::notify(runtime, &record)
+                                crate::approvals::pending::notify_delegation(runtime, &record)
                                     .await;
-                                reply
-                                    .headers_mut()
-                                    .insert("x-safeyolo-approval-id", record.approval_id.parse()?);
+                                reply.headers_mut().insert(
+                                    "x-safeyolo-approval-id",
+                                    record.approval_id().parse()?,
+                                );
                             }
                             return Ok(ServiceGatewayStep::Reply(
                                 prior_block(reply),
@@ -4764,7 +4764,7 @@ where
             }
         }
         if let Some(record) = pending.as_ref() {
-            crate::approvals::pending::delegation::notify(&runtime, record).await;
+            crate::approvals::pending::notify_delegation(&runtime, record).await;
         }
         if outcome.kind != crate::credential_guard::OutcomeKind::NoDetection
             || pending.is_some()
@@ -4805,7 +4805,7 @@ where
             if let Some(record) = &pending {
                 blocked
                     .headers_mut()
-                    .insert("x-safeyolo-approval-id", record.approval_id.parse()?);
+                    .insert("x-safeyolo-approval-id", record.approval_id().parse()?);
             }
             strip_hop_headers(blocked.headers_mut());
             traffic::local_reply(
@@ -4828,7 +4828,7 @@ where
         let run = identity
             .current_agent_run()
             .ok_or("current agent run unavailable")?;
-        let challenge = crate::approvals::pending::route_challenge::observe(
+        let challenge = crate::approvals::pending::observe_route(
             &runtime,
             run,
             &selection,
@@ -5052,8 +5052,7 @@ where
         .append(header::VIA, format!("1.1 {}", runtime.via_token()).parse()?);
     runtime
         .proxy_latency()
-        .stage_policy
-        .observe(forward_started.elapsed());
+        .observe_stage_policy(forward_started.elapsed());
     let (parts, body) = request.into_parts();
     let buffer_started = std::time::Instant::now();
     let (body, context) = if progressive {
@@ -5083,8 +5082,7 @@ where
     )?;
     runtime
         .proxy_latency()
-        .stage_scanner
-        .observe(scanner_started.elapsed());
+        .observe_stage_scanner(scanner_started.elapsed());
     if let Some(blocked) = scan_blocked {
         return Ok((blocked, "deny".into()));
     }
@@ -5197,7 +5195,7 @@ where
             ));
         }
         if docker_forward_path.is_none()
-            && let Some(id) = inspection.container_id
+            && let Some(id) = inspection.container_id()
         {
             // Resolve the user's existing name, then address that immutable
             // container. A concurrent rename/recreation cannot swap the target.
@@ -5215,7 +5213,7 @@ where
         docker_project = project;
         excluded_io_elapsed = excluded_io_elapsed.saturating_add(docker_started.elapsed());
     }
-    runtime.proxy_latency().request_overhead.observe(
+    runtime.proxy_latency().observe_request_overhead(
         forward_started
             .elapsed()
             .saturating_sub(excluded_io_elapsed),
@@ -5670,8 +5668,7 @@ where
     };
     runtime
         .proxy_latency()
-        .upstream_ttfb
-        .observe(upstream_started.elapsed());
+        .observe_upstream_ttfb(upstream_started.elapsed());
     struct ResponseLatencyGuard {
         latency: Arc<crate::proxy_latency::ProxyLatency>,
         started: std::time::Instant,

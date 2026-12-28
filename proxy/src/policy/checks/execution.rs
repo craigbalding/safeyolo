@@ -344,7 +344,7 @@ impl Checks {
 
     // The boxed boundary also prevents recursive proxy-listener futures from
     // recursively expanding their Send types.
-    pub(crate) fn collect_live<'a>(
+    pub fn collect_live<'a>(
         &'a self,
         request: &'a Request<'a>,
         stage: Stage,

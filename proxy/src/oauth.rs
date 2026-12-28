@@ -236,7 +236,7 @@ pub struct RefreshRequest {
     authorization: Option<Secret>,
 }
 impl RefreshRequest {
-    pub(crate) fn authorization(&self) -> Option<&Secret> {
+    pub fn authorization(&self) -> Option<&Secret> {
         self.authorization.as_ref()
     }
     pub fn authority(&self) -> Authority {

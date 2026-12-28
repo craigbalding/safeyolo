@@ -4106,6 +4106,8 @@ def test_general_consumer_families_still_refuse_multiline_path_records(path):
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("path,flag", [
     ("proxy/src/dispatch/content_tests.rs", "dispatch_component_tests"),
+    ("proxy/http-proxy/http/traffic/tests.rs", "http_proxy_tests"),
+    ("proxy/component-tests/http-proxy.rs", "http_proxy_tests"),
     ("proxy/src/traffic_view/tests.rs", "traffic_view_tests"),
     ("proxy/src/traffic_view/export/har_tests.rs", "traffic_view_tests"),
     ("proxy/src/traffic_view/filter/tests.rs", "traffic_view_tests"),

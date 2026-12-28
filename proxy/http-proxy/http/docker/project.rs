@@ -110,8 +110,9 @@ impl ProjectRequest {
             ["networks", name, tail @ ..]
                 if !(self.method == "POST" && *name == "create" && tail.is_empty()) =>
             {
-                if let Some(Some(value)) =
-                    inspection.observed.get(&Resource::Network((*name).into()))
+                if let Some(Some(value)) = inspection
+                    .observed()
+                    .get(&Resource::Network((*name).into()))
                 {
                     forwarded_path = address("networks", string(value, "Id"), tail, query);
                 }
@@ -149,13 +150,14 @@ impl ProjectRequest {
                 }
             }
             ["exec", name, tail @ ..] => {
-                if let Some(Some(value)) = inspection.observed.get(&Resource::Exec((*name).into()))
+                if let Some(Some(value)) =
+                    inspection.observed().get(&Resource::Exec((*name).into()))
                 {
                     forwarded_path = address("exec", string(value, "ID"), tail, query);
                 }
             }
             ["containers", _, tail @ ..] => {
-                if let Some(id) = &inspection.container_id {
+                if let Some(id) = &inspection.container_id() {
                     forwarded_path = address("containers", id, tail, query);
                 }
             }
@@ -184,7 +186,7 @@ impl ProjectRequest {
                 )
             })
         {
-            for (resource, value) in &inspection.observed {
+            for (resource, value) in inspection.observed() {
                 if let (Resource::Volume(name, _), Some(_)) = (resource, value) {
                     check(
                         membership.owns("volume", name),
@@ -204,7 +206,7 @@ impl ProjectRequest {
             kind: "operation".into(),
             name: String::new(),
             marker: marker.clone(),
-            parent: inspection.container_id.clone().unwrap_or_default(),
+            parent: inspection.container_id().clone().unwrap_or_default(),
             volume_effects: false,
         };
         match parts.as_slice() {
@@ -815,7 +817,7 @@ fn prepare_volumes(
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    for (resource, value) in &inspection.observed {
+    for (resource, value) in inspection.observed() {
         if let (Resource::Image(_), Some(image)) = (resource, value)
             && let Some(volumes) = image.pointer("/Config/Volumes").and_then(Value::as_object)
         {
@@ -985,11 +987,11 @@ mod tests {
     #[test]
     fn anonymous_volume_markers_preserve_anonymous_sources_and_existing_binds() {
         let mut inspection = Inspection::default();
-        inspection.observed.insert(
+        inspection.set_observed_for_test(
             Resource::Image("image".into()),
             Some(json!({"Config":{"Volumes":{"/anonymous":{}}}})),
         );
-        inspection.observed.insert(
+        inspection.set_observed_for_test(
             Resource::Volume("existing".into(), true),
             Some(json!({"Driver":"local"})),
         );

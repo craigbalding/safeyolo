@@ -46,7 +46,7 @@ mod trace;
 pub use gateway::GatewayContext;
 pub use memory::MemoryContext;
 
-pub(crate) use declarations::respond_with_body_and_audit_id_with_state;
+pub use declarations::respond_with_body_and_audit_id_with_state;
 pub use declarations::{
     AgentReportContext, BodyObservation, Controls, DeclarationContext, RequestBody, TraceContext,
     respond_with_body, respond_with_body_and_audit_id,
@@ -471,7 +471,7 @@ pub struct Outcome<'a> {
     pub circuit_events: Vec<crate::circuits::Transition>,
 }
 impl Outcome<'_> {
-    pub(crate) fn name_trace_controls(&mut self) {
+    pub fn name_trace_controls(&mut self) {
         if let ResponseBody::Json(body) = &mut self.response.body {
             crate::policy::native::name_control_fields(body);
             if body["steps"].is_array() {

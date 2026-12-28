@@ -5,13 +5,13 @@ use serde_json::json;
 use crate::{ConnectionIdentity, audit, connection_events::ConnectionEvents};
 
 #[derive(Clone, Copy)]
-pub(crate) enum Direction {
+pub enum Direction {
     Request,
     Response,
 }
 
 impl Direction {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Request => "client_to_server",
             Self::Response => "server_to_client",
@@ -19,31 +19,31 @@ impl Direction {
     }
 }
 
-pub(crate) struct ContentMetadata {
-    pub(crate) content_type: &'static str,
-    pub(crate) inspected_bytes: usize,
-    pub(crate) prefix_truncated: bool,
+pub struct ContentMetadata {
+    pub content_type: &'static str,
+    pub inspected_bytes: usize,
+    pub prefix_truncated: bool,
 }
 
-pub(crate) use safeyolo_audit_log::schemas::indicator::SourceEvidence;
+pub use safeyolo_audit_log::schemas::indicator::SourceEvidence;
 
 /// Sensors supply observations, never an enforcement decision or attribution.
-pub(crate) struct Indicator<'a> {
-    pub(crate) indicator_type: &'static str,
-    pub(crate) sensor: &'static str,
-    pub(crate) rule: &'static str,
-    pub(crate) confidence: f64,
-    pub(crate) severity: audit::Severity,
-    pub(crate) summary: &'static str,
-    pub(crate) connection_id: Option<&'a str>,
-    pub(crate) direction: Option<Direction>,
-    pub(crate) evidence_hash: Option<&'a str>,
-    pub(crate) content: Option<&'a ContentMetadata>,
-    pub(crate) source: Option<&'a SourceEvidence>,
-    pub(crate) novelty: Option<&'a crate::connection_events::novelty::Evidence>,
+pub struct Indicator<'a> {
+    pub indicator_type: &'static str,
+    pub sensor: &'static str,
+    pub rule: &'static str,
+    pub confidence: f64,
+    pub severity: audit::Severity,
+    pub summary: &'static str,
+    pub connection_id: Option<&'a str>,
+    pub direction: Option<Direction>,
+    pub evidence_hash: Option<&'a str>,
+    pub content: Option<&'a ContentMetadata>,
+    pub source: Option<&'a SourceEvidence>,
+    pub novelty: Option<&'a crate::connection_events::novelty::Evidence>,
 }
 
-pub(crate) fn emit(
+pub fn emit(
     events: &ConnectionEvents,
     identity: &ConnectionIdentity,
     request_id: Option<&str>,

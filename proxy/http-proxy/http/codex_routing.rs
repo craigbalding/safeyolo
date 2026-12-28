@@ -24,7 +24,7 @@ pub(super) async fn wait_for_decision(
             let audit = state
                 .read()
                 .map_err(|_| "runtime unavailable")?
-                .audit
+                .audit()
                 .clone();
             let record = crate::approvals::pending::lookup(&audit, &id)?
                 .ok_or("credential approval unavailable")?;

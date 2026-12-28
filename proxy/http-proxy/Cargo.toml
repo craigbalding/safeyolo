@@ -6,13 +6,13 @@ rust-version = "1.94"
 publish = false
 license-file = "../../LICENSE"
 
-[features]
-runtime-tests = ["safeyolo-proxy-runtime/runtime-tests"]
-
 [lib]
 path = "lib.rs"
 
 [dependencies]
+indexmap.workspace = true
+safeyolo-audit-log.workspace = true
+unicode-normalization.workspace = true
 safeyolo-admin-api.workspace = true
 libc.workspace = true
 safeyolo-proxy-runtime.workspace = true

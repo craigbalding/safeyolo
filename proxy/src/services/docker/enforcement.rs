@@ -96,12 +96,7 @@ impl DockerAccess {
         )
     }
 
-    pub(crate) fn request(
-        &self,
-        method: &str,
-        target: &str,
-        body: &[u8],
-    ) -> Result<Inspection, Error> {
+    pub fn request(&self, method: &str, target: &str, body: &[u8]) -> Result<Inspection, Error> {
         require(
             !crate::contracts::reject_path_tricks(target),
             "noncanonical Docker path",
@@ -685,7 +680,7 @@ const READONLY: &[&str] = &[
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Resource {
+pub enum Resource {
     Daemon {
         private_cgroup: bool,
         default_runtime: bool,
@@ -698,7 +693,7 @@ pub(crate) enum Resource {
     Image(String),
 }
 impl Resource {
-    pub(crate) fn path(&self) -> Result<String, Error> {
+    pub fn path(&self) -> Result<String, Error> {
         if matches!(self, Self::Daemon { .. }) {
             return Ok(format!("{}/info", super::API_PREFIX));
         }
@@ -724,7 +719,7 @@ impl Resource {
 }
 
 #[derive(Default)]
-pub(crate) struct Inspection {
+pub struct Inspection {
     pending: BTreeSet<Resource>,
     checked: BTreeSet<Resource>,
     missing: Option<Resource>,
@@ -733,9 +728,21 @@ pub(crate) struct Inspection {
     pub(crate) observed: BTreeMap<Resource, Option<Value>>,
 }
 impl Inspection {
+    #[cfg(any(test, feature = "runtime-tests"))]
+    pub fn set_observed_for_test(&mut self, resource: Resource, value: Option<Value>) {
+        self.observed.insert(resource, value);
+    }
+
+    pub fn container_id(&self) -> &Option<String> {
+        &self.container_id
+    }
+    pub fn observed(&self) -> &BTreeMap<Resource, Option<Value>> {
+        &self.observed
+    }
+
     /// A confirmed absence at the client's inspect target is normal Docker
     /// discovery. Absence of a dependency still refuses the requested operation.
-    pub(crate) fn missing_target(&self, method: &str, target: &str) -> bool {
+    pub fn missing_target(&self, method: &str, target: &str) -> bool {
         method == "GET"
             && self.missing.as_ref().is_some_and(|resource| {
                 resource.path().ok().as_deref() == Some(target.split('?').next().unwrap_or(target))
@@ -747,12 +754,12 @@ impl Inspection {
             self.pending.insert(resource);
         }
     }
-    pub(crate) fn next(&mut self) -> Option<Resource> {
+    pub fn next(&mut self) -> Option<Resource> {
         let next = self.pending.pop_first()?;
         self.checked.insert(next.clone());
         Some(next)
     }
-    pub(crate) fn observe(
+    pub fn observe(
         &mut self,
         access: &DockerAccess,
         resource: &Resource,

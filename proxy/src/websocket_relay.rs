@@ -31,7 +31,7 @@ use crate::{
     websocket::{Event, MessageType, Negotiated, Reader, ReceiveError, Writer},
 };
 
-pub(crate) struct Session {
+pub struct Session {
     pub state: RuntimeState,
     pub identity: ConnectionIdentity,
     pub request_id: String,
@@ -42,10 +42,10 @@ pub(crate) struct Session {
 
 /// Held by the upgrade future separately from the readers and blocking workers.
 /// Even an unpolled or canceled upgrade ends its view session on release.
-pub(crate) struct LiveSession(Option<Arc<Exchange>>);
+pub struct LiveSession(Option<Arc<Exchange>>);
 
 impl Session {
-    pub(crate) fn start_live(&self) -> LiveSession {
+    pub fn start_live(&self) -> LiveSession {
         if let Some(live) = &self.live {
             live.websocket_start(crate::circuit_runtime::now());
         }
@@ -383,7 +383,7 @@ impl RelayTasks {
     }
 }
 
-pub(crate) async fn relay(
+pub async fn relay(
     client: BoxStream,
     server: BoxStream,
     negotiated: Negotiated,
