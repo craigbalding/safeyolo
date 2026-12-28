@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env sh
 # Use the active Rust toolchain's LLD through the native GNU compiler driver.
 set -eu
 target_libdir=$("${RUSTC:-rustc}" --target=aarch64-unknown-linux-gnu --print target-libdir)

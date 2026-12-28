@@ -46,7 +46,7 @@ def test_arm64_linker_uses_active_toolchain_and_preserves_arguments(tmp_path, wo
     arguments = ["object with spaces.o", "@linker arguments", "-o", "output file"]
     result = subprocess.run([str(linker), *arguments], cwd=REPO / working_directory,
                             capture_output=True, text=True,
-                            env=dict(os.environ, PATH=str(commands), RUSTC=str(rustc), TARGET_LIBDIR=str(libdir),
+                            env=dict(os.environ, PATH=str(commands) + os.pathsep + os.defpath, RUSTC=str(rustc), TARGET_LIBDIR=str(libdir),
                                      RUSTC_CALLS=str(tmp_path / "rustc-calls"), DRIVER_CALLS=str(tmp_path / "driver-calls"),
                                      DRIVER_STATUS=str(driver_status)))
     assert result.returncode == driver_status, result.stderr
@@ -67,7 +67,7 @@ def test_arm64_linker_reports_missing_toolchain_without_system_linker_fallback(t
     driver.write_text('#!/bin/sh\nprintf "unexpected compiler invocation\\n" > "$DRIVER_CALLS"\n')
     driver.chmod(0o755)
     result = subprocess.run([str(REPO / "proxy/tools/link-aarch64-linux-gnu.sh")], capture_output=True, text=True,
-                            env=dict(os.environ, PATH=str(tmp_path), RUSTC=str(rustc), RUSTC_STATUS=str(rustc_status),
+                            env=dict(os.environ, PATH=str(tmp_path) + os.pathsep + os.defpath, RUSTC=str(rustc), RUSTC_STATUS=str(rustc_status),
                                      TARGET_LIBDIR=str(tmp_path / "missing/lib"), DRIVER_CALLS=str(tmp_path / "driver-calls")))
     assert result.returncode == (rustc_status or 1)
     if rustc_status == 0:

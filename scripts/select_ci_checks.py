@@ -1905,7 +1905,7 @@ def focused_runtime_steps() -> list[dict]:
 def focused_workspace_cache_steps(guard: str) -> list[dict]:
     """Classify the cache steps under the existing job's build guard."""
     prefix = "native-focused-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ env.RUSTUP_TOOLCHAIN }}-"
-    cache_hash = "${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', 'proxy/tools/link-aarch64-linux-gnu.sh', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/cargo_cache_source_times.py') }}"
+    cache_hash = "${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml', '.github/workflows/proxy-rust.yml', 'scripts/cargo_with_space.sh', 'scripts/prune_ci_cargo_cache.py', 'scripts/cargo_cache_source_times.py') }}"
     save_guard = "${{ !cancelled() && steps.workspace_cache.outcome == 'success' && steps.workspace_cache.outputs.cache-hit != 'true' }}"
     return [{
         "name": "Restore focused workspace outputs", "id": "workspace_cache", "if": guard,
