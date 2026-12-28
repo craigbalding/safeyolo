@@ -33,14 +33,20 @@
 
   <main>
     <div id="tasking" hidden>
-      <!-- TAB 1: CHAT & VOICE (full-page scroll, zero nested scroll boxes) -->
-      <section id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" class="panel">
-        <div class="voice-strip">
-          <div class="voice-strip-top">
-            <div>
-              <span class="voice-label">Voice</span>
-              <p id="voice-status" class="voice-state" role="status">Tap Connect voice for hands-free pocket listening.</p>
-            </div>
+      <!-- TAB 1: CHAT & VOICE (full-page scroll, sticky bottom voice & composer dock) -->
+      <section id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" class="panel chat-panel">
+        <div class="history-bar">
+          <button id="older-messages" type="button" class="btn-chip" hidden>Load earlier messages</button>
+          <button id="refresh-chat" type="button" class="btn-chip">Refresh chat</button>
+        </div>
+
+        <audio id="audio" autoplay playsinline></audio>
+
+        <ol id="messages" class="transcript" aria-label="Room messages"></ol>
+
+        <div class="bottom-dock">
+          <div class="voice-row">
+            <p id="voice-status" class="voice-state" role="status">Tap Connect voice for hands-free listening.</p>
             <div class="voice-controls">
               <button id="connect-voice" type="button" class="btn-primary">Connect voice</button>
               <button id="mute-voice" type="button" class="btn-ghost" hidden>Mute mic</button>
@@ -49,42 +55,36 @@
             </div>
           </div>
 
-          <div class="voice-options">
-            <label class="mode-picker">
-              <span>Mode</span>
-              <select id="voice-mode">
-                <option value="handsfree" selected>Hands-free (open mic)</option>
-                <option value="ptt">Push-to-talk (desktop)</option>
-              </select>
-            </label>
-            <label class="toggle"><input id="auto-speak" type="checkbox" checked><span>Auto-speak replies</span></label>
-            <button id="older-messages" type="button" class="btn-chip" hidden>Load earlier messages</button>
-            <button id="refresh-chat" type="button" class="btn-chip">Refresh</button>
-          </div>
-
           <div id="ptt-wrap" class="ptt-dock" hidden>
             <button id="talk" type="button" class="btn-talk" disabled>Hold to talk</button>
           </div>
+
+          <form id="message" class="composer">
+            <label class="sr-only" for="message-text">Message or task command</label>
+            <div class="composer-row">
+              <textarea id="message-text" rows="1" placeholder="Type a message or /task command…" required></textarea>
+              <button type="submit" class="btn-primary">Send message</button>
+            </div>
+            <details id="chat-options" class="dock-options">
+              <summary>Voice &amp; task options</summary>
+              <div class="voice-options">
+                <label class="mode-picker">
+                  <span>Mode</span>
+                  <select id="voice-mode">
+                    <option value="handsfree" selected>Hands-free (open mic)</option>
+                    <option value="ptt">Push-to-talk (desktop)</option>
+                  </select>
+                </label>
+                <label class="toggle"><input id="auto-speak" type="checkbox" checked><span>Auto-speak replies</span></label>
+              </div>
+              <div class="composer-actions">
+                <button id="prepare-command" type="button" class="btn-ghost">Prepare task action</button>
+                <button id="draft-details" type="button" class="btn-ghost">Use as task details</button>
+              </div>
+              <p class="cmd-hint">Task commands: “Assign to Alice, title Check the workshop, details Confirm the time”, or open a Work item and say “Accept”, “Reject”, “Continue”, “Reassign to Alice”, or “Cancel”.</p>
+            </details>
+          </form>
         </div>
-
-        <audio id="audio" autoplay playsinline></audio>
-
-        <ol id="messages" class="transcript" aria-label="Room messages"></ol>
-
-        <form id="message" class="composer">
-          <label class="sr-only" for="message-text">Message or task command</label>
-          <textarea id="message-text" rows="2" placeholder="Type a message or /task command…" required></textarea>
-          <div class="composer-actions">
-            <button type="submit" class="btn-primary">Send message</button>
-            <button id="prepare-command" type="button" class="btn-ghost">Prepare task action</button>
-            <button id="draft-details" type="button" class="btn-ghost">Use as task details</button>
-          </div>
-          <details class="cmd-help">
-            <summary>Task commands</summary>
-            <p>Say or type “Assign to Alice, title Check the workshop, details Confirm the time”. Use a member name from this room.</p>
-            <p>Open a Work item before saying or typing “Accept”, “Reject”, “Continue”, “Reassign to Alice”, or “Cancel”. Give a reason and confirm in the Work form.</p>
-          </details>
-        </form>
       </section>
 
       <!-- TAB 2: WORK -->

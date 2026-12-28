@@ -40,21 +40,23 @@ PLAY_RATE = 48000
 FRAME = 960
 
 # Continuous hands-free endpointing parameters (16 kHz mono PCM) with adaptive
-# ambient noise floor so whispers work in quiet rooms and traffic/fans never
-# pin VAD open.
-VAD_MIN_SPEECH_RMS = 0.008
-VAD_MIN_SILENCE_RMS = 0.005
-VAD_SPEECH_RATIO = 2.5
-VAD_SILENCE_RATIO = 1.5
-VAD_NOISE_FLOOR_INIT = 0.004
-VAD_NOISE_FLOOR_MIN = 0.0015
+# ambient noise floor tuned for normal speech so room noise never triggers
+# phantom transcripts.
+VAD_MIN_SPEECH_RMS = 0.020
+VAD_MIN_SILENCE_RMS = 0.011
+VAD_SPEECH_RATIO = 3.2
+VAD_SILENCE_RATIO = 1.7
+VAD_NOISE_FLOOR_INIT = 0.005
+VAD_NOISE_FLOOR_MIN = 0.002
 VAD_NOISE_FLOOR_MAX = 0.025
-VAD_ONSET_SECONDS = 0.14
+VAD_ONSET_SECONDS = 0.18
 VAD_SILENCE_SECONDS = 0.85
-VAD_MIN_SPEECH_SECONDS = 0.25
+VAD_MIN_SPEECH_SECONDS = 0.40
 VAD_MAX_UTTERANCE_SECONDS = 30.0
 VAD_PREROLL_CHUNKS = 20
 VAD_POST_TTS_GUARD_SECONDS = 0.45
+MAX_NO_SPEECH_PROB = 0.45
+MIN_AVG_LOGPROB = -0.75
 
 
 def tailnet_address(value):
@@ -132,11 +134,27 @@ class Models:
         segments, _ = self.stt.transcribe(
             samples, language="en", beam_size=1, best_of=1, temperature=0,
             condition_on_previous_text=False, vad_filter=True,
-            vad_parameters={"threshold": 0.35, "min_speech_duration_ms": 150},
+            vad_parameters={"threshold": 0.55, "min_speech_duration_ms": 250},
+            no_speech_threshold=MAX_NO_SPEECH_PROB,
+            log_prob_threshold=MIN_AVG_LOGPROB,
             repetition_penalty=1.15, no_repeat_ngram_size=3,
             compression_ratio_threshold=2.2,
         )
-        return " ".join(segment.text.strip() for segment in segments).strip()
+        kept = []
+        for segment in segments:
+            text = segment.text.strip()
+            if not text:
+                continue
+            no_speech = getattr(segment, "no_speech_prob", 0.0)
+            avg_logprob = getattr(segment, "avg_logprob", 0.0)
+            if no_speech >= MAX_NO_SPEECH_PROB or avg_logprob <= MIN_AVG_LOGPROB:
+                LOG.info(
+                    "Dropped low-confidence segment %r (no_speech=%.2f logprob=%.2f)",
+                    text[:80], no_speech, avg_logprob,
+                )
+                continue
+            kept.append(text)
+        return " ".join(kept).strip()
 
     def synthesize(self, text):
         resample = av.AudioResampler(format="s16", layout="mono", rate=PLAY_RATE)

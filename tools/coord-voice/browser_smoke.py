@@ -163,6 +163,7 @@ async def exercise(models_dir, temporary):
             await page.get_by_role("button", name="Send message").click()
             await expect(page.locator("#message-text")).to_have_value("")
             assert messages[-1]["text"] == long_message
+            await page.get_by_text("Voice & task options").click()
             await page.locator("#voice-mode").select_option("ptt")
             await page.get_by_role("button", name="Connect voice").click()
             try:

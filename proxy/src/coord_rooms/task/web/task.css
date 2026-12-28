@@ -41,12 +41,12 @@ body { margin: 0; background: var(--bg); color: var(--text); min-height: 100dvh;
 
 .topbar {
   position: sticky; top: 0; z-index: 20;
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  background: color-mix(in srgb, var(--surface) 95%, transparent);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border);
 }
 .topbar-inner {
-  max-width: 52rem; margin: 0 auto; padding: .6rem 1rem .4rem;
+  max-width: 52rem; margin: 0 auto; padding: .55rem 1rem .35rem;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem;
 }
 .brand { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
@@ -63,7 +63,7 @@ h2 { margin: 0 0 .4rem; font-size: 1.05rem; }
 }
 .tab {
   background: transparent; border: none; border-bottom: 2px solid transparent;
-  border-radius: 0; padding: .5rem .85rem; min-height: 2.4rem;
+  border-radius: 0; padding: .45rem .85rem; min-height: 2.3rem;
   color: var(--muted); font-weight: 600; font-size: .92rem;
 }
 .tab.is-active { color: var(--accent); border-bottom-color: var(--accent); }
@@ -80,43 +80,15 @@ h2 { margin: 0 0 .4rem; font-size: 1.05rem; }
 }
 .recovery-bar:not(:has(button:not([hidden]))) { display: none; }
 
-/* Single full-page scroll: NO nested overflow boxes anywhere. */
-main { max-width: 52rem; margin: 0 auto; padding: .85rem 1rem 3rem; }
-.panel { display: flex; flex-direction: column; gap: .9rem; }
+/* Single full-page scroll: ZERO nested scrolling containers anywhere. */
+main { max-width: 52rem; margin: 0 auto; padding: .75rem 1rem 0; }
+.panel { display: flex; flex-direction: column; gap: .8rem; padding-bottom: 1.5rem; }
+.chat-panel { min-height: calc(100dvh - 6.5rem); padding-bottom: 0; }
 
-.card, .voice-strip {
-  background: var(--surface); border: 1px solid var(--border);
-  border-radius: var(--radius); padding: .9rem;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
-}
-.voice-strip { display: flex; flex-direction: column; gap: .65rem; }
-.voice-strip-top {
-  display: flex; flex-wrap: wrap; align-items: flex-start;
-  justify-content: space-between; gap: .6rem;
-}
-.voice-label { font-weight: 700; font-size: .95rem; }
-.voice-state { margin: .15rem 0 0; font-size: .88rem; color: var(--muted); }
-.voice-state[data-state="connected"] { color: var(--ok); }
-.voice-state[data-state="recording"] { color: var(--danger); font-weight: 600; }
-.voice-state[data-state="speaking"] { color: var(--accent); font-weight: 600; }
-
-.voice-options {
-  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem;
-  padding: .45rem .65rem; border-radius: 10px; background: var(--surface-alt);
-}
-.mode-picker {
-  display: inline-flex; align-items: center; gap: .4rem; margin: 0;
-  font-size: .84rem; font-weight: 600;
-}
-.mode-picker select { width: auto; min-height: 2rem; padding: .2rem .5rem; font-size: .84rem; }
-.toggle {
-  display: inline-flex; align-items: center; gap: .4rem;
-  font-size: .86rem; font-weight: 500; cursor: pointer; margin: 0;
-}
-.toggle input { width: auto; min-height: 0; margin: 0; accent-color: var(--accent); }
+.history-bar { display: flex; justify-content: center; gap: .5rem; flex-wrap: wrap; }
 
 .transcript {
-  list-style: none; padding: 0; margin: 0;
+  list-style: none; padding: 0; margin: 0; flex: 1 0 auto;
   display: flex; flex-direction: column; gap: .6rem;
 }
 .transcript li {
@@ -141,9 +113,54 @@ main { max-width: 52rem; margin: 0 auto; padding: .85rem 1rem 3rem; }
   border: 1px solid var(--border);
 }
 
+/* Sticky bottom dock: Connect/Mute/Stop and composer are ALWAYS reachable without scrolling. */
+.bottom-dock {
+  position: sticky; bottom: 0; z-index: 20;
+  margin: .5rem -1rem 0;
+  padding: .65rem 1rem max(.7rem, env(safe-area-inset-bottom));
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  backdrop-filter: blur(12px);
+  border-top: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: .55rem;
+}
+.voice-row {
+  display: flex; flex-wrap: wrap; align-items: center;
+  justify-content: space-between; gap: .45rem .65rem;
+}
+.voice-state { margin: 0; font-size: .86rem; color: var(--muted); flex: 1 1 12rem; }
+.voice-state[data-state="connected"] { color: var(--ok); }
+.voice-state[data-state="recording"] { color: var(--danger); font-weight: 600; }
+.voice-state[data-state="speaking"] { color: var(--accent); font-weight: 600; }
+
+.composer { display: flex; flex-direction: column; gap: .45rem; }
+.composer-row { display: flex; align-items: flex-end; gap: .45rem; }
+.composer-row textarea { flex: 1; min-height: 2.5rem; max-height: 8rem; }
+.composer-row button { flex: 0 0 auto; white-space: nowrap; }
+
+.dock-options { font-size: .84rem; color: var(--muted); }
+.dock-options > summary { cursor: pointer; font-weight: 600; user-select: none; }
+.dock-options[open] > :not(summary) { margin-top: .5rem; }
+.cmd-hint { margin: .45rem 0 0; font-size: .82rem; color: var(--muted); }
+
+.voice-options {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .8rem;
+  padding: .45rem .65rem; border-radius: 10px; background: var(--surface-alt);
+  color: var(--text);
+}
+.mode-picker {
+  display: inline-flex; align-items: center; gap: .4rem; margin: 0;
+  font-size: .84rem; font-weight: 600;
+}
+.mode-picker select { width: auto; min-height: 2rem; padding: .2rem .5rem; font-size: .84rem; }
+.toggle {
+  display: inline-flex; align-items: center; gap: .4rem;
+  font-size: .86rem; font-weight: 500; cursor: pointer; margin: 0;
+}
+.toggle input { width: auto; min-height: 0; margin: 0; accent-color: var(--accent); }
+
 .ptt-dock { display: flex; }
 .btn-talk {
-  width: 100%; min-height: 3.1rem; font-size: 1rem; font-weight: 700;
+  width: 100%; min-height: 3rem; font-size: 1rem; font-weight: 700;
   border-radius: 999px; border: 2px solid var(--accent);
   background: var(--accent); color: var(--accent-text);
   touch-action: none; user-select: none; -webkit-user-select: none;
@@ -153,15 +170,13 @@ main { max-width: 52rem; margin: 0 auto; padding: .85rem 1rem 3rem; }
 }
 .btn-talk[data-recording="true"] { background: var(--danger); border-color: var(--danger); }
 
-.composer {
-  display: grid; gap: .55rem;
+.card {
   background: var(--surface); border: 1px solid var(--border);
-  border-radius: var(--radius); padding: .85rem;
+  border-radius: var(--radius); padding: .9rem;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .04);
 }
 .composer-actions, .voice-controls, .pager { display: flex; flex-wrap: wrap; gap: .45rem; }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .5rem; }
-.cmd-help { font-size: .84rem; color: var(--muted); }
-.cmd-help p { margin: .35rem 0; }
 
 details.card > summary {
   font-weight: 600; cursor: pointer; list-style: none;
