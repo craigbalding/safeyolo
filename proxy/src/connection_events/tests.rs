@@ -1,4 +1,4 @@
-use super::test_support::{assert_pairs, connections, records};
+pub use super::test_support::{assert_pairs, connections, records};
 use super::*;
 use crate::{Config, Proxy};
 use std::{collections::HashSet, path::Path, time::Duration};
