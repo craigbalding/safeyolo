@@ -3150,6 +3150,7 @@ dependencies = [
  "percent-encoding",
  "regex",
  "ring",
+ "safeyolo-audit-log",
  "safeyolo-inspection",
  "safeyolo-python-json",
  "serde",
