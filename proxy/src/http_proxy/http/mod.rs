@@ -2171,13 +2171,13 @@ where
                         owner: &runtime.test_context,
                         now: declaration_time,
                     }),
-                coord: Some(agent_api::CoordContext {
-                    source: Some((runtime, identity)),
-                    attempt_id: attempt_id.as_deref(),
-                    client: &runtime.coord,
-                    cancellation: upgrades.cancellation_receiver.clone(),
-                    runtime: Some(state),
-                }),
+                coord: Some(agent_api::CoordContext::for_request(
+                    runtime,
+                    identity,
+                    state,
+                    attempt_id.as_deref(),
+                    upgrades.cancellation_receiver.clone(),
+                )),
             },
             agent_api::RequestBody {
                 body: request.body_mut(),

@@ -1309,6 +1309,25 @@ pub struct CoordContext<'a> {
     pub(crate) runtime: Option<&'a crate::RuntimeState>,
 }
 
+impl<'a> CoordContext<'a> {
+    /// Bind a Coord request to its runtime and accepted connection identity.
+    pub fn for_request(
+        runtime: &'a crate::Runtime,
+        identity: &'a crate::ConnectionIdentity,
+        state: &'a crate::RuntimeState,
+        attempt_id: Option<&'a str>,
+        cancellation: tokio::sync::watch::Receiver<bool>,
+    ) -> Self {
+        Self {
+            source: Some((runtime, identity)),
+            attempt_id,
+            client: &runtime.coord,
+            cancellation,
+            runtime: Some(state),
+        }
+    }
+}
+
 struct Membership {
     principal_kind: String,
     principal_id: String,
