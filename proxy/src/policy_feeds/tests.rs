@@ -4,6 +4,23 @@ use crate::policy::{Effect, NetworkRequest, Policy};
 pub(crate) use super::test_support::write_check_feed;
 use super::test_support::{accepted, setup, source};
 
+fn decide(policy: &Policy, host: &str, at: u64) -> Effect {
+    policy
+        .evaluate(
+            NetworkRequest {
+                agent: Some("alice"),
+                host,
+                port: Some(443),
+                method: "GET",
+                path: "/",
+            },
+            at as f64 * 1000.,
+            false,
+        )
+        .unwrap()
+        .effect
+}
+
 fn named_policy(root: &Path, negated: bool) -> Policy {
     let condition = if negated {
         "{op='not',condition={op='finding',check='threat'}}"

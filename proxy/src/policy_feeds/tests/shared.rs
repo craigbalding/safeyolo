@@ -52,23 +52,6 @@ pub(super) fn setup(root: &Path, source: &Source) {
     )
     .unwrap();
 }
-fn decide(policy: &Policy, host: &str, at: u64) -> Effect {
-    policy
-        .evaluate(
-            NetworkRequest {
-                agent: Some("alice"),
-                host,
-                port: Some(443),
-                method: "GET",
-                path: "/",
-            },
-            at as f64 * 1000.,
-            false,
-        )
-        .unwrap()
-        .effect
-}
-
 /// Shared native admission fixture: use the same snapshot producer as feed controls.
 pub fn write_check_feed(root: &Path, version: &str, member: &str, max_age: u64) {
     let mut config = source();
