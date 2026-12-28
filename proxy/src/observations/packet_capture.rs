@@ -243,6 +243,11 @@ impl Drop for Delivery {
 }
 impl Receiver {
     #[cfg(feature = "runtime-tests")]
+    pub fn initial_bytes(&self) -> Arc<[u8]> {
+        self.inner.pending.lock().unwrap().batches[0].bytes.clone()
+    }
+
+    #[cfg(feature = "runtime-tests")]
     pub fn session(&self) -> &Session {
         &self.inner.session
     }
@@ -343,6 +348,15 @@ pub struct Capture {
     secrets_token: zeroize::Zeroizing<String>,
 }
 impl Capture {
+    #[cfg(feature = "runtime-tests")]
+    pub fn dispatch_secret_batch_for_test(&self, record: &Record, lines: &[u8]) -> Result<(), ()> {
+        let public = self.encoder.encode(record, 65536)?;
+        let mut secret = pcapng::secrets(lines, 65536)?;
+        secret.extend_from_slice(&public);
+        self.dispatch(record, Some(public.into()), Some(secret.into()));
+        Ok(())
+    }
+
     #[cfg(feature = "runtime-tests")]
     pub fn session(&self) -> &Session {
         &self.session

@@ -1833,7 +1833,7 @@ def focused_runtime_steps() -> list[dict]:
             guard += " && needs.native-changes.outputs.coord_tests != 'true'"
         test_target = " --lib" if flag == "dispatch_component_tests" else ""
         steps.append({"name": f"Test the affected {name} component", "if": guard,
-                      "run": "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p " + FOCUSED_COMPONENTS[flag][0] + " --all-targets -- -D warnings\n"
+                      "run": "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p " + FOCUSED_COMPONENTS[flag][0] + {"observations_tests": " --no-deps"}.get(flag, "") + " --all-targets -- -D warnings\n"
                              "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p " + FOCUSED_COMPONENTS[flag][0] + test_target + "\n"})
     for name, flag, packages, guard in (
         ("operator CLI", "operator_cli_component_tests", "safeyolo-operator-cli -p safeyolo-operator-output", ""),

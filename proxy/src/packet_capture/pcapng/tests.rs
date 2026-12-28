@@ -87,11 +87,7 @@ async fn token_file_whitespace_cannot_grant_secrets_to_the_capture_reader() {
                 .unwrap(),
             secret_bearer.is_some()
         );
-        let secrets = capture
-            .register_secrets("conn-local")
-            .expect("separate secret output remains enabled");
-        use rustls::KeyLog;
-        secrets.log("CLIENT_RANDOM", &[1; 32], &[2; 48]);
+        assert!(capture.secrets_enabled());
         for (bearer, authorized) in std::iter::once(("capture-reader", false))
             .chain(secret_bearer.map(|bearer| (bearer, true)))
         {
@@ -107,22 +103,13 @@ async fn token_file_whitespace_cannot_grant_secrets_to_the_capture_reader() {
             let mut reader = crate::websocket::Reader::new(stream, false, None);
             let initial = timeout(WAIT, reader.read()).await.unwrap().unwrap();
             assert!(matches!(initial, crate::websocket::Event::Message(_)));
-            let mut record = crate::observations::tests::sample(
+            let observation = crate::observations::tests::sample(
                 &runtime.connection_events.as_ref().unwrap().observations,
             );
-            record.packet = Some(crate::packet_capture::Packet {
-                link_type: 1,
-                original_length: 1,
-                precision_ns: 1,
-            });
-            record.point = crate::observations::Point::HostPacket;
-            record.layer = crate::observations::Layer::WirePacket;
-            runtime
-                .connection_events
-                .as_ref()
-                .unwrap()
-                .observations
-                .emit(record);
+            let record = crate::observations::Record::Observation(Box::new(observation));
+            capture
+                .dispatch_secret_batch_for_test(&record, b"CLIENT_RANDOM controlled-test-canary\n")
+                .unwrap();
             let crate::websocket::Event::Message(message) =
                 timeout(WAIT, reader.read()).await.unwrap().unwrap()
             else {

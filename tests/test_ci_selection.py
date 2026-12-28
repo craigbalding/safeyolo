@@ -5496,7 +5496,11 @@ def test_observations_production_changes_keep_runtime_and_component_consumers(hi
         assert selected[flag] == "true"
     step = next(step for step in select_ci_checks.focused_runtime_steps()
                 if step.get("name") == "Test the affected observations component")
-    assert "-p safeyolo-observations --all-targets -- -D warnings" in step["run"]
+    assert "-p safeyolo-observations --no-deps --all-targets -- -D warnings" in step["run"]
+    workflow = load_workflow(ROOT / ".github/workflows/proxy-rust.yml")
+    steps = workflow["jobs"]["focused-pr-component-tests"]["steps"]
+    names = [entry.get("name") for entry in steps]
+    assert names.index(step["name"]) < names.index("Check Rust formatting and lint")
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])

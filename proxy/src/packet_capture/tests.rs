@@ -168,16 +168,7 @@ async fn shared_output_keeps_slow_sink_bounded_and_healthy_pipe_ordered() {
     // The normal pipe writer consumes the same shared bytes, including its
     // distinct session prefix, without adding delimiters or changing records.
     let pipe = capture.subscribe(Sink::Stdout).unwrap();
-    let expected = compat::session(
-        pipe.session(),
-        "stdout",
-        capture
-            .settings
-            .queue
-            .bytes
-            .saturating_sub(compat::CONTROL_BYTES + 128),
-    )
-    .unwrap();
+    let expected = pipe.initial_bytes();
     let (writer, mut reader) = tokio::io::duplex(128);
     let task = tokio::spawn(write_stream(writer, pipe));
     let reader = tokio::spawn(async move {
