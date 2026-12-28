@@ -66,7 +66,7 @@ def test_arm64_linker_reports_missing_toolchain_without_system_linker_fallback(t
     driver = tmp_path / "cc"
     driver.write_text('#!/bin/sh\nprintf "unexpected compiler invocation\\n" > "$DRIVER_CALLS"\n')
     driver.chmod(0o755)
-    result = subprocess.run([str(REPO / ".cargo/link-aarch64-linux-gnu.sh")], capture_output=True, text=True,
+    result = subprocess.run([str(REPO / "proxy/tools/link-aarch64-linux-gnu.sh")], capture_output=True, text=True,
                             env=dict(os.environ, PATH=str(tmp_path), RUSTC=str(rustc), RUSTC_STATUS=str(rustc_status),
                                      TARGET_LIBDIR=str(tmp_path / "missing/lib"), DRIVER_CALLS=str(tmp_path / "driver-calls")))
     assert result.returncode == (rustc_status or 1)

@@ -1,4 +1,4 @@
 # Rust 1.94 already selects bundled LLD for x86_64-unknown-linux-gnu.
 # The root config includes these settings for repository-root builds.
 [target.aarch64-unknown-linux-gnu]
-linker = "../.cargo/link-aarch64-linux-gnu.sh"
+linker = "tools/link-aarch64-linux-gnu.sh"
