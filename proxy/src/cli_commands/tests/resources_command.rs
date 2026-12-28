@@ -4,7 +4,7 @@
 use safeyolo_admin_api::start_proxy;
 use std::{path::Path, time::Duration};
 
-use safeyolo_proxy::{Config, Proxy};
+use safeyolo_proxy::Config;
 use serde_json::{Value, json};
 use tokio::time::timeout;
 
