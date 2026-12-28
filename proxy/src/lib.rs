@@ -869,6 +869,11 @@ impl Runtime {
         prepare_policy_runtime(self, policy)
     }
 
+    #[cfg(any(test, feature = "runtime-tests"))]
+    pub fn policy_source_for_test(&self) -> Option<&str> {
+        self.policy.as_ref()?.native_source_text()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn load(
         mut config: Config,

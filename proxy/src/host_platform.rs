@@ -509,7 +509,7 @@ pub fn try_lock_host_state(path: &std::path::Path) -> io::Result<std::fs::File> 
     host_state_lock(path, true)
 }
 
-pub async fn lock_host_state_async(path: &std::path::Path) -> io::Result<std::fs::File> {
+pub(crate) async fn lock_host_state_async(path: &std::path::Path) -> io::Result<std::fs::File> {
     loop {
         match try_lock_host_state(path) {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {

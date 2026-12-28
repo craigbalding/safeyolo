@@ -254,7 +254,7 @@ nodes:
         - path: tests/blackbox/run-tests.sh
           sha256: 61e260170020bddc06ddf7a0ba25656ca9694d7cb2dd8de93ccd22c2934729b3
         - path: proxy/src/host_platform.rs
-          sha256: 86b3f7a25fc14bb1cb8089f47f9b3fe25b2428936dad7dec254a788d3df66618
+          sha256: af111ec18de1206cba7a0a9987555a5172c65b044f64209b2a69bc1f33880f03
         - path: proxy/src/host_boot/Cargo.toml
           sha256: cb287be7a8e48897d84b63a549bf4da7248d8bada62c614c4df802c9c6aa9899
         - path: proxy/src/host_boot/lib.rs
@@ -282,7 +282,7 @@ nodes:
         - path: proxy/Cargo.lock
           sha256: 8866bafb6c3bb1bd329a777367f52eb66bf92f1ce01940c9d0c97ed46658f1c9
         - path: proxy/src/lib.rs
-          sha256: f33b9090f0cb1063f945a6f22855478640a3fb05856d04704e78bee952e522ba
+          sha256: 9a10c5d485c18ad7cfd8f7b4296ce01d13556d457746c77585102a24b891e5b9
         - path: proxy/src/bin/safeyolo.rs
           sha256: 5395eed4380ab272d91418dff8252fa5872ec3fa7d53b98b4055df4d0b6b4fab
         - path: scripts/run_claude_blackbox.py
@@ -365,7 +365,7 @@ nodes:
         - path: tests/blackbox/run-lane.sh
           sha256: 46c612b62bd3880177bb3d96bd129db59daf28e4fa6dc269a18d06a70c8d8f41
         - path: proxy/src/host_platform.rs
-          sha256: 86b3f7a25fc14bb1cb8089f47f9b3fe25b2428936dad7dec254a788d3df66618
+          sha256: af111ec18de1206cba7a0a9987555a5172c65b044f64209b2a69bc1f33880f03
         - path: proxy/src/host_boot/Cargo.toml
           sha256: cb287be7a8e48897d84b63a549bf4da7248d8bada62c614c4df802c9c6aa9899
         - path: proxy/src/host_boot/lib.rs
@@ -391,7 +391,7 @@ nodes:
         - path: proxy/Cargo.lock
           sha256: 8866bafb6c3bb1bd329a777367f52eb66bf92f1ce01940c9d0c97ed46658f1c9
         - path: proxy/src/lib.rs
-          sha256: f33b9090f0cb1063f945a6f22855478640a3fb05856d04704e78bee952e522ba
+          sha256: 9a10c5d485c18ad7cfd8f7b4296ce01d13556d457746c77585102a24b891e5b9
         - path: proxy/src/bin/safeyolo.rs
           sha256: 5395eed4380ab272d91418dff8252fa5872ec3fa7d53b98b4055df4d0b6b4fab
         - path: proxy/src/jobs/vz-guest-init.sh

@@ -74,9 +74,12 @@ fn response_id(response: &[u8]) -> String {
 }
 
 async fn read_audit_snapshot(directory: &Path) -> String {
-    let _lock = crate::host_platform::lock_host_state_async(&directory.join("audit.jsonl.lock"))
-        .await
-        .unwrap();
+    let lock_path = directory.join("audit.jsonl.lock");
+    let _lock =
+        tokio::task::spawn_blocking(move || crate::host_platform::lock_host_state(&lock_path))
+            .await
+            .unwrap()
+            .unwrap();
     std::fs::read_to_string(directory.join("audit.jsonl")).unwrap()
 }
 

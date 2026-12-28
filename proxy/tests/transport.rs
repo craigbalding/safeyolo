@@ -212,6 +212,7 @@ async fn opaque_connect_preserves_each_tcp_half_close() {
 async fn opaque_connect_uses_parent_tunnel_and_denial_never_dials() {
     let directory = tempfile::tempdir().unwrap();
     let mut config = config(&directory);
+    std::fs::File::create(config.audit_log_path.as_ref().unwrap()).unwrap();
     // A configured logical destination still travels through the physical
     // parent route while selecting configured opaque transport.
     config.ignore_hosts = vec!["destination.invalid:23456".into()];

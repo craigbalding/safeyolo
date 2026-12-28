@@ -1095,7 +1095,7 @@ mod tests {
         );
         let saved = std::fs::read_to_string(&policy).unwrap();
         assert_eq!(
-            current.policy.as_ref().unwrap().native_source_text(),
+            current.policy_source_for_test(),
             Some(saved.as_str()),
             "successful HTTP completion must publish the saved policy"
         );

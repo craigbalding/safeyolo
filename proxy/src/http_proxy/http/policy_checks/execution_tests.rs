@@ -995,7 +995,9 @@ async fn native_installed_job_check_binds_observed_execution_and_reuses_only_val
         let client = proxy.clone();
         let pending = tokio::spawn(async move { collect(&client, "cancelled.test").await });
         let (job_root, record) = running_check_job(root).await;
-        assert!(!crate::host_runs::saved_process_is_dead(&record, "backend"));
+        assert!(!crate::host_runs::saved_process_is_dead_for_test(
+            &record, "backend"
+        ));
         if cancel_caller {
             pending.abort();
             assert!(pending.await.unwrap_err().is_cancelled());
@@ -1014,7 +1016,8 @@ async fn native_installed_job_check_binds_observed_execution_and_reuses_only_val
             );
         }
         tokio::time::timeout(Duration::from_secs(15), async {
-            while job_root.exists() || !crate::host_runs::saved_process_is_dead(&record, "backend")
+            while job_root.exists()
+                || !crate::host_runs::saved_process_is_dead_for_test(&record, "backend")
             {
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
