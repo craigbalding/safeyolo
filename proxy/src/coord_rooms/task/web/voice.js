@@ -5,6 +5,7 @@ const talk = byId("talk");
 const pttWrap = byId("ptt-wrap");
 const audio = byId("audio");
 const autoSpeakToggle = byId("auto-speak");
+const reviewDraftToggle = byId("review-draft");
 const voiceModeSelect = byId("voice-mode");
 const stopVoiceBtn = byId("stop-voice");
 const muteVoiceBtn = byId("mute-voice");
@@ -37,6 +38,7 @@ function loadVoicePrefs() {
     try {
         const saved = JSON.parse(localStorage.getItem("safeyolo.coord.voice_prefs") || "{}");
         if (typeof saved.autoSpeak === "boolean") autoSpeakToggle.checked = saved.autoSpeak;
+        if (typeof saved.reviewDraft === "boolean") reviewDraftToggle.checked = saved.reviewDraft;
         if (saved.mode === "handsfree" || saved.mode === "ptt") voiceModeSelect.value = saved.mode;
     } catch {}
     syncModeUi();
@@ -46,6 +48,7 @@ function saveVoicePrefs() {
     try {
         localStorage.setItem("safeyolo.coord.voice_prefs", JSON.stringify({
             autoSpeak: autoSpeakToggle.checked,
+            reviewDraft: reviewDraftToggle.checked,
             mode: voiceModeSelect.value,
         }));
     } catch {}
@@ -69,6 +72,7 @@ function syncModeUi() {
 
 loadVoicePrefs();
 autoSpeakToggle.addEventListener("change", saveVoicePrefs);
+reviewDraftToggle.addEventListener("change", saveVoicePrefs);
 voiceModeSelect.addEventListener("change", () => {
     saveVoicePrefs();
     syncModeUi();
@@ -268,7 +272,7 @@ function voiceMessage(connection, raw) {
             if (fullText) {
                 const draft = byId("message-text");
                 const isTaskCmd = fullText.startsWith("/") || !!command(fullText);
-                if (event.auto && isHandsFree() && !draft.value.trim() && !isTaskCmd) {
+                if (!reviewDraftToggle.checked && !draft.value.trim() && !isTaskCmd) {
                     sendRoomMessage(fullText);
                 } else {
                     draft.value += (draft.value.trim() ? "\n" : "") + fullText;

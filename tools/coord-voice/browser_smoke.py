@@ -165,6 +165,7 @@ async def exercise(models_dir, temporary):
             assert messages[-1]["text"] == long_message
             await page.get_by_text("Voice & task options").click()
             await page.locator("#voice-mode").select_option("ptt")
+            await page.locator("#review-draft").check()
             await page.get_by_role("button", name="Connect voice").click()
             try:
                 await expect(page.get_by_role("button", name="Hold to talk")).to_be_enabled(timeout=20000)
