@@ -3401,10 +3401,10 @@ def test_storage_process_test_reuses_the_proxy_or_builds_only_the_proxy(tmp_path
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("fixture", [
-    "proxy/src/coord_rooms/federation/tests.rs", "proxy/http-proxy/http/circuit_audit_tests.rs",
+    "proxy/src/coord_rooms/federation/tests.rs", "proxy/src/http_proxy/http/circuit_audit_tests.rs",
     "proxy/src/host_platform/tests.rs",
-    "proxy/http-proxy/http/traffic/local_tests.rs", "proxy/http-proxy/http/traffic/tests.rs",
-    "proxy/http-proxy/http/traffic/upgrade_stats_tests.rs",
+    "proxy/src/http_proxy/http/traffic/local_tests.rs", "proxy/src/http_proxy/http/traffic/tests.rs",
+    "proxy/src/http_proxy/http/traffic/upgrade_stats_tests.rs",
 ])
 @pytest.mark.parametrize("production", ["", "proxy/src/host_platform.rs", "proxy/src/http_support.rs"])
 def test_private_library_fixtures_keep_mixed_production_proof(history, event, fixture, production):
@@ -3416,7 +3416,7 @@ def test_private_library_fixtures_keep_mixed_production_proof(history, event, fi
     git(root, "add", ".")
     git(root, "commit", "-qm", "private fixture and its production boundary")
     selected = run_native(root, base, event)
-    if fixture.startswith("proxy/http-proxy/"):
+    if fixture.startswith("proxy/src/http_proxy/"):
         assert selected["http_proxy_tests"] == selected["component_tests"] == "true"
         if not production:
             assert selected == {"http_proxy_tests": "true", "component_tests": "true"}
@@ -3591,7 +3591,7 @@ def test_invalid_lock_comparison_emits_no_build_selection(history, damage):
     ("safeyolo-observations", "proxy/src/observations/Cargo.toml"),
     ("safeyolo-traffic-view", "proxy/src/traffic_view/Cargo.toml"),
     ("safeyolo-admin-api", "proxy/src/admin_api/Cargo.toml"),
-    ("safeyolo-http-proxy", "proxy/http-proxy/Cargo.toml"),
+    ("safeyolo-http-proxy", "proxy/src/http_proxy/Cargo.toml"),
     ("safeyolo-cli-commands", "proxy/src/cli_commands/Cargo.toml"),
 ])
 @pytest.mark.parametrize("change", ["add-root", "remove-root", "unknown-root", "wrong-owner", "lock-only"])
@@ -4106,7 +4106,7 @@ def test_general_consumer_families_still_refuse_multiline_path_records(path):
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("path,flag", [
     ("proxy/src/dispatch/content_tests.rs", "dispatch_component_tests"),
-    ("proxy/http-proxy/http/traffic/tests.rs", "http_proxy_tests"),
+    ("proxy/src/http_proxy/http/traffic/tests.rs", "http_proxy_tests"),
     ("proxy/component-tests/http-proxy.rs", "http_proxy_tests"),
     ("proxy/src/traffic_view/tests.rs", "traffic_view_tests"),
     ("proxy/src/traffic_view/export/har_tests.rs", "traffic_view_tests"),
@@ -5022,8 +5022,8 @@ def test_runtime_artifact_workflow_change_is_classified_before_outputs(history, 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("path", [
-    "proxy/http-proxy/http/circuit_completion.rs",
-    "proxy/http-proxy/http/response_progress.rs",
+    "proxy/src/http_proxy/http/circuit_completion.rs",
+    "proxy/src/http_proxy/http/response_progress.rs",
 ])
 def test_http_response_progress_changes_select_proxy_library(history, event, path):
     root, base = history

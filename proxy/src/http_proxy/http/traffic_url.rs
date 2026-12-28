@@ -230,7 +230,7 @@ mod tests {
     #[test]
     fn actual_scalar_source_projection_and_shared_authority() {
         let rows: Vec<Value> =
-            serde_json::from_str(include_str!("../../tests/traffic_url_source.json")).unwrap();
+            serde_json::from_str(include_str!("../../../tests/traffic_url_source.json")).unwrap();
         for row in rows {
             let input = &row["input"];
             let selected = row["selected_header"].as_str();
@@ -278,10 +278,7 @@ mod tests {
         let python = std::env::var_os("SAFEYOLO_PYTHON_EXECUTABLE")
             .expect("set SAFEYOLO_PYTHON_EXECUTABLE to the comparator environment");
         let status = std::process::Command::new(python)
-            .arg(concat!(
-                concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
-                "/tests/traffic_url_oracle.py"
-            ))
+            .arg(crate::http::source_tests().join("traffic_url_oracle.py"))
             .arg("--check")
             .status()
             .unwrap();

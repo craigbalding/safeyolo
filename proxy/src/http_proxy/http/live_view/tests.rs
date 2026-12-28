@@ -62,15 +62,15 @@ impl Fixture {
     }
 
     fn identity(&self) -> ConnectionIdentity {
-        ConnectionIdentity {
-            authorization_principal: None,
-            policy_checks: Vec::new(),
-            ingress_binding: None,
-            run: None,
-            agent_id: "alice".into(),
-            connection_id: "owned-connection".into(),
-            source_id: None,
-        }
+        ConnectionIdentity::for_test(
+            "alice".into(),
+            None,
+            Vec::new(),
+            None,
+            "owned-connection".into(),
+            None,
+            None,
+        )
     }
 
     fn request(&self) -> Request<Empty<Bytes>> {

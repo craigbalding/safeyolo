@@ -3,7 +3,7 @@ use crate::{
     Config, Proxy, Runtime,
     test_context::{Context as TestContext, ContextSource},
 };
-use std::{io::Write, path::Path, time::Duration};
+use std::{io::Write, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::UnixStream,
@@ -13,15 +13,15 @@ use tokio::{
 const LIMIT: Duration = Duration::from_secs(5);
 const ID: &str = "req-00000000000000000000000000000000";
 fn identity(agent: &str) -> ConnectionIdentity {
-    ConnectionIdentity {
-        authorization_principal: None,
-        policy_checks: Vec::new(),
-        ingress_binding: None,
-        run: None,
-        agent_id: agent.into(),
-        connection_id: "owned-connection".into(),
-        source_id: Some("192.0.2.20".into()),
-    }
+    ConnectionIdentity::for_test(
+        agent.into(),
+        None,
+        Vec::new(),
+        None,
+        "owned-connection".into(),
+        Some("192.0.2.20".into()),
+        None,
+    )
 }
 
 #[test]
@@ -118,7 +118,7 @@ fn response_pairs() -> Vec<(&'static [u8], &'static [u8])> {
 #[test]
 fn record_builder_matches_fourteen_actual_source_projections() {
     let source: Value = serde_json::from_str(include_str!(
-        "../../../tests/http_flow_recording_source.json"
+        "../../../../tests/http_flow_recording_source.json"
     ))
     .unwrap();
     assert_eq!(source["cases"].as_array().unwrap().len(), 14);
@@ -806,7 +806,7 @@ async fn h2_unread_response_terminal_records_all_data_and_early_metadata_stays_i
             recording.finish(false, None, false);
             assert!(store.get_flow(1).unwrap().is_none());
             let source: Value = serde_json::from_str(include_str!(
-                "../../../tests/production_dispatch_source.json"
+                "../../../../tests/production_dispatch_source.json"
             ))
             .unwrap();
             let source_case = source["rows"]
@@ -1015,10 +1015,7 @@ async fn cancelled_buffered_request_before_driver_records_one_error() {
 fn production_container_source_dispatch_stays_reproducible() {
     let python = std::env::var_os("SAFEYOLO_SOURCE_PYTHON")
         .expect("set SAFEYOLO_SOURCE_PYTHON to the retained source environment");
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("tests");
+    let tests = crate::http::source_tests();
     let output = std::process::Command::new(python)
         .arg(tests.join("production_dispatch.py"))
         .arg("--check")

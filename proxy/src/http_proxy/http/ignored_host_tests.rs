@@ -442,15 +442,15 @@ async fn connected_stream_cleanup_and_poisoned_writer_preserve_admitted_transpor
             .await
             .unwrap();
         let runtime = proxy.runtime.read().unwrap().clone();
-        let identity = ConnectionIdentity {
-            authorization_principal: None,
-            policy_checks: Vec::new(),
-            ingress_binding: None,
-            run: None,
-            agent_id: "alice".into(),
-            connection_id: "owned-lifecycle-seam".into(),
-            source_id: Some(SOURCE.into()),
-        };
+        let identity = ConnectionIdentity::for_test(
+            "alice".into(),
+            None,
+            Vec::new(),
+            None,
+            "owned-lifecycle-seam".into(),
+            Some(SOURCE.into()),
+            None,
+        );
         let request = hyper::Request::builder()
             .method("CONNECT")
             .uri(&authority)
@@ -630,15 +630,15 @@ fn pending_guard_drop_or_explicit_error_consumes_terminal_ownership_once() {
         directory.path().join("audit.jsonl"),
         audit::Settings::default(),
     ));
-    let identity = ConnectionIdentity {
-        authorization_principal: None,
-        policy_checks: Vec::new(),
-        ingress_binding: None,
-        run: None,
-        agent_id: "alice".into(),
-        connection_id: "owned-pending-seam".into(),
-        source_id: Some(SOURCE.into()),
-    };
+    let identity = ConnectionIdentity::for_test(
+        "alice".into(),
+        None,
+        Vec::new(),
+        None,
+        "owned-pending-seam".into(),
+        Some(SOURCE.into()),
+        None,
+    );
     let selected = || SelectedDestination {
         host: HOST,
         port: 443,

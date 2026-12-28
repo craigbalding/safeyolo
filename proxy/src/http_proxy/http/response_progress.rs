@@ -100,7 +100,7 @@ impl Progress {
         let s = self.state();
         let elapsed = self.started.elapsed().as_millis() as u64;
         json!({
-            "phase":phase, "client_connection_id":self.identity.connection_id,
+            "phase":phase, "client_connection_id":self.identity.connection_id(),
             "upstream_status":self.upstream_status, "prepared_status":s.prepared_status,
             "headers_unix_ms":self.headers_unix_ms, "first_data_ms":s.first_ms, "last_data_ms":s.last_ms,
             "elapsed_ms":elapsed, "last_progress_age_ms":elapsed.saturating_sub(s.last_ms.unwrap_or(0)),

@@ -334,7 +334,7 @@ fn record_pattern_decision(
         "failure": decision.failure,
         "error_type": decision.error_type,
         "metadata": decision.metadata,
-        "connection_id": identity.connection_id,
+        "connection_id": identity.connection_id(),
     })
     .into();
     if let Some(events) = runtime.connection_events() {
@@ -602,17 +602,21 @@ impl Destination {
             .ok_or(docker::RouteError)?;
         let endpoint = service.docker.as_ref().ok_or(docker::RouteError)?;
         let authority = endpoint
-            .uri
+            .uri()
             .authority()
             .ok_or(docker::RouteError)?
             .to_string();
         Ok(Some(Self {
-            host: endpoint.host.clone(),
-            policy_host: endpoint.host.clone(),
-            port: endpoint.port,
+            host: endpoint.host().to_owned(),
+            policy_host: endpoint.host().to_owned(),
+            port: endpoint.port(),
             authority: authority.clone(),
             uri_authority: authority,
-            scheme: endpoint.uri.scheme_str().ok_or(docker::RouteError)?.into(),
+            scheme: endpoint
+                .uri()
+                .scheme_str()
+                .ok_or(docker::RouteError)?
+                .into(),
             path: request
                 .uri()
                 .path_and_query()
@@ -833,7 +837,11 @@ impl AllowedRequest<'_> {
 
 /// The target form for ordinary HTTP/1 requests on the selected stream.
 /// CONNECT establishment and HTTP/2 pseudo-headers have separate rules.
-use crate::http_support::H1RequestForm;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum H1RequestForm {
+    Origin,
+    Absolute,
+}
 
 struct Outbound {
     stream: BoxStream,
@@ -1043,7 +1051,6 @@ async fn wait_test_dial_barrier(host: &str, port: u16) {
 
 use crate::config::validate_hostname;
 use crate::declaration_time;
-use crate::tls_client::client_tls;
 
 #[derive(Debug)]
 struct AdminPortAccess;
@@ -1073,12 +1080,16 @@ fn parent_for_destination<'a>(
     destination: &Destination,
 ) -> Option<&'a crate::config::ParentProxy> {
     let agent = identity
-        .authorization_principal
-        .as_ref()
-        .unwrap_or(&identity.agent_id);
+        .authorization_principal()
+        .as_deref()
+        .unwrap_or(identity.agent_id());
     runtime.parent().as_ref().filter(|parent| {
         (runtime.config.parent_proxy_agents.is_empty()
-            || runtime.config.parent_proxy_agents.contains(agent))
+            || runtime
+                .config
+                .parent_proxy_agents
+                .iter()
+                .any(|selected| selected == agent))
             && (parent.destination_hosts.is_empty()
                 || parent.destination_hosts.iter().any(|host| {
                     host.eq_ignore_ascii_case(
@@ -1823,7 +1834,7 @@ async fn decide(
                         .and_then(|value| value.json().ok())
                 {
                     let mut action = action;
-                    if let Some(run) = &identity.run {
+                    if let Some(run) = identity.run() {
                         action["run"] = json!(run);
                     }
                     action["network_action"] =
@@ -2089,11 +2100,11 @@ where
         path_and_query: &destination.path,
         authorization: present.then_some(authorization.as_slice()),
         identity: identity.request_identity(),
-        client_ip: identity.source_id.as_deref(),
+        client_ip: identity.source_id().as_deref(),
         request_id,
     };
     let agent_api_enabled =
-        runtime.config.agent_api_enabled && identity.authorization_principal.is_none();
+        runtime.config.agent_api_enabled && identity.authorization_principal().is_none();
     let mut outcome = if agent_api_enabled {
         let token_path = if runtime.config.native_product {
             runtime.config.data_dir()
@@ -2191,7 +2202,7 @@ where
         let mut event = audit.to_event();
         let pending = crate::approvals::pending::bind_agent_request(
             runtime,
-            identity.run.as_ref(),
+            identity.run().as_ref(),
             &mut event,
             request_id,
         )
@@ -2385,7 +2396,10 @@ fn circuit_admission(
             ("path".into(), json!(destination.path).into()),
             ("method".into(), json!(method).into()),
             ("port".into(), json!(destination.port).into()),
-            ("connection_id".into(), json!(identity.connection_id).into()),
+            (
+                "connection_id".into(),
+                json!(identity.connection_id()).into(),
+            ),
         ]);
         let mut security = crate::audit::Event::new(
             "security.circuit_breaker",
@@ -2931,7 +2945,7 @@ where
                     return Err("provider destination cannot use an ordinary selected-IP tunnel".into());
                 }
                 let decision = decide(&runtime, &identity, &PolicyRequest {
-                    agent_id: identity.request_agent().unwrap_or(""), connection_id: &identity.connection_id,
+                    agent_id: identity.request_agent().unwrap_or(""), connection_id: identity.connection_id(),
                     request_id: &request_id, method: "CONNECT", scheme: "", host: &destination.policy_host,
                     port: destination.port, path: "", header_names: Vec::new(), body_present: false, trace_requested: false,
                 }, None).await?;
@@ -3116,7 +3130,7 @@ async fn enforce_request_credentials<B>(
     destination: &Destination,
     traffic: Option<&Arc<traffic::Traffic>>,
     trace: Option<&Arc<RequestTrace>>,
-    codex_vault: Option<&crate::http_support::CodexCredentials>,
+    codex_guard: Option<&crate::credential_guard::CredentialGuard>,
     codex_refresh: Option<&crate::credential_guard::codex::Refresh>,
     codex_mcp_bootstrap: bool,
 ) -> Result<Option<(Response<Body>, String)>, Error>
@@ -3141,7 +3155,9 @@ where
                 },
             )
         });
-        let guard = crate::http_support::CodexCredentials::bind_guard(codex_vault, guard.clone())
+        let guard = codex_guard
+            .unwrap_or(guard)
+            .clone()
             .with_codex_mcp_bootstrap(codex_mcp_bootstrap);
         let mut outcome = match guard.enforce_ordered(
             crate::credential_guard::Pdp::Ready(policy),
@@ -3152,7 +3168,7 @@ where
             &destination.path,
             &destination.scheme,
             Some(request_id),
-            &identity.connection_id,
+            identity.connection_id(),
             false,
             ordered_headers
                 .recording_pairs()
@@ -3187,7 +3203,7 @@ where
                         path: &destination.path,
                         scheme: &destination.scheme,
                         request_id: Some(request_id),
-                        connection_id: &identity.connection_id,
+                        connection_id: identity.connection_id(),
                         prior_response: false,
                         headers: &[],
                     },
@@ -3556,9 +3572,9 @@ where
                 if let Some(provider) = provider_name {
                     let caller = identity.request_agent().expect("selected gateway identity");
                     let Some(caller_id) = identity
-                        .authorization_principal
+                        .authorization_principal()
                         .as_ref()
-                        .map(|_| identity.agent_id.as_str())
+                        .map(|_| identity.agent_id())
                         .or_else(|| {
                             snapshot.and_then(|snapshot| snapshot.configured_agent_id(caller))
                         })
@@ -3716,10 +3732,7 @@ where
                             .as_ref()
                             .and_then(|lease| lease.grant().delegated.as_deref())
                             .and_then(|encoded| {
-                                serde_json::from_str::<crate::policy::delegation::IssuedAccess>(
-                                    encoded,
-                                )
-                                .ok()
+                                serde_json::from_str::<crate::policy::IssuedAccess>(encoded).ok()
                             })
                             .and_then(|issued| {
                                 issued.action["credential_binding"]
@@ -3839,7 +3852,7 @@ where
                                 "description":risky.description,
                                 "group":risky.group,
                                 "effect":risk.effect,
-                                "connection_id":identity.connection_id,
+                                "connection_id":identity.connection_id(),
                             });
                             if let Some(git) = git {
                                 details["github_repository"] = git.repository.clone().into();
@@ -4145,7 +4158,7 @@ where
         let endpoint = service.docker.as_ref().expect("Docker endpoint selection");
         let code = if request.method() == Method::CONNECT {
             Some("GATEWAY_DOCKER_CONNECT_UNSUPPORTED")
-        } else if destination.scheme != endpoint.uri.scheme_str().unwrap_or_default() {
+        } else if destination.scheme != endpoint.uri().scheme_str().unwrap_or_default() {
             Some("GATEWAY_DOCKER_ENDPOINT_MISMATCH")
         } else if !crate::services::docker::supported_request(
             request.method().as_str(),
@@ -4317,7 +4330,7 @@ where
     }
     let policy_request = PolicyRequest {
         agent_id: identity.request_agent().unwrap_or(""),
-        connection_id: &identity.connection_id,
+        connection_id: identity.connection_id(),
         request_id,
         method: request.method().as_str(),
         // CONNECT carries an authority, without an HTTP scheme or path.
@@ -4480,13 +4493,13 @@ where
     let mut request = Request::from_parts(parts, prepared.body);
     // Only imported Codex authentication needs the convenience vault here.
     // Unlock on the blocking pool so independent traffic remains serviceable.
-    let codex_vault = if codex_refresh.is_some()
+    let codex_guard = if codex_refresh.is_some()
         || (destination.scheme == "https"
             && destination.policy_host == "chatgpt.com"
             && destination.port == 443
             && request.headers().contains_key(header::AUTHORIZATION))
     {
-        runtime.codex_credentials().await?
+        runtime.credential_guard_for_codex().await?
     } else {
         None
     };
@@ -4507,7 +4520,7 @@ where
         destination,
         traffic.as_ref(),
         trace.as_ref(),
-        codex_vault.as_ref(),
+        codex_guard.as_ref(),
         codex_refresh.as_ref(),
         codex_mcp_bootstrap,
     )
@@ -4681,8 +4694,7 @@ where
                 },
             )
         });
-        let guard =
-            crate::http_support::CodexCredentials::bind_guard(codex_vault.as_ref(), guard.clone());
+        let guard = codex_guard.as_ref().unwrap_or(guard).clone();
         let injected = crate::credential_text::Headers::from_ordered(std::iter::once((
             field_name,
             field_value,
@@ -4699,7 +4711,7 @@ where
                 path: &destination.path,
                 scheme: &destination.scheme,
                 request_id: Some(request_id),
-                connection_id: &identity.connection_id,
+                connection_id: identity.connection_id(),
                 prior_response: false,
                 headers: &headers,
             },
@@ -5107,7 +5119,7 @@ where
         let mut project = docker::ProjectRequest::open(
             &runtime,
             access,
-            &endpoint.uri.to_string(),
+            &endpoint.uri().to_string(),
             request.method().as_str(),
             &destination.path,
         )
@@ -5164,7 +5176,7 @@ where
                 prior_block(gateway_response(
                     if project
                         .as_ref()
-                        .is_some_and(|p| p.membership.state.pending.is_some())
+                        .is_some_and(|p| p.membership.pending().is_some())
                     {
                         503
                     } else if project.is_some()
@@ -5176,7 +5188,7 @@ where
                     },
                     if project
                         .as_ref()
-                        .is_some_and(|p| p.membership.state.pending.is_some())
+                        .is_some_and(|p| p.membership.pending().is_some())
                     {
                         "GATEWAY_DOCKER_RECONCILIATION_REQUIRED"
                     } else if project.is_some() {
@@ -5241,11 +5253,7 @@ where
             .select(&runtime, &allowed, provider, tunnel, live.as_deref())
             .await?
     } else if let Some(key_ref) = h1_pool_key_ref.as_ref()
-        && let Some((arc_key, pooled)) = runtime
-            .http_handler()
-            .upstream_pool()
-            .checkout_ref(key_ref)
-            .await
+        && let Some((arc_key, pooled)) = pool(&runtime).checkout_ref(key_ref).await
     {
         pooled_h1_arc_key = Some(arc_key);
         runtime.proxy_latency().record_pool_hit();
@@ -5329,18 +5337,16 @@ where
         // Body preparation and inspection replay the captured bytes unchanged.
         // Recheck the final headers: hygiene may have removed Content-Type.
         match (runtime.credential_guard(), &runtime.policy, &codex_refresh) {
-            (Some(guard), Some(policy), Some(refresh)) => {
-                crate::http_support::CodexCredentials::bind_guard(
-                    codex_vault.as_ref(),
-                    guard.clone(),
-                )
+            (Some(guard), Some(policy), Some(refresh)) => codex_guard
+                .as_ref()
+                .unwrap_or(guard)
+                .clone()
                 .codex_exchange(
                     policy,
                     identity.request_identity(),
                     refresh,
                     request.headers(),
-                )?
-            }
+                )?,
             _ => None,
         }
     } else {
@@ -5470,7 +5476,7 @@ where
             *request.version_mut() = hyper::Version::HTTP_11;
             let sender_network = pooled.network.clone();
             let mut guard = upstream_h1::ReturnGuard::new(
-                runtime.http_handler().upstream_pool().clone(),
+                pool(&runtime).clone(),
                 pooled_h1_arc_key.expect("pooled H1 key"),
                 pooled,
             );
@@ -5547,17 +5553,14 @@ where
             let sender_network = outbound.network.clone();
             if let Some(pool_key) = h1_pool_key_ref.map(upstream_h1::KeyRef::to_arc_key) {
                 let conn_network = outbound.network.clone();
-                let bg_driver = runtime
-                    .http_handler()
-                    .upstream_pool()
-                    .spawn_driver(Box::pin(async move {
-                        if let Err(error) = connection.await {
-                            if let Some(network) = conn_network {
-                                network.http_error(&error);
-                            }
-                            eprintln!("upstream HTTP connection: {error}");
+                let bg_driver = pool(&runtime).spawn_driver(async move {
+                    if let Err(error) = connection.await {
+                        if let Some(network) = conn_network {
+                            network.http_error(&error);
                         }
-                    }))?;
+                        eprintln!("upstream HTTP connection: {error}");
+                    }
+                })?;
                 let pooled = upstream_h1::PooledConnection::new(
                     sender,
                     outbound.observation,
@@ -5565,11 +5568,8 @@ where
                     outbound.network,
                     bg_driver,
                 );
-                let mut guard = upstream_h1::ReturnGuard::new(
-                    runtime.http_handler().upstream_pool().clone(),
-                    pool_key,
-                    pooled,
-                );
+                let mut guard =
+                    upstream_h1::ReturnGuard::new(pool(&runtime).clone(), pool_key, pooled);
                 policy_checks::enforce(
                     &runtime,
                     &state,
@@ -5690,8 +5690,7 @@ where
             // Cancellation can drop this guard while an origin body is pending.
             self.finish_body_wait();
             self.latency
-                .response_overhead
-                .observe(self.started.elapsed().saturating_sub(self.excluded_io));
+                .observe_response_overhead(self.started.elapsed().saturating_sub(self.excluded_io));
         }
     }
     let mut response_latency = ResponseLatencyGuard {
@@ -5801,7 +5800,7 @@ where
                 };
                 let memory = crate::memory_runtime::WebSocket::new(
                     &runtime,
-                    &session.identity.connection_id,
+                    session.identity.connection_id(),
                     &memory_host,
                 );
                 runtime.audit().emit(session.identity.request_event(
@@ -6002,13 +6001,15 @@ where
                             )?;
                     }
                     if let Some(exchange) = codex_exchange {
-                        let guard = crate::http_support::CodexCredentials::bind_guard(
-                            codex_vault.as_ref(),
-                            runtime
-                                .credential_guard()
-                                .clone()
-                                .expect("selected credential guard"),
-                        );
+                        let guard = codex_guard
+                            .as_ref()
+                            .unwrap_or_else(|| {
+                                runtime
+                                    .credential_guard()
+                                    .as_ref()
+                                    .expect("selected credential guard")
+                            })
+                            .clone();
                         let policy = runtime.policy.clone().expect("selected policy");
                         let bound_identity = identity.clone();
                         codex_recorded = tokio::task::spawn_blocking(move || {
@@ -6177,7 +6178,9 @@ async fn serve_tunnel_http(
 ) -> Result<(), Error> {
     let request_upgrades = upgrades.clone();
     let service = hyper::service::service_fn(move |request| {
+        let runtime = state.read().expect("runtime read lock").clone();
         serve_request(
+            runtime,
             state.clone(),
             identity.clone(),
             request,
@@ -6234,6 +6237,7 @@ async fn serve_tunnel_http(
 }
 
 pub(crate) fn serve_request(
+    runtime: Arc<Runtime>,
     state: RuntimeState,
     identity: ConnectionIdentity,
     mut request: Request<Incoming>,
@@ -6242,7 +6246,6 @@ pub(crate) fn serve_request(
     allow_upgrades: bool,
 ) -> Pin<Box<dyn Future<Output = Result<Response<Body>, Infallible>> + Send>> {
     Box::pin(async move {
-        let runtime = state.read().expect("runtime read lock").clone();
         let request_id = format!("req-{}", uuid::Uuid::new_v4().simple());
         let docker_selected = request
             .headers()
@@ -7419,7 +7422,7 @@ mod tests {
     #[test]
     fn request_hostnames_match_pinned_sensor_witnesses() {
         let witnesses: serde_json::Value = serde_json::from_str(include_str!(
-            "../../data/host_names/source-host-witnesses.json"
+            "../../../data/host_names/source-host-witnesses.json"
         ))
         .unwrap();
         let rows = witnesses["rows"].as_array().unwrap();
@@ -7840,7 +7843,25 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+fn source_tests() -> std::path::PathBuf {
+    let relative = if env!("CARGO_PKG_NAME") == "safeyolo-http-proxy" {
+        "../../tests"
+    } else {
+        "../tests"
+    };
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
+}
+
 struct Handler(Arc<upstream_h1::Pool>);
+
+// The runtime snapshot owns the handler and the concrete pool selected by HTTP.
+fn pool(runtime: &Runtime) -> &Arc<upstream_h1::Pool> {
+    &(runtime.http_handler().as_ref() as &dyn std::any::Any)
+        .downcast_ref::<Handler>()
+        .expect("HTTP handler belongs to this data plane")
+        .0
+}
 pub(crate) fn handler() -> Arc<dyn crate::http_support::HttpHandler> {
     Arc::new(Handler(Arc::new(upstream_h1::Pool::new())))
 }
@@ -7848,16 +7869,20 @@ impl crate::http_support::HttpHandler for Handler {
     fn after_reload(&self) -> Arc<dyn crate::http_support::HttpHandler> {
         Arc::new(Self(Arc::new(upstream_h1::Pool::after_reload(&self.0))))
     }
-    fn upstream_pool(&self) -> Arc<dyn crate::http_support::UpstreamPool> {
-        self.0.clone()
+    fn clear(&self) {
+        self.0.clear();
+    }
+    fn shutdown(&self) -> crate::http_support::ShutdownFuture<'_> {
+        Box::pin(self.0.shutdown())
     }
     fn serve_request(
         &self,
+        runtime: Arc<Runtime>,
         state: RuntimeState,
         identity: ConnectionIdentity,
         request: Request<Incoming>,
         upgrades: UpgradeTasks,
     ) -> crate::http_support::RequestFuture {
-        serve_request(state, identity, request, None, upgrades, true)
+        serve_request(runtime, state, identity, request, None, upgrades, true)
     }
 }

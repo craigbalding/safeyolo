@@ -17,7 +17,7 @@ const CLAIM: &str = "run=owned-probe;agent=claimed;test=pipeline-probe";
 #[test]
 fn probe_host_matches_source_inputs() {
     let source: Value =
-        serde_json::from_str(include_str!("../../../tests/probe_doctor_source.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../tests/probe_doctor_source.json")).unwrap();
     for row in source["matcher"].as_array().unwrap() {
         let host = row["host"].as_str().unwrap_or_default();
         assert_eq!(is_host(host), row["matches"].as_bool().unwrap(), "{}", host);
@@ -229,7 +229,8 @@ async fn buffered_probe_runs_real_hooks_and_matches_source_sink() {
         );
         assert!(header(&reply, "x-blocked-by").is_none());
         let source: Value =
-            serde_json::from_str(include_str!("../../../tests/probe_doctor_source.json")).unwrap();
+            serde_json::from_str(include_str!("../../../../tests/probe_doctor_source.json"))
+                .unwrap();
         let expected = &source["sink_rows"][0];
         let source_id = expected["metadata"]["request_id"].as_str().unwrap();
         assert_eq!(

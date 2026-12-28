@@ -190,7 +190,7 @@ pub(super) fn prepare<B>(
         .map(|value| (test_context::HEADER.to_owned(), value.as_bytes().to_vec()))
         .collect();
     let trusted = identity
-        .source_id
+        .source_id()
         .as_ref()
         .zip(identity.request_agent())
         .and_then(|(source, agent)| TrustedIdentity::new(source.clone(), agent.to_owned()).ok());

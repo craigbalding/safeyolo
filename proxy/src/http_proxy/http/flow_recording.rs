@@ -579,8 +579,8 @@ impl Recording {
             "evidence_owner": evidence_owner, "trusted_transport_identity": trusted_transport_identity,
             "initiator": attribution.initiator.map(audit::Initiator::as_str), "attribution_status": attribution_status,
             "attribution_provenance_json": python_json::encode(&provenance_json),
-            "source_id": self.identity.ingress_binding.as_deref().or(self.identity.source_id.as_deref()).unwrap_or("unknown"),
-            "source_type": self.identity.ingress_binding.as_ref().map(|_| "external"),
+            "source_id": self.identity.ingress_binding().as_deref().or(self.identity.source_id().as_deref()).unwrap_or("unknown"),
+            "source_type": self.identity.ingress_binding().as_ref().map(|_| "external"),
             "flow_state": if success { "completed" } else { "error" },
             "status_code": record.head.as_ref().map(|head| head.status.as_u16()),
             "reason": if !success { record.error.as_deref().map(|v| v.to_string()) } else {

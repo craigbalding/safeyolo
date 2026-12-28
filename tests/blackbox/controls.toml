@@ -1169,7 +1169,7 @@ module = "external_ingress::tests"
 owner = "proxy/src/external_ingress.rs"
 
 [[witnesses]]
-paths = ["proxy/http-proxy/http/policy_checks/execution_tests.rs"]
+paths = ["proxy/src/http_proxy/http/policy_checks/execution_tests.rs"]
 controls = ["BB-29", "BB-32"]
 kind = "cargo"
 scope = "Native Rust; host OS/cfg and ignore attributes are retained per source"
@@ -1177,7 +1177,7 @@ adapter = "Real native request/gateway; owned assessment service and origin"
 target = "lib"
 package = "safeyolo-http-proxy"
 module = "http::policy_checks::execution_tests"
-owner = "proxy/http-proxy/http/policy_checks.rs"
+owner = "proxy/src/http_proxy/http/policy_checks.rs"
 
 [[witnesses]]
 paths = ["proxy/src/jobs/hyperlight/tests.rs"]
@@ -1631,13 +1631,13 @@ scope = "Credential guard extraction and evidence"
 adapter = "Controlled requests; fingerprints checked without retained secret values"
 
 [[witnesses]]
-paths = ["proxy/http-proxy/http/flow_recording/tests.rs"]
+paths = ["proxy/src/http_proxy/http/flow_recording/tests.rs"]
 controls = ["BB-40"]
 kind = "cargo"
 target = "lib"
 package = "safeyolo-http-proxy"
 module = "http::flow_recording::tests"
-owner = "proxy/http-proxy/http/flow_recording.rs"
+owner = "proxy/src/http_proxy/http/flow_recording.rs"
 scope = "Stored flow recording"
 adapter = "Real flow store; gateway-injected header redaction"
 

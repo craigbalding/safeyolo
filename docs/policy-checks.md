@@ -601,7 +601,7 @@ expired records enact the selected unavailable fallback.
 
 ## Enforcement stages and visibility
 
-The existing [HTTP transport](../proxy/http-proxy/http/mod.rs) checks required connect
+The existing [HTTP transport](../proxy/src/http_proxy/http/mod.rs) checks required connect
 rules after resolution and before opening the actual selected socket. Each
 attempted IP is checked; another DNS lookup cannot substitute a different
 unchecked address. A parent proxy or agent-provided route hides the origin IP.

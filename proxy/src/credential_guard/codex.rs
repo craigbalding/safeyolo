@@ -312,7 +312,7 @@ impl CredentialGuard {
             .is_some())
     }
 
-    pub(crate) fn enforce_codex_refresh(
+    pub fn enforce_codex_refresh(
         &self,
         pdp: Pdp<'_>,
         request: Request<'_>,

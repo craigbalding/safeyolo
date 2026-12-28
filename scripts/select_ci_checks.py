@@ -295,7 +295,7 @@ NATIVE_PREFIXES = (
     "proxy/src/", "proxy/component-tests/", "proxy/tests/", "proxy/examples/",
     "proxy/config/", "proxy/data/", "proxy/licenses/", "proxy/tools/", "proxy/vendor/",
     "proxy/coord/", "proxy/coord-client/", "proxy/coord-timeline/", "proxy/github-checks/",
-    "proxy/project/", "proxy/python-json/", "proxy/records/", "proxy/http-proxy/",
+    "proxy/project/", "proxy/python-json/", "proxy/records/", "proxy/src/http_proxy/",
     "host-executor/src/", "host-executor/tests/", "host-executor/examples/", "host-executor/run-identity/",
     "guest/command/src/", "guest/command/tests/",
     "jobs/hyperlight-host/", "jobs/hyperlight-guest/", "jobs/checks/", "jobs/licenses/",
@@ -446,8 +446,8 @@ RUNTIME_INTEGRATION_INPUTS = {
 # These inputs are also compiled by existing library/component tests.
 RUNTIME_SHARED_TEST_INPUTS = {
     "proxy/src/operator_views.rs": ("cli_commands_tests", "host_component_tests", "component_tests"),
-    "proxy/http-proxy/http/circuit_completion.rs": ("proxy_dependency_tests",),
-    "proxy/http-proxy/http/response_progress.rs": ("proxy_dependency_tests",),
+    "proxy/src/http_proxy/http/circuit_completion.rs": ("proxy_dependency_tests",),
+    "proxy/src/http_proxy/http/response_progress.rs": ("proxy_dependency_tests",),
     "proxy/tests/admin_shield_source.json": ("policy", "proxy_dependency_tests"),
     "proxy/tests/admin_budgets_source.json": ("policy", "proxy_dependency_tests"),
     "proxy/tests/circuit_api_source.json": ("policy", "proxy_dependency_tests"),
@@ -494,7 +494,7 @@ FOCUSED_COMPONENTS = {
     "observations_tests": ("safeyolo-observations", "proxy/src/observations/"),
     "traffic_view_tests": ("safeyolo-traffic-view", "proxy/src/traffic_view/"),
     "admin_api_tests": ("safeyolo-admin-api", "proxy/src/admin_api/"),
-    "http_proxy_tests": ("safeyolo-http-proxy", "proxy/http-proxy/"),
+    "http_proxy_tests": ("safeyolo-http-proxy", "proxy/src/http_proxy/"),
 }
 
 # These files are compiled only by their owning component's test targets.
@@ -519,7 +519,7 @@ COMPONENT_PRIVATE_TESTS = {
 
 def private_component_test(path: str) -> str | None:
     # These HTTP modules contain only tests selected by cfg(test).
-    if path.startswith("proxy/http-proxy/") and (
+    if path.startswith("proxy/src/http_proxy/") and (
         "tests" in Path(path).parts or path.endswith(("tests.rs", "_tests.rs"))
     ):
         return "http_proxy_tests"
@@ -2413,7 +2413,7 @@ def check_changed_lock_roots(before: dict, after: dict, base: str, head: str, pa
         "safeyolo-observations": "proxy/src/observations/Cargo.toml",
         "safeyolo-traffic-view": "proxy/src/traffic_view/Cargo.toml",
         "safeyolo-admin-api": "proxy/src/admin_api/Cargo.toml",
-        "safeyolo-http-proxy": "proxy/http-proxy/Cargo.toml",
+        "safeyolo-http-proxy": "proxy/src/http_proxy/Cargo.toml",
         "safeyolo-cli-commands": "proxy/src/cli_commands/Cargo.toml",
     }
     for name in before.keys() ^ after.keys():

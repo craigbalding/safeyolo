@@ -89,7 +89,7 @@ fn string<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Volume {
+struct Volume {
     pub created: String,
     pub marker: Option<String>,
 }
@@ -106,30 +106,46 @@ pub struct Pending {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-pub struct State {
-    pub adoption: String,
-    pub superseded_adoptions: BTreeSet<String>,
-    pub containers: BTreeSet<String>,
-    pub networks: BTreeSet<String>,
-    pub images: BTreeSet<String>,
-    pub volumes: BTreeMap<String, Volume>,
-    pub execs: BTreeMap<String, String>,
-    pub image_names: BTreeMap<String, String>,
-    pub pending: Option<Pending>,
+struct State {
+    adoption: String,
+    superseded_adoptions: BTreeSet<String>,
+    containers: BTreeSet<String>,
+    networks: BTreeSet<String>,
+    images: BTreeSet<String>,
+    volumes: BTreeMap<String, Volume>,
+    execs: BTreeMap<String, String>,
+    image_names: BTreeMap<String, String>,
+    pending: Option<Pending>,
     /// A retained daemon event proves continuity for selected name-only volumes.
     /// Its absence is uncertainty, including after a daemon/event-history reset.
-    pub anchor: Option<Value>,
-    pub uncertain_volumes: BTreeSet<String>,
+    anchor: Option<Value>,
+    uncertain_volumes: BTreeSet<String>,
 }
 
 pub struct Membership {
-    pub project: Project,
-    pub state: State,
+    project: Project,
+    state: State,
     path: PathBuf,
-    pub readopted: bool,
+    readopted: bool,
 }
 
 impl Membership {
+    pub fn project(&self) -> &Project {
+        &self.project
+    }
+    pub fn pending(&self) -> &Option<Pending> {
+        &self.state.pending
+    }
+    pub fn set_pending(&mut self, pending: Pending) {
+        self.state.pending = Some(pending);
+    }
+    pub fn record_image_name(&mut self, name: String, id: String) {
+        self.state.image_names.insert(name, id);
+    }
+    pub fn clear_pending(&mut self) {
+        self.state.pending = None;
+    }
+
     /// Call while holding the process-wide Docker project mutex. The path is
     /// endpoint-bound so neither a renamed service nor another daemon inherits
     /// a resource grant. Files live in the existing operator-owned data dir.

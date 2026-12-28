@@ -41,7 +41,7 @@ pub(super) fn begin<B>(
     .unwrap_or_else(|| header_map(request.headers()));
     let exchange = runtime.traffic_view().begin(RequestInfo {
         id: request_id.to_owned(),
-        connection_id: identity.connection_id.clone(),
+        connection_id: identity.connection_id().to_owned(),
         agent: identity.request_agent().map(str::to_owned),
         method: request.method().to_string(),
         url: format!(
@@ -58,7 +58,7 @@ pub(super) fn begin<B>(
             run_id: run.run_id.clone(),
         });
     }
-    if identity.ingress_binding.is_some() {
+    if identity.ingress_binding().is_some() {
         exchange.metadata(&serde_json::Map::from_iter([
             ("ingress".into(), serde_json::json!(identity.ingress())),
             ("initiator".into(), serde_json::json!("external")),

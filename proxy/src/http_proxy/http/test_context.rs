@@ -202,7 +202,7 @@ impl Provenance {
             )
         };
         let details = json!({ "reason": reason_name, "path": self.path, "method": self.method,
-            "port": port, "connection_id": self.identity.connection_id });
+            "port": port, "connection_id": self.identity.connection_id() });
         let mut event = audit::Event::new(
             "security.test_context",
             audit::Kind::Security,
@@ -812,15 +812,15 @@ mod tests {
         fn provenance_for_method(&self, method: &str) -> Arc<Provenance> {
             Arc::new(Provenance::new(
                 self.state.read().unwrap().clone(),
-                ConnectionIdentity {
-                    authorization_principal: None,
-                    policy_checks: Vec::new(),
-                    ingress_binding: None,
-                    run: None,
-                    agent_id: "alice".into(),
-                    connection_id: "connection".into(),
-                    source_id: None,
-                },
+                ConnectionIdentity::for_test(
+                    "alice".into(),
+                    None,
+                    Vec::new(),
+                    None,
+                    "connection".into(),
+                    None,
+                    None,
+                ),
                 "request".into(),
                 method.into(),
                 "owned.invalid".into(),

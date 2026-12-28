@@ -40,7 +40,7 @@ impl ProjectRequest {
         upstream
             .extensions_mut()
             .remove::<hyper::ext::ReasonPhrase>();
-        self.membership.state.pending = None;
+        self.membership.clear_pending();
         self.membership.save()
     }
     pub(in crate::http) async fn open(
@@ -72,12 +72,12 @@ impl ProjectRequest {
         body: &[u8],
     ) -> Result<(String, Option<Vec<u8>>), Error> {
         let membership = &mut self.membership;
-        if membership.state.pending.is_some() {
+        if membership.pending().is_some() {
             self.reconcile(runtime, allowed, provider, headers).await?;
         }
         let membership = &mut self.membership;
-        if !membership.project.selected.volumes.is_empty()
-            || !membership.project.shared.volumes.is_empty()
+        if !membership.project().selected.volumes.is_empty()
+            || !membership.project().shared.volumes.is_empty()
         {
             let events = events(runtime, allowed, provider, headers).await?;
             membership.events(&events)?;
@@ -119,7 +119,7 @@ impl ProjectRequest {
             }
             ["images", tail @ ..] if *tail != ["create"] && *tail != ["json"] => {
                 if let Some((_, Some(value))) = inspection
-                    .observed
+                    .observed()
                     .iter()
                     .find(|(r, _)| matches!(r, Resource::Image(_)))
                 {
@@ -164,7 +164,7 @@ impl ProjectRequest {
             _ => (),
         }
         self.references = inspection
-            .observed
+            .observed()
             .iter()
             .filter_map(|(resource, value)| {
                 let value = value.as_ref()?;
@@ -315,7 +315,7 @@ impl ProjectRequest {
         // Journal before dispatch. Cancellation, parser failure or process exit
         // leaves this intent for reconciliation, without replaying the mutation.
         if pending.kind != "operation" {
-            membership.state.pending = Some(pending);
+            membership.set_pending(pending);
             membership.save()?;
         }
         // Wait does not create identities. Each subsequent operation already
@@ -343,8 +343,7 @@ impl ProjectRequest {
     ) -> Result<(), Error> {
         let pending = self
             .membership
-            .state
-            .pending
+            .pending()
             .clone()
             .expect("pending project operation");
         match pending.kind.as_str() {
@@ -451,10 +450,10 @@ impl ProjectRequest {
             }
             _ => return Err("unknown Docker mutation".into()),
         }
-        self.membership.state.pending = None;
+        self.membership.clear_pending();
         self.membership.save()?;
         runtime.audit().emit(allowed.identity.request_event("gateway.docker_reconciled",crate::audit::Kind::Gateway,allowed.request_id,
-            "Reconciled the current state after an interrupted Docker mutation; no mutation was replayed",json!({"project":self.membership.project.name,"prior_method":pending.method,"prior_path":pending.path,"replayed":false})))?;
+            "Reconciled the current state after an interrupted Docker mutation; no mutation was replayed",json!({"project":self.membership.project().name,"prior_method":pending.method,"prior_path":pending.path,"replayed":false})))?;
         Ok(())
     }
 
@@ -527,7 +526,7 @@ impl ProjectRequest {
             || path.ends_with("/attach")
             || path.ends_with("/start") && path.starts_with("/exec/");
         if raw || status == StatusCode::SWITCHING_PROTOCOLS {
-            self.membership.state.pending = None;
+            self.membership.clear_pending();
             self.membership.save()?;
             return Ok(Response::from_parts(
                 parts,
@@ -564,8 +563,7 @@ impl ProjectRequest {
             )?;
             let pending = self
                 .membership
-                .state
-                .pending
+                .pending()
                 .clone()
                 .ok_or("image pull intent missing")?;
             let digest = records
@@ -593,14 +591,12 @@ impl ProjectRequest {
             .ok_or("pulled image unavailable")?;
             self.membership.record("image", &value, None)?;
             self.membership
-                .state
-                .image_names
-                .insert(pending.name, string(&value, "Id").into());
+                .record_image_name(pending.name, string(&value, "Id").into());
             Some(json!({"status":"Image pull completed"}))
         } else {
             Some(crate::contracts::strict_json(&bytes)?)
         };
-        if let Some(pending) = self.membership.state.pending.clone() {
+        if let Some(pending) = self.membership.pending().clone() {
             if ["container", "network", "volume", "exec"].contains(&pending.kind.as_str()) {
                 let value = result.as_ref().ok_or("creation response missing")?;
                 let id = string(value, "Id");
@@ -622,12 +618,12 @@ impl ProjectRequest {
                     "created volume effects remain uncertain",
                 )?;
             }
-            self.membership.state.pending = None;
+            self.membership.clear_pending();
             self.membership.save()?;
         }
         if self._serial.is_some()
-            && (!self.membership.project.selected.volumes.is_empty()
-                || !self.membership.project.shared.volumes.is_empty())
+            && (!self.membership.project().selected.volumes.is_empty()
+                || !self.membership.project().shared.volumes.is_empty())
         {
             self.membership
                 .events(&events(runtime, allowed, provider, headers).await?)?;
@@ -846,7 +842,7 @@ fn prepare_volumes(
             if source.starts_with('/')
                 || !source.is_empty()
                     && inspection
-                        .observed
+                        .observed()
                         .get(&Resource::Volume(source.into(), true))
                         .is_some_and(Option::is_some)
             {
@@ -869,7 +865,7 @@ fn prepare_volumes(
         if string(mount, "Type") == "volume" {
             let name = string(mount, "Source").to_owned();
             if !inspection
-                .observed
+                .observed()
                 .get(&Resource::Volume(name.clone(), true))
                 .is_some_and(Option::is_some)
             {

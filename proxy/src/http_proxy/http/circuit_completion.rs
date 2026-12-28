@@ -580,15 +580,15 @@ mod tests {
                 &mut request,
                 http2,
                 self.state.clone(),
-                ConnectionIdentity {
-                    authorization_principal: None,
-                    policy_checks: Vec::new(),
-                    ingress_binding: None,
-                    run: None,
-                    agent_id: "alice".into(),
-                    connection_id: "owned-connection".into(),
-                    source_id: None,
-                },
+                ConnectionIdentity::for_test(
+                    "alice".into(),
+                    None,
+                    Vec::new(),
+                    None,
+                    "owned-connection".into(),
+                    None,
+                    None,
+                ),
                 "owned-request".into(),
                 "owned.invalid".into(),
                 None,
@@ -685,13 +685,7 @@ mod tests {
             if poison {
                 runtime.audit().poison_for_test();
             }
-            let identity = ConnectionIdentity {
-                authorization_principal: None,
-        policy_checks: Vec::new(),
-                ingress_binding: None,
-                run: None,
-                agent_id: "alice".into(), connection_id: "owned-connection".into(), source_id: None,
-            };
+            let identity = ConnectionIdentity::for_test("alice".into(), None, Vec::new(), None, "owned-connection".into(), None, None);
             let mut request = Request::builder().uri("http://owned.invalid/")
                 .body(Empty::<Bytes>::new()).unwrap();
             let destination = super::super::Destination {
@@ -971,15 +965,15 @@ mod tests {
             &mut request,
             false,
             fixture.state.clone(),
-            ConnectionIdentity {
-                authorization_principal: None,
-                policy_checks: Vec::new(),
-                ingress_binding: None,
-                run: None,
-                agent_id: "alice".into(),
-                connection_id: "owned-connection".into(),
-                source_id: None,
-            },
+            ConnectionIdentity::for_test(
+                "alice".into(),
+                None,
+                Vec::new(),
+                None,
+                "owned-connection".into(),
+                None,
+                None,
+            ),
             "owned-request".into(),
             "owned.invalid".into(),
             None,
@@ -1438,15 +1432,15 @@ mod tests {
             &mut request,
             true,
             fixture.state.clone(),
-            ConnectionIdentity {
-                authorization_principal: None,
-                policy_checks: Vec::new(),
-                ingress_binding: None,
-                run: None,
-                agent_id: "alice".into(),
-                connection_id: "owned-connection".into(),
-                source_id: None,
-            },
+            ConnectionIdentity::for_test(
+                "alice".into(),
+                None,
+                Vec::new(),
+                None,
+                "owned-connection".into(),
+                None,
+                None,
+            ),
             "owned-request".into(),
             "owned.invalid".into(),
             None,

@@ -116,7 +116,7 @@ pub mod host_package;
 #[doc(hidden)]
 pub mod host_platform;
 #[cfg(test)]
-#[path = "../http-proxy/http/mod.rs"]
+#[path = "http_proxy/http/mod.rs"]
 mod http;
 pub mod http_support;
 pub use declaration_clock::declaration_time;
@@ -418,16 +418,59 @@ impl CredentialActivation {
 
 #[derive(Clone)]
 pub struct ConnectionIdentity {
-    pub agent_id: String,
-    pub authorization_principal: Option<String>,
-    pub policy_checks: Vec<String>,
-    pub run: Option<host_runs::AgentRun>,
-    pub connection_id: String,
-    pub source_id: Option<String>,
-    pub ingress_binding: Option<String>,
+    agent_id: String,
+    authorization_principal: Option<String>,
+    policy_checks: Vec<String>,
+    run: Option<host_runs::AgentRun>,
+    connection_id: String,
+    source_id: Option<String>,
+    ingress_binding: Option<String>,
 }
 
 impl ConnectionIdentity {
+    pub fn agent_id(&self) -> &str {
+        &self.agent_id
+    }
+    pub fn authorization_principal(&self) -> &Option<String> {
+        &self.authorization_principal
+    }
+    pub fn policy_checks(&self) -> &[String] {
+        &self.policy_checks
+    }
+    pub fn run(&self) -> &Option<host_runs::AgentRun> {
+        &self.run
+    }
+    pub fn connection_id(&self) -> &str {
+        &self.connection_id
+    }
+    pub fn source_id(&self) -> &Option<String> {
+        &self.source_id
+    }
+    pub fn ingress_binding(&self) -> &Option<String> {
+        &self.ingress_binding
+    }
+
+    #[cfg(any(test, feature = "runtime-tests"))]
+    pub fn for_test(
+        agent_id: String,
+        authorization_principal: Option<String>,
+        policy_checks: Vec<String>,
+        run: Option<host_runs::AgentRun>,
+        connection_id: String,
+        source_id: Option<String>,
+        ingress_binding: Option<String>,
+    ) -> Self {
+        Self {
+            agent_id,
+            authorization_principal,
+            policy_checks,
+            run,
+            connection_id,
+            source_id,
+            ingress_binding,
+        }
+    }
+
     pub fn ingress(&self) -> String {
         self.ingress_binding
             .as_ref()
@@ -789,12 +832,19 @@ impl Runtime {
         Ok((start, loaded.ok().map(|loaded| loaded.oauth)))
     }
 
-    pub async fn codex_credentials(&self) -> Result<Option<http_support::CodexCredentials>, Error> {
-        Ok(self
+    /// Bind one request's guard without exposing the loaded credential store.
+    pub async fn credential_guard_for_codex(
+        &self,
+    ) -> Result<Option<credential_guard::CredentialGuard>, Error> {
+        let vault = self
             .gateway_vault
             .load_async()
             .await?
-            .map(|loaded| http_support::CodexCredentials::new(loaded.vault)))
+            .map(|loaded| loaded.vault);
+        Ok(self
+            .credential_guard
+            .as_ref()
+            .map(|guard| guard.clone().with_codex_vault(vault)))
     }
 
     #[cfg(any(test, feature = "runtime-tests"))]
@@ -3266,7 +3316,6 @@ impl Proxy {
             .read()
             .unwrap_or_else(|error| error.into_inner())
             .http
-            .upstream_pool()
             .clear();
         for task in self.draining.drain(..) {
             if let Err(error) = task.await {
@@ -3275,13 +3324,13 @@ impl Proxy {
         }
         // Include sockets returned during drain and drivers from retained
         // pre-reload runtimes. Await their destructors before audit admission closes.
-        let upstream_h1 = self
+        let http = self
             .runtime
             .read()
             .unwrap_or_else(|error| error.into_inner())
             .http
-            .upstream_pool();
-        upstream_h1.shutdown().await;
+            .clone();
+        http.shutdown().await;
         if let Some(capture) = self.capture.take() {
             capture.stop().await;
         }

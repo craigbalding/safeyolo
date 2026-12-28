@@ -83,7 +83,7 @@ pub(super) async fn enforce(
     current(runtime, state, identity)?;
     let evidence = policy
         .named_checks()
-        .collect_live(request, stage, runtime, state, &identity.policy_checks)
+        .collect_live(request, stage, runtime, state, identity.policy_checks())
         .await?;
     if !policy.named_checks().versions_current(&evidence).await {
         return Err(Denied {action:Action::Unresolved,explanation:json!({"reason":"evidence version changed while the check was pending; retry against the current snapshot"})}.into());

@@ -49,7 +49,7 @@ impl ConnectionAudit {
             agent: identity
                 .request_agent()
                 .map(|agent| Zeroizing::new(agent.to_owned())),
-            client: identity.source_id.clone().map(Zeroizing::new),
+            client: identity.source_id().clone().map(Zeroizing::new),
             phase: Phase::Connecting,
         }
     }

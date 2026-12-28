@@ -1109,8 +1109,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-test-hyperlight-network-witness-py).
 - [tests/blackbox/host/hyperlight_network.py::main](../tests/blackbox/host/hyperlight_network.py) — Manual installed public-network direct/named witness for the selected job engine. Evidence: Shared public HTTP/HTTPS cases select Hyperlight bundles or installed gVisor/VZ inputs. Separate scope/caller modes cover method/path/destination refusal, adopted gates, expiry, cycle and offline effects. The scope HTTP 302 case proves only a negative finding without following. The separate redirect mode follows one hop in each guest engine; Core selects the diagnostic NetworkRedirectCheck. It pairs allowed targets with scope removal and requires exact-run proxy denial plus no target contact. Lifetime mode retains Hyperlight direct/named cases and selects only platform named deadline/revocation cases, with held EOF, backend teardown, same-subject late-result discard, policy invalidation, expiry and subject/gate cache separation. Unrun modes/platforms remain unqualified, with no recurring maintained-run claim.
   Selection: manual; no recurring selector resolved.
-- [proxy/http-proxy/http/policy_checks/execution_tests.rs](../proxy/http-proxy/http/policy_checks/execution_tests.rs) — Native Rust; host OS/cfg and ignore attributes are retained per source. Evidence: Real native request/gateway; owned assessment service and origin.
-  Exact identities: [source inventory](#witness-proxy-http-proxy-http-policy-checks-execution-tests-rs).
+- [proxy/src/http_proxy/http/policy_checks/execution_tests.rs](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs) — Native Rust; host OS/cfg and ignore attributes are retained per source. Evidence: Real native request/gateway; owned assessment service and origin.
+  Exact identities: [source inventory](#witness-proxy-src-http-proxy-http-policy-checks-execution-tests-rs).
 - [proxy/src/policy/checks.rs](../proxy/src/policy/checks.rs) — Native evaluator; process fixtures. Evidence: Composition, three-valued results, type/subject/version/freshness binding and offline preview; actual HTTP enforcement is separate.
   Exact identities: [source inventory](#witness-proxy-src-policy-checks-rs-policy-checks-tests).
 - [proxy/src/policy/checks.rs](../proxy/src/policy/checks.rs) — Native recorded-evidence and candidate preview; process fixtures. Evidence: Recorded allow/deny/unknown/expiry, effective native controls and no preview budget charge.
@@ -1238,8 +1238,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-watch-stream-recovery-py).
 - [proxy/tests/native_coord/reviews.rs](../proxy/tests/native_coord/reviews.rs) — Native Rust; host OS/cfg and ignore attributes are retained per source. Evidence: Real instances/NATS; controlled run adapters.
   Exact identities: [source inventory](#witness-proxy-tests-native-coord-reviews-rs).
-- [proxy/http-proxy/http/policy_checks/execution_tests.rs](../proxy/http-proxy/http/policy_checks/execution_tests.rs) — Native Rust; host OS/cfg and ignore attributes are retained per source. Evidence: Real native request/gateway; owned assessment service and origin.
-  Exact identities: [source inventory](#witness-proxy-http-proxy-http-policy-checks-execution-tests-rs).
+- [proxy/src/http_proxy/http/policy_checks/execution_tests.rs](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs) — Native Rust; host OS/cfg and ignore attributes are retained per source. Evidence: Real native request/gateway; owned assessment service and origin.
+  Exact identities: [source inventory](#witness-proxy-src-http-proxy-http-policy-checks-execution-tests-rs).
 - [tests/proxy_contracts/test_native_dispatch.py](../tests/proxy_contracts/test_native_dispatch.py) — Native Coord/adapter; host identity. Evidence: Real NATS/HTTP with controlled external adapter and run fixtures; not a complete integrated before/after witness.
   Exact identities: [source inventory](#witness-tests-proxy-contracts-test-native-dispatch-py).
 - [tests/proxy_contracts/test_native_mattermost.py](../tests/proxy_contracts/test_native_mattermost.py) — Native Coord/adapter; host identity. Evidence: Real NATS/HTTP with controlled external adapter and run fixtures; not a complete integrated before/after witness.
@@ -1470,8 +1470,8 @@ Metadata lives in [`controls.toml`](../tests/blackbox/controls.toml). The [assur
   Exact identities: [source inventory](#witness-proxy-component-tests-inspection-credential-detection-rs).
 - [proxy/tests/credential_guard.rs](../proxy/tests/credential_guard.rs) — Credential guard extraction and evidence. Evidence: Controlled requests; fingerprints checked without retained secret values.
   Exact identities: [source inventory](#witness-proxy-tests-credential-guard-rs).
-- [proxy/http-proxy/http/flow_recording/tests.rs](../proxy/http-proxy/http/flow_recording/tests.rs) — Stored flow recording. Evidence: Real flow store; gateway-injected header redaction.
-  Exact identities: [source inventory](#witness-proxy-http-proxy-http-flow-recording-tests-rs).
+- [proxy/src/http_proxy/http/flow_recording/tests.rs](../proxy/src/http_proxy/http/flow_recording/tests.rs) — Stored flow recording. Evidence: Real flow store; gateway-injected header redaction.
+  Exact identities: [source inventory](#witness-proxy-src-http-proxy-http-flow-recording-tests-rs).
 
 ### BB-41 — Network evidence limits
 
@@ -3371,26 +3371,26 @@ Selection: [policy-control](../.github/workflows/proxy-rust.yml) (conditional CI
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib external_ingress::tests::bindings_reject_ambiguous_owners_and_duplicate_names_before_publication -- --exact`](../proxy/src/external_ingress/tests.rs)
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --lib external_ingress::tests::existing_uds_acceptor_is_required_and_replacement_cannot_claim_the_binding -- --exact`](../proxy/src/external_ingress/tests.rs)
 
-<a id="witness-proxy-http-proxy-http-policy-checks-execution-tests-rs"></a>
-### [`proxy/http-proxy/http/policy_checks/execution_tests.rs`](../proxy/http-proxy/http/policy_checks/execution_tests.rs)
+<a id="witness-proxy-src-http-proxy-http-policy-checks-execution-tests-rs"></a>
+### [`proxy/src/http_proxy/http/policy_checks/execution_tests.rs`](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs)
 
 Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
 
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::named_invocation_enforces_adoption_input_and_pending_authority -- --exact`](../proxy/http-proxy/http/policy_checks/execution_tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_live_service_preserves_typed_results_cache_freshness_and_offline_preview -- --exact`](../proxy/http-proxy/http/policy_checks/execution_tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_live_service_distinguishes_negative_malformed_refused_and_oversized_results -- --exact`](../proxy/http-proxy/http/policy_checks/execution_tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_live_service_missing_grants_and_cycles_fail_without_contact -- --exact`](../proxy/http-proxy/http/policy_checks/execution_tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_live_service_limits_pending_cancels_transport_and_discards_late_evidence -- --exact`](../proxy/http-proxy/http/policy_checks/execution_tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_policy_change_during_service_wait_cannot_restore_old_admission -- --exact`](../proxy/http-proxy/http/policy_checks/execution_tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_job_fixture_preserves_selected_optional_linux_settings -- --exact`](../proxy/http-proxy/http/policy_checks/execution_tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::named_invocation_enforces_adoption_input_and_pending_authority -- --exact`](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_live_service_preserves_typed_results_cache_freshness_and_offline_preview -- --exact`](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_live_service_distinguishes_negative_malformed_refused_and_oversized_results -- --exact`](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_live_service_missing_grants_and_cycles_fail_without_contact -- --exact`](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_live_service_limits_pending_cancels_transport_and_discards_late_evidence -- --exact`](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_policy_change_during_service_wait_cannot_restore_old_admission -- --exact`](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_job_fixture_preserves_selected_optional_linux_settings -- --exact`](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs)
 Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); ignored by default.
 
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_installed_job_check_binds_observed_execution_and_reuses_only_valid_evidence -- --exact --ignored`](../proxy/http-proxy/http/policy_checks/execution_tests.rs) — `#[ignore = "requires SAFEYOLO_POLICY_CHECK_PREPARED pointing to a prepared native instance"]`
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_installed_job_check_binds_observed_execution_and_reuses_only_valid_evidence -- --exact --ignored`](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs) — `#[ignore = "requires SAFEYOLO_POLICY_CHECK_PREPARED pointing to a prepared native instance"]`
 Selection: manual native phase `named-checks` (named execution receipt; ignored cases remain incomplete); [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
 
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_shutdown_joins_cancelled_check_transport_and_removes_its_listener -- --exact`](../proxy/http-proxy/http/policy_checks/execution_tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_service_check_keeps_scoped_credentials_and_saved_authority -- --exact`](../proxy/http-proxy/http/policy_checks/execution_tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_check_input_and_network_dependency_denials_make_no_target_contact -- --exact`](../proxy/http-proxy/http/policy_checks/execution_tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_shutdown_joins_cancelled_check_transport_and_removes_its_listener -- --exact`](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_service_check_keeps_scoped_credentials_and_saved_authority -- --exact`](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::policy_checks::execution_tests::native_check_input_and_network_dependency_denials_make_no_target_contact -- --exact`](../proxy/src/http_proxy/http/policy_checks/execution_tests.rs)
 
 <a id="witness-proxy-src-jobs-hyperlight-tests-rs"></a>
 ### [`proxy/src/jobs/hyperlight/tests.rs`](../proxy/src/jobs/hyperlight/tests.rs)
@@ -4052,28 +4052,28 @@ Selection: [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
 
 - [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-proxy-runtime --test runtime_credentials credential_guard::clones_share_violation_counters_and_invalid_events_do_not_spend_budget -- --exact`](../proxy/tests/credential_guard.rs)
 
-<a id="witness-proxy-http-proxy-http-flow-recording-tests-rs"></a>
-### [`proxy/http-proxy/http/flow_recording/tests.rs`](../proxy/http-proxy/http/flow_recording/tests.rs)
+<a id="witness-proxy-src-http-proxy-http-flow-recording-tests-rs"></a>
+### [`proxy/src/http_proxy/http/flow_recording/tests.rs`](../proxy/src/http_proxy/http/flow_recording/tests.rs)
 
 Selection: [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
 
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::gateway_header_redaction_matches_existing_flow_recorder_contract -- --exact`](../proxy/http-proxy/http/flow_recording/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::record_builder_matches_fourteen_actual_source_projections -- --exact`](../proxy/http-proxy/http/flow_recording/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::producer_attribution_requires_a_matching_trusted_run -- --exact`](../proxy/http-proxy/http/flow_recording/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::real_uds_http_records_owned_rows_full_decoded_sizes_and_error_without_origin_status -- --exact`](../proxy/http-proxy/http/flow_recording/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::gateway_injected_header_is_redacted_in_stored_flow -- --exact`](../proxy/http-proxy/http/flow_recording/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::h2_unread_response_terminal_records_all_data_and_early_metadata_stays_ineligible -- --exact`](../proxy/http-proxy/http/flow_recording/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::scalar_encoding_failure_stays_a_writer_error_after_both_body_decodes -- --exact`](../proxy/http-proxy/http/flow_recording/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::cancelled_buffered_request_before_driver_records_one_error -- --exact`](../proxy/http-proxy/http/flow_recording/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::gateway_header_redaction_matches_existing_flow_recorder_contract -- --exact`](../proxy/src/http_proxy/http/flow_recording/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::record_builder_matches_fourteen_actual_source_projections -- --exact`](../proxy/src/http_proxy/http/flow_recording/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::producer_attribution_requires_a_matching_trusted_run -- --exact`](../proxy/src/http_proxy/http/flow_recording/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::real_uds_http_records_owned_rows_full_decoded_sizes_and_error_without_origin_status -- --exact`](../proxy/src/http_proxy/http/flow_recording/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::gateway_injected_header_is_redacted_in_stored_flow -- --exact`](../proxy/src/http_proxy/http/flow_recording/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::h2_unread_response_terminal_records_all_data_and_early_metadata_stays_ineligible -- --exact`](../proxy/src/http_proxy/http/flow_recording/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::scalar_encoding_failure_stays_a_writer_error_after_both_body_decodes -- --exact`](../proxy/src/http_proxy/http/flow_recording/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::cancelled_buffered_request_before_driver_records_one_error -- --exact`](../proxy/src/http_proxy/http/flow_recording/tests.rs)
 Selection: ignored by default.
 
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::production_container_source_dispatch_stays_reproducible -- --exact --ignored`](../proxy/http-proxy/http/flow_recording/tests.rs) — `#[ignore = "requires the retained Python 3.12 mitmproxy environment"]`
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::production_container_source_dispatch_stays_reproducible -- --exact --ignored`](../proxy/src/http_proxy/http/flow_recording/tests.rs) — `#[ignore = "requires the retained Python 3.12 mitmproxy environment"]`
 Selection: [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
 
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::circuit_response_exception_stops_later_hooks_but_keeps_wire_and_committed_state -- --exact`](../proxy/http-proxy/http/flow_recording/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::probe_reached_terminals_skip_once_without_capturing_evidence -- --exact`](../proxy/http-proxy/http/flow_recording/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::probe_build_exclusion_precedes_poison_and_unreached_response_stays_uncounted -- --exact`](../proxy/http-proxy/http/flow_recording/tests.rs)
-- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::probe_marker_keeps_connect_inactive_and_ordinary_context_recording_active -- --exact`](../proxy/http-proxy/http/flow_recording/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::circuit_response_exception_stops_later_hooks_but_keeps_wire_and_committed_state -- --exact`](../proxy/src/http_proxy/http/flow_recording/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::probe_reached_terminals_skip_once_without_capturing_evidence -- --exact`](../proxy/src/http_proxy/http/flow_recording/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::probe_build_exclusion_precedes_poison_and_unreached_response_stays_uncounted -- --exact`](../proxy/src/http_proxy/http/flow_recording/tests.rs)
+- [`cargo test --manifest-path proxy/Cargo.toml -p safeyolo-http-proxy --lib http::flow_recording::tests::probe_marker_keeps_connect_inactive_and_ordinary_context_recording_active -- --exact`](../proxy/src/http_proxy/http/flow_recording/tests.rs)
 
 <a id="witness-proxy-src-observations-tests-rs"></a>
 ### [`proxy/src/observations/tests.rs`](../proxy/src/observations/tests.rs)

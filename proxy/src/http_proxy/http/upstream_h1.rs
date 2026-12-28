@@ -6,8 +6,7 @@
 
 use std::{
     collections::HashMap,
-    future::Future,
-    pin::Pin,
+    net::IpAddr,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -20,10 +19,89 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_IDLE_PER_KEY: usize = 8;
 const MAX_IDLE_TOTAL: usize = 128;
 
-use crate::http_support::UpstreamPool;
-pub(super) use crate::http_support::{
-    PooledConnection, UpstreamKey as Key, UpstreamKeyRef as KeyRef,
-};
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(super) struct Key {
+    pub(super) agent: Option<String>,
+    pub(super) run_id: Option<String>,
+    pub(super) scheme: String,
+    pub(super) host: String,
+    pub(super) port: u16,
+    pub(super) selected_ip: Option<IpAddr>,
+    pub(super) provider: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct KeyRef<'a> {
+    pub(super) agent: Option<&'a str>,
+    pub(super) run_id: Option<&'a str>,
+    pub(super) scheme: &'a str,
+    pub(super) host: &'a str,
+    pub(super) port: u16,
+    pub(super) selected_ip: Option<IpAddr>,
+    pub(super) provider: Option<&'a str>,
+}
+
+impl KeyRef<'_> {
+    pub(super) fn matches(&self, key: &Key) -> bool {
+        self.port == key.port
+            && self.selected_ip == key.selected_ip
+            && self.scheme == key.scheme
+            && self.host == key.host
+            && self.agent == key.agent.as_deref()
+            && self.run_id == key.run_id.as_deref()
+            && self.provider == key.provider.as_deref()
+    }
+
+    pub(super) fn to_arc_key(self) -> std::sync::Arc<Key> {
+        std::sync::Arc::new(Key {
+            agent: self.agent.map(str::to_owned),
+            run_id: self.run_id.map(str::to_owned),
+            scheme: self.scheme.to_owned(),
+            host: self.host.to_owned(),
+            port: self.port,
+            selected_ip: self.selected_ip,
+            provider: self.provider.map(str::to_owned),
+        })
+    }
+}
+
+pub(super) struct PooledConnection {
+    pub(super) sender: SendRequest<Body>,
+    pub(super) observation: crate::traffic_view::UpstreamConnectionObservation,
+    pub(super) h1_request_form: H1RequestForm,
+    pub(super) network: Option<crate::connection_events::Connection>,
+    driver: tokio::task::AbortHandle,
+    idle_since: Instant,
+}
+
+impl PooledConnection {
+    pub(super) fn new(
+        sender: SendRequest<Body>,
+        observation: crate::traffic_view::UpstreamConnectionObservation,
+        h1_request_form: H1RequestForm,
+        network: Option<crate::connection_events::Connection>,
+        driver: tokio::task::AbortHandle,
+    ) -> Self {
+        Self {
+            sender,
+            observation,
+            h1_request_form,
+            network,
+            driver,
+            idle_since: Instant::now(),
+        }
+    }
+
+    fn is_usable(&self, now: Instant) -> bool {
+        !self.sender.is_closed() && now.saturating_duration_since(self.idle_since) < IDLE_TIMEOUT
+    }
+}
+
+impl Drop for PooledConnection {
+    fn drop(&mut self) {
+        self.driver.abort();
+    }
+}
 
 #[derive(Default)]
 struct State {
@@ -42,7 +120,7 @@ impl State {
         let mut removed = 0usize;
         self.idle.retain(|_, entries| {
             let before = entries.len();
-            entries.retain(|entry| entry.is_usable(now, IDLE_TIMEOUT));
+            entries.retain(|entry| entry.is_usable(now));
             removed += before - entries.len();
             !entries.is_empty()
         });
@@ -152,7 +230,7 @@ impl Pool {
                     let arc_key = stored_key.clone();
                     while let Some(entry) = entries.pop() {
                         removed += 1;
-                        if entry.is_usable(now, IDLE_TIMEOUT) {
+                        if entry.is_usable(now) {
                             popped = Some((arc_key.clone(), entry));
                             break;
                         }
@@ -213,6 +291,7 @@ impl Pool {
         state.total = state.total + 1 - evicted;
     }
 
+    #[cfg(test)]
     pub(super) fn idle_len(&self) -> usize {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).total
     }
@@ -221,14 +300,14 @@ impl Pool {
 /// Held by an active HTTP/1.1 request/response. Returns the connection to the
 /// pool only when the caller explicitly confirms clean protocol completion.
 pub(super) struct ReturnGuard {
-    pool: std::sync::Arc<dyn UpstreamPool>,
+    pool: std::sync::Arc<Pool>,
     key: Option<std::sync::Arc<Key>>,
     conn: Option<PooledConnection>,
 }
 
 impl ReturnGuard {
     pub(super) fn new(
-        pool: std::sync::Arc<dyn UpstreamPool>,
+        pool: std::sync::Arc<Pool>,
         key: std::sync::Arc<Key>,
         conn: PooledConnection,
     ) -> Self {
@@ -378,32 +457,5 @@ mod tests {
                 .await
                 .is_none()
         );
-    }
-}
-
-impl UpstreamPool for Pool {
-    fn checkout_ref<'a>(
-        &'a self,
-        key: &'a KeyRef<'a>,
-    ) -> Pin<Box<dyn Future<Output = Option<(Arc<Key>, PooledConnection)>> + Send + 'a>> {
-        Box::pin(Pool::checkout_ref(self, key))
-    }
-    fn put_arc(&self, key: Arc<Key>, connection: PooledConnection) {
-        Pool::put_arc(self, key, connection);
-    }
-    fn spawn_driver(
-        &self,
-        driver: Pin<Box<dyn Future<Output = ()> + Send>>,
-    ) -> Result<tokio::task::AbortHandle, super::Error> {
-        Pool::spawn_driver(self, driver)
-    }
-    fn clear(&self) {
-        Pool::clear(self);
-    }
-    fn shutdown(&self) -> crate::http_support::ShutdownFuture<'_> {
-        Box::pin(Pool::shutdown(self))
-    }
-    fn idle_len(&self) -> usize {
-        Pool::idle_len(self)
     }
 }

@@ -77,8 +77,8 @@ impl Traffic {
             request_parsed: OnceLock::new(),
             request_id: request_id.to_owned(),
             agent: identity.request_agent().map(str::to_owned),
-            client: identity.source_id.clone().map(Zeroizing::new),
-            connection_id: Zeroizing::new(identity.connection_id.clone()),
+            client: identity.source_id().clone().map(Zeroizing::new),
+            connection_id: Zeroizing::new(identity.connection_id().to_owned()),
             // MemoryMonitor runs before source header hygiene. Keep this
             // projection even if a Connection nomination later removes it.
             memory_encoding: super::test_context::combined(

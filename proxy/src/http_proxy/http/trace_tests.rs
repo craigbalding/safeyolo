@@ -243,15 +243,15 @@ fn append_guard_trace(
         Identity::Resolved(agent) => agent.to_owned(),
         _ => "unknown".to_owned(),
     };
-    let identity_for_trace = ConnectionIdentity {
-        authorization_principal: None,
-        policy_checks: Vec::new(),
-        ingress_binding: None,
-        run: None,
+    let identity_for_trace = ConnectionIdentity::for_test(
         agent_id,
-        connection_id: format!("trace-connection-{request_id}"),
-        source_id: None,
-    };
+        None,
+        Vec::new(),
+        None,
+        format!("trace-connection-{request_id}"),
+        None,
+        None,
+    );
     let request = Arc::new(crate::request_trace::RequestTrace::new(
         store.clone(),
         &identity_for_trace,
@@ -276,7 +276,7 @@ fn append_guard_trace(
             "/trace",
             "https",
             Some(request_id),
-            &identity_for_trace.connection_id,
+            identity_for_trace.connection_id(),
             prior_response,
             fields,
             CredentialOptions { block },
@@ -285,7 +285,7 @@ fn append_guard_trace(
         .unwrap();
     publish_credential_trace(hook.as_ref(), &outcome.trace);
     let report = store
-        .get(request_id, Some(&identity_for_trace.agent_id), 1000.)
+        .get(request_id, Some(identity_for_trace.agent_id()), 1000.)
         .unwrap();
     (outcome, report)
 }
@@ -405,15 +405,15 @@ fn credential_trace_store_failure_does_not_change_guard_outcome() {
     }));
     let guard = trace_guard();
     let policy = trace_guard_policy("allow", true);
-    let identity = ConnectionIdentity {
-        authorization_principal: None,
-        policy_checks: Vec::new(),
-        ingress_binding: None,
-        run: None,
-        agent_id: "alice".into(),
-        connection_id: "trace-observation-failure".into(),
-        source_id: None,
-    };
+    let identity = ConnectionIdentity::for_test(
+        "alice".into(),
+        None,
+        Vec::new(),
+        None,
+        "trace-observation-failure".into(),
+        None,
+        None,
+    );
     let request = Arc::new(crate::request_trace::RequestTrace::new(
         store,
         &identity,
@@ -434,7 +434,7 @@ fn credential_trace_store_failure_does_not_change_guard_outcome() {
             "/trace",
             "https",
             Some("trace-observation-failure"),
-            &identity.connection_id,
+            identity.connection_id(),
             false,
             [(
                 b"Authorization".as_slice(),
@@ -697,18 +697,18 @@ async fn failed_network_audit_retains_only_reached_trace_steps() {
         )
         .unwrap();
         runtime.audit().poison_for_test();
-        let identity = ConnectionIdentity {
-            authorization_principal: None,
-            policy_checks: Vec::new(),
-            ingress_binding: None,
-            run: None,
-            agent_id: "alice".into(),
-            connection_id: "owned-connection".into(),
-            source_id: None,
-        };
+        let identity = ConnectionIdentity::for_test(
+            "alice".into(),
+            None,
+            Vec::new(),
+            None,
+            "owned-connection".into(),
+            None,
+            None,
+        );
         let request = PolicyRequest {
             agent_id: "alice",
-            connection_id: &identity.connection_id,
+            connection_id: identity.connection_id(),
             request_id: "req-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
             method,
             scheme: "http",
@@ -775,18 +775,18 @@ async fn trace_store_failure_does_not_change_guard_decision_or_counts() {
             ttl_s: json!("owned-invalid-ttl").into(),
             ..Settings::default()
         }));
-        let identity = ConnectionIdentity {
-            authorization_principal: None,
-            policy_checks: Vec::new(),
-            ingress_binding: None,
-            run: None,
-            agent_id: "alice".into(),
-            connection_id: "owned-connection".into(),
-            source_id: None,
-        };
+        let identity = ConnectionIdentity::for_test(
+            "alice".into(),
+            None,
+            Vec::new(),
+            None,
+            "owned-connection".into(),
+            None,
+            None,
+        );
         let request = PolicyRequest {
             agent_id: "alice",
-            connection_id: &identity.connection_id,
+            connection_id: identity.connection_id(),
             request_id: "req-cccccccccccccccccccccccccccccccc",
             method: "GET",
             scheme: "http",

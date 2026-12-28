@@ -10,11 +10,11 @@ pub async fn start_proxy(config: Config) -> Result<safeyolo_proxy::Proxy, Error>
 }
 
 #[cfg(test)]
-#[path = "../component-tests/http-proxy.rs"]
+#[path = "../../component-tests/http-proxy.rs"]
 mod test_proxy;
 #[cfg(test)]
 use test_proxy::Proxy;
 
 #[cfg(test)]
-#[path = "../tests/test_owned_endpoint/mod.rs"]
+#[path = "../../tests/test_owned_endpoint/mod.rs"]
 mod test_owned_endpoint;

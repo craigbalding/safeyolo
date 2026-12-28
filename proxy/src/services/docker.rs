@@ -28,6 +28,18 @@ struct EndpointDocument {
     execution_boundary: ExecutionBoundary,
 }
 
+impl DockerEndpoint {
+    pub fn uri(&self) -> &Uri {
+        &self.uri
+    }
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+}
+
 impl TryFrom<EndpointDocument> for DockerEndpoint {
     type Error = Error;
 

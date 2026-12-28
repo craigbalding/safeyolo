@@ -65,15 +65,15 @@ impl Fixture {
     }
 
     fn identity(&self) -> ConnectionIdentity {
-        ConnectionIdentity {
-            authorization_principal: None,
-            policy_checks: Vec::new(),
-            ingress_binding: None,
-            run: None,
-            agent_id: "alice".into(),
-            connection_id: "owned-connection".into(),
-            source_id: Some("owned-slot".into()),
-        }
+        ConnectionIdentity::for_test(
+            "alice".into(),
+            None,
+            Vec::new(),
+            None,
+            "owned-connection".into(),
+            Some("owned-slot".into()),
+            None,
+        )
     }
 
     fn destination(&self) -> super::super::Destination {
@@ -1024,10 +1024,7 @@ fn canonical_test_context_events_and_submission_effects_match_source_hooks() {
         return;
     };
     let source = std::process::Command::new(python)
-        .arg(concat!(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/.."),
-            "/tests/test_context_audit_source.py"
-        ))
+        .arg(crate::http::source_tests().join("test_context_audit_source.py"))
         .output()
         .unwrap();
     assert!(

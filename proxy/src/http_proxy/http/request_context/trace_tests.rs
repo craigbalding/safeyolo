@@ -8,7 +8,8 @@ impl Fixture {
     fn assert_source_step(&self, native_index: usize, source_name: &str, hook_index: usize) {
         static SOURCE: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
         let source = SOURCE.get_or_init(|| {
-            serde_json::from_str(include_str!("../../../tests/security_trace_source.json")).unwrap()
+            serde_json::from_str(include_str!("../../../../tests/security_trace_source.json"))
+                .unwrap()
         });
         let row = source["rows"]
             .as_array()

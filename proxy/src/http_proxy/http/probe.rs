@@ -115,7 +115,7 @@ pub(super) fn refuse_transport(
     event.host = Some(HOST.into());
     event.agent = identity.request_agent().map(str::to_owned);
     event.details = json!({
-        "reason_code":"probe_reached_upstream", "client_ip":identity.source_id,
+        "reason_code":"probe_reached_upstream", "client_ip":identity.source_id(),
         "server_address":[destination.host, destination.port], "sni":null
     })
     .into();
