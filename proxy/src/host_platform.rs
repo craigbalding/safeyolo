@@ -1738,7 +1738,7 @@ pub async fn open_guest_port(name: &str, port: u16) -> io::Result<BoxStream> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) async fn exec_guest_command(name: &str, command: &str) -> io::Result<i32> {
+pub async fn exec_guest_command(name: &str, command: &str) -> io::Result<i32> {
     if !valid_agent_name(name) || !guest_exec_available(name).await {
         return Err(unavailable());
     }

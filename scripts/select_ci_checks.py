@@ -1857,7 +1857,8 @@ def focused_runtime_steps() -> list[dict]:
                          "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-host\n"})
     steps.append({"name": "Test the affected CLI commands component after a shared build",
                   "if": "needs.native-changes.outputs.cli_commands_tests == 'true'",
-                  "run": "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-cli-commands"})
+                  "run": "scripts/cargo_with_space.sh clippy --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-cli-commands --no-deps --all-targets -- -D warnings\n"
+                         "scripts/cargo_with_space.sh test --release --locked --manifest-path proxy/Cargo.toml -p safeyolo-cli-commands\n"})
     steps.extend([{'name': 'Count Coord authorization reads and compilations',
  'if': "needs.native-changes.outputs.rust == 'true' && needs.native-changes.outputs.coord_policy_tests == "
        "'true'",

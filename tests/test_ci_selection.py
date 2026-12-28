@@ -5449,6 +5449,8 @@ def test_cli_command_changes_select_their_component_without_unrelated_tests(hist
                 if step.get("name") == "Test the affected CLI commands component after a shared build")
     assert step["if"] == "needs.native-changes.outputs.cli_commands_tests == 'true'"
     assert step in select_ci_checks.focused_runtime_steps()
+    assert steps.index(step) < next(index for index, value in enumerate(steps)
+                                    if value.get("name") == "Check Rust formatting and lint")
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])

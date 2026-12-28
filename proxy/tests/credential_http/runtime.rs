@@ -290,9 +290,9 @@ async fn native_guard_classifies_unknown_bearers_and_keeps_other_headers_uninspe
     let seen = Arc::new(Mutex::new(Vec::new()));
     let ready = Arc::new(Notify::new());
     let origin_task = tokio::spawn(origin(listener, seen.clone(), ready.clone()));
-    let mut proxy = start_proxy(config(&directory, &policy_path, &socket, true))
-        .await
-        .unwrap();
+    let mut proxy_config = config(&directory, &policy_path, &socket, true);
+    proxy_config.audit_log_request_start = true;
+    let mut proxy = start_proxy(proxy_config.clone()).await.unwrap();
 
     // The first request establishes the configured rule and supplies the
     // keyed value used by the later explicit exception. It is sent over the
@@ -351,10 +351,7 @@ async fn native_guard_classifies_unknown_bearers_and_keeps_other_headers_uninspe
         "addons":{"credential_guard":{"enabled":true,"settings":{"use_default_credential_rules":false}}}
     });
     std::fs::write(&policy_path, exception_policy.to_string()).unwrap();
-    proxy
-        .reload(config(&directory, &policy_path, &socket, true))
-        .await
-        .unwrap();
+    proxy.reload(proxy_config).await.unwrap();
 
     let unknown_value = "A9f-7kP2-xQ4m-Z8rT-3vN6";
     let unknown = raw_round_trip(
@@ -3065,7 +3062,12 @@ async fn native_guard_warn_mode_delivers_and_reports_trace_audit_and_stats() {
     assert_eq!(event["details"]["trace"][1]["outcome"], "warned");
     assert!(!events.contains("key-warn"));
     let audit = std::fs::read_to_string(directory.path().join("audit.jsonl")).unwrap();
-    assert!(audit.contains("\"decision\": \"warn\""));
+    let warning = audit
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|event| event["event"] == "security.credential_guard")
+        .unwrap();
+    assert_eq!(warning["decision"], "warn");
     assert!(!audit.contains("key-warn"));
     origin_task.abort();
 }
