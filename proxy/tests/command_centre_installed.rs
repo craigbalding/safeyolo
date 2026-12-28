@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use safeyolo_proxy::{Config, Proxy};
+use safeyolo_proxy::Config;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::{

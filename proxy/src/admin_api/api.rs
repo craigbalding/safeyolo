@@ -3221,7 +3221,7 @@ mod tests {
         )
         .unwrap();
         let policy = Policy::from_path(&path).unwrap();
-        let view = policy.circuit_settings();
+        let view = safeyolo_proxy::circuits::CircuitPolicy::circuit_settings(&policy);
         let mut timestamps = safeyolo_proxy::python_json::temporal::TimestampPaths::default();
         timestamps.insert_value(
             &["failure_threshold"],

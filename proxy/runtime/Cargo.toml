@@ -6,6 +6,9 @@ rust-version = "1.94"
 publish = false
 license-file = "../../LICENSE"
 
+[features]
+runtime-tests = []
+
 [lib]
 name = "safeyolo_proxy"
 path = "../src/lib.rs"

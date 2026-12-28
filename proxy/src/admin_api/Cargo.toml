@@ -25,8 +25,11 @@ toml_edit.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+safeyolo-proxy-runtime = { workspace = true, features = ["runtime-tests"] }
 safeyolo-traffic-view = { workspace = true, features = ["runtime-tests"] }
 base64.workspace = true
+libc.workspace = true
+ring.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 flate2.workspace = true
 tempfile.workspace = true
