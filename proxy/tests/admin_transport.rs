@@ -128,6 +128,7 @@ fn config(directory: &Path, token: &str) -> Config {
         "admin_api_token_file":directory.join("operator-token"),
         "readiness_file":directory.join("ready.json"),
         "flow_store_enabled": false,
+        "audit_log_request_start": true,
         "audit_log_path": directory.join("audit.jsonl"),}))
     .unwrap()
 }
