@@ -76,6 +76,9 @@ def owned_run(directory, *, name="proofspot", generation="0123456789abcdef012345
                      "0", str(base), "1000", "1000", str(identity), "1", "1001", str(tail), "64535"],
                     check=True, timeout=5,
                 )
+        from tests.blackbox.harness.process_identity import wait_for_runsc_cmdline
+
+        wait_for_runsc_cmdline(backend, generation, directory / "run")
         ticks = (proc / "stat").read_text().rsplit(")", 1)[1].split()[19]
         boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
         token = f"linux:{boot}:{backend.pid}:{ticks}"

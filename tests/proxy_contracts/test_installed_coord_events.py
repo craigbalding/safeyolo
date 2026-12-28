@@ -62,6 +62,9 @@ def test_installed_collaboration_matches_event_resolves_and_revokes(instance, mo
         "--root", str(instance.root / "run"),
     ], executable=sys.executable)
     try:
+        from tests.blackbox.harness.process_identity import wait_for_runsc_cmdline
+
+        wait_for_runsc_cmdline(backend, generation, instance.root / "run")
         for name, identity in (("alice", "ag-" + "a" * 32), ("bob", "ag-" + "b" * 32)):
             directory = instance.root / "agents" / name
             (directory / "config-share").mkdir(parents=True)

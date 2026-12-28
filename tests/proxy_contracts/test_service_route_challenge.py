@@ -271,6 +271,10 @@ def route_fixture(directory, *, ttl=30, extra="", service_source=None, prepared=
         backend = subprocess.Popen(["runsc-sandbox", "-c", "import time; time.sleep(300)", "boot", "safeyolo-" + RUN,
                                     "--root", str(directory / "run")], executable=sys.executable)
     try:
+        if sys.platform != "darwin":
+            from tests.blackbox.harness.process_identity import wait_for_runsc_cmdline
+
+            wait_for_runsc_cmdline(backend, RUN, directory / "run")
         for agent, identity in IDS.items():
             owned = directory / "agents" / agent
             (owned / "config-share").mkdir(parents=True)

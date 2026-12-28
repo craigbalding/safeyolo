@@ -350,7 +350,7 @@ fn shape(value: &Value, keys: &[&str]) -> Result<(), Error> {
 }
 struct Ledger {
     path: PathBuf,
-    _lock: fs::File,
+    _lock: safeyolo_audit_log::HostStateLock,
     records: BTreeMap<String, Record>,
 }
 impl Ledger {

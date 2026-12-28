@@ -1587,6 +1587,9 @@ def test_installed_policy_overrides_coexist_with_degraded_host_identity_and_atta
             executable="/bin/sh", stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         try:
+            from tests.blackbox.harness.process_identity import wait_for_runsc_cmdline
+
+            wait_for_runsc_cmdline(backend, run_id, instance.root / "run")
             birth = Path(f"/proc/{backend.pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
             boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
             agent = instance.root / "agents/marker"

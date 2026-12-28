@@ -92,6 +92,9 @@ egress="prompt"
                 child.terminate()
                 child.wait(timeout=5)
             stack.callback(reap)
+            from tests.blackbox.harness.process_identity import wait_for_runsc_cmdline
+
+            wait_for_runsc_cmdline(child, generation, root / "run")
             directory = root / "agents" / name
             (directory / "config-share").mkdir(parents=True, exist_ok=True)
             (directory / "runtime.json").write_text(json.dumps({"name": name, "agent_id": ids[name],

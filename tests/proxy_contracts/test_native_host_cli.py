@@ -1532,6 +1532,10 @@ def harmless_process(*, root=None, generation="0123456789abcdef0123456789abcdef"
         argv = ["runsc-sandbox", "-c", "read line", f"--root={root / 'run'}", "boot", f"safeyolo-{generation}"]
     process = subprocess.Popen(argv, executable="/bin/sh" if root else None, stdin=subprocess.PIPE)
     try:
+        if root is not None:
+            from tests.blackbox.harness.process_identity import wait_for_runsc_cmdline
+
+            wait_for_runsc_cmdline(process, generation, root / "run")
         yield process
     finally:
         if process.poll() is None:

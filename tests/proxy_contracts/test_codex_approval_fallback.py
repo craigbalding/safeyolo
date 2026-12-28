@@ -52,10 +52,14 @@ def start_routing_backend(root, generation):
         for name in ("alice", "bob"):
             arguments += ["--control-socket", str(root / f"data/vm-control/{name}.sock")]
         return subprocess.Popen(arguments, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return subprocess.Popen(
+    backend = subprocess.Popen(
         ["runsc-sandbox", "-c", "read line", f"--root={root / 'run'}", "boot", f"safeyolo-{generation}"],
         executable="/bin/sh", stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
+    from tests.blackbox.harness.process_identity import wait_for_runsc_cmdline
+
+    wait_for_runsc_cmdline(backend, generation, root / "run")
+    return backend
 
 
 @contextmanager
