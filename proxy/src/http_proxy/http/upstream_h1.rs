@@ -136,15 +136,15 @@ impl State {
             })
             .min_by_key(|(since, _)| *since)
             .map(|(_, key)| key);
-        if let Some(key) = oldest {
-            if let Some(entries) = self.idle.get_mut(&key) {
-                if !entries.is_empty() {
-                    entries.remove(0);
-                    self.total = self.total.saturating_sub(1);
-                }
-                if entries.is_empty() {
-                    self.idle.remove(&key);
-                }
+        if let Some(key) = oldest
+            && let Some(entries) = self.idle.get_mut(&key)
+        {
+            if !entries.is_empty() {
+                entries.remove(0);
+                self.total = self.total.saturating_sub(1);
+            }
+            if entries.is_empty() {
+                self.idle.remove(&key);
             }
         }
     }

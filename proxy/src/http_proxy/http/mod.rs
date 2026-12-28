@@ -6744,6 +6744,50 @@ pub(crate) fn serve_http_request(
 }
 
 #[cfg(test)]
+fn source_tests() -> std::path::PathBuf {
+    let relative = if env!("CARGO_PKG_NAME") == "safeyolo-http-proxy" {
+        "../../tests"
+    } else {
+        "../tests"
+    };
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
+}
+
+struct Handler(Arc<upstream_h1::Pool>);
+
+// The runtime snapshot owns the handler and the concrete pool selected by HTTP.
+fn pool(runtime: &Runtime) -> &Arc<upstream_h1::Pool> {
+    &(runtime.http_handler().as_ref() as &dyn std::any::Any)
+        .downcast_ref::<Handler>()
+        .expect("HTTP handler belongs to this data plane")
+        .0
+}
+pub(crate) fn handler() -> Arc<dyn crate::http_support::HttpHandler> {
+    Arc::new(Handler(Arc::new(upstream_h1::Pool::new())))
+}
+impl crate::http_support::HttpHandler for Handler {
+    fn after_reload(&self) -> Arc<dyn crate::http_support::HttpHandler> {
+        Arc::new(Self(Arc::new(upstream_h1::Pool::after_reload(&self.0))))
+    }
+    fn clear(&self) {
+        self.0.clear();
+    }
+    fn shutdown(&self) -> crate::http_support::ShutdownFuture<'_> {
+        Box::pin(self.0.shutdown())
+    }
+    fn serve_request(
+        &self,
+        runtime: Arc<Runtime>,
+        state: RuntimeState,
+        identity: ConnectionIdentity,
+        request: Request<Incoming>,
+        upgrades: UpgradeTasks,
+    ) -> crate::http_support::RequestFuture {
+        serve_http_request(runtime, state, identity, request, None, upgrades, true)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use rustls::RootCertStore;
@@ -7847,49 +7891,5 @@ mod tests {
 
         origin_task.abort();
         proxy.shutdown().await;
-    }
-}
-
-#[cfg(test)]
-fn source_tests() -> std::path::PathBuf {
-    let relative = if env!("CARGO_PKG_NAME") == "safeyolo-http-proxy" {
-        "../../tests"
-    } else {
-        "../tests"
-    };
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
-}
-
-struct Handler(Arc<upstream_h1::Pool>);
-
-// The runtime snapshot owns the handler and the concrete pool selected by HTTP.
-fn pool(runtime: &Runtime) -> &Arc<upstream_h1::Pool> {
-    &(runtime.http_handler().as_ref() as &dyn std::any::Any)
-        .downcast_ref::<Handler>()
-        .expect("HTTP handler belongs to this data plane")
-        .0
-}
-pub(crate) fn handler() -> Arc<dyn crate::http_support::HttpHandler> {
-    Arc::new(Handler(Arc::new(upstream_h1::Pool::new())))
-}
-impl crate::http_support::HttpHandler for Handler {
-    fn after_reload(&self) -> Arc<dyn crate::http_support::HttpHandler> {
-        Arc::new(Self(Arc::new(upstream_h1::Pool::after_reload(&self.0))))
-    }
-    fn clear(&self) {
-        self.0.clear();
-    }
-    fn shutdown(&self) -> crate::http_support::ShutdownFuture<'_> {
-        Box::pin(self.0.shutdown())
-    }
-    fn serve_request(
-        &self,
-        runtime: Arc<Runtime>,
-        state: RuntimeState,
-        identity: ConnectionIdentity,
-        request: Request<Incoming>,
-        upgrades: UpgradeTasks,
-    ) -> crate::http_support::RequestFuture {
-        serve_http_request(runtime, state, identity, request, None, upgrades, true)
     }
 }

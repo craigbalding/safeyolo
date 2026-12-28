@@ -376,7 +376,7 @@ async fn early_response_open_omits_unreached_source_correlation() {
         .collect();
     assert_eq!(rows.len(), 4);
     assert_eq!(rows[0]["event"], "ops.policy_reload");
-    check_open(&rows[1], &address.ip().to_string());
+    check_open(rows[1], &address.ip().to_string());
     assert!(rows[1].get("agent").is_none());
     assert!(rows[1].get("request_id").is_none());
     assert_eq!(rows[2]["event"], "traffic.response");
