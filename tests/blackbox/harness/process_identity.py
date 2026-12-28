@@ -9,6 +9,7 @@ import errno
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -100,3 +101,51 @@ def child_exited(process_id: int) -> bool:
             raise ChildProcessError(f"Owned child {process_id} was not observed before reaping")
         return state.startswith("Z")
     return os.waitid(os.P_PID, process_id, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+
+
+def _matches_runsc_boot(cmdline: bytes, sandbox_id: str, runsc_root: Path) -> bool:
+    fields = cmdline.split(b"\0")
+    exe_name = Path(os.fsdecode(fields[0])).name
+    if exe_name not in ("runsc", "runsc-sandbox"):
+        return False
+    root_bytes = os.fsencode(runsc_root)
+    has_root = any(
+        fields[i] == b"--root" and fields[i + 1] == root_bytes
+        for i in range(len(fields) - 1)
+    ) or any(field == b"--root=" + root_bytes for field in fields)
+    return sandbox_id.encode() in fields and b"boot" in fields and has_root
+
+
+def wait_for_runsc_cmdline(
+    process: subprocess.Popen,
+    generation: str,
+    runsc_root: Path | str,
+    *,
+    timeout: float = 5.0,
+) -> None:
+    """Wait for the synthetic Linux backend's host-visible runsc boot arguments."""
+    if not sys.platform.startswith("linux"):
+        return
+
+    sandbox_id = f"safeyolo-{generation}"
+    root_path = Path(runsc_root)
+    cmdline_path = Path(f"/proc/{process.pid}/cmdline")
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            cmdline = cmdline_path.read_bytes()
+        except (FileNotFoundError, ProcessLookupError):
+            # The child can exit before the proc read. Report its status below.
+            cmdline = b""
+        if _matches_runsc_boot(cmdline, sandbox_id, root_path):
+            return
+        if process.poll() is not None:
+            raise AssertionError(
+                f"synthetic runsc-sandbox child {process.pid} exited ({process.returncode}) before execve()"
+            )
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                f"synthetic runsc-sandbox child {process.pid} cmdline did not match expected runsc boot argv "
+                f"within {timeout}s: {cmdline!r}"
+            )
+        time.sleep(0.005)

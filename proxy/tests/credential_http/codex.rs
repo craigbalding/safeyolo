@@ -3,6 +3,10 @@ use super::*;
 use safeyolo_http_proxy::start_proxy;
 use safeyolo_proxy::credentials;
 
+#[cfg(target_os = "linux")]
+#[path = "../support/runsc_cmdline.rs"]
+mod runsc_cmdline;
+
 const CLIENT: &str = safeyolo_proxy::credential_guard::codex::CLIENT_ID;
 const ACCOUNT: &str = "/backend-api/wham/accounts/check?workspace_id=owned";
 const ANALYTICS: &str = "/backend-api/codex/analytics-events/events";
@@ -1041,9 +1045,7 @@ async fn run_scoped_import_follows_the_verified_backend_lifetime() {
     }
     let fixture = Fixture::new().await;
     let generation = "0123456789abcdef0123456789abcdef";
-    let root = std::env::var_os("SAFEYOLO_RUNSC_ROOT")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| fixture.directory.path().join("run"));
+    let root = runsc_cmdline::runsc_root_for(fixture.directory.path());
     let mut backend = Backend(
         Command::new("/bin/sh")
             .arg0("runsc-sandbox")
@@ -1052,9 +1054,12 @@ async fn run_scoped_import_follows_the_verified_backend_lifetime() {
             .arg("boot")
             .arg(format!("safeyolo-{generation}"))
             .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .spawn()
             .unwrap(),
     );
+    runsc_cmdline::wait_for_runsc_cmdline(&mut backend.0, generation, &root);
     let pid = backend.0.id();
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
     let birth = stat

@@ -10,6 +10,9 @@ use std::{
 
 use serde_json::json;
 
+#[path = "runsc_cmdline.rs"]
+mod runsc_cmdline;
+
 /// Supply controlled commands through the same complete, checked package
 /// layout as production, including a native executable for the version probe.
 #[allow(dead_code)] // Several namespace fixtures use OwnedRun without commands.
@@ -221,6 +224,8 @@ impl OwnedRun {
                 assert!(status.success(), "{kind} mapping failed");
             }
         }
+        let runsc_root = root.join("run");
+        runsc_cmdline::wait_for_runsc_cmdline(&mut run.child, &generation, &runsc_root);
         let token = process_token(run.child.id());
         fs::write(
             run.directory.join("config-share/host-launch-context.json"),

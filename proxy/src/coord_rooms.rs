@@ -52,7 +52,10 @@ pub(crate) fn directory(root: &Path) -> Result<PathBuf, Error> {
 
 /// Exercise the prior writer on a private snapshot, keeping schema changes
 /// serialized with bootstrap until the caller has changed component selection.
-pub fn check_rollback_store(root: &Path, prior: &Path) -> Result<fs::File, Error> {
+pub fn check_rollback_store(
+    root: &Path,
+    prior: &Path,
+) -> Result<crate::host_platform::HostStateLock, Error> {
     let data = directory(root)?;
     let lock = crate::host_platform::lock_host_state(&data.join("bootstrap.lock"))?;
     let store = data.join("v0.db");

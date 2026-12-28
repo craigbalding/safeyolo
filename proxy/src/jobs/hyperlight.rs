@@ -347,6 +347,12 @@ pub(crate) fn clear_templates(config: &Path) -> Result<(), Error> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
     };
+    struct FileLockGuard(fs::File);
+    impl Drop for FileLockGuard {
+        fn drop(&mut self) {
+            let _ = self.0.unlock();
+        }
+    }
     let lock = fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -354,6 +360,7 @@ pub(crate) fn clear_templates(config: &Path) -> Result<(), Error> {
         .truncate(false)
         .open(directory.join("lock"))?;
     lock.try_lock()?;
+    let _lock = FileLockGuard(lock);
     for entry in entries {
         let entry = entry?;
         if !entry
@@ -371,7 +378,10 @@ pub(crate) fn clear_templates(config: &Path) -> Result<(), Error> {
             .truncate(false)
             .open(entry.path().join("lease"))?;
         match lease.try_lock() {
-            Ok(()) => fs::remove_dir_all(entry.path())?,
+            Ok(()) => {
+                let _lease = FileLockGuard(lease);
+                fs::remove_dir_all(entry.path())?;
+            }
             Err(std::fs::TryLockError::WouldBlock) => {}
             Err(error) => return Err(error.into()),
         }

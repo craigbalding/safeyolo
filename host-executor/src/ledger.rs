@@ -42,13 +42,26 @@ impl LedgerLimits {
     }
 }
 
+struct LedgerLock(File);
+
+impl Drop for LedgerLock {
+    fn drop(&mut self) {
+        // Release the lock on the open file description explicitly before
+        // closing the fd so a sibling thread's concurrent fork() before
+        // execve() cannot keep the lock held past Ledger::drop.
+        let _ = self.0.unlock();
+    }
+}
+
 pub struct Ledger {
     connection: Connection,
     limits: LedgerLimits,
     target_id: String,
-    _lock: File,
     #[cfg(target_os = "macos")]
     root: PathBuf,
+    // Keep _lock last: Rust drops struct fields in declaration order, so
+    // `connection` closes before the lock is unlocked.
+    _lock: LedgerLock,
 }
 
 pub struct Admission {
@@ -246,6 +259,7 @@ impl Ledger {
         let file = |name: &str| crate::windows::security::private_file(&root.join(name));
         let lock = file("executor.lock")?;
         lock.try_lock().map_err(unavailable)?;
+        let lock = LedgerLock(lock);
         let database = file("jobs.sqlite")?;
         let connection = Connection::open(root.join("jobs.sqlite")).map_err(unavailable)?;
         let schema: i64 = connection
@@ -322,9 +336,9 @@ impl Ledger {
             connection,
             limits,
             target_id: target_id.into(),
-            _lock: lock,
             #[cfg(target_os = "macos")]
             root: root.to_owned(),
+            _lock: lock,
         })
     }
 
@@ -1105,5 +1119,52 @@ impl Ledger {
         )?;
         transaction.commit().map_err(unavailable)?;
         Ok(retained)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod lock_tests {
+    use super::LedgerLock;
+    use std::fs::OpenOptions;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    #[test]
+    fn ledger_lock_drop_unlocks_even_when_a_cloned_descriptor_remains_open() {
+        let dir = std::env::temp_dir().join(format!(
+            "safeyolo-ledger-lock-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("executor.lock");
+        let open = || {
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+                .open(&path)
+                .unwrap()
+        };
+        let file = open();
+        file.try_lock().unwrap();
+        let lock = LedgerLock(file);
+        // Simulate a concurrently forked child inheriting a duplicate fd to the
+        // same open file description prior to execve() running O_CLOEXEC.
+        let inherited = lock.0.try_clone().unwrap();
+        let probe = open();
+        assert!(probe.try_lock().is_err());
+        drop(lock);
+        probe
+            .try_lock()
+            .expect("LedgerLock::drop must explicitly unlock OFD");
+        let _ = probe.unlock();
+        drop(inherited);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

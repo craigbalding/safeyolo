@@ -14,6 +14,9 @@ impl Drop for Backend {
     }
 }
 
+#[path = "runsc_cmdline.rs"]
+mod runsc_cmdline;
+
 pub fn agent_run(root: &Path, name: &str, agent_id: &str, generation: &str) -> Backend {
     // A shim dispatches by argv[0]. Resolve its selected interpreter before
     // supplying the controlled backend command name.
@@ -23,22 +26,26 @@ pub fn agent_run(root: &Path, name: &str, agent_id: &str, generation: &str) -> B
         .unwrap();
     assert!(selected.status.success());
     let python = std::str::from_utf8(&selected.stdout).unwrap().trim();
-    let child = Command::new(python)
-        .arg0("runsc-sandbox")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .args([
-            "-c",
-            "import time; time.sleep(600)",
-            "boot",
-            &format!("safeyolo-{generation}"),
-            "--root",
-        ])
-        .arg(root.join("run"))
-        .spawn()
-        .unwrap();
-    let pid = child.id();
+    let runsc_root = runsc_cmdline::runsc_root_for(root);
+    let mut backend = Backend(
+        Command::new(python)
+            .arg0("runsc-sandbox")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .args([
+                "-c",
+                "import time; time.sleep(600)",
+                "boot",
+                &format!("safeyolo-{generation}"),
+                "--root",
+            ])
+            .arg(&runsc_root)
+            .spawn()
+            .unwrap(),
+    );
+    runsc_cmdline::wait_for_runsc_cmdline(&mut backend.0, generation, &runsc_root);
+    let pid = backend.0.id();
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
     let birth = stat
         .rsplit_once(')')
@@ -61,5 +68,5 @@ pub fn agent_run(root: &Path, name: &str, agent_id: &str, generation: &str) -> B
         serde_json::json!({"agent_id":agent_id,"generation":generation}).to_string(),
     )
     .unwrap();
-    Backend(child)
+    backend
 }

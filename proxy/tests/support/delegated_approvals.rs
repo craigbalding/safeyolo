@@ -27,12 +27,16 @@ pub(crate) fn runs(fixture: &Fixture) -> std::process::Child {
         ],
     )
 }
+#[path = "runsc_cmdline.rs"]
+mod runsc_cmdline;
+
 pub(crate) fn bound_runs(
     fixture: &Fixture,
     generation: &str,
     agents: &[(&str, &str)],
 ) -> std::process::Child {
     use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
     // Resolve the installed runtime before selecting the synthetic backend name.
     let selected = std::process::Command::new("python3")
         .args(["-c", "import sys; print(sys.executable)"])
@@ -40,9 +44,13 @@ pub(crate) fn bound_runs(
         .unwrap();
     assert!(selected.status.success());
     let python = std::str::from_utf8(&selected.stdout).unwrap().trim();
+    let runsc_root = runsc_cmdline::runsc_root_for(fixture.root.path());
     let mut command = std::process::Command::new(python);
     command
         .arg0("runsc-sandbox")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .args([
             "-c",
             "import time; time.sleep(300)",
@@ -50,8 +58,19 @@ pub(crate) fn bound_runs(
             &format!("safeyolo-{generation}"),
             "--root",
         ])
-        .arg(fixture.root.path().join("run"));
-    let backend = command.spawn().unwrap();
+        .arg(&runsc_root);
+    struct SpawnGuard(Option<std::process::Child>);
+    impl Drop for SpawnGuard {
+        fn drop(&mut self) {
+            if let Some(mut child) = self.0.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+    let mut guard = SpawnGuard(Some(command.spawn().unwrap()));
+    let backend = guard.0.as_mut().unwrap();
+    runsc_cmdline::wait_for_runsc_cmdline(backend, generation, &runsc_root);
     let pid = backend.id();
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
     let birth = stat
@@ -77,7 +96,7 @@ pub(crate) fn bound_runs(
         )
         .unwrap();
     }
-    backend
+    guard.0.take().unwrap()
 }
 pub(crate) fn proposal(fixture: &Fixture) -> Value {
     json!({"expected_revision":null,"delegation":{

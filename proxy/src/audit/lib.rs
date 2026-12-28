@@ -116,7 +116,7 @@ pub fn control_label(name: &str) -> &str {
 mod file_lock;
 #[cfg(feature = "events")]
 pub use explain::retained;
-pub use file_lock::host_state_lock;
+pub use file_lock::{HostStateLock, host_state_lock};
 #[cfg(feature = "events")]
 mod disclosure;
 #[cfg(feature = "events")]

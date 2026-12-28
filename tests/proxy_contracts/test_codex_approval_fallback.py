@@ -17,7 +17,7 @@ from contextlib import contextmanager
 import pytest
 import tomlkit
 
-from tests.blackbox.harness.process_identity import process_start_token
+from tests.blackbox.harness.process_identity import process_start_token, wait_for_runsc_cmdline
 from tests.proxy_contracts.harness import read_events, request
 from tests.proxy_contracts.test_authority_consistency import _connect, _peers
 from tests.proxy_contracts.test_native_policy_cli import native_instance
@@ -52,10 +52,19 @@ def start_routing_backend(root, generation):
         for name in ("alice", "bob"):
             arguments += ["--control-socket", str(root / f"data/vm-control/{name}.sock")]
         return subprocess.Popen(arguments, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return subprocess.Popen(
+    backend = subprocess.Popen(
         ["runsc-sandbox", "-c", "read line", f"--root={root / 'run'}", "boot", f"safeyolo-{generation}"],
         executable="/bin/sh", stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
+    ready = False
+    try:
+        wait_for_runsc_cmdline(backend, generation, root / "run")
+        ready = True
+        return backend
+    finally:
+        if not ready:
+            backend.kill()
+            backend.communicate(timeout=5)
 
 
 @contextmanager

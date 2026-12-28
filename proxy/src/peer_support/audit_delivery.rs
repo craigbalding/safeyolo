@@ -31,7 +31,7 @@ pub(super) fn directory(name: &str) -> Result<PathBuf, Error> {
     Ok(path)
 }
 
-pub(super) fn lock_grants() -> Result<fs::File, Error> {
+pub(super) fn lock_grants() -> Result<crate::host_platform::HostStateLock, Error> {
     let directory = directory("support-grant-audit")?;
     Ok(crate::host_platform::lock_host_state(
         &directory.join("change.lock"),

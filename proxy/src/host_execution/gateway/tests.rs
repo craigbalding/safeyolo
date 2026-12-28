@@ -14,6 +14,47 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 #[path = "task_action_tests.rs"]
 mod configured_task_action;
 
+async fn spawn_runsc_backend(
+    instance_root: &std::path::Path,
+    run_id: &str,
+) -> tokio::process::Child {
+    let runsc_root = std::env::var_os("SAFEYOLO_RUNSC_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| instance_root.join("run"));
+    let expected_id = format!("safeyolo-{run_id}");
+    let mut command = tokio::process::Command::new("/bin/bash");
+    command.as_std_mut().arg0("runsc");
+    let mut backend = command
+        .args(["-c", "read -r marker", "boot", "--root"])
+        .arg(&runsc_root)
+        .arg(&expected_id)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let pid = backend.id().unwrap();
+    let cmdline_path = std::path::PathBuf::from(format!("/proc/{pid}/cmdline"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if let Ok(cmdline) = std::fs::read(&cmdline_path)
+            && crate::host_platform::is_runsc_boot(&cmdline, &expected_id, &runsc_root)
+        {
+            return backend;
+        }
+        assert!(
+            backend.try_wait().unwrap().is_none(),
+            "synthetic runsc child {pid} exited before execve() completed"
+        );
+        assert!(
+            std::time::Instant::now() < deadline,
+            "synthetic runsc child {pid} cmdline did not match expected runsc boot argv within 5s"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
 struct Fixture {
     root: tempfile::TempDir,
     proxy: Proxy,
@@ -37,16 +78,7 @@ impl Fixture {
             agent_id: format!("ag-{}", "a".repeat(32)),
             run_id: "0123456789abcdef0123456789abcdef".into(),
         };
-        let mut command = tokio::process::Command::new("/bin/bash");
-        command.as_std_mut().arg0("runsc");
-        let backend = command
-            .args(["-c", "read -r marker", "boot", "--root"])
-            .arg(root.path().join("run"))
-            .arg(format!("safeyolo-{}", run.run_id))
-            .stdin(std::process::Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .unwrap();
+        let backend = spawn_runsc_backend(root.path(), &run.run_id).await;
         let pid = backend.id().unwrap();
         let share = root.path().join("agents/alice/config-share");
         std::fs::create_dir_all(&share).unwrap();
@@ -844,16 +876,7 @@ async fn covered_resume_survives_issuer_restart_and_observed_run_change_with_cur
     );
     f.backend.kill().await.unwrap();
     f.run.run_id = "22222222222222222222222222222222".into();
-    let mut command = tokio::process::Command::new("/bin/bash");
-    command.as_std_mut().arg0("runsc");
-    f.backend = command
-        .args(["-c", "read -r marker", "boot", "--root"])
-        .arg(f.root.path().join("run"))
-        .arg(format!("safeyolo-{}", f.run.run_id))
-        .stdin(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
+    f.backend = spawn_runsc_backend(f.root.path(), &f.run.run_id).await;
     let pid = f.backend.id().unwrap();
     let agent = f.root.path().join("agents/alice");
     std::fs::write(

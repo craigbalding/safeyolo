@@ -189,6 +189,9 @@ def test_helper_consumer_failed_model_keeps_native_approval_and_owned_cleanup(he
                     child.terminate()
                     child.wait(timeout=5)
         request.addfinalizer(stop_backend)
+        from tests.blackbox.harness.process_identity import wait_for_runsc_cmdline
+
+        wait_for_runsc_cmdline(backend, generation, root / "run")
         for name in ids:
             directory = root / "agents" / name
             (directory / "config-share").mkdir(exist_ok=True)
@@ -372,6 +375,9 @@ def test_helper_consumer_failed_model_keeps_native_approval_and_owned_cleanup(he
         child = subprocess.Popen(["runsc-sandbox", "-c", "import time; time.sleep(300)", "boot",
             "safeyolo-" + generation, "--root", str(root / "run")], executable=sys.executable)
         backends.append(child)
+        from tests.blackbox.harness.process_identity import wait_for_runsc_cmdline
+
+        wait_for_runsc_cmdline(child, generation, root / "run")
         agent_id = tomlkit.parse(instance.policy.read_text())["agents"][name]["agent_id"]
         directory = root / "agents" / name
         (directory / "runtime.json").write_text(json.dumps({"name": name, "agent_id": agent_id,
