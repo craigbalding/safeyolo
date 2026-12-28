@@ -80,7 +80,7 @@ pub use safeyolo_policy::{
 use safeyolo_policy::{Evaluation, exact_resource, specificity_score};
 pub use safeyolo_policy::{glob, host_matches, split_destination};
 use source::ParsedPolicy;
-pub use source::{TemporalValue, TimestampPaths};
+pub(crate) use source::{TemporalValue, TimestampPaths};
 pub use stats::EngineStatsError;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

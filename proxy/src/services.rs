@@ -9,7 +9,8 @@ pub mod authoring;
 mod catalog;
 pub mod docker;
 pub mod effects;
-pub use catalog::{CatalogMetadata, CatalogReload, ServiceLoadProblem, scan_service_files};
+pub use catalog::CatalogReload;
+pub(crate) use catalog::{CatalogMetadata, ServiceLoadProblem, scan_service_files};
 use std::sync::Arc;
 
 use ring::rand::{SecureRandom, SystemRandom};

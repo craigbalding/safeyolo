@@ -21,7 +21,7 @@ pub(crate) struct CatalogLoad {
 /// Latest activation attempt, separate from the last accepted registry.
 /// Only this operator-facing projection may include loader diagnostics.
 #[derive(Serialize)]
-pub(crate) struct CatalogReload {
+pub struct CatalogReload {
     status: &'static str,
     attempted_at: Option<f64>,
     accepted_at: Option<f64>,
