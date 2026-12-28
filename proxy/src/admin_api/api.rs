@@ -3045,6 +3045,34 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
     Ok(outcome)
 }
 
+/// Adapt Hyper's owned request to the listener's borrowed runtime context.
+pub fn route<'a>(
+    request: Request<hyper::body::Incoming>,
+    token: &'a str,
+    context: OperatorContext<'a>,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Response<AdminBody>, Error>> + Send + 'a>,
+> {
+    Box::pin(async move {
+        let audit = context.audit;
+        let client_ip = context.client_ip;
+        let target = context
+            .service_audit
+            .as_ref()
+            .map(|audit| audit.target.to_owned())
+            .unwrap_or_else(|| request.uri().path().to_owned());
+        let outcome = respond_with_context(request, token, context).await?;
+        let outcome = if let (Some(audit), Some(client_ip)) = (audit, client_ip) {
+            outcome
+                .submit_audit_with_desktop_confirmation(audit, client_ip, &target)
+                .await?
+        } else {
+            outcome
+        };
+        Ok(outcome.into_response())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3691,32 +3719,4 @@ mod tests {
             "{\n  \"task_id\": \"alpha\",\n  \"policy\": {\n    \"metadata\": {\n      \"description\": \"synthetic raw task\",\n      \"task_id\": \"authored-other\"\n    },\n    \"unknown\": {\n      \"keep\": [\n        \"raw\",\n        \"order\"\n      ]\n    },\n    \"permissions\": [\n      {\n        \"action\": \"network:request\",\n        \"resource\": \"zeta.invalid/*\",\n        \"effect\": \"deny\"\n      },\n      {\n        \"action\": \"file:read\",\n        \"resource\": \"/workspace/metadata\"\n      }\n    ]\n  }\n}",
         )
     }
-}
-
-/// Adapt Hyper's owned request to the listener's borrowed runtime context.
-pub fn route<'a>(
-    request: Request<hyper::body::Incoming>,
-    token: &'a str,
-    context: OperatorContext<'a>,
-) -> std::pin::Pin<
-    Box<dyn std::future::Future<Output = Result<Response<AdminBody>, Error>> + Send + 'a>,
-> {
-    Box::pin(async move {
-        let audit = context.audit;
-        let client_ip = context.client_ip;
-        let target = context
-            .service_audit
-            .as_ref()
-            .map(|audit| audit.target.to_owned())
-            .unwrap_or_else(|| request.uri().path().to_owned());
-        let outcome = respond_with_context(request, token, context).await?;
-        let outcome = if let (Some(audit), Some(client_ip)) = (audit, client_ip) {
-            outcome
-                .submit_audit_with_desktop_confirmation(audit, client_ip, &target)
-                .await?
-        } else {
-            outcome
-        };
-        Ok(outcome.into_response())
-    })
 }

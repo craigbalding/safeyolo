@@ -128,7 +128,6 @@ fn config(directory: &Path, token: &str) -> Config {
         "admin_api_token_file":directory.join("operator-token"),
         "readiness_file":directory.join("ready.json"),
         "flow_store_enabled": false,
-        "audit_log_request_start": true,
         "audit_log_path": directory.join("audit.jsonl"),}))
     .unwrap()
 }
@@ -866,6 +865,7 @@ async fn both_agents_cannot_reach_operator_aliases_but_same_port_peer_remains_us
     let token = DETECTABLE_BEARER_TOKEN.to_owned();
     let secret = synthetic();
     let mut config = config(directory.path(), &token);
+    config.audit_log_request_start = true;
     // PUT is rejected before token-file lookup by the agent facade, so this
     // enabled-route witness reads no sandbox Agent API credential.
     config.agent_api_enabled = true;
@@ -1049,6 +1049,7 @@ async fn selected_parent_shield_does_not_block_an_unselected_direct_route() {
     let directory = TempDir::new().unwrap();
     let token = synthetic();
     let mut config = config(directory.path(), &token);
+    config.audit_log_request_start = true;
     let mut proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
     let (listener, _) = test_owned_endpoint::bind().await;
@@ -1097,6 +1098,7 @@ async fn parent_host_filter_shields_only_selected_routes_and_rejects_invalid_rel
     let directory = TempDir::new().unwrap();
     let token = synthetic();
     let mut config = config(directory.path(), &token);
+    config.audit_log_request_start = true;
     let mut proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
     // This hostname control needs the exact address that localhost resolves to.
