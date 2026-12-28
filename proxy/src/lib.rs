@@ -384,7 +384,7 @@ impl OperatorModes {
         })
     }
 
-    fn flags(&self) -> [bool; 4] {
+    pub fn flags(&self) -> [bool; 4] {
         [
             self.pattern_request.load(Ordering::Acquire),
             self.pattern_response.load(Ordering::Acquire),
@@ -723,7 +723,7 @@ impl Runtime {
         previous: Option<&Runtime>,
         admin_address: Option<std::net::SocketAddr>,
     ) -> Result<Self, Error> {
-        let http = previous.map_or_else(http::handler, |runtime| runtime.http.after_reload());
+        let http = http::handler();
         Self::new_with_http(config, default_via, previous, admin_address, http)
     }
 
@@ -735,6 +735,7 @@ impl Runtime {
         admin_address: Option<std::net::SocketAddr>,
         http: Arc<dyn http_support::HttpHandler>,
     ) -> Result<Self, Error> {
+        let http = previous.map_or(http, |runtime| runtime.http.after_reload());
         Self::load(
             config,
             default_via,
@@ -2150,7 +2151,7 @@ fn record_service_problem(writer: &audit::Writer, problem: &services::ServiceLoa
     }
 }
 
-pub(crate) const PROBE_HOST: &str = "_safeyolo.probe.internal";
+pub const PROBE_HOST: &str = "_safeyolo.probe.internal";
 
 pub fn is_probe_host(host: &str) -> bool {
     host.strip_suffix('.')

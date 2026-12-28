@@ -31,7 +31,8 @@ pub use safeyolo_inspection::credential_detection::{Error, Finding, Header, Load
 type Result<T> = std::result::Result<T, Error>;
 
 pub mod codex;
-pub(crate) mod ghcr;
+#[doc(hidden)]
+pub mod ghcr;
 
 pub struct Request<'a> {
     pub identity: Identity<'a>,
@@ -464,7 +465,7 @@ impl CredentialGuard {
     /// after service, caller, route and vault authorization. An imported coding
     /// subscription reuses recognized credential policy. Other credentials keep
     /// their existing policy. Explicit rules, budgets and network checks remain.
-    pub(crate) fn enforce_gateway_header(
+    pub fn enforce_gateway_header(
         &self,
         pdp: Pdp<'_>,
         request: Request<'_>,

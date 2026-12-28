@@ -3,6 +3,7 @@ use crate::{ConnectionIdentity, Error, RuntimeState, UpgradeTasks};
 use hyper::{Request, Response, body::Incoming, client::conn::http1::SendRequest};
 use std::{
     future::Future,
+    net::IpAddr,
     pin::Pin,
     sync::Arc,
     time::{Duration, Instant},
@@ -17,7 +18,7 @@ pub enum H1RequestForm {
     Absolute,
 }
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct Key {
+pub struct UpstreamKey {
     pub agent: Option<String>,
     pub run_id: Option<String>,
     pub scheme: String,
@@ -28,7 +29,7 @@ pub struct Key {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct KeyRef<'a> {
+pub struct UpstreamKeyRef<'a> {
     pub agent: Option<&'a str>,
     pub run_id: Option<&'a str>,
     pub scheme: &'a str,
@@ -38,8 +39,8 @@ pub struct KeyRef<'a> {
     pub provider: Option<&'a str>,
 }
 
-impl KeyRef<'_> {
-    pub fn matches(&self, key: &Key) -> bool {
+impl UpstreamKeyRef<'_> {
+    pub fn matches(&self, key: &UpstreamKey) -> bool {
         self.port == key.port
             && self.selected_ip == key.selected_ip
             && self.scheme == key.scheme
@@ -49,8 +50,8 @@ impl KeyRef<'_> {
             && self.provider == key.provider.as_deref()
     }
 
-    pub fn to_arc_key(self) -> std::sync::Arc<Key> {
-        std::sync::Arc::new(Key {
+    pub fn to_arc_key(self) -> std::sync::Arc<UpstreamKey> {
+        std::sync::Arc::new(UpstreamKey {
             agent: self.agent.map(str::to_owned),
             run_id: self.run_id.map(str::to_owned),
             scheme: self.scheme.to_owned(),
@@ -104,9 +105,9 @@ impl Drop for PooledConnection {
 pub trait UpstreamPool: Send + Sync {
     fn checkout_ref<'a>(
         &'a self,
-        key: &'a KeyRef<'a>,
-    ) -> Pin<Box<dyn Future<Output = Option<(Arc<Key>, PooledConnection)>> + Send + 'a>>;
-    fn put_arc(&self, key: Arc<Key>, connection: PooledConnection);
+        key: &'a UpstreamKeyRef<'a>,
+    ) -> Pin<Box<dyn Future<Output = Option<(Arc<UpstreamKey>, PooledConnection)>> + Send + 'a>>;
+    fn put_arc(&self, key: Arc<UpstreamKey>, connection: PooledConnection);
     fn spawn_driver(
         &self,
         driver: Pin<Box<dyn Future<Output = ()> + Send>>,
@@ -149,7 +150,7 @@ impl CodexCredentials {
     pub(crate) fn new(vault: crate::credentials::Vault) -> Self {
         Self(vault)
     }
-    pub fn guard(
+    pub fn bind_guard(
         snapshot: Option<&Self>,
         guard: crate::credential_guard::CredentialGuard,
     ) -> crate::credential_guard::CredentialGuard {

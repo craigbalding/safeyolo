@@ -534,7 +534,7 @@ async fn active_websocket_shutdown_joins_direct_and_connect_owners_across_reload
         assert_eq!(before["websockets"][0]["messages"], 2);
         proxy.reload(configuration).await.unwrap();
         assert!(std::sync::Arc::ptr_eq(
-            &runtime.memory_monitor(),
+            runtime.memory_monitor(),
             &proxy.runtime.read().unwrap().memory_monitor
         ));
         let shutdown = tokio::spawn(proxy.shutdown());
@@ -737,48 +737,4 @@ async fn immediate_shutdown_joins_listener_before_its_first_poll() {
     assert_eq!(rows[0]["details"]["permissions_count"], 1);
     assert_eq!(rows[1]["event"], "ops.startup");
     assert_eq!(rows[1]["addon"], "memory-monitor");
-}
-
-#[tokio::test]
-async fn dropping_listener_stops_its_unpolled_task() {
-    let directory = tempfile::tempdir().unwrap();
-    let runtime = std::sync::Arc::new(
-        Runtime::new_with_http(
-            config(directory.path()),
-            "owned-listener-drop",
-            None,
-            None,
-            crate::http::handler(),
-        )
-        .unwrap(),
-    );
-    let (socket, path) = crate::SocketPath::bind(&directory.path().join("alice.sock")).unwrap();
-    let listener = crate::RunningListener::start(
-        socket,
-        path,
-        crate::AgentListener {
-            agent_id: "alice".into(),
-            socket_path: directory.path().join("alice.sock"),
-            source_id: None,
-        },
-        std::sync::Arc::new(std::sync::RwLock::new(runtime.clone())),
-        std::sync::Arc::default(),
-    );
-    let task = listener.task.abort_handle();
-    // Directly dropping the listener closes its stop channel. The task must
-    // observe sender loss even when it has not yet been polled.
-    drop(listener);
-    assert!(!directory.path().join("alice.sock").exists());
-    let stopped = timeout(LIMIT, async {
-        while !task.is_finished() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await;
-    if stopped.is_err() {
-        task.abort();
-    }
-    assert!(stopped.is_ok(), "dropped listener task retained itself");
-    assert_eq!(runtime.audit().pending_count().unwrap(), 0);
-    assert!(runtime.audit().shutdown(LIMIT).unwrap());
 }

@@ -15,7 +15,7 @@ use zeroize::Zeroize;
 
 use super::{CredentialGuard, Error, Header, Request, Result};
 
-pub(crate) const RESPONSE_LIMIT: usize = 64 * 1024;
+pub const RESPONSE_LIMIT: usize = 64 * 1024;
 const MAX_TOKENS: usize = 256;
 const MAX_SCOPES: usize = 16;
 // A local recognition window, not a claim about GHCR's opaque token lifetime.
@@ -34,13 +34,13 @@ struct Token {
 /// Created from the final outgoing request, never from a challenge or client
 /// assertion. No redirect response can construct or extend this observation.
 /// The HTTP owner must also validate the request's empty body before registration.
-pub(crate) struct Exchange {
+pub struct Exchange {
     repositories: Vec<String>,
 }
 
 impl CredentialGuard {
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn ghcr_exchange(
+    pub fn ghcr_exchange(
         &self,
         scheme: &str,
         host: &str,
@@ -75,7 +75,7 @@ impl CredentialGuard {
         Ok(Exchange::from_path(path))
     }
 
-    pub(crate) fn observe_ghcr_response(
+    pub fn observe_ghcr_response(
         &self,
         exchange: Exchange,
         body: &[u8],

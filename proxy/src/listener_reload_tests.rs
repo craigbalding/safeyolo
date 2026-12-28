@@ -308,3 +308,40 @@ async fn unread_agent_byte_keeps_disconnect_probe_on_bounded_cadence() {
         "later peer EOF must still be observed within one second"
     );
 }
+
+#[tokio::test]
+async fn dropping_listener_stops_its_unpolled_task() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = std::sync::Arc::new(
+        Runtime::new(config(directory.path()), "owned-listener-drop", None, None).unwrap(),
+    );
+    let (socket, path) = crate::SocketPath::bind(&directory.path().join("alice.sock")).unwrap();
+    let listener = crate::RunningListener::start(
+        socket,
+        path,
+        crate::AgentListener {
+            agent_id: "alice".into(),
+            socket_path: directory.path().join("alice.sock"),
+            source_id: None,
+        },
+        std::sync::Arc::new(std::sync::RwLock::new(runtime.clone())),
+        std::sync::Arc::default(),
+    );
+    let task = listener.task.abort_handle();
+    // Directly dropping the listener closes its stop channel. The task must
+    // observe sender loss even when it has not yet been polled.
+    drop(listener);
+    assert!(!directory.path().join("alice.sock").exists());
+    let stopped = tokio::time::timeout(Duration::from_secs(5), async {
+        while !task.is_finished() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    if stopped.is_err() {
+        task.abort();
+    }
+    assert!(stopped.is_ok(), "dropped listener task retained itself");
+    assert_eq!(runtime.audit().pending_count().unwrap(), 0);
+    assert!(runtime.audit().shutdown(Duration::from_secs(5)).unwrap());
+}

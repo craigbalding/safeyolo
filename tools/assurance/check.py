@@ -41,6 +41,7 @@ INPUT_FILES = (
     "proxy/Cargo.lock",
     "proxy/build.rs",
     "proxy/runtime/Cargo.toml",
+    "proxy/http-proxy/Cargo.toml",
     "proxy/runtime/build.rs",
     "proxy/operator-output/Cargo.toml",
     "proxy/python-json/Cargo.toml",
@@ -56,7 +57,7 @@ INPUT_FILES = (
     "cli/src/safeyolo/guest-proxy-forwarder.sh",
 )
 INPUT_DIRS = ("proxy/vendor", "proxy/data", "proxy/.cargo", "vm/Sources")
-RUST_SOURCE_DIRS = ("proxy/src", "proxy/operator-output/src", "proxy/python-json/src", "proxy/records/src", "proxy/guest-oci")
+RUST_SOURCE_DIRS = ("proxy/src", "proxy/http-proxy", "proxy/operator-output/src", "proxy/python-json/src", "proxy/records/src", "proxy/guest-oci")
 SOURCE_DIRS = (*RUST_SOURCE_DIRS, "cli/src/safeyolo", "pdp")
 
 

@@ -130,7 +130,7 @@ impl FlowRecorder {
         }
     }
 
-    pub(crate) fn stats(&self) -> Value {
+    pub fn stats(&self) -> Value {
         let mut stats = json!({
             "recorded": self.recorded.load(Ordering::Relaxed),
             "errors": self.errors.load(Ordering::Relaxed),

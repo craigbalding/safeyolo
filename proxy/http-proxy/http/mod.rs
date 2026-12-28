@@ -20,7 +20,9 @@ use hyper::{
     header,
 };
 use hyper_util::rt::TokioIo;
-use rustls::{ClientConfig, pki_types::ServerName};
+#[cfg(test)]
+use rustls::ClientConfig;
+use rustls::pki_types::ServerName;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::net::TcpStream;
@@ -335,7 +337,7 @@ fn record_pattern_decision(
         "connection_id": identity.connection_id,
     })
     .into();
-    if let Some(events) = &runtime.connection_events() {
+    if let Some(events) = runtime.connection_events() {
         events.bind_request(identity, &mut audit);
     }
     runtime.audit().emit(audit)?;
@@ -1812,7 +1814,7 @@ async fn decide(
             crate::policy::current_time_ms(),
             |intent| {
                 let mut event = intent.event(identity.audit_attribution());
-                if let Some(events) = &runtime.connection_events() {
+                if let Some(events) = runtime.connection_events() {
                     events.bind_request(identity, &mut event);
                 }
                 crate::approvals::network_action::bind(&mut event, policy);
@@ -1866,7 +1868,7 @@ async fn decide(
         let mut pending = None;
         if let Some(mut event) = approval_event {
             pending = crate::approvals::pending::bind_network(
-                &runtime.audit(),
+                runtime.audit(),
                 policy,
                 &mut event,
                 &crate::policy::NetworkRequest {
@@ -1922,7 +1924,7 @@ async fn decide(
                     policy.network_approval(identity.request_agent(), request.host, request.port)).flatten()
                 }),
             );
-            if let Some(events) = &runtime.connection_events() {
+            if let Some(events) = runtime.connection_events() {
                 events.bind_request(identity, &mut event);
             }
             runtime.audit().emit(event)?;
@@ -2014,7 +2016,7 @@ fn record_agent_api(
             "policy_evaluations": outcome.policy_evaluations,
         }),
     );
-    if let Some(events) = &runtime.connection_events() {
+    if let Some(events) = runtime.connection_events() {
         events.bind_request(identity, &mut event);
     }
     runtime.audit().emit(event)?;
@@ -2118,7 +2120,7 @@ where
             api_request,
             &token_path,
             policy,
-            &runtime.tasks(),
+            runtime.tasks(),
             crate::policy::current_time_ms(),
             agent_api::Controls {
                 gateway: Some(agent_api::GatewayContext {
@@ -2129,23 +2131,23 @@ where
                         .filter(|snapshot| snapshot.registry().is_some()),
                 }),
                 memory: Some(agent_api::MemoryContext {
-                    owner: &runtime.memory_monitor(),
+                    owner: runtime.memory_monitor(),
                     sample: crate::memory_runtime::sample,
                     now: crate::circuit_runtime::now,
                 }),
                 traces: Some(agent_api::TraceContext {
-                    store: &runtime.traces(),
+                    store: runtime.traces(),
                     now: &crate::circuit_runtime::now,
                 }),
                 agents: Some(agent_api::AgentReportContext {
-                    activity: &runtime.agent_activity(),
+                    activity: runtime.agent_activity(),
                     listeners: &runtime.config.listeners,
                 }),
-                audit: Some(&runtime.audit()),
+                audit: Some(runtime.audit()),
                 flows: runtime.flow_recorder().store(),
                 circuits: runtime.policy.as_ref().map(|_| agent_api::CircuitContext {
-                    audit: Some(&runtime.audit()),
-                    breaker: &runtime.circuits(),
+                    audit: Some(runtime.audit()),
+                    breaker: runtime.circuits(),
                     enabled: runtime.config.circuit_breaker_enabled,
                     random: &mut random,
                 }),
@@ -2350,7 +2352,7 @@ fn circuit_admission(
         },
         crate::circuit_runtime::now(),
         &mut rand::random::<f64>,
-        &crate::circuits::Audit::new(&runtime.audit(), None, None),
+        &crate::circuits::Audit::new(runtime.audit(), None, None),
     );
     let outcome = match result {
         Ok(outcome) => outcome,
@@ -2399,7 +2401,7 @@ fn circuit_admission(
         security.decision = Some(crate::audit::Decision::Deny);
         security.attribution = Some(identity.audit_attribution());
         security.details = CircuitValue::Object(details);
-        if let Some(events) = &runtime.connection_events() {
+        if let Some(events) = runtime.connection_events() {
             events.bind_request(identity, &mut security);
         }
         runtime.audit().emit(security)?;
@@ -2484,7 +2486,7 @@ fn publish_gateway_evidence(
 ) -> Result<(), Error> {
     for intent in &evidence.audit {
         let mut event = intent.event(identity.audit_attribution());
-        if let Some(events) = &runtime.connection_events() {
+        if let Some(events) = runtime.connection_events() {
             events.bind_request(identity, &mut event);
         }
         runtime.audit().emit(event)?;
@@ -3139,7 +3141,7 @@ where
                 },
             )
         });
-        let guard = crate::http_support::CodexCredentials::guard(codex_vault, guard.clone())
+        let guard = crate::http_support::CodexCredentials::bind_guard(codex_vault, guard.clone())
             .with_codex_mcp_bootstrap(codex_mcp_bootstrap);
         let mut outcome = match guard.enforce_ordered(
             crate::credential_guard::Pdp::Ready(policy),
@@ -3227,7 +3229,7 @@ where
             .iter()
             .map(|intent| {
                 let mut event = intent.event(identity.audit_attribution());
-                if let Some(events) = &runtime.connection_events() {
+                if let Some(events) = runtime.connection_events() {
                     events.bind_request(identity, &mut event);
                 }
                 event
@@ -3235,7 +3237,7 @@ where
             .collect();
         let pending = crate::approvals::pending::bind_credentials(
             identity.current_agent_run(),
-            &runtime.audit(),
+            runtime.audit(),
             policy,
             &mut events,
             &crate::policy::NetworkRequest {
@@ -3291,7 +3293,7 @@ where
                 "query_scope": "policy_context_only"
                 }),
             );
-            if let Some(events) = &runtime.connection_events() {
+            if let Some(events) = runtime.connection_events() {
                 events.bind_request(identity, &mut event);
             }
             runtime.audit().emit(event)?;
@@ -4252,7 +4254,7 @@ where
             "unsupported".into(),
         ));
     }
-    if loop_detected(request.headers(), &runtime.via_token()) {
+    if loop_detected(request.headers(), runtime.via_token()) {
         let mut response = response(
             StatusCode::LOOP_DETECTED,
             "Request would create a proxy loop",
@@ -4680,7 +4682,7 @@ where
             )
         });
         let guard =
-            crate::http_support::CodexCredentials::guard(codex_vault.as_ref(), guard.clone());
+            crate::http_support::CodexCredentials::bind_guard(codex_vault.as_ref(), guard.clone());
         let injected = crate::credential_text::Headers::from_ordered(std::iter::once((
             field_name,
             field_value,
@@ -4721,7 +4723,7 @@ where
             .iter()
             .map(|intent| {
                 let mut event = intent.event(identity.audit_attribution());
-                if let Some(events) = &runtime.connection_events() {
+                if let Some(events) = runtime.connection_events() {
                     events.bind_request(identity, &mut event);
                 }
                 event
@@ -4729,7 +4731,7 @@ where
             .collect();
         let pending = crate::approvals::pending::bind_credentials(
             identity.current_agent_run(),
-            &runtime.audit(),
+            runtime.audit(),
             policy,
             &mut events,
             &crate::policy::NetworkRequest {
@@ -4785,7 +4787,7 @@ where
                 "query_scope": "policy_context_only"
                 }),
             );
-            if let Some(events) = &runtime.connection_events() {
+            if let Some(events) = runtime.connection_events() {
                 events.bind_request(identity, &mut event);
             }
             runtime.audit().emit(event)?;
@@ -5328,15 +5330,18 @@ where
     {
         // Body preparation and inspection replay the captured bytes unchanged.
         // Recheck the final headers: hygiene may have removed Content-Type.
-        match (&runtime.credential_guard(), &runtime.policy, &codex_refresh) {
+        match (runtime.credential_guard(), &runtime.policy, &codex_refresh) {
             (Some(guard), Some(policy), Some(refresh)) => {
-                crate::http_support::CodexCredentials::guard(codex_vault.as_ref(), guard.clone())
-                    .codex_exchange(
-                        policy,
-                        identity.request_identity(),
-                        refresh,
-                        request.headers(),
-                    )?
+                crate::http_support::CodexCredentials::bind_guard(
+                    codex_vault.as_ref(),
+                    guard.clone(),
+                )
+                .codex_exchange(
+                    policy,
+                    identity.request_identity(),
+                    refresh,
+                    request.headers(),
+                )?
             }
             _ => None,
         }
@@ -5693,7 +5698,7 @@ where
         }
     }
     let mut response_latency = ResponseLatencyGuard {
-        latency: Arc::clone(&runtime.proxy_latency()),
+        latency: Arc::clone(runtime.proxy_latency()),
         started: std::time::Instant::now(),
         excluded_io: Duration::ZERO,
         body_wait: None,
@@ -5838,7 +5843,7 @@ where
     }
     // Docker projection owns its own transformed upstream body.
     if docker_project.is_none()
-        && let Some(events) = &runtime.connection_events()
+        && let Some(events) = runtime.connection_events()
     {
         let progress = recording.progress.get_or_init(|| {
             response_progress::Progress::new_with_mode(
@@ -6000,7 +6005,7 @@ where
                             )?;
                     }
                     if let Some(exchange) = codex_exchange {
-                        let guard = crate::http_support::CodexCredentials::guard(
+                        let guard = crate::http_support::CodexCredentials::bind_guard(
                             codex_vault.as_ref(),
                             runtime
                                 .credential_guard()
@@ -6026,7 +6031,7 @@ where
                             );
                             event.addon = Some("credential-guard".into());
                             event.decision = Some(crate::audit::Decision::Allow);
-                            if let Some(events) = &runtime.connection_events() {
+                            if let Some(events) = runtime.connection_events() {
                                 events.bind_request(identity, &mut event);
                             }
                             runtime.audit().emit_confirmed(event).await?;
@@ -6698,7 +6703,7 @@ pub(crate) fn serve_request(
                 "deny" => Some(crate::audit::Decision::Deny),
                 _ => None,
             };
-            if let Some(events) = &runtime.connection_events() {
+            if let Some(events) = runtime.connection_events() {
                 events.bind_request(&identity, &mut event);
             }
             if let Err(error) = runtime.audit().emit(event) {

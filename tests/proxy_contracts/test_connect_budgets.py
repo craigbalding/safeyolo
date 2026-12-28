@@ -81,6 +81,7 @@ def test_network_connect_limit_recovers_after_refill(proxy_backend, tmp_path, sc
     with origin_server() as target, origin_server() as neighbor:
         with policy_proxy(
             proxy_backend, directory, policy, eager_connect=True, agent_api=True,
+            audit_log_request_start=True,
         ) as proxy:
             attempts = []
 
@@ -202,6 +203,7 @@ def test_network_limits_count_reused_requests_and_fresh_tunnels(proxy_backend, t
     with origin_server(keep_alive=True) as target, origin_server() as neighbor:
         with policy_proxy(
             proxy_backend, directory, policy, eager_connect=True, agent_api=True,
+            audit_log_request_start=True,
         ) as proxy:
             attempts = []
 
@@ -374,6 +376,7 @@ def test_network_connect_limit_scope_and_request_separation(proxy_backend, tmp_p
             agent_api=True,
             admin_port=admin_port,
             admin_api_token_file=token_file,
+            audit_log_request_start=True,
         ) as proxy:
             started = time.monotonic()
             client = AdminAPI(base_url=f"http://127.0.0.1:{admin_port}", token=TOKEN, timeout=5)

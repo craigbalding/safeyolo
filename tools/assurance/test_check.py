@@ -39,10 +39,13 @@ symbols = ["proxy/src/lib.rs::authorize", "cli/src/safeyolo/launcher.py::launch"
 class SourceScope(unittest.TestCase):
     def test_operator_output_keeps_production_and_private_test_boundaries(self) -> None:
         production = {"proxy/src/lib.rs", "cli/src/safeyolo/launcher.py",
-                      "proxy/operator-output/src/lib.rs", "proxy/operator-output/src/help.rs"}
+                      "proxy/operator-output/src/lib.rs", "proxy/operator-output/src/help.rs",
+                      "proxy/http-proxy/lib.rs", "proxy/http-proxy/http/mod.rs"}
         excluded = {"proxy/operator-output/src/tests.rs", "proxy/operator-output/src/help_tests.rs",
                     "proxy/operator-output/src/tests/help.rs", "proxy/operator-output/src/help_tests/cases.rs",
-                    "proxy/operator-output/src/README.md"}
+                    "proxy/operator-output/src/README.md",
+                    "proxy/http-proxy/http/traffic/tests.rs", "proxy/http-proxy/http/trace_tests.rs",
+                    "proxy/component-tests/http-proxy.rs"}
         with tempfile.TemporaryDirectory(dir=Path.home() / ".cache") as directory:
             root = Path(directory)
             for name in production | excluded:
@@ -53,7 +56,8 @@ class SourceScope(unittest.TestCase):
 
     def test_split_package_inputs_preserve_existing_root_inputs(self) -> None:
         inputs = {"proxy/Cargo.toml", "proxy/Cargo.lock", "proxy/build.rs",
-                  "proxy/runtime/Cargo.toml", "proxy/runtime/build.rs", "proxy/operator-output/Cargo.toml"}
+                  "proxy/runtime/Cargo.toml", "proxy/runtime/build.rs", "proxy/operator-output/Cargo.toml",
+                  "proxy/http-proxy/Cargo.toml"}
         with tempfile.TemporaryDirectory(dir=Path.home() / ".cache") as directory:
             root = Path(directory)
             for name in inputs:

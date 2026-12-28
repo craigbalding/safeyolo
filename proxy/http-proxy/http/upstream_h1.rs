@@ -21,7 +21,9 @@ const MAX_IDLE_PER_KEY: usize = 8;
 const MAX_IDLE_TOTAL: usize = 128;
 
 use crate::http_support::UpstreamPool;
-pub(super) use crate::http_support::{Key, KeyRef, PooledConnection};
+pub(super) use crate::http_support::{
+    PooledConnection, UpstreamKey as Key, UpstreamKeyRef as KeyRef,
+};
 
 #[derive(Default)]
 struct State {

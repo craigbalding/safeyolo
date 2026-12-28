@@ -112,7 +112,7 @@ async fn original_body_accounting_survives_hygiene_and_runtime_reload() {
         if round == 1 {
             proxy.reload(configuration.clone()).await.unwrap();
             assert!(Arc::ptr_eq(
-                &runtime.memory_monitor(),
+                runtime.memory_monitor(),
                 &proxy.runtime.read().unwrap().memory_monitor
             ));
         }
@@ -215,7 +215,7 @@ async fn report_workflow(directory: &Path) {
             configuration.sse_stream_json = prior == 1;
             proxy.reload(configuration.clone()).await.unwrap();
             assert!(Arc::ptr_eq(
-                &runtime.memory_monitor(),
+                runtime.memory_monitor(),
                 &proxy.runtime.read().unwrap().memory_monitor
             ));
         }

@@ -167,7 +167,7 @@ impl Traffic {
         crate::memory_runtime::observe(runtime.memory_monitor().request(
             &self.connection_id,
             &self.host,
-            &runtime.audit(),
+            runtime.audit(),
             || {
                 let result = decoded_size();
                 observed_size = result.ok();
@@ -296,7 +296,7 @@ impl Traffic {
             &mut hooks.exchange,
             &facts,
             || decoded_size.take().expect("request size is read once")(),
-            &runtime.audit(),
+            runtime.audit(),
             runtime.config.audit_log_request_start && !self.durable_start.load(Ordering::Acquire),
         );
         if let Err(error) = logged {
@@ -364,7 +364,7 @@ impl Traffic {
                 attribution_quarantined: false,
             },
             decoded_size,
-            &runtime.audit(),
+            runtime.audit(),
             emit_healthy,
         );
         if let Err(error) = logged {

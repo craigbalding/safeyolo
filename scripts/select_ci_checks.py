@@ -313,10 +313,6 @@ EMBEDDED_PROXY_INPUTS = {"install.sh", "contrib/codex-command.sh", "contrib/safe
 PROXY_LIBRARY_TEST_INPUTS = {
     "proxy/src/coord_rooms/federation/tests.rs",
     "proxy/src/host_platform/tests.rs",
-    "proxy/http-proxy/http/circuit_audit_tests.rs",
-    "proxy/http-proxy/http/traffic/local_tests.rs",
-    "proxy/http-proxy/http/traffic/tests.rs",
-    "proxy/http-proxy/http/traffic/upgrade_stats_tests.rs",
 }
 DELEGATED_EXPIRY_TEST = "proxy/runtime/tests/delegated_credential_expiry.rs"
 
@@ -504,6 +500,7 @@ FOCUSED_COMPONENTS = {
 # These files are compiled only by their owning component's test targets.
 # Production parents and manifests remain ordinary dependency inputs.
 COMPONENT_PRIVATE_TESTS = {
+    "proxy/component-tests/http-proxy.rs": "http_proxy_tests",
     "proxy/component-tests/audit/": "audit_tests",
     "proxy/component-tests/boot.rs": "boot_tests",
     "proxy/component-tests/guest_archive/": "archive_tests",
@@ -521,6 +518,11 @@ COMPONENT_PRIVATE_TESTS = {
 
 
 def private_component_test(path: str) -> str | None:
+    # These HTTP modules contain only tests selected by cfg(test).
+    if path.startswith("proxy/http-proxy/") and (
+        "tests" in Path(path).parts or path.endswith(("tests.rs", "_tests.rs"))
+    ):
+        return "http_proxy_tests"
     return next((flag for prefix, flag in COMPONENT_PRIVATE_TESTS.items()
                  if path == prefix or (prefix.endswith("/") and path.startswith(prefix))), None)
 

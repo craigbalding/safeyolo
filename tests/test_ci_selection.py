@@ -3416,15 +3416,21 @@ def test_private_library_fixtures_keep_mixed_production_proof(history, event, fi
     git(root, "add", ".")
     git(root, "commit", "-qm", "private fixture and its production boundary")
     selected = run_native(root, base, event)
-    assert selected["proxy_dependency_tests"] == selected["macos"] == "true"
+    if fixture.startswith("proxy/http-proxy/"):
+        assert selected["http_proxy_tests"] == selected["component_tests"] == "true"
+        if not production:
+            assert selected == {"http_proxy_tests": "true", "component_tests": "true"}
+            assert native_producers(selected, event) == ["focused-pr"]
+    else:
+        assert selected["proxy_dependency_tests"] == selected["macos"] == "true"
+        if not production:
+            assert selected == {"policy": "true", "proxy_dependency_tests": "true", "macos": "true"}
+            assert native_producers(selected, event) == ["policy-control", "macos-pr"]
     if production:
         assert selected["rust"] == "true"
         assert "focused-pr" in native_producers(selected, event)
         if production.endswith("host_platform.rs"):
             assert selected["linux"] == "true"
-    else:
-        assert selected == {"policy": "true", "proxy_dependency_tests": "true", "macos": "true"}
-        assert native_producers(selected, event) == ["policy-control", "macos-pr"]
     assert_no_native_producers({}, event, selector_failed=True)
 
 

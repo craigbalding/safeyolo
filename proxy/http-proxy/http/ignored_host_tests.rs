@@ -121,7 +121,7 @@ fn records(directory: &Path, name: &str) -> Vec<Value> {
 }
 
 fn lifecycle(runtime: &Runtime, directory: &Path) -> Vec<Value> {
-    writer_lifecycle(&runtime.audit(), directory)
+    writer_lifecycle(runtime.audit(), directory)
 }
 
 fn writer_lifecycle(writer: &crate::audit::Writer, directory: &Path) -> Vec<Value> {

@@ -26,6 +26,9 @@ debug = 0
 [profile.release.package.safeyolo-proxy-runtime]
 debug = "line-tables-only"
 
+[profile.release.package.safeyolo-http-proxy]
+debug = "line-tables-only"
+
 [profile.release.package.safeyolo-proxy]
 # Keep optimized proxy frames useful without rebuilding dependencies with debug info.
 debug = "line-tables-only"
