@@ -37,8 +37,12 @@ def test_arm64_linker_uses_active_toolchain_and_preserves_arguments(tmp_path, wo
     driver = commands / "cc"
     driver.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$DRIVER_CALLS"\nexit "$DRIVER_STATUS"\n')
     driver.chmod(0o755)
-    config = tomllib.loads((REPO / ".cargo/config.toml").read_text())
-    linker = REPO / config["target"]["aarch64-unknown-linux-gnu"]["linker"]
+    root_config = tomllib.loads((REPO / ".cargo/config.toml").read_text())
+    assert set(root_config) == {"include"}
+    canonical = (REPO / ".cargo" / root_config["include"][0]).resolve()
+    assert canonical == REPO / "proxy/.cargo/config.toml"
+    config = tomllib.loads(canonical.read_text())
+    linker = canonical.parent.parent / config["target"]["aarch64-unknown-linux-gnu"]["linker"]
     arguments = ["object with spaces.o", "@linker arguments", "-o", "output file"]
     result = subprocess.run([str(linker), *arguments], cwd=REPO / working_directory,
                             capture_output=True, text=True,
