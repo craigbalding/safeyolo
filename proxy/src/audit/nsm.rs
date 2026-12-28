@@ -613,14 +613,12 @@ pub(super) fn validate_traffic_flow_fast(event: &super::Event) -> Option<Result<
     }
     if let Some(scope) = &event.request_scope
         && let Some(run) = &scope.sandbox_run
-    {
-        if !required(&[&run.agent, &run.agent_id])
+        && (!required(&[&run.agent, &run.agent_id])
             || event.agent.as_deref() != Some(run.agent.as_str())
             || run.run_id.len() != 32
-            || !run.run_id.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
-            return Some(Err(invalid()));
-        }
+            || !run.run_id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    {
+        return Some(Err(invalid()));
     }
 
     enum Field<'a> {
@@ -784,24 +782,20 @@ pub(super) fn validate_traffic_flow_fast(event: &super::Event) -> Option<Result<
                 }
             }
             "server_connection_id" | "connect_request_id" => {
-                if !field.is_null() {
-                    if !field.as_str().is_some_and(|s| required(&[s])) {
-                        return Some(Err(invalid()));
-                    }
+                if !field.is_null() && !field.as_str().is_some_and(|s| required(&[s])) {
+                    return Some(Err(invalid()));
                 }
             }
             "route" => {
-                if !field.is_null() {
-                    if !matches!(field.as_str(), Some("direct" | "parent" | "provider")) {
-                        return Some(Err(invalid()));
-                    }
+                if !field.is_null()
+                    && !matches!(field.as_str(), Some("direct" | "parent" | "provider"))
+                {
+                    return Some(Err(invalid()));
                 }
             }
             "upstream_status" | "prepared_status" => {
-                if !field.is_null() {
-                    if !field.as_u64().is_some_and(|s| (100..=999).contains(&s)) {
-                        return Some(Err(invalid()));
-                    }
+                if !field.is_null() && !field.as_u64().is_some_and(|s| (100..=999).contains(&s)) {
+                    return Some(Err(invalid()));
                 }
             }
             "first_failure" => {
