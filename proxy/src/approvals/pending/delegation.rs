@@ -254,7 +254,7 @@ fn reviewer_view(
 
 /// Persist an attempt before publication. An uncertain send is never replayed.
 /// Reconnect uses the authorized canonical list, independently of attention.
-pub(crate) async fn notify(runtime: &crate::Runtime, record: &Record) {
+pub async fn notify(runtime: &crate::Runtime, record: &Record) {
     let Some(policy) = runtime.policy.as_ref() else {
         return;
     };

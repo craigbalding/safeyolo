@@ -119,7 +119,7 @@ pub(super) fn credential_bindings(
     ))
 }
 
-pub(crate) async fn bind_risky(
+pub async fn bind_risky(
     runtime: &std::sync::Arc<Runtime>,
     run: Option<&crate::host_runs::AgentRun>,
     event: &mut Event,
@@ -220,7 +220,7 @@ async fn submit(
     Ok(record)
 }
 
-pub(crate) async fn bind_agent_request(
+pub async fn bind_agent_request(
     runtime: &std::sync::Arc<Runtime>,
     run: Option<&crate::host_runs::AgentRun>,
     event: &mut Event,

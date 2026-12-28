@@ -966,7 +966,7 @@ def test_project_test_edit_reuses_runtime_or_builds_only_its_host_callers(inputs
     elif availability == "pull-request":
         data["producer"].update(event="pull_request")
     elif availability in ("changed-runtime", "changed-budget"):
-        changed = data["source"] / ("proxy/src/http.rs" if availability == "changed-runtime" else "proxy/src/policy/budgets.rs")
+        changed = data["source"] / ("proxy/src/http_support.rs" if availability == "changed-runtime" else "proxy/src/policy/budgets.rs")
         changed.parent.mkdir(parents=True, exist_ok=True)
         changed.write_text("changed runtime\n")
         for arguments in (("git", "add", "."), ("git", "-c", "user.name=Fixture",

@@ -76,7 +76,7 @@ fn document_with_memory(
             Err(error) => circuit_failure(&error),
         };
         report.insert("circuit-breaker".into(), circuits);
-        let context = match runtime.test_context.stats(crate::http::declaration_time()) {
+        let context = match runtime.test_context.stats(crate::declaration_time()) {
             Ok(stats) => serde_json::to_value(stats)
                 .expect("fixed TestContext stats fields")
                 .into(),

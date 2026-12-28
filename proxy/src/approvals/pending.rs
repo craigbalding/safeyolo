@@ -28,7 +28,7 @@ pub(crate) mod policy_snapshot;
 pub(crate) mod results;
 pub(crate) mod route_challenge;
 pub use explanation::{explain, explain_policy_changes};
-pub(crate) use gateway::{bind_agent_request, bind_risky};
+pub use gateway::{bind_agent_request, bind_risky};
 
 const STORED_PENDING_ROWS: &str =
     "SELECT record FROM approvals WHERE status='pending' ORDER BY rowid";
@@ -673,6 +673,10 @@ fn save(connection: &Connection, record: &Record) -> Result<()> {
 }
 
 impl Record {
+    pub fn approval_id(&self) -> &str {
+        &self.approval_id
+    }
+
     fn expired(&self) -> bool {
         expired_at(
             self.authority.expires_at.as_deref(),
@@ -719,7 +723,7 @@ impl Record {
         Ok(self.status.clone())
     }
 
-    pub(crate) fn committed(&self, policy: &Policy) -> Result<Option<Value>> {
+    pub fn committed(&self, policy: &Policy) -> Result<Option<Value>> {
         if matches!(
             self.authority.action["kind"].as_str(),
             Some("policy_snapshot" | "policy_change")
@@ -948,7 +952,7 @@ pub(crate) fn revision(policy: &Policy, action: &Value) -> Option<String> {
 }
 
 /// Called at the reached enforcement hook, before publishing a pending response.
-pub(crate) async fn bind_network(
+pub async fn bind_network(
     writer: &Writer,
     policy: &Arc<Policy>,
     event: &mut Event,
@@ -1009,7 +1013,7 @@ pub(crate) async fn bind_network(
 
 // Keep trusted ingress identity separate from the observed request and policy.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn bind_credentials(
+pub async fn bind_credentials(
     run: Option<&crate::host_runs::AgentRun>,
     writer: &Writer,
     policy: &Arc<Policy>,
@@ -1124,7 +1128,7 @@ pub(crate) fn annotate(event: &mut Event, record: &Record) {
     }
 }
 
-pub(crate) fn correlate_credential(policy: &Policy, event: &mut Event) {
+pub fn correlate_credential(policy: &Policy, event: &mut Event) {
     if event.decision != Some(crate::audit::Decision::Allow) {
         return;
     }
@@ -2025,3 +2029,9 @@ mod tests {
         assert_eq!(guard.approval_binding(&credential), binding);
     }
 }
+
+// HTTP consumes these operations without exposing the other approval helpers.
+pub use delegation::notify as notify_delegation;
+pub use route_challenge::{
+    assessment as assess_route, grant as route_grant, observe as observe_route,
+};

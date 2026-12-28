@@ -13,7 +13,8 @@ use crate::{connection_events::Connection, tunnels::BoxStream};
 
 mod md5;
 mod server;
-pub(crate) use server::{ServerHelloObservation, observe_server};
+pub(crate) use server::ServerHelloObservation;
+pub use server::observe_server;
 
 use safeyolo_audit_log::schemas::tls::{ALPN_LIMIT, LIST_LIMIT, NAME_LIMIT};
 
@@ -450,7 +451,7 @@ struct ObservedClient {
     capture: Option<Capture>,
 }
 
-pub(crate) fn observe_client(
+pub fn observe_client(
     stream: BoxStream,
     connection: Option<Connection>,
     upstream: Option<Connection>,

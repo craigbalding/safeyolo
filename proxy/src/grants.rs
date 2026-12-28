@@ -496,10 +496,7 @@ impl Store {
         Ok(self.lock()?.view())
     }
 
-    pub(crate) fn published_and_session_grants(
-        &self,
-        view: &PublishedGrants,
-    ) -> Result<Vec<Grant>> {
+    pub fn published_and_session_grants(&self, view: &PublishedGrants) -> Result<Vec<Grant>> {
         let current = self.lock()?;
         Ok(view
             .grants
@@ -1181,7 +1178,7 @@ impl Store {
         self.check_grant_matching(None, scope, now, None, |_| true)
     }
 
-    pub(crate) fn check_active_grant(
+    pub fn check_active_grant(
         &self,
         view: &PublishedGrants,
         scope: RequestScope<'_>,
@@ -1323,7 +1320,7 @@ pub struct GrantLease {
 impl GrantLease {
     /// Ref discovery authorizes a Git operation but does not execute its pack.
     /// Retain the reservation until discovery ends, then release it for the POST.
-    pub(crate) fn retain_for_git_discovery(&mut self) {
+    pub fn retain_for_git_discovery(&mut self) {
         self.consume_on_success = false;
     }
     pub fn grant(&self) -> &Grant {

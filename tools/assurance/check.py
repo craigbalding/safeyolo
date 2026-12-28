@@ -41,6 +41,7 @@ INPUT_FILES = (
     "proxy/Cargo.lock",
     "proxy/build.rs",
     "proxy/runtime/Cargo.toml",
+    "proxy/src/http_proxy/Cargo.toml",
     "proxy/runtime/build.rs",
     "proxy/operator-output/Cargo.toml",
     "proxy/python-json/Cargo.toml",

@@ -2,7 +2,7 @@
 //! Live counter/settings observations belong to the separately isolated wire
 //! fixtures; these tests use neither operational tokens nor private Runtime state.
 
-use safeyolo_admin_api::start_proxy;
+use safeyolo_http_proxy::start_proxy;
 use std::{
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},

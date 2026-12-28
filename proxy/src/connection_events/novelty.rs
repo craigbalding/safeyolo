@@ -11,7 +11,7 @@ use crate::{
 
 use super::ConnectionEvents;
 
-pub(crate) use safeyolo_audit_log::schemas::novelty::CAPACITY;
+pub use safeyolo_audit_log::schemas::novelty::CAPACITY;
 use safeyolo_audit_log::schemas::novelty::SCOPE;
 
 pub(super) struct Destination {
@@ -77,7 +77,7 @@ impl Key {
     }
 }
 
-pub(crate) use safeyolo_audit_log::schemas::novelty::{
+pub use safeyolo_audit_log::schemas::novelty::{
     ClientFingerprint, Evidence, Negotiation, Observation,
 };
 

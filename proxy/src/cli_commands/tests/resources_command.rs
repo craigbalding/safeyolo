@@ -1,7 +1,7 @@
 //! Integration test exercising the extracted `safeyolo-cli-commands`
 //! `resources` command entry point against a live `safeyolo_proxy::Proxy`.
 
-use safeyolo_admin_api::start_proxy;
+use safeyolo_http_proxy::start_proxy;
 use std::{path::Path, time::Duration};
 
 use safeyolo_proxy::Config;

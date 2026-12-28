@@ -13,13 +13,13 @@ use crate::{
 };
 
 mod exposure;
-pub(crate) use exposure::{Exposure, is_claude_messages};
+pub use exposure::{Exposure, is_claude_messages};
 
 const SENSOR: &str = "prompt-injection.v1";
 const MAX_INSPECTED_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Content {
+pub enum Content {
     Unsupported,
     Text(&'static str),
 }
@@ -27,7 +27,7 @@ pub(crate) enum Content {
 /// Classify only short, unambiguous plain-text declarations. The original
 /// headers and bytes remain with their existing forwarding/recording owners.
 impl Content {
-    pub(crate) fn from_headers(headers: &HeaderMap) -> Self {
+    pub fn from_headers(headers: &HeaderMap) -> Self {
         for (name, allowed) in [
             (header::CONTENT_ENCODING, "identity"),
             (header::TRANSFER_ENCODING, "chunked"),
@@ -288,7 +288,7 @@ fn scan_safely<T>(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn observe(
+pub fn observe(
     runtime: &Runtime,
     identity: &ConnectionIdentity,
     request_id: &str,

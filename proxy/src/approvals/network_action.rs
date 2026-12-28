@@ -58,7 +58,7 @@ impl NetworkAction {
 /// Bind newly produced native prompts at their trusted enforcement snapshot.
 /// Name-only historical events remain readable to the operator but cannot be
 /// promoted into an assisted action for a recreated agent.
-pub(crate) fn bind(event: &mut Event, policy: &Policy) {
+pub fn bind(event: &mut Event, policy: &Policy) {
     if event
         .approval
         .as_ref()

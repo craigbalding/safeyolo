@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) const MARKER: &str = "io.safeyolo.creation";
+pub const MARKER: &str = "io.safeyolo.creation";
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -75,7 +75,7 @@ impl Project {
     }
 }
 
-pub(crate) fn check(ok: bool, message: &str) -> Result<(), Error> {
+pub fn check(ok: bool, message: &str) -> Result<(), Error> {
     if ok { Ok(()) } else { Err(message.into()) }
 }
 fn immutable(id: &str) -> bool {
@@ -89,13 +89,13 @@ fn string<'a>(value: &'a Value, key: &str) -> &'a str {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub(crate) struct Volume {
+struct Volume {
     pub created: String,
     pub marker: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub(crate) struct Pending {
+pub struct Pending {
     pub method: String,
     pub path: String,
     pub kind: String,
@@ -106,34 +106,50 @@ pub(crate) struct Pending {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
-pub(crate) struct State {
-    pub adoption: String,
-    pub superseded_adoptions: BTreeSet<String>,
-    pub containers: BTreeSet<String>,
-    pub networks: BTreeSet<String>,
-    pub images: BTreeSet<String>,
-    pub volumes: BTreeMap<String, Volume>,
-    pub execs: BTreeMap<String, String>,
-    pub image_names: BTreeMap<String, String>,
-    pub pending: Option<Pending>,
+struct State {
+    adoption: String,
+    superseded_adoptions: BTreeSet<String>,
+    containers: BTreeSet<String>,
+    networks: BTreeSet<String>,
+    images: BTreeSet<String>,
+    volumes: BTreeMap<String, Volume>,
+    execs: BTreeMap<String, String>,
+    image_names: BTreeMap<String, String>,
+    pending: Option<Pending>,
     /// A retained daemon event proves continuity for selected name-only volumes.
     /// Its absence is uncertainty, including after a daemon/event-history reset.
-    pub anchor: Option<Value>,
-    pub uncertain_volumes: BTreeSet<String>,
+    anchor: Option<Value>,
+    uncertain_volumes: BTreeSet<String>,
 }
 
-pub(crate) struct Membership {
-    pub project: Project,
-    pub state: State,
+pub struct Membership {
+    project: Project,
+    state: State,
     path: PathBuf,
-    pub readopted: bool,
+    readopted: bool,
 }
 
 impl Membership {
+    pub fn project(&self) -> &Project {
+        &self.project
+    }
+    pub fn pending(&self) -> &Option<Pending> {
+        &self.state.pending
+    }
+    pub fn set_pending(&mut self, pending: Pending) {
+        self.state.pending = Some(pending);
+    }
+    pub fn record_image_name(&mut self, name: String, id: String) {
+        self.state.image_names.insert(name, id);
+    }
+    pub fn clear_pending(&mut self) {
+        self.state.pending = None;
+    }
+
     /// Call while holding the process-wide Docker project mutex. The path is
     /// endpoint-bound so neither a renamed service nor another daemon inherits
     /// a resource grant. Files live in the existing operator-owned data dir.
-    pub(crate) fn open(root: &Path, endpoint: &str, project: &Project) -> Result<Self, Error> {
+    pub fn open(root: &Path, endpoint: &str, project: &Project) -> Result<Self, Error> {
         let key = ring::digest::digest(
             &ring::digest::SHA256,
             &serde_json::to_vec(&(endpoint, &project.name))?,
@@ -178,7 +194,7 @@ impl Membership {
         }
         Ok(membership)
     }
-    pub(crate) fn save(&self) -> Result<(), Error> {
+    pub fn save(&self) -> Result<(), Error> {
         use std::{io::Write, os::unix::fs::PermissionsExt};
         let parent = self.path.parent().expect("project state directory");
         std::fs::create_dir_all(parent)?;
@@ -192,7 +208,7 @@ impl Membership {
         std::fs::File::open(parent)?.sync_all()?;
         Ok(())
     }
-    pub(crate) fn owns(&self, kind: &str, id: &str) -> bool {
+    pub fn owns(&self, kind: &str, id: &str) -> bool {
         match kind {
             "container" => {
                 self.project.selected.containers.contains(id) || self.state.containers.contains(id)
@@ -223,7 +239,7 @@ impl Membership {
             _ => false,
         }
     }
-    pub(crate) fn uses(&self, kind: &str, id: &str) -> bool {
+    pub fn uses(&self, kind: &str, id: &str) -> bool {
         self.owns(kind, id)
             || match kind {
                 "container" => self.project.shared.containers.contains(id),
@@ -244,14 +260,14 @@ impl Membership {
                 _ => false,
             }
     }
-    pub(crate) fn owns_image_name(&self, name: &str, id: &str) -> bool {
+    pub fn owns_image_name(&self, name: &str, id: &str) -> bool {
         self.state
             .image_names
             .get(name)
             .or_else(|| self.project.selected.image_names.get(name))
             .is_some_and(|image| image == id)
     }
-    pub(crate) fn volume(&self, name: &str, value: &Value) -> bool {
+    pub fn volume(&self, name: &str, value: &Value) -> bool {
         if self.state.uncertain_volumes.contains(name) {
             return false;
         }
@@ -269,7 +285,7 @@ impl Membership {
             .or_else(|| self.project.shared.volumes.get(name))
             .is_some_and(|expected| expected == created)
     }
-    pub(crate) fn events(&mut self, events: &[Value]) -> Result<(), Error> {
+    pub fn events(&mut self, events: &[Value]) -> Result<(), Error> {
         let continuous = self.readopted
             || self
                 .state
@@ -301,7 +317,7 @@ impl Membership {
         self.readopted = false;
         self.save()
     }
-    pub(crate) fn authorize(
+    pub fn authorize(
         &self,
         inspection: &Inspection,
         method: &str,
@@ -390,12 +406,7 @@ impl Membership {
         }
         Ok(())
     }
-    pub(crate) fn record(
-        &mut self,
-        kind: &str,
-        value: &Value,
-        marker: Option<&str>,
-    ) -> Result<(), Error> {
+    pub fn record(&mut self, kind: &str, value: &Value, marker: Option<&str>) -> Result<(), Error> {
         let id = if kind == "exec" {
             string(value, "ID")
         } else {
@@ -458,7 +469,7 @@ impl Membership {
 
     /// Project only the fixed management schemas used by the supported client.
     /// Workload logs, tar contents and exec bytes retain their ordinary meaning.
-    pub(crate) fn response(&self, path: &str, mut value: Value) -> Result<Value, Error> {
+    pub fn response(&self, path: &str, mut value: Value) -> Result<Value, Error> {
         let path = path
             .split('?')
             .next()
@@ -745,7 +756,7 @@ impl Membership {
         }
         hide_marker(value);
     }
-    pub(crate) fn event(&self, value: &Value) -> Option<Value> {
+    pub fn event(&self, value: &Value) -> Option<Value> {
         let kind = string(value, "Type");
         // Volume events contain a reusable name rather than an immutable ID.
         // Keep those in the private reconciliation input, never a client stream.
@@ -770,7 +781,7 @@ impl Membership {
             json!({"Type":kind,"Action":value["Action"],"scope":value["scope"],"Actor":{"ID":id,"Attributes":attributes},"time":value["time"],"timeNano":value["timeNano"]}),
         )
     }
-    pub(crate) fn stats(&self, mut value: Value) -> Result<Value, Error> {
+    pub fn stats(&self, mut value: Value) -> Result<Value, Error> {
         check(
             self.owns("container", string(&value, "id")),
             "unexpected statistics identity",

@@ -1,7 +1,7 @@
 //! Controlled native TCP/UDS callers prove shared operations. Guest-origin and
 //! isolation observations belong to installed_shared_approvals.py on systrap.
 
-use safeyolo_admin_api::start_proxy;
+use safeyolo_http_proxy::start_proxy;
 use safeyolo_proxy::{Config, Proxy};
 use serde_json::{Value, json};
 use std::{fs, io, sync::Arc, time::Duration};

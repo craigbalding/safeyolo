@@ -206,9 +206,9 @@ pub struct TargetIpMapping {
 
 fn exact_dns_host(value: &str, field: &str) -> Result<String, Error> {
     let invalid = || format!("{field} entries must be exact DNS hostnames");
-    crate::http::validate_hostname(value).map_err(|_| invalid())?;
+    validate_hostname(value).map_err(|_| invalid())?;
     let host = crate::host_names::encode_idna2003(value)?.to_ascii_lowercase();
-    crate::http::validate_hostname(&host).map_err(|_| invalid())?;
+    validate_hostname(&host).map_err(|_| invalid())?;
     let host = host.strip_suffix('.').unwrap_or(&host);
     if host.contains(':')
         || crate::admin_shield::numeric_address(host).is_some()
@@ -261,10 +261,7 @@ pub struct ParentProxy {
     pub destination_hosts: Vec<String>,
 }
 
-pub(crate) fn authority_port(
-    authority: &hyper::http::uri::Authority,
-    default: u16,
-) -> Result<u16, Error> {
+pub fn authority_port(authority: &hyper::http::uri::Authority, default: u16) -> Result<u16, Error> {
     let value = authority.as_str();
     let port = if value.starts_with('[') {
         value
@@ -388,12 +385,7 @@ impl Config {
         Ok(())
     }
 
-    pub(crate) fn target_ip_for(
-        &self,
-        host: &str,
-        port: u16,
-        agent: Option<&str>,
-    ) -> Option<IpAddr> {
+    pub fn target_ip_for(&self, host: &str, port: u16, agent: Option<&str>) -> Option<IpAddr> {
         self.target_ip_mappings.iter().find_map(|mapping| {
             (mapping.port.is_none_or(|expected| expected == port)
                 && (mapping.agents.is_empty()
@@ -682,5 +674,28 @@ mod tests {
             Some("1"),
             Some("false")
         ));
+    }
+}
+
+pub fn validate_hostname(host: &str) -> Result<(), Error> {
+    let encoded = crate::host_names::encode_idna2003_cow(host)?;
+    crate::host_names::decode_idna2003_cow(encoded.as_bytes())?;
+    let labels = encoded.strip_suffix('.').unwrap_or(&encoded);
+    let dns = labels.split('.').all(|label| {
+        (1..=63).contains(&label.len())
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    });
+    let ip = encoded.parse::<std::net::IpAddr>().is_ok()
+        || encoded.split_once('%').is_some_and(|(address, scope)| {
+            !scope.is_empty()
+                && !scope.contains('%')
+                && address.parse::<std::net::Ipv6Addr>().is_ok()
+        });
+    if encoded.len() <= 255 && (dns || ip) {
+        Ok(())
+    } else {
+        Err("invalid request hostname".into())
     }
 }

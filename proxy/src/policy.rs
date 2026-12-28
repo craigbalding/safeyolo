@@ -26,6 +26,7 @@ pub mod capabilities;
 pub mod checks;
 pub(crate) mod circuit_settings;
 pub(crate) mod delegation;
+pub use delegation::IssuedAccess;
 pub(crate) mod evidence;
 pub(crate) mod expiry;
 mod model_json;

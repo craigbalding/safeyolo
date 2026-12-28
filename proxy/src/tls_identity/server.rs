@@ -217,7 +217,7 @@ struct ObservedServer {
     capture: Option<Capture>,
 }
 
-pub(crate) fn observe_server(stream: BoxStream, connection: Option<Connection>) -> BoxStream {
+pub fn observe_server(stream: BoxStream, connection: Option<Connection>) -> BoxStream {
     match connection {
         Some(connection) => Box::new(ObservedServer {
             stream,

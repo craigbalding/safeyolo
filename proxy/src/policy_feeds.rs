@@ -5,6 +5,9 @@ pub mod checks;
 mod download;
 mod parse;
 pub(crate) mod status_projection;
+#[cfg(any(test, feature = "runtime-tests"))]
+#[path = "policy_feeds/tests/shared.rs"]
+pub mod test_support;
 #[cfg(test)]
 pub(crate) mod tests;
 

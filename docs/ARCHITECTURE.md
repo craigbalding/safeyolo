@@ -415,7 +415,7 @@ use their own local Agent API.
 
 | Question | Start at |
 |---|---|
-| How does a request get allowed or blocked? | `proxy/src/http.rs` (`forward`, `decide`), `network_guard.rs`, `policy.rs` |
+| How does a request get allowed or blocked? | `proxy/src/http_proxy/http/mod.rs` (`forward`, `decide`), `network_guard.rs`, `policy.rs` |
 | Why was an agent attributed this way? | `config.rs` (`AgentListener`), `host_runs.rs`, [networking-vsock-uds.md](networking-vsock-uds.md) |
 | How does an agent start? | `host_lifecycle.rs`, `host_launch.rs`, `host_platform.rs`, `guest/command/src/main.rs` |
 | Where are credentials swapped in? | `services.rs`, `credential_injection.rs`, `grants.rs` |

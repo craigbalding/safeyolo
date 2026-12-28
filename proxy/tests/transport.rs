@@ -1,4 +1,4 @@
-use safeyolo_admin_api::start_proxy;
+use safeyolo_http_proxy::start_proxy;
 use std::{
     convert::Infallible,
     path::Path,
@@ -76,7 +76,7 @@ fn config(directory: &TempDir) -> Config {
         readiness_file: directory.path().join("ready.json"),
         reload_id: None,
         audit_log_path: Some(directory.path().join("audit.jsonl")),
-        audit_log_request_start: false,
+        audit_log_request_start: true,
         retired_event_log: Default::default(),
         parent_proxy: None,
         parent_proxy_agents: Vec::new(),
@@ -212,6 +212,7 @@ async fn opaque_connect_preserves_each_tcp_half_close() {
 async fn opaque_connect_uses_parent_tunnel_and_denial_never_dials() {
     let directory = tempfile::tempdir().unwrap();
     let mut config = config(&directory);
+    std::fs::File::create(config.audit_log_path.as_ref().unwrap()).unwrap();
     // A configured logical destination still travels through the physical
     // parent route while selecting configured opaque transport.
     config.ignore_hosts = vec!["destination.invalid:23456".into()];

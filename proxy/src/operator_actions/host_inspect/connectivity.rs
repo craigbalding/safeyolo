@@ -37,7 +37,7 @@ mod linux {
         stream: TcpStream,
     ) -> Result<tokio_rustls::client::TlsStream<TcpStream>, &'static str> {
         let config = tokio::task::spawn_blocking(|| {
-            crate::http::client_tls(None).map_err(|_| "Host TLS trust unavailable")
+            crate::tls_client::client_tls(None).map_err(|_| "Host TLS trust unavailable")
         })
         .await
         .map_err(|_| "Host TLS trust unavailable")??;

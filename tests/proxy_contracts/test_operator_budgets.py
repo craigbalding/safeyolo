@@ -85,6 +85,7 @@ def budget_proxy(backend, tmp_path, policy, monkeypatch):
                 parent_proxy=f"http://127.0.0.1:{parent.server_address[1]}",
                 admin_port=port,
                 admin_api_token_file=token_file,
+                audit_log_request_start=True,
             ) as proxy:
                 marker = json.loads(proxy.readiness_file.read_text())
                 assert marker["pid"] == proxy.process.pid and marker["admin_port"] == port
@@ -294,6 +295,7 @@ def test_network_request_limit_recovers_after_refill(proxy_backend, tmp_path, sc
             tmp_path / proxy_backend,
             policy,
             parent_proxy=f"http://127.0.0.1:{parent.server_address[1]}",
+            audit_log_request_start=True,
         ) as proxy:
             target = "http://alpha.invalid/refill"
             forwarded = []

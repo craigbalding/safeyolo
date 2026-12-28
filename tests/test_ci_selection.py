@@ -1246,8 +1246,8 @@ def test_pages_recovers_exact_base_for_a_multi_commit_push(history):
     ([".github/workflows/hyperlight-adapter.yml"], ["hyperlight-adapter"]),
     (["jobs/hyperlight-host/vendor/hyperlight-host/src/lib.rs", "site/index.md"], ["hyperlight-adapter"]),
     (["proxy/src/jobs/hyperlight.rs"], ["hyperlight-adapter", "focused-pr", "macos-pr"]),
-    (["proxy/src/http.rs"], ["focused-pr"]),
-    (["jobs/hyperlight-host/src/main.rs", "proxy/src/http.rs"], ["hyperlight-adapter", "focused-pr"]),
+    (["proxy/src/http_support.rs"], ["focused-pr"]),
+    (["jobs/hyperlight-host/src/main.rs", "proxy/src/http_support.rs"], ["hyperlight-adapter", "focused-pr"]),
     (["jobs/hyperlight-host/src/main.rs", "proxy/src/policy/budgets.rs"], ["policy-control", "hyperlight-adapter"]),
 ])
 def test_hyperlight_uses_its_own_adapter_proof(history, paths, expected, event):
@@ -1338,13 +1338,13 @@ def test_verifier_and_gateway_fixtures_select_their_required_jobs(history, paths
     (["proxy/tests/circuit_nonfinite_source.json"], {"circuit_unit_tests", "policy"}, ["policy-control"]),
     (["proxy/src/circuits/config.rs", "proxy/src/policy/budgets.rs"],
      {"circuit_tests", "circuit_unit_tests", "policy_tests", "policy_unit_tests", "policy", "policy_source"}, ["policy-control"]),
-    (["proxy/src/policy/circuit_settings.rs", "proxy/src/http.rs"],
+    (["proxy/src/policy/circuit_settings.rs", "proxy/src/http_support.rs"],
      {"circuit_tests", "rust", "runtime_private_tests"}, ["focused-pr"]),
     (["tests/proxy_contracts/test_operator_circuits.py", "proxy/Cargo.lock"],
      {"circuit_tests", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "coord_policy_tests",
       "project_tests", "project_launch_tests", "project_coord_tests", "delegated_expiry_tests", "runtime_private_tests", "component_tests",
       "gateway_refresh_tests", "circuit_unit_tests", "inspection_tests", "audit_tests", "archive_tests", "boot_tests",
-      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests", "cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests", "admin_api_tests"}, ["focused-pr", "macos-pr"]),
+      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests", "cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests", "admin_api_tests", "http_proxy_tests"}, ["focused-pr", "macos-pr"]),
     (["proxy/src/circuits/config.rs", "unclassified-input"], None, []),
 ])
 def test_circuit_inputs_use_affected_proxy_checks(history, paths, expected, producers, event):
@@ -1435,7 +1435,7 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     (["proxy/src/policy/evaluation.rs"], {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
     (["proxy/src/policy/tests.rs"], {"policy_unit_tests": "true", "policy": "true"}),
     (["proxy/src/policy/matching.rs"], {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true", "policy_matching_tests": "true"}),
-    (["proxy/src/policy/matching.rs", "proxy/src/http.rs"], {"policy_tests": "true", "policy_unit_tests": "true", "policy_matching_tests": "true", "runtime_private_tests": "true", "rust": "true"}),
+    (["proxy/src/policy/matching.rs", "proxy/src/http_support.rs"], {"policy_tests": "true", "policy_unit_tests": "true", "policy_matching_tests": "true", "runtime_private_tests": "true", "rust": "true"}),
     (["tests/proxy_contracts/test_native_network_policy.py"], {"policy_matching_tests": "true", "policy": "true"}),
     (["tests/proxy_contracts/test_gateway_scope.py"], {"policy_matching_tests": "true", "policy": "true"}),
     (["proxy/src/policy/matching.rs", "unclassified-input"], None),
@@ -1456,8 +1456,8 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     (["tests/proxy_contracts/test_native_flow_lookup.py"], {"storage_components_only": "true", "storage_callers": "true"}),
     (["proxy/component-tests/flow-store/flow_store.rs"], {"storage_components_only": "true", "storage_callers": "false"}),
     (["website/index.html"], {}),
-    (["proxy/src/policy/budgets.rs", "proxy/src/http.rs"], {"runtime_private_tests": "true", "rust": "true", "policy_tests": "true", "policy_unit_tests": "true"}),
-    (["proxy/coord-client/src/coord_tools.rs", "proxy/src/http.rs"], {"runtime_private_tests": "true", "rust": "true", "coord_tests": "true", "macos": "true"}),
+    (["proxy/src/policy/budgets.rs", "proxy/src/http_support.rs"], {"runtime_private_tests": "true", "rust": "true", "policy_tests": "true", "policy_unit_tests": "true"}),
+    (["proxy/coord-client/src/coord_tools.rs", "proxy/src/http_support.rs"], {"runtime_private_tests": "true", "rust": "true", "coord_tests": "true", "macos": "true"}),
     (["proxy/src/flow_store/Cargo.toml"], dict.fromkeys((*select_ci_checks.FULL_NATIVE_CHECKS,), "true")),
     (["proxy/coord/Cargo.toml"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
     (["proxy/coord/Cargo.toml", "proxy/coord/src/main.rs"], {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
@@ -1476,7 +1476,7 @@ def test_codeql_inputs_select_focused_checks_without_native_producers(history, p
     (["tests/codeql/unknown.py"], None),
     (["scripts/select_codeql_checks.py", "proxy/src/policy/budgets.rs"],
      {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
-    ([".github/workflows/codeql.yml", "proxy/src/http.rs"], {"runtime_private_tests": "true", "rust": "true"}),
+    ([".github/workflows/codeql.yml", "proxy/src/http_support.rs"], {"runtime_private_tests": "true", "rust": "true"}),
     (["tests/test_codeql_selection.py", "host-executor/src/main.rs"], {"rust": "true", "macos": "true", "executor": "true"}),
     (["host-executor/Cargo.lock"], dict.fromkeys((*select_ci_checks.FULL_NATIVE_CHECKS, 'executor',), "true")),
     ([".github/codeql/codeql-config.yml", "unclassified-build-input"], None),
@@ -1725,8 +1725,8 @@ def test_workflow_changes_exercise_consumers_and_preserve_build_boundaries(histo
         "mixed-project-fixtures": ["tests/proxy_contracts/test_gateway_scope.py",
                                    "tests/proxy_contracts/test_native_network_policy.py",
                                    "tests/proxy_contracts/test_project_lifecycle.py"],
-        "mixed-runtime": ["proxy/src/http.rs"],
-        "mixed-fixture-runtime": ["proxy/src/http.rs", "tests/proxy_contracts/test_gateway_scope.py"],
+        "mixed-runtime": ["proxy/src/http_support.rs"],
+        "mixed-fixture-runtime": ["proxy/src/http_support.rs", "tests/proxy_contracts/test_gateway_scope.py"],
         "unknown": ["unclassified-build-input"],
         "unknown-macos-step": ["website/index.html"],
     }.get(change, [])
@@ -2132,7 +2132,7 @@ def test_native_incomplete_change_data_fails_without_producers(history, base):
 ])
 def test_shared_native_build_keeps_direct_affected_checks(history, path, check):
     root, base = history
-    for changed in (path, "proxy/src/http.rs"):
+    for changed in (path, "proxy/src/http_support.rs"):
         target = root / changed
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("candidate\n")
@@ -2312,7 +2312,7 @@ def test_operator_cli_fixtures_use_the_owning_component_without_unrelated_produc
     (None, False),
     ("proxy/src/policy/budgets.rs", False),
     ("proxy/coord-client/src/coord_tools.rs", False),
-    ("proxy/src/http.rs", False),
+    ("proxy/src/http_support.rs", False),
     ("proxy/Cargo.lock", False),
     ("proxy/component-tests/operator_cli_terminal.rs", False),
     ("proxy/operator-output/tests/coord_output.rs", False),
@@ -2349,7 +2349,7 @@ def test_human_renderer_keeps_component_and_cli_process_proof(history, event, ot
     if other == "website/index.html":
         assert general["site"] == "true"
     jobs = set(native_producers(native, event))
-    if other in ("proxy/src/http.rs", "proxy/Cargo.lock", "proxy/src/operator_cli/Cargo.toml"):
+    if other in ("proxy/src/http_support.rs", "proxy/Cargo.lock", "proxy/src/operator_cli/Cargo.toml"):
         assert "focused-pr" in jobs
         assert "native-process-contracts" not in jobs
     else:
@@ -2369,7 +2369,7 @@ def test_human_renderer_keeps_component_and_cli_process_proof(history, event, ot
 @pytest.mark.parametrize("event", ["pull_request", "push"])
 @pytest.mark.parametrize("command", ["safeyolo.rs", "safeyolo/handlers.rs", "safeyolo/credential_commands.rs",
                                      "safeyolo/credential_guidance.rs", "safeyolo/share_launcher.rs"])
-@pytest.mark.parametrize("other", [None, "proxy/src/policy/budgets.rs", "proxy/src/http.rs"])
+@pytest.mark.parametrize("other", [None, "proxy/src/policy/budgets.rs", "proxy/src/http_support.rs"])
 def test_mixed_operator_commands_retain_credential_and_host_contracts(history, event, command, other):
     root, base = history
     for path in [f"proxy/src/bin/{command}", *([other] if other else [])]:
@@ -2384,7 +2384,7 @@ def test_mixed_operator_commands_retain_credential_and_host_contracts(history, e
     credential = command in ("safeyolo/credential_commands.rs", "safeyolo/credential_guidance.rs")
     if credential:
         assert native["cli_tests"] == native["host_tests"] == "true"
-    if not credential or other == "proxy/src/http.rs":
+    if not credential or other == "proxy/src/http_support.rs":
         assert native["rust"] == "true"
         assert native_producers(native, event) == ["focused-pr"]
     else:
@@ -2645,7 +2645,7 @@ def test_general_only_inputs_pass_both_callers_and_required_guards(history, path
      {"policy_tests": "true", "policy_unit_tests": "true", "policy": "true", "policy_source": "true"}),
     ("scripts/check_doc_constants.py", "proxy/coord-client/src/coord_tools.rs",
      {"coord_tests": "true", "coord": "true", "coord_source": "true"}),
-    ("config/policy.yaml", "proxy/src/http.rs", {"runtime_private_tests": "true", "rust": "true"}),
+    ("config/policy.yaml", "proxy/src/http_support.rs", {"runtime_private_tests": "true", "rust": "true"}),
     ("config/policy.yaml", "scripts/gvisor/host-uds-paths.patch", {"rust": "true"}),
     ("scripts/check_doc_constants.py", "scripts/build_runsc.sh", {"rust": "true"}),
     ("config/policy.yaml", "scripts/build_host_packages.sh", {}),
@@ -3190,7 +3190,7 @@ def test_truncated_diff_records_fail_the_actual_general_selector_step(history, m
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 def test_native_matcher_failure_fails_the_general_selector_and_required_guards(history, monkeypatch, event):
     root, base = history
-    changed = root / "proxy/src/http.rs"
+    changed = root / "proxy/src/http_support.rs"
     changed.parent.mkdir(parents=True)
     write_candidate(changed)
     git(root, "add", ".")
@@ -3401,12 +3401,12 @@ def test_storage_process_test_reuses_the_proxy_or_builds_only_the_proxy(tmp_path
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("fixture", [
-    "proxy/src/coord_rooms/federation/tests.rs", "proxy/src/http/circuit_audit_tests.rs",
+    "proxy/src/coord_rooms/federation/tests.rs", "proxy/src/http_proxy/http/circuit_audit_tests.rs",
     "proxy/src/host_platform/tests.rs",
-    "proxy/src/http/traffic/local_tests.rs", "proxy/src/http/traffic/tests.rs",
-    "proxy/src/http/traffic/upgrade_stats_tests.rs",
+    "proxy/src/http_proxy/http/traffic/local_tests.rs", "proxy/src/http_proxy/http/traffic/tests.rs",
+    "proxy/src/http_proxy/http/traffic/upgrade_stats_tests.rs",
 ])
-@pytest.mark.parametrize("production", ["", "proxy/src/host_platform.rs", "proxy/src/http.rs"])
+@pytest.mark.parametrize("production", ["", "proxy/src/host_platform.rs", "proxy/src/http_support.rs"])
 def test_private_library_fixtures_keep_mixed_production_proof(history, event, fixture, production):
     root, base = history
     for path in (fixture, *([production] if production else [])):
@@ -3416,15 +3416,21 @@ def test_private_library_fixtures_keep_mixed_production_proof(history, event, fi
     git(root, "add", ".")
     git(root, "commit", "-qm", "private fixture and its production boundary")
     selected = run_native(root, base, event)
-    assert selected["proxy_dependency_tests"] == selected["macos"] == "true"
+    if fixture.startswith("proxy/src/http_proxy/"):
+        assert selected["http_proxy_tests"] == selected["component_tests"] == "true"
+        if not production:
+            assert selected == {"http_proxy_tests": "true", "component_tests": "true"}
+            assert native_producers(selected, event) == ["focused-pr"]
+    else:
+        assert selected["proxy_dependency_tests"] == selected["macos"] == "true"
+        if not production:
+            assert selected == {"policy": "true", "proxy_dependency_tests": "true", "macos": "true"}
+            assert native_producers(selected, event) == ["policy-control", "macos-pr"]
     if production:
         assert selected["rust"] == "true"
         assert "focused-pr" in native_producers(selected, event)
         if production.endswith("host_platform.rs"):
             assert selected["linux"] == "true"
-    else:
-        assert selected == {"policy": "true", "proxy_dependency_tests": "true", "macos": "true"}
-        assert native_producers(selected, event) == ["policy-control", "macos-pr"]
     assert_no_native_producers({}, event, selector_failed=True)
 
 
@@ -3480,7 +3486,7 @@ def test_project_changes_select_only_the_required_project_producer(history, even
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("other", ["proxy/Cargo.lock", "proxy/src/http.rs"])
+@pytest.mark.parametrize("other", ["proxy/Cargo.lock", "proxy/src/http_support.rs"])
 def test_project_launch_witness_remains_after_shared_or_mixed_builds(history, event, other):
     root, base = history
     for path in (other, "tests/proxy_contracts/test_project_launch.py"):
@@ -3544,10 +3550,10 @@ def test_resolved_lock_changes_keep_only_affected_component_consumers(history, e
     affected = {name for name in before if before[name] != after[name]}
     selected = run_native(root, base, event)
     if dependency == "ecdsa":
-        assert affected == {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-cli-commands", "safeyolo-host", "safeyolo-admin-api"}
+        assert affected == {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-cli-commands", "safeyolo-host", "safeyolo-admin-api", "safeyolo-http-proxy"}
         assert selected == dict.fromkeys(("policy", "policy_tests", "policy_matching_tests",
                                           "circuit_tests", "proxy_dependency_tests", "macos",
-                                          "cli_commands_tests", "host_component_tests", "admin_api_tests", "component_tests"), "true")
+                                          "cli_commands_tests", "host_component_tests", "admin_api_tests", "http_proxy_tests", "component_tests"), "true")
         assert native_producers(selected, event) == ["policy-control", "focused-pr", "macos-pr"]
         assert not {"guest", "coord", "rust", "executor", "hyperlight"} & selected.keys()
     else:
@@ -3585,6 +3591,7 @@ def test_invalid_lock_comparison_emits_no_build_selection(history, damage):
     ("safeyolo-observations", "proxy/src/observations/Cargo.toml"),
     ("safeyolo-traffic-view", "proxy/src/traffic_view/Cargo.toml"),
     ("safeyolo-admin-api", "proxy/src/admin_api/Cargo.toml"),
+    ("safeyolo-http-proxy", "proxy/src/http_proxy/Cargo.toml"),
     ("safeyolo-cli-commands", "proxy/src/cli_commands/Cargo.toml"),
 ])
 @pytest.mark.parametrize("change", ["add-root", "remove-root", "unknown-root", "wrong-owner", "lock-only"])
@@ -3775,7 +3782,7 @@ def test_proxy_dependency_workflow_checks_select_their_actual_consumers(history,
     elif change == "unknown-topology":
         candidate["jobs"][job_key]["runs-on"] = "windows-latest"
     elif change == "native-source":
-        source = root / "proxy/src/http.rs"
+        source = root / "proxy/src/http_support.rs"
         source.parent.mkdir(parents=True)
         source.write_text("changed native source\n")
     path.write_text(yaml.dump(candidate, Dumper=WORKFLOW_DUMPER))
@@ -4099,6 +4106,8 @@ def test_general_consumer_families_still_refuse_multiline_path_records(path):
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("path,flag", [
     ("proxy/src/dispatch/content_tests.rs", "dispatch_component_tests"),
+    ("proxy/src/http_proxy/http/traffic/tests.rs", "http_proxy_tests"),
+    ("proxy/component-tests/http-proxy.rs", "http_proxy_tests"),
     ("proxy/src/traffic_view/tests.rs", "traffic_view_tests"),
     ("proxy/src/traffic_view/export/har_tests.rs", "traffic_view_tests"),
     ("proxy/src/traffic_view/filter/tests.rs", "traffic_view_tests"),
@@ -4353,13 +4362,13 @@ def test_coord_accounting_reuses_the_existing_producer(history, event, work_witn
     pytest.param(["tests/proxy_contracts/fixtures/policy_accounting/test_approval_policy.py"], False, id="approval-only"),
     (["tests/proxy_contracts/fixtures/policy_accounting/policy_accounting.md"], False),
     (["proxy/src/policy/evaluation.rs"], False),
-    (["proxy/src/http.rs"], False),
+    (["proxy/src/http_support.rs"], False),
     (["proxy/coord/src/main.rs"], False),
     (["proxy/src/desktop_present.rs"], False),
     (["proxy/src/host_lifecycle/service_process.rs"], False),
     (["docs/operator-guide.md"], False),
-    (["proxy/src/http.rs", "docs/operator-guide.md"], False),
-    (["proxy/src/agent_api/coord/work.rs", "proxy/src/http.rs"], True),
+    (["proxy/src/http_support.rs", "docs/operator-guide.md"], False),
+    (["proxy/src/agent_api/coord/work.rs", "proxy/src/http_support.rs"], True),
 ])
 def test_coord_accounting_selects_authorization_inputs_without_unrelated_rust(history, event, paths, wanted):
     root, base = history
@@ -4392,6 +4401,7 @@ def test_coord_accounting_selects_authorization_inputs_without_unrelated_rust(hi
     ("host_component_tests", "host"), ("observations_tests", "observations"),
     ("traffic_view_tests", "traffic view"),
     ("admin_api_tests", "admin API"),
+    ("http_proxy_tests", "HTTP proxy"),
 ])
 def test_added_component_test_step_selects_its_own_crate(history, event, flag, name):
     root, _ = history
@@ -4443,7 +4453,7 @@ def test_component_step_addition_preserves_mixed_scope_and_refusals(history, eve
     job["steps"].extend(added if other == "component" else [dispatch])
     if other == "production":
         (root / "proxy/src").mkdir()
-        (root / "proxy/src/http.rs").write_text("changed runtime\n")
+        (root / "proxy/src/http_support.rs").write_text("changed runtime\n")
     elif other == "setup":
         job["env"]["RUSTFLAGS"] = "--cfg changed_setup"
     elif other == "command":
@@ -4749,7 +4759,7 @@ def test_runtime_integration_inputs_select_their_owners_without_applications(his
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
-@pytest.mark.parametrize("other", ["proxy/src/http.rs", "proxy/Cargo.toml", "proxy/tests/unknown_owner.rs",
+@pytest.mark.parametrize("other", ["proxy/src/http_support.rs", "proxy/Cargo.toml", "proxy/tests/unknown_owner.rs",
                                    "proxy/tests/support/shared_approvals.rs"])
 def test_runtime_integration_mixed_and_shared_changes_keep_broad_consumers(history, event, other):
     root, base = history
@@ -4954,10 +4964,10 @@ def test_policy_runtime_module_workflow_change_keeps_its_selected_consumer(histo
             assert all(selected[flag] == "true" for flag in select_ci_checks.FULL_NATIVE_CHECKS)
         else:
             assert selected == {"runtime_private_tests": "true"}
-            changed = root / "proxy/src/http.rs"
+            changed = root / "proxy/src/http_support.rs"
             changed.parent.mkdir(parents=True)
             write_candidate(changed)
-            git(root, "add", "proxy/src/http.rs")
+            git(root, "add", "proxy/src/http_support.rs")
             git(root, "commit", "-qm", "retain the source-selected runtime build")
             assert run_native(root, base, event) == {"runtime_private_tests": "true", "rust": "true"}
     else:
@@ -5012,8 +5022,8 @@ def test_runtime_artifact_workflow_change_is_classified_before_outputs(history, 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 @pytest.mark.parametrize("path", [
-    "proxy/src/http/circuit_completion.rs",
-    "proxy/src/http/response_progress.rs",
+    "proxy/src/http_proxy/http/circuit_completion.rs",
+    "proxy/src/http_proxy/http/response_progress.rs",
 ])
 def test_http_response_progress_changes_select_proxy_library(history, event, path):
     root, base = history
@@ -5132,10 +5142,10 @@ def test_scheduled_runtime_recipe_keeps_its_consumer_and_unknown_fallback(histor
             assert all(selected[flag] == "true" for flag in select_ci_checks.FULL_NATIVE_CHECKS)
         else:
             assert selected == {"runtime_private_tests": "true"}
-            changed = root / "proxy/src/http.rs"
+            changed = root / "proxy/src/http_support.rs"
             changed.parent.mkdir(parents=True)
             write_candidate(changed)
-            git(root, "add", "proxy/src/http.rs")
+            git(root, "add", "proxy/src/http_support.rs")
             git(root, "commit", "-qm", "retain the source-selected runtime build")
             assert run_native(root, base, event) == {"runtime_private_tests": "true", "rust": "true"}
     else:
@@ -5199,7 +5209,7 @@ def test_scheduler_accounting_recipe_keeps_scoped_build_and_refusals(history, ev
 
 @pytest.mark.parametrize("path,accounting", [
     ("proxy/src/jobs/scheduled.rs", True),
-    ("proxy/src/http.rs", False),
+    ("proxy/src/http_support.rs", False),
     ("proxy/component-tests/runtime/agent_api/agent_api_trace.rs", False),
 ])
 def test_scheduler_accounting_selects_hooks_and_build_only_for_its_paths(history, path, accounting):
@@ -5428,7 +5438,7 @@ def test_ubuntu_rust_test_sharding_workflow_transition_selects_full_native_check
     ("proxy/src/host/lib.rs", True),
     ("proxy/src/host_doctor.rs", True),
     ("proxy/src/host/tests/doctor_api.rs", False),
-    ("proxy/src/http.rs", False),
+    ("proxy/src/http_support.rs", False),
     ("proxy/component-tests/audit/durability.rs", False),
 ])
 def test_cli_command_changes_select_their_component_without_unrelated_tests(history, event, path, selected):
@@ -5463,7 +5473,7 @@ def test_cli_command_changes_select_their_component_without_unrelated_tests(hist
     ("proxy/src/operator_views.rs", True),
     ("proxy/src/guest_acquisition/registry.rs", True),
     ("proxy/src/guest_acquisition/components.rs", True),
-    ("proxy/src/http.rs", False),
+    ("proxy/src/http_support.rs", False),
     ("proxy/src/cli_commands/operator_commands.rs", False),
 ])
 def test_host_changes_select_their_component_without_unrelated_rust_tests(history, event, path, selected):

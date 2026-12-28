@@ -658,7 +658,7 @@ fn percent_problem(value: &str, path: bool) -> bool {
     false
 }
 
-pub(crate) fn query_params(query: &str) -> Result<Map<String, Value>, ContractDenial> {
+pub fn query_params(query: &str) -> Result<Map<String, Value>, ContractDenial> {
     let mut parsed = Map::new();
     for item in query.split('&').filter(|item| !item.is_empty()) {
         let (key, value) = item.split_once('=').unwrap_or((item, ""));
@@ -1054,7 +1054,7 @@ pub(crate) fn check_json_shape(
     )
 }
 
-pub(crate) fn strict_json(bytes: &[u8]) -> Result<Value, Error> {
+pub fn strict_json(bytes: &[u8]) -> Result<Value, Error> {
     Ok(serde_json::from_slice::<StrictJson>(bytes)?.0)
 }
 

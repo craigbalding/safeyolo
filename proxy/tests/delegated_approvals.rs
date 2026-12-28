@@ -1,7 +1,7 @@
 //! Real native UDS/Admin/origin boundaries. These controlled run records are not
 //! proof of guest isolation or model-visible reviewer attention.
 #![cfg(target_os = "linux")]
-use safeyolo_admin_api::start_proxy;
+use safeyolo_http_proxy::start_proxy;
 use serde_json::{Value, json};
 use std::{fs, time::Duration};
 use tokio::{

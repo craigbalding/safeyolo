@@ -1,7 +1,7 @@
 //! Real native clients, canonical human approvals and saved/live policy. The
 //! controlled ingress here does not establish an installed guest journey.
 #![cfg(target_os = "linux")]
-use safeyolo_admin_api::start_proxy;
+use safeyolo_http_proxy::start_proxy;
 use safeyolo_proxy::{coord_tools::Client, policy::capabilities};
 use serde_json::{Value, json};
 use std::fs;

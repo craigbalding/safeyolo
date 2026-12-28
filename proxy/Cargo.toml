@@ -13,8 +13,8 @@ default = ["operator-output"]
 operator-output = ["dep:safeyolo-operator-output", "dep:safeyolo-cli-commands", "dep:safeyolo-host"]
 
 [workspace]
-members = ["runtime", "operator-output", "coord", "coord-client", "src/cli_commands", "src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "src/host", "src/observations", "src/traffic_view", "src/admin_api", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
-default-members = ["runtime", "operator-output", "coord", "coord-client", "src/cli_commands", "src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "src/host", "src/observations", "src/traffic_view", "src/admin_api", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
+members = ["runtime", "operator-output", "coord", "coord-client", "src/cli_commands", "src/inspection", "src/operator_cli", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "src/host", "src/observations", "src/traffic_view", "src/admin_api", "src/http_proxy", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
+default-members = ["runtime", "operator-output", "coord", "coord-client", "src/cli_commands", "src/inspection", "src/operator_cli", ".", "project", "python-json", "coord-timeline", "records", "src/audit", "src/circuits", "src/policy", "src/guest_acquisition", "src/host_boot", "src/host", "src/observations", "src/traffic_view", "src/admin_api", "src/http_proxy", "github-checks", "src/flow_store", "src/trace", "src/dispatch"]
 
 [profile.dev]
 # Keep workspace panic/test backtraces actionable without emitting full DWARF for third-party dependencies.
@@ -24,6 +24,9 @@ debug = "line-tables-only"
 debug = 0
 
 [profile.release.package.safeyolo-proxy-runtime]
+debug = "line-tables-only"
+
+[profile.release.package.safeyolo-http-proxy]
 debug = "line-tables-only"
 
 [profile.release.package.safeyolo-proxy]
@@ -38,6 +41,7 @@ safeyolo-host = { path = "src/host" }
 safeyolo-observations = { path = "src/observations" }
 safeyolo-traffic-view = { path = "src/traffic_view" }
 safeyolo-admin-api = { path = "src/admin_api" }
+safeyolo-http-proxy = { path = "src/http_proxy" }
 safeyolo-dispatch = { path = "src/dispatch" }
 safeyolo-coord-client = { path = "coord-client" }
 safeyolo-flow-store = { path = "src/flow_store" }
@@ -109,6 +113,7 @@ zeroize = "1"
 zstd = { version = "=0.14.3", default-features = false }
 
 [dependencies]
+safeyolo-http-proxy.workspace = true
 safeyolo-admin-api.workspace = true
 safeyolo-proxy-runtime.workspace = true
 safeyolo-operator-output = { workspace = true, optional = true }

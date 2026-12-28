@@ -28,6 +28,18 @@ struct EndpointDocument {
     execution_boundary: ExecutionBoundary,
 }
 
+impl DockerEndpoint {
+    pub fn uri(&self) -> &Uri {
+        &self.uri
+    }
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+}
+
 impl TryFrom<EndpointDocument> for DockerEndpoint {
     type Error = Error;
 
@@ -81,7 +93,7 @@ impl DockerEndpoint {
 /// Keep version and operation selection explicit. These are the ordinary
 /// standalone Engine operations used by the documented CLI/Compose workflow.
 /// The capability and all applicable request constraints still run afterward.
-pub(crate) fn supported_request(method: &str, target: &str) -> bool {
+pub fn supported_request(method: &str, target: &str) -> bool {
     let path = target.split('?').next().unwrap_or_default();
     if ["/_ping", "/version"].contains(&path) {
         return method == "GET" || (method == "HEAD" && path == "/_ping");
@@ -124,7 +136,7 @@ pub(crate) fn supported_request(method: &str, target: &str) -> bool {
     }
 }
 
-pub(crate) fn stream_request(method: &str, target: &str) -> bool {
+pub fn stream_request(method: &str, target: &str) -> bool {
     if method != "POST" {
         return false;
     }

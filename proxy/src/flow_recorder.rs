@@ -15,12 +15,14 @@ use serde_json::{Value, json};
 use crate::{
     circuits::CircuitValue,
     flow_store::{ErrorKind, FlowStore},
-    flow_writer::{FlowWriter, QueuedRecord},
+    flow_writer::FlowWriter,
     http_content::ContentError,
     policy::Policy,
 };
 
-pub(crate) struct FlowRecorder {
+pub use crate::flow_writer::QueuedRecord;
+
+pub struct FlowRecorder {
     enabled: AtomicBool,
     store: Option<Arc<FlowStore>>,
     writer: Option<FlowWriter>,
@@ -32,7 +34,7 @@ pub(crate) struct FlowRecorder {
 impl FlowRecorder {
     /// Read settings once. Reload changes admission but keeps this store and
     /// writer, including the case where recording was disabled at startup.
-    pub(crate) fn start(
+    pub fn start(
         enabled: bool,
         path: &Path,
         policy: Option<&Policy>,
@@ -85,14 +87,14 @@ impl FlowRecorder {
         self.enabled.store(enabled, Ordering::Relaxed);
     }
 
-    pub(crate) fn store(&self) -> Option<&Arc<FlowStore>> {
+    pub fn store(&self) -> Option<&Arc<FlowStore>> {
         self.store.as_ref()
     }
 
     /// The exchange owner invokes this once at its actual terminal boundary.
     /// None means that no applied context/trusted owner existed at that moment.
     /// Build failures and queue drops retain the source's separate counters.
-    pub(crate) fn record(
+    pub fn record(
         &self,
         build: impl FnOnce(&FlowStore) -> Result<Option<QueuedRecord>, ContentError>,
     ) {
@@ -128,7 +130,7 @@ impl FlowRecorder {
         }
     }
 
-    pub(crate) fn stats(&self) -> Value {
+    pub fn stats(&self) -> Value {
         let mut stats = json!({
             "recorded": self.recorded.load(Ordering::Relaxed),
             "errors": self.errors.load(Ordering::Relaxed),
@@ -156,7 +158,7 @@ impl FlowRecorder {
         report
     }
 
-    pub(crate) fn shutdown(&self) -> bool {
+    pub fn shutdown(&self) -> bool {
         self.writer
             .as_ref()
             .is_none_or(|writer| writer.shutdown(Duration::from_secs(5)))

@@ -575,7 +575,7 @@ symbols = [
   "proxy/src/host_commands.rs::restore_attachments",
   "proxy/src/host_lifecycle.rs::sync_agent_listeners",
   "proxy/src/lib.rs::accept_agents",
-  "proxy/src/http.rs::serve_request",
+  "proxy/src/http_proxy/http/mod.rs::serve_http_request",
 ]
 
 [[decisions]]
@@ -593,9 +593,9 @@ symbols = [
   "proxy/src/network_guard.rs::evaluate_policy",
   "proxy/src/admin_shield.rs::blocks_host",
   "proxy/src/admin_shield.rs::blocks_address",
-  "proxy/src/http.rs::decide",
-  "proxy/src/http.rs::open_egress_for_flow",
-  "proxy/src/http.rs::resolve_and_connect_egress",
+  "proxy/src/http_proxy/http/mod.rs::decide",
+  "proxy/src/http_proxy/http/mod.rs::open_egress_for_flow",
+  "proxy/src/http_proxy/http/mod.rs::resolve_and_connect_egress",
   "proxy/src/test_context.rs::select_context",
 ]
 
@@ -634,7 +634,7 @@ symbols = [
   "proxy/src/credential_guard.rs::evaluate",
   "proxy/src/services.rs::select",
   "proxy/src/grants.rs::check_grant",
-  "proxy/src/http.rs::execute_refresh",
+  "proxy/src/http_proxy/http/mod.rs::execute_refresh",
 ]
 
 [[decisions]]
@@ -670,7 +670,7 @@ symbols = [
   "proxy/src/admin_support.rs::authenticate",
   "proxy/src/admin_api/api.rs::respond_with_context",
   "proxy/src/agent_api.rs::authenticate",
-  "proxy/src/http.rs::local_agent_api",
+  "proxy/src/http_proxy/http/mod.rs::local_agent_api",
   "proxy/src/flow_store/lib.rs::record",
   "proxy/src/agent_api/flows.rs::execute",
   "proxy/src/agent_api/flows.rs::owned",
@@ -705,10 +705,10 @@ effects = "DNS lookup, direct or parent TCP connection, authorized provider stre
 failure = "No direct fallback from a failed parent or provider stream; opaque tunnels and passthrough have explicit inspection limits but retain network admission."
 tests = ["proxy/tests/transport.rs", "proxy/tests/websocket.rs", "tests/proxy_contracts/test_tunnel_contract.py", "tests/proxy_contracts/test_request_headers.py", "tests/blackbox/installed_workloads.py", "tests/blackbox/installed_access.py", "tests/blackbox/installed_lifecycle.py", "tests/blackbox/installed_state_transition.py"]
 symbols = [
-  "proxy/src/http.rs::forward",
-  "proxy/src/http.rs::open_outbound",
-  "proxy/src/http.rs::enforce_response_decision",
-  "proxy/src/http.rs::serve_tunnel_http",
+  "proxy/src/http_proxy/http/mod.rs::forward",
+  "proxy/src/http_proxy/http/mod.rs::open_outbound",
+  "proxy/src/http_proxy/http/mod.rs::enforce_response_decision",
+  "proxy/src/http_proxy/http/mod.rs::serve_tunnel_http",
   "proxy/src/tunnels.rs::classify",
   "proxy/src/tunnels.rs::relay",
 ]

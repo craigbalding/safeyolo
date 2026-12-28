@@ -38,13 +38,13 @@ pub(crate) fn state_path(config: &crate::Config) -> Option<&Path> {
 
 /// A source hook or synchronous audit submission exception stops later
 /// production children. Diagnostic and worker sink failures remain separate.
-pub(crate) enum ResponseOutcome {
+pub enum ResponseOutcome {
     Complete { evidence_failed: bool },
     Exception { evidence_failed: bool },
 }
 
 impl ResponseOutcome {
-    pub(crate) fn evidence_failed(&self) -> bool {
+    pub fn evidence_failed(&self) -> bool {
         match self {
             Self::Complete { evidence_failed } | Self::Exception { evidence_failed } => {
                 *evidence_failed
@@ -55,7 +55,7 @@ impl ResponseOutcome {
 
 /// An upstream parser completed, or a local probe response was constructed.
 /// Resolve current configuration independently of the admission snapshot.
-pub(crate) fn completed_response(
+pub fn completed_response(
     state: &RuntimeState,
     identity: &ConnectionIdentity,
     request_id: &str,
@@ -75,7 +75,7 @@ pub(crate) fn completed_response(
     )
 }
 
-pub(crate) fn local_blocked_response(
+pub fn local_blocked_response(
     state: &RuntimeState,
     host: &str,
     trace: Option<&Arc<RequestTrace>>,
@@ -152,10 +152,7 @@ fn response_operation(
 
 /// Observe a reached nonblocked request decision without querying state again.
 /// A blocked core decision is incomplete until the caller constructs its reply.
-pub(crate) fn trace_request_decision(
-    trace: Option<&TraceHook>,
-    decision: &circuits::RequestDecision,
-) {
+pub fn trace_request_decision(trace: Option<&TraceHook>, decision: &circuits::RequestDecision) {
     use circuits::{RequestDecision, State};
     let Some(trace) = trace else { return };
     match decision {
@@ -179,7 +176,7 @@ pub(crate) fn trace_request_decision(
 }
 
 /// Call only after the canonical denial audit and response construction succeed.
-pub(crate) fn trace_request_blocked(trace: Option<&TraceHook>) {
+pub fn trace_request_blocked(trace: Option<&TraceHook>) {
     if let Some(trace) = trace {
         trace.evaluated("blocked", Some(serde_json::json!({"status":503}).into()));
     }
@@ -215,7 +212,7 @@ fn trace_response_decision(
 }
 
 /// Typed operation categories only; diagnostic text is never a class oracle.
-pub(crate) fn trace_error(trace: Option<&TraceHook>, error: &circuits::Error) {
+pub fn trace_error(trace: Option<&TraceHook>, error: &circuits::Error) {
     if let Some(trace) = trace {
         let reason = match error.kind() {
             circuits::ErrorKind::Type => "TypeError",
@@ -230,7 +227,7 @@ pub(crate) fn trace_error(trace: Option<&TraceHook>, error: &circuits::Error) {
 }
 
 /// Canonical denial submission has the same concrete writer error boundary.
-pub(crate) fn trace_audit_error(trace: Option<&TraceHook>, kind: crate::audit::ErrorKind) {
+pub fn trace_audit_error(trace: Option<&TraceHook>, kind: crate::audit::ErrorKind) {
     if let Some(trace) = trace {
         trace.error(audit_error_reason(kind));
     }
@@ -308,7 +305,7 @@ fn save_current(state: &RuntimeState) {
 
 /// The failure-count wording is Python str(), including persisted nonnumeric
 /// fields. Traverse containers explicitly and reuse the API's scalar repr.
-pub(crate) fn count_text(value: &circuits::CircuitValue) -> Result<String, Error> {
+pub fn count_text(value: &circuits::CircuitValue) -> Result<String, Error> {
     use circuits::CircuitValue as C;
     use serde_json::Value as J;
     enum Part<'a> {

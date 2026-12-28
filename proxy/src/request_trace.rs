@@ -20,7 +20,7 @@ use crate::{
     trace::{Step, TraceStore},
 };
 
-pub(crate) struct RequestTrace {
+pub struct RequestTrace {
     store: Arc<TraceStore>,
     enabled: AtomicBool,
     reached: AtomicU8,
@@ -35,7 +35,7 @@ pub(crate) struct RequestTrace {
 impl RequestTrace {
     /// Construction is inert. The reached request-header hygiene operation
     /// activates this observation only after consuming the actual opt-in.
-    pub(crate) fn new(
+    pub fn new(
         store: Arc<TraceStore>,
         identity: &ConnectionIdentity,
         request_id: &str,
@@ -58,17 +58,13 @@ impl RequestTrace {
         }
     }
 
-    pub(crate) fn enable(&self, requested: bool) {
+    pub fn enable(&self, requested: bool) {
         if requested {
             self.enabled.store(true, Ordering::Release);
         }
     }
 
-    pub(crate) fn hook(
-        self: &Arc<Self>,
-        addon: &'static str,
-        hook: &'static str,
-    ) -> Option<TraceHook> {
+    pub fn hook(self: &Arc<Self>, addon: &'static str, hook: &'static str) -> Option<TraceHook> {
         self.enabled.load(Ordering::Acquire).then(|| {
             if hook == "request"
                 && let Some(index) = crate::trace::REQUEST_CONTROLS
@@ -88,7 +84,7 @@ impl RequestTrace {
 
     /// The HTTP owner calls this only for an actual local response. Reached
     /// hooks keep their own outcomes; later controls did not execute.
-    pub(crate) fn prior_response(self: &Arc<Self>, responder: Option<&str>) {
+    pub fn prior_response(self: &Arc<Self>, responder: Option<&str>) {
         if !self.enabled.load(Ordering::Acquire) {
             return;
         }
@@ -111,7 +107,7 @@ impl RequestTrace {
 
 /// A timer for a concrete reached hook. Drop emits nothing: callers know which
 /// decision, exception or skipped operation actually occurred.
-pub(crate) struct TraceHook {
+pub struct TraceHook {
     request: Arc<RequestTrace>,
     addon: &'static str,
     hook: &'static str,
@@ -119,24 +115,24 @@ pub(crate) struct TraceHook {
 }
 
 impl TraceHook {
-    pub(crate) fn evaluated(&self, outcome: &str, details: Option<CircuitValue>) {
+    pub fn evaluated(&self, outcome: &str, details: Option<CircuitValue>) {
         self.append("evaluated", Some(outcome), None, details, true);
     }
 
-    pub(crate) fn bypassed(&self, reason: &str) {
+    pub fn bypassed(&self, reason: &str) {
         // The source bypass helper does not read its decorator's timer.
         self.append("bypassed", None, Some(reason), None, false);
     }
 
-    pub(crate) fn error(&self, reason: &str) {
+    pub fn error(&self, reason: &str) {
         self.append("error", None, Some(reason), None, true);
     }
 
-    pub(crate) fn not_loaded(&self) {
+    pub fn not_loaded(&self) {
         self.append("not_loaded", None, None, None, false);
     }
 
-    pub(crate) fn untimed_error(&self, reason: &str, details: Option<CircuitValue>) {
+    pub fn untimed_error(&self, reason: &str, details: Option<CircuitValue>) {
         self.append("error", None, Some(reason), details, false);
     }
 

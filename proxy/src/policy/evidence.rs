@@ -45,12 +45,7 @@ pub(crate) fn validate_reads(value: Option<&Value>) -> Result<()> {
 }
 
 impl Policy {
-    pub(crate) fn network_approval(
-        &self,
-        agent: Option<&str>,
-        host: &str,
-        port: u16,
-    ) -> Option<&str> {
+    pub fn network_approval(&self, agent: Option<&str>, host: &str, port: u16) -> Option<&str> {
         let scope = crate::approvals::NetworkScope::new(host, agent, Some(port)).ok()?;
         let entry = &self.native.as_ref()?.authored["agents"][agent?]["hosts"][scope.destination()];
         (entry["egress"] == "allow")

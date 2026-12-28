@@ -313,7 +313,7 @@ def test_proxy_drift_scope_reads_only_trusted_code_and_exact_checkout_trees(hist
 
 @pytest.mark.parametrize("rel_path,expected_skip", [
     ("tests/proxy_contracts/test_doctor_cli.py", "true"),
-    ("proxy/src/http.rs", "false"),
+    ("proxy/src/http_support.rs", "false"),
     ("proxy/data/inspection/unicode.json", "false"),
     ("tools/acceptance/uv.lock", "false"),
     ("tools/assurance/accepted.json", "false"),
@@ -365,7 +365,7 @@ def test_proxy_drift_scope_fails_closed_on_symlinks_deletions_and_trusted_lag(hi
         dest = root / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / rel, dest)
-    proxy_file = root / "proxy/src/http.rs"
+    proxy_file = root / "proxy/src/http_support.rs"
     proxy_file.parent.mkdir(parents=True, exist_ok=True)
     proxy_file.write_text("// baseline v0\n")
     git(root, "add", ".")
@@ -374,7 +374,7 @@ def test_proxy_drift_scope_fails_closed_on_symlinks_deletions_and_trusted_lag(hi
 
     trusted_sha = base
     if case == "lagging-base-revert":
-        # master advances with a security fix in proxy/src/http.rs (T1), while PR base lags at T0.
+        # master advances with a security fix in proxy/src/http_support.rs (T1), while PR base lags at T0.
         proxy_file.write_text("// security fix v1\n")
         git(root, "add", ".")
         git(root, "commit", "-qm", "master security fix t1")
@@ -387,7 +387,7 @@ def test_proxy_drift_scope_fails_closed_on_symlinks_deletions_and_trusted_lag(hi
     elif case == "symlink-outside-scope":
         link = root / "tests/proxy_contracts/link.py"
         link.parent.mkdir(parents=True, exist_ok=True)
-        link.symlink_to("../../proxy/src/http.rs")
+        link.symlink_to("../../proxy/src/http_support.rs")
     else:
         proxy_file.unlink()
 

@@ -57,7 +57,9 @@ def assert_no_refill(started):
 def test_agent_api_budgets_empty_schema_is_shared(proxy_backend, tmp_path):
     with origin_server() as parent:
         with policy_proxy(proxy_backend, tmp_path / proxy_backend, "", agent_api=True,
-                          parent_proxy=f"http://127.0.0.1:{parent.server_address[1]}") as proxy:
+                          parent_proxy=f"http://127.0.0.1:{parent.server_address[1]}",
+                              audit_log_request_start=True,
+                          ) as proxy:
             for agent in ("alice", "bob"):
                 read_budgets(proxy, parent, EMPTY, agent=agent)
             assert parent.accepts == 0 and parent.requests == []
@@ -76,7 +78,9 @@ def test_agent_api_budgets_reuses_local_auth_and_method_checks(proxy_backend, tm
 def test_agent_api_budgets_preview_and_denial_do_not_charge(proxy_backend, tmp_path):
     with origin_server() as parent:
         with policy_proxy(proxy_backend, tmp_path / proxy_backend, BUDGET_POLICY, agent_api=True,
-                          parent_proxy=f"http://127.0.0.1:{parent.server_address[1]}") as proxy:
+                          parent_proxy=f"http://127.0.0.1:{parent.server_address[1]}",
+                              audit_log_request_start=True,
+                          ) as proxy:
             started = time.monotonic()
             for agent in ("alice", "bob"):
                 for host, effect in (("alpha.invalid", "allow"), ("denied.invalid", "deny")):
@@ -118,7 +122,9 @@ def test_agent_api_budgets_retained_counter_uses_last_valid_rule(proxy_backend, 
               if hidden_rule == "agent-scoped" else visible_allow.replace("condition = {}\n", ""))
     with origin_server() as parent:
         with policy_proxy(proxy_backend, directory, BUDGET_POLICY, agent_api=True,
-                          parent_proxy=f"http://127.0.0.1:{parent.server_address[1]}") as proxy:
+                          parent_proxy=f"http://127.0.0.1:{parent.server_address[1]}",
+                              audit_log_request_start=True,
+                          ) as proxy:
             started = time.monotonic()
             result = send_request(proxy.paths["alice"], "http://alpha.invalid/retain-metadata")
             assert result[0] == 200 and result[2] == b"hello"
@@ -160,7 +166,9 @@ budget = 1
     }
     with origin_server() as parent:
         with policy_proxy(proxy_backend, tmp_path / proxy_backend, policy, agent_api=True,
-                          parent_proxy=f"http://127.0.0.1:{parent.server_address[1]}") as proxy:
+                          parent_proxy=f"http://127.0.0.1:{parent.server_address[1]}",
+                              audit_log_request_start=True,
+                          ) as proxy:
             started = time.monotonic()
             for agent, host in (("alice", "zeta.invalid"), ("bob", "alpha.invalid")):
                 result = send_request(proxy.paths[agent], f"http://{host}/ordered-metadata")
@@ -182,7 +190,9 @@ observed = 2001-02-03
 '''
     with origin_server() as parent:
         with policy_proxy(proxy_backend, directory, BUDGET_POLICY, agent_api=True,
-                          parent_proxy=f"http://127.0.0.1:{parent.server_address[1]}") as proxy:
+                          parent_proxy=f"http://127.0.0.1:{parent.server_address[1]}",
+                              audit_log_request_start=True,
+                          ) as proxy:
             started = time.monotonic()
             result = send_request(proxy.paths["alice"], "http://alpha.invalid/temporal-metadata")
             assert result[0] == 200 and result[2] == b"hello"

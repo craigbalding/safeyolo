@@ -20,7 +20,7 @@ use super::{CredentialGuard, Error, Options, Outcome, Pdp, Request, Result};
 pub const CREDENTIAL_TYPE: &str = "codex_subscription";
 pub const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 pub const TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
-pub(crate) const RESPONSE_LIMIT: usize = 64 * 1024;
+pub const RESPONSE_LIMIT: usize = 64 * 1024;
 
 // HTTP Bearer syntax alone grants no authority. The host import or verified
 // issuer exchange must independently bind the exact credential.
@@ -88,13 +88,13 @@ impl Drop for LoginTokens {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Refresh {
+pub struct Refresh {
     grant_type: String,
     client_id: String,
     refresh_token: String,
 }
 impl Refresh {
-    pub(crate) fn parse(headers: &HeaderMap, body: &[u8]) -> Option<Self> {
+    pub fn parse(headers: &HeaderMap, body: &[u8]) -> Option<Self> {
         if body.len() > RESPONSE_LIMIT || !Self::json_headers(headers) {
             return None;
         }
@@ -119,7 +119,7 @@ impl Drop for Refresh {
     }
 }
 
-pub(crate) fn refresh_endpoint(scheme: &str, host: &str, port: u16, path: &str) -> bool {
+pub fn refresh_endpoint(scheme: &str, host: &str, port: u16, path: &str) -> bool {
     scheme == "https" && host == "auth.openai.com" && port == 443 && path == "/oauth/token"
 }
 
@@ -151,7 +151,7 @@ fn access_path(method: &str, path: &str) -> bool {
     )
 }
 
-pub(crate) fn mcp_endpoint(scheme: &str, host: &str, port: u16, method: &str, path: &str) -> bool {
+pub fn mcp_endpoint(scheme: &str, host: &str, port: u16, method: &str, path: &str) -> bool {
     scheme == "https"
         && host == "chatgpt.com"
         && port == 443
@@ -162,7 +162,7 @@ pub(crate) fn mcp_endpoint(scheme: &str, host: &str, port: u16, method: &str, pa
 /// Recognize only MCP startup and tool discovery, never application tool calls.
 /// A batch, duplicate field, encoded body or incomplete body retains ordinary
 /// credential handling. Borrow parameters so their contents are not copied.
-pub(crate) fn mcp_bootstrap(headers: &HeaderMap, body: &[u8]) -> bool {
+pub fn mcp_bootstrap(headers: &HeaderMap, body: &[u8]) -> bool {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Message<'a> {
@@ -193,7 +193,7 @@ pub(crate) fn mcp_bootstrap(headers: &HeaderMap, body: &[u8]) -> bool {
         }
 }
 
-pub(crate) struct Exchange {
+pub struct Exchange {
     snapshot: CredentialSnapshot,
     authorization: CodexAuthorization,
 }
@@ -204,7 +204,7 @@ impl CredentialGuard {
         self
     }
 
-    pub(crate) fn with_codex_mcp_bootstrap(mut self, mcp_bootstrap: bool) -> Self {
+    pub fn with_codex_mcp_bootstrap(mut self, mcp_bootstrap: bool) -> Self {
         self.codex_mcp_bootstrap = mcp_bootstrap;
         self
     }
@@ -312,7 +312,7 @@ impl CredentialGuard {
             .is_some())
     }
 
-    pub(crate) fn enforce_codex_refresh(
+    pub fn enforce_codex_refresh(
         &self,
         pdp: Pdp<'_>,
         request: Request<'_>,
@@ -343,7 +343,7 @@ impl CredentialGuard {
         Ok(outcome)
     }
 
-    pub(crate) fn codex_exchange(
+    pub fn codex_exchange(
         &self,
         policy: &Policy,
         identity: Identity<'_>,
@@ -373,7 +373,7 @@ impl CredentialGuard {
             }))
     }
 
-    pub(crate) fn observe_codex_response(
+    pub fn observe_codex_response(
         &self,
         exchange: Exchange,
         policy: &Policy,

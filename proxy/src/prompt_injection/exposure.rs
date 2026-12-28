@@ -20,7 +20,7 @@ const MIN_FINGERPRINTS: usize = 8;
 const MIN_MATCHES: usize = 4;
 const SHINGLE_WORDS: usize = 5;
 
-pub(crate) fn is_claude_messages(
+pub fn is_claude_messages(
     selected: &CredentialSelection,
     agent: Option<&str>,
     scheme: &str,
@@ -45,7 +45,7 @@ struct Source {
 }
 
 #[derive(Default)]
-pub(crate) struct Exposure {
+pub struct Exposure {
     sources: Mutex<VecDeque<Source>>,
 }
 

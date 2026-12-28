@@ -1,4 +1,4 @@
-use safeyolo_admin_api::start_proxy;
+use safeyolo_http_proxy::start_proxy;
 use safeyolo_proxy::{
     AgentListener, Config,
     credentials::{Credential, Secret, Vault},

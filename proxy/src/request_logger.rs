@@ -358,10 +358,7 @@ fn emit(writer: &Writer, event: Event) -> Result<(), Error> {
 }
 
 /// A pre-egress record cannot claim a decoded size for an unread body.
-pub(crate) fn request_start_event(
-    exchange: &Exchange,
-    request: &Request<'_>,
-) -> Result<Event, Error> {
+pub fn request_start_event(exchange: &Exchange, request: &Request<'_>) -> Result<Event, Error> {
     let parsed = request.parsed?;
     let mut event = event(
         exchange,

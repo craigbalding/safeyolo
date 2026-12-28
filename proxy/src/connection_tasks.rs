@@ -15,13 +15,13 @@ use tokio::{
     task::{AbortHandle, JoinSet},
 };
 
-pub(crate) struct ConnectionTasks {
+pub struct ConnectionTasks {
     inner: Mutex<Inner>,
-    pub(crate) stop: watch::Receiver<bool>,
+    pub stop: watch::Receiver<bool>,
     cancellation: watch::Sender<bool>,
-    pub(crate) cancellation_receiver: watch::Receiver<bool>,
-    pub(crate) ingress: OnceLock<crate::connection_events::Connection>,
-    pub(crate) publication_transport: OnceLock<Arc<safeyolo_github_checks::transport::Transport>>,
+    pub cancellation_receiver: watch::Receiver<bool>,
+    pub ingress: OnceLock<crate::connection_events::Connection>,
+    pub publication_transport: OnceLock<Arc<safeyolo_github_checks::transport::Transport>>,
 }
 struct Inner {
     tasks: JoinSet<()>,
@@ -30,12 +30,12 @@ struct Inner {
 
 /// A concrete result/abort handle; the actual task stays in the connection set.
 /// Dropping a body or relay owner requests cancellation without detaching work.
-pub(crate) struct Task<T> {
+pub struct Task<T> {
     result: oneshot::Receiver<T>,
     abort: AbortHandle,
 }
 impl<T> Task<T> {
-    pub(crate) fn abort(&self) {
+    pub fn abort(&self) {
         self.abort.abort();
     }
 }
@@ -52,7 +52,7 @@ impl<T> Drop for Task<T> {
 }
 
 impl ConnectionTasks {
-    pub(crate) fn new(stop: watch::Receiver<bool>) -> Arc<Self> {
+    pub fn new(stop: watch::Receiver<bool>) -> Arc<Self> {
         let (cancellation, cancellation_receiver) = watch::channel(false);
         Arc::new(Self {
             inner: Mutex::new(Inner {
@@ -70,7 +70,7 @@ impl ConnectionTasks {
     pub(crate) fn cancellation_sender(&self) -> watch::Sender<bool> {
         self.cancellation.clone()
     }
-    pub(crate) fn spawn(&self, future: impl Future<Output = ()> + Send + 'static) -> AbortHandle {
+    pub fn spawn(&self, future: impl Future<Output = ()> + Send + 'static) -> AbortHandle {
         let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
         let closing = inner.closing;
         let task = inner.tasks.spawn(async move {
@@ -85,7 +85,7 @@ impl ConnectionTasks {
         }
         task
     }
-    pub(crate) fn spawn_upgrade(
+    pub fn spawn_upgrade(
         self: &Arc<Self>,
         future: impl Future<Output = Result<(), crate::Error>> + Send + 'static,
     ) {
@@ -96,7 +96,7 @@ impl ConnectionTasks {
             }
         });
     }
-    pub(crate) fn spawn_result<T: Send + 'static>(
+    pub fn spawn_result<T: Send + 'static>(
         &self,
         future: impl Future<Output = T> + Send + 'static,
     ) -> Task<T> {
@@ -107,7 +107,7 @@ impl ConnectionTasks {
         });
         Task { result, abort }
     }
-    pub(crate) fn spawn_blocking<T: Send + 'static>(
+    pub fn spawn_blocking<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> T + Send + 'static,
     ) -> Task<T> {
@@ -127,7 +127,7 @@ impl ConnectionTasks {
         }
         Task { result, abort }
     }
-    pub(crate) fn abort_all(&self) {
+    pub fn abort_all(&self) {
         let mut inner = self.inner.lock().unwrap_or_else(|error| error.into_inner());
         inner.closing = true;
         inner.tasks.abort_all();
@@ -145,7 +145,7 @@ impl ConnectionTasks {
     /// The caller retains the client lifetime outside this supervisor. A main
     /// driver panic/error cancels descendants; an ordinary 101/CONNECT driver
     /// completion leaves adopted streams alive. Only this method joins tasks.
-    pub(crate) async fn run(
+    pub async fn run(
         self: &Arc<Self>,
         main: impl Future<Output = Result<(), crate::Error>> + Send + 'static,
         cancel_on_stop: bool,
@@ -207,7 +207,7 @@ impl Drop for FailedUpgrade {
 
 /// Hyper's H2 service/body jobs use the same owner as explicit HTTP drivers.
 #[derive(Clone)]
-pub(crate) struct Executor(pub(crate) Arc<ConnectionTasks>);
+pub struct Executor(pub Arc<ConnectionTasks>);
 impl<F> hyper::rt::Executor<F> for Executor
 where
     F: Future + Send + 'static,

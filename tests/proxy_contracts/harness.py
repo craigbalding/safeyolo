@@ -146,7 +146,7 @@ def launch_proxy(backend, directory, policy_text, *, parent_proxy=None, parent_p
                  parent_proxy_hosts=None, tls=False, upstream_ca=None,
                  target_ip_mappings=None,
                  ignore_hosts=(), eager_connect=False, inspection=None, native_policy=False,
-                 audit_passthrough=False,
+                 audit_passthrough=False, audit_log_request_start=None,
                  network_guard_enabled=None, network_guard_block=None, network_guard_homoglyph=None,
                  agent_api=False, agent_api_token=b"fixture-agent-api-token-one", policy_format="toml",
                  admin_port=None, admin_api_token_file=None,
@@ -200,7 +200,8 @@ def launch_proxy(backend, directory, policy_text, *, parent_proxy=None, parent_p
         for name, value in (("network_guard_enabled", network_guard_enabled),
                             ("network_guard_block", network_guard_block),
                             ("network_guard_homoglyph", network_guard_homoglyph),
-                            ("test_context_block", test_context_block)):
+                            ("test_context_block", test_context_block),
+                            ("audit_log_request_start", audit_log_request_start)):
             if value is not None:
                 config[name] = value
         if upstream_ca:

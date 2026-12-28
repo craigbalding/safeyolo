@@ -1,7 +1,7 @@
 //! The accepted owned model-binding setup, exercised through the actual CLI.
 
 use super::*;
-use safeyolo_admin_api::start_proxy;
+use safeyolo_http_proxy::start_proxy;
 use safeyolo_proxy::credentials::{Credential, Secret, Vault};
 use std::sync::Arc;
 use tokio::io::AsyncRead;
