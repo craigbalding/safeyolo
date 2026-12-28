@@ -1,12 +1,12 @@
 //! Human paths for the current native TLS settings.
 
-use crate::{Error, native_config, operator_output as out};
 use base64::Engine;
 use rustls::pki_types::pem::PemObject;
+use safeyolo_proxy::{Error, native_config, operator_output as out};
 use serde_json::json;
 use std::{fs, io::Write, path::Path};
 
-pub const HELP: &str = crate::cli_spec::usage::TLS;
+pub const HELP: &str = safeyolo_proxy::cli_spec::usage::TLS;
 
 pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
     if arguments.is_empty() || arguments.iter().any(|arg| arg == "--help") {
@@ -20,12 +20,14 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             .skip(1)
             .find(|option| option.as_str() != "--pem")
     {
-        return Err(crate::cli_spec::UsageError(crate::cli_spec::template(
-            "errors",
-            "option",
-            &[("command", "tls ca"), ("option", option)],
-        ))
-        .into());
+        return Err(
+            safeyolo_proxy::cli_spec::UsageError(safeyolo_proxy::cli_spec::template(
+                "errors",
+                "option",
+                &[("command", "tls ca"), ("option", option)],
+            ))
+            .into(),
+        );
     }
     let read = native_config::read(config)?;
     match arguments.as_slice() {
@@ -34,7 +36,7 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
                 .tls_ca_file
                 .as_deref()
                 .ok_or("this instance has no TLS CA selected")?;
-            let ca = crate::tls::CertificateAuthority::load(path)?;
+            let ca = safeyolo_proxy::tls::CertificateAuthority::load(path)?;
             let bytes = ca.certificate().as_ref();
             if arguments.get(1).is_some_and(|arg| arg == "--pem") {
                 // The selected signing file also contains its private key.
@@ -48,7 +50,7 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
                 }
                 writeln!(output, "-----END CERTIFICATE-----")?;
             } else if arguments.len() != 1 {
-                return Err(crate::cli_spec::usage::TLS_CA.into());
+                return Err(safeyolo_proxy::cli_spec::usage::TLS_CA.into());
             } else {
                 let sha = ring::digest::digest(&ring::digest::SHA256, bytes);
                 let sha: String = sha
@@ -62,7 +64,7 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
                 } else {
                     println!(
                         "{}",
-                        crate::cli_spec::template("tls", "ca", &[("digest", &sha)])
+                        safeyolo_proxy::cli_spec::template("tls", "ca", &[("digest", &sha)])
                     );
                 }
             }
@@ -76,13 +78,13 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
                 println!(
                     "{}",
                     if let Some(path) = value["upstream_ca_file"].as_str() {
-                        crate::cli_spec::template(
+                        safeyolo_proxy::cli_spec::template(
                             "tls",
                             "upstream",
                             &[("path", &out::path(Path::new(path)))],
                         )
                     } else {
-                        crate::cli_spec::template("tls", "upstream_none", &[])
+                        safeyolo_proxy::cli_spec::template("tls", "upstream_none", &[])
                     }
                 );
             }
@@ -92,7 +94,10 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             if out::json_requested() {
                 out::json(&json!({"hosts":read.ignore_hosts,"scope":"saved configuration"}))?;
             } else if read.ignore_hosts.is_empty() {
-                println!("{}", crate::cli_spec::template("tls", "empty", &[]));
+                println!(
+                    "{}",
+                    safeyolo_proxy::cli_spec::template("tls", "empty", &[])
+                );
             } else {
                 let mut hosts = read.ignore_hosts;
                 hosts.sort();
@@ -113,7 +118,8 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
         .ok_or("configuration has no directory")?
         .join("data/native-listeners.lock");
     let _lock =
-        tokio::task::spawn_blocking(move || crate::host_platform::lock_host_state(&lock)).await??;
+        tokio::task::spawn_blocking(move || safeyolo_proxy::host_platform::lock_host_state(&lock))
+            .await??;
     let mut document: toml_edit::DocumentMut = fs::read_to_string(config)?.parse()?;
     match arguments.as_slice() {
         [kind, input] if kind == "upstream" => {
@@ -140,7 +146,7 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
         {
             let mut hosts = native_config::read(config)?.ignore_hosts;
             let normalized =
-                crate::tunnels::Passthrough::normalize_hosts(std::slice::from_ref(host))?;
+                safeyolo_proxy::tunnels::Passthrough::normalize_hosts(std::slice::from_ref(host))?;
             hosts.retain(|host| !normalized.contains(host));
             if action == "add" {
                 hosts.extend(normalized);
@@ -151,7 +157,7 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             }
             document["ignore_hosts"] = toml_edit::value(array);
         }
-        _ => return Err(crate::cli_spec::usage::TLS.into()),
+        _ => return Err(safeyolo_proxy::cli_spec::usage::TLS.into()),
     }
     let parent = config.parent().ok_or("configuration has no directory")?;
     let mut temporary = tempfile::Builder::new()
@@ -171,11 +177,11 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
         match arguments.as_slice() {
             [kind, path] if kind == "upstream" && path == "--clear" => println!(
                 "{}",
-                crate::cli_spec::template("tls", "upstream_cleared", &[])
+                safeyolo_proxy::cli_spec::template("tls", "upstream_cleared", &[])
             ),
             [kind, _] if kind == "upstream" => println!(
                 "{}",
-                crate::cli_spec::template(
+                safeyolo_proxy::cli_spec::template(
                     "tls",
                     "upstream_saved",
                     &[(
@@ -190,7 +196,7 @@ pub async fn run(config: &Path, arguments: &[String]) -> Result<(), Error> {
             ),
             [_, action, host] => println!(
                 "{}",
-                crate::cli_spec::template(
+                safeyolo_proxy::cli_spec::template(
                     "tls",
                     if action == "add" {
                         "passthrough_saved"

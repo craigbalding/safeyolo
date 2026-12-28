@@ -1,6 +1,7 @@
 //! Controlled native TCP/UDS callers prove shared operations. Guest-origin and
 //! isolation observations belong to installed_shared_approvals.py on systrap.
 
+use safeyolo_admin_api::start_proxy;
 use safeyolo_proxy::{Config, Proxy};
 use serde_json::{Value, json};
 use std::{fs, io, sync::Arc, time::Duration};
@@ -248,7 +249,7 @@ impl Fixture {
         if installed_settings {
             config.native_settings = Some(Default::default());
         }
-        let proxy = Proxy::start(config.clone()).await.unwrap();
+        let proxy = start_proxy(config.clone()).await.unwrap();
         let ready: Value =
             serde_json::from_slice(&fs::read(root.path().join("ready.json")).unwrap()).unwrap();
         let admin = ready["admin_port"]
@@ -429,7 +430,7 @@ impl Fixture {
             ..
         } = self;
         proxy.shutdown().await;
-        let proxy = Proxy::start(config.clone()).await.unwrap();
+        let proxy = start_proxy(config.clone()).await.unwrap();
         let ready: Value =
             serde_json::from_slice(&fs::read(root.path().join("ready.json")).unwrap()).unwrap();
         Self {

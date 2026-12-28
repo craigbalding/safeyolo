@@ -4,14 +4,14 @@ use subjects::Principal;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ReviewReference {
+pub struct ReviewReference {
     pub work_id: String,
     pub version: i64,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum ReviewKind {
+pub enum ReviewKind {
     Check,
     Challenge,
 }

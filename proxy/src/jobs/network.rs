@@ -1,7 +1,7 @@
 //! A host caller holds one temporary listener on the existing proxy. Closing
 //! the management connection revokes it; no configured agent or grant is added.
 
-use crate::{Error, RuntimeState, admin_api, credentials::Secret, native_client};
+use crate::{Error, RuntimeState, admin_support as admin_api, credentials::Secret, native_client};
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, Response, StatusCode, body::Incoming};
@@ -124,9 +124,7 @@ pub(crate) async fn serve(
         .map_err(|_| admin_api::Error::RegistryUnavailable)?
         .clone();
     if !admin_api::authenticate(request.headers(), token)? {
-        return Ok(admin_api::unauthorized()
-            .submit_audit(&runtime.audit, "host", ROUTE)?
-            .into_response());
+        return Ok(admin_api::unauthorized(&runtime.audit, "host", ROUTE)?);
     }
     if request.method() != hyper::Method::POST
         || request

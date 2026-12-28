@@ -1,5 +1,5 @@
 mod grants;
-pub(crate) use grants::{extend_policy_grant, policy_grants};
+pub use grants::{extend_policy_grant, policy_grants};
 
 use serde::{Deserialize, Serialize};
 

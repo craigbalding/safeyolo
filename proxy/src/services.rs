@@ -9,7 +9,8 @@ pub mod authoring;
 mod catalog;
 pub mod docker;
 pub mod effects;
-pub(crate) use catalog::{CatalogMetadata, CatalogReload, ServiceLoadProblem, scan_service_files};
+pub use catalog::CatalogReload;
+pub(crate) use catalog::{CatalogMetadata, ServiceLoadProblem, scan_service_files};
 use std::sync::Arc;
 
 use ring::rand::{SecureRandom, SystemRandom};
@@ -115,7 +116,7 @@ pub(crate) fn canonical_origin(value: &str) -> Result<String, Error> {
     Ok(format!("{scheme}://{host}:{port}"))
 }
 
-pub(crate) fn bind_service_origin(
+pub fn bind_service_origin(
     document: &mut toml_edit::DocumentMut,
     origin: &str,
     service: &str,
@@ -184,10 +185,7 @@ pub struct ServiceDefinition {
     pub raw: Value,
 }
 impl ServiceDefinition {
-    pub(crate) fn endpoints_for(
-        &self,
-        capability: &Capability,
-    ) -> BTreeMap<&String, &ServiceEndpoint> {
+    pub fn endpoints_for(&self, capability: &Capability) -> BTreeMap<&String, &ServiceEndpoint> {
         if capability.contract.is_some() && self.endpoints.len() == 1 {
             return self.endpoints.iter().collect();
         }
@@ -201,7 +199,7 @@ impl ServiceDefinition {
             .collect()
     }
 
-    pub(crate) fn requires_credential(&self, capability: &Capability) -> bool {
+    pub fn requires_credential(&self, capability: &Capability) -> bool {
         if self.endpoints.is_empty() {
             self.auth.is_some()
         } else {
@@ -940,7 +938,7 @@ impl GatewaySnapshot {
         })
     }
 
-    pub(crate) fn provider_for_host(&self, host: &str) -> Option<&str> {
+    pub fn provider_for_host(&self, host: &str) -> Option<&str> {
         let name = self.hosts.get(&host.to_lowercase())?;
         (self.registry.as_ref()?.services.contains_key(name) && self.agents.contains_key(name))
             .then_some(name.as_str())

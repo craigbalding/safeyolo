@@ -5,7 +5,6 @@
 //! its audit attempt through shutdown. This facade neither activates tasks nor
 //! accepts an agent identity. Other management routes remain unimplemented.
 
-use std::fmt;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -13,134 +12,38 @@ use std::sync::Mutex;
 use std::task::{Context, Poll};
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, combinators::BoxBody};
+use http_body_util::{BodyExt, Full};
 use hyper::{
     Method, Request, Response, StatusCode,
     body::{Body, Frame},
     header::{self, HeaderMap},
 };
 use serde_json::{Value, json};
-use subtle::ConstantTimeEq;
-use tokio::{
-    sync::{Mutex as AsyncMutex, oneshot},
-    task::JoinSet,
-};
 use zeroize::Zeroizing;
 
-use crate::policy::{BudgetStatsError, Policy};
-use crate::tasks::{self, Registry};
+use safeyolo_proxy::policy::Policy;
+use safeyolo_proxy::tasks::{self, Registry};
 
+pub use safeyolo_proxy::admin_support::{
+    AdminBody, Error, OperatorContext, ServiceAudit, ServiceMutationOwner, authenticate,
+};
+
+#[path = "approvals.rs"]
 mod approvals;
+#[path = "audit_events.rs"]
 mod audit_events;
+#[path = "coord_signals.rs"]
 mod coord_signals;
+#[path = "expiring_access.rs"]
 mod expiring_access;
+#[path = "gateway.rs"]
 mod gateway;
+#[path = "services.rs"]
 mod services;
+#[path = "support.rs"]
 mod support;
+#[path = "traffic.rs"]
 mod traffic;
-
-/// These errors terminate the connection without a fabricated HTTP response.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Error {
-    AuthenticationEncoding,
-    NonObjectBody,
-    BodyFraming,
-    BodyRead,
-    RegistryUnavailable,
-    StatsReporting,
-    TrafficReporting,
-    ServiceMutation,
-    ServiceRepresentation,
-    BudgetReporting(BudgetStatsError),
-    CircuitOperation(crate::circuits::ErrorKind),
-    Audit(crate::audit::ErrorKind),
-}
-
-#[derive(Clone, Default)]
-pub(crate) struct ServiceMutationOwner {
-    state: Arc<AsyncMutex<ServiceMutationState>>,
-}
-
-#[derive(Default)]
-struct ServiceMutationState {
-    closing: bool,
-    tasks: JoinSet<()>,
-}
-
-impl ServiceMutationOwner {
-    /// Keep asynchronous mutations alive after their HTTP caller disconnects,
-    /// without occupying the blocking pool while waiting for I/O or a lock.
-    pub(crate) async fn spawn<T: Send + 'static>(
-        &self,
-        work: impl std::future::Future<Output = Result<T, Error>> + Send + 'static,
-    ) -> Result<oneshot::Receiver<Result<T, Error>>, Error> {
-        let (sender, receiver) = oneshot::channel();
-        let mut state = self.state.lock().await;
-        while state.tasks.try_join_next().is_some() {}
-        if state.closing {
-            return Err(Error::ServiceMutation);
-        }
-        state.tasks.spawn(async move {
-            let _ = sender.send(work.await);
-        });
-        Ok(receiver)
-    }
-
-    /// Admit one blocking service mutation into the process owner. A caller
-    /// may drop the receiver, but the owner retains and joins the work.
-    pub(crate) async fn spawn_blocking<T: Send + 'static>(
-        &self,
-        work: impl FnOnce() -> Result<T, Error> + Send + 'static,
-    ) -> Result<oneshot::Receiver<Result<T, Error>>, Error> {
-        let (sender, receiver) = oneshot::channel();
-        let mut state = self.state.lock().await;
-        while state.tasks.try_join_next().is_some() {}
-        if state.closing {
-            return Err(Error::ServiceMutation);
-        }
-        state.tasks.spawn_blocking(move || {
-            let _ = sender.send(work());
-        });
-        Ok(receiver)
-    }
-
-    /// Close admission before any process-owned mutation drain begins.
-    pub(crate) async fn stop_admission(&self) {
-        self.state.lock().await.closing = true;
-    }
-
-    /// Join every admitted mutation, including work whose request was
-    /// canceled, before the process shuts down its audit writer.
-    pub(crate) async fn drain(&self) {
-        let mut state = self.state.lock().await;
-        while let Some(result) = state.tasks.join_next().await {
-            if let Err(error) = result {
-                eprintln!("service mutation owner failed: {error}");
-            }
-        }
-    }
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        output.write_str(match self {
-            Self::AuthenticationEncoding => "Operator authentication encoding failed",
-            Self::NonObjectBody => "Operator request body is not an object",
-            Self::BodyFraming => "Operator request framing failed",
-            Self::BodyRead => "Operator request body read failed",
-            Self::RegistryUnavailable => "Task registry unavailable",
-            Self::StatsReporting => "Operator stats task failed",
-            Self::TrafficReporting => "Operator traffic read failed",
-            Self::ServiceMutation => "Operator service policy update failed",
-            Self::ServiceRepresentation => "Operator service value is not representable",
-            Self::BudgetReporting(_) => "Operator budget report unavailable",
-            Self::CircuitOperation(_) => "Operator circuit operation failed",
-            Self::Audit(_) => "Operator audit submission failed",
-        })
-    }
-}
-
-impl std::error::Error for Error {}
 
 /// The caller supplies peer/path audit metadata. Reset retains only the selected
 /// resource for authorized structured evidence; its owner wipes it on drop.
@@ -194,7 +97,7 @@ pub struct DesktopPresentationFailureAudit {
 
 impl Drop for PolicyMutationAudit {
     fn drop(&mut self) {
-        crate::credentials::wipe_json(&mut self.details);
+        safeyolo_proxy::credentials::wipe_json(&mut self.details);
     }
 }
 
@@ -205,7 +108,7 @@ pub struct TrafficScopeAudit {
 
 impl Drop for TrafficScopeAudit {
     fn drop(&mut self) {
-        crate::credentials::wipe_json(&mut self.fields);
+        safeyolo_proxy::credentials::wipe_json(&mut self.fields);
     }
 }
 
@@ -227,22 +130,22 @@ impl BudgetResetAudit {
     pub fn safe_resource(&self) -> String {
         let text = match &self.resource {
             value if !truthy(value) => return "all".into(),
-            Value::String(value) => return crate::network_guard::sanitize(value),
+            Value::String(value) => return safeyolo_proxy::network_guard::sanitize(value),
             Value::Bool(true) => "True".into(),
             // The shared renderer preserves Python float and arbitrary integer
             // presentation. Python str(infinity) differs from JSON's spelling.
             Value::Number(_) => {
-                crate::python_json::encode(&self.resource).replace("Infinity", "inf")
+                safeyolo_proxy::python_json::encode(&self.resource).replace("Infinity", "inf")
             }
             _ => unreachable!("successful reset accepts only truthy scalars"),
         };
-        crate::network_guard::sanitize(&Zeroizing::new(text))
+        safeyolo_proxy::network_guard::sanitize(&Zeroizing::new(text))
     }
 }
 
 impl Drop for BudgetResetAudit {
     fn drop(&mut self) {
-        crate::credentials::wipe_json(&mut self.resource);
+        safeyolo_proxy::credentials::wipe_json(&mut self.resource);
     }
 }
 
@@ -262,33 +165,31 @@ impl CircuitResetAudit {
         let text = Zeroizing::new(match &self.host {
             Value::String(value) => value.clone(),
             Value::Bool(true) => "True".into(),
-            Value::Number(_) => crate::python_json::encode(&self.host)
+            Value::Number(_) => safeyolo_proxy::python_json::encode(&self.host)
                 .replace("Infinity", "inf")
                 .replace("NaN", "nan"),
             _ => unreachable!("only truthy hashable host keys commit"),
         });
-        crate::network_guard::sanitize(&text)
+        safeyolo_proxy::network_guard::sanitize(&text)
     }
 }
 
 impl Drop for CircuitResetAudit {
     fn drop(&mut self) {
-        crate::credentials::wipe_json(&mut self.host);
+        safeyolo_proxy::credentials::wipe_json(&mut self.host);
     }
 }
 
 /// Diagnostics cannot print the authorized raw response accidentally.
 ///
 /// ```compile_fail
-/// use safeyolo_proxy::admin_api::Outcome;
+/// use safeyolo_admin_api::Outcome;
 /// fn cannot_log(outcome: &Outcome) { println!("{outcome:?}"); }
 /// ```
 pub struct Outcome {
     response: Response<AdminBody>,
     audit: Option<Audit>,
 }
-
-pub(crate) type AdminBody = BoxBody<Bytes, Error>;
 
 /// A bounded private export stream. The worker owns the source snapshot and
 /// stops when the receiver is dropped; body errors abort the HTTP response
@@ -374,7 +275,7 @@ impl Outcome {
 struct Json(Value);
 impl Drop for Json {
     fn drop(&mut self) {
-        crate::credentials::wipe_json(&mut self.0);
+        safeyolo_proxy::credentials::wipe_json(&mut self.0);
     }
 }
 
@@ -397,7 +298,7 @@ fn encoded(status: StatusCode, content_type: &'static str, body: String, head: b
     }
 }
 
-pub(super) fn export_response(plan: crate::traffic_view::ExportPlan) -> Outcome {
+pub(super) fn export_response(plan: safeyolo_proxy::traffic_view::ExportPlan) -> Outcome {
     let format = plan.format().name();
     let (sender, receiver) = tokio::sync::mpsc::channel(2);
     tokio::task::spawn_blocking(move || {
@@ -450,7 +351,7 @@ pub(super) fn response(status: StatusCode, value: Value) -> Outcome {
     encoded(
         status,
         "application/json",
-        crate::python_json::encode_indented(&value.0),
+        safeyolo_proxy::python_json::encode_indented(&value.0),
         false,
     )
 }
@@ -511,40 +412,6 @@ fn path(uri: &hyper::Uri) -> &str {
         .map_or(path, |index| &path[..segment + index])
 }
 
-pub(crate) fn authenticate(headers: &HeaderMap, expected: &str) -> Result<bool, Error> {
-    if expected.is_empty() {
-        return Ok(false);
-    }
-    // BaseHTTPRequestHandler's HTTPMessage.get selects the first occurrence.
-    // This differs from the agent proxy facade's combined Authorization value.
-    let Some(provided) = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.as_bytes().strip_prefix(b"Bearer "))
-    else {
-        return Ok(false);
-    };
-    if !provided.is_ascii() || !expected.is_ascii() {
-        return Err(Error::AuthenticationEncoding);
-    }
-    Ok(bool::from(provided.ct_eq(expected.as_bytes())))
-}
-
-pub(crate) fn unauthorized() -> Outcome {
-    let mut outcome = response(
-        StatusCode::UNAUTHORIZED,
-        json!({
-            "error":"Unauthorized", "message":"Missing or invalid Bearer token",
-            "hint":"Add header: Authorization: Bearer <token>"
-        }),
-    );
-    outcome.audit = Some(Audit::AuthenticationFailed);
-    outcome
-}
-
-pub(crate) fn event_not_found() -> Outcome {
-    response(StatusCode::NOT_FOUND, json!({"error":"not found"}))
-}
-
 fn command_centre_agent_response(value: Value) -> Outcome {
     if value.get("status_code").is_some() {
         let status = value
@@ -570,7 +437,7 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
-fn mode_document(modes: &crate::OperatorModes) -> Value {
+fn mode_document(modes: &safeyolo_proxy::OperatorModes) -> Value {
     let mut values = serde_json::Map::new();
     for addon in ["network-guard", "credential-guard", "pattern-scanner"] {
         let Some(options) = modes.options(addon) else {
@@ -585,7 +452,7 @@ fn mode_document(modes: &crate::OperatorModes) -> Value {
     Value::Object(values)
 }
 
-fn operator_mode(modes: &crate::OperatorModes, addon: &str) -> Option<Outcome> {
+fn operator_mode(modes: &safeyolo_proxy::OperatorModes, addon: &str) -> Option<Outcome> {
     let options = modes.options(addon)?;
     let mode = if options.iter().any(|(_, value)| *value) {
         "block"
@@ -652,11 +519,11 @@ fn policy_error(error: impl std::fmt::Display) -> Outcome {
     response(StatusCode::BAD_REQUEST, json!({"error":"invalid policy"}))
 }
 
-fn credential_approval_error(error: crate::Error) -> Outcome {
-    use crate::approvals::ErrorKind;
+fn credential_approval_error(error: safeyolo_proxy::Error) -> Outcome {
+    use safeyolo_proxy::approvals::ErrorKind;
 
     let message = match error
-        .downcast_ref::<crate::approvals::ApprovalError>()
+        .downcast_ref::<safeyolo_proxy::approvals::ApprovalError>()
         .map(|error| error.kind)
     {
         Some(ErrorKind::Invalid | ErrorKind::Unsupported) => return policy_error(error),
@@ -733,7 +600,7 @@ async fn read_json<B: Body<Data = Bytes>>(request: Request<B>) -> Result<ParsedB
             )));
         }
     };
-    let data = match crate::policy::parse_json(text, false) {
+    let data = match safeyolo_proxy::policy::parse_json(text, false) {
         Ok(value) => Json(value),
         Err(error) => {
             return Ok(ParsedBody::Terminal(response(
@@ -793,7 +660,7 @@ async fn reset_budgets<B: Body<Data = Bytes>>(
 
 async fn reset_circuit<B: Body<Data = Bytes>>(
     request: Request<B>,
-    circuits: Option<&crate::circuits::CircuitBreaker>,
+    circuits: Option<&safeyolo_proxy::circuits::CircuitBreaker>,
 ) -> Result<Outcome, Error> {
     let mut data = match read_json(request).await? {
         ParsedBody::Terminal(outcome) => return Ok(outcome),
@@ -858,7 +725,7 @@ pub async fn respond_with_circuits<B>(
     expected_token: &str,
     registry: &Registry,
     policy: Option<&Arc<Policy>>,
-    circuits: Option<&crate::circuits::CircuitBreaker>,
+    circuits: Option<&safeyolo_proxy::circuits::CircuitBreaker>,
 ) -> Result<Outcome, Error>
 where
     B: Body<Data = Bytes>,
@@ -868,13 +735,15 @@ where
 
 /// The runtime reports its installed addon counters only after authentication.
 /// Existing standalone callers need not install a statistics provider.
-pub(crate) async fn respond_with_stats<B>(
+pub async fn respond_with_stats<B>(
     request: Request<B>,
     expected_token: &str,
     registry: &Registry,
     policy: Option<&Arc<Policy>>,
-    circuits: Option<&crate::circuits::CircuitBreaker>,
-    stats: Option<&(dyn Fn(bool) -> tokio::task::JoinHandle<crate::circuits::CircuitValue> + Sync)>,
+    circuits: Option<&safeyolo_proxy::circuits::CircuitBreaker>,
+    stats: Option<
+        &(dyn Fn(bool) -> tokio::task::JoinHandle<safeyolo_proxy::circuits::CircuitValue> + Sync),
+    >,
 ) -> Result<Outcome, Error>
 where
     B: Body<Data = Bytes>,
@@ -891,49 +760,17 @@ where
     .await
 }
 
-/// Accepted writer and request attribution copied into the service worker.
-pub(crate) struct ServiceAudit<'a> {
-    pub writer: &'a std::sync::Arc<crate::audit::Writer>,
-    pub client_ip: &'a str,
-    pub target: &'a str,
-    pub mutation_owner: &'a ServiceMutationOwner,
-    pub gateway_store: Option<&'a crate::grants::Store>,
-}
-
-/// Borrowed owners from one accepted runtime snapshot. Disk policy updates
-/// persist configuration; the existing runtime watcher owns later activation.
-pub(crate) struct OperatorContext<'a> {
-    pub tasks: &'a Registry,
-    pub policy: Option<&'a Arc<Policy>>,
-    pub circuits: Option<&'a crate::circuits::CircuitBreaker>,
-    pub stats:
-        Option<&'a (dyn Fn(bool) -> tokio::task::JoinHandle<crate::circuits::CircuitValue> + Sync)>,
-    pub view: Option<&'a std::sync::Arc<crate::traffic_view::TrafficView>>,
-    pub policy_path: Option<&'a std::path::Path>,
-    pub instance_id: Option<&'a str>,
-    pub command_centre: Option<&'a crate::command_centre::Host>,
-    pub operator_modes: Option<&'a crate::OperatorModes>,
-    pub agent_activity: Option<&'a std::sync::Arc<crate::agent_activity::AgentActivity>>,
-    pub listeners: &'a [crate::AgentListener],
-    pub audit: Option<&'a std::sync::Arc<crate::audit::Writer>>,
-    pub client_ip: Option<&'a str>,
-    pub passthrough: Option<&'a std::sync::RwLock<crate::tunnels::Passthrough>>,
-    pub service_audit: Option<ServiceAudit<'a>>,
-    /// The listener supplies the outer state so task activation can publish a
-    /// complete Runtime generation. Unit callers without it retain the raw
-    /// registration-only behavior.
-    pub task_state: Option<&'a crate::RuntimeState>,
-}
-
 /// The shared view uses the same operator authentication as other private reads.
 pub(crate) async fn respond_with_view<B>(
     request: Request<B>,
     expected_token: &str,
     registry: &Registry,
     policy: Option<&Arc<Policy>>,
-    circuits: Option<&crate::circuits::CircuitBreaker>,
-    stats: Option<&(dyn Fn(bool) -> tokio::task::JoinHandle<crate::circuits::CircuitValue> + Sync)>,
-    view: Option<&std::sync::Arc<crate::traffic_view::TrafficView>>,
+    circuits: Option<&safeyolo_proxy::circuits::CircuitBreaker>,
+    stats: Option<
+        &(dyn Fn(bool) -> tokio::task::JoinHandle<safeyolo_proxy::circuits::CircuitValue> + Sync),
+    >,
+    view: Option<&std::sync::Arc<safeyolo_proxy::traffic_view::TrafficView>>,
 ) -> Result<Outcome, Error>
 where
     B: Body<Data = Bytes>,
@@ -963,7 +800,7 @@ where
     .await
 }
 
-pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
+pub async fn respond_with_context<B: Body<Data = Bytes>>(
     request: Request<B>,
     expected_token: &str,
     context: OperatorContext<'_>,
@@ -1034,7 +871,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             .as_str()
             .filter(|id| id.starts_with("preview:"))
             .unwrap_or_default();
-        let open = crate::desktop_present::open_existing(id);
+        let open = safeyolo_proxy::desktop_present::open_existing(id);
         let result = match command_centre {
             Some(host) => host.scope(open).await,
             None => open.await,
@@ -1175,21 +1012,22 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 ));
             };
             let result = tokio::task::spawn_blocking(move || {
-                let mut conn = crate::coord_rooms::open(&root)
-                    .map_err(|e| crate::coord_rooms::work::WorkError(503, e.to_string()))?;
+                let mut conn = safeyolo_proxy::coord_rooms::open(&root).map_err(|e| {
+                    safeyolo_proxy::coord_rooms::work::WorkError(503, e.to_string())
+                })?;
                 if let Some(ids) = batch {
                     if !(1..=200).contains(&limit) || ids.len() * limit > 200 {
-                        return Err(crate::coord_rooms::work::WorkError(
+                        return Err(safeyolo_proxy::coord_rooms::work::WorkError(
                             400,
                             "expected at most 200 requested events across the batch".into(),
                         ));
                     }
                     let mut items = Vec::with_capacity(ids.len());
                     for id in ids {
-                        let read = crate::coord_rooms::work::timeline::read(
+                        let read = safeyolo_proxy::coord_rooms::work::timeline::read(
                             &mut conn,
                             &room,
-                            crate::coord_rooms::work::Actor::Operator,
+                            safeyolo_proxy::coord_rooms::work::Actor::Operator,
                             &id,
                             safeyolo_coord_timeline::PageOptions {
                                 after: "",
@@ -1205,10 +1043,10 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                     }
                     Ok(json!({"items":items}))
                 } else if id.is_none() {
-                    let mut page = crate::coord_rooms::work::list(
+                    let mut page = safeyolo_proxy::coord_rooms::work::list(
                         &mut conn,
                         &room,
-                        crate::coord_rooms::work::Actor::Operator,
+                        safeyolo_proxy::coord_rooms::work::Actor::Operator,
                         &after,
                         limit,
                         filter.as_deref(),
@@ -1219,29 +1057,31 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                     if summaries {
                         for work in page["items"].as_array_mut().expect("work page") {
                             let id = work["work_id"].as_str().expect("canonical work ID");
-                            if let Ok(summary) = crate::coord_rooms::work::timeline::list_summary(
-                                &mut conn,
-                                &room,
-                                id,
-                                policy.as_deref(),
-                            ) {
+                            if let Ok(summary) =
+                                safeyolo_proxy::coord_rooms::work::timeline::list_summary(
+                                    &mut conn,
+                                    &room,
+                                    id,
+                                    policy.as_deref(),
+                                )
+                            {
                                 work["timeline_summary"] = summary;
                             }
                         }
                     }
                     Ok(page)
                 } else if applicability {
-                    crate::coord_rooms::work::assessment::read(
+                    safeyolo_proxy::coord_rooms::work::assessment::read(
                         &mut conn,
                         &room,
-                        crate::coord_rooms::work::Actor::Operator,
+                        safeyolo_proxy::coord_rooms::work::Actor::Operator,
                         id.as_deref().unwrap(),
                     )
                 } else if timeline {
-                    crate::coord_rooms::work::timeline::read(
+                    safeyolo_proxy::coord_rooms::work::timeline::read(
                         &mut conn,
                         &room,
-                        crate::coord_rooms::work::Actor::Operator,
+                        safeyolo_proxy::coord_rooms::work::Actor::Operator,
                         id.as_deref().unwrap(),
                         safeyolo_coord_timeline::PageOptions {
                             after: &after,
@@ -1251,10 +1091,10 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                         policy.as_deref(),
                     )
                 } else {
-                    crate::coord_rooms::work::read_with_policy(
+                    safeyolo_proxy::coord_rooms::work::read_with_policy(
                         &mut conn,
                         &room,
-                        crate::coord_rooms::work::Actor::Operator,
+                        safeyolo_proxy::coord_rooms::work::Actor::Operator,
                         id.as_deref().unwrap(),
                         policy.as_deref(),
                     )
@@ -1300,15 +1140,16 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 json!({"error":"operation_id must be a string"}),
             ));
         }
-        let mutation = match serde_json::from_value::<crate::coord_rooms::work::Mutation>(body) {
-            Ok(mutation) => mutation,
-            Err(error) => {
-                return Ok(response(
-                    StatusCode::BAD_REQUEST,
-                    json!({"error":error.to_string()}),
-                ));
-            }
-        };
+        let mutation =
+            match serde_json::from_value::<safeyolo_proxy::coord_rooms::work::Mutation>(body) {
+                Ok(mutation) => mutation,
+                Err(error) => {
+                    return Ok(response(
+                        StatusCode::BAD_REQUEST,
+                        json!({"error":error.to_string()}),
+                    ));
+                }
+            };
         let Some(root) = state
             .read()
             .ok()
@@ -1320,11 +1161,11 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             ));
         };
         return Ok(
-            match crate::coord_rooms::work::automatic::mutate(
+            match safeyolo_proxy::coord_rooms::work::automatic::mutate(
                 state,
                 &root,
                 &room,
-                crate::coord_rooms::work::Actor::Operator,
+                safeyolo_proxy::coord_rooms::work::Actor::Operator,
                 mutation,
                 operation.as_ref().and_then(Value::as_str),
                 None,
@@ -1355,7 +1196,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         };
         let room = services::decode_name(room)?;
         return Ok(
-            match crate::agent_api::coord::operator_state(state, &room).await {
+            match safeyolo_proxy::agent_api::coord::operator_state(state, &room).await {
                 Ok(value) => response(StatusCode::OK, value),
                 Err(error) => response(
                     if error.unavailable {
@@ -1391,7 +1232,9 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             ));
         };
         return Ok(
-            match crate::host_execution::setup::refresh_task_credential(state, binding).await {
+            match safeyolo_proxy::host_execution::setup::refresh_task_credential(state, binding)
+                .await
+            {
                 Ok(value) => response(StatusCode::OK, value),
                 Err(error) => response(StatusCode::BAD_REQUEST, json!({"error":error.to_string()})),
             },
@@ -1411,7 +1254,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             .native_settings
             .as_ref()
             .and_then(|settings| settings.onepassword_executable.clone());
-        let readiness = crate::credential_resolver::readiness(executable.as_deref()).await;
+        let readiness = safeyolo_proxy::credential_resolver::readiness(executable.as_deref()).await;
         return Ok(response(
             StatusCode::OK,
             json!({"provider":"onepassword", "readiness":readiness}),
@@ -1424,32 +1267,24 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 json!({"error":"runtime is unavailable"}),
             ));
         };
-        let owner = state
-            .read()
-            .map_err(|_| Error::ServiceMutation)?
-            .gateway_vault
-            .clone();
-        let storage = match crate::credentials::storage(&owner.data_dir) {
-            Ok(Some(crate::credentials::Storage::Local)) => "local",
-            Ok(Some(crate::credentials::Storage::Passphrase)) => "passphrase",
+        let runtime = state.read().map_err(|_| Error::ServiceMutation)?.clone();
+        let storage = match runtime.credential_storage() {
+            Ok(Some(safeyolo_proxy::credentials::Storage::Local)) => "local",
+            Ok(Some(safeyolo_proxy::credentials::Storage::Passphrase)) => "passphrase",
             Ok(None) => "absent",
             Err(_) => "unavailable",
         };
         let mut credentials = Value::Null;
-        let availability = match owner.load_async().await {
-            Ok(Some(loaded)) => match loaded.vault.metadata() {
-                Ok(metadata) => {
-                    credentials = json!(metadata);
-                    "available"
-                }
-                Err(_) => "unavailable",
-            },
-            Ok(None) => match owner.unavailable_reason() {
-                crate::credential_injection::VaultUnavailable::Locked => "locked",
-                crate::credential_injection::VaultUnavailable::Absent => "absent",
-                _ => "unavailable",
-            },
-            Err(_) => "unavailable",
+        let availability = match runtime.credential_metadata().await {
+            Ok(metadata) => {
+                credentials = json!(metadata);
+                "available"
+            }
+            Err(safeyolo_proxy::credential_injection::VaultUnavailable::Locked) => "locked",
+            Err(safeyolo_proxy::credential_injection::VaultUnavailable::Absent) => "absent",
+            Err(safeyolo_proxy::credential_injection::VaultUnavailable::Unavailable) => {
+                "unavailable"
+            }
         };
         return Ok(response(
             StatusCode::OK,
@@ -1480,18 +1315,14 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                     json!({"error":"unlock requires a passphrase"}),
                 ));
             };
-            Some(crate::credentials::Secret::new(passphrase))
+            Some(safeyolo_proxy::credentials::Secret::new(passphrase))
         } else {
             None
         };
-        let owner = state
-            .read()
-            .map_err(|_| Error::ServiceMutation)?
-            .gateway_vault
-            .clone();
+        let runtime = state.read().map_err(|_| Error::ServiceMutation)?.clone();
         let result = tokio::task::spawn_blocking(move || match passphrase {
-            Some(passphrase) => owner.unlock(&passphrase),
-            None => owner.lock(),
+            Some(passphrase) => runtime.unlock_credentials(&passphrase),
+            None => runtime.lock_credentials(),
         })
         .await
         .map_err(|_| Error::ServiceMutation)?;
@@ -1539,7 +1370,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             };
             hosts.push(host.to_owned());
         }
-        let normalized = match crate::tunnels::Passthrough::normalize_hosts(&hosts) {
+        let normalized = match safeyolo_proxy::tunnels::Passthrough::normalize_hosts(&hosts) {
             Ok(normalized) => normalized,
             Err(_) => {
                 return Ok(response(
@@ -1548,7 +1379,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 ));
             }
         };
-        let replacement = match crate::tunnels::Passthrough::new(
+        let replacement = match safeyolo_proxy::tunnels::Passthrough::new(
             &normalized,
             &std::env::var("SAFEYOLO_IGNORE_CIDRS").unwrap_or_default(),
         ) {
@@ -1622,7 +1453,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                     "agent_lifecycle":true,
                     "approvals":true,
                     "audit_events":host.events_port().is_some(),
-                    "desktop_present":crate::desktop_present::available()
+                    "desktop_present":safeyolo_proxy::desktop_present::available()
                 }
             }),
         ));
@@ -1639,7 +1470,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             .await;
     }
     if path == "/admin/commander-push" {
-        use crate::command_centre::push;
+        use safeyolo_proxy::command_centre::push;
         let Some(state) = task_state else {
             return Ok(response(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -1665,7 +1496,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                         .map(|()| json!({"paired":false}))
                 }
                 Some("test") => {
-                    let id = crate::command_centre::Host::from_config(
+                    let id = safeyolo_proxy::command_centre::Host::from_config(
                         &state.read().map_err(|_| Error::ServiceMutation)?.config,
                     )
                     .ok()
@@ -1757,7 +1588,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             ));
         };
         let agents = activity
-            .report(listeners, crate::circuit_runtime::now())
+            .report(listeners, safeyolo_proxy::circuit_time())
             .map_err(|_| Error::RegistryUnavailable)?
             .render_json(false)
             .map_err(|_| Error::RegistryUnavailable)?;
@@ -1795,7 +1626,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         return Ok(encoded(
             StatusCode::OK,
             "application/json",
-            crate::python_json::encode_indented(&json!({"agents":agents})),
+            safeyolo_proxy::python_json::encode_indented(&json!({"agents":agents})),
             false,
         ));
     }
@@ -1805,7 +1636,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             .and_then(|value| value.rsplit_once('/'))
         && matches!(action, "start" | "start-interactive" | "stop")
     {
-        if !crate::desktop_present::valid_agent_id(agent_id) {
+        if !safeyolo_proxy::desktop_present::valid_agent_id(agent_id) {
             return Ok(response(
                 StatusCode::BAD_REQUEST,
                 json!({"error":"invalid agent id"}),
@@ -1846,7 +1677,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         && !agent_id.contains('/')
     {
         let method = method.clone();
-        if !crate::desktop_present::valid_agent_id(agent_id) {
+        if !safeyolo_proxy::desktop_present::valid_agent_id(agent_id) {
             return Ok(response(
                 StatusCode::BAD_REQUEST,
                 json!({"error":"invalid agent id"}),
@@ -1860,17 +1691,16 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 ParsedBody::Absent => Value::Null,
                 ParsedBody::Value(data) => data.0.clone(),
             };
-            let parameters: crate::desktop_present::web::Parameters = match serde_json::from_value(
-                data,
-            ) {
-                Ok(value) => value,
-                Err(_) => {
-                    return Ok(response(
-                        StatusCode::BAD_REQUEST,
-                        json!({"error":"supply guest_port, audience and optional ttl_seconds/tailnet_port"}),
-                    ));
-                }
-            };
+            let parameters: safeyolo_proxy::desktop_present::web::Parameters =
+                match serde_json::from_value(data) {
+                    Ok(value) => value,
+                    Err(_) => {
+                        return Ok(response(
+                            StatusCode::BAD_REQUEST,
+                            json!({"error":"supply guest_port, audience and optional ttl_seconds/tailnet_port"}),
+                        ));
+                    }
+                };
             if let Err(error) = parameters.validate() {
                 return Ok(response(StatusCode::BAD_REQUEST, json!({"error":error})));
             }
@@ -1884,9 +1714,9 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         }
         let publication = async {
             match method {
-                Method::GET => Ok(crate::desktop_present::web::list(agent_id).await),
+                Method::GET => Ok(safeyolo_proxy::desktop_present::web::list(agent_id).await),
                 Method::POST => {
-                    crate::desktop_present::web::present(
+                    safeyolo_proxy::desktop_present::web::present(
                         task_state.unwrap(),
                         agent_id,
                         parameters.as_ref().unwrap(),
@@ -1894,7 +1724,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                     )
                     .await
                 }
-                Method::DELETE => Ok(crate::desktop_present::web::stop(
+                Method::DELETE => Ok(safeyolo_proxy::desktop_present::web::stop(
                     agent_id,
                     parameters.as_ref().unwrap(),
                 )
@@ -1927,7 +1757,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             .and_then(|value| value.strip_suffix("/desktop/present"))
         && !agent_id.contains('/')
     {
-        if !crate::desktop_present::valid_agent_id(agent_id) {
+        if !safeyolo_proxy::desktop_present::valid_agent_id(agent_id) {
             return Ok(desktop_failure(
                 agent_id,
                 StatusCode::BAD_REQUEST,
@@ -1981,13 +1811,14 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 approval_request_id.as_deref(),
             ));
         };
-        let presentation = crate::desktop_present::present(state, agent_id.to_owned(), standalone);
+        let presentation =
+            safeyolo_proxy::desktop_present::present(state, agent_id.to_owned(), standalone);
         let result = match match command_centre {
             Some(host) => host.scope(presentation).await,
             None => presentation.await,
         } {
             Ok(value) => value,
-            Err(crate::desktop_present::Error::NotFound) => {
+            Err(safeyolo_proxy::desktop_present::Error::NotFound) => {
                 return Ok(desktop_failure(
                     agent_id,
                     StatusCode::NOT_FOUND,
@@ -1996,7 +1827,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                     approval_request_id.as_deref(),
                 ));
             }
-            Err(crate::desktop_present::Error::Unavailable) => {
+            Err(safeyolo_proxy::desktop_present::Error::Unavailable) => {
                 return Ok(desktop_failure(
                     agent_id,
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -2006,7 +1837,8 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 ));
             }
             Err(
-                crate::desktop_present::Error::Failed | crate::desktop_present::Error::Preview(_),
+                safeyolo_proxy::desktop_present::Error::Failed
+                | safeyolo_proxy::desktop_present::Error::Preview(_),
             ) => {
                 return Ok(desktop_failure(
                     agent_id,
@@ -2162,9 +1994,10 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 ));
             };
             let state = state.clone();
-            let result = tokio::task::spawn_blocking(move || crate::native_policy_status(&state))
-                .await
-                .map_err(|_| Error::ServiceMutation)?;
+            let result =
+                tokio::task::spawn_blocking(move || safeyolo_proxy::native_policy_status(&state))
+                    .await
+                    .map_err(|_| Error::ServiceMutation)?;
             return Ok(match result {
                 Ok(status) => response(StatusCode::OK, status),
                 Err(error) => response(
@@ -2193,8 +2026,9 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         let (state, writer, name) = (state.clone(), writer.clone(), name.into_owned());
         return tokio::task::spawn_blocking(move || {
             Ok(
-                match crate::approvals::pending::policy_change::show_project(&state, &writer, &name)
-                {
+                match safeyolo_proxy::approvals::pending::policy_change::show_project(
+                    &state, &writer, &name,
+                ) {
                     Ok(view) => response(StatusCode::OK, view),
                     Err(error) => {
                         response(StatusCode::CONFLICT, json!({"error":error.to_string()}))
@@ -2211,7 +2045,8 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             ParsedBody::Terminal(outcome) => return Ok(outcome),
             ParsedBody::Absent => Value::Null,
         };
-        let Ok(input) = serde_json::from_value::<crate::project::AdoptionRequest>(data) else {
+        let Ok(input) = serde_json::from_value::<safeyolo_proxy::project::AdoptionRequest>(data)
+        else {
             return Ok(response(
                 StatusCode::BAD_REQUEST,
                 json!({"error":"supply operation_id and a resolved project candidate with explicit deployment selections"}),
@@ -2225,7 +2060,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         };
         let (state, writer) = (state.clone(), writer.clone());
         return owner.mutation_owner.spawn_blocking(move || {
-            Ok(match crate::approvals::pending::policy_change::prepare_project(&state, &writer, &input) {
+            Ok(match safeyolo_proxy::approvals::pending::policy_change::prepare_project(&state, &writer, &input) {
                 Ok(view) => response(StatusCode::OK, view),
                 Err(error) => response(StatusCode::CONFLICT, json!({"error":error.to_string(),"next_action":"inspect the original operation_id through approvals show before retrying; no project effect was replayed"})),
             })
@@ -2237,9 +2072,9 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             ParsedBody::Terminal(outcome) => return Ok(outcome),
             ParsedBody::Absent => Value::Null,
         };
-        let Ok(input) =
-            serde_json::from_value::<crate::approvals::pending::policy_change::Restore>(data)
-        else {
+        let Ok(input) = serde_json::from_value::<
+            safeyolo_proxy::approvals::pending::policy_change::Restore,
+        >(data) else {
             return Ok(response(
                 StatusCode::BAD_REQUEST,
                 json!({"error":"supply approval_id and a new operation_id to prepare deliberate restore"}),
@@ -2253,7 +2088,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         };
         let (state, writer) = (state.clone(), writer.clone());
         return owner.mutation_owner.spawn_blocking(move || {
-            Ok(match crate::approvals::pending::policy_change::restore(&state,&writer,&input) {
+            Ok(match safeyolo_proxy::approvals::pending::policy_change::restore(&state,&writer,&input) {
                 Ok(value)=>response(StatusCode::OK,value),
                 Err(error)=>response(StatusCode::CONFLICT,json!({"error":error.to_string(),"next_action":"read the original operation_id; no restore decision is implied by preparation"})),
             })
@@ -2265,16 +2100,16 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             ParsedBody::Terminal(outcome) => return Ok(outcome),
             ParsedBody::Absent => Value::Null,
         };
-        let input: crate::services::effects::policy::Candidate = match serde_json::from_value(data)
-        {
-            Ok(input) => input,
-            Err(_) => {
-                return Ok(response(
-                    StatusCode::BAD_REQUEST,
-                    json!({"error":"supply snapshot_request_id, complete TOML source and installed definition_version only"}),
-                ));
-            }
-        };
+        let input: safeyolo_proxy::services::effects::policy::Candidate =
+            match serde_json::from_value(data) {
+                Ok(input) => input,
+                Err(_) => {
+                    return Ok(response(
+                        StatusCode::BAD_REQUEST,
+                        json!({"error":"supply snapshot_request_id, complete TOML source and installed definition_version only"}),
+                    ));
+                }
+            };
         let (Some(state), Some(writer)) = (task_state, audit) else {
             return Ok(response(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -2284,7 +2119,9 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         let (state, writer) = (state.clone(), writer.clone());
         return Ok(
             match tokio::task::spawn_blocking(move || {
-                crate::approvals::pending::policy_assessment::operator(&state, &writer, &input)
+                safeyolo_proxy::approvals::pending::policy_assessment::operator(
+                    &state, &writer, &input,
+                )
             })
             .await
             {
@@ -2324,7 +2161,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                     source,
                     path,
                     registry,
-                    crate::policy::current_time_ms(),
+                    safeyolo_proxy::policy::current_time_ms(),
                 ) {
                     Ok(_) => response(StatusCode::OK, json!({"valid":true})),
                     Err(error) => response(
@@ -2355,10 +2192,12 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 json!({"error":"content must be a string"}),
             ));
         };
-        return Ok(match Policy::parse(content, crate::policy::Format::Yaml) {
-            Ok(_) => response(StatusCode::OK, json!({"valid":true})),
-            Err(error) => policy_error(error),
-        });
+        return Ok(
+            match Policy::parse(content, safeyolo_proxy::policy::Format::Yaml) {
+                Ok(_) => response(StatusCode::OK, json!({"valid":true})),
+                Err(error) => policy_error(error),
+            },
+        );
     }
     if method == Method::POST && path == "/admin/policy/baseline/approve" {
         let mut data = match read_json(request).await? {
@@ -2411,11 +2250,11 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 fields.get("approval_request_id").and_then(Value::as_str),
             ) {
                 (Some(writer), Some(policy), Some(id)) => {
-                    crate::approvals::pending::lookup(writer, id)
+                    safeyolo_proxy::approvals::pending::lookup(writer, id)
                         .and_then(|record| {
                             record
                                 .map(|record| {
-                                    crate::approvals::pending::current_view(
+                                    safeyolo_proxy::approvals::pending::current_view(
                                         writer, policy, &record, task_state,
                                     )
                                 })
@@ -2474,7 +2313,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                     "admin.approval_added",
                     format!(
                         "Baseline approval added for {}",
-                        crate::network_guard::sanitize(&destination)
+                        safeyolo_proxy::network_guard::sanitize(&destination)
                     ),
                     json!({"client_ip":client_ip,"destination":destination,"cred_id":credential_value,"tier":tier}),
                 ));
@@ -2498,13 +2337,18 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             return audit
                 .mutation_owner
                 .spawn_blocking(move || {
-                    let mut outcome = match crate::edit_native_policy_document(&state, |document| {
-                        crate::approvals::insert_credentials(document, &destination, &credentials)
-                    }) {
-                        Ok(count) => added(count),
-                        Err(error) => credential_approval_error(error),
-                    }
-                    .submit_audit(&writer, &client_ip, &target)?;
+                    let mut outcome =
+                        match safeyolo_proxy::edit_native_policy_document(&state, |document| {
+                            safeyolo_proxy::approvals::insert_credentials(
+                                document,
+                                &destination,
+                                &credentials,
+                            )
+                        }) {
+                            Ok(count) => added(count),
+                            Err(error) => credential_approval_error(error),
+                        }
+                        .submit_audit(&writer, &client_ip, &target)?;
                     outcome.audit = None;
                     Ok(outcome)
                 })
@@ -2512,7 +2356,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 .await
                 .map_err(|_| Error::ServiceMutation)?;
         }
-        let count = match crate::approvals::allow_credentials(
+        let count = match safeyolo_proxy::approvals::allow_credentials(
             path,
             destination,
             &credentials,
@@ -2575,7 +2419,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             "admin.denial",
             format!(
                 "Credential denied for {}",
-                crate::network_guard::sanitize(destination)
+                safeyolo_proxy::network_guard::sanitize(destination)
             ),
             details,
         ));
@@ -2631,7 +2475,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             let client_ip = zeroize::Zeroizing::new(audit.client_ip.to_owned());
             let target = zeroize::Zeroizing::new(audit.target.to_owned());
             return audit.mutation_owner.spawn_blocking(move || {
-                let mut outcome = match crate::apply_native_policy(&state, &source, expected_source.as_ref().map(|value| value.as_str()), expected_feed.as_ref().map(|(name,digest)| (name.as_str(),digest.as_str()))) {
+                let mut outcome = match safeyolo_proxy::apply_native_policy(&state, &source, expected_source.as_ref().map(|value| value.as_str()), expected_feed.as_ref().map(|(name,digest)| (name.as_str(),digest.as_str()))) {
                     Ok(result) => {
                         let mut outcome = response(StatusCode::OK, result);
                         outcome.audit = Some(Audit::PolicyActivated);
@@ -2660,29 +2504,31 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             Ok(path) => path,
             Err(outcome) => return Ok(*outcome),
         };
-        let permission_count = match crate::approvals::update_policy(
+        let permission_count = match safeyolo_proxy::approvals::update_policy(
             path,
             false,
             |current, context| {
-                crate::policy::toml_format::merge_json_into_document(
+                safeyolo_proxy::policy::toml_format::merge_json_into_document(
                     current,
                     &policy_data,
                     context,
                 )
                 .map_err(|()| {
-                    crate::approvals::invalid("policy contains a TOML-incompatible value")
+                    safeyolo_proxy::approvals::invalid("policy contains a TOML-incompatible value")
                 })?;
-                let rendered =
-                    crate::policy::restore_large_toml_integers(&current.to_string(), context);
+                let rendered = safeyolo_proxy::policy::restore_large_toml_integers(
+                    &current.to_string(),
+                    context,
+                );
                 let candidate = Policy::native_source(
                     &rendered,
                     path,
                     policy
                         .and_then(Policy::gateway)
                         .and_then(|gateway| gateway.registry()),
-                    crate::policy::current_time_ms(),
+                    safeyolo_proxy::policy::current_time_ms(),
                 )
-                .map_err(|error| crate::approvals::invalid(error.to_string()))?;
+                .map_err(|error| safeyolo_proxy::approvals::invalid(error.to_string()))?;
                 Ok(candidate.baseline_permissions_count().unwrap_or(0))
             },
             |_| Ok(()),
@@ -2749,7 +2595,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             }
         };
         let agent = fields.get("agent").and_then(Value::as_str);
-        let scope = match crate::approvals::NetworkScope::new(host, agent, port) {
+        let scope = match safeyolo_proxy::approvals::NetworkScope::new(host, agent, port) {
             Ok(scope) => scope,
             Err(error) => return Ok(policy_error(error)),
         };
@@ -2760,7 +2606,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         let (body, event, body_value) = match path.as_str() {
             "/admin/policy/host/allow" => {
                 let rate = fields.get("rate").and_then(Value::as_u64);
-                match crate::approvals::allow_host(policy_file, &scope, rate, |_| Ok(())) {
+                match safeyolo_proxy::approvals::allow_host(policy_file, &scope, rate, |_| Ok(())) {
                     Ok(result) => (
                         response(
                             StatusCode::OK,
@@ -2774,7 +2620,8 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             }
             "/admin/policy/host/deny" => {
                 let expires = fields.get("expires").and_then(Value::as_str);
-                match crate::approvals::deny_host(policy_file, &scope, expires, |_| Ok(())) {
+                match safeyolo_proxy::approvals::deny_host(policy_file, &scope, expires, |_| Ok(()))
+                {
                     Ok(result) => (
                         response(
                             StatusCode::OK,
@@ -2797,7 +2644,9 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                         json!({"error":"'rate' must be a positive integer"}),
                     ));
                 };
-                match crate::approvals::update_host_rate(policy_file, &scope, rate, |_| Ok(())) {
+                match safeyolo_proxy::approvals::update_host_rate(policy_file, &scope, rate, |_| {
+                    Ok(())
+                }) {
                     Ok(old) => (
                         response(
                             StatusCode::OK,
@@ -2820,7 +2669,9 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                         json!({"error":"missing 'addon' field"}),
                     ));
                 };
-                match crate::approvals::add_host_bypass(policy_file, &scope, addon, |_| Ok(())) {
+                match safeyolo_proxy::approvals::add_host_bypass(policy_file, &scope, addon, |_| {
+                    Ok(())
+                }) {
                     Ok(bypass) => (
                         response(
                             StatusCode::OK,
@@ -2922,7 +2773,10 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             ));
         };
         return Ok(
-            match crate::operator_stats::resources::report(state, None, deep, offset, stream).await
+            match safeyolo_proxy::operator_stats::resources::report(
+                state, None, deep, offset, stream,
+            )
+            .await
             {
                 Ok(value) => response(StatusCode::OK, value),
                 Err(_) => response(
@@ -2957,7 +2811,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         let runtime = state.read().map_err(|_| Error::StatsReporting)?.clone();
         let body = runtime
             .metrics
-            .get_prometheus(crate::circuit_runtime::now)
+            .get_prometheus(safeyolo_proxy::circuit_time)
             .map_err(|_| Error::StatsReporting)?;
         return Ok(encoded(
             StatusCode::OK,
@@ -2979,7 +2833,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
             ));
         };
         return if method == Method::GET {
-            budget_report(policy, crate::policy::current_time_ms())
+            budget_report(policy, safeyolo_proxy::policy::current_time_ms())
         } else {
             reset_budgets(request, policy).await
         };
@@ -3011,25 +2865,25 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                 json!({"error":"task activation unavailable"}),
             ));
         };
-        let permission_count = match crate::activate_registered_task(state, task_id) {
+        let permission_count = match safeyolo_proxy::activate_registered_task(state, task_id) {
             Ok(count) => count,
-            Err(crate::TaskPolicyActivationError::Registry(tasks::Error::NotFound)) => {
+            Err(safeyolo_proxy::TaskPolicyActivationError::Registry(tasks::Error::NotFound)) => {
                 return Ok(response(
                     StatusCode::NOT_FOUND,
                     json!({"error":format!("Task policy '{task_id}' not found")}),
                 ));
             }
-            Err(crate::TaskPolicyActivationError::Registry(
+            Err(safeyolo_proxy::TaskPolicyActivationError::Registry(
                 tasks::Error::InvalidId | tasks::Error::InvalidPolicy,
             ))
-            | Err(crate::TaskPolicyActivationError::Invalid) => {
+            | Err(safeyolo_proxy::TaskPolicyActivationError::Invalid) => {
                 return Ok(response(
                     StatusCode::BAD_REQUEST,
                     json!({"error":"invalid task policy"}),
                 ));
             }
-            Err(crate::TaskPolicyActivationError::Registry(tasks::Error::Poisoned))
-            | Err(crate::TaskPolicyActivationError::Unavailable) => {
+            Err(safeyolo_proxy::TaskPolicyActivationError::Registry(tasks::Error::Poisoned))
+            | Err(safeyolo_proxy::TaskPolicyActivationError::Unavailable) => {
                 return Err(Error::RegistryUnavailable);
             }
         };
@@ -3066,7 +2920,7 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         return Ok(match task {
             Some(task) => {
                 let task_id = Value::String(task_id.into());
-                let text = crate::python_json::encode_indented_fields(&[
+                let text = safeyolo_proxy::python_json::encode_indented_fields(&[
                     ("task_id", &task_id),
                     ("policy", task.document()),
                 ]);
@@ -3080,25 +2934,29 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
     }
     if method == Method::DELETE {
         let removed = if let Some(state) = task_state {
-            match crate::clear_registered_task(state, task_id) {
+            match safeyolo_proxy::clear_registered_task(state, task_id) {
                 Ok(removed) => removed,
-                Err(crate::TaskPolicyActivationError::Registry(tasks::Error::InvalidId)) => {
+                Err(safeyolo_proxy::TaskPolicyActivationError::Registry(
+                    tasks::Error::InvalidId,
+                )) => {
                     return Ok(response(
                         StatusCode::BAD_REQUEST,
                         json!({"error":"Invalid task ID"}),
                     ));
                 }
-                Err(crate::TaskPolicyActivationError::Registry(tasks::Error::Poisoned))
-                | Err(crate::TaskPolicyActivationError::Unavailable) => {
+                Err(safeyolo_proxy::TaskPolicyActivationError::Registry(
+                    tasks::Error::Poisoned,
+                ))
+                | Err(safeyolo_proxy::TaskPolicyActivationError::Unavailable) => {
                     return Err(Error::RegistryUnavailable);
                 }
-                Err(crate::TaskPolicyActivationError::Invalid) => {
+                Err(safeyolo_proxy::TaskPolicyActivationError::Invalid) => {
                     return Ok(response(
                         StatusCode::BAD_REQUEST,
                         json!({"error":"invalid task policy"}),
                     ));
                 }
-                Err(crate::TaskPolicyActivationError::Registry(
+                Err(safeyolo_proxy::TaskPolicyActivationError::Registry(
                     tasks::Error::InvalidPolicy | tasks::Error::NotFound,
                 )) => unreachable!("clear does not validate or look up a missing task"),
             }
@@ -3142,9 +3000,9 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         ));
     };
     let upsert = match task_state {
-        Some(state) => match crate::register_task(state, &task_id, raw.take()) {
+        Some(state) => match safeyolo_proxy::register_task(state, &task_id, raw.take()) {
             Ok(result) => result,
-            Err(crate::TaskPolicyActivationError::Registry(
+            Err(safeyolo_proxy::TaskPolicyActivationError::Registry(
                 error @ (tasks::Error::InvalidId | tasks::Error::InvalidPolicy),
             )) => {
                 return Ok(response(
@@ -3152,12 +3010,12 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
                     json!({"error":error.to_string()}),
                 ));
             }
-            Err(crate::TaskPolicyActivationError::Registry(tasks::Error::Poisoned))
-            | Err(crate::TaskPolicyActivationError::Unavailable) => {
+            Err(safeyolo_proxy::TaskPolicyActivationError::Registry(tasks::Error::Poisoned))
+            | Err(safeyolo_proxy::TaskPolicyActivationError::Unavailable) => {
                 return Err(Error::RegistryUnavailable);
             }
-            Err(crate::TaskPolicyActivationError::Invalid)
-            | Err(crate::TaskPolicyActivationError::Registry(tasks::Error::NotFound)) => {
+            Err(safeyolo_proxy::TaskPolicyActivationError::Invalid)
+            | Err(safeyolo_proxy::TaskPolicyActivationError::Registry(tasks::Error::NotFound)) => {
                 unreachable!("registration does not activate or look up tasks")
             }
         },
@@ -3185,6 +3043,34 @@ pub(crate) async fn respond_with_context<B: Body<Data = Bytes>>(
         permission_count: upsert.permission_count,
     });
     Ok(outcome)
+}
+
+/// Adapt Hyper's owned request to the listener's borrowed runtime context.
+pub fn route<'a>(
+    request: Request<hyper::body::Incoming>,
+    token: &'a str,
+    context: OperatorContext<'a>,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Response<AdminBody>, Error>> + Send + 'a>,
+> {
+    Box::pin(async move {
+        let audit = context.audit;
+        let client_ip = context.client_ip;
+        let target = context
+            .service_audit
+            .as_ref()
+            .map(|audit| audit.target.to_owned())
+            .unwrap_or_else(|| request.uri().path().to_owned());
+        let outcome = respond_with_context(request, token, context).await?;
+        let outcome = if let (Some(audit), Some(client_ip)) = (audit, client_ip) {
+            outcome
+                .submit_audit_with_desktop_confirmation(audit, client_ip, &target)
+                .await?
+        } else {
+            outcome
+        };
+        Ok(outcome.into_response())
+    })
 }
 
 #[cfg(test)]
@@ -3321,11 +3207,11 @@ mod tests {
         // This tests the facade boundary against real source response bytes.
         // Shared owner reads and state effects have separate runtime controls.
         let fixture: Value =
-            serde_json::from_str(include_str!("../tests/admin_stats_source.json")).unwrap();
+            serde_json::from_str(include_str!("../../tests/admin_stats_source.json")).unwrap();
         let registry = Registry::default();
         for row in fixture["rows"].as_array().unwrap() {
             let expected = row["body_text"].as_str().unwrap();
-            let document = crate::circuits::CircuitValue::parse_json(expected).unwrap();
+            let document = safeyolo_proxy::circuits::CircuitValue::parse_json(expected).unwrap();
             let sampled = std::sync::atomic::AtomicUsize::new(0);
             let stats = |allocator: bool| {
                 assert!(!allocator);
@@ -3363,13 +3249,13 @@ mod tests {
         )
         .unwrap();
         let policy = Policy::from_path(&path).unwrap();
-        let view = policy.circuit_settings();
-        let mut timestamps = crate::policy::TimestampPaths::default();
+        let view = safeyolo_proxy::circuits::CircuitPolicy::circuit_settings(&policy);
+        let mut timestamps = safeyolo_proxy::python_json::temporal::TimestampPaths::default();
         timestamps.insert_value(
             &["failure_threshold"],
             view.temporal_value(&["failure_threshold"]).unwrap().clone(),
         );
-        let document = crate::circuits::CircuitValue::from_annotated(
+        let document = safeyolo_proxy::circuits::CircuitValue::from_annotated(
             json!({"failure_threshold":"2001-02-03"}),
             timestamps,
         );
@@ -3391,7 +3277,9 @@ mod tests {
         .await;
         assert!(matches!(
             result,
-            Err(Error::CircuitOperation(crate::circuits::ErrorKind::Type))
+            Err(Error::CircuitOperation(
+                safeyolo_proxy::circuits::ErrorKind::Type
+            ))
         ));
         assert_eq!(sampled.load(std::sync::atomic::Ordering::Relaxed), 1);
     }

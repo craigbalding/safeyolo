@@ -868,7 +868,7 @@ async fn name_terminal(socket: &str, pane: &str, name: &str, managed: bool) -> R
     Ok(())
 }
 
-pub(crate) async fn persistent_shell(
+pub async fn persistent_shell(
     agent: &Agent,
     command: &str,
     session_prefix: &str,

@@ -72,7 +72,7 @@ pub fn summary(receipt: &Value) -> Value {
     value
 }
 
-pub(crate) fn list(limit: usize, target: Option<&str>) -> Result<Value, Error> {
+pub fn list(limit: usize, target: Option<&str>) -> Result<Value, Error> {
     let mut receipts = Vec::new();
     for path in paths()? {
         let receipt = read(&path)?;
@@ -90,7 +90,7 @@ pub(crate) fn list(limit: usize, target: Option<&str>) -> Result<Value, Error> {
     )
 }
 
-pub(crate) async fn detail(
+pub async fn detail(
     state: &RuntimeState,
     id: &str,
     initiator: Option<&str>,

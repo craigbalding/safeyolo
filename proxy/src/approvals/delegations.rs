@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Proposal {
+pub struct Proposal {
     pub expected_revision: Option<String>,
     pub delegation: Delegation,
     #[serde(default)]
@@ -25,7 +25,7 @@ pub(crate) struct Preview {
     revocation: &'static str,
 }
 
-pub(crate) fn preview(
+pub fn preview(
     policy: &Policy,
     name: &str,
     proposal: &Proposal,
@@ -239,7 +239,7 @@ pub(crate) fn preview(
     Ok(preview)
 }
 
-pub(crate) fn apply(
+pub fn apply(
     state: &crate::RuntimeState,
     name: &str,
     proposal: Proposal,
@@ -307,11 +307,7 @@ pub(crate) fn apply(
     .map_err(|e| invalid(e.to_string()))
 }
 
-pub(crate) fn revoke(
-    state: &crate::RuntimeState,
-    name: &str,
-    expected_revision: &str,
-) -> Result<Value> {
+pub fn revoke(state: &crate::RuntimeState, name: &str, expected_revision: &str) -> Result<Value> {
     crate::edit_native_policy(state,true,|source| {
         let (mut document,context)=crate::policy::parse_toml_for_edit(source).map_err(|e| invalid(e.to_string()))?;
         let value = crate::policy::parse_toml_document(source).map_err(|e| invalid(e.to_string()))?;

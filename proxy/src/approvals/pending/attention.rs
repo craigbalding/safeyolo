@@ -8,7 +8,7 @@ pub(crate) const INSTANCE_NOTICES: i64 = 20;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Delivery {
+pub struct Delivery {
     pub(crate) status: String,
     pub(crate) attempted_at: i64,
 }
@@ -16,12 +16,7 @@ pub(crate) struct Delivery {
 impl Store {
     /// A claim precedes publication. Lost replies and reconnects cannot repeat
     /// the interruption. Suppression leaves canonical reads and decisions open.
-    pub(crate) fn claim_attention(
-        &self,
-        id: &str,
-        recipient: &str,
-        policy: &Policy,
-    ) -> Result<bool> {
+    pub fn claim_attention(&self, id: &str, recipient: &str, policy: &Policy) -> Result<bool> {
         self.claim_attention_at(
             id,
             recipient,
@@ -160,7 +155,7 @@ fn claim_delivery(
     Ok((admitted, status))
 }
 
-pub(crate) fn event(record: &Record, recipient: &str) -> Event {
+pub fn event(record: &Record, recipient: &str) -> Event {
     let mut event = Event::new(
         "security.approval_attention",
         crate::audit::Kind::Security,

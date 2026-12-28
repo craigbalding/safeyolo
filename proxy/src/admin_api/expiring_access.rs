@@ -1,11 +1,11 @@
 use super::{Error, Outcome, ParsedBody, read_json, response};
-use crate::{
+use bytes::Bytes;
+use hyper::{Method, Request, StatusCode, body::Body};
+use safeyolo_proxy::{
     RuntimeState,
     audit::{Event, Kind, Severity, Writer},
     expiring_access::Extend,
 };
-use bytes::Bytes;
-use hyper::{Method, Request, StatusCode, body::Body};
 use serde_json::json;
 use std::sync::Arc;
 use time::OffsetDateTime;
@@ -24,7 +24,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         ));
     };
     if previews_only && request.method() == Method::GET {
-        let items: Vec<_> = crate::desktop_present::expiring_access()
+        let items: Vec<_> = safeyolo_proxy::desktop_present::expiring_access()
             .await
             .into_iter()
             .map(|item| {
@@ -55,7 +55,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
             }
         };
         let Ok(mut items) = runtime.test_context.expiring_declarations(
-            crate::http::declaration_time(),
+            safeyolo_proxy::declaration_time(),
             OffsetDateTime::now_utc().unix_timestamp(),
         ) else {
             return Ok(response(
@@ -64,7 +64,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
             ));
         };
         if let Some(policy) = &runtime.policy {
-            items.extend(crate::expiring_access::policy_grants(
+            items.extend(safeyolo_proxy::expiring_access::policy_grants(
                 &runtime,
                 policy,
                 agent.as_deref(),
@@ -81,7 +81,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
                 }
             }
         }
-        items.extend(crate::desktop_present::expiring_access().await);
+        items.extend(safeyolo_proxy::desktop_present::expiring_access().await);
         items.retain(|entry| agent.as_ref().is_none_or(|name| &entry.agent == name));
         items.sort_by_key(|item| item.expires_at);
         return Ok(response(StatusCode::OK, json!({"items":items})));
@@ -139,11 +139,11 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         ));
     }
     let result = if extension.id.starts_with("preview:") {
-        crate::desktop_present::extend_expiring_access(&extension)
+        safeyolo_proxy::desktop_present::extend_expiring_access(&extension)
             .await
             .map_err(str::to_owned)
     } else if extension.id.starts_with("policy-grant:") {
-        crate::expiring_access::extend_policy_grant(state, &extension)
+        safeyolo_proxy::expiring_access::extend_policy_grant(state, &extension)
             .map_err(|error| error.to_string())
     } else if extension.id.starts_with("gateway-grant:") {
         let runtime = match state.read() {
@@ -165,7 +165,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
                 json!({"error":"Gateway grants are unavailable."}),
             ));
         };
-        let mut activate = crate::native_policy_activation(state, path.clone());
+        let mut activate = safeyolo_proxy::native_policy_activation(state, path.clone());
         store
             .extend_expiring_access(&runtime, policy, &extension, &mut activate)
             .map_err(|error| error.to_string())
@@ -181,7 +181,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
                     id,
                     extension.revision,
                     extension.add_seconds,
-                    crate::http::declaration_time(),
+                    safeyolo_proxy::declaration_time(),
                     OffsetDateTime::now_utc().unix_timestamp(),
                 )
                 .map_err(|error| error.to_string()),

@@ -10,7 +10,7 @@ use tokio::sync::oneshot;
 use crate::Error;
 
 pub mod devices;
-pub(crate) mod push;
+pub mod push;
 
 #[derive(Clone)]
 pub struct Host {
@@ -140,7 +140,7 @@ impl Host {
         }))
     }
 
-    pub(crate) fn events_port(&self) -> Option<u16> {
+    pub fn events_port(&self) -> Option<u16> {
         self.events_port
     }
 
@@ -179,15 +179,15 @@ impl Host {
         }))
     }
 
-    pub(crate) fn user(&self) -> Option<&str> {
+    pub fn user(&self) -> Option<&str> {
         self.user.as_deref()
     }
 
-    pub(crate) fn config_path(&self) -> Option<&std::path::Path> {
+    pub fn config_path(&self) -> Option<&std::path::Path> {
         self.config_path.as_deref()
     }
 
-    pub(crate) fn executable(&self) -> Option<PathBuf> {
+    pub fn executable(&self) -> Option<PathBuf> {
         let path = self.root.join("bin/safeyolo");
         // Discovery only: host-owned installed layout selects the binary.
         // No request or user-configured executable/argv is evaluated here.
@@ -198,7 +198,7 @@ impl Host {
             .then_some(path)
     }
 
-    pub(crate) fn root(&self) -> &std::path::Path {
+    pub fn root(&self) -> &std::path::Path {
         &self.root
     }
 
@@ -214,18 +214,14 @@ impl Host {
         Ok(id.to_owned())
     }
 
-    pub(crate) async fn scope<T>(&self, work: impl std::future::Future<Output = T>) -> T {
+    pub async fn scope<T>(&self, work: impl std::future::Future<Output = T>) -> T {
         if let Some(path) = &self.config_path {
             return crate::host_platform::in_config(path.clone(), work).await;
         }
         crate::host_platform::in_instance(self.root.clone(), work).await
     }
 
-    pub(crate) async fn agents(
-        &self,
-        operation: &str,
-        agent_id: Option<&str>,
-    ) -> Result<Value, Error> {
+    pub async fn agents(&self, operation: &str, agent_id: Option<&str>) -> Result<Value, Error> {
         // Keep the large agent lifecycle future out of the nested instance
         // scopes. Polling an Admin start on a normal Tokio worker otherwise
         // overflows its stack in unoptimized builds.

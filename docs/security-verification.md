@@ -22,7 +22,7 @@ and the sandboxes have separate dependency and isolation boundaries.
 | Native host CLI and proxy dependencies | Locked in `proxy/Cargo.lock`; host bundles contain compiled Rust executables | [proxy/Cargo.toml](../proxy/Cargo.toml), [proxy/Cargo.lock](../proxy/Cargo.lock), [bundle build and installation](installation.md#build-a-bundle) |
 | No root at runtime | Started by the operator, runs as the operator's uid | n/a |
 | Bind address | IPv4 loopback Admin listener; per-agent Unix proxy listeners | [proxy/src/host_commands.rs](../proxy/src/host_commands.rs) |
-| Admin API listener and gating | Host-local routes require the configured admin token | [proxy/src/admin_api.rs](../proxy/src/admin_api.rs) |
+| Admin API listener and gating | Host-local routes require the configured admin token | [proxy/src/admin_api/api.rs](../proxy/src/admin_support.rs) |
 | Proxy management tokens absent from argv | The proxy receives configuration paths; the installed test checks that its command line contains neither the admin nor agent token | [host_commands.rs](../proxy/src/host_commands.rs), [test_firewall_structural.py](../tests/blackbox/host/security/test_firewall_structural.py) |
 
 ## Agent Sandbox
@@ -161,7 +161,7 @@ remain unknown coverage.
 | Budget tracking | [policy/budgets.rs](../proxy/src/policy/budgets.rs) |
 | Circuit breaker | [circuits.rs](../proxy/src/circuits.rs) |
 | Service gateway | [admin_api/gateway.rs](../proxy/src/admin_api/gateway.rs) |
-| Admin API auth | [admin_api.rs](../proxy/src/admin_api.rs) |
+| Admin API auth | [api.rs](../proxy/src/admin_support.rs) |
 | Request ID generation | [http.rs](../proxy/src/http.rs) |
 | Request decision trace | [request_trace.rs](../proxy/src/request_trace.rs) |
 | Request logging | [request_logger.rs](../proxy/src/request_logger.rs) |

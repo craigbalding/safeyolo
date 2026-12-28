@@ -5,7 +5,7 @@ use super::*;
 pub(super) async fn respond<B: Body<Data = Bytes>>(
     request: Request<B>,
     path: &str,
-    state: Option<&crate::RuntimeState>,
+    state: Option<&safeyolo_proxy::RuntimeState>,
     owner: Option<ServiceAudit<'_>>,
 ) -> Result<Outcome, Error> {
     let (Some(state), Some(owner)) = (state, owner) else {
@@ -14,7 +14,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
             json!({"error":"support policy owner unavailable"}),
         ));
     };
-    let config = match crate::operator_actions::config_path(state) {
+    let config = match safeyolo_proxy::operator_actions::config_path(state) {
         Ok(config) => config,
         Err(_) => {
             return Ok(response(
@@ -56,11 +56,11 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
                 json!({"error":"select original operation_id, optional initiator, include_output, current and limit"}),
             ));
         };
-        return Ok(crate::host_platform::in_config(config, async {
+        return Ok(safeyolo_proxy::host_platform::in_config(config, async {
             let result = if path.ends_with("/list") {
-                crate::peer_support::operations::receipts::list(input.limit, input.target_id.as_deref())
+                safeyolo_proxy::peer_support::operations::receipts::list(input.limit, input.target_id.as_deref())
             } else if let Some(id) = input.operation_id {
-                crate::peer_support::operations::receipts::detail(state, &id, input.initiator.as_deref(), input.include_output, input.current).await
+                safeyolo_proxy::peer_support::operations::receipts::detail(state, &id, input.initiator.as_deref(), input.include_output, input.current).await
             } else { return response(StatusCode::BAD_REQUEST, json!({"error":"original operation_id required; list support receipts first"})); };
             match result {
                 Ok(value) => response(StatusCode::OK, value),
@@ -69,10 +69,10 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         }).await);
     }
     if request.method() == Method::GET && path == "/admin/support-grants" {
-        return Ok(crate::host_platform::in_config(config, async {
-            match crate::peer_support::current_policy(state).and_then(|policy| {
-                let instance = crate::peer_support::instance_id()?;
-                Ok(json!({"instance_id":instance,"grants":policy.support_grants().into_iter().map(|(name,grant)| crate::peer_support::grant_view(&policy, &name, &grant, &instance)).collect::<Vec<_>>()}))
+        return Ok(safeyolo_proxy::host_platform::in_config(config, async {
+            match safeyolo_proxy::peer_support::current_policy(state).and_then(|policy| {
+                let instance = safeyolo_proxy::peer_support::instance_id()?;
+                Ok(json!({"instance_id":instance,"grants":policy.support_grants().into_iter().map(|(name,grant)| safeyolo_proxy::peer_support::grant_view(&policy, &name, &grant, &instance)).collect::<Vec<_>>()}))
             }) {
                 Ok(value) => response(StatusCode::OK, value),
                 Err(_) => response(StatusCode::SERVICE_UNAVAILABLE, json!({"error":"support policy unavailable"})),
@@ -89,7 +89,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         ));
     };
     if request.method() != Method::POST
-        || !crate::host_platform::valid_agent_name(name)
+        || !safeyolo_proxy::host_platform::valid_agent_name(name)
         || !matches!(operation, "preview" | "apply" | "revoke" | "report")
     {
         return Ok(response(
@@ -114,70 +114,70 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         owner.writer.clone(),
     );
     owner.mutation_owner.spawn_blocking(move || Ok(tokio::runtime::Handle::current().block_on(
-        crate::host_platform::in_config(config, async {
-            let result: crate::approvals::Result<serde_json::Value> = async { if operation == "revoke" {
+        safeyolo_proxy::host_platform::in_config(config, async {
+            let result: safeyolo_proxy::approvals::Result<serde_json::Value> = async { if operation == "revoke" {
                 #[derive(serde::Deserialize)]
                 #[serde(deny_unknown_fields)]
                 struct Revoke { expected_revision: String }
                 match serde_json::from_value::<Revoke>(value) {
-                    Ok(input) => crate::peer_support::grants::revoke(&state, &name, &input.expected_revision),
-                    Err(_) => Err(crate::approvals::invalid("supply expected_revision only")),
+                    Ok(input) => safeyolo_proxy::peer_support::grants::revoke(&state, &name, &input.expected_revision),
+                    Err(_) => Err(safeyolo_proxy::approvals::invalid("supply expected_revision only")),
                 }
             } else if operation == "report" {
                 #[derive(serde::Deserialize)]
                 #[serde(deny_unknown_fields)]
-                struct Inspect { #[serde(default)] owners: Vec<crate::peer_support::authority::Owner>, #[serde(default)] remove: bool }
+                struct Inspect { #[serde(default)] owners: Vec<safeyolo_proxy::peer_support::authority::Owner>, #[serde(default)] remove: bool }
                 match serde_json::from_value::<Inspect>(value) {
                     Ok(input) => {
-                        let policy = crate::peer_support::current_policy(&state).map_err(|_| crate::approvals::invalid("support policy unavailable"))?;
-                        let grant = policy.support_grants().remove(&name).ok_or_else(|| crate::approvals::invalid("support grant unavailable"))?;
-                        let instance = crate::peer_support::instance_id().map_err(|_| crate::approvals::invalid("owner identity unavailable"))?;
-                        let subject = crate::peer_support::authority::Principal::new(grant.support_instance_id.as_deref().unwrap_or(&instance), &grant.support.agent_id);
-                        let selection = crate::peer_support::authority::Selection { owners: input.owners, considered: None };
-                        let report = crate::peer_support::authority::report(&state, &selection, input.remove.then_some(name.as_str()), None, Some(subject)).await
-                            .map_err(|error| crate::approvals::invalid(error.to_string()))?;
+                        let policy = safeyolo_proxy::peer_support::current_policy(&state).map_err(|_| safeyolo_proxy::approvals::invalid("support policy unavailable"))?;
+                        let grant = policy.support_grants().remove(&name).ok_or_else(|| safeyolo_proxy::approvals::invalid("support grant unavailable"))?;
+                        let instance = safeyolo_proxy::peer_support::instance_id().map_err(|_| safeyolo_proxy::approvals::invalid("owner identity unavailable"))?;
+                        let subject = safeyolo_proxy::peer_support::authority::Principal::new(grant.support_instance_id.as_deref().unwrap_or(&instance), &grant.support.agent_id);
+                        let selection = safeyolo_proxy::peer_support::authority::Selection { owners: input.owners, considered: None };
+                        let report = safeyolo_proxy::peer_support::authority::report(&state, &selection, input.remove.then_some(name.as_str()), None, Some(subject)).await
+                            .map_err(|error| safeyolo_proxy::approvals::invalid(error.to_string()))?;
                         let mut view = json!({"name":name,"revision":grant.revision(),"remove":input.remove});
-                        crate::peer_support::authority::attach(&mut view, &selection, report);
+                        safeyolo_proxy::peer_support::authority::attach(&mut view, &selection, report);
                         Ok(view)
                     }
-                    Err(_) => Err(crate::approvals::invalid("report requires selected owners and optional remove")),
+                    Err(_) => Err(safeyolo_proxy::approvals::invalid("report requires selected owners and optional remove")),
                 }
             } else {
-                match serde_json::from_value::<crate::peer_support::grants::Proposal>(value) {
+                match serde_json::from_value::<safeyolo_proxy::peer_support::grants::Proposal>(value) {
                     Ok(proposal) => {
-                        let policy = crate::peer_support::current_policy(&state)
-                            .map_err(|_| crate::approvals::invalid("support policy unavailable"))?;
-                        let mut view = crate::peer_support::grants::preview(&policy, &name, &proposal)?;
-                        let prepared: crate::policy::support::Grant = serde_json::from_value(view["after"].clone())
-                            .map_err(|_| crate::approvals::invalid("prepared support grant unavailable"))?;
-                        let subject = crate::peer_support::authority::Principal::new(
+                        let policy = safeyolo_proxy::peer_support::current_policy(&state)
+                            .map_err(|_| safeyolo_proxy::approvals::invalid("support policy unavailable"))?;
+                        let mut view = safeyolo_proxy::peer_support::grants::preview(&policy, &name, &proposal)?;
+                        let prepared: safeyolo_proxy::policy::support::Grant = serde_json::from_value(view["after"].clone())
+                            .map_err(|_| safeyolo_proxy::approvals::invalid("prepared support grant unavailable"))?;
+                        let subject = safeyolo_proxy::peer_support::authority::Principal::new(
                             prepared.support_instance_id.as_deref().unwrap_or(&prepared.instance_id), &prepared.support.agent_id);
-                        let report = crate::peer_support::authority::report(&state, &proposal.authority, Some(&name), Some(&prepared), Some(subject)).await
-                            .map_err(|error| crate::approvals::invalid(error.to_string()))?;
+                        let report = safeyolo_proxy::peer_support::authority::report(&state, &proposal.authority, Some(&name), Some(&prepared), Some(subject)).await
+                            .map_err(|error| safeyolo_proxy::approvals::invalid(error.to_string()))?;
                         if operation == "apply" {
-                            if !crate::peer_support::authority::acknowledged(&proposal.authority, &report) {
-                                crate::peer_support::authority::attach(&mut view, &proposal.authority, report);
+                            if !safeyolo_proxy::peer_support::authority::acknowledged(&proposal.authority, &report) {
+                                safeyolo_proxy::peer_support::authority::attach(&mut view, &proposal.authority, report);
                                 view["error"] = json!("authority evidence changed or was not acknowledged; inspect this refreshed preview and acknowledge its report before apply");
                                 return Ok(view);
                             }
-                            crate::peer_support::grants::apply(&state, &name, proposal, &report)
+                            safeyolo_proxy::peer_support::grants::apply(&state, &name, proposal, &report)
                         } else {
-                            crate::peer_support::authority::attach(&mut view, &proposal.authority, report);
+                            safeyolo_proxy::peer_support::authority::attach(&mut view, &proposal.authority, report);
                             Ok(view)
                         }
                     },
-                    Err(_) => Err(crate::approvals::invalid("invalid support grant proposal; supply expected_revision and grant")),
+                    Err(_) => Err(safeyolo_proxy::approvals::invalid("invalid support grant proposal; supply expected_revision and grant")),
                 }
             } }.await;
             match result {
                 Ok(mut value) => {
                     if matches!(operation.as_str(), "apply" | "revoke")
                         && let Some(id) = value["audit_event_id"].as_str()
-                        && crate::peer_support::audit_delivery::deliver_grant(&writer, id).await.is_err() {
-                        value["audit_status"] = json!(crate::peer_support::audit_delivery::PENDING);
+                        && safeyolo_proxy::peer_support::audit_delivery::deliver_grant(&writer, id).await.is_err() {
+                        value["audit_status"] = json!(safeyolo_proxy::peer_support::audit_delivery::PENDING);
                     }
                     if matches!(operation.as_str(), "preview" | "report") {
-                        let mut event = crate::audit::Event::new("admin.support_authority_preview", crate::audit::Kind::Admin, crate::audit::Severity::Low, "Support authority preview generated");
+                        let mut event = safeyolo_proxy::audit::Event::new("admin.support_authority_preview", safeyolo_proxy::audit::Kind::Admin, safeyolo_proxy::audit::Severity::Low, "Support authority preview generated");
                         event.details = json!({"grant":name,"operation":operation,"proposal":value["after"],"report":value["authority"]["considered"]}).into();
                         if writer.emit_confirmed(event).await.is_err() { value["audit_status"] = json!("authority preview audit unavailable"); }
                     }

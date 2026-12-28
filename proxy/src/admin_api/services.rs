@@ -53,7 +53,7 @@ pub(super) fn revocation_path(path: &str) -> Option<(&str, &str)> {
 
 pub(super) fn catalogue(
     policy: Option<&Policy>,
-    state: Option<&crate::RuntimeState>,
+    state: Option<&safeyolo_proxy::RuntimeState>,
 ) -> Result<Outcome, Error> {
     let runtime = state
         .map(|state| state.read().map_err(|_| Error::ServiceRepresentation))
@@ -64,7 +64,7 @@ pub(super) fn catalogue(
         .or(policy);
     let Some(registry) = policy
         .and_then(Policy::gateway)
-        .and_then(crate::services::GatewaySnapshot::registry)
+        .and_then(safeyolo_proxy::services::GatewaySnapshot::registry)
     else {
         return Ok(response(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -81,7 +81,7 @@ pub(super) fn catalogue(
         .map(|reload| serde_json::to_value(&*reload))
         .transpose()
         .map_err(|_| Error::ServiceRepresentation)?
-        .unwrap_or_else(|| json!(crate::services::CatalogReload::default()));
+        .unwrap_or_else(|| json!(safeyolo_proxy::services::CatalogReload::default()));
     Ok(response(
         StatusCode::OK,
         json!({"services":services,"catalogue_reload":reload}),
@@ -133,7 +133,7 @@ pub(super) async fn authorize<B: Body<Data = Bytes>>(
     policy: Option<&Policy>,
     policy_path: Option<&Path>,
     audit: Option<super::ServiceAudit<'_>>,
-    state: Option<&crate::RuntimeState>,
+    state: Option<&safeyolo_proxy::RuntimeState>,
 ) -> Result<Outcome, Error> {
     let data = match read_json(request).await? {
         ParsedBody::Terminal(outcome) => return Ok(outcome),
@@ -168,7 +168,7 @@ pub(super) async fn authorize<B: Body<Data = Bytes>>(
     let capability = text("capability")?;
     let Some(registry) = policy
         .and_then(Policy::gateway)
-        .and_then(crate::services::GatewaySnapshot::registry)
+        .and_then(safeyolo_proxy::services::GatewaySnapshot::registry)
     else {
         return Ok(response(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -273,13 +273,13 @@ pub(super) async fn authorize<B: Body<Data = Bytes>>(
         let service_host = if host.is_empty() {
             String::new()
         } else {
-            crate::policy::split_destination(&host)
+            safeyolo_proxy::policy::split_destination(&host)
                 .map_err(|_| Error::ServiceRepresentation)?
                 .0
         };
         let state = state.clone();
         return mutation_owner.spawn_blocking(move || {
-            crate::edit_native_policy_document(&state, |document| {
+            safeyolo_proxy::edit_native_policy_document(&state, |document| {
                 document["agents"][authorization.agent.as_str()]["services"][authorization.service.as_str()]["capability"] = toml_edit::value(authorization.capability.as_str());
                 if !authorization.credential.is_empty() {
                     document["agents"][authorization.agent.as_str()]["services"][authorization.service.as_str()]["token"] = toml_edit::value(authorization.credential.as_str());
@@ -289,7 +289,7 @@ pub(super) async fn authorize<B: Body<Data = Bytes>>(
                 document["agents"][authorization.agent.as_str()]["services"][authorization.service.as_str()]["account"] = toml_edit::value(&account);
                 for endpoint in endpoints.values() {
                     let key = &endpoint.origin;
-                    crate::services::bind_service_origin(document, key, authorization.service.as_str())
+                    safeyolo_proxy::services::bind_service_origin(document, key, authorization.service.as_str())
                         .map_err(|_| mutation_error())?;
                     if allow_agent_egress {
                         let uri: hyper::Uri = key.parse().map_err(|_| mutation_error())?;
@@ -334,7 +334,7 @@ pub(super) async fn revoke<B: Body<Data = Bytes>>(
     service: String,
     policy_path: Option<&Path>,
     audit: Option<super::ServiceAudit<'_>>,
-    state: Option<&crate::RuntimeState>,
+    state: Option<&safeyolo_proxy::RuntimeState>,
 ) -> Result<Outcome, Error> {
     let Some(path) = policy_path else {
         return Ok(response(
@@ -361,7 +361,7 @@ pub(super) async fn revoke<B: Body<Data = Bytes>>(
     if let Some(state) = state {
         let state = state.clone();
         return mutation_owner.spawn_blocking(move || {
-            crate::edit_native_policy_document(&state, |document| {
+            safeyolo_proxy::edit_native_policy_document(&state, |document| {
                 let services = document.get_mut("agents").and_then(|agents| agents.get_mut(revocation.agent.as_str()))
                     .and_then(|agent| agent.get_mut("services")).and_then(Item::as_table_like_mut).ok_or_else(mutation_error)?;
                 services.remove(revocation.service.as_str()).ok_or_else(mutation_error)?;
@@ -390,7 +390,7 @@ pub(super) async fn revoke<B: Body<Data = Bytes>>(
 fn persist(path: PathBuf, authorization: Authorization) -> Result<Outcome, Error> {
     let mut missing_agent = false;
     let mut invalid_shape = false;
-    let result = crate::approvals::update_policy(
+    let result = safeyolo_proxy::approvals::update_policy(
         &path,
         false,
         |document, _| {
@@ -460,7 +460,7 @@ fn persist(path: PathBuf, authorization: Authorization) -> Result<Outcome, Error
 fn persist_revocation(path: PathBuf, mut revocation: Revocation) -> Result<Outcome, Error> {
     let mut missing_binding = false;
     let mut invalid_shape = false;
-    let result = crate::approvals::update_policy(
+    let result = safeyolo_proxy::approvals::update_policy(
         &path,
         false,
         |document, _| {
@@ -527,12 +527,13 @@ fn persist_revocation(path: PathBuf, mut revocation: Revocation) -> Result<Outco
     Ok(outcome)
 }
 
-fn mutation_error() -> crate::approvals::ApprovalError {
-    crate::approvals::ApprovalError {
-        kind: crate::approvals::ErrorKind::Invalid,
+fn mutation_error() -> safeyolo_proxy::approvals::ApprovalError {
+    safeyolo_proxy::approvals::ApprovalError {
+        kind: safeyolo_proxy::approvals::ErrorKind::Invalid,
         message: "service policy update unavailable".into(),
     }
 }
 
 #[cfg(test)]
+#[path = "services/tests.rs"]
 mod tests;

@@ -161,7 +161,7 @@ fn root(runtime: &Runtime) -> Option<std::path::PathBuf> {
         })
 }
 
-pub(crate) async fn report(
+pub async fn report(
     state: &RuntimeState,
     subjects: Option<Vec<crate::traffic_view::ResourceSubject>>,
     deep: bool,

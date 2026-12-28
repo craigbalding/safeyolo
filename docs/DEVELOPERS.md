@@ -204,7 +204,7 @@ policy source is TOML carried as the JSON string `source`.
 | PUT | `/admin/policy/baseline` | Applies `{"source":"TOML text"}` through the saved/live transaction; success reports `status: "active"`. |
 | POST | `/admin/policy/baseline/approve` | Adds and activates a destination/fingerprint credential permission. |
 
-The route implementation is [admin_api.rs](../proxy/src/admin_api.rs).
+The route implementation is [api.rs](../proxy/src/admin_api/api.rs).
 It also owns budget reporting/reset and registered task-policy routes; task
 registration and activation are distinct operations. Prefer the installed
 [policy check/show/apply workflow](installation.md#check-show-and-apply),

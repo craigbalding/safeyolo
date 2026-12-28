@@ -506,12 +506,14 @@ async fn run() -> Result<(), Error> {
         }
         Owner::Codex => safeyolo_proxy::codex_package::run(&text_args()?[1..]).await,
         Owner::LinuxHost => safeyolo_proxy::linux_host::run(&root, &text_args()?[1..]),
-        Owner::Tls => safeyolo_proxy::tls_commands::run(&config, &text_args()?[1..]).await,
+        Owner::Tls => safeyolo_cli_commands::tls_commands::run(&config, &text_args()?[1..]).await,
         Owner::Jobs => {
             exit_status(safeyolo_proxy::jobs::command(&config, &text_args()?[1..]).await?)
         }
         Owner::Demo => safeyolo_cli_commands::demo::run(&config, &text_args()?[1..]).await,
-        Owner::Lab => exit_status(safeyolo_proxy::lab::run(config, &text_args()?[1..]).await?),
+        Owner::Lab => {
+            exit_status(safeyolo_cli_commands::lab::run(config, &text_args()?[1..]).await?)
+        }
         Owner::Factory => safeyolo_proxy::factory::run(&config, &text_args()?[1..]).await,
         Owner::Dispatch => safeyolo_proxy::dispatch::run(&text_args()?[1..]),
         Owner::Credentials => credential_commands::credentials(&config, &text_args()?[1..]).await,

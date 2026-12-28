@@ -1,6 +1,7 @@
 //! Faults at the real local Admin/Agent owners; no installed backend replay.
 use super::*;
-use safeyolo_proxy::{Config, Proxy};
+use safeyolo_admin_api::start_proxy;
+use safeyolo_proxy::Config;
 use std::{
     ffi::CString,
     io::Read,
@@ -63,7 +64,7 @@ async fn support_operation_audit_recovers_its_saved_result_after_sink_failure() 
     assert!(pending["audit_pending"].is_string());
     f.proxy.shutdown().await;
     fs::remove_file(f.root.path().join("audit.jsonl")).unwrap();
-    let restarted = Proxy::start(f.config.clone()).await.unwrap();
+    let restarted = start_proxy(f.config.clone()).await.unwrap();
     until(|| {
         serde_json::from_slice::<Value>(&fs::read(&receipt).unwrap()).unwrap()["audit_delivered"]
             == true
@@ -123,7 +124,7 @@ async fn support_grant_audit_recovers_write_failure_without_repeating_policy_cha
     assert!(!saved.contains("support_grants.incident"));
     f.proxy.shutdown().await;
     fs::remove_file(f.root.path().join("audit.jsonl")).unwrap();
-    let restarted = Proxy::start(f.config.clone()).await.unwrap();
+    let restarted = start_proxy(f.config.clone()).await.unwrap();
     until(|| pending_grants(f.root.path()).is_empty()).await;
     assert_eq!(
         fs::read_to_string(f.root.path().join("policy.toml")).unwrap(),
@@ -249,7 +250,7 @@ async fn support_grant_audit_survives_owner_termination_before_delivery() {
     let mut config: Config = serde_json::from_value(recorded["config"].clone()).unwrap();
     config.native_config_dir = Some(root.to_owned());
     assert_eq!(pending_grants(root).len(), 1);
-    let restarted = Proxy::start(config).await.unwrap();
+    let restarted = start_proxy(config).await.unwrap();
     until(|| pending_grants(root).is_empty()).await;
     assert_eq!(
         fs::read_to_string(root.join("policy.toml")).unwrap(),

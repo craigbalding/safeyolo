@@ -7,7 +7,7 @@ use std::{
 /// The process retains approval state and its existing worker lock across reloads.
 pub struct Writer {
     log: safeyolo_audit_log::Writer,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "runtime-tests"))]
     worker: Arc<Mutex<safeyolo_audit_log::Worker>>,
     approvals: crate::approvals::pending::Store,
     approvals_enabled: bool,
@@ -23,7 +23,7 @@ impl Writer {
         let worker = Arc::new(Mutex::new(safeyolo_audit_log::Worker::default()));
         Self {
             log: safeyolo_audit_log::Writer::with_worker(path.clone(), settings, worker.clone()),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "runtime-tests"))]
             worker,
             approvals: crate::approvals::pending::Store::new(
                 path.with_extension("approvals.sqlite3"),
@@ -49,14 +49,14 @@ impl Writer {
         self.approvals_enabled = true;
         self
     }
-    pub(crate) fn approvals(&self) -> &crate::approvals::pending::Store {
+    pub fn approvals(&self) -> &crate::approvals::pending::Store {
         &self.approvals
     }
-    pub(crate) fn approvals_enabled(&self) -> bool {
+    pub fn approvals_enabled(&self) -> bool {
         self.approvals_enabled
     }
-    #[cfg(test)]
-    pub(crate) fn poison_for_test(&self) {
+    #[cfg(any(test, feature = "runtime-tests"))]
+    pub fn poison_for_test(&self) {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _worker = self.worker.lock().unwrap();
             panic!("synthetic audit writer poison");

@@ -2,6 +2,7 @@
 //! Controlled run records do not establish an installed guest/model journey.
 use super::support::{apply, instance, proposal, revoke, trust_broker};
 use super::*;
+use safeyolo_admin_api::start_proxy;
 
 async fn delegation(root: &Path, mut proposal: Value) -> Value {
     let file = root.join("deciding.json");
@@ -80,7 +81,7 @@ async fn remote_decisions_use_activated_authority_and_preserve_pending_on_failed
         safeyolo_proxy::host_commands::prepare_proxy(&mut config)
             .await
             .unwrap();
-        proxies.push(safeyolo_proxy::Proxy::start(config).await.unwrap());
+        proxies.push(start_proxy(config).await.unwrap());
     }
     let remote = client(&a, "bob", true);
     let alice = client(&b, "alice", false);

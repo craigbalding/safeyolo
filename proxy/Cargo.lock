@@ -2620,6 +2620,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
+name = "safeyolo-admin-api"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "bytes",
+ "flate2",
+ "http-body-util",
+ "hyper",
+ "libc",
+ "percent-encoding",
+ "ring",
+ "safeyolo-coord-timeline",
+ "safeyolo-proxy-runtime",
+ "safeyolo-traffic-view",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
+ "toml",
+ "toml_edit",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "safeyolo-agent-run"
 version = "0.1.0"
 dependencies = [
@@ -2689,7 +2715,9 @@ dependencies = [
  "rusqlite",
  "rustls",
  "rustyline",
+ "safeyolo-admin-api",
  "safeyolo-audit-log",
+ "safeyolo-coord-client",
  "safeyolo-host",
  "safeyolo-operator-output",
  "safeyolo-proxy-runtime",
@@ -2700,6 +2728,7 @@ dependencies = [
  "tokio",
  "toml",
  "toml_edit",
+ "unicode-width",
  "uuid",
  "zeroize",
 ]
@@ -2843,6 +2872,7 @@ dependencies = [
  "ring",
  "rusqlite",
  "rustls",
+ "safeyolo-admin-api",
  "safeyolo-audit-log",
  "safeyolo-coord-client",
  "safeyolo-guest-archive",
@@ -2992,6 +3022,7 @@ dependencies = [
  "ring",
  "rusqlite",
  "rustls",
+ "safeyolo-admin-api",
  "safeyolo-cli-commands",
  "safeyolo-github-checks",
  "safeyolo-guest-archive",
@@ -3043,6 +3074,7 @@ dependencies = [
  "rusqlite",
  "russh",
  "rustls",
+ "safeyolo-admin-api",
  "safeyolo-audit-log",
  "safeyolo-boot",
  "safeyolo-circuits",
@@ -3126,16 +3158,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "salsa20"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f874456e72520ff1375a06c588eaf074b0f01f9e9e1aada45bd9b7954a6e42c"
-dependencies = [
- "cfg-if",
- "cipher 0.5.2",
-]
-
-[[package]]
 name = "safeyolo-traffic-view"
 version = "0.1.0"
 dependencies = [
@@ -3159,6 +3181,16 @@ dependencies = [
  "time",
  "tokio",
  "zeroize",
+]
+
+[[package]]
+name = "salsa20"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f874456e72520ff1375a06c588eaf074b0f01f9e9e1aada45bd9b7954a6e42c"
+dependencies = [
+ "cfg-if",
+ "cipher 0.5.2",
 ]
 
 [[package]]

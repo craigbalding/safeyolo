@@ -1,8 +1,8 @@
 //! Operator reads and decisions use canonical request scope.
 
 use super::*;
-use crate::approvals::network_action;
-use crate::approvals::pending;
+use safeyolo_proxy::approvals::network_action;
+use safeyolo_proxy::approvals::pending;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -29,8 +29,8 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
     request: Request<B>,
     path: &str,
     policy: Option<&Arc<Policy>>,
-    audit: Option<&Arc<crate::audit::Writer>>,
-    state: Option<&crate::RuntimeState>,
+    audit: Option<&Arc<safeyolo_proxy::audit::Writer>>,
+    state: Option<&safeyolo_proxy::RuntimeState>,
     service_audit: Option<ServiceAudit<'_>>,
 ) -> Result<Outcome, Error> {
     if let Some(path) = path.strip_suffix("/diagnostic-selection") {
@@ -50,7 +50,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         .map_or((path, false), |path| (path, true));
     let Some(id) = path
         .strip_prefix("/admin/approvals/")
-        .filter(|id| !id.contains('/') && crate::approvals::pending::valid_id(id))
+        .filter(|id| !id.contains('/') && safeyolo_proxy::approvals::pending::valid_id(id))
     else {
         return Ok(response(
             StatusCode::NOT_FOUND,
@@ -93,9 +93,9 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
             };
             Ok(match pending::explain(&writer, &policy, &record, state.as_ref(), input.option.as_deref()) {
                 Ok(view) => response(StatusCode::OK, view),
-                Err(error) => response(if error.kind == crate::approvals::ErrorKind::Io { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::CONFLICT }, json!({"error":error.to_string()})),
+                Err(error) => response(if error.kind == safeyolo_proxy::approvals::ErrorKind::Io { StatusCode::SERVICE_UNAVAILABLE } else { StatusCode::CONFLICT }, json!({"error":error.to_string()})),
             })
-        }).await.map_err(|_| Error::Audit(crate::audit::ErrorKind::Io))?;
+        }).await.map_err(|_| Error::Audit(safeyolo_proxy::audit::ErrorKind::Io))?;
     }
     if request.method() == Method::GET && !share {
         let (policy, writer, id, state) = (
@@ -119,7 +119,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
                 Ok(None) => response(StatusCode::NOT_FOUND, json!({"error":"approval unavailable"})),
                 Err(_) => response(StatusCode::SERVICE_UNAVAILABLE, json!({"error":"approval evidence unavailable; direct policy controls remain available"})),
             })
-        }).await.map_err(|_| Error::Audit(crate::audit::ErrorKind::Io))?;
+        }).await.map_err(|_| Error::Audit(safeyolo_proxy::audit::ErrorKind::Io))?;
     }
     if request.method() != Method::POST {
         return Ok(unsupported(request.method()));
@@ -171,7 +171,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
                 Ok(Some(result)) => Ok(result),
                 Ok(None) if id.starts_with("apr-") => Ok((404, json!({"error":"approval unavailable"}))),
                 Ok(None) => Ok((404, json!({"error":"durable approval unavailable; make a new request or use explicit policy controls"}))),
-                Err(error) => Ok((if error.kind == crate::approvals::ErrorKind::Io {503} else {409}, json!({"error":error.to_string()}))),
+                Err(error) => Ok((if error.kind == safeyolo_proxy::approvals::ErrorKind::Io {503} else {409}, json!({"error":error.to_string()}))),
             }
         } else { return Err(Error::ServiceMutation); };
         Ok(match result {
@@ -184,8 +184,8 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
 async fn diagnostic_selection<B: Body<Data = Bytes>>(
     request: Request<B>,
     path: &str,
-    audit: Option<&Arc<crate::audit::Writer>>,
-    state: Option<&crate::RuntimeState>,
+    audit: Option<&Arc<safeyolo_proxy::audit::Writer>>,
+    state: Option<&safeyolo_proxy::RuntimeState>,
     owner: Option<ServiceAudit<'_>>,
 ) -> Result<Outcome, Error> {
     let Some(id) = path
@@ -246,8 +246,8 @@ async fn attention<B: Body<Data = Bytes>>(
     request: Request<B>,
     path: &str,
     policy: Option<&Arc<Policy>>,
-    audit: Option<&Arc<crate::audit::Writer>>,
-    state: Option<&crate::RuntimeState>,
+    audit: Option<&Arc<safeyolo_proxy::audit::Writer>>,
+    state: Option<&safeyolo_proxy::RuntimeState>,
 ) -> Result<Outcome, Error> {
     if request.method() != Method::POST {
         return Ok(unsupported(request.method()));
@@ -281,7 +281,7 @@ async fn attention<B: Body<Data = Bytes>>(
     };
     let (policy, writer, state) = (policy.clone(), writer.clone(), state.cloned());
     tokio::task::spawn_blocking(move || {
-        let claim = || -> crate::approvals::Result<_> {
+        let claim = || -> safeyolo_proxy::approvals::Result<_> {
             let Some(record) = writer.approvals().get(&id)? else {
                 return Ok((false, None));
             };
@@ -329,8 +329,8 @@ async fn context<B: Body<Data = Bytes>>(
     request: Request<B>,
     path: &str,
     policy: Option<&Arc<Policy>>,
-    audit: Option<&Arc<crate::audit::Writer>>,
-    state: Option<&crate::RuntimeState>,
+    audit: Option<&Arc<safeyolo_proxy::audit::Writer>>,
+    state: Option<&safeyolo_proxy::RuntimeState>,
 ) -> Result<Outcome, Error> {
     let Some(id) = path
         .strip_prefix("/admin/approvals/")
@@ -381,8 +381,8 @@ async fn context<B: Body<Data = Bytes>>(
         } else {
             pending::lookup(&work_writer, &id)?
                 .map(|record| (record, None, false))
-                .ok_or_else(|| crate::approvals::ApprovalError {
-                    kind: crate::approvals::ErrorKind::Invalid,
+                .ok_or_else(|| safeyolo_proxy::approvals::ApprovalError {
+                    kind: safeyolo_proxy::approvals::ErrorKind::Invalid,
                     message: "canonical approval unavailable".into(),
                 })
         }
@@ -457,9 +457,9 @@ async fn context<B: Body<Data = Bytes>>(
     ))
 }
 
-fn context_error(error: crate::approvals::ApprovalError) -> Outcome {
+fn context_error(error: safeyolo_proxy::approvals::ApprovalError) -> Outcome {
     response(
-        if error.kind == crate::approvals::ErrorKind::Io {
+        if error.kind == safeyolo_proxy::approvals::ErrorKind::Io {
             StatusCode::SERVICE_UNAVAILABLE
         } else {
             StatusCode::CONFLICT
@@ -472,7 +472,7 @@ pub(super) async fn delegations<B: Body<Data = Bytes>>(
     request: Request<B>,
     path: &str,
     policy: Option<&Arc<Policy>>,
-    state: Option<&crate::RuntimeState>,
+    state: Option<&safeyolo_proxy::RuntimeState>,
     owner: Option<ServiceAudit<'_>>,
 ) -> Result<Outcome, Error> {
     let (Some(policy), Some(state)) = (policy, state) else {
@@ -502,7 +502,7 @@ pub(super) async fn delegations<B: Body<Data = Bytes>>(
             json!({"error":"delegation operation unavailable"}),
         ));
     };
-    if !crate::host_platform::valid_agent_name(name)
+    if !safeyolo_proxy::host_platform::valid_agent_name(name)
         || !matches!(operation, "preview" | "apply" | "revoke")
         || request.method() != Method::POST
     {
@@ -534,37 +534,37 @@ pub(super) async fn delegations<B: Body<Data = Bytes>>(
         let result=if operation=="revoke" {
             #[derive(serde::Deserialize)] #[serde(deny_unknown_fields)] struct Revoke { expected_revision:String }
             match serde_json::from_value::<Revoke>(data.0.clone()) {
-                Ok(input)=>crate::approvals::delegations::revoke(&state,&name,&input.expected_revision),
-                Err(_)=>Err(crate::approvals::invalid("supply only expected_revision")),
+                Ok(input)=>safeyolo_proxy::approvals::delegations::revoke(&state,&name,&input.expected_revision),
+                Err(_)=>Err(safeyolo_proxy::approvals::invalid("supply only expected_revision")),
             }
         } else {
-            match serde_json::from_value::<crate::approvals::delegations::Proposal>(data.0.clone()) {
-                Ok(input) => crate::operator_actions::config_path(&state).map_err(|error| crate::approvals::invalid(error.to_string())).and_then(|config| tokio::runtime::Handle::current().block_on(crate::host_platform::in_config(config, async {
+            match serde_json::from_value::<safeyolo_proxy::approvals::delegations::Proposal>(data.0.clone()) {
+                Ok(input) => safeyolo_proxy::operator_actions::config_path(&state).map_err(|error| safeyolo_proxy::approvals::invalid(error.to_string())).and_then(|config| tokio::runtime::Handle::current().block_on(safeyolo_proxy::host_platform::in_config(config, async {
                     // This explicit preview compares the document to be edited.
                     // Ordinary approval reads use the published policy.
-                    let saved_policy = crate::peer_support::current_policy(&state).map_err(|_| crate::approvals::invalid("saved policy unavailable for delegation preview"))?;
-                    let mut view = crate::approvals::delegations::preview(&saved_policy, &name, &input, &state)?;
-                    let prepared = serde_json::from_value(view["after"].clone()).map_err(|_| crate::approvals::invalid("prepared delegation unavailable"))?;
-                    let report = crate::peer_support::authority::delegation_report(&state, &input.authority, &name, &prepared).await
-                        .map_err(|error| crate::approvals::invalid(error.to_string()))?;
+                    let saved_policy = safeyolo_proxy::peer_support::current_policy(&state).map_err(|_| safeyolo_proxy::approvals::invalid("saved policy unavailable for delegation preview"))?;
+                    let mut view = safeyolo_proxy::approvals::delegations::preview(&saved_policy, &name, &input, &state)?;
+                    let prepared = serde_json::from_value(view["after"].clone()).map_err(|_| safeyolo_proxy::approvals::invalid("prepared delegation unavailable"))?;
+                    let report = safeyolo_proxy::peer_support::authority::delegation_report(&state, &input.authority, &name, &prepared).await
+                        .map_err(|error| safeyolo_proxy::approvals::invalid(error.to_string()))?;
                     if operation == "apply" {
-                        if !crate::peer_support::authority::acknowledged(&input.authority, &report) {
-                            crate::peer_support::authority::attach(&mut view, &input.authority, report);
+                        if !safeyolo_proxy::peer_support::authority::acknowledged(&input.authority, &report) {
+                            safeyolo_proxy::peer_support::authority::attach(&mut view, &input.authority, report);
                             view["error"] = json!("authority evidence changed or was not acknowledged; inspect and acknowledge this refreshed preview");
                             return Ok(view);
                         }
-                        crate::approvals::delegations::apply(&state, &name, input, &report)
+                        safeyolo_proxy::approvals::delegations::apply(&state, &name, input, &report)
                     } else {
-                        crate::peer_support::authority::attach(&mut view, &input.authority, report);
+                        safeyolo_proxy::peer_support::authority::attach(&mut view, &input.authority, report);
                         Ok(view)
                     }
                 }))),
-                Err(_)=>Err(crate::approvals::invalid("invalid delegation proposal; unknown fields and unsupported bounds are rejected")),
+                Err(_)=>Err(safeyolo_proxy::approvals::invalid("invalid delegation proposal; unknown fields and unsupported bounds are rejected")),
             }
         };
         Ok(match result { Ok(mut value)=>{
             if value.get("error").is_none() {
-                let mut event=crate::audit::Event::new(if operation == "preview" {"admin.approval_authority_preview"} else {"admin.approval_delegation_changed"},crate::audit::Kind::Admin,crate::audit::Severity::High,format!("Approval delegation {name} {operation}"));
+                let mut event=safeyolo_proxy::audit::Event::new(if operation == "preview" {"admin.approval_authority_preview"} else {"admin.approval_delegation_changed"},safeyolo_proxy::audit::Kind::Admin,safeyolo_proxy::audit::Severity::High,format!("Approval delegation {name} {operation}"));
                 event.details=json!({"delegation":name,"operation":operation,"before_revision":before_revision,"revision":value["revision"],"considered_report":value["authority"]["considered"],"authority_recheck":value["authority_recheck"]}).into();
                 if tokio::runtime::Handle::current().block_on(writer.emit_confirmed(event)).is_err() {
                     value["audit_status"]=json!(if operation == "preview" { "authority preview audit unavailable" } else { "unavailable; the delegation change is saved. Inspect current state before retrying." });

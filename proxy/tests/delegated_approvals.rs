@@ -1,6 +1,7 @@
 //! Real native UDS/Admin/origin boundaries. These controlled run records are not
 //! proof of guest isolation or model-visible reviewer attention.
 #![cfg(target_os = "linux")]
+use safeyolo_admin_api::start_proxy;
 use serde_json::{Value, json};
 use std::{fs, time::Duration};
 use tokio::{
@@ -2212,7 +2213,7 @@ async fn native_inspect_reconnects_to_canonical_pending_and_operator_resolution(
     proxy.shutdown().await;
     terminal.write_all(b"pending\n").unwrap();
     assert!(screen(&mut terminal).contains("Unavailable:"));
-    let proxy = safeyolo_proxy::Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let ready: Value =
         serde_json::from_slice(&fs::read(root.path().join("ready.json")).unwrap()).unwrap();
     let f = Fixture {

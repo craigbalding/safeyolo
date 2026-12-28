@@ -1,6 +1,7 @@
 //! Current pending work uses canonical APIs; historical metadata resolves exact revisions.
+use crate::coord_timeline::visible;
 use hyper::Method;
-use safeyolo_proxy::{Error, coord_timeline::visible, native_client};
+use safeyolo_proxy::{Error, native_client};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,

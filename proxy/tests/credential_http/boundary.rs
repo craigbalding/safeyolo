@@ -16,7 +16,7 @@ async fn repeated_h1_fields_keep_credential_decisions_and_forwarding() {
     let port = listener.local_addr().unwrap().port();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let origin_task = tokio::spawn(origin(listener, seen.clone(), Arc::new(Notify::new())));
-    let mut proxy = Proxy::start(config(&directory, &policy_path, &socket, true))
+    let mut proxy = start_proxy(config(&directory, &policy_path, &socket, true))
         .await
         .unwrap();
     let bearer = format!("Bearer {TOKEN}");
@@ -263,7 +263,7 @@ async fn repeated_h2_fields_and_head_refusals_stay_at_proxy() {
             }
         }
     });
-    let mut proxy = Proxy::start(proxy_config.clone()).await.unwrap();
+    let mut proxy = start_proxy(proxy_config.clone()).await.unwrap();
     let stream = connect_h2_through_proxy(&socket, &authority, "localhost", tls.proxy_ca).await;
     let (mut sender, connection) =
         hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(stream))

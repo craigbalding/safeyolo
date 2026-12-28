@@ -1,10 +1,10 @@
 //! Delegated support. The target's policy and host owners retain authority.
 
-pub(crate) mod audit_delivery;
-pub(crate) mod authority;
+pub mod audit_delivery;
+pub mod authority;
 pub(crate) mod diagnostics;
 pub(crate) mod events;
-pub(crate) mod grants;
+pub mod grants;
 pub mod operations;
 pub(crate) use operations::Request;
 
@@ -156,13 +156,13 @@ pub(crate) fn refuse(status: u16, message: &'static str) -> Error {
 
 /// Acquire active authority. Reacquire after existing waits and before disclosure.
 // DOC: docs/peer-support.md
-pub(crate) use crate::active_policy as current_policy;
+pub use crate::active_policy as current_policy;
 
-pub(crate) fn instance_id() -> Result<String, Error> {
+pub fn instance_id() -> Result<String, Error> {
     crate::desktop_present::instance_id().map_err(|_| "owning instance identity unavailable".into())
 }
 
-pub(crate) fn grant_view(
+pub fn grant_view(
     policy: &Policy,
     name: &str,
     grant: &crate::policy::support::Grant,

@@ -10,7 +10,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Submission {
+pub struct Submission {
     pub operation_id: String,
     pub candidate: Candidate,
 }
@@ -467,11 +467,7 @@ fn project_consumers(
     Ok((shared, consumers))
 }
 
-pub(crate) fn show_project(
-    state: &crate::RuntimeState,
-    writer: &Writer,
-    name: &str,
-) -> Result<Value> {
+pub fn show_project(state: &crate::RuntimeState, writer: &Writer, name: &str) -> Result<Value> {
     let policy = active_policy(state)?;
     let (record, data) = selected_project(&policy, writer, name)?;
     let mut view = operator_view(state, writer, &record.approval_id)?;
@@ -537,7 +533,7 @@ pub(crate) fn show_project(
 
 /// The host operator selects the deployment. Checkout bytes supply only a
 /// proposal; the existing human policy decision remains the effect owner.
-pub(crate) fn prepare_project(
+pub fn prepare_project(
     state: &crate::RuntimeState,
     writer: &Writer,
     input: &crate::project::AdoptionRequest,
@@ -1196,18 +1192,14 @@ fn decision_view(state: &crate::RuntimeState, writer: &Writer, id: &str) -> Resu
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Restore {
+pub struct Restore {
     pub operation_id: String,
     pub approval_id: String,
 }
 
 /// A restore is another exact candidate and human decision against the current
 /// base, never a write of an old file over an intervening edit.
-pub(crate) fn restore(
-    state: &crate::RuntimeState,
-    writer: &Writer,
-    input: &Restore,
-) -> Result<Value> {
+pub fn restore(state: &crate::RuntimeState, writer: &Writer, input: &Restore) -> Result<Value> {
     if !crate::agent_api::valid_request_id(&input.operation_id) {
         return Err(invalid(
             "choose a req- operation_id before preparing restore",

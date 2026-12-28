@@ -1,5 +1,6 @@
 //! Imported operator credentials cross the real UDS, CONNECT and verified TLS.
 use super::*;
+use safeyolo_admin_api::start_proxy;
 use safeyolo_proxy::credentials;
 
 const CLIENT: &str = safeyolo_proxy::credential_guard::codex::CLIENT_ID;
@@ -307,7 +308,7 @@ async fn imported_login_two_rotations_reload_restart_and_redaction() {
     for h2 in [false, true] {
         let fixture = Fixture::new().await;
         fixture.import();
-        let mut proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+        let mut proxy = start_proxy(fixture.config.clone()).await.unwrap();
         assert_eq!(fixture.access(ACCESS[0], "GET", ACCOUNT, h2).await, 200);
         for path in NATIVE_GET_PATHS {
             assert_eq!(fixture.access(ACCESS[0], "GET", path, h2).await, 200);
@@ -359,7 +360,7 @@ async fn imported_login_two_rotations_reload_restart_and_redaction() {
             (200, json!({"id_token":"opaque-id-replacement"}).to_string());
         assert_eq!(fixture.refresh(REFRESH[2], CLIENT, h2).await, 200);
         proxy.shutdown().await;
-        let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+        let proxy = start_proxy(fixture.config.clone()).await.unwrap();
         assert_eq!(fixture.access(ACCESS[2], "GET", ACCOUNT, h2).await, 200);
         assert_eq!(fixture.access(ACCESS[2], "POST", ANALYTICS, h2).await, 200);
         assert_eq!(fixture.mcp(ACCESS[2], MCP_BOOTSTRAP[2], h2).await, 200);
@@ -433,7 +434,7 @@ async fn imported_login_two_rotations_reload_restart_and_redaction() {
 async fn provider_posts_keep_mcp_operations_and_credential_boundaries() {
     let fixture = Fixture::new().await;
     fixture.import();
-    let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+    let proxy = start_proxy(fixture.config.clone()).await.unwrap();
     for h2 in [false, true] {
         for body in [
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delete","arguments":{}}}"#,
@@ -565,7 +566,7 @@ async fn provider_posts_keep_mcp_operations_and_credential_boundaries() {
 async fn credentials_do_not_inherit_other_origins_routes_clients_or_beneficiaries() {
     let fixture = Fixture::new().await;
     fixture.import();
-    let mut proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+    let mut proxy = start_proxy(fixture.config.clone()).await.unwrap();
     for (method, path) in [
         ("DELETE", "/backend-api/codex/responses"),
         ("POST", ACCOUNT),
@@ -799,7 +800,7 @@ async fn refresh_observation_uses_the_final_route_json_and_only_imported_authent
         200,
         json!({"access_token":ACCESS[1],"refresh_token":REFRESH[1]}).to_string(),
     );
-    let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+    let proxy = start_proxy(fixture.config.clone()).await.unwrap();
     let body = json!({"grant_type":"refresh_token","client_id":CLIENT,"refresh_token":REFRESH[0]})
         .to_string()
         .into_bytes();
@@ -901,7 +902,7 @@ async fn refresh_trailers_cannot_supply_unobserved_authentication() {
     let fixture = Fixture::new().await;
     fixture.import();
     *fixture.response.lock().unwrap() = (200, json!({"access_token":ACCESS[1]}).to_string());
-    let mut proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+    let mut proxy = start_proxy(fixture.config.clone()).await.unwrap();
     for denied in [false, true] {
         if denied {
             let policy = "budget=12000\n[agents.alice]\nagent_id=\"ag-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"\n[agents.bob]\nagent_id=\"ag-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"\n[[permissions]]\naction=\"network:request\"\nresource=\"*\"\neffect=\"allow\"\n[[permissions]]\naction=\"credential:use\"\nresource=\"auth.openai.com/*\"\neffect=\"deny\"\n";
@@ -965,7 +966,7 @@ async fn concurrent_issuance_retains_each_token_under_one_import() {
     let fixture = Fixture::new().await;
     fixture.import();
     *fixture.response.lock().unwrap() = (200, "concurrent".into());
-    let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+    let proxy = start_proxy(fixture.config.clone()).await.unwrap();
     let (first, second) = tokio::join!(
         fixture.refresh(REFRESH[0], CLIENT, true),
         fixture.refresh(REFRESH[0], CLIENT, true)
@@ -980,7 +981,7 @@ async fn concurrent_issuance_retains_each_token_under_one_import() {
         );
     }
     proxy.shutdown().await;
-    let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+    let proxy = start_proxy(fixture.config.clone()).await.unwrap();
     for token in ACCESS {
         assert_eq!(
             fixture
@@ -998,7 +999,7 @@ async fn revocation_or_reimport_during_exchange_cannot_restore_old_authority() {
         let fixture = Fixture::new().await;
         fixture.import();
         *fixture.response.lock().unwrap() = (200, "paused".into());
-        let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+        let proxy = start_proxy(fixture.config.clone()).await.unwrap();
         let vault = credentials::open(fixture.config.data_dir.as_ref().unwrap()).unwrap();
         let (result, ()) = tokio::join!(fixture.refresh(REFRESH[0], CLIENT, true), async {
             tokio::time::timeout(Duration::from_secs(5), async {
@@ -1075,7 +1076,7 @@ async fn run_scoped_import_follows_the_verified_backend_lifetime() {
     )
     .unwrap();
     fixture.import_scope("run");
-    let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+    let proxy = start_proxy(fixture.config.clone()).await.unwrap();
     assert_eq!(
         fixture
             .access(ACCESS[0], "POST", "/backend-api/codex/responses", true)
@@ -1147,7 +1148,7 @@ async fn persistent_import_survives_rename_without_widening_authority() {
         imported.codex
     );
     fixture.config.listeners[0].agent_id = "readable".into();
-    let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+    let proxy = start_proxy(fixture.config.clone()).await.unwrap();
     assert_eq!(fixture.access(ACCESS[0], "GET", ACCOUNT, true).await, 200);
     assert_eq!(fixture.refresh(REFRESH[0], CLIENT, true).await, 200);
     assert_eq!(
@@ -1219,7 +1220,7 @@ async fn guest_markers_expiry_identity_and_stopped_run_do_not_create_authority()
         r#"{"schema":"safeyolo.codex-provenance/v1","state":"agent-local"}"#,
     )
     .unwrap();
-    let mut proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+    let mut proxy = start_proxy(fixture.config.clone()).await.unwrap();
     assert_eq!(
         fixture
             .access(ACCESS[0], "POST", "/backend-api/codex/responses", true)
@@ -1295,7 +1296,7 @@ async fn imported_credentials_do_not_bypass_upstream_tls_verification() {
         unrelated.cert.pem(),
     )
     .unwrap();
-    let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+    let proxy = start_proxy(fixture.config.clone()).await.unwrap();
     assert!(
         fixture
             .access(ACCESS[0], "POST", "/backend-api/codex/responses", true)
@@ -1327,7 +1328,7 @@ async fn malformed_duplicate_and_redirected_issuance_cannot_authorize_replacemen
         let fixture = Fixture::new().await;
         fixture.import();
         *fixture.response.lock().unwrap() = (status, body);
-        let proxy = Proxy::start(fixture.config.clone()).await.unwrap();
+        let proxy = start_proxy(fixture.config.clone()).await.unwrap();
         let result = fixture.refresh(REFRESH[0], CLIENT, false).await;
         assert!(result >= 300, "invalid issuance was released as success");
         assert_eq!(

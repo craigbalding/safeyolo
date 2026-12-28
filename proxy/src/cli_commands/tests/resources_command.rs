@@ -1,9 +1,10 @@
 //! Integration test exercising the extracted `safeyolo-cli-commands`
 //! `resources` command entry point against a live `safeyolo_proxy::Proxy`.
 
+use safeyolo_admin_api::start_proxy;
 use std::{path::Path, time::Duration};
 
-use safeyolo_proxy::{Config, Proxy};
+use safeyolo_proxy::Config;
 use serde_json::{Value, json};
 use tokio::time::timeout;
 
@@ -97,7 +98,7 @@ async fn resources_command_entry_reports_measurements_and_read_failures() {
         "policy_file='policy.toml'\nreadiness_file='ready'\nadmin_api_token_file='token'\nadmin_port=0\n",
     )
     .unwrap();
-    let proxy = Proxy::start(configuration).await.unwrap();
+    let proxy = start_proxy(configuration).await.unwrap();
     let latency = proxy.proxy_latency();
     let instance_id = proxy.instance_id();
     for measured in [false, true] {

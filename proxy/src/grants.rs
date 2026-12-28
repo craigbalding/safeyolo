@@ -462,7 +462,7 @@ impl Store {
             .lock()
             .map_err(|_| invalid("grant state lock poisoned"))
     }
-    pub(crate) fn policy_path(&self) -> &std::path::Path {
+    pub fn policy_path(&self) -> &std::path::Path {
         &self.path
     }
 
@@ -548,7 +548,7 @@ impl Store {
             .collect())
     }
 
-    pub(crate) fn expiring_access(
+    pub fn expiring_access(
         &self,
         runtime: &crate::Runtime,
         policy: &crate::policy::Policy,
@@ -569,7 +569,7 @@ impl Store {
         })
     }
 
-    pub(crate) fn extend_expiring_access(
+    pub fn extend_expiring_access(
         &self,
         runtime: &crate::Runtime,
         policy: &crate::policy::Policy,

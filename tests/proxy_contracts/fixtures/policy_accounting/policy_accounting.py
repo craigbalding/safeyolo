@@ -166,7 +166,7 @@ def instrument(root: Path, *, scheduler: bool = False) -> dict[str, int]:
     source = updates[policy]
     for function in ("parse_toml_document", "parse_toml_with_timestamps",
                      "parse_toml_document_with_context", "parse_toml_for_edit"):
-        pattern = rf"(pub\(crate\) fn {function}\([^{{]+\{{)"
+        pattern = rf"(pub(?:\(crate\))? fn {function}\([^{{]+\{{)"
         # The same TOML helper reads config.toml for live room checks. Keep
         # those checks and identify their caller separately from policy input.
         source, count = re.subn(pattern, rf'''#[track_caller]

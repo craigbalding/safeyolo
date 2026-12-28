@@ -13,7 +13,7 @@ use crate::{
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct NetworkAction {
+pub struct NetworkAction {
     kind: ActionKind,
     pub(crate) agent: String,
     pub(crate) agent_id: String,
@@ -109,13 +109,13 @@ pub(crate) fn bind(event: &mut Event, policy: &Policy) {
     }
 }
 
-pub(crate) struct Record {
+pub struct Record {
     pub(crate) action: NetworkAction,
     status: String,
     reason: Option<String>,
 }
 impl Record {
-    pub(crate) fn view(&self, request_id: &str, operator: bool) -> Value {
+    pub fn view(&self, request_id: &str, operator: bool) -> Value {
         let mut value = json!({"request_id":request_id,"status":self.status,
             "action":self.action,"effect":self.action.effect()});
         if operator && let Some(reason) = &self.reason {
@@ -188,11 +188,7 @@ pub(crate) fn committed_record(policy: &Policy, request_id: &str) -> super::Resu
     Ok(None)
 }
 
-pub(crate) fn record(
-    writer: &Writer,
-    policy: &Policy,
-    request_id: &str,
-) -> super::Result<Option<Record>> {
+pub fn record(writer: &Writer, policy: &Policy, request_id: &str) -> super::Result<Option<Record>> {
     if let Some(record) = super::pending::lookup(writer, request_id)? {
         if record.authority.action["kind"] != "network_allow" {
             return Ok(None);
@@ -262,7 +258,7 @@ pub(crate) fn record(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Preparation {
+pub struct Preparation {
     action: NetworkAction,
     reason: String,
 }
@@ -343,14 +339,14 @@ pub(crate) fn prepare(
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Decision {
+pub enum Decision {
     Approve,
     Reject,
 }
 
 /// Select two already supported read projections without copying evidence or
 /// granting network permission. Use the existing policy lock and activation.
-pub(crate) fn share_reads(
+pub fn share_reads(
     state: &crate::RuntimeState,
     writer: &Writer,
     request_id: &str,

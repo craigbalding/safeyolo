@@ -45,7 +45,7 @@ mod operational;
 pub(crate) mod outbox;
 mod publication;
 mod records;
-pub(crate) mod signals;
+pub mod signals;
 mod work;
 
 #[derive(Debug)]
@@ -3487,7 +3487,7 @@ fn operator_result(outcome: Outcome<'_>) -> Result<Value, OperatorCoordError> {
     })
 }
 
-pub(crate) async fn operator_state(
+pub async fn operator_state(
     state: &crate::RuntimeState,
     room: &str,
 ) -> Result<Value, OperatorCoordError> {

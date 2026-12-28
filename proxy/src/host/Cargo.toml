@@ -31,5 +31,6 @@ zeroize.workspace = true
 zstd.workspace = true
 
 [dev-dependencies]
+safeyolo-admin-api.workspace = true
 safeyolo-request-trace.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

@@ -1,7 +1,8 @@
 //! Owned native traffic reaches the actual operator CLI with content disabled.
 
 use super::*;
-use safeyolo_proxy::{Config, Proxy, native_client, native_config};
+use safeyolo_admin_api::start_proxy;
+use safeyolo_proxy::{Config, native_client, native_config};
 use tokio::net::UnixStream;
 
 const INSTANCE: &str = "sy-11111111111111111111111111111111";
@@ -57,7 +58,7 @@ fn assert_observations_failure(output: &std::process::Output) {
 async fn observations_live_metadata_matches_stats_and_keeps_reload_restart_scope() {
     let root = tempfile::tempdir().unwrap();
     let mut config = configure(root.path(), INSTANCE, "");
-    let mut proxy = Proxy::start(config.clone()).await.unwrap();
+    let mut proxy = start_proxy(config.clone()).await.unwrap();
     let before = success(root.path(), &["observations", "--json"]).await;
     assert_eq!(before["scope"], "current_runtime_aggregate");
     assert_eq!(before["source"]["instance_id"], INSTANCE);
@@ -223,7 +224,7 @@ async fn observations_live_metadata_matches_stats_and_keeps_reload_restart_scope
     let unavailable = cli(root.path(), &["observations", "--json"]).await;
     assert_observations_failure(&unavailable);
 
-    let proxy = Proxy::start(config).await.unwrap();
+    let proxy = start_proxy(config).await.unwrap();
     let restarted = success(root.path(), &["observations", "--json"]).await;
     assert_eq!(restarted["source"]["instance_id"], INSTANCE);
     assert_ne!(restarted["source"]["runtime_id"], previous_runtime);
@@ -246,10 +247,10 @@ async fn observations_live_metadata_matches_stats_and_keeps_reload_restart_scope
 async fn observations_explicit_configs_and_wrong_readiness_do_not_cross_instances() {
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
-    let proxy_a = Proxy::start(configure(a.path(), INSTANCE, ""))
+    let proxy_a = start_proxy(configure(a.path(), INSTANCE, ""))
         .await
         .unwrap();
-    let proxy_b = Proxy::start(configure(b.path(), OTHER, "")).await.unwrap();
+    let proxy_b = start_proxy(configure(b.path(), OTHER, "")).await.unwrap();
     let selected = b.path().join("selected-\u{1b}[31m.toml");
     fs::rename(b.path().join("config.toml"), &selected).unwrap();
     fs::write(b.path().join("config.toml"), "admin_port=1\n").unwrap();
@@ -310,7 +311,7 @@ async fn observations_loss_and_failed_capture_stay_distinct_from_healthy_zero() 
         INSTANCE,
         "[observations]\nitems=0\nbytes=0\n[packet_capture]\nfile='missing-parent/capture.pcap'\n",
     );
-    let proxy = Proxy::start(config).await.unwrap();
+    let proxy = start_proxy(config).await.unwrap();
     let owner = timeout(LIMIT, async {
         loop {
             let owner = stats(&root.path().join("config.toml")).await;
@@ -423,7 +424,7 @@ async fn observations_loss_and_failed_capture_stay_distinct_from_healthy_zero() 
 async fn observations_missing_data_auth_and_interrupted_reply_fail_without_disclosure() {
     let root = tempfile::tempdir().unwrap();
     let config = configure(root.path(), INSTANCE, "");
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let original = stats(&root.path().join("config.toml")).await;
     fs::write(root.path().join("data/admin_token"), "wrong-token").unwrap();
     let auth = cli(root.path(), &["observations", "--json"]).await;

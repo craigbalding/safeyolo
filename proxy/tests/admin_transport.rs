@@ -6,6 +6,7 @@
 //! reloads protect the operator listener. These tests use no operational token
 //! or external resolver; listeners and request data are test-owned.
 
+use safeyolo_admin_api::start_proxy;
 use std::{
     io::ErrorKind,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -44,7 +45,7 @@ async fn operator_auth_target_and_client_text_reach_current_audit_records() {
     let directory = TempDir::new().unwrap();
     let token = synthetic();
     let config = config(directory.path(), &token);
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
     let cases: Value = serde_json::from_str(include_str!("admin_audit_source.json")).unwrap();
     for case in cases.as_array().unwrap() {
@@ -254,7 +255,7 @@ async fn ephemeral_operator_port_is_shielded_before_agent_egress() {
     let directory = TempDir::new().unwrap();
     let token = synthetic();
     let config = config(directory.path(), &token);
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
     let target = format!("http://127.0.0.1:{port}{TASK_PATH}");
     let host = format!("127.0.0.1:{port}");
@@ -424,7 +425,7 @@ async fn raw_registry_reload_startup_ownership_restart_and_no_activation() {
     let replacement_token = synthetic();
     let secret = synthetic();
     let mut config = config(directory.path(), &token);
-    let mut proxy = Proxy::start(config.clone()).await.unwrap();
+    let mut proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
     let peer = Peer::bind((Ipv4Addr::LOCALHOST, 0), "").await;
     let host = peer.address.to_string();
@@ -570,7 +571,7 @@ async fn raw_registry_reload_startup_ownership_restart_and_no_activation() {
     assert_private(&config, &[&token, &replacement_token, &secret]);
     drop(occupied);
     config.admin_port = Some(0);
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
     assert_eq!(
         admin(port, &replacement_token, "GET", TASK_PATH, b"")
@@ -604,7 +605,7 @@ async fn task_activation_boundary_publishes_enforcement_config_hash_and_clear() 
     let data_dir = directory.path().join("data");
     std::fs::create_dir_all(&data_dir).unwrap();
     std::fs::write(data_dir.join("agent_token"), &agent_token).unwrap();
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
     let peer = Peer::bind((Ipv4Addr::LOCALHOST, 0), "").await;
     let host = peer.address.to_string();
@@ -827,7 +828,7 @@ async fn occupied_operator_bind_never_publishes_agent_sockets_or_readiness() {
     let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = occupied.local_addr().unwrap();
     config.admin_port = Some(address.port());
-    assert!(Proxy::start(config.clone()).await.is_err());
+    assert!(start_proxy(config.clone()).await.is_err());
     assert!(!config.readiness_file.exists());
     assert!(
         !config.audit_log_path.as_ref().unwrap().exists(),
@@ -839,7 +840,7 @@ async fn occupied_operator_bind_never_publishes_agent_sockets_or_readiness() {
     assert_eq!(occupied.local_addr().unwrap(), address);
     drop(occupied);
     config.admin_api_token_file = Some("".into());
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     assert_eq!(admin_port(&config), address.port());
     assert_eq!(
         admin(address.port(), &token, "GET", "/health", b"")
@@ -864,12 +865,13 @@ async fn both_agents_cannot_reach_operator_aliases_but_same_port_peer_remains_us
     let token = DETECTABLE_BEARER_TOKEN.to_owned();
     let secret = synthetic();
     let mut config = config(directory.path(), &token);
+    config.audit_log_request_start = true;
     // PUT is rejected before token-file lookup by the agent facade, so this
     // enabled-route witness reads no sandbox Agent API credential.
     config.agent_api_enabled = true;
     let extra_peer = Peer::bind((Ipv4Addr::LOCALHOST, 0), "").await;
     config.admin_shield_extra_ports = extra_peer.address.port().to_string();
-    let mut proxy = Proxy::start(config.clone()).await.unwrap();
+    let mut proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
     // Source textual local-host protection applies to the configured port.
     // Align that port with A for this source-rule matrix; other tests preserve
@@ -1047,7 +1049,8 @@ async fn selected_parent_shield_does_not_block_an_unselected_direct_route() {
     let directory = TempDir::new().unwrap();
     let token = synthetic();
     let mut config = config(directory.path(), &token);
-    let mut proxy = Proxy::start(config.clone()).await.unwrap();
+    config.audit_log_request_start = true;
+    let mut proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
     let (listener, _) = test_owned_endpoint::bind().await;
     let peer = Peer::from_listener(listener, "");
@@ -1095,7 +1098,8 @@ async fn parent_host_filter_shields_only_selected_routes_and_rejects_invalid_rel
     let directory = TempDir::new().unwrap();
     let token = synthetic();
     let mut config = config(directory.path(), &token);
-    let mut proxy = Proxy::start(config.clone()).await.unwrap();
+    config.audit_log_request_start = true;
+    let mut proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
     // This hostname control needs the exact address that localhost resolves to.
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
@@ -1175,7 +1179,7 @@ async fn immediate_parent_alias_and_invalid_shield_reload_preserve_live_containm
     let directory = TempDir::new().unwrap();
     let token = DETECTABLE_BEARER_TOKEN.to_owned();
     let mut config = config(directory.path(), &token);
-    let mut proxy = Proxy::start(config.clone()).await.unwrap();
+    let mut proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
     // The immediate numeric parent must be checked even though the requested
     // origin is a different owned endpoint. A regression can only reach that
@@ -1332,7 +1336,7 @@ async fn reset_commits_when_evidence_fails_and_survives_sink_recovery() {
         "[[permissions]]\naction = \"network:request\"\nresource = \"*\"\neffect = \"budget\"\nbudget = 1\n",
     )
     .unwrap();
-    let mut proxy = Proxy::start(config.clone()).await.unwrap();
+    let mut proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
     let peer = Peer::bind((Ipv4Addr::LOCALHOST, 0), "").await;
     let host = peer.address.to_string();

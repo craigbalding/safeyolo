@@ -16,7 +16,7 @@ const AUTHOR_PAGES: i64 = 5;
 const ROOM_PAGES: i64 = 20;
 
 #[derive(Debug)]
-pub(crate) struct SignalError(pub u16, pub String);
+pub struct SignalError(pub u16, pub String);
 impl std::fmt::Display for SignalError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.1)
@@ -125,7 +125,7 @@ pub(crate) fn revision(
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct RevisionKey {
+pub struct RevisionKey {
     room_id: String,
     signal_id: String,
     revision: i64,
@@ -133,7 +133,7 @@ pub(crate) struct RevisionKey {
 
 /// Exact keys are captured by the watch metadata page. A new current revision
 /// cannot replace a requested immutable revision, including during reconnect.
-pub(crate) fn revisions(conn: &Connection, keys: &[RevisionKey]) -> Result<Value, SignalError> {
+pub fn revisions(conn: &Connection, keys: &[RevisionKey]) -> Result<Value, SignalError> {
     if keys.is_empty()
         || keys.len() > MAX_PAGE
         || keys

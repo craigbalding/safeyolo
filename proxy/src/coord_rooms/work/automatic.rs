@@ -17,7 +17,7 @@ pub(crate) mod prerequisite;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum State {
+pub enum State {
     Pending,
     Dispatching,
     Satisfied,
@@ -791,7 +791,7 @@ async fn invoke(runtime: &Runtime, state: &RuntimeState, mut record: Obligation)
 
 /// Actor/state preflight precedes adopted execution; commit validates again.
 /// The core still enforces bindings when called directly without this wrapper.
-pub(crate) async fn mutate(
+pub async fn mutate(
     state: &RuntimeState,
     root: &Path,
     room: &str,

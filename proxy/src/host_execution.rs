@@ -2,7 +2,7 @@
 mod authority_effects;
 pub(crate) mod gateway;
 pub mod semantics;
-pub(crate) mod setup;
+pub mod setup;
 use crate::services::ServiceDefinition;
 pub use safeyolo_host_executor::*;
 use schemars::JsonSchema;

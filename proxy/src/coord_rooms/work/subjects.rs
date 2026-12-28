@@ -3,7 +3,7 @@ use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Principal {
+pub struct Principal {
     pub kind: String,
     pub id: String,
 }
@@ -27,7 +27,7 @@ impl Principal {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum SubjectRef {
+pub enum SubjectRef {
     Work {
         work_id: String,
         version: i64,

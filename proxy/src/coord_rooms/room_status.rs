@@ -1,6 +1,7 @@
 //! Bounded current room projections and the operator's deterministic text view.
-use crate::{Error, coord_rooms::work::attestations, coord_timeline::visible};
+use crate::{Error, coord_rooms::work::attestations};
 use rusqlite::{Connection, params};
+use safeyolo_coord_client::display_text::visible;
 use serde_json::{Value, json};
 use std::fmt::Write;
 

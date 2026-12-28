@@ -1,3 +1,4 @@
+use safeyolo_admin_api::start_proxy;
 use std::{
     convert::Infallible,
     path::Path,
@@ -12,7 +13,7 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, Response, body::Incoming, service::service_fn};
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use safeyolo_proxy::{AgentListener, Config, Proxy};
+use safeyolo_proxy::{AgentListener, Config};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::{
@@ -156,7 +157,7 @@ async fn opaque_connect_preserves_each_tcp_half_close() {
                 stream.shutdown().await.unwrap();
             }
         });
-        let proxy = Proxy::start(config.clone()).await.unwrap();
+        let proxy = start_proxy(config.clone()).await.unwrap();
         let mut client = connect_raw(&config.listeners[0].socket_path, &authority).await;
         let mut received = Vec::new();
         if server_half_first {
@@ -234,7 +235,7 @@ async fn opaque_connect_uses_parent_tunnel_and_denial_never_dials() {
         stream.read_to_end(&mut received).await.unwrap();
         assert_eq!(received, b"client");
     });
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let denied = raw(&config.listeners[1].socket_path, "CONNECT destination.invalid:23456 HTTP/1.1\r\nHost: destination.invalid:23456\r\nConnection: close\r\n\r\n").await;
     assert!(denied.starts_with("HTTP/1.1 403"));
     assert_eq!(contacts.load(Ordering::SeqCst), 0);
@@ -319,7 +320,7 @@ async fn configured_passthrough_entry_does_not_bypass_parent_route() {
         (peer, head, payload)
     });
 
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let mut client = connect_raw(&config.listeners[0].socket_path, &authority).await;
     let mut first = [0; 12];
     client.read_exact(&mut first).await.unwrap();
@@ -437,7 +438,7 @@ async fn configured_parent_passthrough_refusal_records_one_error_without_direct_
         socket.shutdown().await.unwrap();
     });
 
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let response = raw(
         &config.listeners[0].socket_path,
         &format!("CONNECT {authority} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"),
@@ -539,7 +540,7 @@ async fn configured_passthrough_entry_uses_verified_tls_parent() {
         (peer, head, payload)
     });
 
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let mut client = connect_raw(&config.listeners[0].socket_path, &authority).await;
     let mut first = [0; 12];
     client.read_exact(&mut first).await.unwrap();
@@ -674,7 +675,7 @@ async fn configured_parent_passthrough_respects_same_host_different_port() {
             (first_head, second_head)
         });
 
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let mut configured_client =
         connect_raw(&config.listeners[0].socket_path, &configured_authority).await;
     let mut first = [0; 16];
@@ -769,7 +770,7 @@ async fn opaque_disconnect_and_shutdown_release_the_destination() {
             stream.write_all(b"server-first").await.unwrap();
             assert_eq!(stream.read(&mut [0; 1]).await.unwrap(), 0);
         });
-        let proxy = Proxy::start(config.clone()).await.unwrap();
+        let proxy = start_proxy(config.clone()).await.unwrap();
         let mut client = connect_raw(&config.listeners[0].socket_path, &authority).await;
         client.read_exact(&mut [0; 12]).await.unwrap();
         if shutdown {
@@ -812,7 +813,7 @@ async fn fragmented_plaintext_connect_keeps_inner_policy_and_reuses_admitted_soc
                 "denied inner HTTP reached the destination"
             );
         });
-        let proxy = Proxy::start(config.clone()).await.unwrap();
+        let proxy = start_proxy(config.clone()).await.unwrap();
         let mut client = connect_raw(&config.listeners[0].socket_path, &authority).await;
         let request = format!(
             "{method} /deny-inner HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n"
@@ -953,7 +954,7 @@ async fn exact_passthrough_keeps_origin_tls_and_reload_restores_interception() {
             "intercepted control leaked inner bytes: {bytes:?}"
         );
     });
-    let mut proxy = Proxy::start(config.clone()).await.unwrap();
+    let mut proxy = start_proxy(config.clone()).await.unwrap();
     let mut client = connect_tls(
         &config.listeners[0].socket_path,
         &authority,
@@ -1119,7 +1120,7 @@ async fn unconfigured_tls_interception_failure_never_uses_configured_passthrough
         observations
     });
 
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
 
     let mut configured = connect_tls(
         &config.listeners[0].socket_path,
@@ -1445,7 +1446,7 @@ async fn configured_sni_alias_passthrough_keeps_origin_tls_and_intercepts_neighb
         );
         (initial_record, request)
     });
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
 
     let mut passthrough = connect_tls(
         &config.listeners[0].socket_path,
@@ -1668,7 +1669,7 @@ async fn configured_sni_alias_passthrough_through_parent_keeps_origin_tls_and_in
         (first_head, second_head, initial_record, request)
     });
 
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let mut passthrough = connect_tls(
         &config.listeners[0].socket_path,
         &authority,
@@ -1871,7 +1872,7 @@ async fn configured_inner_host_alias_cannot_expand_admitted_destination() {
         neighbor_bytes
     });
 
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let proxy_ca_subject = x509_parser::parse_x509_certificate(proxy_ca.as_ref())
         .unwrap()
         .1
@@ -2017,7 +2018,7 @@ async fn host_and_address_passthrough_preserve_bytes_and_canonical_events() {
             socket.read_to_end(&mut received).await.unwrap();
             assert_eq!(received, origin_expected);
         });
-        let proxy = Proxy::start(config.clone()).await.unwrap();
+        let proxy = start_proxy(config.clone()).await.unwrap();
         let mut client = connect_raw(&config.listeners[0].socket_path, &authority).await;
         client.write_all(&expected).await.unwrap();
         client.shutdown().await.unwrap();
@@ -2046,7 +2047,7 @@ async fn admin_ignore_hosts_replaces_live_match_and_keeps_admitted_session() {
     std::fs::write(&token_path, token).unwrap();
     config.admin_port = Some(0);
     config.admin_api_token_file = Some(token_path);
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let ready: Value =
         serde_json::from_slice(&std::fs::read(&config.readiness_file).unwrap()).unwrap();
     let admin_port = ready["admin_port"].as_u64().unwrap() as u16;
@@ -2323,7 +2324,7 @@ async fn two_agents_cannot_spoof_identity_and_denied_requests_never_reach_egress
     // A stale inode supplies no owner. Binding the configured listener must
     // recover this path before any real HTTP request is admitted.
     drop(std::os::unix::net::UnixListener::bind(&config.listeners[0].socket_path).unwrap());
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let (authority, contacts, origin) = origin().await;
     let target = format!("http://{authority}/signed?a=1&a=2&value=%2F");
     let alice = request(&config.listeners[0].socket_path, &target,
@@ -2381,7 +2382,7 @@ async fn two_agents_cannot_spoof_identity_and_denied_requests_never_reach_egress
 async fn reserved_and_invalid_requests_stay_local_even_without_the_adapter() {
     let directory = tempfile::tempdir().unwrap();
     let config = config(&directory);
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     for target in [
         "http://_safeyolo.proxy.internal/not-an-api?token=synthetic",
         "http://_safeyolo.proxy.internal./not-an-api?token=synthetic",
@@ -2451,7 +2452,7 @@ async fn configured_parent_receives_absolute_target_without_origin_dns() {
             .await
             .unwrap();
     });
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let reply = request(
         &config.listeners[0].socket_path,
         "http://origin.invalid:8181/x?key=a&key=b",
@@ -2483,7 +2484,7 @@ async fn reserved_root_dot_aliases_never_expose_tokens_to_a_parent() {
     let mut config = config(&directory);
     let (parent_address, accepted, parent_task) = origin().await;
     config.parent_proxy = Some(format!("http://{parent_address}"));
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     for (host, expected_status, expected_body) in [
         ("_safeyolo.proxy.internal.", "HTTP/1.1 503", None),
         (
@@ -2527,7 +2528,7 @@ async fn duplicate_host_headers_are_rejected_before_policy_or_parent_contact() {
     let mut config = config(&directory);
     let (parent_address, accepted, parent_task) = origin().await;
     config.parent_proxy = Some(format!("http://{parent_address}"));
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     for target in ["/", "http://allowed.invalid/"] {
         let result = raw(
             &config.listeners[0].socket_path,
@@ -2554,7 +2555,7 @@ async fn duplicate_host_headers_are_rejected_before_policy_or_parent_contact() {
 async fn reload_adds_removes_and_reassigns_listeners_without_changing_inflight_identity() {
     let directory = tempfile::tempdir().unwrap();
     let mut config = config(&directory);
-    let mut proxy = Proxy::start(config.clone()).await.unwrap();
+    let mut proxy = start_proxy(config.clone()).await.unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let authority = listener.local_addr().unwrap().to_string();
     let (accepted, accepted_rx) = oneshot::channel();
@@ -2651,7 +2652,7 @@ async fn upstream_response_streams_early_and_disconnect_closes_the_upstream() {
             0
         );
     });
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let mut stream = UnixStream::connect(&config.listeners[0].socket_path)
         .await
         .unwrap();
@@ -2677,7 +2678,7 @@ async fn failed_start_preserves_existing_files_and_live_sockets() {
     let directory = tempfile::tempdir().unwrap();
     let config = config(&directory);
     std::fs::write(&config.listeners[1].socket_path, "operator file").unwrap();
-    assert!(Proxy::start(config.clone()).await.is_err());
+    assert!(start_proxy(config.clone()).await.is_err());
     assert_eq!(
         std::fs::read_to_string(&config.listeners[1].socket_path).unwrap(),
         "operator file"
@@ -2685,9 +2686,9 @@ async fn failed_start_preserves_existing_files_and_live_sockets() {
     assert!(!config.listeners[0].socket_path.exists());
     assert!(!config.readiness_file.exists());
     std::fs::remove_file(&config.listeners[1].socket_path).unwrap();
-    let live = Proxy::start(config.clone()).await.unwrap();
+    let live = start_proxy(config.clone()).await.unwrap();
     let marker = std::fs::read(&config.readiness_file).unwrap();
-    assert!(Proxy::start(config.clone()).await.is_err());
+    assert!(start_proxy(config.clone()).await.is_err());
     assert!(config.listeners[0].socket_path.exists());
     assert_eq!(std::fs::read(&config.readiness_file).unwrap(), marker);
     live.shutdown().await;
@@ -2742,7 +2743,7 @@ async fn https_parent_case(certificate_host: &str, trust_certificate: bool, expe
             .unwrap();
         socket.shutdown().await.unwrap();
     });
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let reply = request(
         &config.listeners[0].socket_path,
         "http://origin.invalid/path",
@@ -3023,7 +3024,7 @@ async fn http2_stream_lifecycle(cancel_response: bool) {
             .serve_connection(TokioIo::new(socket), service)
             .await;
     });
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let socket = connect_tls_with_alpn(
         &config.listeners[0].socket_path,
         &authority,
@@ -3135,7 +3136,7 @@ async fn full_proxy_h2_response_outcome(partial_reset: bool) {
         partial_reset,
         release_received,
     ));
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let socket = connect_tls_with_alpn(
         &config.listeners[0].socket_path,
         &authority,
@@ -3252,7 +3253,7 @@ async fn full_proxy_h2_terminal_evidence_case(partial_reset: bool) -> Value {
         partial_reset,
         release_received,
     ));
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let socket = connect_tls_with_alpn(
         &config.listeners[0].socket_path,
         &authority,
@@ -3467,7 +3468,7 @@ async fn intercepted_https_pins_authority_and_checks_inner_policy_before_deliver
             );
         }
     });
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     for (target, expected) in [
         ("GET /deny-inner HTTP/1.1\r\nHost: localhost:18443", 403),
         ("GET / HTTP/1.1\r\nHost: other.invalid:18443", 400),
@@ -3621,7 +3622,7 @@ async fn intercepted_https_origin_case(
             .unwrap();
         socket.shutdown().await.unwrap();
     });
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let host = if parent {
         "target.invalid"
     } else {
@@ -3703,7 +3704,7 @@ async fn intercepted_https_drains_an_active_response_during_shutdown() {
         socket.write_all(b"second").await.unwrap();
         socket.shutdown().await.unwrap();
     });
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let mut socket = connect_tls(
         &config.listeners[0].socket_path,
         &authority,
@@ -3751,7 +3752,7 @@ async fn shutdown_cancels_an_idle_intercepted_connection() {
     let ca = interception_ca(&directory, &mut config);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let authority = format!("localhost:{}", listener.local_addr().unwrap().port());
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let mut socket = connect_tls(
         &config.listeners[0].socket_path,
         &authority,
@@ -3774,7 +3775,7 @@ async fn shutdown_cancels_an_idle_intercepted_connection() {
 async fn invalid_reload_keeps_existing_listener_and_readiness() {
     let directory = tempfile::tempdir().unwrap();
     let mut config = config(&directory);
-    let mut proxy = Proxy::start(config.clone()).await.unwrap();
+    let mut proxy = start_proxy(config.clone()).await.unwrap();
     let marker = std::fs::read(&config.readiness_file).unwrap();
     config.parent_proxy = Some("http://localhost:99999".into());
     assert!(proxy.reload(config.clone()).await.is_err());

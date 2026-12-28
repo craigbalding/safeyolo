@@ -1344,7 +1344,7 @@ def test_verifier_and_gateway_fixtures_select_their_required_jobs(history, paths
      {"circuit_tests", "rust", "guest", "macos", "linux", "policy_tests", "policy_unit_tests", "coord_tests", "coord_policy_tests",
       "project_tests", "project_launch_tests", "project_coord_tests", "delegated_expiry_tests", "runtime_private_tests", "component_tests",
       "gateway_refresh_tests", "circuit_unit_tests", "inspection_tests", "audit_tests", "archive_tests", "boot_tests",
-      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests", "cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests"}, ["focused-pr", "macos-pr"]),
+      "flow_tests", "trace_tests", "client_tests", "dispatch_component_tests", "operator_cli_component_tests", "cli_commands_tests", "host_component_tests", "observations_tests", "traffic_view_tests", "admin_api_tests"}, ["focused-pr", "macos-pr"]),
     (["proxy/src/circuits/config.rs", "unclassified-input"], None, []),
 ])
 def test_circuit_inputs_use_affected_proxy_checks(history, paths, expected, producers, event):
@@ -3544,10 +3544,10 @@ def test_resolved_lock_changes_keep_only_affected_component_consumers(history, e
     affected = {name for name in before if before[name] != after[name]}
     selected = run_native(root, base, event)
     if dependency == "ecdsa":
-        assert affected == {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-cli-commands", "safeyolo-host"}
+        assert affected == {"safeyolo-proxy", "safeyolo-proxy-runtime", "safeyolo-cli-commands", "safeyolo-host", "safeyolo-admin-api"}
         assert selected == dict.fromkeys(("policy", "policy_tests", "policy_matching_tests",
                                           "circuit_tests", "proxy_dependency_tests", "macos",
-                                          "cli_commands_tests", "host_component_tests", "component_tests"), "true")
+                                          "cli_commands_tests", "host_component_tests", "admin_api_tests", "component_tests"), "true")
         assert native_producers(selected, event) == ["policy-control", "focused-pr", "macos-pr"]
         assert not {"guest", "coord", "rust", "executor", "hyperlight"} & selected.keys()
     else:
@@ -3584,6 +3584,7 @@ def test_invalid_lock_comparison_emits_no_build_selection(history, damage):
     ("safeyolo-host", "proxy/src/host/Cargo.toml"),
     ("safeyolo-observations", "proxy/src/observations/Cargo.toml"),
     ("safeyolo-traffic-view", "proxy/src/traffic_view/Cargo.toml"),
+    ("safeyolo-admin-api", "proxy/src/admin_api/Cargo.toml"),
     ("safeyolo-cli-commands", "proxy/src/cli_commands/Cargo.toml"),
 ])
 @pytest.mark.parametrize("change", ["add-root", "remove-root", "unknown-root", "wrong-owner", "lock-only"])
@@ -4390,6 +4391,7 @@ def test_coord_accounting_selects_authorization_inputs_without_unrelated_rust(hi
     ("client_tests", "Coord client"), ("dispatch_component_tests", "Dispatch"),
     ("host_component_tests", "host"), ("observations_tests", "observations"),
     ("traffic_view_tests", "traffic view"),
+    ("admin_api_tests", "admin API"),
 ])
 def test_added_component_test_step_selects_its_own_crate(history, event, flag, name):
     root, _ = history
@@ -5447,6 +5449,8 @@ def test_cli_command_changes_select_their_component_without_unrelated_tests(hist
                 if step.get("name") == "Test the affected CLI commands component after a shared build")
     assert step["if"] == "needs.native-changes.outputs.cli_commands_tests == 'true'"
     assert step in select_ci_checks.focused_runtime_steps()
+    assert steps.index(step) < next(index for index, value in enumerate(steps)
+                                    if value.get("name") == "Check Rust formatting and lint")
 
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])

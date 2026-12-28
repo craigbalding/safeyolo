@@ -85,7 +85,7 @@ pub(crate) struct Access {
 }
 
 #[derive(Clone)]
-pub(crate) enum PreviewAuthority {
+pub enum PreviewAuthority {
     Operator,
     OperatorUntil(Instant),
     Action {

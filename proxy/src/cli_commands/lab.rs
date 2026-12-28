@@ -1,6 +1,8 @@
 //! Objective-first Lab entry, using the existing native guest and terminal owners.
 
-use crate::{Error, guest_commands, host_agents, host_commands, host_lifecycle, host_platform};
+use safeyolo_proxy::{
+    Error, guest_commands, host_agents, host_commands, host_lifecycle, host_platform,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -11,7 +13,7 @@ use std::{
     time::Duration,
 };
 
-pub const HELP: &str = crate::cli_spec::usage::LAB;
+pub const HELP: &str = safeyolo_proxy::cli_spec::usage::LAB;
 
 #[derive(Default)]
 struct Options {
@@ -56,7 +58,7 @@ impl Options {
                 _ => return Err(format!("unknown Lab option: {flag}; use lab --help").into()),
             }
         }
-        options.json |= crate::operator_output::json_requested();
+        options.json |= safeyolo_proxy::operator_output::json_requested();
         if options.json && options.action.as_deref() != Some("--status") {
             return Err("--json requires --status".into());
         }
@@ -117,7 +119,7 @@ fn compatible(lab: &Lab, agent: &host_agents::Agent) -> bool {
 }
 fn prompt(text: &str) -> Result<String, Error> {
     let mut value = String::new();
-    if crate::terminal_input::read_line(&mut value, || {
+    if safeyolo_proxy::terminal_input::read_line(&mut value, || {
         print!("{text}");
         io::stdout().flush()
     })? == 0
@@ -130,7 +132,7 @@ fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 fn safe(text: &str) -> String {
-    crate::network_guard::sanitize(text)
+    safeyolo_proxy::network_guard::sanitize(text)
 }
 
 fn private_directory(path: &Path) -> Result<(), Error> {
@@ -165,7 +167,7 @@ fn stage_file(path: &Path, source: &[u8], mode: u32) -> Result<(), Error> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    crate::coord_supervisor::atomic_write(path, source, mode)
+    safeyolo_proxy::coord_supervisor::atomic_write(path, source, mode)
 }
 fn copy_tree(source: &Path, target: &Path) -> Result<(), Error> {
     private_directory(target)?;
@@ -237,7 +239,7 @@ fn stage(agent: &host_agents::Agent, lab: &Lab) -> Result<(), Error> {
     private_directory(&managed)?;
     stage_file(
         &managed.join("AGENTS.md"),
-        include_bytes!("../../docs/AGENTS.md"),
+        include_bytes!("../../../docs/AGENTS.md"),
         0o600,
     )?;
     let command = home.join(".safeyolo-command");
@@ -246,27 +248,27 @@ fn stage(agent: &host_agents::Agent, lab: &Lab) -> Result<(), Error> {
     if !command.try_exists()? {
         stage_file(
             &command,
-            include_bytes!("../../contrib/codex-command.sh"),
+            include_bytes!("../../../contrib/codex-command.sh"),
             0o755,
         )?;
         stage_file(
             &home.join(".safeyolo-interactive-command"),
-            include_bytes!("../../contrib/codex-command.sh"),
+            include_bytes!("../../../contrib/codex-command.sh"),
             0o755,
         )?;
     }
-    crate::coord_setup::stage_runtime(
+    safeyolo_proxy::coord_setup::stage_runtime(
         &home,
         &root.join("assets/guest/safeyolo-coord"),
-        crate::build_revision(),
-        env!("SAFEYOLO_BUILD_PROFILE"),
+        safeyolo_proxy::build_revision(),
+        safeyolo_proxy::build_profile(),
     )?;
     stage_file(
         &managed.join("safeyolo-coord-mcp-launcher"),
-        include_bytes!("../../contrib/safeyolo-coord-mcp-launcher.sh"),
+        include_bytes!("../../../contrib/safeyolo-coord-mcp-launcher.sh"),
         0o755,
     )?;
-    crate::coord_setup::stage_mcp(&home, "codex", false)?;
+    safeyolo_proxy::coord_setup::stage_mcp(&home, "codex", false)?;
     let share = directory.join("config-share");
     private_directory(&share)?;
     if let Some(inputs) = &lab.nested_assets {
@@ -374,8 +376,8 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
         };
         if selected.is_none() && options.action.is_some() {
             if options.action.as_deref() == Some("--status") {
-                if crate::operator_output::json_requested() {
-                    crate::operator_output::json(&json!({"managed":false,"agents":[]}))?;
+                if safeyolo_proxy::operator_output::json_requested() {
+                    safeyolo_proxy::operator_output::json(&json!({"managed":false,"agents":[]}))?;
                 } else {
                     println!("No managed Lab is configured. Start with: safeyolo lab");
                 }
@@ -393,29 +395,31 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
             }
             agent
         } else {
-            let objective =
-                if let Some(objective) = options.objective.clone() {
-                    objective
-                } else {
-                    loop {
-                        let value = match crate::terminal_input::prompt(
-                            &crate::cli_spec::template("lab", "objective_prompt", &[]),
-                        )? {
-                            Some(value) if value != "q" => value,
-                            _ => {
-                                println!("{}", crate::cli_spec::template("lab", "cancelled", &[]));
-                                return Ok(0);
-                            }
-                        };
-                        if !value.trim().is_empty() {
-                            break value;
+            let objective = if let Some(objective) = options.objective.clone() {
+                objective
+            } else {
+                loop {
+                    let value = match safeyolo_proxy::terminal_input::prompt(
+                        &safeyolo_proxy::cli_spec::template("lab", "objective_prompt", &[]),
+                    )? {
+                        Some(value) if value != "q" => value,
+                        _ => {
+                            println!(
+                                "{}",
+                                safeyolo_proxy::cli_spec::template("lab", "cancelled", &[])
+                            );
+                            return Ok(0);
                         }
-                        eprintln!(
-                            "{}",
-                            crate::cli_spec::template("lab", "objective_invalid", &[])
-                        );
+                    };
+                    if !value.trim().is_empty() {
+                        break value;
                     }
-                };
+                    eprintln!(
+                        "{}",
+                        safeyolo_proxy::cli_spec::template("lab", "objective_invalid", &[])
+                    );
+                }
+            };
             let objective = objective.trim();
             if objective.chars().count() > 4096 {
                 return Err(
@@ -452,9 +456,11 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
                             .any(|name| !inputs.join("bin").join(name).is_file())
                     }))
             {
-                return Err(crate::cli_spec::template("lab", "inputs_unavailable", &[]).into());
+                return Err(
+                    safeyolo_proxy::cli_spec::template("lab", "inputs_unavailable", &[]).into(),
+                );
             }
-            let workspace = crate::host_boot::workspace(
+            let workspace = safeyolo_proxy::host_boot::workspace(
                 &options
                     .workspace
                     .clone()
@@ -481,18 +487,21 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
             }
             println!(
                 "{}",
-                crate::cli_spec::template(
+                safeyolo_proxy::cli_spec::template(
                     "lab",
                     "creation",
                     &[
                         ("name", &name),
-                        ("workspace", &crate::operator_output::path(&workspace))
+                        (
+                            "workspace",
+                            &safeyolo_proxy::operator_output::path(&workspace)
+                        )
                     ]
                 )
             );
             if !options.yes
-                && crate::terminal_input::choice(
-                    &crate::cli_spec::template("lab", "create_prompt", &[]),
+                && safeyolo_proxy::terminal_input::choice(
+                    &safeyolo_proxy::cli_spec::template("lab", "create_prompt", &[]),
                     &["y", "n"],
                     Some("n"),
                     "Enter y or n.",
@@ -500,7 +509,10 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
                 .as_deref()
                     != Some("y")
             {
-                println!("{}", crate::cli_spec::template("lab", "cancelled", &[]));
+                println!(
+                    "{}",
+                    safeyolo_proxy::cli_spec::template("lab", "cancelled", &[])
+                );
                 return Ok(0);
             }
             let mut settings = vec![("folder".into(), workspace.to_string_lossy().into_owned())];
@@ -529,8 +541,10 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
         } else {
             Value::Null
         };
-        if crate::operator_output::json_requested() {
-            crate::operator_output::json(&json!({"lab":lab,"runtime":runtime,"guest":guest}))?;
+        if safeyolo_proxy::operator_output::json_requested() {
+            safeyolo_proxy::operator_output::json(
+                &json!({"lab":lab,"runtime":runtime,"guest":guest}),
+            )?;
         } else {
             let state = if runtime["runtime_state"] == "stopped" {
                 "stopped"
@@ -545,7 +559,11 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
             };
             println!(
                 "{}",
-                crate::cli_spec::template("lab", "status", &[("name", name), ("state", state)])
+                safeyolo_proxy::cli_spec::template(
+                    "lab",
+                    "status",
+                    &[("name", name), ("state", state)]
+                )
             );
         }
         return Ok(0);
@@ -553,7 +571,7 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
     if options.action.as_deref() == Some("--teardown") && runtime["runtime_state"] == "stopped" {
         println!(
             "{}",
-            crate::cli_spec::template("lab", "stopped", &[("name", name)])
+            safeyolo_proxy::cli_spec::template("lab", "stopped", &[("name", name)])
         );
         return Ok(0);
     }
@@ -648,7 +666,7 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
         }
         println!(
             "{}",
-            crate::cli_spec::template(
+            safeyolo_proxy::cli_spec::template(
                 "lab",
                 if options.keep {
                     "session_removed"
@@ -667,7 +685,7 @@ async fn run_inner(options: Options) -> Result<i32, Error> {
                 return Err("owned Lab controller did not recover; inspect lab --status".into());
             }
         } else if guest["controller_alive"] != true {
-            return Err(crate::cli_spec::template(
+            return Err(safeyolo_proxy::cli_spec::template(
                 "lab",
                 "recovery",
                 &[

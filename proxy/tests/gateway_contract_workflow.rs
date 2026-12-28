@@ -1,6 +1,7 @@
 use ring::digest::{SHA256, digest};
+use safeyolo_admin_api::start_proxy;
 use safeyolo_proxy::{
-    AgentListener, Config, Proxy,
+    AgentListener, Config,
     credentials::{Credential, Secret, Vault},
 };
 use serde_json::Value;
@@ -610,7 +611,7 @@ async fn unchanged_policy_reload_does_not_race_service_token_publication() {
     drop(listener);
     std::fs::write(root_path.join("policy.toml"), policy(port)).unwrap();
 
-    let mut proxy = Proxy::start(config(root_path)).await.unwrap();
+    let mut proxy = start_proxy(config(root_path)).await.unwrap();
     let socket = root_path.join("alice.sock");
     let before_token = current_gateway_token(&socket).await;
     let before_policy = std::fs::metadata(root_path.join("policy.toml"))
@@ -670,7 +671,7 @@ async fn legacy_normalization_keeps_watcher_watermark_and_origin_token_valid() {
         Arc::new(Notify::new()),
     ));
 
-    let mut proxy = Proxy::start(config(root_path)).await.unwrap();
+    let mut proxy = start_proxy(config(root_path)).await.unwrap();
     let socket = root_path.join("alice.sock");
     let token = current_gateway_token(&socket).await;
     // Store normalization has already filled IDs/creation/expiry in place.
@@ -736,7 +737,7 @@ async fn expired_grant_reload_restart_and_legacy_consumer_removal_are_live() {
         Arc::new(Notify::new()),
     ));
 
-    let mut proxy = Proxy::start(config(root_path)).await.unwrap();
+    let mut proxy = start_proxy(config(root_path)).await.unwrap();
     let ready: Value =
         serde_json::from_slice(&std::fs::read(root_path.join("ready.json")).unwrap()).unwrap();
     let admin_port = ready["admin_port"].as_u64().unwrap() as u16;
@@ -839,7 +840,7 @@ async fn expired_grant_reload_restart_and_legacy_consumer_removal_are_live() {
     // A new process owner does not replay the still-valid session grant. The
     // same live origin remains untouched after restart.
     proxy.shutdown().await;
-    let mut restarted = Proxy::start(config(root_path)).await.unwrap();
+    let mut restarted = start_proxy(config(root_path)).await.unwrap();
     let ready: Value =
         serde_json::from_slice(&std::fs::read(root_path.join("ready.json")).unwrap()).unwrap();
     let admin_port = ready["admin_port"].as_u64().unwrap() as u16;
@@ -993,7 +994,7 @@ async fn unsupported_selected_grants_are_refused_and_retained_names_stay_inert()
         Arc::new(Notify::new()),
         Arc::new(Notify::new()),
     ));
-    let mut proxy = Proxy::start(config(root_path)).await.unwrap();
+    let mut proxy = start_proxy(config(root_path)).await.unwrap();
     let ready: Value =
         serde_json::from_slice(&fs::read(root_path.join("ready.json")).unwrap()).unwrap();
     let admin_port = ready["admin_port"].as_u64().unwrap() as u16;
@@ -1210,7 +1211,7 @@ async fn contract_binding_body_query_and_risk_grant_are_live() {
         Arc::new(Notify::new()),
         Arc::new(Notify::new()),
     ));
-    let mut proxy = Proxy::start(config(root_path)).await.unwrap();
+    let mut proxy = start_proxy(config(root_path)).await.unwrap();
     let ready: Value =
         serde_json::from_slice(&std::fs::read(root_path.join("ready.json")).unwrap()).unwrap();
     let admin_port = ready["admin_port"].as_u64().unwrap() as u16;
@@ -1762,7 +1763,7 @@ async fn selected_python_native_python_service_authorization_rollback() {
         Arc::new(Notify::new()),
     ));
 
-    let mut proxy = Proxy::start(config(root_path)).await.unwrap();
+    let mut proxy = start_proxy(config(root_path)).await.unwrap();
     let ready: Value =
         serde_json::from_slice(&fs::read(root_path.join("ready.json")).unwrap()).unwrap();
     let admin_port = ready["admin_port"].as_u64().unwrap() as u16;
@@ -1850,7 +1851,7 @@ async fn selected_python_native_python_service_authorization_rollback() {
         native_written_hash
     );
 
-    let restarted = Proxy::start(config(root_path)).await.unwrap();
+    let restarted = start_proxy(config(root_path)).await.unwrap();
     let restarted_services = gateway_services(&socket).await;
     assert!(restarted_services["authorized"]["contract"].is_null());
     let rolled_back = gateway_call(

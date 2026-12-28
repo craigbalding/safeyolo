@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Agent {
+pub struct Agent {
     pub name: String,
     pub agent_id: String,
 }
@@ -19,7 +19,7 @@ pub(crate) struct Agent {
 /// A deciding agent belongs to this owner or to one explicitly trusted peer.
 #[derive(schemars::JsonSchema, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Reviewer {
+pub struct Reviewer {
     pub name: String,
     pub agent_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -66,7 +66,7 @@ impl Reviewer {
 
 #[derive(schemars::JsonSchema, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum Scope {
+pub enum Scope {
     DesktopPresent {
         run: AgentRun,
         #[serde(default)]
@@ -169,7 +169,7 @@ fn deserialize_scopes<'de, D: serde::Deserializer<'de>>(
 #[derive(schemars::JsonSchema, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[schemars(extend("x-scope" = "Named reviewers and beneficiaries; tagged scope choices in the schema", "x-lifetime" = "Optional delegation expiry and bounded grant lifetime; issued grants also depend on the worker run and current delegation", "x-effects" = "Permit one eligible reviewer to issue the selected access. Reviewers need not possess that access. Multiple reviewers are alternatives, not a quorum.", "x-dependencies" = "Existing delegation preview/apply and current scope-specific approval owners", "x-gaps" = "Candidate-specific scope effects are returned by validation through Delegation::warnings; current eligibility is not inferred from syntax."))]
-pub(crate) struct Delegation {
+pub struct Delegation {
     pub reviewers: Vec<Reviewer>,
     pub beneficiaries: Vec<Agent>,
     #[serde(deserialize_with = "deserialize_scopes")]
@@ -718,7 +718,7 @@ pub(crate) fn parse(document: &Value) -> Result<BTreeMap<String, Delegation>> {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct IssuedAccess {
+pub struct IssuedAccess {
     pub delegation: String,
     pub delegation_revision: String,
     pub reviewer: Reviewer,
@@ -895,7 +895,7 @@ impl IssuedAccess {
 }
 
 impl Policy {
-    pub(crate) fn delegations(&self) -> &BTreeMap<String, Delegation> {
+    pub fn delegations(&self) -> &BTreeMap<String, Delegation> {
         static EMPTY: std::sync::OnceLock<BTreeMap<String, Delegation>> =
             std::sync::OnceLock::new();
         self.native
@@ -970,7 +970,7 @@ impl Policy {
 }
 
 impl Policy {
-    pub(crate) fn delegation_grants(&self) -> Vec<Value> {
+    pub fn delegation_grants(&self) -> Vec<Value> {
         let Some(native) = &self.native else {
             return vec![];
         };
@@ -1556,7 +1556,7 @@ impl Delegation {
         }
         Ok(result)
     }
-    pub(crate) fn dependencies_current(&self, policy: &Policy) -> bool {
+    pub fn dependencies_current(&self, policy: &Policy) -> bool {
         self.dependencies(policy)
             .is_ok_and(|current| current == self.definition_revisions)
     }

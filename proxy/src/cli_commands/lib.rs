@@ -10,9 +10,12 @@ use std::path::Path;
 use safeyolo_proxy::Error;
 
 pub mod coord_operator;
+pub mod coord_timeline;
 pub mod demo;
+pub mod lab;
 pub mod mattermost;
 pub mod operator_commands;
+pub mod tls_commands;
 
 /// Dispatch `safeyolo coord ...`, handling interactive CLI, brief, catch-up,
 /// Mattermost, and combined `--help` here before delegating room/broker

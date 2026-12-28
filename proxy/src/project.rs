@@ -378,7 +378,7 @@ impl Definitions for Native {
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Adoption {
+pub struct Adoption {
     pub candidate: Candidate,
     pub deployment: safeyolo_project::adoption::Deployment,
     pub bindings: Bindings,
@@ -400,7 +400,7 @@ impl Adoption {
 
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct AdoptionRequest {
+pub struct AdoptionRequest {
     pub operation_id: String,
     pub project: Adoption,
     #[serde(default)]

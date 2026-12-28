@@ -47,7 +47,7 @@ async fn paired_listener_scopes_requests_and_closes_revoked_event_streams() {
         .await
         .unwrap()
         .unwrap()
-        .start(proxy.runtime.clone());
+        .start(proxy.runtime.clone(), crate::admin_api::route);
     assert_eq!(
         request(
             port,

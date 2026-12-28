@@ -1,5 +1,6 @@
 //! Real proxy-wire tests. The small origin controls protocol failures; it is
 //! not a Docker daemon and does not establish Docker/Compose lifecycle support.
+use safeyolo_admin_api::start_proxy;
 use safeyolo_proxy::credentials::{Credential, Secret};
 use safeyolo_proxy::{Config, Proxy, http_content::BUFFERED_BODY_THRESHOLD};
 use serde_json::{Value, json};
@@ -93,7 +94,7 @@ async fn start(root: &Path, definition: Value, deny_create: bool, scan_body: boo
         config.upstream_ca_file = Some(root.join("origin-ca.pem"));
         config.tls_ca_file = Some(root.join("interception-ca.pem"));
     }
-    Proxy::start(config).await.unwrap()
+    start_proxy(config).await.unwrap()
 }
 
 async fn head(stream: &mut (impl AsyncRead + Unpin)) -> Vec<u8> {

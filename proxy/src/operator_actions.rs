@@ -32,7 +32,7 @@ pub(crate) struct Request {
     pub(crate) reason: Option<String>,
 }
 
-pub(crate) fn config_path(state: &RuntimeState) -> Result<PathBuf> {
+pub fn config_path(state: &RuntimeState) -> Result<PathBuf> {
     let runtime = state.read().map_err(|_| invalid("runtime unavailable"))?;
     Ok(runtime
         .config

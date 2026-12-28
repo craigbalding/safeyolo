@@ -4,7 +4,7 @@ use crate::coord_rooms::work::subjects::Principal;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Reference {
+pub struct Reference {
     pub name: String,
     pub snapshot_id: String,
 }

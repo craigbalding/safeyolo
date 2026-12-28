@@ -6,9 +6,9 @@ use serde_json::{Value, json};
 
 pub(crate) mod acceptance;
 pub(crate) mod actions;
-pub(crate) mod assessment;
+pub mod assessment;
 pub(crate) mod attestations;
-pub(crate) mod automatic;
+pub mod automatic;
 pub(crate) mod challenges;
 pub(crate) mod checks;
 pub(crate) mod context;
@@ -18,14 +18,14 @@ pub(crate) mod github;
 pub(crate) mod outputs;
 pub(crate) mod reviews;
 pub(crate) mod subjects;
-pub(crate) mod timeline;
+pub mod timeline;
 
 // Reuse the Coord message content bound for a complete work mutation.
 pub(crate) const MAX_REQUEST_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_PAGE: usize = 200;
 
 #[derive(Debug)]
-pub(crate) struct WorkError(pub u16, pub String);
+pub struct WorkError(pub u16, pub String);
 impl std::fmt::Display for WorkError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.1)
@@ -50,7 +50,7 @@ fn conflict(detail: &str) -> WorkError {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Actor<'a> {
+pub enum Actor<'a> {
     Operator,
     Machine(&'a str),
     Agent(&'a str),
@@ -82,7 +82,7 @@ impl<'a> Actor<'a> {
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum Mutation {
+pub enum Mutation {
     Create {
         title: String,
         external_ref: Option<String>,
@@ -407,7 +407,7 @@ pub(crate) fn read(
     describe(&tx, current(&tx, &room_id, work_id)?)
 }
 
-pub(crate) fn read_with_policy(
+pub fn read_with_policy(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,
@@ -453,7 +453,7 @@ pub(crate) fn read_at_version_with_policy(
     Ok(value)
 }
 
-pub(crate) fn list(
+pub fn list(
     conn: &mut Connection,
     room: &str,
     actor: Actor<'_>,

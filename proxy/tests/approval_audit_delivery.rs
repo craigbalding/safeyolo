@@ -1,6 +1,7 @@
 //! Real AgentAPI approval responses must agree with the operator's audit view.
 
-use safeyolo_proxy::{AgentListener, Config, Proxy};
+use safeyolo_admin_api::start_proxy;
+use safeyolo_proxy::{AgentListener, Config};
 use serde_json::{Value, json};
 use std::{fs, path::Path, time::Duration};
 use tokio::{
@@ -189,7 +190,7 @@ async fn approval_claims_require_operator_visible_audit_and_recover_in_one_proce
     .unwrap();
     let audit_path = root.join("audit.jsonl");
     fs::create_dir(&audit_path).unwrap();
-    let proxy = Proxy::start(config(root)).await.unwrap();
+    let proxy = start_proxy(config(root)).await.unwrap();
     let ready: Value = serde_json::from_slice(&fs::read(root.join("ready.json")).unwrap()).unwrap();
     let port = ready["admin_port"].as_u64().unwrap() as u16;
     fs::write(root.join("config.toml"), format!(

@@ -6,8 +6,8 @@ use http_body_util::{BodyExt, Full};
 use hyper::{Request, StatusCode};
 use serde_json::Value;
 
-use crate::{
-    admin_api::{self, Outcome},
+use crate::admin_api::{self, Outcome};
+use safeyolo_proxy::{
     tasks::Registry,
     traffic_view::{RequestInfo, TrafficView},
 };

@@ -1,5 +1,6 @@
+use safeyolo_admin_api::start_proxy;
 use safeyolo_proxy::{
-    AgentListener, Config, Proxy,
+    AgentListener, Config,
     credentials::{Credential, Secret, Vault},
 };
 use serde_json::{Value, json};
@@ -875,7 +876,7 @@ async fn run_live_refresh_response_case(
     vault.store(oauth).unwrap();
 
     let socket = root_path.join("alice.sock");
-    let proxy = Proxy::start(config(root_path)).await.unwrap();
+    let proxy = start_proxy(config(root_path)).await.unwrap();
     let view = wait_for_alice(&socket).await;
     let gateway_token = view["authorized"]["simple"]["token"]
         .as_str()
@@ -1218,7 +1219,7 @@ async fn run_live_parent_timeout_case(phase: HeldParentPhase) {
     oauth.expires_at = Some("2020-01-01T00:00:00+00:00".into());
     vault.store(oauth).unwrap();
     let socket = root_path.join("alice.sock");
-    let proxy = Proxy::start(runtime_config).await.unwrap();
+    let proxy = start_proxy(runtime_config).await.unwrap();
     let view = wait_for_alice(&socket).await;
     let gateway_token = view["authorized"]["simple"]["token"]
         .as_str()
@@ -1353,7 +1354,7 @@ async fn run_live_superseded_case(mutation: LiveVaultMutation, response_timeout:
     oauth.expires_at = Some("2020-01-01T00:00:00+00:00".into());
     vault.store(oauth.clone()).unwrap();
     let socket = root_path.join("alice.sock");
-    let proxy = Proxy::start(config(root_path)).await.unwrap();
+    let proxy = start_proxy(config(root_path)).await.unwrap();
     let view = wait_for_alice(&socket).await;
     let gateway_token = view["authorized"]["simple"]["token"]
         .as_str()
@@ -1548,7 +1549,7 @@ async fn run_live_cancellation_case(shutdown: bool) {
     oauth.expires_at = Some("2020-01-01T00:00:00+00:00".into());
     vault.store(oauth).unwrap();
     let socket = root_path.join("alice.sock");
-    let proxy = Proxy::start(config(root_path)).await.unwrap();
+    let proxy = start_proxy(config(root_path)).await.unwrap();
     let view = wait_for_alice(&socket).await;
     let gateway_token = view["authorized"]["simple"]["token"]
         .as_str()
@@ -1933,7 +1934,7 @@ async fn run_live_refresh_route_case(route: LiveRefreshRoute) {
     oauth.expires_at = Some("2020-01-01T00:00:00+00:00".into());
     vault.store(oauth).unwrap();
     let socket = root_path.join("alice.sock");
-    let proxy = Proxy::start(runtime_config).await.unwrap();
+    let proxy = start_proxy(runtime_config).await.unwrap();
     let view = wait_for_alice(&socket).await;
     let gateway_token = view["authorized"]["simple"]["token"]
         .as_str()
@@ -2197,7 +2198,7 @@ min_length = 1000
     }
 
     let socket = root_path.join("alice.sock");
-    let proxy = Proxy::start(config(root_path)).await.unwrap();
+    let proxy = start_proxy(config(root_path)).await.unwrap();
     let view = tokio::time::timeout(Duration::from_secs(6), async {
         loop {
             let request = b"GET http://_safeyolo.proxy.internal/gateway/services HTTP/1.1\r\nHost: _safeyolo.proxy.internal\r\nAuthorization: Bearer agent-token\r\nConnection: close\r\n\r\n";
@@ -2523,7 +2524,7 @@ token = "other-secret"
     std::fs::write(root_path.join("policy.toml"), policy).unwrap();
 
     let runtime_config = config(root_path);
-    let mut proxy = Proxy::start(runtime_config).await.unwrap();
+    let mut proxy = start_proxy(runtime_config).await.unwrap();
     let ready: Value =
         serde_json::from_slice(&std::fs::read(root_path.join("ready.json")).unwrap()).unwrap();
     let admin_port = ready["admin_port"].as_u64().unwrap() as u16;
@@ -3103,7 +3104,7 @@ async fn run_oauth_refresh_reaches_origin_once_and_shared_flight_reuses_token(
 
     let socket = root_path.join("alice.sock");
     let runtime_config = config(root_path);
-    let mut proxy = Proxy::start(runtime_config.clone()).await.unwrap();
+    let mut proxy = start_proxy(runtime_config.clone()).await.unwrap();
     let ready: Value =
         serde_json::from_slice(&std::fs::read(root_path.join("ready.json")).unwrap()).unwrap();
     let admin_port = ready["admin_port"].as_u64().unwrap() as u16;
@@ -3329,7 +3330,7 @@ async fn run_oauth_refresh_reaches_origin_once_and_shared_flight_reuses_token(
 
     let _ = stop_tx.send(());
     watcher.await.unwrap();
-    proxy = Proxy::start(runtime_config).await.unwrap();
+    proxy = start_proxy(runtime_config).await.unwrap();
     let restarted_view = wait_for_alice(&socket).await;
     let restarted_token = restarted_view["authorized"]["simple"]["token"]
         .as_str()
@@ -3459,7 +3460,7 @@ async fn native_subscription_json_renewal_and_account_headers_reach_only_the_ori
         record.expires_at = Some("2099-01-01T00:00:00Z".into());
         vault.store(record.clone()).unwrap();
         let configuration = config(root);
-        let mut proxy = Proxy::start(configuration).await.unwrap();
+        let mut proxy = start_proxy(configuration).await.unwrap();
         let socket = root.join("alice.sock");
         let view = wait_for_alice(&socket).await;
         let token = view["authorized"]["simple"]["token"].as_str().unwrap();
@@ -3753,7 +3754,7 @@ async fn check_refreshed_credential_deny(replacement: &str, credential_type: &st
 
     let socket = root_path.join("alice.sock");
     let runtime_config = config(root_path);
-    let mut proxy = Proxy::start(runtime_config).await.unwrap();
+    let mut proxy = start_proxy(runtime_config).await.unwrap();
     let pending = raw_http(&socket, &request_access()).await;
     status(&pending, "202");
     let approval =
@@ -4017,7 +4018,7 @@ target_hosts = ["localhost"]
         .unwrap();
 
     let socket = root_path.join("alice.sock");
-    let proxy = Proxy::start(runtime_config).await.unwrap();
+    let proxy = start_proxy(runtime_config).await.unwrap();
     let view = wait_for_alice(&socket).await;
     let gateway_token = view["authorized"]["simple"]["token"]
         .as_str()
@@ -4162,7 +4163,7 @@ async fn locked_vault_does_not_delay_readiness_independent_traffic_or_leak_contr
     );
     let proxy = tokio::time::timeout(
         Duration::from_secs(5),
-        tokio::spawn(Proxy::start(configuration)),
+        tokio::spawn(start_proxy(configuration)),
     )
     .await
     .expect("vault lock blocked proxy readiness")
@@ -4289,7 +4290,7 @@ async fn passphrase_storage_requires_operator_unlock_after_lock_and_restart() {
     std::fs::write(root.join("policy.toml"), policy).unwrap();
     for _ in 0..2 {
         let encrypted = std::fs::read(root.join("data/credentials.enc")).unwrap();
-        let proxy = Proxy::start(config(root)).await.unwrap();
+        let proxy = start_proxy(config(root)).await.unwrap();
         let ready: Value =
             serde_json::from_slice(&std::fs::read(root.join("ready.json")).unwrap()).unwrap();
         let admin_port = ready["admin_port"].as_u64().unwrap() as u16;

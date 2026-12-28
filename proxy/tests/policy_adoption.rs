@@ -1,7 +1,8 @@
 //! Real native clients, canonical human approvals and saved/live policy. The
 //! controlled ingress here does not establish an installed guest journey.
 #![cfg(target_os = "linux")]
-use safeyolo_proxy::{Proxy, coord_tools::Client, policy::capabilities};
+use safeyolo_admin_api::start_proxy;
+use safeyolo_proxy::{coord_tools::Client, policy::capabilities};
 use serde_json::{Value, json};
 use std::fs;
 #[path = "support/controlled_runs.rs"]
@@ -85,7 +86,7 @@ async fn restart(f: Fixture) -> Fixture {
         config,
     } = f;
     proxy.shutdown().await;
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let ready: Value =
         serde_json::from_slice(&fs::read(root.path().join("ready.json")).unwrap()).unwrap();
     let admin = ready["admin_port"].as_u64().unwrap().try_into().unwrap();

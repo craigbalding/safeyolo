@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 pub(super) async fn respond<B: Body<Data = Bytes>>(
     request: Request<B>,
     path: &str,
-    state: Option<&crate::RuntimeState>,
+    state: Option<&safeyolo_proxy::RuntimeState>,
 ) -> Result<Outcome, Error> {
     if request.method() == Method::POST && path == "/admin/coord/signals/revisions" {
         let Some(state) = state else {
@@ -23,13 +23,13 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
             ParsedBody::Absent => return Ok(bad_query()),
         };
         let Ok(keys) =
-            serde_json::from_value::<Vec<crate::coord_rooms::signals::RevisionKey>>(body)
+            serde_json::from_value::<Vec<safeyolo_proxy::coord_rooms::signals::RevisionKey>>(body)
         else {
             return Ok(bad_query());
         };
         return Ok(signal_response(
-            crate::agent_api::coord::signals::with_operator_store(state, move |conn| {
-                crate::coord_rooms::signals::revisions(conn, &keys)
+            safeyolo_proxy::agent_api::coord::signals::with_operator_store(state, move |conn| {
+                safeyolo_proxy::coord_rooms::signals::revisions(conn, &keys)
             })
             .await,
         ));
@@ -99,7 +99,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
         Ok(value) => value,
         _ => return Ok(bad_query()),
     };
-    let result = crate::agent_api::coord::signals::operator_read(
+    let result = safeyolo_proxy::agent_api::coord::signals::operator_read(
         state,
         id,
         revision,
@@ -113,7 +113,7 @@ pub(super) async fn respond<B: Body<Data = Bytes>>(
 }
 
 fn signal_response(
-    result: Result<serde_json::Value, crate::coord_rooms::signals::SignalError>,
+    result: Result<serde_json::Value, safeyolo_proxy::coord_rooms::signals::SignalError>,
 ) -> Outcome {
     match result {
         Ok(value) => response(StatusCode::OK, value),

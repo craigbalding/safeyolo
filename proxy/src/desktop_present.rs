@@ -15,7 +15,7 @@ use crate::{
 pub mod web;
 
 #[derive(Debug)]
-pub(crate) enum Error {
+pub enum Error {
     Unavailable,
     NotFound,
     Failed,
@@ -71,7 +71,7 @@ impl Parameters {
 
 #[derive(schemars::JsonSchema, Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Route {
+pub enum Route {
     Local,
     Tailnet,
 }
@@ -109,7 +109,7 @@ pub(crate) fn instance_id() -> Result<String, Diagnostic> {
 }
 
 #[derive(Debug)]
-pub(crate) struct Diagnostic {
+pub struct Diagnostic {
     pub(crate) code: &'static str,
     pub(crate) message: &'static str,
     operator_details: Option<Value>,
@@ -120,7 +120,7 @@ impl Diagnostic {
         json!({"code":self.code,"message":self.message,"graph":"triage-desktop-preview"})
     }
 
-    pub(crate) fn operator_json(&self) -> Value {
+    pub fn operator_json(&self) -> Value {
         let mut value = self.json();
         if let Some(details) = &self.operator_details {
             value["operator_details"] = details.clone();
@@ -235,7 +235,7 @@ static PRESENTATIONS: LazyLock<Mutex<BTreeMap<String, Presentation>>> =
 
 pub use safeyolo_audit_log::valid_agent_id;
 
-pub(crate) fn available() -> bool {
+pub fn available() -> bool {
     cfg!(any(target_os = "linux", target_os = "macos"))
 }
 
@@ -387,7 +387,7 @@ fn response(id: &str, name: &str, preview: &Preview, code: String, reused: bool)
     json!({"agent_id":id, "agent":name, "url":preview.url, "unlock_code":code, "reused":reused})
 }
 
-pub(crate) async fn expiring_access() -> Vec<crate::expiring_access::ExpiringAccess> {
+pub async fn expiring_access() -> Vec<crate::expiring_access::ExpiringAccess> {
     let mut items = {
         let mut presentations = PRESENTATIONS.lock().await;
         presentations
@@ -404,7 +404,7 @@ pub(crate) async fn expiring_access() -> Vec<crate::expiring_access::ExpiringAcc
     items
 }
 
-pub(crate) async fn open_existing(id: &str) -> Option<Value> {
+pub async fn open_existing(id: &str) -> Option<Value> {
     {
         let mut presentations = PRESENTATIONS.lock().await;
         if let Some(presentation) = presentations
@@ -417,7 +417,7 @@ pub(crate) async fn open_existing(id: &str) -> Option<Value> {
     web::open_existing(id).await
 }
 
-pub(crate) async fn extend_expiring_access(
+pub async fn extend_expiring_access(
     request: &crate::expiring_access::Extend,
 ) -> Result<crate::expiring_access::Extension, &'static str> {
     {
@@ -538,7 +538,7 @@ async fn desktop_readiness(name: &str) -> Result<(), Diagnostic> {
     Err(error)
 }
 
-pub(crate) async fn present(
+pub async fn present(
     state: &crate::RuntimeState,
     agent_id: String,
     allow_listener_name: bool,

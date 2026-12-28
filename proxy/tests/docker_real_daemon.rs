@@ -2,6 +2,7 @@
 //! an owned disposable daemon, authenticated HTTPS endpoint and private inputs.
 //! This test does not provision a daemon or establish nested sandbox isolation.
 
+use safeyolo_admin_api::start_proxy;
 use safeyolo_proxy::{
     Config, Proxy,
     credentials::{Credential, Secret},
@@ -133,7 +134,7 @@ async fn start_saved_proxy(root: &Path, upstream_ca: &Path) -> Proxy {
         "gateway_builtin_services_dir":root.join("builtin"),"gateway_services_dir":root.join("services"),"data_dir":root.join("data"),"readiness_file":root.join("ready"),
         "audit_log_path":root.join("audit.jsonl"),"flow_store_enabled":false,"flow_store_db_path":root.join("flows.sqlite3"),"circuit_breaker_enabled":false,"circuit_state_file":"",
         "tls_ca_file":root.join("interception.pem"),"upstream_ca_file":upstream_ca})).unwrap();
-    let proxy = Proxy::start(config).await.unwrap();
+    let proxy = start_proxy(config).await.unwrap();
     let (status, response) = wire(root, format!("GET http://_safeyolo.proxy.internal/gateway/services HTTP/1.1\r\nHost: _safeyolo.proxy.internal\r\nAuthorization: Bearer {AGENT_API_TOKEN}\r\nConnection: close\r\n\r\n").as_bytes()).await;
     assert_eq!(status, 200, "witness service discovery failed");
     let view: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();

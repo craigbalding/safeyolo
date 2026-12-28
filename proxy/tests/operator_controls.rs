@@ -2,6 +2,7 @@
 //! The bearer and policy values are synthetic; responses are observed over the
 //! bound admin TCP listener and the event stream is a real WebSocket upgrade.
 
+use safeyolo_admin_api::start_proxy;
 use std::{
     net::Ipv4Addr,
     os::unix::fs::PermissionsExt,
@@ -17,7 +18,7 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Empty};
 use hyper::{Request, Uri, body::Incoming};
 use hyper_util::rt::TokioIo;
-use safeyolo_proxy::{Config, Proxy};
+use safeyolo_proxy::Config;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::{
@@ -48,7 +49,7 @@ async fn native_operator_consumer_controls_and_event_stream_are_live() {
     let directory = TempDir::new().unwrap();
     let token = "operator-controls-synthetic";
     let config = config(directory.path(), token);
-    let mut proxy = Proxy::start(config.clone()).await.unwrap();
+    let mut proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
 
     let instance = admin(port, token, "GET", "/admin/instance", b"").await;
@@ -247,7 +248,7 @@ use_default_credential_rules = false
     let origin_count = Arc::new(AtomicUsize::new(0));
     let origin_ready = Arc::new(Notify::new());
     let origin_task = tokio::spawn(approval_origin(origin, origin_count.clone(), origin_ready));
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
     let mut events = connect_events(port, token).await;
 
@@ -360,7 +361,7 @@ async fn native_operator_event_reconnect_does_not_replay_old_events() {
     let directory = TempDir::new().unwrap();
     let token = "operator-controls-synthetic";
     let config = config(directory.path(), token);
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
 
     let mut first = connect_events(port, token).await;
@@ -419,7 +420,7 @@ async fn native_operator_events_follow_complete_selected_log_records() {
     let root = directory.path();
     let token = "operator-controls-synthetic";
     let config = config(root, token);
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
     let mut events = connect_events(port, token).await;
     use std::io::Write;
@@ -464,7 +465,7 @@ async fn native_operator_broker_loss_preserves_enforcement_archive_explain_and_t
     config.flow_store_enabled = true;
     config.flow_store_db_path = root.join("flows.sqlite3");
     std::fs::write(root.join("data/agent_token"), "synthetic-agent-api").unwrap();
-    let mut proxy = Proxy::start(config.clone()).await.unwrap();
+    let mut proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
     let mut events = connect_events(port, token).await;
     drop(nats);
@@ -666,7 +667,7 @@ use_default_credential_rules = false
         origin_count.clone(),
         Arc::new(Notify::new()),
     ));
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
     let mut stalled = connect_stalled_events(port, token).await;
     let mut observer = connect_events(port, token).await;
@@ -752,7 +753,7 @@ async fn native_operator_invalid_mutations_are_terminal_and_state_preserving() {
     let directory = TempDir::new().unwrap();
     let token = "operator-controls-synthetic";
     let config = config(directory.path(), token);
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
     let policy_path = config.policy_file.as_ref().unwrap();
     let before_policy = std::fs::read(policy_path).unwrap();
@@ -893,7 +894,7 @@ async fn native_operator_mutations_keep_committed_state_when_audit_sink_fails() 
     // Synchronous submission errors are covered by the crate-internal listener
     // test.
     config.audit_log_path = Some("/dev/full".into());
-    let proxy = Proxy::start(config.clone()).await.unwrap();
+    let proxy = start_proxy(config.clone()).await.unwrap();
     let port = admin_port(&config);
     tokio::time::sleep(Duration::from_millis(50)).await;
     let policy_path = config.policy_file.as_ref().unwrap();

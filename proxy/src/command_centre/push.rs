@@ -65,7 +65,7 @@ fn device(data: &Path) -> Result<Zeroizing<String>, Error> {
     Ok(Zeroizing::new(serde_json::from_str::<String>(&source)?))
 }
 
-pub(crate) fn configuration(data: &Path) -> Result<Value, Error> {
+pub fn configuration(data: &Path) -> Result<Value, Error> {
     let config = settings(data)?;
     let status: Value = std::fs::read(data.join(STATUS))
         .ok()
@@ -121,7 +121,7 @@ pub(crate) async fn device_operation(
     }
 }
 
-pub(crate) fn pair(data: &Path, token: &str) -> Result<(), Error> {
+pub fn pair(data: &Path, token: &str) -> Result<(), Error> {
     settings(data)?;
     if !valid_registration(token) {
         return Err("Invalid FCM registration token.".into());
@@ -130,7 +130,7 @@ pub(crate) fn pair(data: &Path, token: &str) -> Result<(), Error> {
     crate::coord_supervisor::atomic_write(&data.join(DEVICE), encoded.as_bytes(), 0o600)
 }
 
-pub(crate) fn unpair(data: &Path, token: &str) -> Result<(), Error> {
+pub fn unpair(data: &Path, token: &str) -> Result<(), Error> {
     if let Ok(current) = device(data)
         && current.as_str() != token
     {
@@ -238,7 +238,7 @@ async fn access(data: &Path, config: &Settings) -> Result<Zeroizing<String>, Err
     ))
 }
 
-pub(crate) async fn send(data: &Path, instance: &str, kind: &str) -> Result<(), Error> {
+pub async fn send(data: &Path, instance: &str, kind: &str) -> Result<(), Error> {
     send_to(data, instance, kind, &device(data)?).await
 }
 
@@ -259,7 +259,7 @@ async fn send_to(data: &Path, instance: &str, kind: &str, token: &str) -> Result
     Ok(())
 }
 
-pub(crate) fn data(state: &RuntimeState) -> Result<PathBuf, Error> {
+pub fn data(state: &RuntimeState) -> Result<PathBuf, Error> {
     Ok(state
         .read()
         .map_err(|_| "SafeYOLO runtime unavailable")?

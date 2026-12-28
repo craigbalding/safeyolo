@@ -120,10 +120,7 @@ pub(super) fn owner_identity(
 
 /// The trusted issuing host may refresh an existing task credential only to
 /// current adopted authority. This never refreshes grants or enrols a target.
-pub(crate) async fn refresh_task_credential(
-    state: &RuntimeState,
-    name: &str,
-) -> Result<Value, Error> {
+pub async fn refresh_task_credential(state: &RuntimeState, name: &str) -> Result<Value, Error> {
     let runtime = state
         .read()
         .map_err(|_| "host runtime unavailable")?
