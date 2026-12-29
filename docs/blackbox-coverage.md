@@ -4457,6 +4457,7 @@ Selection: phase `proxy` (host); [contracts](../.github/workflows/proxy-rust.yml
 
 Selection: [project-contracts](../.github/workflows/proxy-rust.yml) (conditional CI); [focused-pr-component-tests](../.github/workflows/proxy-rust.yml) (conditional CI); [contracts](../.github/workflows/proxy-rust.yml) (scheduled/manual).
 
+- [`cargo test --manifest-path proxy/project/Cargo.toml --lib lifecycle::tests::a_changed_cpu_request_requires_restart_of_a_running_agent -- --exact`](../proxy/project/src/lifecycle.rs)
 - [`cargo test --manifest-path proxy/project/Cargo.toml --lib lifecycle::tests::fresh_identity_confirmation_does_not_make_an_unchanged_factory_need_restart -- --exact`](../proxy/project/src/lifecycle.rs)
 - [`cargo test --manifest-path proxy/project/Cargo.toml --lib lifecycle::tests::identity_and_fixed_model_are_checked_without_narrowing_other_authority -- --exact`](../proxy/project/src/lifecycle.rs)
 - [`cargo test --manifest-path proxy/project/Cargo.toml --lib lifecycle::tests::running_is_separate_from_authentication_and_readiness -- --exact`](../proxy/project/src/lifecycle.rs)

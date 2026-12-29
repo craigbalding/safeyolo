@@ -1498,7 +1498,8 @@ async fn runtime_observation(
                 "extra_shares":if effective_mounts.is_null() {context["extra_shares"].clone()} else {effective_mounts.clone()}
             });
             if cfg!(target_os = "macos") {
-                effective["cpus"] = context["cpus"].clone();
+                // The VM helper applies the framework's CPU maximum.
+                effective["cpus"] = sandbox["backend"]["vm"]["cpus"].clone();
             }
             effective
         })
@@ -3440,6 +3441,40 @@ async fn stop_launcher(agent: &Agent, source: PolicySource<'_>) -> Result<(), Er
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn effective_cpus_use_the_helper_count_instead_of_the_saved_request() {
+        let temp = tempfile::tempdir().unwrap();
+        crate::host_platform::in_instance(temp.path().to_owned(), async {
+            let agent = crate::host_agents::configure(
+                "marker",
+                &[("cpus".into(), "1024".into())],
+                true,
+                None,
+            )
+            .await
+            .unwrap();
+            write_json(
+                &agent_dir(&agent.name).join("config-share/host-launch-context.json"),
+                &json!({"generation":"cpu-run","cpus":1024,"memory_mb":4096}),
+            )
+            .unwrap();
+            for cpus in [json!(8), Value::Null] {
+                let observed = runtime_observation(
+                    &agent,
+                    json!({"runtime_state":"running","run_id":"cpu-run","exec":false,
+                        "backend":{"vm":{"cpus":cpus}}}),
+                    &Err("offline test".into()),
+                )
+                .await
+                .unwrap();
+                assert_eq!(observed["effective_configuration"]["cpus"], cpus);
+                assert_eq!(observed["next_start_configuration"]["cpus"], 1024);
+            }
+        })
+        .await;
+    }
 
     #[tokio::test]
     async fn inventory_observes_current_receipts_and_isolates_a_broken_agent() {

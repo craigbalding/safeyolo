@@ -323,7 +323,7 @@ do {
 
     let vmQueue = DispatchQueue(label: "com.safeyolo.vm", qos: .userInteractive)
     let vm = VZVirtualMachine(configuration: vmConfig, queue: vmQueue)
-    let runner = VMRunner(vm: vm, queue: vmQueue)
+    let runner = VMRunner(vm: vm, cpus: vmConfig.cpuCount, queue: vmQueue)
     runner.beforeExit = { incidentCapture?.finish() }
 
     // Compute the hardware fingerprint we'll need for save (sidecar) and
