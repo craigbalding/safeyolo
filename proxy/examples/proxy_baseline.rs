@@ -497,6 +497,7 @@ fn make_proxy_config(
         parent_proxy: None,
         parent_proxy_agents: Vec::new(),
         parent_proxy_hosts: Vec::new(),
+        gateway_loopback_endpoints: Vec::new(),
         target_ip_mappings: Vec::new(),
         upstream_ca_file: None,
         tls_ca_file: None,
