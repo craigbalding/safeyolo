@@ -1,0 +1,52 @@
+name: Work
+description: Plan a SafeYOLO change with checkable outcomes and optional motivation context.
+title: "<component>: <short outcome>"
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Keep this issue short and checkable.** `Outcome` and `Acceptance` are required; `Why now` is optional.
+
+        Do NOT add:
+        - Filler motivation that merely restates the outcome.
+        - Private Coord IDs, sequences, or chat transcripts.
+  - type: textarea
+    id: why_now
+    attributes:
+      label: Why now
+      description: |
+        Optional (2–4 lines). Capture the real trigger while it is fresh—what broke, annoyed,
+        or surprised you; prior state if this is rework; and any explicit operator view worth
+        attributing publicly (for example in future Dispatches). Leave blank for routine plumbing.
+      placeholder: |
+        Trigger: What actually happened or motivated doing this now?
+        Rework (if any): What came before and why change it?
+        Operator view (optional): Explicit stance or trade-off worth attributing.
+    validations:
+      required: false
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: State what must be true when this work finishes, before proposing an implementation.
+      placeholder: |
+        Operators can do X under condition Y without breaking Z.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance
+      description: Clear pass conditions with platform or environment scope where it matters.
+      placeholder: |
+        - [ ] Concrete observable requirement and proof.
+    validations:
+      required: true
+  - type: textarea
+    id: related
+    attributes:
+      label: Related
+      description: Optional parent epic, blocking dependencies, or related PRs and issues.
+    validations:
+      required: false

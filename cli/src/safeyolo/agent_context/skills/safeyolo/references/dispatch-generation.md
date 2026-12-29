@@ -48,14 +48,20 @@ available for exceptions.
 
 Before drafting a substantive public item:
 
-1. Tell the operator in normal language what SafeYOLO was trying to do, what
-   happened, and why it may be interesting. Give enough technical context for
-   an informed reaction; do not send publication copy as the prompt.
-2. When the significance needs operator judgment, ask one focused question.
-   Do not turn this into a questionnaire, writing assignment, or repeated draft
+1. Check the actual PR diffs, code history, and any `## Why now` section on
+   the linked GitHub issue(s) first. When the public issue already captures
+   the real trigger, rework context, and any attributable operator view, draft
+   directly from that public record without interrupting the operator.
+2. When a standout change still lacks that context or needs operator judgment,
+   tell the operator in normal language what SafeYOLO was trying to do, what
+   happened, and why it may be interesting, then ask one focused question. Do
+   not turn this into a questionnaire, writing assignment, or repeated draft
    loop.
-3. Use the response as source material and author one item. If the material is
-   not worth publishing, omit it instead of manufacturing a takeaway or hook.
+3. Use the issue context and any operator response as source material and
+   author one item. Attribute an opinion or trade-off to the operator only
+   when the operator explicitly stated it. If the material is routine plumbing
+   or not worth publishing, omit it instead of manufacturing a takeaway or
+   hook.
 
 Orient the resulting item around what SafeYOLO is doing and why before
 introducing internal mechanisms. Keep evidence and attribution traceable

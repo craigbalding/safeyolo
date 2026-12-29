@@ -63,12 +63,17 @@ public issues, pull requests, exact-commit tests, and live-trial evidence.
 
 ## Operator editorial interaction
 
-Before Relay drafts a substantive item, Relay gives the operator a short,
-normal-language account of what SafeYOLO was trying to do, what happened, and
-why it may be interesting. When the significance needs operator judgment,
-Relay asks one focused question—not a questionnaire, writing assignment, or
-request to review repeated drafts. The response becomes source material for one
-authored item, or Relay omits the material if it is not worth publishing.
+Before Relay drafts a substantive item, Relay first checks the pull request
+diffs, code history, and any `## Why now` section on the linked GitHub
+issue(s). When that public record already captures the trigger, rework context,
+and any attributable operator view, Relay drafts directly without interrupting
+the operator. When a standout change still lacks that context or needs operator
+judgment, Relay gives the operator a short, normal-language account of what
+SafeYOLO was trying to do, what happened, and why it may be interesting, then
+asks one focused question—not a questionnaire, writing assignment, or request
+to review repeated drafts. The issue context and any response become source
+material for one authored item, or Relay omits the material if it is not worth
+publishing.
 
 The resulting item establishes what SafeYOLO is doing and why before it
 introduces internal mechanisms. Public evidence and attribution remain
