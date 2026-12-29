@@ -9,6 +9,7 @@ struct RunConfig {
     var initrdPath: String = ""
     var rootfsPath: String = ""
     var overlayPath: String = ""     // optional per-agent writable upper disk (ext4 img). When set, attached as /dev/vdb and the guest's initramfs layers overlayfs(upper=/dev/vdb) over the read-only rootfs.
+    var disks: [(path: String, identifier: String, readOnly: Bool)] = [] // optional Virtio-blk data disks attached after rootfs/overlay with explicit Virtio blockDeviceIdentifier
     var cpus: Int = 2
     var memoryMB: Int = 2048
     var cmdline: String = "console=hvc0 root=/dev/vda rw loglevel=5 printk.time=1"
@@ -48,7 +49,13 @@ func printUsage() {
                           When set, the guest layers overlayfs(upper=ext4-on-
                           vdb) over the (typically read-only) rootfs, so
                           runtime writes to / persist across agent stops.
-                          Omit for tmpfs upper (ephemeral writes).
+                          For tmpfs upper (ephemeral writes), omit this option
+                          and set --cmdline with safeyolo.ephemeral_upper=1.
+      --disk PATH:ID[:ro|rw]
+                          Optional Virtio-blk data disk attached with Virtio
+                          serial ID (1-20 ASCII alnum/hyphen/underscore chars,
+                          repeatable; defaults to rw). Requires --overlay or
+                          safeyolo.ephemeral_upper=1 in --cmdline.
       --cpus N            Number of CPUs (default: 2)
       --memory N          Memory in MB (default: 2048)
       --cmdline STRING    Kernel command line (default: console=hvc0 root=/dev/vda rw loglevel=5 printk.time=1)
@@ -87,6 +94,35 @@ func printUsage() {
     fputs(usage, stderr)
 }
 
+func parseDiskSpec(_ raw: String) -> (path: String, identifier: String, readOnly: Bool)? {
+    guard let lastColon = raw.lastIndex(of: ":") else { return nil }
+    let tail = String(raw[raw.index(after: lastColon)...])
+    let prefix = String(raw[..<lastColon])
+    let path: String
+    let identifier: String
+    let readOnly: Bool
+    if tail == "ro" || tail == "rw" {
+        guard let idColon = prefix.lastIndex(of: ":") else { return nil }
+        path = String(prefix[..<idColon])
+        identifier = String(prefix[prefix.index(after: idColon)...])
+        readOnly = (tail == "ro")
+    } else {
+        path = prefix
+        identifier = tail
+        readOnly = false
+    }
+    guard !path.isEmpty,
+          !identifier.isEmpty,
+          identifier.count <= 20,
+          identifier.unicodeScalars.allSatisfy({
+              ($0 >= "a" && $0 <= "z") || ($0 >= "A" && $0 <= "Z") ||
+              ($0 >= "0" && $0 <= "9") || $0 == "-" || $0 == "_"
+          }) else {
+        return nil
+    }
+    return (path: path, identifier: identifier, readOnly: readOnly)
+}
+
 func parseArguments() -> RunConfig? {
     let args = CommandLine.arguments
     guard args.count > 1, args[1] == "run" else {
@@ -115,6 +151,22 @@ func parseArguments() -> RunConfig? {
         case "--overlay":
             i += 1; guard i < args.count else { fputs("Error: --overlay requires a value\n", stderr); return nil }
             config.overlayPath = args[i]
+        case "--disk":
+            i += 1; guard i < args.count else { fputs("Error: --disk requires PATH:ID[:ro|rw]\n", stderr); return nil }
+            guard let parsed = parseDiskSpec(args[i]) else {
+                fputs("Error: --disk format is PATH:ID[:ro|rw] with 1-20 ASCII ID chars\n", stderr)
+                return nil
+            }
+            if config.disks.contains(where: { $0.identifier == parsed.identifier }) {
+                fputs("Error: duplicate --disk identifier '\(parsed.identifier)'\n", stderr)
+                return nil
+            }
+            let normalizedPath = (parsed.path as NSString).expandingTildeInPath
+            if config.disks.contains(where: { ($0.path as NSString).expandingTildeInPath == normalizedPath }) {
+                fputs("Error: duplicate --disk path '\(parsed.path)'\n", stderr)
+                return nil
+            }
+            config.disks.append(parsed)
         case "--cpus":
             i += 1; guard i < args.count, let n = Int(args[i]), n > 0 else { fputs("Error: --cpus requires a positive integer\n", stderr); return nil }
             config.cpus = n
@@ -180,6 +232,18 @@ func parseArguments() -> RunConfig? {
     }
     if config.rootfsPath.isEmpty {
         fputs("Error: --rootfs is required\n", stderr)
+        return nil
+    }
+    if !config.disks.isEmpty && (!config.snapshotOnSignal.isEmpty || !config.restoreFrom.isEmpty) {
+        fputs("Error: --disk cannot be combined with --snapshot-on-signal or --restore-from\n", stderr)
+        return nil
+    }
+    // The initramfs otherwise treats the first data disk (/dev/vdb) as the
+    // root upper layer and can format it before guest-init checks its contents.
+    // Match the initramfs's space-delimited kernel argument exactly.
+    if !config.disks.isEmpty && config.overlayPath.isEmpty &&
+        !config.cmdline.split(separator: " ").contains("safeyolo.ephemeral_upper=1") {
+        fputs("Error: --disk requires --overlay or safeyolo.ephemeral_upper=1 in --cmdline to keep data disks separate from the root upper layer\n", stderr)
         return nil
     }
 

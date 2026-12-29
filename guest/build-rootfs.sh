@@ -316,7 +316,7 @@ echo "=== Installing base packages ==="
 # persistent package caches make repeated unpacking cheaper.
 sudo chroot "$ROOTFS" env DEBIAN_FRONTEND=noninteractive \
     /usr/bin/apt-get install -y --no-install-recommends "${APT_TLS_OPTIONS[@]}" \
-    ca-certificates curl git openssh-client openssh-server \
+    ca-certificates curl git openssh-client openssh-server e2fsprogs \
     iproute2 procps util-linux xz-utils busybox-static socat fd-find sudo cron at sensible-utils etckeeper
 
 # etckeeper initialized this newly assembled standard base's /etc repository.

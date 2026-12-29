@@ -203,6 +203,51 @@ if [ -f /safeyolo/host-mounts ]; then
     done < /safeyolo/host-mounts
 fi
 
+# Dedicated Virtio-blk ext4 data disks (macOS VZ only)
+if [ "$needs_virtiofs_mount" = 1 ] && [ -f /safeyolo/block-mounts ]; then
+    while IFS=: read -r disk_id guest_path; do
+        [ -z "$disk_id" ] && continue
+        dev=""
+        for serial_file in /sys/block/vd*/serial; do
+            [ -r "$serial_file" ] || continue
+            if [ "$(< "$serial_file")" = "$disk_id" ]; then
+                dev="/dev/${serial_file#/sys/block/}"
+                dev="${dev%/serial}"
+                break
+            fi
+        done
+        if [ -z "$dev" ] || [ ! -b "$dev" ]; then
+            echo "guest-init: block disk $disk_id for $guest_path not found" >&2
+            exit 1
+        fi
+        mkdir -p "$guest_path"
+        if ! mount_err=$(mount -t ext4 -o noatime,discard "$dev" "$guest_path" 2>&1) \
+           && ! mount_err=$(mount -t ext4 -o noatime "$dev" "$guest_path" 2>&1); then
+            # Only format a truly blank image (exact 2048 zero bytes, covering
+            # MBR/GPT headers and the ext4 superblock at offset 1024). Never wipe
+            # a populated disk on a transient mount error or failed od read.
+            if ! raw_head=$(od -v -An -tx1 -N 2048 "$dev"); then
+                echo "guest-init: could not inspect block disk $disk_id ($dev) for $guest_path" >&2
+                exit 1
+            fi
+            hex_head=${raw_head//[[:space:]]/}
+            if [ "${#hex_head}" -ne 4096 ] || [ -n "${hex_head//0/}" ]; then
+                echo "guest-init: refusing to format non-blank block disk $disk_id ($dev) for $guest_path (mount failed: $mount_err)" >&2
+                exit 1
+            fi
+            mkfs_bin=$(PATH="$PATH:/sbin:/usr/sbin" command -v mkfs.ext4 || true)
+            if [ -z "$mkfs_bin" ]; then
+                echo "guest-init: mkfs.ext4 is missing; cannot format blank block disk $disk_id ($dev)" >&2
+                exit 1
+            fi
+            "$mkfs_bin" -F -q -E lazy_itable_init=1 "$dev"
+            mount -t ext4 -o noatime,discard "$dev" "$guest_path" 2>/dev/null ||
+                mount -t ext4 -o noatime "$dev" "$guest_path"
+            chown agent:agent "$guest_path"
+        fi
+    done < /safeyolo/block-mounts
+fi
+
 # Host mounts can replace /etc/ssh, so resolve its marker and keys only after
 # mounting. Overlap generation in that final directory with CA setup. Join
 # before starting sshd or completing static init, including before a snapshot.

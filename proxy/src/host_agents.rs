@@ -30,6 +30,7 @@ pub(crate) const CONFIGURATION_FIELDS: &[&str] = &[
     "nested_docker",
     "user_default_args",
     "mounts",
+    "disks",
     "dangerously_allow_unowned",
     "network_slot",
     "tailnet_port",
@@ -60,6 +61,8 @@ pub struct Agent {
     pub(crate) user_default_args: Vec<String>,
     #[serde(default)]
     pub(crate) mounts: Vec<String>,
+    #[serde(default)]
+    pub(crate) disks: Vec<String>,
     #[serde(default)]
     pub(crate) dangerously_allow_unowned: bool,
     pub(crate) lifecycle: Option<crate::host_lifecycle::scheduled::Configuration>,
@@ -121,6 +124,7 @@ impl Agent {
         {
             return Err("capture memory must be smaller than the VM's total memory".into());
         }
+        crate::host_boot::validate_disks_and_mounts(&self.disks, &self.mounts)?;
         Ok(())
     }
 
@@ -218,6 +222,7 @@ impl Agent {
                 .unwrap_or(false),
             user_default_args: strings("user_default_args")?,
             mounts: strings("mounts")?,
+            disks: strings("disks")?,
             dangerously_allow_unowned: table
                 .get("dangerously_allow_unowned")
                 .and_then(Item::as_bool)
@@ -328,6 +333,41 @@ fn edit_mounts(item: &mut Item, destination: &str, desired: Option<&str>) -> Res
         }
     }
     item["mounts"] = value(mounts);
+    Ok(())
+}
+
+fn edit_disks(item: &mut Item, destination: &str, desired: Option<&str>) -> Result<(), Error> {
+    let mut disks = match item.get("disks") {
+        Some(value) => value
+            .as_array()
+            .ok_or("agent disks must be an array")?
+            .clone(),
+        None => toml_edit::Array::new(),
+    };
+    let mut selected = Vec::new();
+    for (index, entry) in disks.iter().enumerate() {
+        if crate::host_boot::disk_destination(
+            entry.as_str().ok_or("agent disks must contain strings")?,
+        )? == destination
+        {
+            selected.push(index);
+        }
+    }
+    if let Some(desired) = desired {
+        if let Some(first) = selected.first().copied() {
+            disks.replace(first, desired);
+            for index in selected.into_iter().skip(1).rev() {
+                disks.remove(index);
+            }
+        } else {
+            disks.push(desired);
+        }
+    } else {
+        for index in selected.into_iter().rev() {
+            disks.remove(index);
+        }
+    }
+    item["disks"] = value(disks);
     Ok(())
 }
 
@@ -782,6 +822,20 @@ pub(crate) async fn configure_with_host_state(
             }
             "clear_mounts" => {
                 document["agents"][name]["mounts"] = value(toml_edit::Array::new());
+                continue;
+            }
+            "disks" => {
+                let (destination, _, _) = crate::host_boot::disk(text)?;
+                edit_disks(&mut document["agents"][name], &destination, Some(text))?;
+                continue;
+            }
+            "remove_disk" => {
+                let destination = crate::host_boot::guest_mount_destination(text)?;
+                edit_disks(&mut document["agents"][name], &destination, None)?;
+                continue;
+            }
+            "clear_disks" => {
+                document["agents"][name]["disks"] = value(toml_edit::Array::new());
                 continue;
             }
             "user_default_args" => {
@@ -1270,47 +1324,55 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn home_removal_rechecks_mounts_after_acquiring_the_final_policy_lock() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir(root.path().join("data")).unwrap();
-        std::fs::write(root.path().join("config.toml"), "listeners = []\n").unwrap();
-        crate::host_platform::in_instance(root.path().to_owned(), async {
-            let options = [("folder".into(), root.path().to_string_lossy().into_owned())];
-            let alice = configure("alice", &options, true, None).await.unwrap();
-            configure("bob", &options, true, None).await.unwrap();
-            let shared = root.path().join("agents/alice/home/shared");
-            std::fs::create_dir_all(&shared).unwrap();
-            let evidence = shared.join("project.txt");
-            std::fs::write(&evidence, b"preserve me").unwrap();
+    async fn private_storage_removal_rechecks_mounts_after_acquiring_the_final_policy_lock() {
+        for storage in ["home", "disks"] {
+            let root = tempfile::tempdir().unwrap();
+            std::fs::create_dir(root.path().join("data")).unwrap();
+            std::fs::write(root.path().join("config.toml"), "listeners = []\n").unwrap();
+            crate::host_platform::in_instance(root.path().to_owned(), async {
+                let options = [("folder".into(), root.path().to_string_lossy().into_owned())];
+                let alice = configure("alice", &options, true, None).await.unwrap();
+                configure("bob", &options, true, None).await.unwrap();
+                let shared = root.path().join(format!("agents/alice/{storage}/shared"));
+                std::fs::create_dir_all(&shared).unwrap();
+                let evidence = shared.join("project.txt");
+                std::fs::write(&evidence, b"preserve me").unwrap();
 
-            let path = policy_path().unwrap();
-            let other_policy = path.clone();
-            let mount = format!("{}:/reference:ro", shared.display());
-            let expected_mount = mount.clone();
-            // Schedule a competing writer after the first preflight and just
-            // before removal acquires its final policy lock.
-            crate::approvals::before_next_policy_lock(path.clone(), move || {
-                crate::approvals::before_next_policy_lock(other_policy.clone(), move || {
-                    let _lock = crate::approvals::lock_policy(&other_policy).unwrap();
-                    let mut document = read_document(&other_policy).unwrap();
-                    edit_mounts(&mut document["agents"]["bob"], "/reference", Some(&mount))
-                        .unwrap();
-                    validate_document(&other_policy, &document).unwrap();
-                    save_document(&other_policy, &document).unwrap();
+                let path = policy_path().unwrap();
+                let other_policy = path.clone();
+                let mount = format!("{}:/reference:ro", shared.display());
+                let expected_mount = mount.clone();
+                // Schedule a competing writer after the first preflight and just
+                // before removal acquires its final policy lock.
+                crate::approvals::before_next_policy_lock(path.clone(), move || {
+                    crate::approvals::before_next_policy_lock(other_policy.clone(), move || {
+                        let _lock = crate::approvals::lock_policy(&other_policy).unwrap();
+                        let mut document = read_document(&other_policy).unwrap();
+                        edit_mounts(&mut document["agents"]["bob"], "/reference", Some(&mount))
+                            .unwrap();
+                        validate_document(&other_policy, &document).unwrap();
+                        save_document(&other_policy, &document).unwrap();
+                    });
                 });
-            });
 
-            let result = crate::host_lifecycle::remove(&alice, true, false)
-                .await
-                .unwrap();
-            assert_eq!(result["failed_stage"], "home_preflight", "{result}");
-            assert_eq!(result["definition_removed"], false);
-            assert_eq!(std::fs::read(&evidence).unwrap(), b"preserve me");
-            let agents = list().unwrap();
-            assert_eq!(agents[0].id, alice.id);
-            assert_eq!(agents[1].mounts, [expected_mount]);
-        })
-        .await;
+                let result = crate::host_lifecycle::remove(&alice, true, false)
+                    .await
+                    .unwrap();
+                assert_eq!(result["failed_stage"], "home_preflight", "{result}");
+                assert_eq!(result["definition_removed"], false);
+                assert!(
+                    result["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Use --keep-home")
+                );
+                assert_eq!(std::fs::read(&evidence).unwrap(), b"preserve me");
+                let agents = list().unwrap();
+                assert_eq!(agents[0].id, alice.id);
+                assert_eq!(agents[1].mounts, [expected_mount]);
+            })
+            .await;
+        }
     }
 
     #[test]
@@ -1336,6 +1398,16 @@ mod tests {
             "nested_docker=1",
             "mounts=['/owned:/work:rw']",
             "mounts=[false]",
+            "disks=['/build-storage:128G']",
+            "disks=['/build-storage:32M']",
+            "disks=['/build-storage:128X']",
+            "disks=['/workspace:128G']",
+            "disks=['/build-storage:128G', '/build-storage:64G']",
+            "mounts=['/owned:/build-storage']\ndisks=['/build-storage:128G']",
+            "mounts=['/owned:/data/sub:ro']\ndisks=['/data:128G']",
+            "disks=['/data:128G', '/data/sub:64G']",
+            "disks=[false]",
+            "disks=[2026-01-01]",
             "folder='2026-01-01'",
             "folder=2026-01-01",
             "launcher=2026-01-01T00:00:00Z",
@@ -1371,6 +1443,35 @@ mod tests {
                     "{setting}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn agent_disks_reject_invalid_specs_and_overlapping_destinations() {
+        let valid = DocumentMut::from_str(
+            "[agents.alice]\nagent_id='ag-alice'\nmounts=['/owned:/ref:ro']\ndisks=['/build-storage:128G', '/cache:64M']\n",
+        )
+        .unwrap();
+        let agent = Agent::from_item("alice".into(), &valid["agents"]["alice"]).unwrap();
+        assert_eq!(agent.disks, vec!["/build-storage:128G", "/cache:64M"]);
+
+        for invalid in [
+            "disks=['/build-storage:32M']",
+            "disks=['/build-storage:128X']",
+            "disks=['/workspace:128G']",
+            "disks=[\"/build-storage\\n/evil:128G\"]",
+            "disks=['/build-storage:128G', '/build-storage:64G']",
+            "disks=['/data:128G', '/data/sub:64G']",
+            "mounts=['/owned:/build-storage']\ndisks=['/build-storage:128G']",
+            "mounts=['/owned:/data/sub:ro']\ndisks=['/data:128G']",
+            "mounts=['/owned:/data']\ndisks=['/data/sub:64G']",
+        ] {
+            let source = format!("[agents.alice]\nagent_id='ag-alice'\n{invalid}\n");
+            let document = DocumentMut::from_str(&source).unwrap();
+            assert!(
+                Agent::from_item("alice".into(), &document["agents"]["alice"]).is_err(),
+                "expected error for: {invalid}"
+            );
         }
     }
 

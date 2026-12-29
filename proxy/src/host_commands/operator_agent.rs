@@ -65,6 +65,15 @@ impl<'a> Inputs<'a> {
                 .filter(|(flag, _)| *flag == "--remove-mount")
                 .map(|(_, value)| ("remove_mount".into(), (*value).into())),
         );
+        if self.get("--clear-disks").is_some() {
+            settings.push(("clear_disks".into(), String::new()));
+        }
+        settings.extend(
+            self.options
+                .iter()
+                .filter(|(flag, _)| *flag == "--remove-disk")
+                .map(|(_, value)| ("remove_disk".into(), (*value).into())),
+        );
         for (flag, value) in &self.options {
             let key = match *flag {
                 "--folder" => "folder",
@@ -79,6 +88,7 @@ impl<'a> Inputs<'a> {
                     continue;
                 }
                 "--mount" | "--add-mount" => "mounts",
+                "--disk" | "--add-disk" => "disks",
                 "--dangerously-allow-unowned" => "dangerously_allow_unowned",
                 "--kfence-sample-interval-ms" => "kfence_sample_interval_ms",
                 "--vmcore" => "vmcore",
@@ -288,6 +298,21 @@ pub(super) async fn config(args: &[String]) -> Result<i32, Error> {
                     "{}",
                     cli_spec::template("agent", "mount_saved", &[("name", name)])
                 );
+            } else if key == "disks" {
+                println!(
+                    "{}",
+                    cli_spec::template("agent", "disk_saved", &[("name", name)])
+                );
+            } else if key == "remove_disk" {
+                println!(
+                    "{}",
+                    cli_spec::template("agent", "disk_removed", &[("name", name)])
+                );
+            } else if key == "clear_disks" {
+                println!(
+                    "{}",
+                    cli_spec::template("agent", "disks_cleared", &[("name", name)])
+                );
             } else {
                 println!(
                     "{}",
@@ -327,6 +352,16 @@ pub(super) async fn config(args: &[String]) -> Result<i32, Error> {
             .collect::<Vec<_>>()
             .join(", ")
     };
+    let disks = if saved.disks.is_empty() {
+        "none".into()
+    } else {
+        saved
+            .disks
+            .iter()
+            .map(|disk| operator_output::text(&json!(disk)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     println!(
         "{}",
         cli_spec::template(
@@ -341,7 +376,8 @@ pub(super) async fn config(args: &[String]) -> Result<i32, Error> {
                     &saved.cpus.unwrap_or(host_agents::DEFAULT_CPUS).to_string()
                 ),
                 ("memory", &saved.memory_mb.unwrap_or(4096).to_string()),
-                ("mounts", &mounts)
+                ("mounts", &mounts),
+                ("disks", &disks)
             ]
         )
     );
@@ -374,18 +410,23 @@ pub(super) async fn remove(args: &[String]) -> Result<i32, Error> {
             .as_deref()
             .map(|path| operator_output::path(Path::new(path)))
             .unwrap_or_else(|| "not configured".into());
-        println!(
-            "{}",
-            cli_spec::template(
-                "agent",
-                if keep_home {
-                    "remove_keep_home"
-                } else {
-                    "remove"
-                },
-                &[("name", name), ("workspace", &workspace)]
-            )
-        );
+        if preview["has_block_disks"] == true {
+            println!("{name}: {}", operator_output::text(&preview["effects"]));
+            operator_output::field("Project folder kept", &json!(workspace));
+        } else {
+            println!(
+                "{}",
+                cli_spec::template(
+                    "agent",
+                    if keep_home {
+                        "remove_keep_home"
+                    } else {
+                        "remove"
+                    },
+                    &[("name", name), ("workspace", &workspace)]
+                )
+            );
+        }
         apply = cli_spec::choose("agent", "remove", &[], None)?.as_deref() == Some("y");
         if !apply {
             println!("{}", cli_spec::template("agent", "kept", &[("name", name)]));
@@ -406,12 +447,24 @@ fn show_removal(report: &Value) -> Result<(), Error> {
             "{}",
             cli_spec::template(
                 "agent",
-                "removed",
+                if report["has_block_disks"] == true {
+                    "removed_with_disks"
+                } else {
+                    "removed"
+                },
                 &[
                     ("name", report["agent"].as_str().unwrap_or_default()),
                     (
                         "home_state",
                         if report["home_retained"] == true {
+                            "kept"
+                        } else {
+                            "removed"
+                        }
+                    ),
+                    (
+                        "disks_state",
+                        if report["disks_retained"] == true {
                             "kept"
                         } else {
                             "removed"

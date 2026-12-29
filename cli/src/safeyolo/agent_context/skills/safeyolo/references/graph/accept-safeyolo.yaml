@@ -254,7 +254,7 @@ nodes:
         - path: tests/blackbox/run-tests.sh
           sha256: 61e260170020bddc06ddf7a0ba25656ca9694d7cb2dd8de93ccd22c2934729b3
         - path: proxy/src/host_platform.rs
-          sha256: 3866a5971c34eb6803d68a7f1b1b0087bfb639761f1728d18784ce9930d35553
+          sha256: 185aab5d6f9648f3277b1d17c2879a37315a69931324c4e179125ac5c7a72c71
         - path: proxy/src/host_boot/Cargo.toml
           sha256: cb287be7a8e48897d84b63a549bf4da7248d8bada62c614c4df802c9c6aa9899
         - path: proxy/src/host_boot/lib.rs
@@ -266,9 +266,9 @@ nodes:
         - path: proxy/src/audit/file_lock.rs
           sha256: 69db070f9dacbcc016df4e33ca338dac038bca49b6508ac4ff909e4bff241a18
         - path: proxy/src/host_boot.rs
-          sha256: 47b0bb2283bd23896e7ef716ba5173b934f2c2eaffea45500a51263d542fa7b4
+          sha256: 68c78a828951f658cc01e05fde0883eb034bb4dcf5bca069d17951560621fa14
         - path: guest/build-rootfs.sh
-          sha256: ebb58e7846c94e308e5d1c8ba64380c5a5e52e6e5218d4609000698a8afb1612
+          sha256: f501fc3f45663ed53a49d55da094a1bc42be5a03a06ef04c6f31739e33e8f5a7
         - path: proxy/src/jobs.rs
           sha256: a8d60dd3091559c98bc5b9c4c8b6363c6d567be65faa0271124b9d5ff2604dfd
         - path: proxy/src/jobs/input.rs
@@ -365,7 +365,7 @@ nodes:
         - path: tests/blackbox/run-lane.sh
           sha256: 46c612b62bd3880177bb3d96bd129db59daf28e4fa6dc269a18d06a70c8d8f41
         - path: proxy/src/host_platform.rs
-          sha256: 3866a5971c34eb6803d68a7f1b1b0087bfb639761f1728d18784ce9930d35553
+          sha256: 185aab5d6f9648f3277b1d17c2879a37315a69931324c4e179125ac5c7a72c71
         - path: proxy/src/host_boot/Cargo.toml
           sha256: cb287be7a8e48897d84b63a549bf4da7248d8bada62c614c4df802c9c6aa9899
         - path: proxy/src/host_boot/lib.rs
@@ -1024,7 +1024,7 @@ nodes:
         - path: guest/build-all.sh
           sha256: 5fe3081a5e20285dc06585b21ff3baaf85f68660ae222d400053e8000af5240a
         - path: guest/build-rootfs.sh
-          sha256: ebb58e7846c94e308e5d1c8ba64380c5a5e52e6e5218d4609000698a8afb1612
+          sha256: f501fc3f45663ed53a49d55da094a1bc42be5a03a06ef04c6f31739e33e8f5a7
         - path: guest/rootfs-customize-hook.sh
           sha256: 751b1b6559b99a498ed045258e4d22f91dc57a2306896d8345cc50abd264c892
       setup: "Use an approved Linux builder or the repository's narrow Lima builder, with SAFEYOLO_NATIVE_CLI naming the current Linux CLI for archive normalization; set OUTPUT_DIR to a disposable acceptance directory."

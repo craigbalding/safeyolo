@@ -297,6 +297,7 @@ mod tests {
             nested_docker: false,
             user_default_args: vec![],
             mounts: vec![],
+            disks: vec![],
             dangerously_allow_unowned: false,
             lifecycle: None,
         };

@@ -2345,6 +2345,13 @@ fn spawn_vz(
         }
         command.arg("--overlay").arg(overlay);
     }
+    if !job {
+        for (disk_path, id) in prepare_vz_disks(&directory, &launch_context)? {
+            command
+                .arg("--disk")
+                .arg(format!("{}:{id}:rw", disk_path.display()));
+        }
+    }
     let serial = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -2614,6 +2621,130 @@ pub(crate) fn vz_cpus(launch_context: &serde_json::Value) -> u64 {
         .and_then(serde_json::Value::as_u64)
         .filter(|&count| count > 0)
         .unwrap_or(crate::host_agents::DEFAULT_CPUS as u64)
+}
+
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
+pub(crate) fn prepare_vz_disks(
+    agent_dir: &std::path::Path,
+    launch_context: &serde_json::Value,
+) -> io::Result<Vec<(PathBuf, String)>> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let Some(entries) = launch_context
+        .get("block_disks")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return Ok(Vec::new());
+    };
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let disks_dir = agent_dir.join("disks");
+    match std::fs::symlink_metadata(&disks_dir) {
+        Ok(meta) if meta.file_type().is_dir() => {}
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "agent disks path is not a directory: {}",
+                    disks_dir.display()
+                ),
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            std::fs::create_dir(&disks_dir)?;
+            std::fs::set_permissions(&disks_dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+        Err(error) => return Err(error),
+    }
+    let mut attached = Vec::with_capacity(entries.len());
+    let mut seen = std::collections::BTreeSet::new();
+    for entry in entries {
+        let id = entry
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| io::Error::other("invalid staged block disk identifier"))?;
+        if id.is_empty()
+            || id.len() > 20
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid staged block disk identifier",
+            ));
+        }
+        if !seen.insert(id.to_owned()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("duplicate staged block disk identifier: {id}"),
+            ));
+        }
+        let size_bytes = entry
+            .get("size_bytes")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| io::Error::other("invalid staged block disk size"))?;
+        if size_bytes < crate::host_boot::MIN_DISK_BYTES {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "staged block disk size must be at least 64 MiB",
+            ));
+        }
+        let image = disks_dir.join(format!("{id}.img"));
+        match std::fs::symlink_metadata(&image) {
+            Ok(meta) => {
+                if !meta.file_type().is_file() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!(
+                            "block disk image must be a regular file: {}",
+                            image.display()
+                        ),
+                    ));
+                }
+                if meta.len() == 0 {
+                    let file = std::fs::OpenOptions::new()
+                        .write(true)
+                        .custom_flags(libc::O_NOFOLLOW)
+                        .open(&image)?;
+                    if !file.metadata()?.file_type().is_file() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!(
+                                "block disk image must be a regular file: {}",
+                                image.display()
+                            ),
+                        ));
+                    }
+                    file.set_len(size_bytes)?;
+                    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+                } else if meta.len() != size_bytes {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!(
+                            "existing block disk image {} is {} bytes, but configured size is {} bytes; keep the existing size or remove the image file before recreating",
+                            image.display(),
+                            meta.len(),
+                            size_bytes
+                        ),
+                    ));
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .custom_flags(libc::O_NOFOLLOW)
+                    .open(&image)?;
+                file.set_len(size_bytes)?;
+                file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            }
+            Err(error) => return Err(error),
+        }
+        attached.push((image, id.to_owned()));
+    }
+    Ok(attached)
 }
 
 #[cfg(all(test, target_os = "linux"))]
