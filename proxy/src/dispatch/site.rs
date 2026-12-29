@@ -234,7 +234,9 @@ fn validate_links(root: &Path, pages: &[Page]) -> Result<(), Error> {
                 if backslashes % 2 == 1 || scan_line[..full.start()].ends_with('!') {
                     continue;
                 }
-                let destination = capture[1].trim();
+                // Code masking finds active links; their destinations stay literal.
+                let raw_destination = capture.get(1).expect("link destination");
+                let destination = line[raw_destination.range()].trim();
                 let destination = destination
                     .strip_prefix('<')
                     .and_then(|d| d.strip_suffix('>'))

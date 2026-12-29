@@ -171,8 +171,8 @@ def _mask_inline_code(line: str) -> str:
     return "".join(masked)
 
 
-def _without_fenced_code(content: str) -> str:
-    kept: list[str] = []
+def _link_destinations(content: str) -> list[str]:
+    destinations: list[str] = []
     fence: int | None = None
     for line in content.splitlines():
         trimmed = line.lstrip()
@@ -184,8 +184,10 @@ def _without_fenced_code(content: str) -> str:
         if ticks >= 3:
             fence = ticks
             continue
-        kept.append(_mask_inline_code(line))
-    return "\n".join(kept)
+        for match in _LINK_RE.finditer(_mask_inline_code(line)):
+            # Code masking finds active links; their destinations stay literal.
+            destinations.append(line[match.start(1) : match.end(1)])
+    return destinations
 
 
 def _validate_links(pages: list[MarkdownPage], site_root: Path) -> None:
@@ -202,7 +204,7 @@ def _validate_links(pages: list[MarkdownPage], site_root: Path) -> None:
             permalinks[permalink] = page.path
 
     for page in pages:
-        for raw in _LINK_RE.findall(_without_fenced_code(page.content)):
+        for raw in _link_destinations(page.content):
             destination = raw.strip()
             if destination.startswith("<") and destination.endswith(">"):
                 destination = destination[1:-1]

@@ -414,6 +414,12 @@ fn site_scope_links_hygiene_and_generated_bytes() {
         "\n````text\n```\n[Example](missing)\n````\n[Missing](/not-present/)\n",
         "\n````text\n```\n[Example](missing)\n````\n[Private](https://localhost/status)\n",
         "\n`[Example](missing)` [Missing](/not-present/)\n",
+        "\n[Missing](`a`)\n",
+        "\n[Missing](pre`a`post)\n",
+        "\n[Missing](<`a`>)\n",
+        "\n[`Missing`](`a`)\n",
+        "\n`文` [Missing](`a`)\n",
+        "\n[`Missing`](/not-present/)\n",
     ] {
         fs::write(&index, format!("{original}{addition}")).unwrap();
         assert!(site::validate_site(&copy).is_err());
@@ -423,6 +429,8 @@ fn site_scope_links_hygiene_and_generated_bytes() {
         "\n\\\\\\[a](a)\n",
         "\n[a\\](a)\n",
         "\n`[Example](missing)`\n",
+        "\n``[Example](`missing`)``\n",
+        "\n[Section](#`a`)\n",
     ] {
         fs::write(&index, format!("{original}{addition}")).unwrap();
         site::validate_site(&copy).unwrap();
