@@ -165,6 +165,14 @@ For releases and other multi-issue work, follow the
 [issue-planning guide](docs/issue-planning.md). Keep acceptance evidence in
 issues and comments. Use Project fields to show estimates and progress.
 
+When filing or revising a work issue (through the browser form or
+`gh issue create`), use the headings from
+[.github/ISSUE_TEMPLATE/work.yml](.github/ISSUE_TEMPLATE/work.yml)
+(`## Why now`, `## Outcome`, `## Acceptance`). Include `## Why now` only when
+there is a concrete trigger, rework context, or explicit operator view worth
+preserving publicly (for example, for future Dispatches); omit it for routine
+plumbing and never pad it.
+
 For README, quickstart, and onboarding work, use the
 [readme-usability skill](cli/src/safeyolo/agent_context/skills/readme-usability/SKILL.md).
 It includes a reference for SafeYOLO owner priorities.

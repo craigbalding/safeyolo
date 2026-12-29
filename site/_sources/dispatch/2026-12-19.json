@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-19",
+    "end": "2026-12-19"
+  },
+  "definitions": {
+    "Coord": "SafeYOLO's system for coordinating agent and operator work, retaining results, and recording decisions."
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Completing the activated-policy rework",
+          "title": "Zero per-request policy parses across approvals, schedules, and Coord",
+          "body": [
+            "The 15-issue `#2096` rework finished landing across the remaining proxy consumers: approvals (`#2126`), peer support (`#2140`), scheduled jobs and worker lifecycle (`#2146`), and Coord delivery and observations (`#2145`, `#2150`) now all run strictly off the last successfully activated policy rather than reading saved `policy.toml` on demand.",
+            {
+              "bullets": [
+                "**Watcher backoff (`#2143`):** The policy watcher now reuses activated file-dependency metadata instead of decoding unchanged policy on idle ticks, and advances its retry deadline when catalogue reconciliation fails so a persistent error stays visible without spinning in a tight retry loop.",
+                "**Verified payoff (`#2111`):** In Lens's integrated Linux accounting across ten 100-request gateway windows, two 100-send Coord windows, and ordinary approval/defer/reject flows, authorization recorded **0 policy file opens, 0 parses, and 0 compilations** (deliberate once-consumption persistence remains accounted for separately).",
+                "**Operational contract:** Saving a broken `policy.toml` edit can no longer half-apply permissions—which also means a rejected edit that tried to *remove* a permission leaves the prior permission active until the edit is corrected and activation succeeds."
+              ]
+            }
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Integrated policy activation PR #2150",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2150"
+            },
+            {
+              "kind": "pr",
+              "label": "Approval authority PR #2126",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2126"
+            },
+            {
+              "kind": "pr",
+              "label": "Peer-support authority PR #2140",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2140"
+            },
+            {
+              "kind": "pr",
+              "label": "Watcher backoff PR #2143",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2143"
+            },
+            {
+              "kind": "pr",
+              "label": "Activated schedules PR #2146",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2146"
+            },
+            {
+              "kind": "issue",
+              "label": "Independent zero-read verification",
+              "url": "https://github.com/craigbalding/safeyolo/issues/2111#issuecomment-7873958185"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

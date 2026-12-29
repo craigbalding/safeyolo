@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-11",
+    "end": "2026-12-11"
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Cutting CI bloat",
+          "title": "A one-line website bio edit rebuilt SafeYOLO—so we cut the CI bloat",
+          "body": [
+            "Over weeks of autonomous delivery, SafeYOLO's factory had grown a bloated, risk-averse CI pipeline in a \"trying to help you\" way—steadily stretching the time from idea to shipped change. The breaking point was absurd: PR `#1946` changed **one paragraph of Craig's bio in `website/index.html`**. On the pull request, General CI ran for `6m 16s`, publication checks took `2m 51s` (compiling the full native Rust CLI), and CodeQL ran. Then, *after merge*, that single HTML edit triggered four standalone executor builds plus Ubuntu native validation (`10m 34s` of runner time), `Test Addons` and `Test CLI` (`6m 51s`), CodeQL a second time, and a Pages workflow that compiled the full native CLI all over again.",
+            "SafeYOLO gets generous CI minutes as an open-source project—unlike private-repo teams Craig saw on X paying real bills for the same agent-generated CI sprawl—but he hates waste and owns the pipeline his agents built. The real irony, as he puts it, is agents helping you to death: quietly killing project momentum. Four changes started cutting the pipeline back to what a diff actually touches:",
+            {
+              "bullets": [
+                "**Standalone website validator (`#1962`):** Extracted a small `safeyolo-site` binary for Dispatch validation and CLI-reference generation so site edits stop pulling in the proxy runtime (hosted tool build dropped to `15s`, down from the `1m 46s` full-CLI compile in the `#1946` publication run).",
+                "**Narrower native build boundaries (`#1961`):** Isolated native executor selection and gave Coord its own client library and executable without pulling in the proxy, host executor, boot, or guest-archive crates, and routed budget-only edits to focused contracts.",
+                "**Skip static-only CodeQL (`#1973`):** Default-branch pushes touching only static copy or assets under `site/` or `website/` skip Python CodeQL setup and analysis while keeping full diff selection.",
+                "**Debug runtimes on request only (`#1975`):** Routine `master` pushes no longer spend `2m 46s` building and staging debug runtimes or uploading `49 MB` archives (measured on an earlier macOS run); maintainers can still request them on a manual workflow run."
+              ]
+            }
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "issue",
+              "label": "CI reduction epic #1944",
+              "url": "https://github.com/craigbalding/safeyolo/issues/1944"
+            },
+            {
+              "kind": "pr",
+              "label": "Website bio edit PR #1946",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1946"
+            },
+            {
+              "kind": "runtime",
+              "label": "Post-merge native runs on commit e88956bf",
+              "url": "https://github.com/craigbalding/safeyolo/actions/runs/48063211906"
+            },
+            {
+              "kind": "pr",
+              "label": "Site validator PR #1962",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1962"
+            },
+            {
+              "kind": "pr",
+              "label": "Isolated native builds PR #1961",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1961"
+            },
+            {
+              "kind": "pr",
+              "label": "Static-push CodeQL skip PR #1973",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1973"
+            },
+            {
+              "kind": "pr",
+              "label": "Manual debug runtimes PR #1975",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1975"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "worth_knowing",
+      "items": [
+        {
+          "title": "Skipping a GitHub Actions matrix job breaks branch-protection names",
+          "body": [
+            "Trimming unnecessary CI work immediately tripped a subtle GitHub Actions gotcha. Putting a path-filter `if:` condition on the `test-cli` and `test-addons` matrix jobs caused GitHub to skip the whole job *before* expanding its `matrix.*` variables—so GitHub reported the raw unexpanded name expression instead of `Test CLI` and `Test Addons (Python 3.12)`, leaving required branch-protection checks stuck pending on website-only PRs.",
+            {
+              "language": "yaml",
+              "code": "  test-cli:\n    name: Test CLI${{ matrix.os && matrix.os != 'ubuntu-latest' && format(' ({0})', matrix.os) || '' }}\n-   if: ${{ !cancelled() && (needs.ci-changes.result != 'success' || needs.ci-changes.outputs.cli != 'false') }}\n+   if: ${{ !cancelled() }}"
+            },
+            "Admitting the matrix job with `if: ${{ !cancelled() }}` and keeping the skip guards inside the setup and test steps preserved the exact check names branch protection consumes, while still failing closed when change selection fails or returns invalid data."
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Required check-name correction PR #1969",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1969"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

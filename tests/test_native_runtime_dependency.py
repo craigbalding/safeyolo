@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
     "host_lifecycle", "desktop_preview", "tailnet",
 ])
 def test_production_host_seams_do_not_dispatch_an_installed_python_module(name):
-    source = (ROOT / "proxy/src" / f"{name}.rs").read_text()
+    source_path = "http_proxy/provider_stream.rs" if name == "provider_stream" else f"{name}.rs"
+    source = (ROOT / "proxy/src" / source_path).read_text()
     for forbidden in (
         "SAFEYOLO_PROVIDER_PYTHON", "SAFEYOLO_DESKTOP_PRESENTER_PYTHON",
         "SAFEYOLO_OPERATOR_HOST_PYTHON", "safeyolo.provider_stream",

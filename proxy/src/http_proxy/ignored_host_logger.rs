@@ -3,6 +3,7 @@
 //! not match hosts, schedule work, or emit events when dropped.
 
 #[cfg(test)]
+#[path = "ignored_host_logger/tests.rs"]
 mod tests;
 
 use std::fmt;

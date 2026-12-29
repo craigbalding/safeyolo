@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-13",
+    "end": "2026-12-13"
+  },
+  "definitions": {
+    "Coord": "SafeYOLO's system for coordinating agent and operator work, retaining results, and recording decisions."
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Human-readable coordination",
+          "title": "Read Coord decisions in the terminal without reaching for `jq`",
+          "body": [
+            "Machines love JSON—it is a natural interface for agents—but humans working in a terminal need tabular text. Coord's `--json` output already contained full decision and recovery details, while the human terminal view omitted enough context that operators had to drop to JSON just to tell whether work had merely finished executing or had actually been accepted.",
+            {
+              "bullets": [
+                "**Outputs, reviews, and claims:** Dedicated tables now display `Output generation`, `Output execution`, whether review evidence applies to the *current* output or an earlier candidate, review kind and resolution state, `Claim holder`, and `Claim expires` (explicitly distinguishing `none` and `never`), plus the exact pagination option for the next page.",
+                "**Federation diagnostics:** `coord federation check` now distinguishes saved configuration from the `Active endpoint`, authentication from owner permission, and notification availability from retained delivery, printing recovery guidance beside failures."
+              ]
+            },
+            "Existing CLI flags and JSON responses stay unchanged; independent review verified 36 renderer invocations across terminal and redirected output (covering presentation of supplied evidence, not live broker upgrades)."
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Coord CLI table output PR #2001",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2001"
+            },
+            {
+              "kind": "document",
+              "label": "operator_output.rs",
+              "url": "https://github.com/craigbalding/safeyolo/blob/88db76421ff43f8e314e598f0ae2c56404995d06/proxy/src/operator_cli/src/operator_output.rs"
+            },
+            {
+              "kind": "pr",
+              "label": "Independent review and verification limits",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2001#issuecomment-7668106828"
+            }
+          ]
+        },
+        {
+          "theme": "Cutting CI bloat",
+          "title": "Reuse equivalent CI proof across PR heads and batch shared work",
+          "body": [
+            "Two follow-ups tackled the next pain points that surfaced during the CI cleanup. `#2000` extends verified proof reuse across later heads of the same PR and equivalent squash merges for policy, Project, and Linux/macOS process checks while keeping required PR contexts, CodeQL, and artifact builds separate.",
+            "Alongside the automation, `#2003` adds four batching rules to `docs/issue-planning.md`: when ready changes share the same expensive build inputs or test setup, land them as separate commits in one PR instead of triggering duplicate CI runs—while letting urgent fixes land alone and keeping changes separate whenever combining them would widen checks or hurt reviewability."
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Equivalent CI proof reuse PR #2000",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2000"
+            },
+            {
+              "kind": "pr",
+              "label": "PR batching guidelines PR #2003",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2003"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

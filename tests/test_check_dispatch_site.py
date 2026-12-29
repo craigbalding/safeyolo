@@ -65,6 +65,39 @@ def test_obvious_secret_and_broken_local_link_fail(tmp_path: Path) -> None:
     with pytest.raises(check_dispatch_site.SiteValidationError, match="public HTTPS"):
         check_dispatch_site.validate_site(site)
 
+    site = copy_site(tmp_path / "inline-code-links")
+    index = site / "index.md"
+    original = index.read_text()
+    index.write_text(original + "\n`[Example](missing)`\n")
+    check_dispatch_site.validate_site(site)
+    index.write_text(original + "\n`[Example](missing)` [Missing](/not-present/)\n")
+    with pytest.raises(check_dispatch_site.SiteValidationError, match="broken local link"):
+        check_dispatch_site.validate_site(site)
+
+
+@pytest.mark.parametrize("link", [
+    "[Missing](`a`)",
+    "[Missing](pre`a`post)",
+    "[Missing](<`a`>)",
+    "[`Missing`](`a`)",
+    "`文` [Missing](`a`)",
+    "[`Missing`](/not-present/)",
+    "[Section](#`a) [Missing](/not-present/`)",
+])
+def test_link_destinations_keep_backticks(tmp_path: Path, link: str) -> None:
+    site = copy_site(tmp_path)
+    index = site / "index.md"
+    index.write_text(index.read_text() + f"\n{link}\n")
+    with pytest.raises(check_dispatch_site.SiteValidationError, match="broken local link"):
+        check_dispatch_site.validate_site(site)
+
+
+def test_backtick_fragment_and_code_example_pass(tmp_path: Path) -> None:
+    site = copy_site(tmp_path)
+    index = site / "index.md"
+    index.write_text(index.read_text() + "\n[Section](#`a`)\n``[Example](`missing`)``\n")
+    check_dispatch_site.validate_site(site)
+
 
 def test_publication_branch_scope_is_fixed_to_content_paths() -> None:
     check_dispatch_site.validate_publication_scope(

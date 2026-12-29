@@ -101,7 +101,7 @@ fn without_timestamp(value: &Value) -> String {
 #[test]
 fn actual_source_lifecycle_rows_with_matching_kept_as_supplied_input() {
     let source: Value =
-        serde_json::from_str(include_str!("../../tests/ignored_host_source.json")).unwrap();
+        serde_json::from_str(include_str!("../../../tests/ignored_host_source.json")).unwrap();
     assert_eq!(source["rows"].as_array().unwrap().len(), 18);
     let mut lifecycle_rows = 0;
     let mut lifecycle_steps = 0;

@@ -122,7 +122,9 @@ pub mod http_support;
 pub use declaration_clock::declaration_time;
 pub mod tls_client;
 pub use safeyolo_inspection::http_content;
-pub mod ignored_host_logger;
+#[cfg(test)]
+#[path = "http_proxy/ignored_host_logger.rs"]
+mod ignored_host_logger;
 pub use safeyolo_inspection as inspection;
 pub mod jobs;
 mod kernel_kfence;
@@ -152,16 +154,18 @@ pub mod policy_setup;
 pub mod project;
 #[doc(hidden)]
 pub mod prompt_injection;
-#[doc(hidden)]
-pub mod provider_stream;
+#[cfg(test)]
+#[path = "http_proxy/provider_stream.rs"]
+mod provider_stream;
 pub use safeyolo_python_json as python_json;
 #[doc(hidden)]
 pub mod expiring_access;
 #[doc(hidden)]
 pub mod python_text;
 pub use safeyolo_coord_client::repo_map;
-#[doc(hidden)]
-pub mod request_headers;
+#[cfg(test)]
+#[path = "http_proxy/request_headers.rs"]
+mod request_headers;
 pub mod request_logger;
 #[doc(hidden)]
 pub mod request_trace;
