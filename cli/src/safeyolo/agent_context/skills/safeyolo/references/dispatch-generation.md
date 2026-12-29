@@ -63,9 +63,19 @@ without making the prose read like an audit record.
 
 ## Editorial contract
 
+- Inspect the actual PR diffs, linked issues, and code history before asking
+  the operator for editorial context. Only ask the operator about human
+  factors—motivation, surprises, rework decisions, and reader value—not facts
+  already recorded in the repository.
+- Name the real actor (for example, the SafeYOLO maintainer versus an operator)
+  and lead with why the change exists before describing internal mechanisms.
 - Group `shipped` items by theme.
-- Use `lens_caught` only for actual independent Lens findings, with a bounded
-  snippet, mechanism, lesson, and public evidence.
+- Use `lens_caught` only for actual independent Lens findings, with at least
+  one code block in `body`, a mechanism explanation, a `lesson`, and public
+  evidence.
+- Use `body` block arrays (multiple short paragraphs, bullet lists, and code
+  blocks in any section) plus inline `` `code` `` and `**bold**` so items are
+  scannable instead of single-paragraph walls of text.
 - Omit empty `worth_knowing` and `factory_pulse` sections. A fully quiet source
   emits no Dispatch.
 - Use active sentences and short sections. Give each item one clear point.

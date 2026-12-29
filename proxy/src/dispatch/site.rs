@@ -139,6 +139,68 @@ pub fn validate_site(root: &Path) -> Result<(), Error> {
     validate_links(root, &pages)
 }
 
+fn mask_inline_code(line: &str, links: &Regex) -> String {
+    let destinations: Vec<_> = links
+        .captures_iter(line)
+        .filter_map(|capture| capture.get(1))
+        .map(|destination| destination.range())
+        .collect();
+    let bytes = line.as_bytes();
+    let mut masked = String::with_capacity(line.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'\\' && index + 1 < bytes.len() {
+            let next = line[index + 1..].chars().next().expect("valid UTF-8");
+            masked.push('\\');
+            masked.push(next);
+            index += 1 + next.len_utf8();
+            continue;
+        }
+        if bytes[index] == b'`' {
+            // Backticks inside a link destination do not open inline code.
+            if destinations
+                .iter()
+                .any(|destination| destination.contains(&index))
+            {
+                masked.push('`');
+                index += 1;
+                continue;
+            }
+            let run = bytes[index..].iter().take_while(|b| **b == b'`').count();
+            let mut search = index + run;
+            let mut closing = None;
+            while search < bytes.len() {
+                if bytes[search] == b'`' {
+                    let close_run = bytes[search..].iter().take_while(|b| **b == b'`').count();
+                    if close_run == run {
+                        closing = Some(search + close_run);
+                        break;
+                    }
+                    search += close_run;
+                } else {
+                    search += 1;
+                }
+            }
+            if let Some(end) = closing {
+                for _ in index..end {
+                    masked.push(' ');
+                }
+                index = end;
+                continue;
+            }
+            for _ in 0..run {
+                masked.push('`');
+            }
+            index += run;
+            continue;
+        }
+        let ch = line[index..].chars().next().expect("valid UTF-8");
+        masked.push(ch);
+        index += ch.len_utf8();
+    }
+    masked
+}
+
 fn validate_links(root: &Path, pages: &[Page]) -> Result<(), Error> {
     let mut permalinks = BTreeSet::new();
     for page in pages {
@@ -173,16 +235,17 @@ fn validate_links(root: &Path, pages: &[Page]) -> Result<(), Error> {
                 fence = Some(ticks);
                 continue;
             }
-            for capture in links.captures_iter(line) {
+            let scan_line = mask_inline_code(line, &links);
+            for capture in links.captures_iter(&scan_line) {
                 let Some(full) = capture.get(0) else {
                     continue;
                 };
-                let backslashes = line[..full.start()]
+                let backslashes = scan_line[..full.start()]
                     .bytes()
                     .rev()
                     .take_while(|c| *c == b'\\')
                     .count();
-                if backslashes % 2 == 1 || line[..full.start()].ends_with('!') {
+                if backslashes % 2 == 1 || scan_line[..full.start()].ends_with('!') {
                     continue;
                 }
                 let destination = capture[1].trim();

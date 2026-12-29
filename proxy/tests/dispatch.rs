@@ -6,7 +6,7 @@ use std::{fs, path::PathBuf};
 fn source() -> Value {
     json!({"version":1,"period":{"kind":"daily","start":"2026-08-29","end":"2026-08-29"},
         "sections":[{"kind":"shipped","items":[{"theme":"Evidence boundaries","title":"Structured completion notes",
-            "body":"Bounded nominations retain canonical attribution.","attribution":"forge_implementation_discovery",
+            "body":["Bounded nominations retain canonical attribution."],"attribution":"forge_implementation_discovery",
             "evidence":[{"kind":"issue","label":"Issue #437","url":"https://github.com/craigbalding/safeyolo/issues/437"}]}]}]})
 }
 
