@@ -795,6 +795,10 @@ impl Runtime {
         )
     }
 
+    #[expect(
+        clippy::result_unit_err,
+        reason = "Keep the existing public activation API's success-or-failure result."
+    )]
     pub fn activate_credential_snapshot(
         &self,
         phase: credentials::ActivationPhase,

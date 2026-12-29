@@ -421,6 +421,10 @@ where
     tasks.spawn(task);
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Keep the listener's per-connection state explicit at the task boundary."
+)]
 async fn serve_connection(
     socket: TcpStream,
     peer: SocketAddr,
@@ -910,11 +914,7 @@ async fn serve_capture(
         None => false,
     };
     if !read && !secrets {
-        return Ok(admin_api::unauthorized(
-            &runtime.audit,
-            &client_ip,
-            &target,
-        )?);
+        return admin_api::unauthorized(&runtime.audit, &client_ip, &target);
     }
     let Some(capture) = capture else {
         return Ok(admin_api::event_not_found());

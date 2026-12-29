@@ -754,6 +754,10 @@ impl Inspection {
             self.pending.insert(resource);
         }
     }
+    #[expect(
+        clippy::should_implement_trait,
+        reason = "Keep the public inspection API, which discovers dependencies as observations arrive."
+    )]
     pub fn next(&mut self) -> Option<Resource> {
         let next = self.pending.pop_first()?;
         self.checked.insert(next.clone());
