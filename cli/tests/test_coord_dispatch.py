@@ -218,7 +218,7 @@ def test_relay_copy_supports_safe_formatting_and_keeps_links_and_html_inert() ->
     source = manifest_data()
     source["sections"][0]["items"][0]["body"] = [
         "Authored [link](relative-path) and <script> and `a``b` and **a ``**` c** stay inert.",
-        {"bullets": ["**Bold `code`:** works with *italic* text.", "- leading dash stays literal."]},
+        {"bullets": ["**Bold `code`:** works with *italic* text.", "- leading dash stays literal.", "1. leading number stays literal."]},
         {"language": "rust", "code": "let x = 1;"},
     ]
     rendered = dispatch.render_dispatch(parse(source))
@@ -228,6 +228,7 @@ def test_relay_copy_supports_safe_formatting_and_keeps_links_and_html_inert() ->
     assert r"\<script\>" in rendered
     assert r"\`a\`\`b\` and **a \`\`**\` c\*\*" in rendered
     assert "- **Bold `code`:** works with *italic* text.\n- \\- leading dash stays literal." in rendered
+    assert "- 1\\. leading number stays literal." in rendered
     assert "```rust\nlet x = 1;\n```" in rendered
     assert f"#### [Structured completion notes]({ISSUE_URL})" in rendered
 
@@ -259,6 +260,43 @@ def test_code_fence_expands_around_authored_backticks() -> None:
     rendered = dispatch.render_dispatch(parse(source))
     assert rendered is not None
     assert "````text\nbefore\n```\nafter\n````" in rendered
+
+
+def test_structured_body_shapes_and_byte_bounds() -> None:
+    source = manifest_data()
+    for body in (
+        ["paragraph"] * 32,
+        [{"bullets": ["bullet"] * 24}],
+        ["é" * 2048],
+        [{"language": "rust", "code": "é" * 4096}],
+    ):
+        source["sections"][0]["items"][0]["body"] = body
+        assert dispatch.render_dispatch(parse(source))
+    for body in (
+        "old single-line body",
+        [],
+        [None],
+        [True],
+        [{}],
+        [{"bullets": []}],
+        [{"bullets": "bullet"}],
+        [{"bullets": [None]}],
+        [{"language": "rust"}],
+        [{"language": "rust", "code": ""}],
+        [{"bullets": ["bullet"], "language": "rust", "code": "code"}],
+        ["paragraph"] * 33,
+        [{"bullets": ["bullet"] * 25}],
+        ["é" * 2049],
+        [{"bullets": ["é" * 2049]}],
+        [{"language": "rust", "code": "é" * 4097}],
+    ):
+        source["sections"][0]["items"][0]["body"] = body
+        with pytest.raises(dispatch.DispatchError):
+            parse(source)
+    source["sections"][0]["items"][0]["body"] = ["paragraph"]
+    source["sections"][0]["items"][0]["snippet"] = {"language": "rust", "code": "code"}
+    with pytest.raises(dispatch.DispatchError, match="unknown"):
+        parse(source)
 
 
 @pytest.mark.parametrize(

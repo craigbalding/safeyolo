@@ -167,7 +167,7 @@ fn rich_blocks_and_safe_inline_formatting_render_across_sections() {
     assert!(output.contains("### [How `serde_json` broke `guest_oci`](https://github.com/craigbalding/safeyolo/pull/1937)"));
     assert!(output.contains("**bold `RawValue`** and *italic* text."));
     assert!(output.contains(r"Stray \`backtick and 2 \* 3 = 6 and \*\*unclosed and \`a\`\`b\` and **a \`\`**\` c\*\* stay escaped."));
-    assert!(output.contains("- **Lockfile sprawl:** Four `vendor/` files.\n- Inline code `[example](missing)` stays inert.\n- \\- leading dash stays literal.\n- \\1. leading number stays literal.\n\n```rust\ntype JsonObject = BTreeMap<String, OciField>;\n```\n\nClosing paragraph.\n\n*Sources: [PR #1934](https://github.com/craigbalding/safeyolo/pull/1934)*"));
+    assert!(output.contains("- **Lockfile sprawl:** Four `vendor/` files.\n- Inline code `[example](missing)` stays inert.\n- \\- leading dash stays literal.\n- 1\\. leading number stays literal.\n\n```rust\ntype JsonObject = BTreeMap<String, OciField>;\n```\n\nClosing paragraph.\n\n*Sources: [PR #1934](https://github.com/craigbalding/safeyolo/pull/1934)*"));
     // Empty body, empty bullets, and Lens without a code block must be rejected.
     value["sections"][0]["items"][0]["body"] = json!([]);
     assert!(parse_manifest(&value.to_string()).is_err());
@@ -176,6 +176,44 @@ fn rich_blocks_and_safe_inline_formatting_render_across_sections() {
     value["sections"] = json!([{"kind":"lens_caught","items":[{"title":"No code",
         "body":["Only prose."],"attribution":"lens_review_finding","lesson":"Need code.",
         "evidence":source()["sections"][0]["items"][0]["evidence"]}]}]);
+    assert!(parse_manifest(&value.to_string()).is_err());
+}
+
+#[test]
+fn structured_body_shapes_and_byte_bounds() {
+    let mut value = source();
+    for body in [
+        json!(vec!["paragraph"; 32]),
+        json!([{"bullets": vec!["bullet"; 24]}]),
+        json!(["é".repeat(2048)]),
+        json!([{"language": "rust", "code": "é".repeat(4096)}]),
+    ] {
+        value["sections"][0]["items"][0]["body"] = body;
+        assert!(!checked_files(&value)[0].content.is_empty());
+    }
+    for body in [
+        json!("old single-line body"),
+        json!([]),
+        json!([null]),
+        json!([true]),
+        json!([{}]),
+        json!([{"bullets": []}]),
+        json!([{"bullets": "bullet"}]),
+        json!([{"bullets": [null]}]),
+        json!([{"language": "rust"}]),
+        json!([{"language": "rust", "code": ""}]),
+        json!([{"bullets": ["bullet"], "language": "rust", "code": "code"}]),
+        json!(vec!["paragraph"; 33]),
+        json!([{"bullets": vec!["bullet"; 25]}]),
+        json!(["é".repeat(2049)]),
+        json!([{"bullets": ["é".repeat(2049)]}]),
+        json!([{"language": "rust", "code": "é".repeat(4097)}]),
+    ] {
+        value["sections"][0]["items"][0]["body"] = body;
+        assert!(parse_manifest(&value.to_string()).is_err());
+    }
+    value["sections"][0]["items"][0]["body"] = json!(["paragraph"]);
+    value["sections"][0]["items"][0]["snippet"] = json!({"language": "rust", "code": "code"});
     assert!(parse_manifest(&value.to_string()).is_err());
 }
 

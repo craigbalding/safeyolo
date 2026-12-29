@@ -817,11 +817,13 @@ fn format_inline(text: &str) -> String {
 
 fn markdown(text: &str) -> String {
     let mut result = format_inline(text);
-    if Regex::new(r"^(?:[-+=]|\d+[.)])\s")
+    if let Some(marker) = Regex::new(r"^([-+=]|\d+[.)])\s")
         .expect("constant Markdown pattern")
-        .is_match(&result)
+        .captures(&result)
+        .and_then(|captures| captures.get(1))
     {
-        result.insert(0, '\\');
+        let punctuation = marker.end() - 1;
+        result.insert(punctuation, '\\');
     }
     result
 }

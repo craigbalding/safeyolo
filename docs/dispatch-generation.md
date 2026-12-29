@@ -131,6 +131,10 @@ text:
 - `{"language": "...", "code": "..."}` for a fenced code block (allowed in any
   section, and required at least once in `lens_caught`).
 
+An item can contain up to 32 blocks. A bullet list must contain 1 through 24
+entries. Each paragraph or bullet can contain up to 4,096 UTF-8 bytes. Each code
+block can contain up to 8,192 UTF-8 bytes.
+
 Authored prose fields (paragraphs, bullets, titles, themes, definitions,
 lessons, and topic text; not evidence link labels) support safe inline
 `` `code` ``, `**bold**`, and `*italic*`. All other Markdown and HTML syntax

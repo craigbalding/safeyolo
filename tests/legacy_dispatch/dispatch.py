@@ -778,8 +778,9 @@ def _format_inline(text: str) -> str:
 
 def _markdown_text(text: str) -> str:
     result = _format_inline(text)
-    if re.match(r"^(?:[-+=]|\d+[.)])\s", result):
-        result = "\\" + result
+    if marker := re.match(r"^([-+=]|\d+[.)])\s", result):
+        punctuation = marker.end(1) - 1
+        result = result[:punctuation] + "\\" + result[punctuation:]
     return result
 
 
