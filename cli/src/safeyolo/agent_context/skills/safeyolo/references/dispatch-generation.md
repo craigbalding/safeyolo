@@ -29,13 +29,26 @@ session.
 The default task requires this exact flow:
 
 ```text
-Relay generates -> publication PR -> operator approves -> CI -> Pages
+Relay generates -> publication PR -> operator merges or approves -> CI -> Pages
 ```
 
 Use a `dispatch/<date>` branch restricted to the documented source and
-generated site paths. After opening the PR, present the existing fixed
-`dispatch-publication` request with `publish`, `revise`, and `defer`. A delayed
-or failed publication never delays ordinary issue delivery.
+generated site paths:
+
+- For **daily** editions (including a combined PR that includes a daily
+  edition): open the PR, notify the operator with the PR link once validation
+  passes, and **do not merge it**—leave the PR for the operator to click
+  **Merge** on GitHub (even if the scheduled `TASK` envelope mentions
+  `dispatch-publication`). If the operator asks for changes, edit
+  `site/_sources/dispatch/*.json`, regenerate Markdown, and push to the same
+  branch.
+- For **standalone weekly or monthly** editions in manual mode: present the
+  existing fixed `dispatch-publication` request with `publish`, `revise`, and
+  `defer`, and merge only after the operator chooses `publish` (or let the
+  operator merge directly on GitHub).
+
+A delayed, revised, or closed publication PR never delays ordinary issue
+delivery.
 
 Only an operator may deliberately change the host command to
 `--publication-mode automatic`, after separately provisioning narrow
