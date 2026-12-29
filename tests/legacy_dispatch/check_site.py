@@ -134,6 +134,7 @@ def _expected_generated(site_root: Path) -> dict[Path, str]:
 
 
 def _mask_inline_code(line: str) -> str:
+    destinations = [match.span(1) for match in _LINK_RE.finditer(line)]
     masked: list[str] = []
     index = 0
     length = len(line)
@@ -143,6 +144,11 @@ def _mask_inline_code(line: str) -> str:
             index += 2
             continue
         if line[index] == "`":
+            # Backticks inside a link destination do not open inline code.
+            if any(start <= index < end for start, end in destinations):
+                masked.append("`")
+                index += 1
+                continue
             run = 0
             while index + run < length and line[index + run] == "`":
                 run += 1
@@ -171,8 +177,8 @@ def _mask_inline_code(line: str) -> str:
     return "".join(masked)
 
 
-def _link_destinations(content: str) -> list[str]:
-    destinations: list[str] = []
+def _without_fenced_code(content: str) -> str:
+    kept: list[str] = []
     fence: int | None = None
     for line in content.splitlines():
         trimmed = line.lstrip()
@@ -184,10 +190,8 @@ def _link_destinations(content: str) -> list[str]:
         if ticks >= 3:
             fence = ticks
             continue
-        for match in _LINK_RE.finditer(_mask_inline_code(line)):
-            # Code masking finds active links; their destinations stay literal.
-            destinations.append(line[match.start(1) : match.end(1)])
-    return destinations
+        kept.append(_mask_inline_code(line))
+    return "\n".join(kept)
 
 
 def _validate_links(pages: list[MarkdownPage], site_root: Path) -> None:
@@ -204,7 +208,7 @@ def _validate_links(pages: list[MarkdownPage], site_root: Path) -> None:
             permalinks[permalink] = page.path
 
     for page in pages:
-        for raw in _link_destinations(page.content):
+        for raw in _LINK_RE.findall(_without_fenced_code(page.content)):
             destination = raw.strip()
             if destination.startswith("<") and destination.endswith(">"):
                 destination = destination[1:-1]

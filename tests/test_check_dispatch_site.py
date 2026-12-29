@@ -82,6 +82,7 @@ def test_obvious_secret_and_broken_local_link_fail(tmp_path: Path) -> None:
     "[`Missing`](`a`)",
     "`文` [Missing](`a`)",
     "[`Missing`](/not-present/)",
+    "[Section](#`a) [Missing](/not-present/`)",
 ])
 def test_link_destinations_keep_backticks(tmp_path: Path, link: str) -> None:
     site = copy_site(tmp_path)

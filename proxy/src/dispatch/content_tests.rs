@@ -420,6 +420,7 @@ fn site_scope_links_hygiene_and_generated_bytes() {
         "\n[`Missing`](`a`)\n",
         "\n`文` [Missing](`a`)\n",
         "\n[`Missing`](/not-present/)\n",
+        "\n[Section](#`a) [Missing](/not-present/`)\n",
     ] {
         fs::write(&index, format!("{original}{addition}")).unwrap();
         assert!(site::validate_site(&copy).is_err());

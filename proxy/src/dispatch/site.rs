@@ -139,7 +139,12 @@ pub fn validate_site(root: &Path) -> Result<(), Error> {
     validate_links(root, &pages)
 }
 
-fn mask_inline_code(line: &str) -> String {
+fn mask_inline_code(line: &str, links: &Regex) -> String {
+    let destinations: Vec<_> = links
+        .captures_iter(line)
+        .filter_map(|capture| capture.get(1))
+        .map(|destination| destination.range())
+        .collect();
     let bytes = line.as_bytes();
     let mut masked = String::with_capacity(line.len());
     let mut index = 0;
@@ -152,6 +157,15 @@ fn mask_inline_code(line: &str) -> String {
             continue;
         }
         if bytes[index] == b'`' {
+            // Backticks inside a link destination do not open inline code.
+            if destinations
+                .iter()
+                .any(|destination| destination.contains(&index))
+            {
+                masked.push('`');
+                index += 1;
+                continue;
+            }
             let run = bytes[index..].iter().take_while(|b| **b == b'`').count();
             let mut search = index + run;
             let mut closing = None;
@@ -221,7 +235,7 @@ fn validate_links(root: &Path, pages: &[Page]) -> Result<(), Error> {
                 fence = Some(ticks);
                 continue;
             }
-            let scan_line = mask_inline_code(line);
+            let scan_line = mask_inline_code(line, &links);
             for capture in links.captures_iter(&scan_line) {
                 let Some(full) = capture.get(0) else {
                     continue;
@@ -234,9 +248,7 @@ fn validate_links(root: &Path, pages: &[Page]) -> Result<(), Error> {
                 if backslashes % 2 == 1 || scan_line[..full.start()].ends_with('!') {
                     continue;
                 }
-                // Code masking finds active links; their destinations stay literal.
-                let raw_destination = capture.get(1).expect("link destination");
-                let destination = line[raw_destination.range()].trim();
+                let destination = capture[1].trim();
                 let destination = destination
                     .strip_prefix('<')
                     .and_then(|d| d.strip_suffix('>'))
