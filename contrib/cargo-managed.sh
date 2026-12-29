@@ -1,11 +1,11 @@
 #!/bin/sh
-# Install worker entry points only after adopting the managed-build binding.
+# Install worker entry points once the managed build service is configured.
 set -eu
 case ${0##*/} in
     rustc|rustdoc|rust-lld)  # DOC: docs/host-operations.md
         printf '%s\n' \
             'Rust builds in this worker use the managed build service.' \
-            'Use cargo build, cargo check or cargo test with the assigned package and scope.' \
+            'Use cargo build, cargo check, cargo clippy or cargo test.' \
             'For other Rust build commands, use the assigned isolated CI workflow.' >&2
         exit 69
         ;;

@@ -614,12 +614,6 @@ through those paths remains supported. Missing or unreadable files are
 unavailable, including after host storage failure. Windows file retrieval is
 not implemented; its existing job/stream inspection remains available.
 
-The managed Cargo route described below has one additional file scope: its
-completed job can retrieve its immutable published build artifacts. The target
-derives that directory from its protected build configuration and receipt.
-Current file and operation/resource authority still apply. This grants no
-access to another caller's private job.
-
 Selected files stay at their host paths after completion, failure, cancellation
 and restart. The target operator controls their retention/removal. This route
 adds no artifact copy, lifetime extension, rollback or file-storage quota.
@@ -658,118 +652,108 @@ before another effect after a timeout.
 
 ## Managed Cargo on Linux
 
-The Linux executor can manage one Cargo operation through `native.rust_build`
-in its protected configuration. The existing gateway authenticates the caller.
-The existing job ledger retains pending requests. Only one request reserves
-the operation's compilation slot. The native control group retains that slot
-until compiler and linker descendants stop, including after cancellation or
-failure. An uncertain cleanup retains the reservation. A restart reconciles
-prior native ownership and does not replay a pending request.
+Use the standalone build service in
+[`contrib/cargo-build-service.py`](../contrib/cargo-build-service.py) instead
+of running Cargo through `safeyolo-host-executor`. Configure it once per host
+and worker role; switching Git worktrees, packages, tests or Clippy flags does
+not require editing configuration or restarting the service.
+
+The service provides:
+
+- **One shared FIFO build slot** across all roles, plus forced `--jobs=1` and
+  `CARGO_BUILD_JOBS=1` inside Cargo.
+- **Per-job Linux cgroup v2 limits** (`memory.max`, `memory.oom.group=1`,
+  `pids.max`, `memory.swap.max=0`) with `cgroup.kill` and confirmed empty
+  cgroup cleanup before releasing the slot. Startup reconciles leftover job
+  cgroups.
+- **Disconnected bubblewrap sandbox** (`--unshare-user`, `--unshare-pid`,
+  `--unshare-ipc`, `--unshare-uts`, `--unshare-net`, `--cap-drop ALL`,
+  `--remount-ro /`) with a private `--proc /proc` so bundled `rust-lld` works
+  without bespoke linker wrappers.
+- **External build volume and free-space reserve checks** before launch,
+  during execution and before artifact publication.
+- **Standing role-scoped worktree roots** authenticated by per-role Bearer
+  tokens through SafeYOLO's ordinary Service Gateway
+  ([`contrib/cargo-build-service.yaml`](../contrib/cargo-build-service.yaml)).
+- **Content-addressed artifact reuse** across roles and worktrees, with
+  bounded job history (`max_retained_jobs`) and artifact retention
+  (`max_artifacts`).
 
 This service does not prevent direct compilation through other worker entry
-points. Worker routing, compiler exclusion, independent worker test
-execution and production activation require their separately selected installed
-configuration. Use matching executor and gateway source: the shared protocol
-includes the `queued` job state and `rust_build` receipt.
+points. Worker routing, independent worker test execution and production
+activation remain separately configured. Roles sharing one daemon instance
+share one writable `target_dir` for incremental compilation; operators who need
+strict incremental-cache isolation between roles should run separate service
+instances with separate `target_dir` directories. The service hashes live
+worktrees before and after compilation rather than copying snapshots, and
+publishes artifacts uncached if the worktree changes or contains symlinks
+pointing outside the worktree.
 
-The protected `rust_build` configuration has these fields:
+### Configure and run the service
 
-| Field | Required value or purpose |
+Save a JSON configuration file outside agent-writable roots:
+
+| Field | Purpose |
 |---|---|
-| `operation_id` | One adopted Cargo operation. Its exact target ceiling must set `concurrent` to `1`. Each caller still needs its own current grant and permitted arguments. |
-| `volume`, `device`, `filesystem` | Canonical external mount path and its current mount device and filesystem type. Missing or different mounts refuse admission. |
-| `reserve_bytes` | Host-side free-space reserve. The executor checks before staging, dispatch and publication, and each second during execution. Storage refusal terminates the owned process tree before releasing its slot. |
-| `sources` | Map from an adopted resource ID to `{ "path": "CANONICAL_SOURCE_ROOT", "exclude": [".git", "proxy/target", "host-executor/target"] }`. These are configured host inputs. Requests cannot supply host paths. Excluded files are absent from the source snapshot. Include all local path dependencies inside that snapshot. |
-| `source_mount` | Private empty directory used as the build's read-only working directory. |
-| `snapshots`, `artifacts` | Separate private executor-owned directories for source snapshots, bounded Cargo output and immutable publication. Builds cannot read or write these parent directories. |
-| `target`, `cargo_home`, `scratch` | Separate private directories for compiled outputs, prepared registry/Git inputs and compiler/linker scratch. All configured source and build directories must resolve to the selected external volume. |
-| `source_bytes`, `source_files` | Positive operator-selected bounds for each source snapshot. |
+| `listen` or `socket` | Bind address (`127.0.0.1:7840` for Service Gateway) or private Unix socket path. Set exactly one. |
+| `volume`, `reserve_bytes` | External build volume mount path and minimum free-space reserve in bytes. Optional `expected_device` and `expected_filesystem` pin the mount. |
+| `cargo`, `target_dir`, `cargo_home`, `scratch_dir`, `artifacts_dir` | Pinned Cargo path and separate build directories on `volume`. Registry/Git sources under `cargo_home` stay read-only; listed Cargo bookkeeping files remain writable. |
+| `sandbox`, `bwrap`, `read_only_paths` | `bwrap` (default) or `none`, bubblewrap binary path, and read-only system/toolchain mounts. |
+| `cgroup_root`, `memory_bytes`, `pids_max`, `timeout_seconds` | Optional delegated cgroup v2 parent directory and per-job resource limits. On Linux cgroup v2, the service UID needs write access to `cgroup_root` and to `cgroup.procs` in the common ancestor of the daemon's own cgroup and `cgroup_root` so child shells can migrate into per-job leaves. |
+| `max_output_bytes`, `max_retained_jobs`, `max_artifacts` | Rolling retention limits for diagnostics, job records and cached artifacts. |
+| `roles` | Map of role name to `{ "token_file": "/private/role.token", "worktree_roots": ["/build-storage/role/worktrees"] }`. Callers supply only a relative `subpath` inside their configured root. |
 
-The adopted operation must pin the actual Cargo executable. Its native argv
-uses the `cargo_args` string-list argument. Its exact scopes select the allowed
-complete argument lists. Include `source_mount`, the prepared `cargo_home` and
-the actual toolchain/runtime input trees in its read scope. Include `target`
-and `scratch` in its write scope. The service also permits explicitly selected
-Cargo bookkeeping files directly inside `cargo_home`: `.package-cache`,
-`.package-cache-mutate`, `.global-cache`, `.global-cache-wal` and
-`.global-cache-shm`. Pre-create selected files. Registry and Git source inputs
-remain read-only. Prepare required dependencies before using this disconnected
-build route.
+Validate and start the service on the host:
 
-The service supports `build`, `check` and compilation of test executables.
-It adds `--frozen`, `--jobs=1`, a fixed target directory and JSON compiler
-messages. Test compilation adds `--no-run`. It fixes `CARGO_HOME`,
-`CARGO_TARGET_DIR`, `CARGO_BUILD_JOBS`, `TMPDIR`, `TMP` and `TEMP` to the
-configured build paths. A request cannot override job count, configuration or
-output paths. Other flags and environment values need the adopted operation's
-existing argument authority. These controls do not certify build-script or
-test-program behavior.
+```sh
+python3 contrib/cargo-build-service.py --config /private/cargo-build.json --check
+python3 contrib/cargo-build-service.py --config /private/cargo-build.json
+```
 
-The service snapshots the selected source through pinned directory descriptors.
-It refuses special files, filesystem crossings and source links that escape
-the snapshot. Finished-artifact identity covers snapshot content, toolchain and
-read-only dependency input content, Cargo arguments and the exact environment.
-Thus source, profile, feature, flag, target or toolchain differences select a
-different finished-artifact key. Cargo still decides which intermediate outputs
-are fresh. A completed compatible hit verifies published binary bytes and
-returns a receipt without starting Cargo or taking the compilation slot.
-Publication occurs after native cleanup, outside build-writable paths. A build
-receipt identifies inputs and output bytes; it does not certify their behavior.
+Register [`contrib/cargo-build-service.yaml`](../contrib/cargo-build-service.yaml)
+as a SafeYOLO service with each worker's standing role token stored in the
+vault so the proxy injects the role's Bearer credential over loopback.
+When SafeYOLO uses a parent proxy, add the Cargo listener to the top level
+of its `config.toml` and restart the proxy:
+
+```toml
+gateway_loopback_endpoints = ["127.0.0.1:7840"]
+```
+
+This selects the local listener for HTTP requests with a credential injected
+by the Service Gateway. The parent still carries external requests.
+
+### Worker commands and environment
 
 For worker use, stage `contrib/cargo-managed.sh` as `cargo` and keep
-`cargo-managed.py` beside the existing `host-operation.py` helper. Set
-`SAFEYOLO_CARGO_CLIENT` to the staged Python client if it is outside the installed
-skill. To give direct Rust commands the managed-service instruction, stage the
-same shell wrapper as `rustc`, `rustdoc` and `rust-lld` in the worker's first
-command search directory. These entry points print the service instruction and
-exit with status 69 without starting a compiler, linker or gateway request.
-Keep the existing Cargo route and its formatting and inspection tools. These
-command entry points do not restrict general shell use, guest administration
-or independent execution of returned binaries. They do not govern tools invoked
-through other paths. Configure these values once for the selected worker route:
+`cargo-managed.py` in the agent skill scripts directory. Set
+`SAFEYOLO_CARGO_CLIENT` if the Python client is staged elsewhere. To direct
+bare tool calls to the service, symlink `rustc`, `rustdoc` and `rust-lld` to
+`contrib/cargo-managed.sh`; those entry points print the managed-build
+instruction and exit with status 69 without starting a local compiler.
 
 | Worker environment | Meaning |
 |---|---|
-| `SAFEYOLO_CARGO_BINDING` | Existing scoped gateway binding. |
-| `SAFEYOLO_CARGO_OPERATION` | Adopted operation; defaults to `rust-build`. |
-| `SAFEYOLO_CARGO_RESOURCE` | Selected source resource in that operation. |
-| `SAFEYOLO_CARGO_SOURCE_ROOT` | Corresponding source root inside this worker. The current directory must be inside it. |
-| `SAFEYOLO_CARGO_ARTIFACTS` | Worker directory on its external-volume share for downloaded binaries and receipts. |
+| `SAFEYOLO_CARGO_SOURCE_ROOT` | Worker mount corresponding to the role's configured worktree parent root (for example `/home/agent/worktrees`). Required. |
+| `SAFEYOLO_CARGO_SERVICE` | SafeYOLO Service Gateway service name; defaults to `cargo-build`. |
+| `SAFEYOLO_CARGO_URL` | Optional explicit endpoint (`http://127.0.0.1:7840` or `unix:///path/to.sock`). In direct mode (without `SAFEYOLO_CARGO_SERVICE`), pair with `SAFEYOLO_CARGO_TOKEN` or `SAFEYOLO_CARGO_TOKEN_FILE`. |
+| `SAFEYOLO_CARGO_ARTIFACTS` | Local worker cache directory for downloaded, SHA-256-verified binaries. |
+| `SAFEYOLO_CARGO_ARTIFACTS_RO` | Optional read-only worker mount of the service's `artifacts_dir` to execute verified binaries without HTTP download. |
 
-Tests run in the current worker sandbox, with its current directory, environment
-and terminal streams. The host artifact path in a build receipt is not a worker
-path. On first use, the client retrieves the binary through the existing scoped
-file route and verifies its byte count and SHA-256 digest. It keeps that copy
-under its digest in `SAFEYOLO_CARGO_ARTIFACTS`. Later test invocations verify
-the retained copy against the current build receipt and use it without another
-download. A changed copy refuses execution. Build admission, host cache writes
-and worker isolation keep their existing owners.
+The service supports `build`, `check`, `clippy` (including lint flags after
+`--`, such as `-- -D warnings`) and `test` (compiled with `--no-run`). It
+enforces `--frozen`, `--jobs=1`,
+`--message-format=json-render-diagnostics` and its configured `--target-dir`,
+and refuses flags that override job count, config or output paths.
 
-Formatting, inspection, version and help commands use the worker's existing
-Cargo shim. Build commands submit through the selected gateway. For example,
-`cargo test --lib -- --test-threads=1` compiles or reuses the selected test
-binary, verifies its digest and runs it in the worker after build completion.
-The command returns the test's exit status. `cargo test --no-run` returns verified
-worker copies without executing them. A later test can reuse those copies.
-Select test executables with `--lib`, `--tests`, `--test`, `--bin`, `--example`
-or `--all-targets` for automatic execution. Documentation tests compile during
-execution and remain on the assigned isolated continuous integration (CI)
-route. The front end reports this limit instead of treating omitted tests as
-passed.
+Formatting, inspection, version and help commands (`fmt`, `metadata`, `tree`,
+`locate-project`, `--version`, `--help`) use the worker's local Cargo shim.
+`cargo test` compiles or reuses exact cached test binaries, verifies each
+binary's byte length and SHA-256 digest, and runs the test executable inside
+the worker sandbox with the caller's test arguments. Documentation tests
+(`--doc`) compile during execution and remain on isolated CI. Interrupting a
+waiting build sends one cancellation request (`POST /builds/<job_id>/cancel`).
 
-The worker test does not reserve the compilation slot. It uses the worker's
-runtime libraries and fixtures. A missing runtime input is a preparation
-failure; the completed build remains available. A test that needs another
-executable must receive that matching input explicitly. A binary digest alone
-does not establish runtime readiness.
-
-The client prints its original request identity and receipt directory before
-invocation. A lost reply does not submit another build. Use the existing host
-client to inspect that original job. While polling a known job, interruption
-reads its current state, sends one needed revision-bound cancellation and reports the job that needs cleanup
-inspection. Published artifacts stay with the trusted service; worker copies
-and receipts stay in the selected worker artifact directory. Retire these
-reproducible outputs through the instance's existing storage policy.
 
 ## Starter index and adaptation
 

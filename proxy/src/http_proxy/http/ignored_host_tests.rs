@@ -475,6 +475,7 @@ async fn connected_stream_cleanup_and_poisoned_writer_preserve_admitted_transpor
             open_egress_for_flow(
                 &runtime,
                 &AllowedRequest {
+                    gateway_loopback: false,
                     state: Some(&proxy.runtime),
                     recording: None,
                     tasks: &crate::connection_tasks::ConnectionTasks::new(
