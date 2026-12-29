@@ -22,6 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SERVER_SOURCE = ROOT / "contrib/cargo-build-service.py"
 CLIENT_SOURCE = ROOT / "cli/src/safeyolo/agent_context/skills/safeyolo/scripts/cargo-managed.py"
 SERVICE_YAML = ROOT / "contrib/cargo-build-service.yaml"
+PYTHON_ENVIRONMENT_AND_CACHE_PATHS = (
+    ".venv", "cli/.venv", "tools/acceptance/.venv", ".pytest_cache", ".ruff_cache",
+)
 
 
 def _load_module(name: str, path: Path):
@@ -132,6 +135,8 @@ def _start_test_service(
     timeout_seconds: int = 30,
     max_output_bytes: int = 256 * 1024,
     sandbox: str = "none",
+    cgroup_root: Path | None = None,
+    allow_missing_swap_max: bool = False,
     extra_env: dict[str, str] | None = None,
 ):
     if cargo_path is None:
@@ -169,7 +174,8 @@ def _start_test_service(
         "scratch_dir": str(scratch_dir),
         "artifacts_dir": str(artifacts_dir),
         "sandbox": sandbox,
-        "cgroup_root": None,
+        "cgroup_root": str(cgroup_root) if cgroup_root is not None else None,
+        "allow_missing_swap_max": allow_missing_swap_max,
         "memory_bytes": 1024 * 1024 * 1024,
         "pids_max": 64,
         "timeout_seconds": timeout_seconds,
@@ -1095,3 +1101,239 @@ def test_real_bwrap_sandbox_compilation(tmp_path, monkeypatch):
         assert final["state"] == "completed", final
     finally:
         _stop_test_service(ctx)
+
+
+def test_default_excludes_skip_python_venvs_and_caches_with_external_symlinks(tmp_path):
+    wt = _make_worktree(tmp_path / "wt")
+    for venv_dir in (wt / ".venv/bin", wt / "cli/.venv/bin", wt / "tools/acceptance/.venv/bin"):
+        venv_dir.mkdir(parents=True)
+        (venv_dir / "python").symlink_to(sys.executable)
+    for cache_dir in (wt / ".pytest_cache/v", wt / ".ruff_cache/0.1"):
+        cache_dir.mkdir(parents=True)
+        (cache_dir / "entry").write_text("cached\n", encoding="utf-8")
+
+    sha1, cacheable1 = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    assert cacheable1 is True
+
+    (wt / ".venv/extra").write_text("ignored\n", encoding="utf-8")
+    (wt / ".pytest_cache/v/entry").write_text("mutated\n", encoding="utf-8")
+    (wt / ".ruff_cache/0.1/entry").write_text("mutated\n", encoding="utf-8")
+    sha2, cacheable2 = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    assert cacheable2 is True
+    assert sha2 == sha1
+
+    # An external symlink outside excluded directories must still prevent shared caching.
+    (wt / "proxy/external-link").symlink_to(sys.executable)
+    _sha3, cacheable3 = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    assert cacheable3 is False
+
+
+@pytest.mark.parametrize("excluded_prefix", PYTHON_ENVIRONMENT_AND_CACHE_PATHS)
+@pytest.mark.parametrize("directory_link", [False, True])
+def test_included_source_links_into_excluded_paths_preserve_source_identity(
+    tmp_path, excluded_prefix, directory_link,
+):
+    wt = _make_worktree(tmp_path / "wt")
+    excluded_dir = wt / excluded_prefix
+    excluded_dir.mkdir(parents=True)
+    implementation = excluded_dir / "implementation.rs"
+    implementation.write_text("pub fn value() -> u32 { 1 }\n", encoding="utf-8")
+    link = wt / "proxy/linked-source" if directory_link else wt / "proxy/lib.rs"
+    link.unlink(missing_ok=True)
+    target = excluded_dir if directory_link else implementation
+    link.symlink_to(os.path.relpath(target, link.parent), target_is_directory=directory_link)
+
+    first_sha, first_cacheable = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    implementation.write_text("pub fn value() -> u32 { 2 }\n", encoding="utf-8")
+    second_sha, second_cacheable = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    assert not (first_cacheable and second_cacheable) or first_sha != second_sha
+
+
+def test_source_link_through_excluded_alias_preserves_source_identity(tmp_path):
+    wt = _make_worktree(tmp_path / "wt")
+    (wt / ".venv").mkdir()
+    (wt / "proxy/first.rs").write_text("pub fn value() -> u32 { 1 }\n", encoding="utf-8")
+    (wt / "proxy/second.rs").write_text("pub fn value() -> u32 { 2 }\n", encoding="utf-8")
+    alias = wt / ".venv/current.rs"
+    alias.symlink_to("../proxy/first.rs")
+    (wt / "proxy/lib.rs").unlink()
+    (wt / "proxy/lib.rs").symlink_to("../.venv/current.rs")
+
+    first_sha, first_cacheable = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    alias.unlink()
+    alias.symlink_to("../proxy/second.rs")
+    second_sha, second_cacheable = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    assert not (first_cacheable and second_cacheable) or first_sha != second_sha
+
+
+def test_included_source_link_remains_cacheable_when_target_is_hashed(tmp_path):
+    wt = _make_worktree(tmp_path / "wt")
+    implementation = wt / "proxy/implementation.rs"
+    (wt / "proxy/lib.rs").rename(implementation)
+    (wt / "proxy/lib.rs").symlink_to("implementation.rs")
+
+    first_sha, first_cacheable = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    implementation.write_text("pub fn value() -> u32 { 2 }\n", encoding="utf-8")
+    second_sha, second_cacheable = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    assert first_cacheable and second_cacheable
+    assert first_sha != second_sha
+
+
+@pytest.mark.parametrize("link_target", ["missing.rs", "lib.rs"])
+def test_unresolved_source_links_are_not_cacheable(tmp_path, link_target):
+    wt = _make_worktree(tmp_path / "wt")
+    link = wt / "proxy/lib.rs"
+    link.unlink()
+    link.symlink_to(link_target)
+
+    _sha, cacheable = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    assert cacheable is False
+
+
+def test_source_link_cycle_runtime_error_disables_shared_cache(tmp_path, monkeypatch):
+    wt = _make_worktree(tmp_path / "wt")
+    link = wt / "proxy/lib.rs"
+    link.unlink()
+    link.symlink_to("lib.rs")
+    original_resolve = Path.resolve
+
+    def resolve(path, *args, **kwargs):
+        if path == link:
+            # Python 3.12 reports a cyclic link with RuntimeError.
+            raise RuntimeError(f"Symlink loop from {path}")
+        return original_resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    _sha, cacheable = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    assert cacheable is False
+
+
+@pytest.mark.parametrize("excluded_prefix", PYTHON_ENVIRONMENT_AND_CACHE_PATHS)
+def test_service_rebuilds_changed_source_linked_into_excluded_paths(tmp_path, excluded_prefix):
+    # The controlled producer returns the linked source bytes as its artifact.
+    cargo_path = tmp_path / "source-cargo"
+    script_body = FAKE_CARGO_SCRIPT.replace("#!/usr/bin/env python3", f"#!{sys.executable}", 1)
+    script_body = script_body.replace(
+        'binary.write_text(body, encoding="utf-8")',
+        'binary.write_bytes((Path.cwd() / "proxy/lib.rs").read_bytes())',
+    )
+    cargo_path.write_text(script_body, encoding="utf-8")
+    cargo_path.chmod(0o755)
+    ctx = _start_test_service(tmp_path, cargo_path=cargo_path)
+    try:
+        wt = _make_worktree(ctx["forge_root"] / "linked-source")
+        implementation = wt / excluded_prefix / "implementation.rs"
+        implementation.parent.mkdir(parents=True)
+        (wt / "proxy/lib.rs").unlink()
+        (wt / "proxy/lib.rs").symlink_to(os.path.relpath(implementation, wt / "proxy"))
+        forge = client.BuildClient(ctx["base_url"], "forge-secret-token")
+
+        for value in (1, 2):
+            source = f"pub fn value() -> u32 {{ {value} }}\n".encode()
+            implementation.write_bytes(source)
+            job = forge.request_json("POST", "/builds", {"subpath": "linked-source", "cargo_args": ["build"]})
+            final = client.wait_for_job(forge, job["job_id"])
+            assert final["state"] == "completed", final
+            artifact = final["artifacts"][0]
+            downloaded = tmp_path / f"artifact-{value}"
+            forge.download_to(artifact["url"], downloaded, artifact["bytes"], artifact["sha256"])
+            assert downloaded.read_bytes() == source
+            assert final["reused"] is False
+
+        assert len((ctx["state_dir"] / "invocations.jsonl").read_text().splitlines()) == 2
+    finally:
+        _stop_test_service(ctx)
+
+
+def test_cgroup_peak_memory_recorded_in_job_receipt_and_client_output(tmp_path, monkeypatch, capfd):
+    cgroup_root = tmp_path / "cgroup"
+    cgroup_root.mkdir()
+    real_rmdir = Path.rmdir
+
+    def fake_cgroup_rmdir(self: Path) -> None:
+        if self.parent == cgroup_root:
+            shutil.rmtree(self)
+            return
+        real_rmdir(self)
+
+    monkeypatch.setattr(Path, "rmdir", fake_cgroup_rmdir)
+
+    # Direct CgroupGuard unit checks: valid peak, missing peak, malformed/negative peak.
+    valid = service.CgroupGuard(cgroup_root, "build-peak", 65536, 64, allow_missing_swap_max=True)
+    valid.setup()
+    (valid.path / "cgroup.events").write_text("populated 0\n", encoding="utf-8")
+    (valid.path / "cgroup.kill").write_text("0\n", encoding="utf-8")
+    (valid.path / "memory.peak").write_text("536870912\n", encoding="utf-8")
+    assert valid.kill_and_remove() is True
+    assert valid.peak_memory_bytes == 536870912
+
+    for name, raw_peak in (("build-absent", None), ("build-bad", "not-a-number\n"), ("build-neg", "-5\n")):
+        guard = service.CgroupGuard(cgroup_root, name, 65536, 64, allow_missing_swap_max=True)
+        guard.setup()
+        (guard.path / "cgroup.events").write_text("populated 0\n", encoding="utf-8")
+        (guard.path / "cgroup.kill").write_text("0\n", encoding="utf-8")
+        if raw_peak is not None:
+            (guard.path / "memory.peak").write_text(raw_peak, encoding="utf-8")
+        assert guard.kill_and_remove() is True
+        assert guard.peak_memory_bytes is None
+
+    # End-to-end through BuildQueue, receipt.json, and cargo-managed.py stderr (success and failure).
+    real_setup = service.CgroupGuard.setup
+
+    def fake_setup(self) -> Path:
+        procs_path = real_setup(self)
+        (self.path / "cgroup.events").write_text("populated 0\n", encoding="utf-8")
+        (self.path / "cgroup.kill").write_text("0\n", encoding="utf-8")
+        (self.path / "memory.peak").write_text("1073741824\n", encoding="utf-8")
+        return procs_path
+
+    monkeypatch.setattr(service.CgroupGuard, "setup", fake_setup)
+
+    ok_dir = tmp_path / "ok"
+    ok_dir.mkdir()
+    ctx = _start_test_service(ok_dir, cgroup_root=cgroup_root, allow_missing_swap_max=True)
+    try:
+        wt = _make_worktree(ctx["forge_root"] / "wt-peak")
+        monkeypatch.setenv("SAFEYOLO_CARGO_URL", ctx["base_url"])
+        monkeypatch.setenv("SAFEYOLO_CARGO_TOKEN", "forge-secret-token")
+        monkeypatch.setenv("SAFEYOLO_CARGO_SOURCE_ROOT", str(ctx["forge_root"]))
+        monkeypatch.setenv("SAFEYOLO_CARGO_ARTIFACTS", str(tmp_path / "worker-cache"))
+        monkeypatch.delenv("SAFEYOLO_CARGO_SERVICE", raising=False)
+        monkeypatch.delenv("SAFEYOLO_CARGO_ARTIFACTS_RO", raising=False)
+        monkeypatch.chdir(wt)
+
+        assert client.run(["build"]) == 0
+        _out, err = capfd.readouterr()
+        assert "; peak 1024.0 MiB" in err
+
+        jobs = list(ctx["queue"]._jobs.values())
+        assert len(jobs) == 1
+        job_dict = jobs[0].to_dict()
+        assert job_dict["peak_memory_bytes"] == 1073741824
+
+        receipt = json.loads((ctx["artifacts_dir"] / job_dict["cache_key"] / "receipt.json").read_text(encoding="utf-8"))
+        assert receipt["peak_memory_bytes"] == 1073741824
+    finally:
+        _stop_test_service(ctx)
+
+    fail_dir = tmp_path / "fail"
+    fail_dir.mkdir()
+    fail_ctx = _start_test_service(
+        fail_dir,
+        cgroup_root=cgroup_root,
+        allow_missing_swap_max=True,
+        extra_env={"FAKE_CARGO_FAIL": "1"},
+    )
+    try:
+        wt_fail = _make_worktree(fail_ctx["forge_root"] / "wt-fail")
+        monkeypatch.setenv("SAFEYOLO_CARGO_URL", fail_ctx["base_url"])
+        monkeypatch.setenv("SAFEYOLO_CARGO_SOURCE_ROOT", str(fail_ctx["forge_root"]))
+        monkeypatch.chdir(wt_fail)
+
+        assert client.run(["build"]) == 101
+        _out, err = capfd.readouterr()
+        assert "; peak 1024.0 MiB" in err
+        fail_jobs = list(fail_ctx["queue"]._jobs.values())
+        assert fail_jobs[0].to_dict()["peak_memory_bytes"] == 1073741824
+    finally:
+        _stop_test_service(fail_ctx)

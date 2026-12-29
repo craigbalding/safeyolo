@@ -63,7 +63,17 @@ CLIPPY_LINT_FLAGS = frozenset({
 LINT_NAME_RE = re.compile(r"^[A-Za-z0-9_:-]+$")
 HEX_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 ARTIFACT_NAME_RE = re.compile(r"^binary-[0-9]+$")
-DEFAULT_EXCLUDES = (".git", "target", "proxy/target", "host-executor/target")
+DEFAULT_EXCLUDES = (
+    ".git",
+    "target",
+    "proxy/target",
+    "host-executor/target",
+    ".venv",
+    "cli/.venv",
+    "tools/acceptance/.venv",
+    ".pytest_cache",
+    ".ruff_cache",
+)
 DEFAULT_CARGO_HOME_WRITABLE = (
     ".package-cache",
     ".package-cache-mutate",
@@ -160,6 +170,7 @@ class BuildJob:
     finished_at: float | None = None
     cancel_requested: bool = False
     output_truncated: bool = False
+    peak_memory_bytes: int | None = None
     _output: bytearray = dataclasses.field(default_factory=bytearray, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
@@ -183,6 +194,7 @@ class BuildJob:
             "output_truncated": self.output_truncated,
             "artifacts": self.artifacts,
             "duration_seconds": duration,
+            "peak_memory_bytes": self.peak_memory_bytes,
         }
 
 
@@ -661,15 +673,6 @@ def _is_excluded(rel_posix: str, excludes: tuple[str, ...]) -> bool:
     return False
 
 
-def _symlink_escapes_worktree(full_path: str, worktree_resolved: Path) -> bool:
-    try:
-        target = Path(full_path).resolve()
-        common = Path(os.path.commonpath([str(worktree_resolved), str(target)]))
-    except (OSError, ValueError):
-        return True
-    return common != worktree_resolved
-
-
 def _hash_regular_file(full_path: str, rel_path: str, digest: Any) -> bool:
     try:
         fd = os.open(full_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -691,7 +694,9 @@ def _hash_regular_file(full_path: str, rel_path: str, digest: Any) -> bool:
     return True
 
 
-def _hash_entry(full_path: str, rel_path: str, digest: Any, worktree_resolved: Path) -> bool:
+def _hash_entry(
+    full_path: str, rel_path: str, digest: Any, worktree_resolved: Path, excludes: tuple[str, ...],
+) -> bool:
     """Hash one worktree entry without following symlinks; returns False if uncacheable."""
     try:
         st = os.lstat(full_path)
@@ -705,7 +710,14 @@ def _hash_entry(full_path: str, rel_path: str, digest: Any, worktree_resolved: P
         except FileNotFoundError:
             return False
         digest.update(f"L\x00{rel_path}\x00{link_target}\n".encode("utf-8", "surrogateescape"))
-        return not _symlink_escapes_worktree(full_path, worktree_resolved)
+        try:
+            resolved_target = Path(full_path).resolve(strict=True).relative_to(worktree_resolved).as_posix()
+        except (OSError, ValueError, RuntimeError):
+            # Unresolved or external links cannot supply a shared-cache identity.
+            return False
+        # An excluded alias can retarget this link without changing its spelling.
+        digest.update(f"R\x00{rel_path}\x00{resolved_target}\n".encode("utf-8", "surrogateescape"))
+        return not _is_excluded(resolved_target, excludes)
     if stat.S_ISREG(st.st_mode):
         return _hash_regular_file(full_path, rel_path, digest)
     return True
@@ -728,7 +740,9 @@ def hash_source_tree_checked(worktree: Path, excludes: tuple[str, ...]) -> tuple
                 continue
             full_child = os.path.join(dirpath, name)
             if os.path.islink(full_child):
-                cacheable = _hash_entry(full_child, rel_child, digest, root_resolved) and cacheable
+                cacheable = (
+                    _hash_entry(full_child, rel_child, digest, root_resolved, excludes) and cacheable
+                )
             else:
                 kept_dirs.append(name)
         dirnames[:] = kept_dirs
@@ -737,7 +751,7 @@ def hash_source_tree_checked(worktree: Path, excludes: tuple[str, ...]) -> tuple
             rel_file = f"{rel_dir_posix}/{name}" if rel_dir_posix else name
             if not _is_excluded(rel_file, excludes):
                 cacheable = (
-                    _hash_entry(os.path.join(dirpath, name), rel_file, digest, root_resolved)
+                    _hash_entry(os.path.join(dirpath, name), rel_file, digest, root_resolved, excludes)
                     and cacheable
                 )
     return digest.hexdigest(), cacheable
@@ -819,6 +833,7 @@ class CgroupGuard:
         self.memory_bytes = memory_bytes
         self.pids_max = pids_max
         self.allow_missing_swap_max = allow_missing_swap_max
+        self.peak_memory_bytes: int | None = None
 
     def setup(self) -> Path:
         self.path.mkdir(exist_ok=False)
@@ -840,6 +855,16 @@ class CgroupGuard:
             self.kill_and_remove()
             raise
         return self.path / "cgroup.procs"
+
+    def read_memory_peak(self) -> int | None:
+        """Read cgroup v2 memory.peak in bytes when exposed by the kernel (Linux 5.19+)."""
+        try:
+            raw = (self.path / "memory.peak").read_text(encoding="utf-8").strip()
+            value = int(raw)
+        except (OSError, ValueError):
+            # Pre-5.19 kernels or stripped cgroup mounts omit memory.peak; treat as unavailable.
+            return None
+        return value if value >= 0 else None
 
     def is_empty(self) -> bool:
         if not self.path.exists():
@@ -896,6 +921,9 @@ class CgroupGuard:
                 break
             self._signal_cgroup()
             time.sleep(0.02)
+        peak = self.read_memory_peak()
+        if peak is not None:
+            self.peak_memory_bytes = peak
         if not self.is_empty():
             return False
         return self._remove_cgroup_dir(deadline)
@@ -1550,12 +1578,12 @@ class BuildQueue:
                     os.close(worktree_fd)
                     worktree_fd = -1
                 termination_reason = self._monitor_process(proc, job)
-                quiescent = self._terminate_and_confirm_quiescent(proc, cgroup_guard)
+                quiescent = self._terminate_and_confirm_quiescent(proc, cgroup_guard, job)
                 stderr_thread.join(timeout=5.0)
             self._complete_after_exit(job, proc, quiescent, termination_reason, messages_path)
         except Exception as exc:
             if proc is not None or cgroup_guard is not None:
-                quiescent = self._terminate_and_confirm_quiescent(proc, cgroup_guard)
+                quiescent = self._terminate_and_confirm_quiescent(proc, cgroup_guard, job)
                 if not quiescent:
                     with self._lock:
                         self._slot_unhealthy = (
@@ -1618,7 +1646,10 @@ class BuildQueue:
         self._finish_completed(job, detail, publish_key, artifacts)
 
     def _terminate_and_confirm_quiescent(
-        self, proc: subprocess.Popen[bytes] | None, cgroup_guard: CgroupGuard | None
+        self,
+        proc: subprocess.Popen[bytes] | None,
+        cgroup_guard: CgroupGuard | None,
+        job: BuildJob | None = None,
     ) -> bool:
         if proc is not None and proc.poll() is None:
             try:
@@ -1630,6 +1661,9 @@ class BuildQueue:
         cgroup_ok = True
         if cgroup_guard is not None:
             cgroup_ok = cgroup_guard.kill_and_remove()
+            if job is not None and cgroup_guard.peak_memory_bytes is not None:
+                with self._lock:
+                    job.peak_memory_bytes = cgroup_guard.peak_memory_bytes
 
         proc_ok = True
         if proc is not None:
@@ -1708,6 +1742,7 @@ class BuildQueue:
                 "cargo_args": job.cargo_args,
                 "producer_job_id": job.job_id,
                 "producer_role": job.role,
+                "peak_memory_bytes": job.peak_memory_bytes,
                 "artifacts": [dataclasses.asdict(item) for item in published],
             }
             receipt_file = staging / "receipt.json"

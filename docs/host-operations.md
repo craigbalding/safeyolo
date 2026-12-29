@@ -686,8 +686,8 @@ share one writable `target_dir` for incremental compilation; operators who need
 strict incremental-cache isolation between roles should run separate service
 instances with separate `target_dir` directories. The service hashes live
 worktrees before and after compilation rather than copying snapshots, and
-publishes artifacts uncached if the worktree changes or contains symlinks
-pointing outside the worktree.
+publishes artifacts uncached if the worktree changes or an included symlink
+resolves outside the worktree or into an excluded path.
 
 ### Configure and run the service
 
@@ -699,7 +699,7 @@ Save a JSON configuration file outside agent-writable roots:
 | `volume`, `reserve_bytes` | External build volume mount path and minimum free-space reserve in bytes. Optional `expected_device` and `expected_filesystem` pin the mount. |
 | `cargo`, `target_dir`, `cargo_home`, `scratch_dir`, `artifacts_dir` | Pinned Cargo path and separate build directories on `volume`. Registry/Git sources under `cargo_home` stay read-only; listed Cargo bookkeeping files remain writable. |
 | `sandbox`, `bwrap`, `read_only_paths` | `bwrap` (default) or `none`, bubblewrap binary path, and read-only system/toolchain mounts. |
-| `cgroup_root`, `memory_bytes`, `pids_max`, `timeout_seconds` | Optional delegated cgroup v2 parent directory and per-job resource limits. On Linux cgroup v2, the service UID needs write access to `cgroup_root` and to `cgroup.procs` in the common ancestor of the daemon's own cgroup and `cgroup_root` so child shells can migrate into per-job leaves. |
+| `cgroup_root`, `memory_bytes`, `pids_max`, `timeout_seconds` | Optional delegated cgroup v2 parent directory and per-job resource limits. On Linux cgroup v2, the service UID needs write access to `cgroup_root` and to `cgroup.procs` in the common ancestor of the daemon's own cgroup and `cgroup_root` so child shells can migrate into per-job leaves. When Linux exposes `memory.peak`, the service records each job's peak cgroup memory in bytes as `peak_memory_bytes` in job responses and `receipt.json`. |
 | `max_output_bytes`, `max_retained_jobs`, `max_artifacts` | Rolling retention limits for diagnostics, job records and cached artifacts. |
 | `roles` | Map of role name to `{ "token_file": "/private/role.token", "worktree_roots": ["/build-storage/role/worktrees"] }`. Callers supply only a relative `subpath` inside their configured root. |
 
@@ -737,8 +737,8 @@ instruction and exit with status 69 without starting a local compiler.
 | `SAFEYOLO_CARGO_SOURCE_ROOT` | Worker mount corresponding to the role's configured worktree parent root (for example `/home/agent/worktrees`). Required. |
 | `SAFEYOLO_CARGO_SERVICE` | SafeYOLO Service Gateway service name; defaults to `cargo-build`. |
 | `SAFEYOLO_CARGO_URL` | Optional explicit endpoint (`http://127.0.0.1:7840` or `unix:///path/to.sock`). In direct mode (without `SAFEYOLO_CARGO_SERVICE`), pair with `SAFEYOLO_CARGO_TOKEN` or `SAFEYOLO_CARGO_TOKEN_FILE`. |
-| `SAFEYOLO_CARGO_ARTIFACTS` | Local worker cache directory for downloaded, SHA-256-verified binaries. |
-| `SAFEYOLO_CARGO_ARTIFACTS_RO` | Optional read-only worker mount of the service's `artifacts_dir` to execute verified binaries without HTTP download. |
+| `SAFEYOLO_CARGO_ARTIFACTS` | Local worker cache directory for downloaded, SHA-256-verified binaries. Must reside on an `exec`-mounted filesystem so workers can execute test binaries directly. |
+| `SAFEYOLO_CARGO_ARTIFACTS_RO` | Optional read-only worker mount of the service's `artifacts_dir` to execute verified binaries without HTTP download. Must be mounted `exec` so workers can execute test binaries directly. |
 
 The service supports `build`, `check`, `clippy` (including lint flags after
 `--`, such as `-- -D warnings`) and `test` (compiled with `--no-run`). It
