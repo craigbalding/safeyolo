@@ -5258,6 +5258,7 @@ where
         port: destination.port,
         selected_ip: destination.selected_ip.as_ref().map(|target| target.ip),
         provider,
+        gateway_loopback: allowed.gateway_loopback,
     });
     let mut pooled_h1_arc_key = None;
     let outbound = if client_version == hyper::Version::HTTP_2

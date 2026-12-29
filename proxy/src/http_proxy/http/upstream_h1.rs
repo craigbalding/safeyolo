@@ -1,8 +1,8 @@
 //! Scoped HTTP/1.1 upstream connection pool owned by one `Runtime` snapshot.
 //!
 //! Connections are never shared across reloads (a new `Runtime` owns a fresh
-//! pool), agents, agent runs, providers, schemes, destinations, or pinned
-//! target IPs. Upgrades (`WebSocket`, Docker stream) bypass pooling entirely.
+//! pool), agents, agent runs, providers, schemes, destinations, pinned target
+//! IPs, or gateway loopback routes. WebSocket and Docker upgrades bypass pooling.
 
 use std::{
     collections::HashMap,
@@ -28,6 +28,7 @@ pub(super) struct Key {
     pub(super) port: u16,
     pub(super) selected_ip: Option<IpAddr>,
     pub(super) provider: Option<String>,
+    pub(super) gateway_loopback: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -39,6 +40,7 @@ pub(super) struct KeyRef<'a> {
     pub(super) port: u16,
     pub(super) selected_ip: Option<IpAddr>,
     pub(super) provider: Option<&'a str>,
+    pub(super) gateway_loopback: bool,
 }
 
 impl KeyRef<'_> {
@@ -50,6 +52,7 @@ impl KeyRef<'_> {
             && self.agent == key.agent.as_deref()
             && self.run_id == key.run_id.as_deref()
             && self.provider == key.provider.as_deref()
+            && self.gateway_loopback == key.gateway_loopback
     }
 
     pub(super) fn to_arc_key(self) -> std::sync::Arc<Key> {
@@ -61,6 +64,7 @@ impl KeyRef<'_> {
             port: self.port,
             selected_ip: self.selected_ip,
             provider: self.provider.map(str::to_owned),
+            gateway_loopback: self.gateway_loopback,
         })
     }
 }
@@ -263,6 +267,7 @@ impl Pool {
             port: key.port,
             selected_ip: key.selected_ip,
             provider: key.provider.as_deref(),
+            gateway_loopback: key.gateway_loopback,
         };
         self.checkout_ref(&key_ref).await.map(|(_, conn)| conn)
     }
@@ -368,6 +373,27 @@ mod tests {
             port: 443,
             selected_ip: None,
             provider: None,
+            gateway_loopback: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn pool_keeps_gateway_loopback_connections_in_their_route() {
+        let pool = Pool::new();
+        let other_route = key(Some("alice"), Some("run-1"), "fixture.invalid");
+        let gateway_route = Key {
+            gateway_loopback: true,
+            ..other_route.clone()
+        };
+
+        for (admitted, other) in [
+            (&other_route, &gateway_route),
+            (&gateway_route, &other_route),
+        ] {
+            let (connection, _server) = make_pair(&pool).await;
+            pool.put_arc(Arc::new(admitted.clone()), connection);
+            assert!(pool.checkout(other).await.is_none());
+            assert!(pool.checkout(admitted).await.is_some());
         }
     }
 
