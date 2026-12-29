@@ -63,7 +63,17 @@ CLIPPY_LINT_FLAGS = frozenset({
 LINT_NAME_RE = re.compile(r"^[A-Za-z0-9_:-]+$")
 HEX_DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 ARTIFACT_NAME_RE = re.compile(r"^binary-[0-9]+$")
-DEFAULT_EXCLUDES = (".git", "target", "proxy/target", "host-executor/target")
+DEFAULT_EXCLUDES = (
+    ".git",
+    "target",
+    "proxy/target",
+    "host-executor/target",
+    ".venv",
+    "cli/.venv",
+    "tools/acceptance/.venv",
+    ".pytest_cache",
+    ".ruff_cache",
+)
 DEFAULT_CARGO_HOME_WRITABLE = (
     ".package-cache",
     ".package-cache-mutate",
@@ -160,6 +170,7 @@ class BuildJob:
     finished_at: float | None = None
     cancel_requested: bool = False
     output_truncated: bool = False
+    peak_memory_bytes: int | None = None
     _output: bytearray = dataclasses.field(default_factory=bytearray, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
@@ -183,6 +194,7 @@ class BuildJob:
             "output_truncated": self.output_truncated,
             "artifacts": self.artifacts,
             "duration_seconds": duration,
+            "peak_memory_bytes": self.peak_memory_bytes,
         }
 
 
@@ -819,6 +831,7 @@ class CgroupGuard:
         self.memory_bytes = memory_bytes
         self.pids_max = pids_max
         self.allow_missing_swap_max = allow_missing_swap_max
+        self.peak_memory_bytes: int | None = None
 
     def setup(self) -> Path:
         self.path.mkdir(exist_ok=False)
@@ -840,6 +853,16 @@ class CgroupGuard:
             self.kill_and_remove()
             raise
         return self.path / "cgroup.procs"
+
+    def read_memory_peak(self) -> int | None:
+        """Read cgroup v2 memory.peak in bytes when exposed by the kernel (Linux 5.19+)."""
+        try:
+            raw = (self.path / "memory.peak").read_text(encoding="utf-8").strip()
+            value = int(raw)
+        except (OSError, ValueError):
+            # Pre-5.19 kernels or stripped cgroup mounts omit memory.peak; treat as unavailable.
+            return None
+        return value if value >= 0 else None
 
     def is_empty(self) -> bool:
         if not self.path.exists():
@@ -896,6 +919,9 @@ class CgroupGuard:
                 break
             self._signal_cgroup()
             time.sleep(0.02)
+        peak = self.read_memory_peak()
+        if peak is not None:
+            self.peak_memory_bytes = peak
         if not self.is_empty():
             return False
         return self._remove_cgroup_dir(deadline)
@@ -1550,12 +1576,12 @@ class BuildQueue:
                     os.close(worktree_fd)
                     worktree_fd = -1
                 termination_reason = self._monitor_process(proc, job)
-                quiescent = self._terminate_and_confirm_quiescent(proc, cgroup_guard)
+                quiescent = self._terminate_and_confirm_quiescent(proc, cgroup_guard, job)
                 stderr_thread.join(timeout=5.0)
             self._complete_after_exit(job, proc, quiescent, termination_reason, messages_path)
         except Exception as exc:
             if proc is not None or cgroup_guard is not None:
-                quiescent = self._terminate_and_confirm_quiescent(proc, cgroup_guard)
+                quiescent = self._terminate_and_confirm_quiescent(proc, cgroup_guard, job)
                 if not quiescent:
                     with self._lock:
                         self._slot_unhealthy = (
@@ -1618,7 +1644,10 @@ class BuildQueue:
         self._finish_completed(job, detail, publish_key, artifacts)
 
     def _terminate_and_confirm_quiescent(
-        self, proc: subprocess.Popen[bytes] | None, cgroup_guard: CgroupGuard | None
+        self,
+        proc: subprocess.Popen[bytes] | None,
+        cgroup_guard: CgroupGuard | None,
+        job: BuildJob | None = None,
     ) -> bool:
         if proc is not None and proc.poll() is None:
             try:
@@ -1630,6 +1659,9 @@ class BuildQueue:
         cgroup_ok = True
         if cgroup_guard is not None:
             cgroup_ok = cgroup_guard.kill_and_remove()
+            if job is not None and cgroup_guard.peak_memory_bytes is not None:
+                with self._lock:
+                    job.peak_memory_bytes = cgroup_guard.peak_memory_bytes
 
         proc_ok = True
         if proc is not None:
@@ -1708,6 +1740,7 @@ class BuildQueue:
                 "cargo_args": job.cargo_args,
                 "producer_job_id": job.job_id,
                 "producer_role": job.role,
+                "peak_memory_bytes": job.peak_memory_bytes,
                 "artifacts": [dataclasses.asdict(item) for item in published],
             }
             receipt_file = staging / "receipt.json"

@@ -524,6 +524,12 @@ def wait_for_job(client: BuildClient, job_id: str) -> dict[str, Any]:
         raise
 
 
+def _format_peak_memory(peak_bytes: Any) -> str:
+    if isinstance(peak_bytes, int) and not isinstance(peak_bytes, bool) and peak_bytes >= 0:
+        return f"; peak {peak_bytes / (1024 * 1024):.1f} MiB"
+    return ""
+
+
 def run(arguments: list[str]) -> int:
     source_root_raw = os.environ.get("SAFEYOLO_CARGO_SOURCE_ROOT")
     if not source_root_raw:
@@ -548,14 +554,18 @@ def run(arguments: list[str]) -> int:
     if job["state"] in {"queued", "running"}:
         job = wait_for_job(client, job_id)
 
+    peak_suffix = _format_peak_memory(job.get("peak_memory_bytes"))
     if job["state"] != "completed":
-        print(f"Managed Cargo {job['state']}: {job.get('detail', '')}; job {job_id}", file=sys.stderr)
+        print(
+            f"Managed Cargo {job['state']}: {job.get('detail', '')}; job {job_id}{peak_suffix}",
+            file=sys.stderr,
+        )
         exit_code = job.get("exit_code")
         return int(exit_code) if isinstance(exit_code, int) and exit_code != 0 else 1
 
     action = "reused" if job.get("reused") else "built"
     print(
-        f"Managed Cargo {action} {job['cache_key'][:12]}; source {job['source_sha256'][:12]}",
+        f"Managed Cargo {action} {job['cache_key'][:12]}; source {job['source_sha256'][:12]}{peak_suffix}",
         file=sys.stderr,
     )
 
