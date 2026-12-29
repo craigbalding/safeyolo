@@ -699,7 +699,7 @@ Save a JSON configuration file outside agent-writable roots:
 | `volume`, `reserve_bytes` | External build volume mount path and minimum free-space reserve in bytes. Optional `expected_device` and `expected_filesystem` pin the mount. |
 | `cargo`, `target_dir`, `cargo_home`, `scratch_dir`, `artifacts_dir` | Pinned Cargo path and separate build directories on `volume`. Registry/Git sources under `cargo_home` stay read-only; listed Cargo bookkeeping files remain writable. |
 | `sandbox`, `bwrap`, `read_only_paths` | `bwrap` (default) or `none`, bubblewrap binary path, and read-only system/toolchain mounts. |
-| `cgroup_root`, `memory_bytes`, `pids_max`, `timeout_seconds` | Optional delegated cgroup v2 parent directory and per-job resource limits. |
+| `cgroup_root`, `memory_bytes`, `pids_max`, `timeout_seconds` | Optional delegated cgroup v2 parent directory and per-job resource limits. On Linux cgroup v2, the service UID needs write access to `cgroup_root` and to `cgroup.procs` in the common ancestor of the daemon's own cgroup and `cgroup_root` so child shells can migrate into per-job leaves. |
 | `max_output_bytes`, `max_retained_jobs`, `max_artifacts` | Rolling retention limits for diagnostics, job records and cached artifacts. |
 | `roles` | Map of role name to `{ "token_file": "/private/role.token", "worktree_roots": ["/build-storage/role/worktrees"] }`. Callers supply only a relative `subpath` inside their configured root. |
 
