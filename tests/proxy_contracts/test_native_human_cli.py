@@ -312,6 +312,33 @@ def test_factory_preview_has_human_results_and_explicit_full_contracts(tmp_path)
     assert not (tmp_path / "factories/backlog/approved").exists()
 
 
+@pytest.mark.parametrize("keep_home", [False, True])
+def test_agent_removal_discloses_and_handles_retained_disk_images(tmp_path, keep_home):
+    from tests.proxy_contracts.test_native_coord_operator import terminal
+
+    root, project = tmp_path / "instance", tmp_path / "project"
+    project.mkdir()
+    discovery_cli(root, "init")
+    discovery_cli(root, "agent", "create", "work", "--workspace", str(project))
+    disks = root / "agents/work/disks"
+    disks.mkdir()
+    image = disks / "retained.img"
+    image.write_bytes(b"retained after removing its disk setting")
+    args = ["agent", "remove", "work", *(["--keep-home"] if keep_home else [])]
+    command = [str(selected_cli()), "--instance-dir", str(root), *args]
+    instance = SimpleNamespace(root=root, environment=dict(os.environ, SAFEYOLO_DANGEROUSLY_ALLOW_ROOT="1"))
+    with terminal(instance, command=command) as (process, descriptor, until):
+        shown = until(b"Remove? [y/N]:")
+        expected = b"Keep its private home, block disk images" if keep_home else b"remove its saved definition, private home, and block disk images"
+        assert expected in shown
+        os.write(descriptor, b"n\r")
+        assert process.wait(timeout=5) == 0
+    assert image.read_bytes() == b"retained after removing its disk setting"
+    result = discovery_cli(root, *args, "--yes")
+    assert f"block disk images {'kept' if keep_home else 'removed'}" in result
+    assert image.exists() is keep_home
+
+
 def test_saved_mount_and_lifecycle_results_keep_the_agent_effect_and_activation(tmp_path):
     root = tmp_path / "selected instance"
     shared = tmp_path / "shared files"

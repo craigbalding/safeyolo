@@ -3191,7 +3191,7 @@ async fn remove_agent(
     };
     let mut result = json!({"ok":true,"operation":verb,"root":crate::host_platform::config_dir(),
         "agent":agent.name,"agent_id":agent.id,"retirement_state":"preview",
-        "definition_removed":false,"home_retained":true,"home":home,"disks_retained":true,"disks":disks_dir,"keep_home_requested":keep_home,
+        "definition_removed":false,"home_retained":true,"home":home,"disks_retained":true,"disks":disks_dir,"has_block_disks":has_disks,"keep_home_requested":keep_home,
         "workspace_retained":agent.folder,"saved_mount_sources_retained":agent.mounts.iter().map(|spec| spec.split(':').next().unwrap_or(spec)).collect::<Vec<_>>(),
         "effects":effects,
         "retained_references":crate::host_agents::retained_references(&agent),

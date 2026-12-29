@@ -497,7 +497,7 @@
     },
     {
       "path": "agent remove",
-      "purpose": "Stop and remove this agent, including its private home by default.",
+      "purpose": "Stop and remove this agent, including its private home and block disk images by default.",
       "args": "NAME",
       "options": [
         [
@@ -505,7 +505,7 @@
             "--keep-home"
           ],
           null,
-          "Keep the agent’s private home directory."
+          "Keep the agent’s private home directory and block disk images."
         ],
         [
           [
@@ -10531,6 +10531,7 @@
       "remove_prompt": "Remove? [y/N]: ",
       "kept": "{name} kept.",
       "removed": "{name} removed; private home {home_state}.",
+      "removed_with_disks": "{name} removed; private home {home_state}; block disk images {disks_state}.",
       "config": "{name} - saved settings",
       "defaults": "Host launcher defaults",
       "cpus_saved": "{name}: CPUs saved as {cpus} for the next macOS VZ sandbox start.",

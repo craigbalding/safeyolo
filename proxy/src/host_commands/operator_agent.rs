@@ -410,18 +410,23 @@ pub(super) async fn remove(args: &[String]) -> Result<i32, Error> {
             .as_deref()
             .map(|path| operator_output::path(Path::new(path)))
             .unwrap_or_else(|| "not configured".into());
-        println!(
-            "{}",
-            cli_spec::template(
-                "agent",
-                if keep_home {
-                    "remove_keep_home"
-                } else {
-                    "remove"
-                },
-                &[("name", name), ("workspace", &workspace)]
-            )
-        );
+        if preview["has_block_disks"] == true {
+            println!("{name}: {}", operator_output::text(&preview["effects"]));
+            operator_output::field("Project folder kept", &json!(workspace));
+        } else {
+            println!(
+                "{}",
+                cli_spec::template(
+                    "agent",
+                    if keep_home {
+                        "remove_keep_home"
+                    } else {
+                        "remove"
+                    },
+                    &[("name", name), ("workspace", &workspace)]
+                )
+            );
+        }
         apply = cli_spec::choose("agent", "remove", &[], None)?.as_deref() == Some("y");
         if !apply {
             println!("{}", cli_spec::template("agent", "kept", &[("name", name)]));
@@ -442,12 +447,24 @@ fn show_removal(report: &Value) -> Result<(), Error> {
             "{}",
             cli_spec::template(
                 "agent",
-                "removed",
+                if report["has_block_disks"] == true {
+                    "removed_with_disks"
+                } else {
+                    "removed"
+                },
                 &[
                     ("name", report["agent"].as_str().unwrap_or_default()),
                     (
                         "home_state",
                         if report["home_retained"] == true {
+                            "kept"
+                        } else {
+                            "removed"
+                        }
+                    ),
+                    (
+                        "disks_state",
+                        if report["disks_retained"] == true {
                             "kept"
                         } else {
                             "removed"
