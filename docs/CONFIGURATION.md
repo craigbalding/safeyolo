@@ -214,7 +214,11 @@ attaches a per-agent sparse ext4 Virtio-blk image under
 `~/.safeyolo/agents/<name>/disks/` at `GUEST`, avoiding VirtioFS metadata and
 host file-handle overhead for build caches and intermediate worktrees. Removing
 a disk setting with `agent config NAME --remove-disk GUEST` or `--clear-disks`
-stops attaching it on the next start and retains the `.img` file on disk. The explicit `--dangerously-allow-unowned` option retains the
+stops attaching it on the next start and retains the `.img` file on disk.
+`agent remove NAME` deletes the private home and stored block disk images.
+Use `agent remove NAME --keep-home` to keep both.
+
+The explicit `--dangerously-allow-unowned` option retains the
 host's existing ownership override; it is not required for an owned
 project. A launcher can be `tmux-window`, `tmux-pane`, `supervisor` or a trusted
 script. [Agent launchers](agent-launchers.md) describe selection and attach.
