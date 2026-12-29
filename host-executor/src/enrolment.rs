@@ -593,7 +593,6 @@ pub fn prepare(
             bubblewrap,
             cgroup,
             executable_bytes: request.plan.executable_bytes,
-            rust_build: None,
         })
     };
     #[cfg(target_os = "macos")]

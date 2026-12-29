@@ -1,211 +1,591 @@
 #!/usr/bin/env python3
-"""Submit adopted Cargo builds and independently verify and run their artifacts."""
+"""Submit Cargo builds to the single-slot build service and run verified test binaries locally."""
 
 from __future__ import annotations
 
-import argparse
-import base64
 import hashlib
-import importlib.util
+import http.client
 import json
 import os
+import re
+import socket
 import subprocess
 import sys
 import tempfile
 import time
-import uuid
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
+from typing import Any
 
-spec = importlib.util.spec_from_file_location("host_operation", Path(__file__).with_name("host-operation.py"))
-host = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(host)
-
-
-def configured(name: str) -> str:
-    value = os.environ.get("SAFEYOLO_CARGO_" + name)
-    if not value:
-        raise ValueError(f"Managed Cargo needs SAFEYOLO_CARGO_{name} from the adopted build route")
-    return value
+AGENT_API_URL = "http://_safeyolo.proxy.internal"
+AGENT_TOKEN_PATH = Path("/app/agent_token")
+DEFAULT_SERVICE_NAME = "cargo-build"
+POLL_INTERVAL_SECONDS = 0.25
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
-def build_arguments(arguments: list[str], source: Path) -> tuple[list[str], list[str], bool]:
-    if not arguments or arguments[0] not in {"build", "test", "check"}:
-        raise ValueError("Managed Cargo supports build, test and check with the adopted toolchain")
-    separator = arguments.index("--") if "--" in arguments else len(arguments)
-    cargo, tests = list(arguments[:separator]), arguments[separator + 1:]
-    run_tests = cargo[0] == "test" and "--no-run" not in cargo
-    if tests and cargo[0] != "test":
-        raise ValueError("Only cargo test accepts independent test arguments after --")
-    cwd = Path.cwd().resolve().relative_to(source.resolve())
-    cargo = selected_tests(cargo, tests, run_tests)
-    manifest = None
-    for index, word in enumerate(cargo):
+class BuildServiceError(Exception):
+    """Error reported by the build service or transport."""
+
+    def __init__(self, message: str, payload: dict[str, Any] | None = None):
+        super().__init__(message)
+        self.payload = payload
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_args: Any, **_kwargs: Any) -> None:
+        return None
+
+
+class _UnixHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, socket_path: str, timeout: float = 60.0):
+        super().__init__("localhost", timeout=timeout)
+        self._socket_path = socket_path
+
+    def connect(self) -> None:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(self.timeout)
+        sock.connect(self._socket_path)
+        self.sock = sock
+
+
+class _ForcedHTTPProxyHandler(urllib.request.BaseHandler):
+    """Route HTTP/HTTPS requests unconditionally through the configured SafeYOLO proxy, ignoring NO_PROXY."""
+
+    handler_order = 100
+
+    def __init__(self, proxy_url: str):
+        parsed = urllib.parse.urlsplit(proxy_url)
+        self._proxy_host = parsed.netloc
+        self._proxy_scheme = parsed.scheme or "http"
+
+    def http_open(self, req: urllib.request.Request) -> Any:
+        # Rewrite the request to send full origin URL to the proxy host directly.
+        req.set_proxy(self._proxy_host, self._proxy_scheme)
+        return None
+
+    def https_open(self, req: urllib.request.Request) -> Any:
+        req.set_proxy(self._proxy_host, self._proxy_scheme)
+        return None
+
+
+class BuildClient:
+    """HTTP client supporting SafeYOLO Service Gateway, direct HTTP, and Unix sockets."""
+
+    def __init__(self, base_url: str, token: str, proxy_url: str | None = None):
+        self.base_url = base_url.rstrip("/")
+        self.token = token
+        self.proxy_url = proxy_url
+
+    def _headers(self, content_type: str | None = None) -> dict[str, str]:
+        headers = {"Authorization": f"Bearer {self.token}"}
+        if content_type is not None:
+            headers["Content-Type"] = content_type
+        return headers
+
+    def _open_urllib(self, method: str, path: str, body: bytes | None, timeout: float) -> Any:
+        handlers: list[Any] = [_NoRedirect(), urllib.request.ProxyHandler({})]
+        if self.proxy_url:
+            handlers.append(_ForcedHTTPProxyHandler(self.proxy_url))
+        opener = urllib.request.build_opener(*handlers)
+        content_type = "application/json" if body is not None else None
+        req = urllib.request.Request(
+            self.base_url + path,
+            data=body,
+            headers=self._headers(content_type),
+            method=method,
+        )
+        try:
+            return opener.open(req, timeout=timeout)
+        except urllib.error.HTTPError as err:
+            raw = err.read()
+            err.close()
+            try:
+                payload = json.loads(raw.decode("utf-8", errors="replace"))
+            except ValueError:
+                payload = {"error": f"http_{err.code}", "message": raw.decode("utf-8", errors="replace").strip()}
+            message = payload.get("message") or payload.get("error") or f"HTTP {err.code}"
+            raise BuildServiceError(f"build service error ({err.code}): {message}", payload) from err
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as err:
+            raise BuildServiceError(f"build service unreachable: {err}") from err
+
+    def request_json(
+        self, method: str, path: str, payload: dict[str, Any] | None = None, timeout: float = 60.0
+    ) -> dict[str, Any]:
+        body = None if payload is None else json.dumps(payload).encode("utf-8")
+        if self.base_url.startswith("unix://"):
+            sock_path = self.base_url[len("unix://") :]
+            conn = _UnixHTTPConnection(sock_path, timeout=timeout)
+            try:
+                content_type = "application/json" if body is not None else None
+                conn.request(method, path, body=body, headers=self._headers(content_type))
+                resp = conn.getresponse()
+                raw = resp.read()
+            except (http.client.HTTPException, TimeoutError, OSError) as err:
+                raise BuildServiceError(f"build service socket error: {err}") from err
+            finally:
+                conn.close()
+            try:
+                parsed = json.loads(raw.decode("utf-8"))
+            except ValueError as err:
+                raise BuildServiceError(f"invalid JSON from build service (HTTP {resp.status})") from err
+            if resp.status >= 400:
+                message = parsed.get("message") or parsed.get("error") or f"HTTP {resp.status}"
+                raise BuildServiceError(f"build service error ({resp.status}): {message}", parsed)
+            return parsed
+
+        try:
+            with self._open_urllib(method, path, body, timeout) as resp:
+                raw = resp.read()
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as err:
+            raise BuildServiceError(f"build service read failed: {err}") from err
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except ValueError as err:
+            raise BuildServiceError("invalid JSON response from build service") from err
+
+    @staticmethod
+    def _stream_to_file(stream: Any, destination: Path) -> tuple[int, str]:
+        digest = hashlib.sha256()
+        written = 0
+        with destination.open("xb") as output:
+            while True:
+                chunk = stream.read(1024 * 1024)
+                if not chunk:
+                    break
+                output.write(chunk)
+                digest.update(chunk)
+                written += len(chunk)
+        return written, digest.hexdigest()
+
+    def download_to(self, path: str, destination: Path, expected_bytes: int, expected_sha256: str) -> None:
+        if self.base_url.startswith("unix://"):
+            sock_path = self.base_url[len("unix://") :]
+            conn = _UnixHTTPConnection(sock_path, timeout=300.0)
+            try:
+                conn.request("GET", path, headers=self._headers())
+                resp = conn.getresponse()
+                if resp.status >= 400:
+                    err_text = resp.read().decode("utf-8", errors="replace").strip()
+                    raise BuildServiceError(f"artifact download failed ({resp.status}): {err_text}")
+                written, actual_sha256 = self._stream_to_file(resp, destination)
+            except (http.client.HTTPException, TimeoutError, OSError) as err:
+                destination.unlink(missing_ok=True)
+                raise BuildServiceError(f"artifact download failed: {err}") from err
+            finally:
+                conn.close()
+        else:
+            try:
+                with self._open_urllib("GET", path, None, timeout=300.0) as resp:
+                    written, actual_sha256 = self._stream_to_file(resp, destination)
+            except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as err:
+                destination.unlink(missing_ok=True)
+                raise BuildServiceError(f"artifact download failed: {err}") from err
+            except Exception:
+                destination.unlink(missing_ok=True)
+                raise
+
+        if written != expected_bytes or actual_sha256 != expected_sha256:
+            destination.unlink(missing_ok=True)
+            raise ValueError("Managed Cargo artifact digest differs; no test was run")
+        destination.chmod(0o500)
+
+
+def _resolve_gateway_origin(entry: dict[str, Any], service_name: str) -> str:
+    """Resolve full origin (scheme + host + port) from SafeYOLO gateway discovery entry."""
+    endpoints = entry.get("endpoints")
+    if isinstance(endpoints, dict):
+        fallback_origin: str | None = None
+        for endpoint in endpoints.values():
+            if not isinstance(endpoint, dict):
+                continue
+            origin = endpoint.get("origin")
+            if isinstance(origin, str) and origin:
+                if endpoint.get("credential") == "inject":
+                    return origin
+                if fallback_origin is None:
+                    fallback_origin = origin
+        if fallback_origin is not None:
+            return fallback_origin
+
+    host = entry.get("host")
+    if isinstance(host, str) and host:
+        return host if host.startswith(("http://", "https://")) else f"http://{host}"
+    raise ValueError(f"Gateway service '{service_name}' has no endpoint origin or host; set SAFEYOLO_CARGO_URL")
+
+
+def _discover_gateway_service(service_name: str) -> tuple[str, str, str | None]:
+    proxy_url = os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy")
+    handlers: list[Any] = [_NoRedirect(), urllib.request.ProxyHandler({})]
+    if proxy_url:
+        handlers.append(_ForcedHTTPProxyHandler(proxy_url))
+    opener = urllib.request.build_opener(*handlers)
+    try:
+        agent_token = AGENT_TOKEN_PATH.read_text(encoding="utf-8").strip()
+    except OSError as err:
+        raise ValueError(f"Cannot read agent token at {AGENT_TOKEN_PATH}: {err}") from err
+    req = urllib.request.Request(
+        AGENT_API_URL + "/gateway/services",
+        headers={"Authorization": f"Bearer {agent_token}"},
+    )
+    try:
+        with opener.open(req, timeout=30) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError) as err:
+        raise BuildServiceError(f"Cannot discover SafeYOLO gateway service '{service_name}': {err}") from err
+
+    authorized = payload.get("authorized", {})
+    entry = authorized.get(service_name)
+    if not isinstance(entry, dict) or not entry.get("token"):
+        raise ValueError(
+            f"SafeYOLO gateway service '{service_name}' is not authorized for this worker"
+        )
+    explicit_url = os.environ.get("SAFEYOLO_CARGO_URL")
+    base_url = explicit_url if explicit_url else _resolve_gateway_origin(entry, service_name)
+    return base_url, str(entry["token"]), proxy_url
+
+
+def connect() -> BuildClient:
+    """Resolve endpoint and bearer token from environment or SafeYOLO Service Gateway."""
+    explicit_url = os.environ.get("SAFEYOLO_CARGO_URL")
+    service_name = os.environ.get("SAFEYOLO_CARGO_SERVICE")
+    direct_token = os.environ.get("SAFEYOLO_CARGO_TOKEN")
+    token_file = os.environ.get("SAFEYOLO_CARGO_TOKEN_FILE")
+    if not direct_token and token_file:
+        direct_token = Path(token_file).read_text(encoding="utf-8").strip()
+
+    if explicit_url and not service_name and direct_token:
+        return BuildClient(explicit_url, direct_token, proxy_url=None)
+
+    base_url, gw_token, proxy_url = _discover_gateway_service(service_name or DEFAULT_SERVICE_NAME)
+    return BuildClient(base_url, gw_token, proxy_url=proxy_url)
+
+
+def _find_worktree_root(cwd: Path, source_root: Path) -> Path:
+    """Find the Git worktree root between cwd and source_root (inclusive)."""
+    current = cwd
+    while True:
+        if (current / ".git").exists():
+            return current
+        if current == source_root:
+            return source_root
+        parent = current.parent
+        if parent == current:
+            return source_root
+        current = parent
+
+
+def _find_nearest_manifest(cwd: Path, worktree: Path) -> str:
+    """Walk upward from cwd to worktree (inclusive) to find the nearest Cargo.toml."""
+    current = cwd
+    while True:
+        if (current / "Cargo.toml").is_file():
+            return (current / "Cargo.toml").relative_to(worktree).as_posix()
+        if current == worktree or current.parent == current:
+            return "Cargo.toml"
+        current = current.parent
+
+
+def _resolve_manifest_rel(raw_value: str, cwd: Path, worktree: Path) -> str:
+    if not raw_value:
+        raise ValueError("Manifest path cannot be empty")
+    try:
+        return (cwd / raw_value).resolve().relative_to(worktree).as_posix()
+    except ValueError as err:
+        raise ValueError(f"Manifest path {raw_value!r} must stay inside worktree {worktree}") from err
+
+
+def _extract_short_manifest(word: str) -> tuple[str, str | None] | None:
+    """Return (prefix, attached_value_or_None) if a short-flag cluster contains -m."""
+    if not (word.startswith("-") and not word.startswith("--") and len(word) > 1):
+        return None
+    for pos, ch in enumerate(word[1:], start=1):
+        if ch in ("p", "F"):
+            return None
+        if ch == "m":
+            rest = word[pos + 1 :]
+            if rest.startswith("="):
+                return word[: pos + 1], rest[1:]
+            return word[: pos + 1], (rest if rest else None)
+    return None
+
+
+def _normalize_manifest_args(head: list[str], cwd: Path, worktree: Path) -> list[str]:
+    result = list(head)
+    found_manifest = False
+    index = 0
+    while index < len(result):
+        word = result[index]
         if word == "--manifest-path":
-            if index + 1 == len(cargo):
-                raise ValueError("--manifest-path needs a source-relative Cargo.toml")
-            manifest = index + 1
-        elif word.startswith("--manifest-path="):
-            manifest_path = (source.resolve() / cwd / word.split("=", 1)[1]).resolve().relative_to(source.resolve())
-            cargo[index] = "--manifest-path=" + manifest_path.as_posix()
-    if manifest is not None:
-        cargo[manifest] = (source.resolve() / cwd / cargo[manifest]).resolve().relative_to(source.resolve()).as_posix()
-    elif not any(word.startswith("--manifest-path=") for word in cargo):
-        cargo.extend(["--manifest-path", (cwd / "Cargo.toml").as_posix()])
-    return cargo, tests, run_tests
+            if index + 1 >= len(result):
+                raise ValueError("--manifest-path needs a worktree-relative Cargo.toml")
+            result[index + 1] = _resolve_manifest_rel(result[index + 1], cwd, worktree)
+            found_manifest = True
+            index += 2
+            continue
+        if word.startswith("--manifest-path="):
+            rel = _resolve_manifest_rel(word.split("=", 1)[1], cwd, worktree)
+            result[index] = "--manifest-path=" + rel
+            found_manifest = True
+            index += 1
+            continue
+        short_m = _extract_short_manifest(word)
+        if short_m is not None:
+            prefix, attached = short_m
+            if attached is None:
+                if index + 1 >= len(result):
+                    raise ValueError("-m needs a worktree-relative Cargo.toml")
+                result[index + 1] = _resolve_manifest_rel(result[index + 1], cwd, worktree)
+                index += 2
+            else:
+                result[index] = prefix + _resolve_manifest_rel(attached, cwd, worktree)
+                index += 1
+            found_manifest = True
+            continue
+        index += 1
+
+    if not found_manifest:
+        manifest_rel = _find_nearest_manifest(cwd, worktree)
+        if manifest_rel != "Cargo.toml":
+            result.extend(["--manifest-path", manifest_rel])
+    return result
+
+
+def build_arguments(arguments: list[str], source_root: Path) -> tuple[str, list[str], list[str], bool]:
+    """Resolve worktree subpath, normalized Cargo args, local test args, and run_tests flag."""
+    if arguments and arguments[0].startswith("+"):
+        raise ValueError("Managed Cargo uses the build service's pinned toolchain; omit +toolchain overrides")
+    if not arguments or arguments[0] not in {"build", "test", "check", "clippy"}:
+        raise ValueError("Managed Cargo supports build, check, test, and clippy")
+
+    resolved_root = source_root.resolve()
+    cwd = Path.cwd().resolve()
+    try:
+        cwd.relative_to(resolved_root)
+    except ValueError as err:
+        raise ValueError(
+            f"Current directory {cwd} must be inside SAFEYOLO_CARGO_SOURCE_ROOT ({resolved_root})"
+        ) from err
+
+    worktree = _find_worktree_root(cwd, resolved_root)
+    subpath = worktree.relative_to(resolved_root).as_posix()
+
+    subcommand = arguments[0]
+    if subcommand == "clippy":
+        cargo, tests, run_tests = list(arguments), [], False
+    else:
+        separator = arguments.index("--") if "--" in arguments else len(arguments)
+        cargo, tests = list(arguments[:separator]), list(arguments[separator + 1 :])
+        run_tests = subcommand == "test" and "--no-run" not in cargo
+        if tests and subcommand != "test":
+            raise ValueError("Only cargo test accepts independent test arguments after --")
+        cargo = selected_tests(cargo, tests, run_tests)
+
+    split_at = cargo.index("--") if "--" in cargo else len(cargo)
+    head = _normalize_manifest_args(cargo[:split_at], cwd, worktree)
+    return subpath, head + cargo[split_at:], tests, run_tests
+
+
+def _previous_takes_value(previous: str) -> bool:
+    if previous in {
+        "--package",
+        "-p",
+        "--features",
+        "-F",
+        "--manifest-path",
+        "-m",
+        "--target",
+        "--profile",
+        "--test",
+        "--bin",
+        "--example",
+        "--bench",
+        "--exclude",
+        "--color",
+    }:
+        return True
+    if previous.startswith("-") and not previous.startswith("--") and len(previous) > 1:
+        for pos, ch in enumerate(previous[1:], start=1):
+            if ch in ("p", "F", "m"):
+                return pos == len(previous) - 1
+    return False
 
 
 def selected_tests(cargo: list[str], tests: list[str], run_tests: bool) -> list[str]:
     if "--doc" in cargo:
-        raise ValueError("Documentation tests compile at execution time; use the assigned isolated CI workflow")
-    if run_tests and not any(word in {"--lib", "--tests", "--bins", "--examples", "--all-targets", "--test", "--bin", "--example"}
-                             or word.startswith(("--test=", "--bin=", "--example=")) for word in cargo):
-        raise ValueError("Select test executables with --lib, --tests, --test or --all-targets; documentation tests need isolated CI")
+        raise ValueError("Documentation tests compile at execution time; use isolated CI")
+    if run_tests and not any(
+        word in {"--lib", "--tests", "--bins", "--examples", "--all-targets", "--test", "--bin", "--example"}
+        or word.startswith(("--test=", "--bin=", "--example="))
+        for word in cargo
+    ):
+        raise ValueError(
+            "Select test executables with --lib, --tests, --test, --bin, --example, or --all-targets; "
+            "documentation tests need isolated CI"
+        )
     if cargo[0] == "test":
-        takes_value = {"--package", "-p", "--features", "-F", "--manifest-path", "--target", "--profile",
-                       "--test", "--bin", "--example", "--bench", "--exclude", "--color"}
-        selected = []
+        selected: list[str] = []
+        positional_filters: list[str] = []
         previous = ""
         for word in cargo[1:]:
-            if not word.startswith("-") and previous not in takes_value:
-                tests.insert(0, word)
+            if not word.startswith("-") and not _previous_takes_value(previous):
+                positional_filters.append(word)
             else:
                 selected.append(word)
             previous = word
+        tests[:0] = positional_filters
         cargo = [cargo[0], *selected]
     return cargo
 
 
-def checked(result: dict) -> dict:
-    if result.get("kind") == "refused":
-        raise host.RequestFailed(result)
-    return result
+def _verify_file(path: Path, expected_bytes: int, expected_sha256: str) -> bool:
+    if not path.is_file() or path.is_symlink():
+        return False
+    if path.stat().st_size != expected_bytes:
+        return False
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest() == expected_sha256
 
 
-def read_job(binding: str, job_id: str, revisions: dict) -> dict:
-    return checked(host.call(binding, "req-" + uuid.uuid4().hex,
-                             {"kind": "job", "job_id": job_id}, revisions))["receipt"]
+def resolve_worker_binary(
+    client: BuildClient,
+    artifact: dict[str, Any],
+    artifacts_cache: Path,
+    artifacts_ro: Path | None,
+) -> Path:
+    """Return a SHA-256-verified local binary path, preferring a shared read-only mount."""
+    expected_sha = str(artifact["sha256"])
+    if not SHA256_RE.match(expected_sha):
+        raise ValueError("Managed Cargo artifact reported an invalid SHA-256 digest")
+    expected_bytes = int(artifact["bytes"])
+
+    if artifacts_ro is not None and artifact.get("relative_path"):
+        shared = (artifacts_ro / artifact["relative_path"]).resolve()
+        try:
+            common = Path(os.path.commonpath([str(artifacts_ro.resolve()), str(shared)]))
+        except ValueError:
+            common = None
+        if common == artifacts_ro.resolve() and shared.exists():
+            if not _verify_file(shared, expected_bytes, expected_sha):
+                raise ValueError("Shared read-only artifact digest differs; no test was run")
+            return shared
+
+    artifacts_cache.mkdir(parents=True, exist_ok=True)
+    cached = artifacts_cache / expected_sha
+    if cached.exists():
+        if not _verify_file(cached, expected_bytes, expected_sha):
+            raise ValueError("Managed Cargo cached artifact digest differs; no test was run")
+        return cached
+
+    fd, tmp_name = tempfile.mkstemp(prefix=".download-", dir=artifacts_cache)
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    tmp_path.unlink()
+    client.download_to(str(artifact["url"]), tmp_path, expected_bytes, expected_sha)
+    tmp_path.replace(cached)
+    return cached
 
 
-def download(binding: str, receipt: dict, artifact: dict, destination: Path, revisions: dict) -> None:
-    offset, revision = 0, None
-    digest = hashlib.sha256()
-    with destination.open("xb") as output:
-        while True:
-            chunk = checked(host.call(binding, "req-" + uuid.uuid4().hex, {
-                "kind": "file", "job_id": receipt["job_id"], "path": artifact["path"],
-                "offset": offset, "max_bytes": min(65536, receipt["prepared"]["limits"]["output_bytes"]),
-                "expected_file_revision": revision,
-            }, revisions))
-            data = base64.b64decode(chunk["data_base64"], validate=True)
-            if (chunk["offset"] != offset or chunk["total_bytes"] != artifact["bytes"]
-                    or hashlib.sha256(data).hexdigest() != chunk["chunk_sha256"]):
-                raise ValueError("Managed Cargo artifact chunk does not match its receipt")
-            output.write(data)
-            digest.update(data)
-            offset += len(data)
-            revision = chunk["file_revision"]
-            if chunk["eof"]:
-                break
-            if not data:
-                raise ValueError("Managed Cargo artifact transfer made no progress")
-    if offset != artifact["bytes"] or digest.hexdigest() != artifact["sha256"]:
-        destination.unlink()
-        raise ValueError("Managed Cargo artifact digest differs; no test was run")
-    destination.chmod(0o500)
-
-
-def wait_job(binding: str, job_id: str, revisions: dict) -> dict:
+def wait_for_job(client: BuildClient, job_id: str) -> dict[str, Any]:
+    """Stream build diagnostics until completion; cancel once on KeyboardInterrupt."""
     offset = 0
     try:
         while True:
-            receipt = read_job(binding, job_id, revisions)
-            while offset < receipt["output_bytes"]:
-                output = checked(host.call(binding, "req-" + uuid.uuid4().hex, {
-                    "kind": "output", "job_id": job_id, "offset": offset,
-                    "max_bytes": min(65536, receipt["prepared"]["limits"]["output_bytes"]),
-                }, revisions))
-                data = base64.b64decode(output["data_base64"], validate=True)
-                if not data:
-                    raise ValueError("Managed Cargo output read made no progress")
-                sys.stderr.write(data.decode("utf-8", errors="replace"))
-                offset += len(data)
-            if receipt["state"] not in {"queued", "admitted", "running"}:
-                return receipt
-            time.sleep(0.25)
+            job = client.request_json("GET", f"/builds/{urllib.parse.quote(job_id, safe='')}")
+            while offset < int(job.get("output_bytes", 0)):
+                chunk = client.request_json(
+                    "GET",
+                    f"/builds/{urllib.parse.quote(job_id, safe='')}/output?offset={offset}&limit=65536",
+                )
+                text = chunk.get("text", "")
+                if text:
+                    sys.stderr.write(text)
+                    sys.stderr.flush()
+                next_offset = int(chunk.get("next_offset", offset))
+                if next_offset <= offset:
+                    break
+                offset = next_offset
+            if job["state"] not in {"queued", "running"}:
+                return job
+            time.sleep(POLL_INTERVAL_SECONDS)
     except KeyboardInterrupt:
-        receipt = read_job(binding, job_id, revisions)
-        if receipt["state"] in {"queued", "admitted", "running"}:
-            cancel_id = "req-" + uuid.uuid4().hex
-            print(f"Cancel {job_id}: {cancel_id}", file=sys.stderr, flush=True)
-            checked(host.call(binding, cancel_id, {"kind": "cancel", "job_id": job_id,
-                                                   "expected_revision": receipt["revision"]}, revisions))
-            print(f"Cancellation requested. Inspect {job_id} for descendant cleanup.", file=sys.stderr)
-        else:
-            print(f"Job {job_id} is {receipt['state']}.", file=sys.stderr)
+        try:
+            cancelled = client.request_json(
+                "POST", f"/builds/{urllib.parse.quote(job_id, safe='')}/cancel"
+            )
+            print(
+                f"Managed Cargo cancel {job_id}: {cancelled.get('state', 'cancelled')}",
+                file=sys.stderr,
+            )
+        except BuildServiceError as err:
+            print(f"Managed Cargo cancel {job_id} failed: {err}", file=sys.stderr)
         raise
 
 
-def worker_binary(binding: str, receipt: dict, artifact: dict, directory: Path, revisions: dict) -> Path:
-    binary = directory.parent / artifact["sha256"]
-    if binary.exists():
-        with binary.open("rb") as cached:
-            digest = hashlib.file_digest(cached, "sha256").hexdigest()
-        if binary.stat().st_size != artifact["bytes"] or digest != artifact["sha256"]:
-            raise ValueError("Managed Cargo cached artifact digest differs; no test was run")
-    else:
-        downloaded = directory / "binary"
-        download(binding, receipt, artifact, downloaded, revisions)
-        downloaded.replace(binary)
-    return binary
-
-
 def run(arguments: list[str]) -> int:
-    binding, resource = configured("BINDING"), configured("RESOURCE")
-    source, artifacts = Path(configured("SOURCE_ROOT")), Path(configured("ARTIFACTS"))
-    cargo, tests, run_tests = build_arguments(arguments, source)
-    operation_id = os.environ.get("SAFEYOLO_CARGO_OPERATION", "rust-build")
-    request_id = "req-" + uuid.uuid4().hex
-    discovery = checked(host.call(binding, request_id + "-discover", {"kind": "discover"}))["discovery"]
-    operation = next((op for op in discovery["operations"] if op["operation_id"] == operation_id), None)
-    if operation is None:
-        raise ValueError("The selected binding has no adopted managed Cargo operation")
-    prepared = checked(host.call(binding, request_id + "-propose", {"kind": "propose", "invocation": {
-        "operation_id": operation_id, "resource_id": resource, "operation_sha256": operation["operation_sha256"],
-        "implementation_sha256": operation["implementation_sha256"], "arguments": {"cargo_args": cargo},
-        "expected_assessment_sha256": None,
-    }}, operation["revisions"]))
-    # Reuse the host client's uncertain-effect recovery. Retain the original
-    # request identity before sending; a failure never submits another build.
-    artifacts.mkdir(parents=True, exist_ok=True)
-    directory = Path(tempfile.mkdtemp(prefix="cargo-", dir=artifacts))
-    preparation = directory / "prepared.json"
-    preparation.write_text(json.dumps(prepared))
-    print(f"Managed Cargo {binding}: {request_id}; receipts {directory}", file=sys.stderr, flush=True)
-    result = checked(host.invoke(argparse.Namespace(binding=binding, request_id=request_id, prepared=str(preparation))))
-    receipt = wait_job(binding, result["receipt"]["job_id"], discovery["revisions"])
-    (directory / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
-    if receipt["state"] != "completed" or "rust_build" not in receipt:
-        print(f"Managed Cargo {receipt['state']}: {receipt['detail']}; job {receipt['job_id']}", file=sys.stderr)
-        return 1
-    build = receipt["rust_build"]
-    print(f"Managed Cargo {'reused' if build['reused'] else 'built'} {build['key']}; source {build['source_sha256']}", file=sys.stderr)
-    for artifact in build["artifacts"]:
-        binary = worker_binary(binding, receipt, artifact, directory, discovery["revisions"])
-        if run_tests and artifact["test"]:
-            print(f"Managed Cargo test in this worker: {artifact['sha256']}  {binary}", file=sys.stderr, flush=True)
-            result = subprocess.run([str(binary), *tests], check=False).returncode
-            if result:
-                return result
+    source_root_raw = os.environ.get("SAFEYOLO_CARGO_SOURCE_ROOT")
+    if not source_root_raw:
+        raise ValueError("Managed Cargo needs SAFEYOLO_CARGO_SOURCE_ROOT")
+    source_root = Path(source_root_raw)
+    artifacts_cache = Path(
+        os.environ.get("SAFEYOLO_CARGO_ARTIFACTS", str(Path(tempfile.gettempdir()) / "safeyolo-cargo-artifacts"))
+    )
+    artifacts_ro_raw = os.environ.get("SAFEYOLO_CARGO_ARTIFACTS_RO")
+    artifacts_ro = Path(artifacts_ro_raw) if artifacts_ro_raw else None
+
+    subpath, cargo_args, test_args, run_tests = build_arguments(arguments, source_root)
+    client = connect()
+    job = client.request_json(
+        "POST",
+        "/builds",
+        {"subpath": subpath, "cargo_args": cargo_args},
+    )
+    job_id = str(job["job_id"])
+    print(f"Managed Cargo {job_id} ({subpath}): {' '.join(cargo_args)}", file=sys.stderr, flush=True)
+
+    if job["state"] in {"queued", "running"}:
+        job = wait_for_job(client, job_id)
+
+    if job["state"] != "completed":
+        print(f"Managed Cargo {job['state']}: {job.get('detail', '')}; job {job_id}", file=sys.stderr)
+        exit_code = job.get("exit_code")
+        return int(exit_code) if isinstance(exit_code, int) and exit_code != 0 else 1
+
+    action = "reused" if job.get("reused") else "built"
+    print(
+        f"Managed Cargo {action} {job['cache_key'][:12]}; source {job['source_sha256'][:12]}",
+        file=sys.stderr,
+    )
+
+    test_binaries_run = 0
+    for artifact in job.get("artifacts", []):
+        binary = resolve_worker_binary(client, artifact, artifacts_cache, artifacts_ro)
+        if run_tests and artifact.get("test"):
+            test_binaries_run += 1
+            print(
+                f"Managed Cargo test in this worker: {artifact['sha256'][:12]}  {binary}",
+                file=sys.stderr,
+                flush=True,
+            )
+            rc = subprocess.run([str(binary), *test_args], check=False).returncode
+            if rc != 0:
+                return rc
             continue
         print(f"{artifact['sha256']}  {binary}")
+
+    if run_tests and test_binaries_run == 0:
+        print("Managed Cargo: Cargo produced no test executable for the selected arguments", file=sys.stderr)
+        return 1
     return 0
 
 
 def main() -> int:
     try:
         return run(sys.argv[1:])
-    except host.RequestFailed as error:
-        print(json.dumps(error.value), file=sys.stderr)
+    except BuildServiceError as error:
+        print(f"Managed Cargo: {error}", file=sys.stderr)
         return 1
     except (ValueError, OSError) as error:
         print(f"Managed Cargo: {error}", file=sys.stderr)

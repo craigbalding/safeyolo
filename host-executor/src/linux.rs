@@ -21,7 +21,6 @@ use std::{
 };
 
 mod runtime_files;
-pub mod rust_build;
 mod writes;
 
 #[derive(Clone, Copy, Default)]
@@ -98,8 +97,6 @@ pub struct LinuxRuntime {
     /// A dedicated, operator-delegated cgroup v2 subtree for this target.
     pub cgroup: PathBuf,
     pub executable_bytes: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rust_build: Option<rust_build::RustBuild>,
 }
 
 fn unavailable(error: impl std::fmt::Display) -> Refusal {
@@ -275,9 +272,6 @@ impl LinuxRuntime {
         )?;
         for operation in target.package.operations.values() {
             self.validate_operation(operation, protected)?;
-        }
-        if let Some(build) = &self.rust_build {
-            build.validate(target)?;
         }
         Ok(())
     }
@@ -521,24 +515,12 @@ impl LinuxRuntime {
         })
     }
 
-    pub(super) fn run(
+    fn run(
         &self,
         operation: &Operation,
         receipt: &Receipt,
         ledger: &Arc<Mutex<Ledger>>,
         protected: &[PathBuf],
-    ) -> Result<NativeObservation, Refusal> {
-        self.run_with_source(operation, receipt, ledger, protected, None, None)
-    }
-
-    pub(super) fn run_with_source(
-        &self,
-        operation: &Operation,
-        receipt: &Receipt,
-        ledger: &Arc<Mutex<Ledger>>,
-        protected: &[PathBuf],
-        source: Option<(&Path, &Path)>,
-        mut cargo_stdout: Option<&mut File>,
     ) -> Result<NativeObservation, Refusal> {
         let path = self.cgroup.join(&receipt.job_id);
         let mut group = None;
@@ -616,15 +598,8 @@ impl LinuxRuntime {
                     .contains(&BroaderBound::ProcessVisibility);
             let host_processes = service || background;
             let tcp = TcpAccess::selected(operation);
-            let managed_cargo = source.is_some();
-            let seccomp = socket_filter(
-                service,
-                tcp,
-                endpoint,
-                listener.is_some(),
-                host_processes,
-                managed_cargo,
-            )?;
+            let seccomp =
+                socket_filter(service, tcp, endpoint, listener.is_some(), host_processes)?;
             let command = operation.command(&receipt.prepared.invocation.arguments)?;
             let mut native = ProcessCommand::new(format!("/proc/self/fd/{}", helper.as_raw_fd()));
             native
@@ -662,16 +637,9 @@ impl LinuxRuntime {
                 read_paths.extend(crate::endpoints::runtime_reads());
             }
             for path in &read_paths {
-                let selected = source
-                    .filter(|(destination, _)| *destination == Path::new(path))
-                    .map_or(Path::new(path), |(_, snapshot)| snapshot);
-                let file = File::open(selected).map_err(unavailable)?;
+                let file = File::open(path).map_err(unavailable)?;
                 native.args(["--ro-bind-fd", &file.as_raw_fd().to_string(), path]);
                 reads.push(file);
-            }
-            if source.is_some() {
-                // Cargo starts rustc with stdin attached to /dev/null.
-                native.args(["--dev-bind", "/dev/null", "/dev/null"]);
             }
             for mount in &writes {
                 native.args([
@@ -802,11 +770,10 @@ impl LinuxRuntime {
             let stderr = child.stderr.take().expect("piped stderr");
             // A bounded channel applies backpressure rather than accumulating output
             // in memory. Readers hold no ledger lock and stop when its receiver ends.
-            let (tx, rx) = mpsc::sync_channel::<std::io::Result<(bool, Vec<u8>)>>(2);
+            let (tx, rx) = mpsc::sync_channel::<std::io::Result<Vec<u8>>>(2);
             let readers: Vec<_> = [Box::new(stdout) as Box<dyn Read + Send>, Box::new(stderr)]
                 .into_iter()
-                .enumerate()
-                .map(|(index, mut pipe)| {
+                .map(|mut pipe| {
                     let tx = tx.clone();
                     std::thread::spawn(move || {
                         let mut bytes = [0; 4096];
@@ -814,7 +781,7 @@ impl LinuxRuntime {
                             match pipe.read(&mut bytes) {
                                 Ok(0) => break,
                                 Ok(n) => {
-                                    if tx.send(Ok((index == 0, bytes[..n].to_vec()))).is_err() {
+                                    if tx.send(Ok(bytes[..n].to_vec())).is_err() {
                                         break;
                                     }
                                 }
@@ -834,11 +801,6 @@ impl LinuxRuntime {
             let mut truncated = false;
             let mut reason = "exited";
             let mut output_open = true;
-            let managed_build = self
-                .rust_build
-                .as_ref()
-                .filter(|build| receipt.prepared.invocation.operation_id == build.operation_id);
-            let mut storage_checked = Instant::now();
             loop {
                 // Once both streams close, continue observing a live background
                 // tree without spinning on the disconnected channel.
@@ -846,15 +808,12 @@ impl LinuxRuntime {
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 match rx.recv_timeout(Duration::from_millis(10)) {
-                    Ok(Ok((stdout, bytes))) => {
+                    Ok(Ok(bytes)) => {
                         let take = ledger.lock().map_err(unavailable)?.append_output(
                             &receipt.job_id,
                             &bytes,
                             now(),
                         )?;
-                        if stdout && let Some(file) = cargo_stdout.as_deref_mut() {
-                            file.write_all(&bytes[..take]).map_err(unavailable)?;
-                        }
                         if take < bytes.len() {
                             truncated = true;
                             reason = "output_limit";
@@ -877,20 +836,6 @@ impl LinuxRuntime {
                 if Instant::now() >= deadline {
                     reason = "timeout";
                     break;
-                }
-                if storage_checked.elapsed() >= Duration::from_secs(1) {
-                    if let Some(build) = managed_build
-                        && let Err(error) = build.check_volume()
-                    {
-                        ledger.lock().map_err(unavailable)?.append_output(
-                            &receipt.job_id,
-                            format!("\nmanaged Cargo storage refused: {error}\n").as_bytes(),
-                            now(),
-                        )?;
-                        reason = "build_storage_unavailable";
-                        break;
-                    }
-                    storage_checked = Instant::now();
                 }
                 if status.is_none() {
                     status = group
@@ -925,15 +870,12 @@ impl LinuxRuntime {
                 }
                 while output_open {
                     match rx.recv_timeout(Duration::from_millis(10)) {
-                        Ok(Ok((stdout, bytes))) => {
+                        Ok(Ok(bytes)) => {
                             let take = ledger.lock().map_err(unavailable)?.append_output(
                                 &receipt.job_id,
                                 &bytes,
                                 now(),
                             )?;
-                            if stdout && let Some(file) = cargo_stdout.as_deref_mut() {
-                                file.write_all(&bytes[..take]).map_err(unavailable)?;
-                            }
                             truncated |= take < bytes.len();
                         }
                         Ok(Err(e)) => return Err(unavailable(e)),
@@ -960,9 +902,6 @@ impl LinuxRuntime {
             processes_stopped: quiescent, output_truncated: truncated || output_open,
             termination_reason: reason.into(),
         };
-            if managed_cargo {
-                result.enforcement[1] = "separate user/PID/network/IPC/UTS namespaces; private compiler spawn channel only; no addressable sockets or nested namespaces".into();
-            }
             if !swap_capped {
                 result.enforcement[2] = "cgroup memory.max and pids.max include runtime overhead; memory.swap.max is absent and the host reported SwapTotal: 0 kB before launch".into();
             }
@@ -1241,7 +1180,6 @@ fn socket_filter(
     endpoint: bool,
     handoff: bool,
     host_processes: bool,
-    managed_cargo: bool,
 ) -> Result<File, Refusal> {
     #[cfg(target_arch = "x86_64")]
     const ARCH: u32 = 0xc000003e;
@@ -1328,21 +1266,6 @@ fn socket_filter(
             stmt(0x20, 32),
             jump(0, 2, 0),
             jump(libc::IPPROTO_TCP as u32, 1, 0),
-            stmt(0x06, 0x00050000 | libc::EPERM as u32),
-            stmt(0x06, 0x7fff0000),
-        ]);
-    }
-    if managed_cargo {
-        // Rust's fork path uses this anonymous pair to report child startup.
-        // Socket creation with a destination still follows the normal filter.
-        filter.extend([
-            jump(libc::SYS_socketpair as u32, 0, 8),
-            stmt(0x20, 16),
-            jump(libc::AF_UNIX as u32, 0, 4),
-            stmt(0x20, 24),
-            jump((libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC) as u32, 0, 2),
-            stmt(0x20, 32),
-            jump(0, 1, 0),
             stmt(0x06, 0x00050000 | libc::EPERM as u32),
             stmt(0x06, 0x7fff0000),
         ]);
@@ -1598,117 +1521,9 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires native Linux kernel seccomp; run in the standalone executor Linux jobs"]
-    fn managed_cargo_filter_limits_child_status_ipc() {
-        for managed_cargo in [false, true] {
-            let mut file = socket_filter(
-                false,
-                TcpAccess::default(),
-                false,
-                false,
-                false,
-                managed_cargo,
-            )
-            .unwrap();
-            let mut bytes = Vec::new();
-            file.read_to_end(&mut bytes).unwrap();
-            let rejected_pairs = [
-                (libc::AF_UNIX, libc::SOCK_STREAM, 0),
-                (libc::AF_UNIX, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, 0),
-                (libc::AF_UNIX, libc::SOCK_SEQPACKET, 0),
-                (
-                    libc::AF_UNIX,
-                    libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC | libc::SOCK_NONBLOCK,
-                    0,
-                ),
-                (libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 1),
-                (libc::AF_INET, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0),
-            ];
-            let parent = unsafe { libc::getpid() };
-            // SAFETY: only the forked child installs the filter. It uses libc
-            // and preallocated memory, then _exit, without touching host state.
-            let child = unsafe { libc::fork() };
-            assert!(child >= 0);
-            if child == 0 {
-                unsafe {
-                    let program = libc::sock_fprog {
-                        len: (bytes.len() / std::mem::size_of::<libc::sock_filter>()) as u16,
-                        filter: bytes.as_ptr().cast_mut().cast(),
-                    };
-                    if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
-                        || libc::prctl(libc::PR_SET_SECCOMP, 2, &program) != 0
-                    {
-                        libc::_exit(1);
-                    }
-                    let mut pair = [-1; 2];
-                    let result = libc::socketpair(
-                        libc::AF_UNIX,
-                        libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC,
-                        0,
-                        pair.as_mut_ptr(),
-                    );
-                    if managed_cargo {
-                        let sent = 42u8;
-                        let mut received = 0u8;
-                        if result != 0
-                            || libc::write(pair[0], (&sent as *const u8).cast(), 1) != 1
-                            || libc::read(pair[1], (&mut received as *mut u8).cast(), 1) != 1
-                            || received != sent
-                        {
-                            libc::_exit(2);
-                        }
-                        libc::close(pair[0]);
-                        libc::close(pair[1]);
-                    } else if result != -1 || *libc::__errno_location() != libc::EPERM {
-                        libc::_exit(3);
-                    }
-                    for (domain, kind, protocol) in rejected_pairs {
-                        if libc::socketpair(domain, kind, protocol, pair.as_mut_ptr()) != -1
-                            || *libc::__errno_location() != libc::EPERM
-                        {
-                            libc::_exit(4);
-                        }
-                    }
-                    for domain in [libc::AF_UNIX, libc::AF_INET, libc::AF_INET6] {
-                        if libc::socket(domain, libc::SOCK_STREAM, 0) != -1
-                            || *libc::__errno_location() != libc::EPERM
-                        {
-                            libc::_exit(5);
-                        }
-                    }
-                    if libc::shmget(libc::IPC_PRIVATE, 0, 0) != -1
-                        || *libc::__errno_location() != libc::EPERM
-                        || libc::process_vm_readv(
-                            parent,
-                            std::ptr::null(),
-                            0,
-                            std::ptr::null(),
-                            0,
-                            0,
-                        ) != -1
-                        || *libc::__errno_location() != libc::EPERM
-                    {
-                        libc::_exit(6);
-                    }
-                    libc::_exit(0);
-                }
-            }
-            let mut status = 0;
-            assert_eq!(unsafe { libc::waitpid(child, &mut status, 0) }, child);
-            assert!(libc::WIFEXITED(status));
-            assert_eq!(
-                libc::WEXITSTATUS(status),
-                0,
-                "managed_cargo={managed_cargo}"
-            );
-        }
-    }
-
-    #[test]
     #[ignore = "requires native Linux kernel seccomp; run with the installed contract fixtures"]
     fn service_filter_allows_unix_ipc_and_denies_host_process_control() {
-        let mut file =
-            socket_filter(true, TcpAccess::default(), false, false, true, false).unwrap();
+        let mut file = socket_filter(true, TcpAccess::default(), false, false, true).unwrap();
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).unwrap();
         let parent = unsafe { libc::getpid() };

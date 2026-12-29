@@ -1,0 +1,35 @@
+schema_version: 1
+name: cargo-build
+description: "Single-slot host Cargo build service on external storage"
+
+endpoints:
+  api:
+    origin: http://127.0.0.1:7840
+    credential: inject
+
+auth:
+  type: bearer
+  allow_http: true
+
+capabilities:
+  build:
+    description: "Submit, monitor, cancel, and fetch outputs from the shared Cargo build queue"
+    routes:
+      - endpoint: api
+        methods: [GET]
+        path: /health
+      - endpoint: api
+        methods: [POST]
+        path: /builds
+      - endpoint: api
+        methods: [GET]
+        path: /builds/*
+      - endpoint: api
+        methods: [GET]
+        path: /builds/*/output
+      - endpoint: api
+        methods: [POST]
+        path: /builds/*/cancel
+      - endpoint: api
+        methods: [GET]
+        path: /artifacts/*/*

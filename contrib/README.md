@@ -24,6 +24,7 @@ Example integrations. Copy and adapt for your own use.
 | `codex-coord-supervisor-fake-codex.sh` | Observable no-model Codex substitute for nested supervisor labs |
 | `coord-mcp-bootstrap.sh` | Shared idempotent coord MCP staging/registration helper used by the bundled Claude and Codex setup scripts |
 | `safeyolo-coord-mcp-launcher.sh` | SafeYOLO-owned launcher that restores the current proxy/TLS environment before starting the coord adapter |
+| `cargo-build-service.py` / `cargo-build-service.yaml` / `cargo-managed.sh` | Standalone single-slot Linux Cargo build service (cgroup v2, bubblewrap, artifact reuse), Service Gateway template, and worker wrapper |
 | `mise-shell-host-setup.sh` | Minimal BYOA -- drops into an interactive shell with mise ready; install whatever tools you want with `mise use -g ...` |
 | `lib/stage-safeyolo-context.sh` | Shared idempotent baseline/skill staging used by the bundled host scripts |
 | `lib/stage-coord-native.sh` | Stages the checked Linux Coord executable and invokes role/context setup |

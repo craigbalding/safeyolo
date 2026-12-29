@@ -207,7 +207,7 @@ fn prepared_invocation_preserves_expiry_when_the_clock_advances() {
 
 #[test]
 #[cfg(target_os = "linux")]
-fn managed_builds_queue_across_principals_until_native_cleanup_and_do_not_replay() {
+fn linux_pre_spawn_failure_releases_only_after_confirmed_cleanup() {
     let mut f = Fixture::new();
     f.limits.database_bytes = 2 * 1024 * 1024;
     // Keep launch validation real while forcing failure before process creation.
@@ -239,41 +239,14 @@ fn managed_builds_queue_across_principals_until_native_cleanup_and_do_not_replay
         }
     };
     f.target = common::target(f.target.target_id.clone(), operations, &f.key);
-    let mut lens = f.target.issuers["issuer"].authority.grants["grant"].clone();
-    lens.principal.run.agent = "lens".into();
-    lens.principal.run.agent_id = "ag-lens".into();
-    f.target
-        .issuers
-        .get_mut("issuer")
-        .unwrap()
-        .authority
-        .grants
-        .insert("lens".into(), lens);
-    // This exercises durable admission, not native runtime qualification.
     let runtime: NativeRuntime = serde_json::from_value(serde_json::json!({
         "platform":"linux", "bubblewrap":"/unused/bwrap", "bubblewrap_sha256":"0".repeat(64),
-        "cgroup":f.root.join("cgroups"), "executable_bytes":1024,
-        "rust_build":{"operation_id":"restart","volume":"/unused", "device":"0:1", "filesystem":"ext4", "reserve_bytes":1,
-            "sources":{},"source_mount":"/unused/source", "snapshots":"/unused/snapshots","artifacts":"/unused/artifacts",
-            "target":"/unused/target","cargo_home":"/unused/cargo-home","scratch":"/unused/scratch","source_bytes":1,"source_files":1}
-    })).unwrap();
-    let mut ledger = f.open();
-    let signed = |action: Action, id: &str, grant: &str, expires_at: u64| {
-        let mut original: SignedRequest =
-            serde_json::from_slice(&f.signed(action, id, 0, expires_at)).unwrap();
-        original.request.grant_id = grant.into();
-        original.request.principal = f.target.issuers["issuer"].authority.grants[grant]
-            .principal
-            .clone();
-        original.request.expected = Some(
-            f.target
-                .request_revisions("issuer", grant, &original.request.action)
-                .unwrap(),
-        );
-        serde_json::to_vec(&SignedRequest::sign(original.request, "key".into(), &f.key)).unwrap()
-    };
-    let submit = |ledger: &mut Ledger, id: &str, grant: &str| {
-        let proposal = signed(
+        "cgroup":f.root.join("cgroups"), "executable_bytes":1024
+    }))
+    .unwrap();
+    let ledger = std::sync::Arc::new(std::sync::Mutex::new(f.open()));
+    let submit = |id: &str| {
+        let proposal = f.signed(
             Action::Propose {
                 invocation: Invocation {
                     operation_id: "restart".into(),
@@ -286,155 +259,35 @@ fn managed_builds_queue_across_principals_until_native_cleanup_and_do_not_replay
                 },
             },
             &format!("{id}-proposal"),
-            grant,
+            0,
             now() + 300,
         );
         let Response::Proposal { prepared, .. } = ledger
+            .lock()
+            .unwrap()
             .handle_native(&f.target, Verb::Propose.path(), &proposal, now(), &runtime)
             .unwrap()
             .response
         else {
             panic!("proposal")
         };
-        let invocation = signed(
+        let invocation = f.signed(
             Action::Invoke {
                 invocation: prepared.invocation,
             },
             id,
-            grant,
+            0,
             prepared.valid_until,
         );
         let admission = ledger
+            .lock()
+            .unwrap()
             .handle_native(&f.target, Verb::Invoke.path(), &invocation, now(), &runtime)
             .unwrap();
         assert!(admission.dispatch);
-        let replay = ledger
-            .handle_native(&f.target, Verb::Invoke.path(), &invocation, now(), &runtime)
-            .unwrap();
-        assert!(!replay.dispatch);
         receipt(admission.response)
     };
-    let forge = submit(&mut ledger, "forge-build", "grant");
-    let lens = submit(&mut ledger, "lens-build", "lens");
-    assert_eq!(forge.state, JobState::Queued);
-    assert_eq!(lens.state, JobState::Queued);
-    assert!(
-        ledger
-            .begin_queued(&f.target, &lens.job_id, now())
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        ledger
-            .begin_queued(&f.target, &forge.job_id, now())
-            .unwrap()
-            .is_some()
-    );
-    assert!(
-        ledger
-            .begin_queued(&f.target, &lens.job_id, now())
-            .unwrap()
-            .is_none()
-    );
-    ledger
-        .finish(
-            &forge.job_id,
-            JobState::Uncertain,
-            false,
-            now(),
-            "compiler descendants remain".into(),
-        )
-        .unwrap();
-    assert!(
-        ledger
-            .begin_queued(&f.target, &lens.job_id, now())
-            .unwrap()
-            .is_none()
-    );
-    ledger
-        .confirm_quiescent(
-            &forge.job_id,
-            now(),
-            "native owner observed an empty cgroup",
-        )
-        .unwrap();
-    assert!(
-        ledger
-            .begin_queued(&f.target, &lens.job_id, now())
-            .unwrap()
-            .is_some()
-    );
-    let cancelled = submit(&mut ledger, "cancelled-build", "grant");
-    let cancel = signed(
-        Action::Cancel {
-            job_id: cancelled.job_id.clone(),
-            expected_revision: cancelled.revision,
-        },
-        "cancel-build",
-        "grant",
-        now() + 300,
-    );
-    ledger
-        .handle_native(&f.target, Verb::Cancel.path(), &cancel, now(), &runtime)
-        .unwrap();
-    assert!(
-        ledger
-            .begin_queued(&f.target, &cancelled.job_id, now())
-            .is_err()
-    );
-    ledger
-        .finish(
-            &cancelled.job_id,
-            JobState::Cancelled,
-            true,
-            now(),
-            "cancelled before launch".into(),
-        )
-        .unwrap();
-    assert_eq!(
-        ledger.observe(&lens.job_id).unwrap().state,
-        JobState::Running
-    );
-    let recovered = ledger.recover(now()).unwrap();
-    assert_eq!(recovered.len(), 1);
-    assert_eq!(recovered[0].state, JobState::Uncertain);
-    assert!(ledger.begin_queued(&f.target, &lens.job_id, now()).is_err());
-    let fourth = submit(&mut ledger, "after-restart", "grant");
-    assert!(
-        ledger
-            .begin_queued(&f.target, &fourth.job_id, now())
-            .unwrap()
-            .is_none()
-    );
-    ledger
-        .confirm_quiescent(
-            &lens.job_id,
-            now(),
-            "restart cleanup observed native quiescence",
-        )
-        .unwrap();
-    assert!(
-        ledger
-            .begin_queued(&f.target, &fourth.job_id, now())
-            .unwrap()
-            .is_some()
-    );
-    ledger
-        .finish(
-            &fourth.job_id,
-            JobState::Completed,
-            true,
-            now(),
-            "observed cleanup".into(),
-        )
-        .unwrap();
-    let ledger = std::sync::Arc::new(std::sync::Mutex::new(ledger));
-    let failed = submit(&mut ledger.lock().unwrap(), "pre-spawn-failure", "grant");
-    let queued = submit(
-        &mut ledger.lock().unwrap(),
-        "after-pre-spawn-failure",
-        "lens",
-    );
+    let failed = submit("pre-spawn-failure");
     // The cgroup parent is absent. The native backend reaches create_dir,
     // observes the job cgroup absent and records a proven launch refusal.
     runtime
@@ -451,35 +304,11 @@ fn managed_builds_queue_across_principals_until_native_cleanup_and_do_not_replay
             .contains("No such file or directory")
     );
     assert!(!f.root.join("cgroups").exists());
-    assert!(
-        ledger
-            .lock()
-            .unwrap()
-            .begin_queued(&f.target, &queued.job_id, now())
-            .unwrap()
-            .is_some()
-    );
-    ledger
-        .lock()
-        .unwrap()
-        .finish(
-            &queued.job_id,
-            JobState::Completed,
-            true,
-            now(),
-            "observed cleanup".into(),
-        )
-        .unwrap();
 
     // An ordinary directory is not a cgroup. Missing kernel cleanup evidence
     // must keep the reservation, even though no child or output was recorded.
     fs::create_dir(f.root.join("cgroups")).unwrap();
-    let unknown = submit(&mut ledger.lock().unwrap(), "unconfirmed-cleanup", "grant");
-    let blocked = submit(
-        &mut ledger.lock().unwrap(),
-        "after-unconfirmed-cleanup",
-        "lens",
-    );
+    let unknown = submit("unconfirmed-cleanup");
     assert!(
         runtime
             .execute(&f.target, ledger.clone(), &unknown.job_id, &[])
@@ -490,14 +319,34 @@ fn managed_builds_queue_across_principals_until_native_cleanup_and_do_not_replay
     assert!(uncertain.process.is_none());
     assert_eq!(uncertain.output_bytes, 0);
     assert!(uncertain.detail.contains("pre-spawn cleanup unconfirmed"));
-    assert!(
-        ledger
-            .lock()
-            .unwrap()
-            .begin_queued(&f.target, &blocked.job_id, now())
-            .unwrap()
-            .is_none()
+
+    // The unconfirmed cleanup must still hold the concurrency slot.
+    let blocked_proposal = f.signed(
+        Action::Propose {
+            invocation: Invocation {
+                operation_id: "restart".into(),
+                resource_id: "service:demo".into(),
+                operation_sha256: f.target.package.operation_sha256("restart").unwrap(),
+                implementation_sha256: f.target.package.operations["restart"]
+                    .implementation_sha256(),
+                arguments: BTreeMap::new(),
+                expected_assessment_sha256: None,
+            },
+        },
+        "blocked-after-uncertain-proposal",
+        0,
+        now() + 300,
     );
+    let Err(refusal) = ledger.lock().unwrap().handle_native(
+        &f.target,
+        Verb::Propose.path(),
+        &blocked_proposal,
+        now(),
+        &runtime,
+    ) else {
+        panic!("expected concurrency budget refusal while cleanup is unconfirmed");
+    };
+    assert_eq!(refusal.code, RefusalCode::Budget);
 }
 
 #[test]

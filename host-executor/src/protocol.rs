@@ -260,7 +260,6 @@ pub struct Prepared {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum JobState {
-    Queued,
     Admitted,
     Running,
     Completed,
@@ -303,8 +302,6 @@ pub struct Receipt {
     /// and current reachability require their own observations.
     pub listener_handoff: Option<crate::endpoints::EndpointObservation>,
     pub detail: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rust_build: Option<crate::rust_build::BuildReceipt>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -381,7 +378,6 @@ impl Receipt {
             process: None,
             listener_handoff: None,
             detail: "admitted; execution has not started".into(),
-            rust_build: None,
         })
     }
 
@@ -400,13 +396,6 @@ impl Receipt {
         let allowed = matches!(
             (self.state, next),
             (
-                JobState::Queued,
-                JobState::Running
-                    | JobState::Completed
-                    | JobState::Failed
-                    | JobState::Cancelled
-                    | JobState::Uncertain
-            ) | (
                 JobState::Admitted,
                 JobState::Running | JobState::Failed | JobState::Cancelled | JobState::Uncertain
             ) | (
