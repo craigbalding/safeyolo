@@ -270,7 +270,7 @@ fn lower_equals_ascii(raw: &[u8], expected: &[u8], trim: bool) -> bool {
         return false;
     };
     let text = if trim {
-        text.trim_matches(crate::policy::python_whitespace)
+        text.trim_matches(crate::inspection::text::python_whitespace)
     } else {
         text
     };
