@@ -3449,7 +3449,10 @@ mod tests {
         crate::host_platform::in_instance(temp.path().to_owned(), async {
             let agent = crate::host_agents::configure(
                 "marker",
-                &[("cpus".into(), "1024".into())],
+                &[
+                    ("cpus".into(), "1024".into()),
+                    ("folder".into(), temp.path().to_string_lossy().into_owned()),
+                ],
                 true,
                 None,
             )
