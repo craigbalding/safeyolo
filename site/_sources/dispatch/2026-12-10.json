@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-10",
+    "end": "2026-12-10"
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Shared-instance deployments",
+          "title": "Retire one project deployment without breaking its neighbours",
+          "body": [
+            "When two projects share one SafeYOLO instance, they can share agents, services, and policy fields. Without tracking who owns what, updating or retiring Project A risks either clobbering Project B's shared settings—or failing outright if Project B's agent has already been deleted or replaced.",
+            {
+              "bullets": [
+                "**Three-way reconciliation:** Deployment commands now compare what a repository declares, what was adopted, and what is live—so ordinary code edits need no re-adoption and pulling a changed manifest never silently applies new controls.",
+                "**Scoped retirement under broken peers:** Retiring one project withdraws only the contributions it still owns while keeping shared fields, agents, services, credentials, workspaces, and work history intact. Lens exercised 42 generated peer-removal and replacement sequences plus an installed two-project gVisor run on Linux ARM64 (macOS virtualization remains separate).",
+                "**Early payoff from December 8's CLI contract (`#1958`):** Within a day of landing the contract-owned help check, it caught `#1956` adding hardcoded usage strings on `project status` and `project rollback` and forced them onto generated `cli_spec::usage` constants."
+              ]
+            },
+            {
+              "language": "rust",
+              "code": "- return Err(\"use project status NAME [--manifest FILE] [--bindings FILE]\".into());\n+ return Err(crate::cli_spec::usage::PROJECT_STATUS.into());"
+            },
+            "Craig notes that this capability was designed ahead of daily multi-project use—which carries a real trade-off: features that aren't dogfooded immediately after they hatch can leave rough UX edges sitting latent until an operator actually lives in them."
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Project deployment reconciliation PR #1956",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1956"
+            },
+            {
+              "kind": "pr",
+              "label": "Usage-contract follow-up PR #1958",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1958"
+            },
+            {
+              "kind": "issue",
+              "label": "Independent acceptance",
+              "url": "https://github.com/craigbalding/safeyolo/issues/1684#issuecomment-7560341760"
+            },
+            {
+              "kind": "document",
+              "label": "Deployment reconciliation docs",
+              "url": "https://github.com/craigbalding/safeyolo/blob/c7411a1a80e341b0cbb48c3e40e2b8569d035a89/docs/project-definitions.md#compare-update-and-retire-a-deployment"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
