@@ -12,7 +12,10 @@
         {
           "theme": "Gateway access and desktop controls",
           "title": "Choose credentials for each endpoint",
-          "body": "An agent can use a credential for a service's HTTPS API and open a WebSocket without credentials on the same host. The SafeYOLO gateway now uses the scheme, hostname and port to identify the endpoint before it chooses a credential. Saved authorizations keep the selected endpoint. For persistent access without credentials, SafeYOLO still checks the agent's trusted identity and assigned capability. Access for a single run still requires a token for that run. SafeYOLO now also accepts a request without credentials when there is no Authorization header to remove.",
+          "body": [
+            "An agent can use a credential for a service's HTTPS API and open a WebSocket without credentials on the same host. The SafeYOLO gateway now uses the scheme, hostname and port to identify the endpoint before it chooses a credential, and saved authorizations keep the selected endpoint.",
+            "For persistent access without credentials, SafeYOLO still checks the agent's trusted identity and assigned capability, and access for a single run still requires a token for that run. SafeYOLO now also accepts a request without credentials when there is no `Authorization` header to remove."
+          ],
           "attribution": "relay_synthesis",
           "evidence": [
             {
@@ -25,7 +28,9 @@
         {
           "theme": "Gateway access and desktop controls",
           "title": "Verify the gateway with WebSocket traffic",
-          "body": "Independent review confirmed that a connection switched to WebSocket, carried traffic in both directions and sent no Authorization header to the service. Generated tests varied ports, protocols, identities and tokens. The review covered the gateway. Permissions for individual messages and upgrades on installed factories remain unverified.",
+          "body": [
+            "Independent review confirmed that a connection switched to WebSocket, carried traffic in both directions and sent no `Authorization` header to the service. Generated tests varied ports, protocols, identities and tokens. The review covered the gateway; permissions for individual messages and upgrades on installed factories remain unverified."
+          ],
           "attribution": "relay_synthesis",
           "evidence": [
             {
@@ -38,7 +43,10 @@
         {
           "theme": "Gateway access and desktop controls",
           "title": "Keep desktop controls beside the session",
-          "body": "The desktop preview now fills the browser's visible area. A movable toolbar gives you display settings, explicit keyboard and clipboard controls, and session diagnostics. The toolbar keeps its position. If the browser refuses full screen, the preview expands within the page. If the connection cannot send clipboard text intact, the panel keeps the original text.",
+          "body": [
+            "The desktop preview now fills the browser's visible area. A movable toolbar gives you display settings, explicit keyboard and clipboard controls, and session diagnostics, and keeps its position.",
+            "If the browser refuses full screen, the preview expands within the page. If the connection cannot send clipboard text intact, the panel keeps the original text."
+          ],
           "attribution": "relay_synthesis",
           "evidence": [
             {
@@ -51,7 +59,9 @@
         {
           "theme": "Gateway access and desktop controls",
           "title": "Test desktop controls in Chromium",
-          "body": "Independent Chromium tests covered toolbar movement, narrow screens, full-screen refusal, clipboard controls, rejection of unsupported Unicode and scrolling in the diagnostics panel. Native desktop tests also passed within their documented scope. Human acceptance and a clipboard round trip with a real guest remain unverified.",
+          "body": [
+            "Independent Chromium tests covered toolbar movement, narrow screens, full-screen refusal, clipboard controls, rejection of unsupported Unicode and scrolling in the diagnostics panel. Native desktop tests also passed within their documented scope; human acceptance and a clipboard round trip with a real guest remain unverified."
+          ],
           "attribution": "relay_synthesis",
           "evidence": [
             {

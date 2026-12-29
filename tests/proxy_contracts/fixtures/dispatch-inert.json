@@ -11,7 +11,9 @@
         {
           "theme": "Theme {{ 17 | plus: 4 }} {% endraw %} &amp; ~~gone~~",
           "title": "Title {{ 17 | plus: 4 }} {% endraw %} &amp; ~~gone~~",
-          "body": "Body liquid {{ 17 | plus: 4 }} {% endraw %} &amp; ~~gone~~ and [a](a) stay literal. Whitespace {{- 17 | plus: 4 -}} stays too. Probe &amp; end. Probe ~~gone~~ end.",
+          "body": [
+            "Body liquid {{ 17 | plus: 4 }} {% endraw %} &amp; ~~gone~~ and [a](a) stay literal. Whitespace {{- 17 | plus: 4 -}} stays too. Probe &amp; end. Probe ~~gone~~ end."
+          ],
           "attribution": "forge_implementation_discovery",
           "evidence": [
             {"kind": "issue", "label": "Primary source", "url": "https://github.com/craigbalding/safeyolo/issues/1944"},
@@ -25,12 +27,14 @@
       "items": [
         {
           "title": "Fence safely",
-          "body": "Examples remain inert.",
+          "body": [
+            {
+              "language": "text",
+              "code": "Snippet {{ 17 | plus: 4 }} {% endraw %} &amp; ~~gone~~\n{{ '{{' }}\n{% include missing %}\n```\nafter [example](missing)"
+            },
+            "Examples remain inert."
+          ],
           "attribution": "lens_review_finding",
-          "snippet": {
-            "language": "text",
-            "code": "Snippet {{ 17 | plus: 4 }} {% endraw %} &amp; ~~gone~~\n{{ '{{' }}\n{% include missing %}\n```\nafter [example](missing)"
-          },
           "lesson": "Lesson {{ 17 | plus: 4 }} {% endraw %} &amp; ~~gone~~ stays literal.",
           "evidence": [{"kind": "issue", "label": "Issue #437", "url": "https://github.com/craigbalding/safeyolo/issues/437"}]
         }

@@ -20,7 +20,7 @@ def item(**updates: Any) -> dict[str, Any]:
     value: dict[str, Any] = {
         "theme": "Evidence boundaries",
         "title": "Structured completion notes",
-        "body": "Bounded nominations retain canonical attribution.",
+        "body": ["Bounded nominations retain canonical attribution."],
         "attribution": "forge_implementation_discovery",
         "evidence": [evidence()],
     }
@@ -62,12 +62,14 @@ def test_dispatch_groups_shipped_by_theme_and_omits_empty_optional_sections() ->
     assert "## Factory pulse" not in rendered
 
 
-def test_lens_section_requires_review_attribution_snippet_and_lesson() -> None:
+def test_lens_section_requires_review_attribution_code_block_and_lesson() -> None:
     review = {
         "title": "Freeze exact presentation bytes",
-        "body": "Review exposed same-revision body drift.",
+        "body": [
+            {"language": "python", "code": "if ready:\n    freeze()"},
+            "Review exposed same-revision body drift.",
+        ],
         "attribution": "lens_review_finding",
-        "snippet": {"language": "python", "code": "if ready:\n    freeze()"},
         "lesson": "Semantic revisions and selected bytes must advance together.",
         "evidence": [evidence(kind="pr", label="PR #446", url="https://github.com/craigbalding/safeyolo/pull/446")],
     }
@@ -123,7 +125,7 @@ def test_public_fields_reject_secrets_private_coord_and_raw_reasoning(unsafe: st
     source = manifest_data()
     if "coord" in unsafe:
         source["definitions"] = {"coord": "SafeYolo's canonical attributed coordination channel."}
-    source["sections"][0]["items"][0]["body"] = unsafe
+    source["sections"][0]["items"][0]["body"] = [unsafe]
     with pytest.raises(
         dispatch.DispatchError,
         match="credential|private coordination|reasoning material",
@@ -133,7 +135,7 @@ def test_public_fields_reject_secrets_private_coord_and_raw_reasoning(unsafe: st
 
 def test_definitions_are_content_owned_extensible_and_omit_unused_filler() -> None:
     source = manifest_data()
-    source["sections"][0]["items"][0]["body"] = "The collaboration route stayed bounded."
+    source["sections"][0]["items"][0]["body"] = ["The collaboration route stayed bounded."]
     source["definitions"] = {"collaboration": "SafeYolo's operator-approved agent collaboration path."}
     rendered = dispatch.render_dispatch(parse(source))
     assert rendered is not None
@@ -147,7 +149,7 @@ def test_definitions_are_content_owned_extensible_and_omit_unused_filler() -> No
     assert rendered is not None
     assert "`run_id` — SafeYolo's identifier for one sandbox run." in rendered
 
-    source["sections"][0]["items"][0]["body"] = "The route stayed bounded."
+    source["sections"][0]["items"][0]["body"] = ["The route stayed bounded."]
     source["definitions"] = {"collaboration": "SafeYolo's operator-approved agent collaboration path."}
     with pytest.raises(dispatch.DispatchError, match="unused"):
         parse(source)
@@ -212,17 +214,24 @@ def test_evidence_rejects_non_public_urls_and_known_kind_mismatches(kind: str, u
         parse(source)
 
 
-def test_relay_copy_is_plain_markdown_and_title_links_to_primary_evidence() -> None:
+def test_relay_copy_supports_safe_formatting_and_keeps_links_and_html_inert() -> None:
     source = manifest_data()
-    source["sections"][0]["items"][0]["body"] = "Authored [link](relative-path) and <script> stay inert."
+    source["sections"][0]["items"][0]["body"] = [
+        "Authored [link](relative-path) and <script> and `a``b` and **a ``**` c** stay inert.",
+        {"bullets": ["**Bold `code`:** works with *italic* text.", "- leading dash stays literal."]},
+        {"language": "rust", "code": "let x = 1;"},
+    ]
     rendered = dispatch.render_dispatch(parse(source))
     assert rendered is not None
     assert "[link](relative-path)" not in rendered
     assert r"\[link\](relative-path)" in rendered
     assert r"\<script\>" in rendered
+    assert r"\`a\`\`b\` and **a \`\`**\` c\*\*" in rendered
+    assert "- **Bold `code`:** works with *italic* text.\n- \\- leading dash stays literal." in rendered
+    assert "```rust\nlet x = 1;\n```" in rendered
     assert f"#### [Structured completion notes]({ISSUE_URL})" in rendered
 
-    source["sections"][0]["items"][0]["body"] = "Raw https://example.com is not validated evidence."
+    source["sections"][0]["items"][0]["body"] = ["Raw https://example.com is not validated evidence."]
     with pytest.raises(dispatch.DispatchError, match="cannot contain links"):
         parse(source)
 
@@ -235,12 +244,11 @@ def test_code_fence_expands_around_authored_backticks() -> None:
                 "items": [
                     {
                         "title": "Fence safely",
-                        "body": "The example remains one inert code block.",
+                        "body": [
+                            {"language": "text", "code": "before\n```\nafter"},
+                            "The example remains one inert code block.",
+                        ],
                         "attribution": "lens_review_finding",
-                        "snippet": {
-                            "language": "text",
-                            "code": "before\n```\nafter",
-                        },
                         "lesson": "Choose a fence longer than any run in the snippet.",
                         "evidence": [evidence()],
                     }

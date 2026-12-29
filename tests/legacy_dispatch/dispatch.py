@@ -132,19 +132,26 @@ class PublicEvidence:
 
 
 @dataclass(frozen=True)
-class Snippet:
+class BulletBlock:
+    bullets: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class CodeBlock:
     language: str
     code: str
+
+
+BodyBlock = str | BulletBlock | CodeBlock
 
 
 @dataclass(frozen=True)
 class ContentItem:
     title: str
-    body: str
+    body: tuple[BodyBlock, ...]
     attribution: PublicAttribution
     evidence: tuple[PublicEvidence, ...]
     theme: str | None = None
-    snippet: Snippet | None = None
     lesson: str | None = None
 
 
@@ -382,7 +389,7 @@ def _evidence_list(value: Any, field: str) -> tuple[PublicEvidence, ...]:
     return result
 
 
-def _snippet(value: Any, field: str) -> Snippet:
+def _code_block(value: Any, field: str) -> CodeBlock:
     obj = _strict_object(
         value,
         field,
@@ -397,7 +404,46 @@ def _snippet(value: Any, field: str) -> Snippet:
         maximum=MAX_SNIPPET_BYTES,
         multiline=True,
     )
-    return Snippet(language=language, code=code)
+    return CodeBlock(language=language, code=code)
+
+
+def _body_block(value: Any, field: str) -> BodyBlock:
+    if isinstance(value, str):
+        return _text(value, field)
+    if not isinstance(value, dict):
+        raise DispatchError(f"{field} must be a paragraph string, bullet block, or code block")
+    if "bullets" in value:
+        obj = _strict_object(value, field, required=frozenset({"bullets"}))
+        raw_bullets = _list(obj["bullets"], f"{field}.bullets", MAX_TOPIC_STATE_ITEMS)
+        if not raw_bullets:
+            raise DispatchError(f"{field}.bullets cannot be empty")
+        return BulletBlock(
+            bullets=tuple(
+                _text(bullet, f"{field}.bullets[{index}]") for index, bullet in enumerate(raw_bullets)
+            )
+        )
+    if "language" in value or "code" in value:
+        return _code_block(value, field)
+    raise DispatchError(f"{field} must be a paragraph string, bullet block, or code block")
+
+
+def _body_blocks(value: Any, field: str) -> tuple[BodyBlock, ...]:
+    raw_blocks = _list(value, field, MAX_ITEMS_PER_SECTION)
+    if not raw_blocks:
+        raise DispatchError(f"{field} must contain 1 through {MAX_ITEMS_PER_SECTION} blocks")
+    return tuple(_body_block(block, f"{field}[{index}]") for index, block in enumerate(raw_blocks))
+
+
+def _item_body_texts(body: Sequence[BodyBlock]) -> list[str]:
+    texts: list[str] = []
+    for block in body:
+        if isinstance(block, str):
+            texts.append(block)
+        elif isinstance(block, BulletBlock):
+            texts.extend(block.bullets)
+        else:
+            texts.append(block.code)
+    return texts
 
 
 def _content_item(value: Any, field: str, section: SectionKind) -> ContentItem:
@@ -405,36 +451,36 @@ def _content_item(value: Any, field: str, section: SectionKind) -> ContentItem:
         value,
         field,
         required=frozenset({"title", "body", "attribution", "evidence"}),
-        optional=frozenset({"theme", "snippet", "lesson"}),
+        optional=frozenset({"theme", "lesson"}),
     )
     try:
         attribution = PublicAttribution(obj["attribution"])
     except (TypeError, ValueError) as exc:
         raise DispatchError(f"{field}.attribution is invalid") from exc
+    body = _body_blocks(obj["body"], f"{field}.body")
+    has_code = any(isinstance(block, CodeBlock) for block in body)
     theme = _text(obj["theme"], f"{field}.theme", maximum=256) if "theme" in obj else None
-    snippet = _snippet(obj["snippet"], f"{field}.snippet") if "snippet" in obj else None
     lesson = _text(obj["lesson"], f"{field}.lesson") if "lesson" in obj else None
     if section is SectionKind.SHIPPED:
         if theme is None:
             raise DispatchError(f"{field}.theme is required for thematic Shipped grouping")
-        if snippet is not None or lesson is not None:
-            raise DispatchError(f"{field} cannot put a review example in Shipped")
+        if lesson is not None:
+            raise DispatchError(f"{field} cannot put a review lesson in Shipped")
     elif section is SectionKind.LENS_CAUGHT:
         if attribution is not PublicAttribution.LENS_REVIEW_FINDING:
             raise DispatchError(f"{field} must be attributed to a Lens review finding")
-        if snippet is None or lesson is None:
-            raise DispatchError(f"{field} requires a snippet and lesson")
+        if not has_code or lesson is None:
+            raise DispatchError(f"{field} requires a code block and lesson")
         if theme is not None:
             raise DispatchError(f"{field}.theme is not used in Lens caught this")
-    elif theme is not None or snippet is not None or lesson is not None:
+    elif theme is not None or lesson is not None:
         raise DispatchError(f"{field} contains fields not used by {section.value}")
     return ContentItem(
         title=_text(obj["title"], f"{field}.title", maximum=256),
-        body=_text(obj["body"], f"{field}.body"),
+        body=body,
         attribution=attribution,
         evidence=_evidence_list(obj["evidence"], f"{field}.evidence"),
         theme=theme,
-        snippet=snippet,
         lesson=lesson,
     )
 
@@ -515,12 +561,10 @@ def _content_texts(manifest: DispatchManifest) -> tuple[str, ...]:
     result: list[str] = []
     for section in manifest.sections:
         for item in section.items:
-            result.extend([item.title, item.body, *(evidence.label for evidence in item.evidence)])
+            result.extend([item.title, *_item_body_texts(item.body), *(evidence.label for evidence in item.evidence)])
             for optional in (item.theme, item.lesson):
                 if optional is not None:
                     result.append(optional)
-            if item.snippet is not None:
-                result.append(item.snippet.code)
     for topic in manifest.topic_updates:
         result.extend(
             [
@@ -633,10 +677,107 @@ def load_manifest(path: Path) -> DispatchManifest:
     return parse_manifest_text(text)
 
 
+def _escape_plain_char(ch: str) -> str:
+    if ch == "&":
+        return "&amp;"
+    if ch in "\\`*_[]<>#|~":
+        return f"\\{ch}"
+    return ch
+
+
+def _markdown_plain(text: str) -> str:
+    return "".join(_escape_plain_char(ch) for ch in text)
+
+
+def _find_inline_code_end(text: str, start: int) -> int | None:
+    rest = text[start + 1 :]
+    if rest.startswith("`"):
+        return None
+    end = rest.find("`")
+    if end == -1 or rest.startswith("`", end + 1):
+        return None
+    content = rest[:end]
+    if not content or content[0].isspace() or content[-1].isspace():
+        return None
+    return start + 1 + end
+
+
+def _find_emphasis_end(text: str, content_start: int, delimiter: str) -> int | None:
+    index = content_start
+    length = len(text)
+    while index < length:
+        if text[index] == "`":
+            end = _find_inline_code_end(text, index)
+            if end is not None:
+                index = end + 1
+            else:
+                while index < length and text[index] == "`":
+                    index += 1
+            continue
+        if text.startswith(delimiter, index):
+            if delimiter == "*" and text.startswith("**", index):
+                index += 2
+                continue
+            inner = text[content_start:index]
+            if (
+                inner
+                and not inner[0].isspace()
+                and not inner[-1].isspace()
+                and not inner.startswith("*")
+                and not inner.endswith("*")
+            ):
+                return index
+            return None
+        index += 1
+    return None
+
+
+def _format_inline_inner(text: str, *, allow_emphasis: bool) -> str:
+    result: list[str] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        if text[index] == "`":
+            end = _find_inline_code_end(text, index)
+            if end is not None:
+                result.append(text[index : end + 1])
+                index = end + 1
+                continue
+            run = 0
+            while index + run < length and text[index + run] == "`":
+                run += 1
+            result.append("\\`" * run)
+            index += run
+            continue
+        if allow_emphasis and text.startswith("**", index):
+            end = _find_emphasis_end(text, index + 2, "**")
+            if end is not None:
+                result.append(f"**{_format_inline_inner(text[index + 2 : end], allow_emphasis=False)}**")
+                index = end + 2
+                continue
+            result.append("\\*\\*")
+            index += 2
+            continue
+        if allow_emphasis and text[index] == "*":
+            end = _find_emphasis_end(text, index + 1, "*")
+            if end is not None:
+                result.append(f"*{_format_inline_inner(text[index + 1 : end], allow_emphasis=False)}*")
+                index = end + 1
+                continue
+            result.append("\\*")
+            index += 1
+            continue
+        result.append(_escape_plain_char(text[index]))
+        index += 1
+    return "".join(result)
+
+
+def _format_inline(text: str) -> str:
+    return _format_inline_inner(text, allow_emphasis=True)
+
+
 def _markdown_text(text: str) -> str:
-    result = text.replace("\\", "\\\\")
-    for character in ("`", "*", "_", "[", "]", "<", ">", "#"):
-        result = result.replace(character, f"\\{character}")
+    result = _format_inline(text)
     if re.match(r"^(?:[-+=]|\d+[.)])\s", result):
         result = "\\" + result
     return result
@@ -645,7 +786,11 @@ def _markdown_text(text: str) -> str:
 def _markdown_link_label(text: str) -> str:
     # A hash is inert inside a link label and keeping it literal makes issue and
     # pull-request labels readable without weakening the surrounding escaping.
-    return _markdown_text(text).replace(r"\#", "#")
+    return _markdown_plain(text).replace(r"\#", "#")
+
+
+def _escape_liquid(content: str) -> str:
+    return content.replace("{{", "{{ '{{' }}").replace("{%", "{{ '{%' }}")
 
 
 def _attribution_label(attribution: PublicAttribution) -> str:
@@ -663,10 +808,10 @@ def _evidence_markdown(evidence: Sequence[PublicEvidence]) -> str:
     return ", ".join(f"[{_markdown_link_label(item.label)}]({item.url})" for item in evidence)
 
 
-def _code_fence(snippet: Snippet) -> str:
-    longest = max((len(run) for run in re.findall(r"`+", snippet.code)), default=0)
+def _code_fence(block: CodeBlock) -> str:
+    longest = max((len(run) for run in re.findall(r"`+", block.code)), default=0)
     fence = "`" * max(3, longest + 1)
-    return f"{fence}{snippet.language}\n{snippet.code}\n{fence}"
+    return f"{fence}{block.language}\n{block.code}\n{fence}"
 
 
 def _used_definitions(texts: Sequence[str], definitions: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
@@ -690,7 +835,7 @@ def _render_definitions(definitions: Sequence[tuple[str, str]]) -> list[str]:
     if not definitions:
         return []
     lines = ["**SafeYOLO terms**"]
-    lines.extend(f"- `{term}` — {_markdown_text(explanation)}" for term, explanation in definitions)
+    lines.extend(f"- `{term}` — {_format_inline(explanation)}" for term, explanation in definitions)
     return [*lines, ""]
 
 
@@ -701,10 +846,8 @@ def render_dispatch(manifest: DispatchManifest) -> str | None:
     texts: list[str] = []
     for section in manifest.sections:
         for item in section.items:
-            texts.extend([item.title, item.body, *(evidence.label for evidence in item.evidence)])
+            texts.extend([item.title, *_item_body_texts(item.body), *(evidence.label for evidence in item.evidence)])
             texts.extend(value for value in (item.theme, item.lesson) if value is not None)
-            if item.snippet is not None:
-                texts.append(item.snippet.code)
     lines = [
         "---",
         "layout: default",
@@ -742,7 +885,7 @@ def render_dispatch(manifest: DispatchManifest) -> str | None:
         else:
             for item in section.items:
                 lines.extend(_render_item(item, heading_level=3))
-    result = "\n".join(lines).rstrip() + "\n"
+    result = _escape_liquid("\n".join(lines).rstrip() + "\n")
     if len(result.encode("utf-8")) > MAX_OUTPUT_BYTES:
         raise DispatchError("rendered Dispatch exceeds the output bound")
     _hygiene(result, "rendered Dispatch")
@@ -752,19 +895,23 @@ def render_dispatch(manifest: DispatchManifest) -> str | None:
 def _render_item(item: ContentItem, *, heading_level: int) -> list[str]:
     primary_evidence, *additional_evidence = item.evidence
     lines = [
-        f"{'#' * heading_level} [{_markdown_text(item.title)}]({primary_evidence.url})",
+        f"{'#' * heading_level} [{_format_inline(item.title)}]({primary_evidence.url})",
         "",
     ]
     if item.attribution is not PublicAttribution.RELAY_SYNTHESIS:
         lines.extend([f"**Attribution:** {_attribution_label(item.attribution)}", ""])
-    if item.snippet is not None:
-        lines.extend([_code_fence(item.snippet), ""])
-    body = _markdown_text(item.body)
+    for block in item.body:
+        if isinstance(block, str):
+            lines.extend([_markdown_text(block), ""])
+        elif isinstance(block, BulletBlock):
+            lines.extend(f"- {_markdown_text(bullet)}" for bullet in block.bullets)
+            lines.append("")
+        else:
+            lines.extend([_code_fence(block), ""])
     if additional_evidence:
-        body += f" ({_evidence_markdown(additional_evidence)})"
-    lines.extend([body, ""])
+        lines.extend([f"*Sources: {_evidence_markdown(additional_evidence)}*", ""])
     if item.lesson is not None:
-        lines.extend([f"**Lesson:** {_markdown_text(item.lesson)}", ""])
+        lines.extend([f"**Lesson:** {_format_inline(item.lesson)}", ""])
     return lines
 
 
@@ -803,7 +950,7 @@ def render_topic(topic: TopicUpdate, manifest: DispatchManifest) -> str:
         *(f"- [{_markdown_link_label(item.label)}]({item.url})" for item in topic.evidence),
         "",
     ]
-    result = "\n".join(lines).rstrip() + "\n"
+    result = _escape_liquid("\n".join(lines).rstrip() + "\n")
     if len(result.encode("utf-8")) > MAX_OUTPUT_BYTES:
         raise DispatchError("rendered topic exceeds the output bound")
     _hygiene(result, f"rendered topic {topic.slug}")

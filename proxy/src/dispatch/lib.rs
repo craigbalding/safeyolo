@@ -84,22 +84,34 @@ struct Evidence {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Snippet {
+struct BulletBlock {
+    bullets: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CodeBlock {
     language: String,
     code: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum BodyBlock {
+    Paragraph(String),
+    Bullets(BulletBlock),
+    Code(CodeBlock),
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Item {
     title: String,
-    body: String,
+    body: Vec<BodyBlock>,
     attribution: String,
     evidence: Vec<Evidence>,
     #[serde(default, deserialize_with = "present_text")]
     theme: Option<String>,
-    #[serde(default, deserialize_with = "present_snippet")]
-    snippet: Option<Snippet>,
     #[serde(default, deserialize_with = "present_text")]
     lesson: Option<String>,
 }
@@ -107,9 +119,6 @@ struct Item {
 // Missing optional fields are allowed; explicitly supplied null is not text.
 fn present_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     String::deserialize(d).map(Some)
-}
-fn present_snippet<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Snippet>, D::Error> {
-    Snippet::deserialize(d).map(Some)
 }
 
 #[derive(Debug, Deserialize)]
@@ -524,16 +533,45 @@ impl Period {
 
 impl Item {
     fn texts(&self) -> Vec<&str> {
-        let mut texts = vec![self.title.as_str(), self.body.as_str()];
+        let mut texts = vec![self.title.as_str()];
+        for block in &self.body {
+            match block {
+                BodyBlock::Paragraph(paragraph) => texts.push(paragraph.as_str()),
+                BodyBlock::Bullets(block) => {
+                    texts.extend(block.bullets.iter().map(String::as_str));
+                }
+                BodyBlock::Code(block) => texts.push(block.code.as_str()),
+            }
+        }
         texts.extend(self.evidence.iter().map(|e| e.label.as_str()));
         texts.extend(self.theme.as_deref());
         texts.extend(self.lesson.as_deref());
-        texts.extend(self.snippet.as_ref().map(|s| s.code.as_str()));
         texts
     }
     fn validate(&mut self, kind: &str) -> Result<(), Error> {
         text(&mut self.title, 256, false)?;
-        text(&mut self.body, 4096, false)?;
+        if self.body.is_empty() || self.body.len() > 32 {
+            return Err("item body must contain 1 through 32 blocks".into());
+        }
+        let mut has_code = false;
+        for block in &mut self.body {
+            match block {
+                BodyBlock::Paragraph(paragraph) => text(paragraph, 4096, false)?,
+                BodyBlock::Bullets(block) => {
+                    if block.bullets.is_empty() || block.bullets.len() > 24 {
+                        return Err("bullet block must contain 1 through 24 items".into());
+                    }
+                    for bullet in &mut block.bullets {
+                        text(bullet, 4096, false)?;
+                    }
+                }
+                BodyBlock::Code(block) => {
+                    has_code = true;
+                    token(&mut block.language, r"^[a-z0-9_+-]{1,32}$", 32)?;
+                    text(&mut block.code, 8192, true)?;
+                }
+            }
+        }
         if !ATTRIBUTIONS
             .iter()
             .any(|(name, _)| *name == self.attribution)
@@ -546,30 +584,22 @@ impl Item {
         if let Some(lesson) = &mut self.lesson {
             text(lesson, 4096, false)?;
         }
-        if let Some(snippet) = &mut self.snippet {
-            token(&mut snippet.language, r"^[a-z0-9_+-]{1,32}$", 32)?;
-            text(&mut snippet.code, 8192, true)?;
-        }
         match kind {
-            "shipped"
-                if self.theme.is_none() || self.snippet.is_some() || self.lesson.is_some() =>
-            {
-                return Err("Shipped requires a theme and cannot contain a review example".into());
+            "shipped" if self.theme.is_none() || self.lesson.is_some() => {
+                return Err("Shipped requires a theme and cannot contain a review lesson".into());
             }
             "lens_caught"
                 if self.attribution != "lens_review_finding"
-                    || self.snippet.is_none()
+                    || !has_code
                     || self.lesson.is_none()
                     || self.theme.is_some() =>
             {
                 return Err(
-                    "Lens review requires review attribution, snippet and lesson without a theme"
+                    "Lens review requires review attribution, a code block and lesson without a theme"
                         .into(),
                 );
             }
-            "worth_knowing" | "factory_pulse"
-                if self.theme.is_some() || self.snippet.is_some() || self.lesson.is_some() =>
-            {
+            "worth_knowing" | "factory_pulse" if self.theme.is_some() || self.lesson.is_some() => {
                 return Err("section contains unused fields".into());
             }
             _ => (),
@@ -660,18 +690,133 @@ impl Manifest {
     }
 }
 
-fn markdown(text: &str) -> String {
+fn escape_plain_char(c: char, result: &mut String) {
+    if c == '&' {
+        result.push_str("&amp;");
+        return;
+    }
+    if "\\`*_[]<>#|~".contains(c) {
+        result.push('\\');
+    }
+    result.push(c);
+}
+
+fn markdown_plain(text: &str) -> String {
     let mut result = String::new();
     for c in text.chars() {
-        if c == '&' {
-            result.push_str("&amp;");
+        escape_plain_char(c, &mut result);
+    }
+    result
+}
+
+fn find_inline_code_end(text: &str, start: usize) -> Option<usize> {
+    let rest = &text[start + 1..];
+    if rest.starts_with('`') {
+        return None;
+    }
+    let end = rest.find('`')?;
+    if rest[end + 1..].starts_with('`') {
+        return None;
+    }
+    let content = &rest[..end];
+    if content.is_empty()
+        || content.starts_with(char::is_whitespace)
+        || content.ends_with(char::is_whitespace)
+    {
+        return None;
+    }
+    Some(start + 1 + end)
+}
+
+fn find_emphasis_end(text: &str, content_start: usize, delimiter: &str) -> Option<usize> {
+    let mut index = content_start;
+    while index < text.len() {
+        if text[index..].starts_with('`') {
+            if let Some(end) = find_inline_code_end(text, index) {
+                index = end + 1;
+                continue;
+            }
+            index += text[index..].bytes().take_while(|b| *b == b'`').count();
             continue;
         }
-        if "\\`*_[]<>#|~".contains(c) {
-            result.push('\\');
+        if text[index..].starts_with(delimiter) {
+            if delimiter == "*" && text[index..].starts_with("**") {
+                index += 2;
+                continue;
+            }
+            let inner = &text[content_start..index];
+            if !inner.is_empty()
+                && !inner.starts_with(char::is_whitespace)
+                && !inner.ends_with(char::is_whitespace)
+                && !inner.starts_with('*')
+                && !inner.ends_with('*')
+            {
+                return Some(index);
+            }
+            return None;
         }
-        result.push(c);
+        let ch = text[index..].chars().next()?;
+        index += ch.len_utf8();
     }
+    None
+}
+
+fn format_inline_inner(text: &str, allow_emphasis: bool) -> String {
+    let mut result = String::new();
+    let mut index = 0;
+    while index < text.len() {
+        if text[index..].starts_with('`') {
+            if let Some(end) = find_inline_code_end(text, index) {
+                result.push('`');
+                result.push_str(&text[index + 1..end]);
+                result.push('`');
+                index = end + 1;
+                continue;
+            }
+            let run = text[index..].bytes().take_while(|b| *b == b'`').count();
+            for _ in 0..run {
+                result.push_str("\\`");
+            }
+            index += run;
+            continue;
+        }
+        if allow_emphasis && text[index..].starts_with("**") {
+            if let Some(end) = find_emphasis_end(text, index + 2, "**") {
+                result.push_str("**");
+                result.push_str(&format_inline_inner(&text[index + 2..end], false));
+                result.push_str("**");
+                index = end + 2;
+                continue;
+            }
+            result.push_str("\\*\\*");
+            index += 2;
+            continue;
+        }
+        if allow_emphasis && text[index..].starts_with('*') {
+            if let Some(end) = find_emphasis_end(text, index + 1, "*") {
+                result.push('*');
+                result.push_str(&format_inline_inner(&text[index + 1..end], false));
+                result.push('*');
+                index = end + 1;
+                continue;
+            }
+            result.push_str("\\*");
+            index += 1;
+            continue;
+        }
+        let ch = text[index..].chars().next().expect("valid UTF-8 boundary");
+        escape_plain_char(ch, &mut result);
+        index += ch.len_utf8();
+    }
+    result
+}
+
+fn format_inline(text: &str) -> String {
+    format_inline_inner(text, true)
+}
+
+fn markdown(text: &str) -> String {
+    let mut result = format_inline(text);
     if Regex::new(r"^(?:[-+=]|\d+[.)])\s")
         .expect("constant Markdown pattern")
         .is_match(&result)
@@ -681,13 +826,24 @@ fn markdown(text: &str) -> String {
     result
 }
 
+fn render_code_block(block: &CodeBlock) -> String {
+    let longest = block
+        .code
+        .split(|c| c != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
+    let fence = "`".repeat(3.max(longest + 1));
+    format!("{fence}{}\n{}\n{fence}", block.language, block.code)
+}
+
 fn evidence_markdown(items: &[Evidence]) -> String {
     items
         .iter()
         .map(|item| {
             format!(
                 "[{}]({})",
-                markdown(&item.label).replace("\\#", "#"),
+                markdown_plain(&item.label).replace("\\#", "#"),
                 item.url
             )
         })
@@ -740,7 +896,7 @@ fn render_definitions(
     }
     let mut result = "**SafeYOLO terms**\n".to_owned();
     for (term, explanation) in used {
-        result.push_str(&format!("- `{term}` — {}\n", markdown(explanation)));
+        result.push_str(&format!("- `{term}` — {}\n", format_inline(explanation)));
     }
     result.push('\n');
     Ok(result)
@@ -759,32 +915,38 @@ fn render_item(item: &Item, level: usize) -> Result<String, Error> {
     let mut result = format!(
         "{} [{}]({})\n\n",
         "#".repeat(level),
-        markdown(&item.title),
+        format_inline(&item.title),
         primary_evidence.url
     );
     if item.attribution != "relay_synthesis" {
         result.push_str(&format!("**Attribution:** {attribution}\n\n"));
     }
-    if let Some(snippet) = &item.snippet {
-        let longest = snippet
-            .code
-            .split(|c| c != '`')
-            .map(str::len)
-            .max()
-            .unwrap_or(0);
-        let fence = "`".repeat(3.max(longest + 1));
+    for block in &item.body {
+        match block {
+            BodyBlock::Paragraph(paragraph) => {
+                result.push_str(&markdown(paragraph));
+                result.push_str("\n\n");
+            }
+            BodyBlock::Bullets(block) => {
+                for bullet in &block.bullets {
+                    result.push_str(&format!("- {}\n", markdown(bullet)));
+                }
+                result.push('\n');
+            }
+            BodyBlock::Code(block) => {
+                result.push_str(&render_code_block(block));
+                result.push_str("\n\n");
+            }
+        }
+    }
+    if !additional_evidence.is_empty() {
         result.push_str(&format!(
-            "{fence}{}\n{}\n{fence}\n\n",
-            snippet.language, snippet.code
+            "*Sources: {}*\n\n",
+            evidence_markdown(additional_evidence)
         ));
     }
-    result.push_str(&markdown(&item.body));
-    if !additional_evidence.is_empty() {
-        result.push_str(&format!(" ({})", evidence_markdown(additional_evidence)));
-    }
-    result.push_str("\n\n");
     if let Some(lesson) = &item.lesson {
-        result.push_str(&format!("**Lesson:** {}\n\n", markdown(lesson)));
+        result.push_str(&format!("**Lesson:** {}\n\n", format_inline(lesson)));
     }
     Ok(result)
 }

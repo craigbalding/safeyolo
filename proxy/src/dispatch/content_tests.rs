@@ -4,7 +4,7 @@ use serde_json::json;
 fn source() -> Value {
     json!({"version":1,"period":{"kind":"daily","start":"2026-08-29","end":"2026-08-29"},
         "sections":[{"kind":"shipped","items":[{"theme":"Evidence boundaries","title":"Structured completion notes",
-            "body":"Bounded nominations retain canonical attribution.","attribution":"forge_implementation_discovery",
+            "body":["Bounded nominations retain canonical attribution."],"attribution":"forge_implementation_discovery",
             "evidence":[{"kind":"issue","label":"Issue #437","url":"https://github.com/craigbalding/safeyolo/issues/437"}]}]}]})
 }
 
@@ -116,15 +116,16 @@ fn periods_themes_quiet_output_and_topic_corrections() {
 #[test]
 fn plain_copy_safe_fences_and_transitive_definitions() {
     let mut value = source();
-    value["sections"][0]["items"][0]["body"] = json!(
+    value["sections"][0]["items"][0]["body"] = json!([
         "Authored [link](relative) and <script> stay inert. The collaboration route remains."
-    );
+    ]);
     value["definitions"] = json!({"collaboration":"The path associates exchanges with a run_id.","run_id":"Identifier for a sandbox run."});
     let output = &checked_files(&value)[0].content;
     assert!(output.contains(r"\[link\](relative) and \<script\>"));
     assert!(output.contains("`run_id` — Identifier for a sandbox run."));
-    value["sections"] = json!([{"kind":"lens_caught","items":[{"title":"Fence safely","body":"The collaboration example remains inert.",
-        "attribution":"lens_review_finding","snippet":{"language":"text","code":"before\n```\nafter [example](missing)"},
+    value["sections"] = json!([{"kind":"lens_caught","items":[{"title":"Fence safely",
+        "body":[{"language":"text","code":"before\n```\nafter [example](missing)"},"The collaboration example remains inert."],
+        "attribution":"lens_review_finding",
         "lesson":"Use a longer fence.","evidence":source()["sections"][0]["items"][0]["evidence"]}]}]);
     assert!(
         checked_files(&value)[0]
@@ -132,6 +133,49 @@ fn plain_copy_safe_fences_and_transitive_definitions() {
             .contains("````text\nbefore\n```\nafter [example](missing)\n````")
     );
     value["sections"][0]["items"][0]["attribution"] = json!("forge_implementation_discovery");
+    assert!(parse_manifest(&value.to_string()).is_err());
+}
+
+#[test]
+fn rich_blocks_and_safe_inline_formatting_render_across_sections() {
+    let mut value = source();
+    value["sections"] = json!([
+        {
+            "kind": "worth_knowing",
+            "items": [{
+                "title": "How `serde_json` broke `guest_oci`",
+                "body": [
+                    "First paragraph with **bold `RawValue`** and *italic* text. Stray `backtick and 2 * 3 = 6 and **unclosed and `a``b` and **a ``**` c** stay escaped.",
+                    {"bullets": [
+                        "**Lockfile sprawl:** Four `vendor/` files.",
+                        "Inline code `[example](missing)` stays inert.",
+                        "- leading dash stays literal.",
+                        "1. leading number stays literal."
+                    ]},
+                    {"language": "rust", "code": "type JsonObject = BTreeMap<String, OciField>;"},
+                    "Closing paragraph."
+                ],
+                "attribution": "relay_synthesis",
+                "evidence": [
+                    {"kind": "pr", "label": "PR #1937", "url": "https://github.com/craigbalding/safeyolo/pull/1937"},
+                    {"kind": "pr", "label": "PR #1934", "url": "https://github.com/craigbalding/safeyolo/pull/1934"}
+                ]
+            }]
+        }
+    ]);
+    let output = &checked_files(&value)[0].content;
+    assert!(output.contains("### [How `serde_json` broke `guest_oci`](https://github.com/craigbalding/safeyolo/pull/1937)"));
+    assert!(output.contains("**bold `RawValue`** and *italic* text."));
+    assert!(output.contains(r"Stray \`backtick and 2 \* 3 = 6 and \*\*unclosed and \`a\`\`b\` and **a \`\`**\` c\*\* stay escaped."));
+    assert!(output.contains("- **Lockfile sprawl:** Four `vendor/` files.\n- Inline code `[example](missing)` stays inert.\n- \\- leading dash stays literal.\n- \\1. leading number stays literal.\n\n```rust\ntype JsonObject = BTreeMap<String, OciField>;\n```\n\nClosing paragraph.\n\n*Sources: [PR #1934](https://github.com/craigbalding/safeyolo/pull/1934)*"));
+    // Empty body, empty bullets, and Lens without a code block must be rejected.
+    value["sections"][0]["items"][0]["body"] = json!([]);
+    assert!(parse_manifest(&value.to_string()).is_err());
+    value["sections"][0]["items"][0]["body"] = json!([{"bullets": []}]);
+    assert!(parse_manifest(&value.to_string()).is_err());
+    value["sections"] = json!([{"kind":"lens_caught","items":[{"title":"No code",
+        "body":["Only prose."],"attribution":"lens_review_finding","lesson":"Need code.",
+        "evidence":source()["sections"][0]["items"][0]["evidence"]}]}]);
     assert!(parse_manifest(&value.to_string()).is_err());
 }
 
@@ -236,7 +280,7 @@ fn malformed_shapes_and_hostile_text_fail_without_output() {
         "bad\u{1b}control",
     ] {
         let mut value = source();
-        value["sections"][0]["items"][0]["body"] = json!(body);
+        value["sections"][0]["items"][0]["body"] = json!([body]);
         assert!(
             parse_manifest(&value.to_string()).is_err(),
             "accepted hostile public text"
@@ -331,11 +375,17 @@ fn site_scope_links_hygiene_and_generated_bytes() {
         "\n[Escaped \\] label](/not-present/)\n",
         "\n````text\n```\n[Example](missing)\n````\n[Missing](/not-present/)\n",
         "\n````text\n```\n[Example](missing)\n````\n[Private](https://localhost/status)\n",
+        "\n`[Example](missing)` [Missing](/not-present/)\n",
     ] {
         fs::write(&index, format!("{original}{addition}")).unwrap();
         assert!(site::validate_site(&copy).is_err());
     }
-    for addition in ["\n\\[a\\](a)\n", "\n\\\\\\[a](a)\n", "\n[a\\](a)\n"] {
+    for addition in [
+        "\n\\[a\\](a)\n",
+        "\n\\\\\\[a](a)\n",
+        "\n[a\\](a)\n",
+        "\n`[Example](missing)`\n",
+    ] {
         fs::write(&index, format!("{original}{addition}")).unwrap();
         site::validate_site(&copy).unwrap();
     }

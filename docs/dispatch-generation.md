@@ -85,9 +85,10 @@ Keep the internal drafting and verification process out of the introduction.
 - Use **SafeYOLO** in visible wording. Keep the CLI name `safeyolo` and preserve
   command examples, paths, and link destinations.
 - Lead the `evidence` array with the public source that best supports the item.
-  The title links to that source. Additional source links appear beside the
-  body text. The introduction credits Relay for the edition. An item adds an
-  attribution line when it has a distinct credit, such as a Lens finding.
+  The title links to that source. Additional source links appear on a
+  `*Sources: ...*` line below the body blocks. The introduction credits Relay
+  for the edition. An item adds an attribution line when it has a distinct
+  credit, such as a Lens finding.
 - Preview both `/dispatch/` and the individual edition at phone and desktop
   widths. Readers should see the latest full editions first on `/dispatch/`.
   Check that item titles are clearly larger than body text, that they go to
@@ -112,30 +113,52 @@ Sections are:
 
 1. `shipped` — every item has a theme, and related items render together rather
    than as a flat pull-request list;
-2. `lens_caught` — every item is an independent Lens review finding with a
-   bounded snippet, mechanism explanation, lesson, and public evidence;
+2. `lens_caught` — every item is an independent Lens review finding with at
+   least one code block in `body`, a mechanism explanation, a `lesson`, and
+   public evidence;
 3. `worth_knowing` — optional reusable tactics, platform surprises, or
    architecture lessons; and
 4. `factory_pulse` — optional evidence-backed quantitative context, not a KPI
    quota.
 
 Every item requires Relay-authored `title` and `body`, a precise `attribution`,
-and at least one public evidence link. Attribution distinguishes independent
-Lens review, Forge implementation discovery, a pre-existing bug exposed by
-testing, infrastructure/environment behavior, a factory-process observation,
-and Relay synthesis. The renderer escapes editorial text as plain Markdown;
-only validated evidence records become links and only a dedicated snippet
-becomes a code fence. Liquid template expressions remain literal in the Jekyll
-site. Pipes remain literal in prose and fenced snippets.
+and at least one public evidence link. `body` is a non-empty array of ordered
+blocks so items can use real structure instead of single-paragraph walls of
+text:
 
-Use this shape for a short item. Add `definitions` only if a SafeYOLO term
-needs an explanation.
+- a string for a paragraph;
+- `{"bullets": ["...", "..."]}` for a bullet list; and
+- `{"language": "...", "code": "..."}` for a fenced code block (allowed in any
+  section, and required at least once in `lens_caught`).
+
+Authored prose fields (paragraphs, bullets, titles, themes, definitions,
+lessons, and topic text; not evidence link labels) support safe inline
+`` `code` ``, `**bold**`, and `*italic*`. All other Markdown and HTML syntax
+stays escaped, authored URLs are rejected so only validated `evidence` records
+become links, Liquid template expressions remain literal in the Jekyll site,
+and pipes remain literal in prose and fenced snippets. Additional evidence
+links render cleanly on a `*Sources: ...*` line below the body blocks.
+
+Attribution distinguishes independent Lens review, Forge implementation
+discovery, a pre-existing bug exposed by testing, infrastructure/environment
+behavior, a factory-process observation, and Relay synthesis.
+
+Use this shape for an item. Add `definitions` only if a SafeYOLO term needs an
+explanation.
 
 ```json
 {
   "theme": "Gateway access",
   "title": "Choose credentials for each endpoint",
-  "body": "The gateway identifies the endpoint before it chooses a credential.",
+  "body": [
+    "The gateway identifies the endpoint before it chooses a credential.",
+    {
+      "bullets": [
+        "**Endpoint key:** scheme, hostname, and port.",
+        "**No-credential requests:** accepted even without an `Authorization` header."
+      ]
+    }
+  ],
   "attribution": "relay_synthesis",
   "evidence": [
     {

@@ -133,15 +133,58 @@ def _expected_generated(site_root: Path) -> dict[Path, str]:
     return {relative: value[1] for relative, value in expected.items()}
 
 
+def _mask_inline_code(line: str) -> str:
+    masked: list[str] = []
+    index = 0
+    length = len(line)
+    while index < length:
+        if line[index] == "\\" and index + 1 < length:
+            masked.append(line[index : index + 2])
+            index += 2
+            continue
+        if line[index] == "`":
+            run = 0
+            while index + run < length and line[index + run] == "`":
+                run += 1
+            search = index + run
+            closing = None
+            while search < length:
+                if line[search] == "`":
+                    close_run = 0
+                    while search + close_run < length and line[search + close_run] == "`":
+                        close_run += 1
+                    if close_run == run:
+                        closing = search + close_run
+                        break
+                    search += close_run
+                else:
+                    search += 1
+            if closing is not None:
+                masked.append(" " * (closing - index))
+                index = closing
+                continue
+            masked.append("`" * run)
+            index += run
+            continue
+        masked.append(line[index])
+        index += 1
+    return "".join(masked)
+
+
 def _without_fenced_code(content: str) -> str:
     kept: list[str] = []
-    fenced = False
+    fence: int | None = None
     for line in content.splitlines():
-        if line.lstrip().startswith("```"):
-            fenced = not fenced
+        trimmed = line.lstrip()
+        ticks = len(trimmed) - len(trimmed.lstrip("`"))
+        if fence is not None:
+            if ticks >= fence and not trimmed[ticks:].strip():
+                fence = None
             continue
-        if not fenced:
-            kept.append(line)
+        if ticks >= 3:
+            fence = ticks
+            continue
+        kept.append(_mask_inline_code(line))
     return "\n".join(kept)
 
 
