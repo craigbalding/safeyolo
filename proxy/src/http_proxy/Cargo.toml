@@ -15,6 +15,7 @@ safeyolo-audit-log.workspace = true
 unicode-normalization.workspace = true
 safeyolo-admin-api.workspace = true
 libc.workspace = true
+num-bigint.workspace = true
 safeyolo-proxy-runtime.workspace = true
 base64.workspace = true
 bytes.workspace = true

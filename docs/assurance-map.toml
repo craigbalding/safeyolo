@@ -651,7 +651,7 @@ symbols = [
   "proxy/src/admin_api/services.rs::persist",
   "proxy/src/services.rs::GatewaySnapshot::provider_for_host",
   "proxy/src/services.rs::GatewaySnapshot::configured_agent_id",
-  "proxy/src/provider_stream.rs::open",
+  "proxy/src/http_proxy/provider_stream.rs::open",
   "proxy/src/host_runs.rs::observe",
   "proxy/src/host_platform.rs::runsc_command",
   "proxy/src/host_platform.rs::macos_guest_command",
