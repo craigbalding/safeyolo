@@ -1937,6 +1937,12 @@ pub(crate) fn resolve_as(
     Ok(Some((status, view)))
 }
 
+// HTTP consumes these operations without exposing the other approval helpers.
+pub use delegation::notify as notify_delegation;
+pub use route_challenge::{
+    assessment as assess_route, grant as route_grant, observe as observe_route,
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2029,9 +2035,3 @@ mod tests {
         assert_eq!(guard.approval_binding(&credential), binding);
     }
 }
-
-// HTTP consumes these operations without exposing the other approval helpers.
-pub use delegation::notify as notify_delegation;
-pub use route_challenge::{
-    assessment as assess_route, grant as route_grant, observe as observe_route,
-};
