@@ -169,6 +169,9 @@ mod request_headers;
 pub mod request_logger;
 #[doc(hidden)]
 pub mod request_trace;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../tests/support/runsc_cmdline.rs"]
+mod runsc_cmdline;
 mod security_indicators;
 #[cfg(test)]
 mod service_catalog_tests;
@@ -795,6 +798,10 @@ impl Runtime {
         )
     }
 
+    #[expect(
+        clippy::result_unit_err,
+        reason = "Keep the existing public activation API's success-or-failure result."
+    )]
     pub fn activate_credential_snapshot(
         &self,
         phase: credentials::ActivationPhase,

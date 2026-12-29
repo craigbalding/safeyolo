@@ -17,6 +17,10 @@ use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Val
 /// under `[hosts]`) keep their compact single-line form when the updated value
 /// is still a flat scalar/array object.
 /// Use the document's integer context and restore its markers before saving.
+#[expect(
+    clippy::result_unit_err,
+    reason = "Keep the existing public merge API's success-or-failure result."
+)]
 pub fn merge_json_into_document(
     document: &mut DocumentMut,
     value: &Value,
@@ -430,10 +434,10 @@ fn merge_json_into_inline_table(
     }
     let existing: Vec<String> = table.iter().map(|(key, _)| key.to_owned()).collect();
     for key in existing {
-        if let Some(value) = object.get(&key) {
-            if let Some(old) = table.get_mut(&key) {
-                update_toml_value(old, value, context)?;
-            }
+        if let Some(value) = object.get(&key)
+            && let Some(old) = table.get_mut(&key)
+        {
+            update_toml_value(old, value, context)?;
         }
     }
     for (key, value) in object {

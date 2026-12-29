@@ -124,7 +124,7 @@ pub(crate) async fn serve(
         .map_err(|_| admin_api::Error::RegistryUnavailable)?
         .clone();
     if !admin_api::authenticate(request.headers(), token)? {
-        return Ok(admin_api::unauthorized(&runtime.audit, "host", ROUTE)?);
+        return admin_api::unauthorized(&runtime.audit, "host", ROUTE);
     }
     if request.method() != hyper::Method::POST
         || request

@@ -479,6 +479,29 @@ fn resolve_credential_guard_block(
         .unwrap_or(default)
 }
 
+pub fn validate_hostname(host: &str) -> Result<(), Error> {
+    let encoded = crate::host_names::encode_idna2003_cow(host)?;
+    crate::host_names::decode_idna2003_cow(encoded.as_bytes())?;
+    let labels = encoded.strip_suffix('.').unwrap_or(&encoded);
+    let dns = labels.split('.').all(|label| {
+        (1..=63).contains(&label.len())
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    });
+    let ip = encoded.parse::<std::net::IpAddr>().is_ok()
+        || encoded.split_once('%').is_some_and(|(address, scope)| {
+            !scope.is_empty()
+                && !scope.contains('%')
+                && address.parse::<std::net::Ipv6Addr>().is_ok()
+        });
+    if encoded.len() <= 255 && (dns || ip) {
+        Ok(())
+    } else {
+        Err("invalid request hostname".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -730,28 +753,5 @@ mod tests {
             Some("1"),
             Some("false")
         ));
-    }
-}
-
-pub fn validate_hostname(host: &str) -> Result<(), Error> {
-    let encoded = crate::host_names::encode_idna2003_cow(host)?;
-    crate::host_names::decode_idna2003_cow(encoded.as_bytes())?;
-    let labels = encoded.strip_suffix('.').unwrap_or(&encoded);
-    let dns = labels.split('.').all(|label| {
-        (1..=63).contains(&label.len())
-            && label
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-    });
-    let ip = encoded.parse::<std::net::IpAddr>().is_ok()
-        || encoded.split_once('%').is_some_and(|(address, scope)| {
-            !scope.is_empty()
-                && !scope.contains('%')
-                && address.parse::<std::net::Ipv6Addr>().is_ok()
-        });
-    if encoded.len() <= 255 && (dns || ip) {
-        Ok(())
-    } else {
-        Err("invalid request hostname".into())
     }
 }

@@ -26,6 +26,9 @@ mod offline;
 #[allow(dead_code)]
 #[path = "support/owned_run.rs"]
 mod owned_run;
+#[cfg(target_os = "linux")]
+#[path = "support/runsc_cmdline.rs"]
+mod runsc_cmdline;
 #[path = "native_nsm_logs/sandbox_runs.rs"]
 mod sandbox_runs;
 mod test_owned_endpoint;

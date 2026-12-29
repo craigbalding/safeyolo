@@ -242,15 +242,14 @@ fn is_skippable_non_operator_line(line: &str) -> bool {
             return false;
         }
     }
-    if let Some(run) = &details.sandbox_run {
-        if !non_empty_trimmed(&run.agent)
+    if let Some(run) = &details.sandbox_run
+        && (!non_empty_trimmed(&run.agent)
             || !non_empty_trimmed(&run.agent_id)
             || env.agent.as_deref() != Some(run.agent.as_ref())
             || run.run_id.len() != 32
-            || !run.run_id.bytes().all(|b| b.is_ascii_hexdigit())
-        {
-            return false;
-        }
+            || !run.run_id.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return false;
     }
     if details.response_progress.as_ref().is_some_and(|progress| {
         !progress.valid_for_flow(

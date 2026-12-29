@@ -17,6 +17,8 @@ mod fixture;
 mod incidents;
 #[path = "support/operator_pty.rs"]
 mod operator_pty;
+#[path = "support/runsc_cmdline.rs"]
+mod runsc_cmdline;
 mod test_owned_endpoint;
 use fixture::{Fixture, HELPER_ID, WORKER_ID};
 const PEER_ID: &str = "ag-33333333333333333333333333333333";

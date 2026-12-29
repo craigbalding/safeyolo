@@ -18,6 +18,9 @@ use tokio::{
 #[cfg(target_os = "linux")]
 #[path = "support/controlled_runs.rs"]
 mod controlled_runs;
+#[cfg(target_os = "linux")]
+#[path = "support/runsc_cmdline.rs"]
+mod runsc_cmdline;
 
 const ALICE: &str = "ag-11111111111111111111111111111111";
 const BOB: &str = "ag-22222222222222222222222222222222";

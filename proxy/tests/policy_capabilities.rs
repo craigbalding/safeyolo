@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use std::{fs, process::Command};
 #[path = "support/controlled_runs.rs"]
 mod controlled_runs;
+#[path = "support/runsc_cmdline.rs"]
+mod runsc_cmdline;
 #[allow(dead_code)]
 #[path = "support/shared_approvals.rs"]
 mod shared_approval_fixture;

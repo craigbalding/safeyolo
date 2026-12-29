@@ -23,6 +23,8 @@ const HOST_ID: &str = "sy-22222222222222222222222222222222";
 #[path = "support/owned_run.rs"]
 #[allow(dead_code)]
 mod owned_run;
+#[path = "support/runsc_cmdline.rs"]
+mod runsc_cmdline;
 
 #[tokio::test]
 async fn installed_command_centre_keeps_host_identity_and_serves_client_shapes() {
