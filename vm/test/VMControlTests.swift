@@ -59,7 +59,7 @@ struct VMControlTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let path = folder.appendingPathComponent("c.sock").path
         let ledger = RelayLedger()
-        let runtime = VMRuntimeStatus()
+        let runtime = VMRuntimeStatus(cpus: 8)
         runtime.refreshed(state: "running")
         let proxy = try SocketRelayLoop(kind: "proxy", ledger: ledger)
         let shell = try SocketRelayLoop(kind: "shell", ledger: ledger)
@@ -160,6 +160,7 @@ struct VMControlTests {
         let final = try request(path, ["operation": "status"])
         precondition(final["active"] as? Int == 0 && final["relay_fd_count"] as? Int == 0)
         precondition((final["vm"] as? [String: Any])?["state"] as? String == "running")
+        precondition((final["vm"] as? [String: Any])?["cpus"] as? Int == 8)
         proxy.stop(); shell.stop(); control.stop()
         wait("relay threads stop") { proxy.isStopped && shell.isStopped }
         wait("control listener removed") { !FileManager.default.fileExists(atPath: path) }

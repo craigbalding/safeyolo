@@ -1436,3 +1436,13 @@ async fn failed_vz_start_preserves_the_startup_and_launch_owner_errors() {
         assert!(!error.contains("cleanup succeeded"));
     }
 }
+
+#[test]
+fn vz_cpus_uses_configured_positive_value_or_default() {
+    assert_eq!(vz_cpus(&serde_json::json!({})), 4);
+    assert_eq!(vz_cpus(&serde_json::json!({"cpus": 0})), 4);
+    assert_eq!(vz_cpus(&serde_json::json!({"cpus": -2})), 4);
+    assert_eq!(vz_cpus(&serde_json::json!({"cpus": "8"})), 4);
+    assert_eq!(vz_cpus(&serde_json::json!({"cpus": 1})), 1);
+    assert_eq!(vz_cpus(&serde_json::json!({"cpus": 10})), 10);
+}

@@ -8,7 +8,7 @@ class VMRunner: NSObject, VZVirtualMachineDelegate {
     private let queue: DispatchQueue
     private var observation: NSKeyValueObservation?
     private var hasExited = false
-    let runtimeStatus = VMRuntimeStatus()
+    let runtimeStatus: VMRuntimeStatus
     var beforeExit: (() -> Void)?
 
     func refreshRuntimeStatus() {
@@ -55,8 +55,9 @@ class VMRunner: NSObject, VZVirtualMachineDelegate {
     private let snapshotLock = NSLock()
     private var snapshotInProgress = false
 
-    init(vm: VZVirtualMachine, queue: DispatchQueue? = nil) {
+    init(vm: VZVirtualMachine, cpus: Int, queue: DispatchQueue? = nil) {
         self.vm = vm
+        self.runtimeStatus = VMRuntimeStatus(cpus: cpus)
         self.queue = queue ?? DispatchQueue(label: "com.safeyolo.vm.runner", qos: .userInteractive)
         super.init()
         self.queue.async { [self] in vm.delegate = self }

@@ -107,6 +107,13 @@
         ],
         [
           [
+            "--cpus"
+          ],
+          "COUNT",
+          "Set the macOS VZ sandbox vCPU count for the next start."
+        ],
+        [
+          [
             "--memory"
           ],
           "MIB",
@@ -351,6 +358,13 @@
           ],
           "NAME",
           "Omit the agent name to change the host’s tmux session."
+        ],
+        [
+          [
+            "--cpus"
+          ],
+          "COUNT",
+          "Set the macOS VZ sandbox vCPU count for the next start."
         ],
         [
           [
@@ -857,6 +871,13 @@
         ],
         [
           [
+            "--cpus"
+          ],
+          "COUNT",
+          "Set the macOS VZ sandbox vCPU count for the next start."
+        ],
+        [
+          [
             "--memory"
           ],
           "MIB",
@@ -959,6 +980,13 @@
             "required": false,
             "repeatable": true
           }
+        ],
+        [
+          [
+            "--cpus"
+          ],
+          "COUNT",
+          "Set the macOS VZ sandbox vCPU count for the next start."
         ],
         [
           [
@@ -10443,12 +10471,13 @@
       "removed": "{name} removed; private home {home_state}.",
       "config": "{name} - saved settings",
       "defaults": "Host launcher defaults",
+      "cpus_saved": "{name}: CPUs saved as {cpus} for the next macOS VZ sandbox start.",
       "memory_saved": "{name}: memory saved as {memory} MiB for the next sandbox start.",
       "mount_saved": "{name}: mount saved for the next sandbox start.",
       "mounted": "Mounted {path} {access} at {guest_path} in {name}.",
       "unmounted": "Unmounted {guest_path} from {name}.",
       "setting_saved": "{name}: {setting} saved as {value} for the next sandbox start.",
-      "settings": "{name} - saved settings\n  Project: {workspace}\n  Harness: {harness}\n  Memory: {memory} MiB\n  Extra mounts: {mounts}",
+      "settings": "{name} - saved settings\n  Project: {workspace}\n  Harness: {harness}\n  CPUs: {cpus}\n  Memory: {memory} MiB\n  Extra mounts: {mounts}",
       "not_found": "No agent named {name}. List agents: {command} agent list",
       "invalid_name": "Invalid agent name: {name}.\nUse 1-63 lowercase letters, digits or hyphens; start and end with a letter or digit."
     },
@@ -11978,6 +12007,7 @@
     "coding_agents": "Count of currently observed running coding agents.",
     "command": "Shortest executable/instance command that resolves to the selected configuration.",
     "count": "Actual current canonical request count.",
+    "cpus": "Selected saved vCPU count for the next macOS VZ sandbox start, or the default 4.",
     "credential": "Selected compatible stored subscription name.",
     "default": "The actual offered default key/value, or its compiled display marker where the selected prompt requires one.",
     "digest": "Full lowercase SHA-256 from the observed public certificate DER.",

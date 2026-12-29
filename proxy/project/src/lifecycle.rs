@@ -116,6 +116,7 @@ pub fn pending_restart(runtime: &Value, configured: &Value) -> bool {
     }
     [
         "folder",
+        "cpus",
         "memory_mb",
         "mounts",
         "launcher",
@@ -145,6 +146,17 @@ pub fn readiness(runtime: &Value, authentication: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_changed_cpu_request_requires_restart_of_a_running_agent() {
+        let configured = json!({"cpus":8});
+        let mut runtime = json!({"runtime_state":"running","launch_configuration":configured});
+        assert!(!pending_restart(&runtime, &configured));
+        let changed = json!({"cpus":10});
+        assert!(pending_restart(&runtime, &changed));
+        runtime["runtime_state"] = json!("stopped");
+        assert!(!pending_restart(&runtime, &changed));
+    }
 
     #[test]
     fn fresh_identity_confirmation_does_not_make_an_unchanged_factory_need_restart() {

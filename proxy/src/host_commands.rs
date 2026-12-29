@@ -1440,6 +1440,7 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
                 }
                 let key = match option.as_str() {
                     "--folder" | "--workspace" => "folder",
+                    "--cpus" => "cpus",
                     "--memory" => "memory_mb",
                     "--kfence-sample-interval-ms" => "kfence_sample_interval_ms",
                     "--vmcore" => "vmcore",
@@ -1780,6 +1781,7 @@ mod tests {
             launcher: None,
             host_script: None,
             authentication: None,
+            cpus: None,
             memory_mb: None,
             kfence_sample_interval_ms: None,
             vmcore: false,

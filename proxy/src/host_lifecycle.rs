@@ -1493,10 +1493,15 @@ async fn runtime_observation(
         .flatten()
         .filter(|context| context["generation"] == sandbox["run_id"])
         .map_or(Value::Null, |context| {
-            json!({
+            let mut effective = json!({
                 "workspace":context["workspace"], "memory_mb":context["memory_mb"],
                 "extra_shares":if effective_mounts.is_null() {context["extra_shares"].clone()} else {effective_mounts.clone()}
-            })
+            });
+            if cfg!(target_os = "macos") {
+                // The VM helper applies the framework's CPU maximum.
+                effective["cpus"] = sandbox["backend"]["vm"]["cpus"].clone();
+            }
+            effective
         })
     };
     let ready = sandbox["exec"] == true;
@@ -1706,7 +1711,7 @@ async fn runtime_observation(
         "proxy_attachment":proxy_attachment,"traffic":{"state":"unknown","source":"proxy traffic telemetry"},
         "effective_configuration":effective_configuration,
         "live_mounts":live_mounts,"live_mounts_source":"current-run receipts and observed file-server availability; partial states require retry or explicit stop/start",
-        "next_start_configuration":{"workspace":agent.folder,"memory_mb":agent.memory_mb.unwrap_or(4096),"mounts":agent.mounts},
+        "next_start_configuration":{"workspace":agent.folder,"cpus":agent.cpus.unwrap_or(crate::host_agents::DEFAULT_CPUS),"memory_mb":agent.memory_mb.unwrap_or(4096),"mounts":agent.mounts},
         "terminal_state":if attachable {"running"} else {"absent"},
         "agent_state":state,"launcher":launcher,"attachable":attachable,
         "launch_id":launch_id,"exit_code":exit_code,"error":error,
@@ -1730,7 +1735,7 @@ pub async fn operate(operation: &str, agent_id: Option<&str>) -> Result<Value, E
             };
             row["host_script"] = json!(agent.host_script);
             if row["next_start_configuration"].is_null() {
-                row["next_start_configuration"] = json!({"workspace":agent.folder,"memory_mb":agent.memory_mb.unwrap_or(4096),"mounts":agent.mounts});
+                row["next_start_configuration"] = json!({"workspace":agent.folder,"cpus":agent.cpus.unwrap_or(crate::host_agents::DEFAULT_CPUS),"memory_mb":agent.memory_mb.unwrap_or(4096),"mounts":agent.mounts});
             }
             observed.push(row);
         }
@@ -3436,6 +3441,43 @@ async fn stop_launcher(agent: &Agent, source: PolicySource<'_>) -> Result<(), Er
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn effective_cpus_use_the_helper_count_instead_of_the_saved_request() {
+        let temp = tempfile::tempdir().unwrap();
+        crate::host_platform::in_instance(temp.path().to_owned(), async {
+            let agent = crate::host_agents::configure(
+                "marker",
+                &[
+                    ("cpus".into(), "1024".into()),
+                    ("folder".into(), temp.path().to_string_lossy().into_owned()),
+                ],
+                true,
+                None,
+            )
+            .await
+            .unwrap();
+            write_json(
+                &agent_dir(&agent.name).join("config-share/host-launch-context.json"),
+                &json!({"generation":"cpu-run","cpus":1024,"memory_mb":4096}),
+            )
+            .unwrap();
+            for cpus in [json!(8), Value::Null] {
+                let observed = runtime_observation(
+                    &agent,
+                    json!({"runtime_state":"running","run_id":"cpu-run","exec":false,
+                        "backend":{"vm":{"cpus":cpus}}}),
+                    &Err("offline test".into()),
+                )
+                .await
+                .unwrap();
+                assert_eq!(observed["effective_configuration"]["cpus"], cpus);
+                assert_eq!(observed["next_start_configuration"]["cpus"], 1024);
+            }
+        })
+        .await;
+    }
 
     #[tokio::test]
     async fn inventory_observes_current_receipts_and_isolates_a_broken_agent() {

@@ -2221,6 +2221,7 @@ fn spawn_vz(
     if !job {
         cmdline = cmdline.replacen(" quiet", " loglevel=5 printk.time=1", 1);
     }
+    let cpus = vz_cpus(&launch_context).to_string();
     command.arg("run").args([
         "--kernel",
         kernel.to_str().unwrap_or_default(),
@@ -2229,7 +2230,7 @@ fn spawn_vz(
         "--rootfs",
         rootfs.to_str().unwrap_or_default(),
         "--cpus",
-        "4",
+        &cpus,
         "--memory",
         &memory_mb.to_string(),
         "--share",
@@ -2604,6 +2605,15 @@ pub(crate) async fn start_sandbox(
     _ephemeral: bool,
 ) -> io::Result<()> {
     Err(unavailable())
+}
+
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+pub(crate) fn vz_cpus(launch_context: &serde_json::Value) -> u64 {
+    launch_context
+        .get("cpus")
+        .and_then(serde_json::Value::as_u64)
+        .filter(|&count| count > 0)
+        .unwrap_or(crate::host_agents::DEFAULT_CPUS as u64)
 }
 
 #[cfg(all(test, target_os = "linux"))]
