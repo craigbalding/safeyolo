@@ -11,6 +11,8 @@ use std::{
 
 #[path = "support/controlled_runs.rs"]
 mod controlled_runs;
+#[path = "support/runsc_cmdline.rs"]
+mod runsc_cmdline;
 #[allow(dead_code)]
 #[path = "support/owned_run.rs"]
 mod owned_run;

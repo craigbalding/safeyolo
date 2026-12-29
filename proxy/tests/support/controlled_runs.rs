@@ -14,8 +14,7 @@ impl Drop for Backend {
     }
 }
 
-#[path = "runsc_cmdline.rs"]
-mod runsc_cmdline;
+use crate::runsc_cmdline;
 
 pub fn agent_run(root: &Path, name: &str, agent_id: &str, generation: &str) -> Backend {
     // A shim dispatches by argv[0]. Resolve its selected interpreter before

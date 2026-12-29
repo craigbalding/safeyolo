@@ -10,8 +10,7 @@ use std::{
 
 use serde_json::json;
 
-#[path = "runsc_cmdline.rs"]
-mod runsc_cmdline;
+use crate::runsc_cmdline;
 
 /// Supply controlled commands through the same complete, checked package
 /// layout as production, including a native executable for the version probe.

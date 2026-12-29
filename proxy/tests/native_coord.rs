@@ -21,6 +21,9 @@ mod controlled_runs;
 #[allow(dead_code)]
 #[path = "support/owned_run.rs"]
 mod owned_run;
+#[cfg(target_os = "linux")]
+#[path = "support/runsc_cmdline.rs"]
+mod runsc_cmdline;
 
 #[path = "native_coord/attestations.rs"]
 mod attestations;

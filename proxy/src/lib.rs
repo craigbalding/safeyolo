@@ -173,6 +173,9 @@ mod security_indicators;
 #[cfg(test)]
 mod service_catalog_tests;
 pub mod services;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../tests/support/runsc_cmdline.rs"]
+mod runsc_cmdline;
 pub mod signals;
 pub use safeyolo_coord_client::ssh_proxy;
 pub mod startup_timings;
