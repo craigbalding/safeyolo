@@ -98,6 +98,7 @@ fn valid_options_parse_for_their_own_actions() {
         "guest kernel-assets --snapshot-metadata guest.json",
         "guest kernel-assets --image-sha256 digest",
         "agent config work --memory=256",
+        "agent config work --cpus=8",
         "agent publish work --port 8080 --audience local --ttl 30m",
         "agent watch work --since 1 --max-text 100 --plain",
         "coord mattermost run --once",

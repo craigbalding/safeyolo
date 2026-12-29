@@ -116,6 +116,7 @@ pub fn pending_restart(runtime: &Value, configured: &Value) -> bool {
     }
     [
         "folder",
+        "cpus",
         "memory_mb",
         "mounts",
         "launcher",

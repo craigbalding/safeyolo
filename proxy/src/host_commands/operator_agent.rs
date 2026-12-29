@@ -68,6 +68,7 @@ impl<'a> Inputs<'a> {
         for (flag, value) in &self.options {
             let key = match *flag {
                 "--folder" => "folder",
+                "--cpus" => "cpus",
                 "--memory" => "memory_mb",
                 "--launcher" => "launcher",
                 "--host-script" => "host_script",
@@ -258,7 +259,22 @@ pub(super) async fn config(args: &[String]) -> Result<i32, Error> {
     }
     if edit {
         for (key, value) in &settings {
-            if key == "memory_mb" {
+            if key == "cpus" {
+                println!(
+                    "{}",
+                    cli_spec::template(
+                        "agent",
+                        "cpus_saved",
+                        &[
+                            ("name", name),
+                            (
+                                "cpus",
+                                &saved.cpus.unwrap_or(host_agents::DEFAULT_CPUS).to_string()
+                            )
+                        ]
+                    )
+                );
+            } else if key == "memory_mb" {
                 println!(
                     "{}",
                     cli_spec::template(
@@ -320,6 +336,10 @@ pub(super) async fn config(args: &[String]) -> Result<i32, Error> {
                 ("name", name),
                 ("workspace", &workspace),
                 ("harness", harness),
+                (
+                    "cpus",
+                    &saved.cpus.unwrap_or(host_agents::DEFAULT_CPUS).to_string()
+                ),
                 ("memory", &saved.memory_mb.unwrap_or(4096).to_string()),
                 ("mounts", &mounts)
             ]

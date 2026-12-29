@@ -18,6 +18,9 @@ pub(crate) fn consequence(field: &str) -> Option<&'static str> {
         "mounts" => {
             "These host directories become the selected guest paths with their declared read-only or writable access on the next sandbox start. Either mode discloses readable content; writable mounts permit changes. Target-accessible credentials, other worker homes and nested instances can extend reach."
         }
+        "cpus" => {
+            "This changes the macOS VZ sandbox vCPU allocation on its next start (clamped to the host Virtualization.framework maximum). It does not resize a running sandbox or change Linux gVisor CPU limits."
+        }
         "memory_mb" => {
             "This changes the sandbox memory allocation on its next start. It does not resize a running sandbox or establish task readiness."
         }

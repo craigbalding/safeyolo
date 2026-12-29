@@ -193,14 +193,14 @@ exchanges and live traffic retain the same target association. Existing
 capture and ownership rules still apply. Old stored rows leave new metadata
 unknown. A parent's requested endpoint is not an observed origin socket peer.
 
-## Workspace and memory
+## Workspace, CPUs and memory
 
-An agent's saved `folder` is exposed as `/workspace`. `memory_mb` defaults to 4096 MiB in the host. Extra `mounts` retain their specified access;
+An agent's saved `folder` is exposed as `/workspace`. `cpus` defaults to 4 vCPUs on macOS VZ (clamped to the host's Virtualization.framework maximum) and `memory_mb` defaults to 4096 MiB in the host. Extra `mounts` retain their specified access;
 `HOST:GUEST:ro` is read-only. Choose owned workspaces and review trusted host
 scripts before executing them.
 
 ```sh
-safeyolo agent configure work --workspace "$HOME/new-project" --memory 2048
+safeyolo agent configure work --workspace "$HOME/new-project" --cpus 8 --memory 2048
 safeyolo agent configure work --mount "$HOME/reference:/reference:ro"
 safeyolo agent stop work
 safeyolo agent start work

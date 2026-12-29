@@ -12,12 +12,15 @@ use toml_edit::{DocumentMut, Item, value};
 
 use crate::Error;
 
+pub(crate) const DEFAULT_CPUS: i64 = 4;
+
 pub(crate) const CONFIGURATION_FIELDS: &[&str] = &[
     "agent_id",
     "folder",
     "launcher",
     "host_script",
     "authentication",
+    "cpus",
     "memory_mb",
     "kfence_sample_interval_ms",
     "vmcore",
@@ -43,6 +46,7 @@ pub struct Agent {
     pub(crate) launcher: Option<String>,
     pub(crate) host_script: Option<String>,
     pub(crate) authentication: Option<String>,
+    pub(crate) cpus: Option<i64>,
     pub(crate) memory_mb: Option<i64>,
     pub(crate) kfence_sample_interval_ms: Option<i64>,
     #[serde(default)]
@@ -82,6 +86,9 @@ impl Agent {
     }
 
     fn validate_configuration(&self) -> Result<(), Error> {
+        if self.cpus.is_some_and(|value| value <= 0) {
+            return Err("agent cpus must be a positive integer".into());
+        }
         if self.memory_mb.is_some_and(|value| value <= 0) {
             return Err("agent memory_mb must be a positive integer".into());
         }
@@ -139,6 +146,12 @@ impl Agent {
             }
         }
         if table
+            .get("cpus")
+            .is_some_and(|item| item.as_integer().is_none())
+        {
+            return Err("agent cpus must be a positive integer".into());
+        }
+        if table
             .get("memory_mb")
             .is_some_and(|item| item.as_integer().is_none())
         {
@@ -192,6 +205,7 @@ impl Agent {
             launcher: string("launcher"),
             host_script: string("host_script"),
             authentication: string("authentication"),
+            cpus: integer("cpus"),
             memory_mb: integer("memory_mb"),
             kfence_sample_interval_ms: integer("kfence_sample_interval_ms"),
             vmcore,
@@ -735,12 +749,12 @@ pub(crate) async fn configure_with_host_state(
                 .to_string_lossy()
                 .as_ref(),
             ),
-            "memory_mb" | "vmcore_memory_mb" => {
-                let memory: i64 = text.parse()?;
-                if memory <= 0 {
+            "cpus" | "memory_mb" | "vmcore_memory_mb" => {
+                let value_int: i64 = text.parse()?;
+                if value_int <= 0 {
                     return Err(format!("agent {key} must be positive").into());
                 }
-                value(memory)
+                value(value_int)
             }
             "dangerously_allow_unowned" | "nested_docker" | "vmcore" => {
                 value(text.parse::<bool>()?)
@@ -1303,6 +1317,10 @@ mod tests {
     fn active_and_saved_metadata_use_the_same_configuration_constraints() {
         for setting in [
             "",
+            "cpus=8",
+            "cpus=0",
+            "cpus='8'",
+            "cpus=2026-01-01",
             "memory_mb=512",
             "memory_mb=0",
             "memory_mb='512'",
@@ -1458,5 +1476,23 @@ mod tests {
             }
             assert!(list().unwrap().is_empty());
         });
+    }
+
+    #[test]
+    fn agent_cpus_must_be_positive_integer() {
+        for (authored, expected) in [("", None), ("cpus=1", Some(1)), ("cpus=8", Some(8))] {
+            let document =
+                DocumentMut::from_str(&format!("[agents.work]\nagent_id='ag-work'\n{authored}\n"))
+                    .unwrap();
+            let agent = Agent::from_item("work".into(), &document["agents"]["work"]).unwrap();
+            assert_eq!(agent.cpus, expected);
+        }
+        for authored in ["0", "-1", "'8'", "true", "[]"] {
+            let document = DocumentMut::from_str(&format!(
+                "[agents.work]\nagent_id='ag-work'\ncpus={authored}\n"
+            ))
+            .unwrap();
+            assert!(Agent::from_item("work".into(), &document["agents"]["work"]).is_err());
+        }
     }
 }

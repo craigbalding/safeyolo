@@ -155,6 +155,9 @@ pub(crate) fn validate_sandbox(
         ),
         agent.dangerously_allow_unowned,
     )?;
+    if agent.cpus.unwrap_or(crate::host_agents::DEFAULT_CPUS) <= 0 {
+        return Err("agent cpus must be positive".into());
+    }
     if agent.memory_mb.unwrap_or(4096) <= 0 {
         return Err("agent memory_mb must be positive".into());
     }
@@ -373,7 +376,7 @@ pub(crate) async fn stage_with_policy(
     }
     let previous = crate::guest_commands::read_state(&share.join("host-launch-context.json"))?
         .unwrap_or(Value::Null);
-    let mut context = json!({"generation":run_id,"agent_id":agent.id,"ip":ip,"workspace":workspace,"memory_mb":agent.memory_mb.unwrap_or(4096),
+    let mut context = json!({"generation":run_id,"agent_id":agent.id,"ip":ip,"workspace":workspace,"cpus":agent.cpus.unwrap_or(crate::host_agents::DEFAULT_CPUS),"memory_mb":agent.memory_mb.unwrap_or(4096),
         "kfence_sample_interval_ms":agent.kfence_sample_interval_ms,
         "guest_inputs":guest_inputs,"host_package":host_package,
         "extra_shares":shares.iter().map(|(host,guest,ro)| json!({"host_path":host,"guest_path":guest,"read_only":ro})).collect::<Vec<_>>(),
