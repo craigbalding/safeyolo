@@ -12087,6 +12087,7 @@
     "harness": "Selected shipped coding-client display name.",
     "home": "Actual traversed operator home directory in that Linux host plan.",
     "home_state": "Actual retained/deleted private-home result.",
+    "disks_state": "Actual retained/deleted block disk image result.",
     "host": "Selected accepted destination or explicitly saved TLS host.",
     "key_path": "Selected local vault random-key path under its configured data directory.",
     "kind": "Selected stored credential kind, derived from credential metadata.",
