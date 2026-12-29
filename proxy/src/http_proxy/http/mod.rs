@@ -774,6 +774,7 @@ struct AllowedRequest<'a> {
     identity: &'a ConnectionIdentity,
     request_id: &'a str,
     recording: Option<&'a flow_recording::Recording>,
+    gateway_loopback: bool,
 }
 
 fn transport_error_category(error: &Error) -> &'static str {
@@ -1126,7 +1127,11 @@ async fn open_egress_for_flow(
     if is_reserved(&destination.host) {
         return Err("reserved destination cannot egress".into());
     }
-    let parent = parent_for_destination(runtime, allowed.identity, destination);
+    let parent = if allowed.gateway_loopback {
+        None
+    } else {
+        parent_for_destination(runtime, allowed.identity, destination)
+    };
     let parent_url = parent.and(runtime.config.parent_proxy.as_deref());
     let endpoint = destination
         .selected_ip
@@ -2554,6 +2559,7 @@ async fn execute_refresh(
     let outbound = open_outbound(
         runtime,
         &AllowedRequest {
+            gateway_loopback: false,
             state: None,
             recording: None,
             tasks,
@@ -2848,6 +2854,7 @@ where
             open_egress_for_flow(
                 &runtime,
                 &AllowedRequest {
+                    gateway_loopback: false,
                     state: Some(&state),
                     recording: Some(recording.as_ref()),
                     tasks: &upgrades,
@@ -2964,7 +2971,7 @@ where
                         .then_some(crate::ignored_host_logger::SelectedDestination { host: &destination.host, port: destination.port });
                     outbound_attempted = true;
                     let Connected { stream, h1_request_form, peer, observation, network } = open_egress_for_flow(
-                        &runtime, &AllowedRequest { state: Some(&state), recording: Some(recording.as_ref()), tasks: &descendants, destination: &destination, identity: &identity, request_id: &request_id },
+                        &runtime, &AllowedRequest { gateway_loopback: false, state: Some(&state), recording: Some(recording.as_ref()), tasks: &descendants, destination: &destination, identity: &identity, request_id: &request_id },
                         true, Some(&passthrough_matcher), ignored, None, None,
                     ).await?;
                     (stream, h1_request_form, peer, observation, network)
@@ -5099,6 +5106,14 @@ where
         return Ok((blocked, "deny".into()));
     }
     let allowed = AllowedRequest {
+        // Only a selected Service Gateway route can use the configured local endpoint.
+        gateway_loopback: gateway_injected_header.is_some()
+            && destination.selected_ip.is_none()
+            && runtime.config.matches_gateway_loopback(
+                &destination.scheme,
+                &destination.host,
+                destination.port,
+            ),
         state: Some(&state),
         recording: Some(recording.as_ref()),
         tasks: &upgrades,

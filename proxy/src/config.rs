@@ -1,4 +1,8 @@
-use std::{collections::HashSet, net::IpAddr, path::PathBuf};
+use std::{
+    collections::HashSet,
+    net::{IpAddr, SocketAddr},
+    path::PathBuf,
+};
 
 use hyper::Uri;
 use serde::{Deserialize, Serialize};
@@ -179,6 +183,9 @@ pub struct Config {
     /// An empty list applies no destination filter to the shared parent.
     #[serde(default)]
     pub parent_proxy_hosts: Vec<String>,
+    /// Numeric loopback HTTP endpoints for credential-injecting Service Gateway routes.
+    #[serde(default)]
+    pub gateway_loopback_endpoints: Vec<SocketAddr>,
     /// Exact hostname selections; an empty agent list applies to all agents.
     #[serde(default)]
     pub target_ip_mappings: Vec<TargetIpMapping>,
@@ -309,7 +316,27 @@ impl Config {
         Ok(config)
     }
 
+    pub fn matches_gateway_loopback(&self, scheme: &str, host: &str, port: u16) -> bool {
+        scheme == "http"
+            && host.parse::<IpAddr>().is_ok_and(|ip| {
+                ip.is_loopback()
+                    && self
+                        .gateway_loopback_endpoints
+                        .contains(&SocketAddr::new(ip, port))
+            })
+    }
+
     pub fn validate(&self) -> Result<(), Error> {
+        if self
+            .gateway_loopback_endpoints
+            .iter()
+            .any(|endpoint| !endpoint.ip().is_loopback() || endpoint.port() == 0)
+        {
+            return Err(
+                "gateway_loopback_endpoints requires numeric loopback addresses with nonzero ports"
+                    .into(),
+            );
+        }
         if let Some(settings) = &self.native_settings {
             settings
                 .packet_capture
@@ -556,6 +583,35 @@ mod tests {
                     .unwrap_err()
                     .to_string()
                     .contains("conflict")
+            );
+        }
+    }
+
+    #[test]
+    fn gateway_loopback_only_matches_explicit_http_endpoints() {
+        let mut source = json!({
+            "listeners": [], "policy_file": "policy.toml", "readiness_file": "ready",
+            "parent_proxy": "http://parent.example:18080"
+        });
+        let default: Config = serde_json::from_value(source.clone()).unwrap();
+        assert!(!default.matches_gateway_loopback("http", "127.0.0.1", 7840));
+        source["gateway_loopback_endpoints"] = json!(["127.0.0.1:7840", "[::1]:7841"]);
+        let configured: Config = serde_json::from_value(source.clone()).unwrap();
+        configured.validate().unwrap();
+        assert!(configured.matches_gateway_loopback("http", "127.0.0.1", 7840));
+        assert!(configured.matches_gateway_loopback("http", "::1", 7841));
+        assert!(!configured.matches_gateway_loopback("https", "127.0.0.1", 7840));
+        assert!(!configured.matches_gateway_loopback("http", "127.0.0.1", 7841));
+        assert!(!configured.matches_gateway_loopback("http", "localhost", 7840));
+        for invalid in ["192.0.2.1:7840", "127.0.0.1:0"] {
+            source["gateway_loopback_endpoints"] = json!([invalid]);
+            let configured: Config = serde_json::from_value(source.clone()).unwrap();
+            assert!(
+                configured
+                    .validate()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("gateway_loopback_endpoints")
             );
         }
     }

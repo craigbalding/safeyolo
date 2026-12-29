@@ -713,6 +713,15 @@ python3 contrib/cargo-build-service.py --config /private/cargo-build.json
 Register [`contrib/cargo-build-service.yaml`](../contrib/cargo-build-service.yaml)
 as a SafeYOLO service with each worker's standing role token stored in the
 vault so the proxy injects the role's Bearer credential over loopback.
+When SafeYOLO uses a parent proxy, add the Cargo listener to the top level
+of its `config.toml` and restart the proxy:
+
+```toml
+gateway_loopback_endpoints = ["127.0.0.1:7840"]
+```
+
+This selects the local listener for HTTP requests with a credential injected
+by the Service Gateway. The parent still carries external requests.
 
 ### Worker commands and environment
 
