@@ -4,7 +4,7 @@ set -eu
 phase=$(cat /control/storage-phase)
 test "$(cat /sys/block/vdb/serial)" = research-data
 test "$(blockdev --getsize64 /dev/vdb)" = 134217728
-mkdir -p /data /wrong-filesystem /crypt
+mkdir -p /data /wrong-filesystem /crypt /workspace
 if test "$phase" = first; then
     test -z "$(blkid -s TYPE -o value /dev/vdb || true)"
     mkfs.ext4 -q -L research-data /dev/vdb
