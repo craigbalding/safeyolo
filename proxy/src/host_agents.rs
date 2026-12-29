@@ -1360,7 +1360,12 @@ mod tests {
                     .unwrap();
                 assert_eq!(result["failed_stage"], "home_preflight", "{result}");
                 assert_eq!(result["definition_removed"], false);
-                assert!(result["error"].as_str().unwrap().contains("Use --keep-home"));
+                assert!(
+                    result["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Use --keep-home")
+                );
                 assert_eq!(std::fs::read(&evidence).unwrap(), b"preserve me");
                 let agents = list().unwrap();
                 assert_eq!(agents[0].id, alice.id);

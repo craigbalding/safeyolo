@@ -3243,12 +3243,10 @@ async fn remove_agent(
         Err(error) => return Ok(retirement_failure(result, &agent, "saved_removal", error).await),
     };
     if !keep_home
-        && let Err(error) = policy
-            .agents()
-            .and_then(|agents| {
-                private_directory_removable(&home, "private home", &agents)?;
-                private_directory_removable(&disks_dir, "block disk directory", &agents)
-            })
+        && let Err(error) = policy.agents().and_then(|agents| {
+            private_directory_removable(&home, "private home", &agents)?;
+            private_directory_removable(&disks_dir, "block disk directory", &agents)
+        })
     {
         drop(policy);
         return Ok(retirement_failure(result, &agent, "home_preflight", error).await);
@@ -3315,10 +3313,10 @@ fn private_directory_removable(
 ) -> Result<(), Error> {
     match std::fs::symlink_metadata(directory) {
         Ok(metadata) if !metadata.is_dir() => {
-            return Err(
-                format!("The {description} is not a directory. Inspect it or use --keep-home.")
-                    .into(),
-            );
+            return Err(format!(
+                "The {description} is not a directory. Inspect it or use --keep-home."
+            )
+            .into());
         }
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -3344,8 +3342,10 @@ fn private_directory_removable(
         }
         // A VM dump directory can also point into another agent's private storage.
         if let Some(dump_directory) = &selected.vmcore_directory
-            && crate::native_config::resolve_protected_directory(std::path::Path::new(dump_directory))?
-                .starts_with(&directory)
+            && crate::native_config::resolve_protected_directory(std::path::Path::new(
+                dump_directory,
+            ))?
+            .starts_with(&directory)
         {
             return Err(format!("A guest crash dump directory is inside this {description}. Use --keep-home to preserve it.").into());
         }
