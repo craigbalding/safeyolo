@@ -2,6 +2,11 @@
 use http_support::{security_indicators, tls_identity, websocket_relay};
 pub(crate) use safeyolo_proxy::*;
 mod http;
+pub mod ignored_host_logger;
+#[doc(hidden)]
+pub mod provider_stream;
+#[doc(hidden)]
+pub mod request_headers;
 
 /// Start the proxy with the HTTP data plane and authenticated admin routes.
 pub async fn start_proxy(config: Config) -> Result<safeyolo_proxy::Proxy, Error> {

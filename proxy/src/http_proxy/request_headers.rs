@@ -270,7 +270,7 @@ fn lower_equals_ascii(raw: &[u8], expected: &[u8], trim: bool) -> bool {
         return false;
     };
     let text = if trim {
-        text.trim_matches(crate::policy::python_whitespace)
+        text.trim_matches(crate::inspection::text::python_whitespace)
     } else {
         text
     };
@@ -318,7 +318,7 @@ mod tests {
     #[test]
     fn actual_source_ordered_view_and_hygiene() {
         let fixture: Value =
-            serde_json::from_str(include_str!("../tests/request_headers_source.json")).unwrap();
+            serde_json::from_str(include_str!("../../tests/request_headers_source.json")).unwrap();
         for row in fixture["rows"].as_array().unwrap() {
             let fields: Vec<_> = row["fields"]
                 .as_array()
@@ -456,7 +456,7 @@ mod tests {
     #[test]
     fn source_unicode_trim_projection_and_no_value_rejection() {
         let fixture: Value =
-            serde_json::from_str(include_str!("../tests/request_headers_source.json")).unwrap();
+            serde_json::from_str(include_str!("../../tests/request_headers_source.json")).unwrap();
         for scalar in fixture["python_whitespace"].as_array().unwrap() {
             let scalar = char::from_u32(scalar.as_u64().unwrap() as u32).unwrap();
             let text = format!("{scalar}X-REMOVE{scalar}");
