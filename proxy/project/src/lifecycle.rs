@@ -154,6 +154,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn changed_disks_require_restart_only_while_running() {
+        let configured = json!({"disks":["/build-storage:128G"]});
+        let mut runtime = json!({"runtime_state":"running","launch_configuration":configured});
+        assert!(!pending_restart(&runtime, &configured));
+        for changed in [
+            json!({"disks":[]}),
+            json!({"disks":["/build-storage:256G"]}),
+        ] {
+            assert!(pending_restart(&runtime, &changed));
+        }
+        runtime["runtime_state"] = json!("stopped");
+        assert!(!pending_restart(&runtime, &json!({"disks":[]})));
+        runtime = json!({"runtime_state":"running","launch_configuration":{}});
+        assert!(!pending_restart(&runtime, &json!({"disks":[]})));
+    }
+
+    #[test]
     fn a_changed_cpu_request_requires_restart_of_a_running_agent() {
         let configured = json!({"cpus":8});
         let mut runtime = json!({"runtime_state":"running","launch_configuration":configured});

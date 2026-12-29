@@ -2645,7 +2645,10 @@ pub(crate) fn prepare_vz_disks(
         Ok(_) => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("agent disks path is not a directory: {}", disks_dir.display()),
+                format!(
+                    "agent disks path is not a directory: {}",
+                    disks_dir.display()
+                ),
             ));
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -2694,7 +2697,10 @@ pub(crate) fn prepare_vz_disks(
                 if !meta.file_type().is_file() {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
-                        format!("block disk image must be a regular file: {}", image.display()),
+                        format!(
+                            "block disk image must be a regular file: {}",
+                            image.display()
+                        ),
                     ));
                 }
                 if meta.len() == 0 {
@@ -2705,7 +2711,10 @@ pub(crate) fn prepare_vz_disks(
                     if !file.metadata()?.file_type().is_file() {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidInput,
-                            format!("block disk image must be a regular file: {}", image.display()),
+                            format!(
+                                "block disk image must be a regular file: {}",
+                                image.display()
+                            ),
                         ));
                     }
                     file.set_len(size_bytes)?;

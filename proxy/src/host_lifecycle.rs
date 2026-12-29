@@ -3176,10 +3176,18 @@ async fn remove_agent(
     let disks_dir = agent_dir(&agent.name).join("disks");
     let has_disks = !agent.disks.is_empty() || std::fs::symlink_metadata(&disks_dir).is_ok();
     let effects = match (keep_home, has_disks) {
-        (true, true) => "Stop the agent, clean up its runtime, and remove its saved definition. Keep its private home, block disk images, project folder, and extra mount sources.",
-        (true, false) => "Stop the agent, clean up its runtime, and remove its saved definition. Keep its private home, project folder, and extra mount sources.",
-        (false, true) => "Stop the agent, clean up its runtime, and remove its saved definition, private home, and block disk images. Keep its project folder and extra mount sources.",
-        (false, false) => "Stop the agent, clean up its runtime, and remove its saved definition and private home. Keep its project folder and extra mount sources.",
+        (true, true) => {
+            "Stop the agent, clean up its runtime, and remove its saved definition. Keep its private home, block disk images, project folder, and extra mount sources."
+        }
+        (true, false) => {
+            "Stop the agent, clean up its runtime, and remove its saved definition. Keep its private home, project folder, and extra mount sources."
+        }
+        (false, true) => {
+            "Stop the agent, clean up its runtime, and remove its saved definition, private home, and block disk images. Keep its project folder and extra mount sources."
+        }
+        (false, false) => {
+            "Stop the agent, clean up its runtime, and remove its saved definition and private home. Keep its project folder and extra mount sources."
+        }
     };
     let mut result = json!({"ok":true,"operation":verb,"root":crate::host_platform::config_dir(),
         "agent":agent.name,"agent_id":agent.id,"retirement_state":"preview",
@@ -3210,7 +3218,9 @@ async fn remove_agent(
             if let Ok(meta) = std::fs::symlink_metadata(&disks_dir)
                 && !meta.file_type().is_dir()
             {
-                return Err("Agent disks path is not a directory. Inspect it or use --keep-home.".into());
+                return Err(
+                    "Agent disks path is not a directory. Inspect it or use --keep-home.".into(),
+                );
             }
         }
         policy.remove_definition(&agent, false)

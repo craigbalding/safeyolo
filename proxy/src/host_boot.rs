@@ -149,10 +149,7 @@ pub(crate) fn disk(spec: &str) -> Result<(String, u64, String), Error> {
     }
     let guest = guest_mount_destination(parts[0])?;
     let size_text = parts[1].trim();
-    let digit_end = size_text
-        .bytes()
-        .take_while(u8::is_ascii_digit)
-        .count();
+    let digit_end = size_text.bytes().take_while(u8::is_ascii_digit).count();
     if digit_end == 0 {
         return Err("disk size must be a positive integer with unit M/MiB, G/GiB, or T/TiB (for example 128G)".into());
     }
@@ -164,9 +161,7 @@ pub(crate) fn disk(spec: &str) -> Result<(String, u64, String), Error> {
         "g" | "gib" => 1024_u64 * 1024 * 1024,
         "t" | "tib" => 1024_u64 * 1024 * 1024 * 1024,
         _ => {
-            return Err(
-                "disk size unit must be M/MiB, G/GiB, or T/TiB (for example 128G)".into(),
-            );
+            return Err("disk size unit must be M/MiB, G/GiB, or T/TiB (for example 128G)".into());
         }
     };
     let bytes = count
@@ -627,6 +622,34 @@ pub(crate) use safeyolo_boot::oci;
 #[cfg(test)]
 mod mount_tests {
     use super::*;
+
+    #[test]
+    fn block_disk_sizes_and_serials_use_the_normalized_destination() {
+        let disk128 = disk("/build-storage:128G").unwrap();
+        assert_eq!(disk128.0, "/build-storage");
+        assert_eq!(disk128.1, 128 * 1024_u64.pow(3));
+        assert_eq!(disk128.2.len(), 19);
+        assert_eq!(disk("/build-storage//./:128GiB").unwrap(), disk128);
+        assert_eq!(disk("/build-storage:64MiB").unwrap().1, MIN_DISK_BYTES);
+        assert_eq!(disk("/build-storage:1T").unwrap().1, 1024_u64.pow(4));
+        assert_eq!(disk("/build-storage:256G").unwrap().2, disk128.2);
+        assert_ne!(disk("/other:128G").unwrap().2, disk128.2);
+        for invalid in [
+            "/data:0G",
+            "/data:63M",
+            "/data:1.5G",
+            "/data:-1G",
+            "/data:1",
+            "/data:18446744073709551615T",
+            "/data:18446744073709551616M",
+            "/data:64M:ro",
+            "/data\n:64M",
+            "data:64M",
+            "/workspace:64M",
+        ] {
+            assert!(disk(invalid).is_err(), "{invalid}");
+        }
+    }
     use std::{ffi::CString, os::unix::fs::symlink, os::unix::net::UnixListener};
 
     #[cfg(target_os = "linux")]

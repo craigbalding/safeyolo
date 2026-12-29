@@ -49,11 +49,13 @@ func printUsage() {
                           When set, the guest layers overlayfs(upper=ext4-on-
                           vdb) over the (typically read-only) rootfs, so
                           runtime writes to / persist across agent stops.
-                          Omit for tmpfs upper (ephemeral writes).
+                          For tmpfs upper (ephemeral writes), omit this option
+                          and set --cmdline with safeyolo.ephemeral_upper=1.
       --disk PATH:ID[:ro|rw]
                           Optional Virtio-blk data disk attached with Virtio
                           serial ID (1-20 ASCII alnum/hyphen/underscore chars,
-                          repeatable; defaults to rw).
+                          repeatable; defaults to rw). Requires --overlay or
+                          safeyolo.ephemeral_upper=1 in --cmdline.
       --cpus N            Number of CPUs (default: 2)
       --memory N          Memory in MB (default: 2048)
       --cmdline STRING    Kernel command line (default: console=hvc0 root=/dev/vda rw loglevel=5 printk.time=1)
@@ -234,6 +236,14 @@ func parseArguments() -> RunConfig? {
     }
     if !config.disks.isEmpty && (!config.snapshotOnSignal.isEmpty || !config.restoreFrom.isEmpty) {
         fputs("Error: --disk cannot be combined with --snapshot-on-signal or --restore-from\n", stderr)
+        return nil
+    }
+    // The initramfs otherwise treats the first data disk (/dev/vdb) as the
+    // root upper layer and can format it before guest-init checks its contents.
+    // Match the initramfs's space-delimited kernel argument exactly.
+    if !config.disks.isEmpty && config.overlayPath.isEmpty &&
+        !config.cmdline.split(separator: " ").contains("safeyolo.ephemeral_upper=1") {
+        fputs("Error: --disk requires --overlay or safeyolo.ephemeral_upper=1 in --cmdline to keep data disks separate from the root upper layer\n", stderr)
         return nil
     }
 
