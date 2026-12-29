@@ -45,10 +45,19 @@ another system uses that system for the durable plan instead.
 
 ## Write issues that can be checked
 
-State the outcome before the proposed implementation. Give each acceptance
-requirement a clear pass condition. Name the platform or environment when it
-matters. Keep a requirement unchecked until an independent reviewer accepts
-the required proof.
+Use the headings from [`.github/ISSUE_TEMPLATE/work.yml`](../.github/ISSUE_TEMPLATE/work.yml)
+when creating work issues through the web UI or `gh issue create`:
+
+- `## Why now` *(optional, 2–4 lines)* — capture the concrete trigger while it
+  is fresh: what broke, annoyed, or surprised you, what came before if the work
+  is rework, and any explicit operator view or trade-off worth attributing
+  publicly (stripped of private Coord IDs and sequences). Leave this section
+  out for routine maintenance or self-evident plumbing; never restate the
+  outcome as filler.
+- `## Outcome` — state what must be true before proposing an implementation.
+- `## Acceptance` — give each acceptance requirement a clear pass condition.
+  Name the platform or environment when it matters. Keep a requirement
+  unchecked until an independent reviewer accepts the required proof.
 
 If a test proves only part of a requirement, leave its box unchecked. Add one
 short sentence in brackets after that requirement. Say what passed and what
