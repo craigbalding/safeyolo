@@ -3214,14 +3214,9 @@ async fn remove_agent(
     let preflight = async {
         let policy = crate::host_agents::RemovalPolicy::acquire().await?;
         if !keep_home {
-            private_home_removable(&home, &policy.agents()?)?;
-            if let Ok(meta) = std::fs::symlink_metadata(&disks_dir)
-                && !meta.file_type().is_dir()
-            {
-                return Err(
-                    "Agent disks path is not a directory. Inspect it or use --keep-home.".into(),
-                );
-            }
+            let agents = policy.agents()?;
+            private_directory_removable(&home, "private home", &agents)?;
+            private_directory_removable(&disks_dir, "block disk directory", &agents)?;
         }
         policy.remove_definition(&agent, false)
     };
@@ -3250,7 +3245,10 @@ async fn remove_agent(
     if !keep_home
         && let Err(error) = policy
             .agents()
-            .and_then(|agents| private_home_removable(&home, &agents))
+            .and_then(|agents| {
+                private_directory_removable(&home, "private home", &agents)?;
+                private_directory_removable(&disks_dir, "block disk directory", &agents)
+            })
     {
         drop(policy);
         return Ok(retirement_failure(result, &agent, "home_preflight", error).await);
@@ -3310,16 +3308,23 @@ async fn remove_agent(
     Ok(result)
 }
 
-fn private_home_removable(home: &std::path::Path, agents: &[Agent]) -> Result<(), Error> {
-    match std::fs::symlink_metadata(home) {
+fn private_directory_removable(
+    directory: &std::path::Path,
+    description: &str,
+    agents: &[Agent],
+) -> Result<(), Error> {
+    match std::fs::symlink_metadata(directory) {
         Ok(metadata) if !metadata.is_dir() => {
-            return Err("Private home is not a directory. Inspect it or use --keep-home.".into());
+            return Err(
+                format!("The {description} is not a directory. Inspect it or use --keep-home.")
+                    .into(),
+            );
         }
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error.into()),
     }
-    let home = home.canonicalize()?;
+    let directory = directory.canonicalize()?;
     for selected in agents {
         for path in selected.folder.iter().map(String::as_str).chain(
             selected
@@ -3329,20 +3334,20 @@ fn private_home_removable(home: &std::path::Path, agents: &[Agent]) -> Result<()
         ) {
             let resolved =
                 crate::native_config::resolve_protected_directory(std::path::Path::new(path))?;
-            if resolved.starts_with(&home) {
+            if resolved.starts_with(&directory) {
                 return Err(format!(
-                    "{} is inside this private home. Use --keep-home to preserve it.",
+                    "{} is inside this {description}. Use --keep-home to preserve it.",
                     resolved.display()
                 )
                 .into());
             }
         }
-        // A VM dump directory can also point into another agent's private home.
-        if let Some(directory) = &selected.vmcore_directory
-            && crate::native_config::resolve_protected_directory(std::path::Path::new(directory))?
-                .starts_with(&home)
+        // A VM dump directory can also point into another agent's private storage.
+        if let Some(dump_directory) = &selected.vmcore_directory
+            && crate::native_config::resolve_protected_directory(std::path::Path::new(dump_directory))?
+                .starts_with(&directory)
         {
-            return Err("A guest crash dump directory is inside this private home. Use --keep-home to preserve it.".into());
+            return Err(format!("A guest crash dump directory is inside this {description}. Use --keep-home to preserve it.").into());
         }
     }
     Ok(())

@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import tomllib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -337,6 +338,48 @@ def test_agent_removal_discloses_and_handles_retained_disk_images(tmp_path, keep
     result = discovery_cli(root, *args, "--yes")
     assert f"block disk images {'kept' if keep_home else 'removed'}" in result
     assert image.exists() is keep_home
+
+
+@pytest.mark.parametrize("storage", ["home", "disks"])
+@pytest.mark.parametrize("reference", ["workspace", "mount"])
+def test_agent_removal_preserves_private_storage_used_by_another_agent(tmp_path, storage, reference):
+    from tests.proxy_contracts.test_native_coord_operator import terminal
+
+    root, project = tmp_path / "instance", tmp_path / "project"
+    project.mkdir()
+    discovery_cli(root, "init")
+    discovery_cli(root, "agent", "create", "alpha", "--workspace", str(project))
+    directory = root / "agents/alpha" / storage
+    directory.mkdir(exist_ok=True)
+    canary = directory / "retained.img"
+    canary.write_bytes(b"another agent still references this storage")
+    workspace = directory if reference == "workspace" else project
+    discovery_cli(root, "agent", "create", "beta", "--workspace", str(workspace))
+    if reference == "mount":
+        shared = directory / "shared"
+        shared.mkdir()
+        discovery_cli(root, "agent", "configure", "beta", "--mount", f"{shared}:/reference:ro")
+    saved = (root / "policy.toml").read_bytes()
+    args = ["agent", "remove", "alpha"]
+    command = [str(selected_cli()), "--instance-dir", str(root), *args]
+    instance = SimpleNamespace(root=root, environment=dict(os.environ, SAFEYOLO_DANGEROUSLY_ALLOW_ROOT="1"))
+    with terminal(instance, command=command) as (process, descriptor, until):
+        shown = until(b"Use --keep-home to preserve it.")
+        assert str(directory).encode() in shown
+        assert process.wait(timeout=5) == 1
+    refused = discovery_command(root, *args, "--yes", "--json")
+    result = json.loads(refused.stdout)
+    assert refused.returncode == 1
+    assert result["failed_stage"] == "preflight" and result["definition_removed"] is False
+    assert result["home_retained"] is True and result["disks_retained"] is True
+    assert "Use --keep-home to preserve it." in result["error"]
+    assert (root / "policy.toml").read_bytes() == saved
+    assert canary.read_bytes() == b"another agent still references this storage"
+    kept = json.loads(discovery_cli(root, *args, "--yes", "--keep-home", "--json"))
+    assert kept["definition_removed"] is True
+    assert kept["home_retained"] is True and kept["disks_retained"] is True
+    assert canary.read_bytes() == b"another agent still references this storage"
+    assert set(tomllib.loads((root / "policy.toml").read_text())["agents"]) == {"beta"}
 
 
 def test_saved_mount_and_lifecycle_results_keep_the_agent_effect_and_activation(tmp_path):

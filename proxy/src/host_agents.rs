@@ -1324,47 +1324,50 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn home_removal_rechecks_mounts_after_acquiring_the_final_policy_lock() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir(root.path().join("data")).unwrap();
-        std::fs::write(root.path().join("config.toml"), "listeners = []\n").unwrap();
-        crate::host_platform::in_instance(root.path().to_owned(), async {
-            let options = [("folder".into(), root.path().to_string_lossy().into_owned())];
-            let alice = configure("alice", &options, true, None).await.unwrap();
-            configure("bob", &options, true, None).await.unwrap();
-            let shared = root.path().join("agents/alice/home/shared");
-            std::fs::create_dir_all(&shared).unwrap();
-            let evidence = shared.join("project.txt");
-            std::fs::write(&evidence, b"preserve me").unwrap();
+    async fn private_storage_removal_rechecks_mounts_after_acquiring_the_final_policy_lock() {
+        for storage in ["home", "disks"] {
+            let root = tempfile::tempdir().unwrap();
+            std::fs::create_dir(root.path().join("data")).unwrap();
+            std::fs::write(root.path().join("config.toml"), "listeners = []\n").unwrap();
+            crate::host_platform::in_instance(root.path().to_owned(), async {
+                let options = [("folder".into(), root.path().to_string_lossy().into_owned())];
+                let alice = configure("alice", &options, true, None).await.unwrap();
+                configure("bob", &options, true, None).await.unwrap();
+                let shared = root.path().join(format!("agents/alice/{storage}/shared"));
+                std::fs::create_dir_all(&shared).unwrap();
+                let evidence = shared.join("project.txt");
+                std::fs::write(&evidence, b"preserve me").unwrap();
 
-            let path = policy_path().unwrap();
-            let other_policy = path.clone();
-            let mount = format!("{}:/reference:ro", shared.display());
-            let expected_mount = mount.clone();
-            // Schedule a competing writer after the first preflight and just
-            // before removal acquires its final policy lock.
-            crate::approvals::before_next_policy_lock(path.clone(), move || {
-                crate::approvals::before_next_policy_lock(other_policy.clone(), move || {
-                    let _lock = crate::approvals::lock_policy(&other_policy).unwrap();
-                    let mut document = read_document(&other_policy).unwrap();
-                    edit_mounts(&mut document["agents"]["bob"], "/reference", Some(&mount))
-                        .unwrap();
-                    validate_document(&other_policy, &document).unwrap();
-                    save_document(&other_policy, &document).unwrap();
+                let path = policy_path().unwrap();
+                let other_policy = path.clone();
+                let mount = format!("{}:/reference:ro", shared.display());
+                let expected_mount = mount.clone();
+                // Schedule a competing writer after the first preflight and just
+                // before removal acquires its final policy lock.
+                crate::approvals::before_next_policy_lock(path.clone(), move || {
+                    crate::approvals::before_next_policy_lock(other_policy.clone(), move || {
+                        let _lock = crate::approvals::lock_policy(&other_policy).unwrap();
+                        let mut document = read_document(&other_policy).unwrap();
+                        edit_mounts(&mut document["agents"]["bob"], "/reference", Some(&mount))
+                            .unwrap();
+                        validate_document(&other_policy, &document).unwrap();
+                        save_document(&other_policy, &document).unwrap();
+                    });
                 });
-            });
 
-            let result = crate::host_lifecycle::remove(&alice, true, false)
-                .await
-                .unwrap();
-            assert_eq!(result["failed_stage"], "home_preflight", "{result}");
-            assert_eq!(result["definition_removed"], false);
-            assert_eq!(std::fs::read(&evidence).unwrap(), b"preserve me");
-            let agents = list().unwrap();
-            assert_eq!(agents[0].id, alice.id);
-            assert_eq!(agents[1].mounts, [expected_mount]);
-        })
-        .await;
+                let result = crate::host_lifecycle::remove(&alice, true, false)
+                    .await
+                    .unwrap();
+                assert_eq!(result["failed_stage"], "home_preflight", "{result}");
+                assert_eq!(result["definition_removed"], false);
+                assert!(result["error"].as_str().unwrap().contains("Use --keep-home"));
+                assert_eq!(std::fs::read(&evidence).unwrap(), b"preserve me");
+                let agents = list().unwrap();
+                assert_eq!(agents[0].id, alice.id);
+                assert_eq!(agents[1].mounts, [expected_mount]);
+            })
+            .await;
+        }
     }
 
     #[test]
