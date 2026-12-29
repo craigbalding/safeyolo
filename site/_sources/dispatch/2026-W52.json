@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "weekly",
+    "start": "2026-12-21",
+    "end": "2026-12-27"
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Six-phase proxy performance and observability push",
+          "title": "Measure the proxy hot path, cut 64 KiB POST latency in half, and gate regressions in CI",
+          "body": [
+            "Prompted by sluggish real-world traffic—and the surprise of Week 51's `#2096` policy-parsing tax—SafeYOLO ran a full proxy hot-path cleanup: transport and TLS caching (`#2193`), consolidating routine healthy requests into one `traffic.flow` audit record (`#2195`), separating proxy processing from upstream header waits in `safeyolo resources` and Prometheus `/metrics` (`#2197`), adding a PR performance-budget gate (`#2198`), caching policy/audit hot paths (`#2200`), and sharing a single zeroizing request buffer via `Bytes::from_owner` with a pre-scan fast path (`#2226`). On a 64 KiB JSON POST + 4 KiB response with scanning active, local median proxy latency dropped from `4.66 ms` to `2.20 ms`, and separate hosted CI passed all 11 budgets."
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Buffered POST and scanner hot-path PR #2226",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2226"
+            },
+            {
+              "kind": "pr",
+              "label": "Transport reuse PR #2193",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2193"
+            },
+            {
+              "kind": "pr",
+              "label": "Consolidated audit PR #2195",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2195"
+            },
+            {
+              "kind": "pr",
+              "label": "Latency histograms & /metrics PR #2197",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2197"
+            },
+            {
+              "kind": "pr",
+              "label": "CI perf budgets PR #2198",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2198"
+            },
+            {
+              "kind": "pr",
+              "label": "Hot-path caching PR #2200",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2200"
+            }
+          ]
+        },
+        {
+          "theme": "Operator UX, defaults, and harness recovery",
+          "title": "First-launch policy choices, readable `policy.toml` writes, and per-agent harness rollback",
+          "body": [
+            "Several changes focused on day-to-day human ergonomics:",
+            {
+              "bullets": [
+                "**No more silent \"go anywhere\" default (`#1813`):** Fresh interactive launches and `safeyolo policy setup` now let operators pick a maintained threat list, approved dev destinations, or explicit unrestricted access plus separate content checks—previewed before applying.",
+                "**Human-editable `policy.toml` (`#2208`):** After CLI writers flattened `[hosts]` into an unreadable nested inline statement, policy mutations now merge in place via `DocumentMut` so comments, ordering, and multi-line tables survive.",
+                "**Harness pinning & rollback (`#2155`) + nightly host builds (`#2159`):** Driven by a broken Codex upgrade and stale Pi pins, `harness-version` saves exact per-agent versions and explicit rollbacks in `mise`, while verified nightly host builds now publish straight to `safeyolo upgrade` for easier dogfooding.",
+                "**Narrower GitHub capabilities (`#2166`, `#2186`) & cleaner factory loops (`#2223`):** Added single-repo `manage_issues` (noting GitHub's shared issue/PR namespace) and `rerun_failed_actions`, stopped failed worker outputs from wasting Lens review cycles, and added Linux ARM64 to nightly guest smoke (`#2224`)."
+              ]
+            }
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "First-use policy setup PR #1813",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1813"
+            },
+            {
+              "kind": "pr",
+              "label": "Readable TOML writes PR #2208",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2208"
+            },
+            {
+              "kind": "pr",
+              "label": "Harness pinning PR #2155",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2155"
+            },
+            {
+              "kind": "pr",
+              "label": "Nightly host releases PR #2159",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2159"
+            },
+            {
+              "kind": "pr",
+              "label": "GitHub manage_issues PR #2166",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2166"
+            },
+            {
+              "kind": "pr",
+              "label": "GitHub rerun_failed_actions PR #2186",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2186"
+            },
+            {
+              "kind": "pr",
+              "label": "Factory correction PR #2223",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2223"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
