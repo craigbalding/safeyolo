@@ -1,0 +1,96 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-09",
+    "end": "2026-12-09"
+  },
+  "definitions": {
+    "Coord": "SafeYOLO's system for coordinating agent and operator work, retaining results, and recording independent acceptance."
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Coordination beyond code",
+          "title": "Coord assessments move beyond software delivery",
+          "body": [
+            "Craig's view is that Coord is where useful work gets done—and it should not stay trapped inside software-delivery assumptions. Rather than guessing at abstractions, we exercised the model against concrete non-coding domains to see what fields a general coordination system actually needs. Four overnight increments (`#1948`–`#1951`) added versioned work contexts, immutable shared records, and criterion assessments that separate *accounting for every requirement* from *meeting them* and *accepting the work*.",
+            "Four runnable examples under `examples/coord/` show the specific fields those domains forced into the schema:",
+            {
+              "bullets": [
+                "**Conflicting research (`research.json`):** Allows `\"disposition\": \"unverified\"` as an explicitly acceptable outcome alongside `challenges` and `safeyolo.question/v1` records (`material`, `consequences`, `resolution_condition`, `proceed_decision`)—so two conflicting studies with unknown sample comparability can produce an honest, bounded inconclusive result instead of pressuring an agent to fake certainty.",
+                "**Venue procurement (`venue.json`):** Adds shared `dimensions` (`room`, `date`) and `disjoint: true` child contributions so separate agents checking availability and cost prove they priced the same room on the same date, plus `freshness_bound` quote expiry and explicit `safeyolo.assumption/v1` records (such as a 40-seat cap and what breaks if attendance exceeds it).",
+                "**Operations reconciliation and bounded monitoring (`operations.json`, `monitoring.json`):** Exercise change reconciliation and scoped checks on synthetic inputs without mutating live settings or starting a recurring monitor."
+              ]
+            }
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Criterion assessment implementation PR #1950",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1950"
+            },
+            {
+              "kind": "pr",
+              "label": "Work context PR #1948",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1948"
+            },
+            {
+              "kind": "pr",
+              "label": "Shared records PR #1949",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1949"
+            },
+            {
+              "kind": "pr",
+              "label": "Domain examples PR #1951",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1951"
+            },
+            {
+              "kind": "document",
+              "label": "Adoption guide",
+              "url": "https://github.com/craigbalding/safeyolo/blob/b356adec828bceeed9b12f3aec3abab12837d939/docs/coord-adoption.md"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "lens_caught",
+      "items": [
+        {
+          "title": "A supporting record can hide a missing source",
+          "body": [
+            "In `Walk::record` (`proxy/records/src/assessment.rs`), criterion evaluation checked built-in record types recursively but returned early as soon as it hit a schema-declared domain record—without walking that record's indexed dependency edges. A domain record citing a missing underlying source therefore looked complete and passed native approval in isolation.",
+            {
+              "language": "rust",
+              "code": "for edge in record.edges {\n    if !matches!(\n        edge.relation.as_str(),\n        \"used_by\" | \"supersedes\" | \"selected_revision\"\n    ) {\n        self.record(edge.target, result)?;\n    }\n}\nif !SHARED_TYPES.contains(&record.record_type.as_str()) {\n    self.active.remove(&reference);\n    return Ok(());\n}"
+            },
+            "Lens isolated the bypass with a minimal input where a built-in record with the same missing source correctly failed. Moving the dependency-edge walk ahead of the early return for domain types closed the gap, and independent tests confirmed refusal until the missing source was retained."
+          ],
+          "attribution": "lens_review_finding",
+          "lesson": "Checking the record cited as support is not enough when that record depends on other required sources; traversal has to follow declared edges for domain types just like built-in ones.",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Original Lens finding",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1950#issuecomment-7541797374"
+            },
+            {
+              "kind": "pr",
+              "label": "Repair verification",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1950#issuecomment-7542460399"
+            },
+            {
+              "kind": "document",
+              "label": "assessment.rs fix",
+              "url": "https://github.com/craigbalding/safeyolo/blob/b356adec828bceeed9b12f3aec3abab12837d939/proxy/records/src/assessment.rs#L348-L364"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
