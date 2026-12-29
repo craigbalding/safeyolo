@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Virtualization
 
@@ -16,6 +17,20 @@ enum VMConfigurationError: LocalizedError {
 }
 
 struct VMConfiguration {
+
+    #if RESEARCH_GUEST
+    private static var researchNICObserver: DispatchSourceRead?
+    #endif
+
+    // Built only for the bounded #2149 prototype. The ordinary build retains
+    // direct Linux boot and its read-only root disk.
+    private static var researchEFIStore: String? {
+        #if RESEARCH_GUEST
+        return ProcessInfo.processInfo.environment["SAFEYOLO_RESEARCH_EFI_STORE"]
+        #else
+        return nil
+        #endif
+    }
 
     /// Build a VZVirtualMachineConfiguration from RunConfig.
     ///
@@ -100,7 +115,7 @@ struct VMConfiguration {
         // Order matters for vda/vdb — the guest's initramfs hard-codes /dev/vdb
         // as the overlay upper when present.
         var storageDevices: [VZStorageDeviceConfiguration] = [
-            try createBlockDisk(path: config.rootfsPath, readOnly: true)
+            try createBlockDisk(path: config.rootfsPath, readOnly: researchEFIStore == nil)
         ]
         if !config.overlayPath.isEmpty {
             storageDevices.append(
@@ -118,6 +133,35 @@ struct VMConfiguration {
         // All egress goes through vsock → host UDS → mitmproxy's
         // per-agent UnixInstance. This is structural isolation — there's
         // no other path out, no firewall rules to misconfigure.
+        #if RESEARCH_GUEST
+        if ProcessInfo.processInfo.environment["SAFEYOLO_RESEARCH_NIC"] == "isolated" {
+            // Both ends stay in this helper. The host end observes and drops
+            // frames; it has no forwarding, NAT, DNS or external socket.
+            var pair: [Int32] = [-1, -1]
+            guard socketpair(AF_UNIX, SOCK_DGRAM, 0, &pair) == 0 else {
+                throw VMConfigurationError.invalidConfiguration("research NIC socketpair failed")
+            }
+            let device = VZVirtioNetworkDeviceConfiguration()
+            device.attachment = VZFileHandleNetworkDeviceAttachment(
+                fileHandle: FileHandle(fileDescriptor: pair[0], closeOnDealloc: true))
+            vmConfig.networkDevices = [device]
+            let hostFD = pair[1]
+            let observer = DispatchSource.makeReadSource(
+                fileDescriptor: hostFD, queue: DispatchQueue(label: "research-nic"))
+            var observations = 0
+            observer.setEventHandler {
+                var frame = [UInt8](repeating: 0, count: 65536)
+                let count = recv(hostFD, &frame, frame.count, MSG_DONTWAIT)
+                if count >= 14 && observations < 16 {
+                    observations += 1
+                    Log.info("research-nic", "dropped bytes=\(count) etherType=\(String(format: "%02x%02x", frame[12], frame[13]))")
+                }
+            }
+            observer.setCancelHandler { close(hostFD) }
+            researchNICObserver = observer
+            observer.resume()
+        }
+        #endif
 
         // VirtioFS shares
         if !config.shares.isEmpty {
@@ -145,7 +189,17 @@ struct VMConfiguration {
 
     // MARK: - Boot loader
 
-    private static func createBootLoader(config: RunConfig) throws -> VZLinuxBootLoader {
+    private static func createBootLoader(config: RunConfig) throws -> VZBootLoader {
+        if let store = researchEFIStore {
+            let url = URL(fileURLWithPath: store)
+            let loader = VZEFIBootLoader()
+            if FileManager.default.fileExists(atPath: store) {
+                loader.variableStore = VZEFIVariableStore(url: url)
+            } else {
+                loader.variableStore = try VZEFIVariableStore(creatingVariableStoreAt: url)
+            }
+            return loader
+        }
         let kernelPath = NSString(string: config.kernelPath).expandingTildeInPath
         let kernelURL = URL(fileURLWithPath: kernelPath)
 
