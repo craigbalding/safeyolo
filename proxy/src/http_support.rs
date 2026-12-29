@@ -42,3 +42,6 @@ pub mod security_indicators {
 pub mod tls_identity {
     pub use crate::tls_identity::{observe_client, observe_server};
 }
+pub mod websocket_relay {
+    pub use crate::websocket_relay::{LiveSession, Session, relay};
+}

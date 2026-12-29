@@ -1,3 +1,7 @@
+//! Development WS message relay. Each writer owns its compression dictionary.
+//! Queues retain at most one complete spooled message in each direction. A
+//! close stops admission; writers finish an active frame before sending close.
+
 use std::{
     future::{Future, poll_fn},
     pin::Pin,
@@ -178,7 +182,7 @@ async fn read_messages<R: AsyncRead + Unpin>(
                 // The source counts every complete data message before later
                 // scanner decisions, including messages the scanner drops.
                 // Observation failure must not skip that security decision.
-                memory_runtime::observe(memory.websocket_message(session.identity.connection_id()));
+                memory_runtime::observe(memory.websocket_message(&session.identity.connection_id));
                 let state = session.clone();
                 let lifetime = inspection_lifetime.clone();
                 // Complete-message decoding, matching and synchronous evidence
@@ -210,7 +214,7 @@ async fn read_messages<R: AsyncRead + Unpin>(
                         MessageType::Binary => inspection::MessageType::Binary,
                     };
                     let decision = message.with_text(|text| {
-                        runtime.scanner().scan_websocket_text_cancellable(
+                        runtime.scanner.scan_websocket_text_cancellable(
                             direction,
                             kind,
                             text,
@@ -235,7 +239,7 @@ async fn read_messages<R: AsyncRead + Unpin>(
                     if lifetime.cancelled.load(Ordering::Acquire) {
                         return Ok((message, true));
                     }
-                    runtime.audit().emit(state.identity.request_event(
+                    runtime.audit.emit(state.identity.request_event(
                         "traffic.websocket.message",
                         crate::audit::Kind::Traffic,
                         &state.request_id,
@@ -523,7 +527,7 @@ pub async fn relay(
         .read()
         .map_err(|_| "runtime state unavailable")?
         .clone();
-    runtime.audit().emit(session.identity.request_event(
+    runtime.audit.emit(session.identity.request_event(
         "traffic.websocket.end",
         crate::audit::Kind::Traffic,
         &session.request_id,
@@ -540,3 +544,6 @@ pub async fn relay(
     ))?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

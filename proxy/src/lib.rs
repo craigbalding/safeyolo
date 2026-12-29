@@ -194,13 +194,7 @@ mod traffic_view_runtime_tests;
 #[doc(hidden)]
 pub mod tunnels;
 pub mod websocket;
-// Relay tests retain access to private Runtime state and the HTTP implementation.
-#[cfg(test)]
-mod websocket_relay {
-    include!("http_proxy/websocket_relay.rs");
-
-    mod tests;
-}
+mod websocket_relay;
 
 pub use config::{AgentListener, CollaborationConfig, Config, Inspection};
 
