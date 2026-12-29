@@ -686,8 +686,8 @@ share one writable `target_dir` for incremental compilation; operators who need
 strict incremental-cache isolation between roles should run separate service
 instances with separate `target_dir` directories. The service hashes live
 worktrees before and after compilation rather than copying snapshots, and
-publishes artifacts uncached if the worktree changes or contains symlinks
-pointing outside the worktree.
+publishes artifacts uncached if the worktree changes or an included symlink
+resolves outside the worktree or into an excluded path.
 
 ### Configure and run the service
 
@@ -699,7 +699,7 @@ Save a JSON configuration file outside agent-writable roots:
 | `volume`, `reserve_bytes` | External build volume mount path and minimum free-space reserve in bytes. Optional `expected_device` and `expected_filesystem` pin the mount. |
 | `cargo`, `target_dir`, `cargo_home`, `scratch_dir`, `artifacts_dir` | Pinned Cargo path and separate build directories on `volume`. Registry/Git sources under `cargo_home` stay read-only; listed Cargo bookkeeping files remain writable. |
 | `sandbox`, `bwrap`, `read_only_paths` | `bwrap` (default) or `none`, bubblewrap binary path, and read-only system/toolchain mounts. |
-| `cgroup_root`, `memory_bytes`, `pids_max`, `timeout_seconds` | Optional delegated cgroup v2 parent directory and per-job resource limits. On Linux cgroup v2, the service UID needs write access to `cgroup_root` and to `cgroup.procs` in the common ancestor of the daemon's own cgroup and `cgroup_root` so child shells can migrate into per-job leaves. When Linux exposes `memory.peak`, the service records each job's peak memory in bytes as `peak_memory_bytes` in job responses and `receipt.json`. |
+| `cgroup_root`, `memory_bytes`, `pids_max`, `timeout_seconds` | Optional delegated cgroup v2 parent directory and per-job resource limits. On Linux cgroup v2, the service UID needs write access to `cgroup_root` and to `cgroup.procs` in the common ancestor of the daemon's own cgroup and `cgroup_root` so child shells can migrate into per-job leaves. When Linux exposes `memory.peak`, the service records each job's peak cgroup memory in bytes as `peak_memory_bytes` in job responses and `receipt.json`. |
 | `max_output_bytes`, `max_retained_jobs`, `max_artifacts` | Rolling retention limits for diagnostics, job records and cached artifacts. |
 | `roles` | Map of role name to `{ "token_file": "/private/role.token", "worktree_roots": ["/build-storage/role/worktrees"] }`. Callers supply only a relative `subpath` inside their configured root. |
 

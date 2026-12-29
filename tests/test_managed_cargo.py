@@ -22,6 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SERVER_SOURCE = ROOT / "contrib/cargo-build-service.py"
 CLIENT_SOURCE = ROOT / "cli/src/safeyolo/agent_context/skills/safeyolo/scripts/cargo-managed.py"
 SERVICE_YAML = ROOT / "contrib/cargo-build-service.yaml"
+PYTHON_ENVIRONMENT_AND_CACHE_PATHS = (
+    ".venv", "cli/.venv", "tools/acceptance/.venv", ".pytest_cache", ".ruff_cache",
+)
 
 
 def _load_module(name: str, path: Path):
@@ -1123,6 +1126,94 @@ def test_default_excludes_skip_python_venvs_and_caches_with_external_symlinks(tm
     (wt / "proxy/external-link").symlink_to(sys.executable)
     _sha3, cacheable3 = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
     assert cacheable3 is False
+
+
+@pytest.mark.parametrize("excluded_prefix", PYTHON_ENVIRONMENT_AND_CACHE_PATHS)
+@pytest.mark.parametrize("directory_link", [False, True])
+def test_included_source_links_into_excluded_paths_preserve_source_identity(
+    tmp_path, excluded_prefix, directory_link,
+):
+    wt = _make_worktree(tmp_path / "wt")
+    excluded_dir = wt / excluded_prefix
+    excluded_dir.mkdir(parents=True)
+    implementation = excluded_dir / "implementation.rs"
+    implementation.write_text("pub fn value() -> u32 { 1 }\n", encoding="utf-8")
+    link = wt / "proxy/linked-source" if directory_link else wt / "proxy/lib.rs"
+    link.unlink(missing_ok=True)
+    target = excluded_dir if directory_link else implementation
+    link.symlink_to(os.path.relpath(target, link.parent), target_is_directory=directory_link)
+
+    first_sha, first_cacheable = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    implementation.write_text("pub fn value() -> u32 { 2 }\n", encoding="utf-8")
+    second_sha, second_cacheable = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    assert not (first_cacheable and second_cacheable) or first_sha != second_sha
+
+
+def test_source_link_through_excluded_alias_preserves_source_identity(tmp_path):
+    wt = _make_worktree(tmp_path / "wt")
+    (wt / ".venv").mkdir()
+    (wt / "proxy/first.rs").write_text("pub fn value() -> u32 { 1 }\n", encoding="utf-8")
+    (wt / "proxy/second.rs").write_text("pub fn value() -> u32 { 2 }\n", encoding="utf-8")
+    alias = wt / ".venv/current.rs"
+    alias.symlink_to("../proxy/first.rs")
+    (wt / "proxy/lib.rs").unlink()
+    (wt / "proxy/lib.rs").symlink_to("../.venv/current.rs")
+
+    first_sha, first_cacheable = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    alias.unlink()
+    alias.symlink_to("../proxy/second.rs")
+    second_sha, second_cacheable = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    assert not (first_cacheable and second_cacheable) or first_sha != second_sha
+
+
+def test_included_source_link_remains_cacheable_when_target_is_hashed(tmp_path):
+    wt = _make_worktree(tmp_path / "wt")
+    implementation = wt / "proxy/implementation.rs"
+    (wt / "proxy/lib.rs").rename(implementation)
+    (wt / "proxy/lib.rs").symlink_to("implementation.rs")
+
+    first_sha, first_cacheable = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    implementation.write_text("pub fn value() -> u32 { 2 }\n", encoding="utf-8")
+    second_sha, second_cacheable = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    assert first_cacheable and second_cacheable
+    assert first_sha != second_sha
+
+
+@pytest.mark.parametrize("excluded_prefix", PYTHON_ENVIRONMENT_AND_CACHE_PATHS)
+def test_service_rebuilds_changed_source_linked_into_excluded_paths(tmp_path, excluded_prefix):
+    # The controlled producer returns the linked source bytes as its artifact.
+    cargo_path = tmp_path / "source-cargo"
+    script_body = FAKE_CARGO_SCRIPT.replace("#!/usr/bin/env python3", f"#!{sys.executable}", 1)
+    script_body = script_body.replace(
+        'binary.write_text(body, encoding="utf-8")',
+        'binary.write_bytes((Path.cwd() / "proxy/lib.rs").read_bytes())',
+    )
+    cargo_path.write_text(script_body, encoding="utf-8")
+    cargo_path.chmod(0o755)
+    ctx = _start_test_service(tmp_path, cargo_path=cargo_path)
+    try:
+        wt = _make_worktree(ctx["forge_root"] / "linked-source")
+        implementation = wt / excluded_prefix / "implementation.rs"
+        implementation.parent.mkdir(parents=True)
+        (wt / "proxy/lib.rs").unlink()
+        (wt / "proxy/lib.rs").symlink_to(os.path.relpath(implementation, wt / "proxy"))
+        forge = client.BuildClient(ctx["base_url"], "forge-secret-token")
+
+        for value in (1, 2):
+            source = f"pub fn value() -> u32 {{ {value} }}\n".encode()
+            implementation.write_bytes(source)
+            job = forge.request_json("POST", "/builds", {"subpath": "linked-source", "cargo_args": ["build"]})
+            final = client.wait_for_job(forge, job["job_id"])
+            assert final["state"] == "completed", final
+            artifact = final["artifacts"][0]
+            downloaded = tmp_path / f"artifact-{value}"
+            forge.download_to(artifact["url"], downloaded, artifact["bytes"], artifact["sha256"])
+            assert downloaded.read_bytes() == source
+            assert final["reused"] is False
+
+        assert len((ctx["state_dir"] / "invocations.jsonl").read_text().splitlines()) == 2
+    finally:
+        _stop_test_service(ctx)
 
 
 def test_cgroup_peak_memory_recorded_in_job_receipt_and_client_output(tmp_path, monkeypatch, capfd):

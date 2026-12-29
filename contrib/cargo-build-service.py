@@ -673,15 +673,6 @@ def _is_excluded(rel_posix: str, excludes: tuple[str, ...]) -> bool:
     return False
 
 
-def _symlink_escapes_worktree(full_path: str, worktree_resolved: Path) -> bool:
-    try:
-        target = Path(full_path).resolve()
-        common = Path(os.path.commonpath([str(worktree_resolved), str(target)]))
-    except (OSError, ValueError):
-        return True
-    return common != worktree_resolved
-
-
 def _hash_regular_file(full_path: str, rel_path: str, digest: Any) -> bool:
     try:
         fd = os.open(full_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -703,7 +694,9 @@ def _hash_regular_file(full_path: str, rel_path: str, digest: Any) -> bool:
     return True
 
 
-def _hash_entry(full_path: str, rel_path: str, digest: Any, worktree_resolved: Path) -> bool:
+def _hash_entry(
+    full_path: str, rel_path: str, digest: Any, worktree_resolved: Path, excludes: tuple[str, ...],
+) -> bool:
     """Hash one worktree entry without following symlinks; returns False if uncacheable."""
     try:
         st = os.lstat(full_path)
@@ -717,7 +710,14 @@ def _hash_entry(full_path: str, rel_path: str, digest: Any, worktree_resolved: P
         except FileNotFoundError:
             return False
         digest.update(f"L\x00{rel_path}\x00{link_target}\n".encode("utf-8", "surrogateescape"))
-        return not _symlink_escapes_worktree(full_path, worktree_resolved)
+        try:
+            resolved_target = Path(full_path).resolve().relative_to(worktree_resolved).as_posix()
+        except (OSError, ValueError):
+            # Unresolved or external links cannot supply a shared-cache identity.
+            return False
+        # An excluded alias can retarget this link without changing its spelling.
+        digest.update(f"R\x00{rel_path}\x00{resolved_target}\n".encode("utf-8", "surrogateescape"))
+        return not _is_excluded(resolved_target, excludes)
     if stat.S_ISREG(st.st_mode):
         return _hash_regular_file(full_path, rel_path, digest)
     return True
@@ -740,7 +740,9 @@ def hash_source_tree_checked(worktree: Path, excludes: tuple[str, ...]) -> tuple
                 continue
             full_child = os.path.join(dirpath, name)
             if os.path.islink(full_child):
-                cacheable = _hash_entry(full_child, rel_child, digest, root_resolved) and cacheable
+                cacheable = (
+                    _hash_entry(full_child, rel_child, digest, root_resolved, excludes) and cacheable
+                )
             else:
                 kept_dirs.append(name)
         dirnames[:] = kept_dirs
@@ -749,7 +751,7 @@ def hash_source_tree_checked(worktree: Path, excludes: tuple[str, ...]) -> tuple
             rel_file = f"{rel_dir_posix}/{name}" if rel_dir_posix else name
             if not _is_excluded(rel_file, excludes):
                 cacheable = (
-                    _hash_entry(os.path.join(dirpath, name), rel_file, digest, root_resolved)
+                    _hash_entry(os.path.join(dirpath, name), rel_file, digest, root_resolved, excludes)
                     and cacheable
                 )
     return digest.hexdigest(), cacheable
