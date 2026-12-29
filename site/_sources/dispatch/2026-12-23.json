@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-23",
+    "end": "2026-12-23"
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Measuring and trimming the proxy hot path",
+          "title": "Separate proxy work from upstream delay and trim routine audit writes",
+          "body": [
+            "Real agent traffic still felt sluggish, and after the unexpected `#2096` policy-parsing tax left over from the Python-to-Rust cutover, Craig wanted the entire HTTP hot path properly measured and stripped of bloat instead of guessing—an overdue nag that had kept getting trumped by feature work.",
+            {
+              "bullets": [
+                "**Proxy vs. upstream latency (`#2197`):** `safeyolo resources`, `/stats`, `/admin/resources`, and an authenticated Prometheus `GET /metrics` endpoint now separate proxy processing time from upstream header waits, alongside active requests and connection reuse. Sustained proxy overhead can raise a resource incident, and missing samples stay distinct from zero. In controlled delay tests (`400 ms` upstream header wait), proxy response processing stayed under `1 ms` (verifying attribution in the fixture, not production throughput).",
+                "**One completion record by default (`#2195`):** Healthy requests now emit a single consolidated `traffic.flow` audit record instead of separate routine start/end writes, keeping streaming requests visible as active until completion, cancellation, or error. Operators who need a persisted request-start record before forwarding can opt into `[audit].log_request_start` (failing closed if persistence fails).",
+                "**Transport reuse and CI budgets (`#2193`, `#2198`, `#2200`):** Companion phases landed transport/TLS caching, policy-hash caching, and a pull-request performance-budget gate checking allocations, allocated bytes, audit volume, and connection reuse so regressions cannot creep back in unnoticed."
+              ]
+            }
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Operator latency histograms and /metrics PR #2197",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2197"
+            },
+            {
+              "kind": "pr",
+              "label": "Transport & baseline harness PR #2193",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2193"
+            },
+            {
+              "kind": "pr",
+              "label": "Consolidated audit records PR #2195",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2195"
+            },
+            {
+              "kind": "pr",
+              "label": "CI performance budgets PR #2198",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2198"
+            },
+            {
+              "kind": "pr",
+              "label": "Policy & audit hot paths PR #2200",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2200"
+            },
+            {
+              "kind": "document",
+              "label": "Audit setting docs",
+              "url": "https://github.com/craigbalding/safeyolo/blob/f88b964f38de77671f832c048723ce70fe45c660/docs/settings.md"
+            }
+          ]
+        },
+        {
+          "theme": "Fighting for human-editable config",
+          "title": "Stop CLI policy commands from flattening `policy.toml` into unreadable inline tables",
+          "body": [
+            "After running policy commands, Craig opened `policy.toml` to find a wildly long, nested inline host statement that was miserable to edit by hand. It hit a nerve: as he puts it, working with autonomous coding agents feels like a constant fight to preserve understandable human UX—not because agents act maliciously, but because human touchpoints silently degrade whenever readability isn't enforced as a contract.",
+            "`proxy/src/policy/toml_format.rs` now merges updates in place through `toml_edit::DocumentMut` across baseline, schedule, lifecycle, check, and route-challenge writers. Standard `[section]` and `[[array]]` tables stay multi-line, compact leaf rows under `[hosts]` stay compact, key order and trailing operator comments survive both inline-table promotions and full-document merges, and invalid baseline edits fail with HTTP 400 without touching disk."
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Readable policy TOML writes PR #2208",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2208"
+            },
+            {
+              "kind": "pr",
+              "label": "Independent focused checks",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2208#issuecomment-7976754083"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

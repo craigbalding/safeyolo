@@ -15,7 +15,9 @@
         {
           "theme": "Evidence before automation",
           "title": "Structured completion notes keep attribution outside worker text",
-          "body": "Terminal coord messages can now carry bounded editorial nominations without changing their legacy delivery state. Parsing rejects malformed trailers and joins sender and sequence provenance only from the canonical message envelope.",
+          "body": [
+            "Terminal coord messages can now carry bounded editorial nominations without changing their legacy delivery state. Parsing rejects malformed trailers and joins sender and sequence provenance only from the canonical message envelope."
+          ],
           "attribution": "forge_implementation_discovery",
           "evidence": [
             {
@@ -38,7 +40,9 @@
         {
           "theme": "Evidence before automation",
           "title": "Factory improvements remain operator decisions",
-          "body": "SafeYOLO's coordinator can correlate verified improvement nominations, suppress one-off friction, freeze one exact proposal revision, and detect existing issue coverage. The ledger never applies a recommendation or creates work on its own.",
+          "body": [
+            "SafeYOLO's coordinator can correlate verified improvement nominations, suppress one-off friction, freeze one exact proposal revision, and detect existing issue coverage. The ledger never applies a recommendation or creates work on its own."
+          ],
           "attribution": "forge_implementation_discovery",
           "evidence": [
             {
@@ -56,7 +60,9 @@
         {
           "theme": "Operator access without moving the trust boundary",
           "title": "Mattermost projects coordination instead of replacing it",
-          "body": "The Mattermost adapter projects selected messages for a mobile operator while coord remains authoritative. Inbound replies become operator messages only after exact identity, channel, thread, and replay checks.",
+          "body": [
+            "The Mattermost adapter projects selected messages for a mobile operator while coord remains authoritative. Inbound replies become operator messages only after exact identity, channel, thread, and replay checks."
+          ],
           "attribution": "forge_implementation_discovery",
           "evidence": [
             {
@@ -88,12 +94,15 @@
       "items": [
         {
           "title": "Freeze proposal text with the revision that selected it",
-          "body": "SafeYOLO increments a proposal's semantic revision when evidence changes the proposal's meaning. Independent review found that later, nonmaterial metadata could change the displayed text without advancing that revision. The final proposal record now freezes the selected text; only material evidence creates a new revision.",
+          "body": [
+            {
+              "language": "python",
+              "code": "if current.status is ProposalStatus.PROPOSAL_READY and updated.revision == current.revision:\n    updated = replace(current, first_seen=min(current.first_seen, seen_at), last_seen=max(current.last_seen, seen_at))"
+            },
+            "SafeYOLO increments a proposal's semantic revision when evidence changes the proposal's meaning. Independent review found that later, nonmaterial metadata could change the displayed text without advancing that revision.",
+            "The final proposal record now freezes the selected text; only material evidence creates a new revision."
+          ],
           "attribution": "lens_review_finding",
-          "snippet": {
-            "language": "python",
-            "code": "if current.status is ProposalStatus.PROPOSAL_READY and updated.revision == current.revision:\n    updated = replace(current, first_seen=min(current.first_seen, seen_at), last_seen=max(current.last_seen, seen_at))"
-          },
           "lesson": "The revision used for deduplication and the text selected for display must advance together. Otherwise, replay protection can still publish contradictory text.",
           "evidence": [
             {
@@ -115,7 +124,11 @@
       "items": [
         {
           "title": "A process lock conflicted with SQLite on macOS",
-          "body": "SafeYOLO's Mattermost adapter uses SQLite to remember processed messages, prevent replay, and match operator buttons to requests. A separate process lease ensures that only one adapter updates this state. Locking the database file itself passed Linux-heavy tests but conflicted with SQLite's own locks on macOS, so the lease moved to a sibling file. Real-macOS acceptance then found another platform assumption: the adapter had to verify the identity of a /dev/fd descriptor and resolve it to a normal filesystem path before SQLite could create its write-ahead-log and shared-memory files. The operator's future direction is sandboxed macOS acceptance for ground-truth platform testing; SafeYOLO does not ship that capability today.",
+          "body": [
+            "SafeYOLO's Mattermost adapter uses SQLite to remember processed messages, prevent replay, and match operator buttons to requests. A separate process lease ensures that only one adapter updates this state.",
+            "Locking the database file itself passed Linux-heavy tests but conflicted with SQLite's own locks on macOS, so the lease moved to a sibling file. Real-macOS acceptance then found another platform assumption: the adapter had to verify the identity of a `/dev/fd` descriptor and resolve it to a normal filesystem path before SQLite could create its write-ahead-log and shared-memory files.",
+            "The operator's future direction is sandboxed macOS acceptance for ground-truth platform testing; SafeYOLO does not ship that capability today."
+          ],
           "attribution": "infrastructure_environment_problem",
           "evidence": [
             {

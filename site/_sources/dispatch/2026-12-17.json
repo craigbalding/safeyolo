@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-17",
+    "end": "2026-12-17"
+  },
+  "definitions": {
+    "Coord": "SafeYOLO's system for coordinating agent and operator work, retaining results, and recording decisions."
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Stopping idle policy CPU burn",
+          "title": "Stop parsing `policy.toml` from disk on every Coord request",
+          "body": [
+            "Craig noticed the SafeYOLO proxy burning CPU for no apparent reason. Tracing the hot paths under epic `#2096` uncovered a classic migration artifact: the Python-to-Rust port had preserved file-reading request habits that did not translate cleanly to Rust. Instead of reading the already-activated policy in memory, Coord handlers took a `Path`, read `policy.toml` from disk, and parsed the entire file into a formatting-preserving `toml_edit::DocumentMut` AST on every call.",
+            {
+              "language": "rust",
+              "code": "- pub(crate) fn configured_agents(policy: Option<&Path>, ...) {\n-     let Ok(source) = std::fs::read_to_string(policy).map(zeroize::Zeroizing::new) else { ... };\n-     let Ok(document) = source.parse::<toml_edit::DocumentMut>() else { ... };\n+ pub(crate) fn configured_agents(policy: Option<&crate::policy::Policy>, ...) {"
+            },
+            "Baseline `strace` measurements (`#2098`) caught a single six-call Coord Work-page refresh opening `policy.toml` **eight times**—three times inside `get_room_state` alone. On a 317 KB policy fixture with 5,000 unrelated agent entries, that pushed median six-call refresh latency from `227 ms` to `514 ms` (and `get_room_state` from `108 ms` to `266 ms`). Moving local Coord identity, room membership, and inventory lookups onto the last successfully activated policy removes those per-request reads and ensures an invalid saved edit cannot half-change live room permissions."
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Coord active policy PR #2118",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2118"
+            },
+            {
+              "kind": "issue",
+              "label": "Policy CPU-burn epic #2096",
+              "url": "https://github.com/craigbalding/safeyolo/issues/2096"
+            },
+            {
+              "kind": "issue",
+              "label": "Baseline measurements #2098",
+              "url": "https://github.com/craigbalding/safeyolo/issues/2098"
+            }
+          ]
+        },
+        {
+          "theme": "Stopping idle policy CPU burn",
+          "title": "Expire temporary host rules at their deadline without a reload",
+          "body": [
+            "Temporary network host rules no longer wait for a later file reload to stop applying. The native policy compiler now retains shadowed list members and their precedence intervals so that at the exact deadline, evaluation drops straight through to the next eligible rule—such as an underlying permanent list denial—even if the policy or list files on disk are unavailable. Retained policy previews use the same compiled intervals, and expiry never resets consumed budgets."
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Decision-time host rule expiry PR #2115",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2115"
+            }
+          ]
+        },
+        {
+          "theme": "Finding answers faster in the docs",
+          "title": "Browser-local search for `safeyolo.com` and a shorter Dispatch archive",
+          "body": [
+            "SafeYOLO's documentation has grown enough that while the single-page CLI reference is easy to `Ctrl-F`, Craig wanted a faster way for readers to answer *\"how do I do X?\"* across the whole site. The website now ships browser-local Pagefind search with direct links to commands and sections, and the `/dispatch/` index shows the latest edition in full above a compact dated archive. If a search asset fails to load, the page reports a load error rather than faking an empty search result and recovers in place once the failure clears."
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Site-wide search and Dispatch archive PR #2080",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2080"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "weekly",
+    "start": "2026-12-14",
+    "end": "2026-12-20"
+  },
+  "definitions": {
+    "Coord": "SafeYOLO's system for coordinating agent and operator work, retaining results, and recording decisions."
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Policy performance and activation",
+          "title": "Eliminate per-request `policy.toml` parses across the proxy",
+          "body": [
+            "After Craig noticed idle CPU burn in the proxy, a 15-issue rework (`#2096`) traced the cause to Python-era request handlers re-reading and parsing `policy.toml` into `toml_edit::DocumentMut` on every call—eight opens on a single six-call Coord Work refresh (`#2098`). Moving Coord (`#2118`), approvals (`#2126`), peer support (`#2140`), schedules (`#2146`), and observations onto the last successfully activated policy brought authorization reads, parses, and compilations to **0** in Lens's integrated Linux accounting (`#2111`), alongside decision-time host-rule expiry without reloads (`#2115`) and watcher retry backoff (`#2143`)."
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Integrated policy activation PR #2150",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2150"
+            },
+            {
+              "kind": "issue",
+              "label": "Epic #2096",
+              "url": "https://github.com/craigbalding/safeyolo/issues/2096"
+            },
+            {
+              "kind": "pr",
+              "label": "Coord active policy PR #2118",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2118"
+            },
+            {
+              "kind": "pr",
+              "label": "Decision-time expiry PR #2115",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2115"
+            },
+            {
+              "kind": "pr",
+              "label": "Watcher backoff PR #2143",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2143"
+            }
+          ]
+        },
+        {
+          "theme": "Containing nested-factory OOM kills",
+          "title": "Enforce Linux worker memory limits and serialize Cargo builds",
+          "body": [
+            "Concurrent Rust builds inside SafeYOLO's nested Linux VM factory were OOM-killing the proxy almost daily, worsened by a silent fallback that launched `runsc` with no memory limit whenever `systemd` user scopes were unavailable (`#2117`). Delegated cgroup v2 enforcement (`#2122`) and a queued shared host executor for Cargo builds with sandboxed test execution (`#2130`, `#2135`) stopped multi-worker contention—while exposing that even one monolithic proxy build could still OOM-kill the factory host (`sylab`), kicking off crate splitting in earnest. A separate fix (`#2137`) removed a synchronous mutex self-deadlock on nested HTTP response `Drop`."
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Delegated cgroup v2 worker limits PR #2122",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2122"
+            },
+            {
+              "kind": "pr",
+              "label": "Queued Cargo builds PR #2130",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2130"
+            },
+            {
+              "kind": "pr",
+              "label": "Sandboxed Cargo tests PR #2135",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2135"
+            },
+            {
+              "kind": "pr",
+              "label": "Recursive lock fix PR #2137",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2137"
+            }
+          ]
+        },
+        {
+          "theme": "Preserving running work and speeding up daily use",
+          "title": "Recover stalled proxies and broken desktop bridges without killing open work",
+          "body": [
+            "Operators can now diagnose a stalled request with Doctor and restart the proxy while sandboxes and NATS stay running (`#2024`), repair a failed VNC server or preview bridge on a healthy display without losing open apps (`#2063`), and pair Commander devices via QR scan to manage active shares (`#2006`). Rounding out the week: a redundant 15-minute macOS test build dropped to one second (`#2044`), `safeyolo.com` gained browser-local Pagefind search (`#2080`), Pi moved from `0.85.0` to `1.10.0` with an optional image-limit extension (`#2116`), and Linux protected-path validation switched to `O_PATH | O_NOFOLLOW` descriptors for `virtiofs` (`#2154`)."
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Proxy diagnosis and recovery PR #2024",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2024"
+            },
+            {
+              "kind": "pr",
+              "label": "Desktop bridge repair PR #2063",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2063"
+            },
+            {
+              "kind": "pr",
+              "label": "Commander pairing PR #2006",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2006"
+            },
+            {
+              "kind": "pr",
+              "label": "macOS build removal PR #2044",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2044"
+            },
+            {
+              "kind": "pr",
+              "label": "Website search PR #2080",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2080"
+            },
+            {
+              "kind": "pr",
+              "label": "Pi 1.10.0 PR #2116",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2116"
+            },
+            {
+              "kind": "pr",
+              "label": "virtiofs path checks PR #2154",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2154"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

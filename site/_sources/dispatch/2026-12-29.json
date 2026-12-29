@@ -1,6 +1,10 @@
 {
   "version": 1,
-  "period": {"kind": "daily", "start": "2026-12-29", "end": "2026-12-29"},
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-29",
+    "end": "2026-12-29"
+  },
   "sections": [
     {
       "kind": "shipped",
@@ -8,19 +12,31 @@
         {
           "theme": "Native builds and reliable cleanup",
           "title": "Use Rust's bundled linker for GNU Linux ARM64 builds",
-          "body": "SafeYOLO contributors now use the active Rust toolchain's bundled LLD linker for GNU Linux ARM64 builds. Repository-root and proxy-directory builds share one configuration. The wrapper uses the GNU compiler driver (GCC) to invoke LLD and reports a missing driver clearly. It also accepts an explicitly supplied driver directory for the managed build environment. Verification checked the linker recorded in actual executables and ran selected tests. The recorded build durations include different work and do not establish a speedup. Linux x86_64 keeps Rust's existing linker default; musl settings are unchanged.",
+          "body": [
+            "SafeYOLO contributors now use the active Rust toolchain's bundled LLD linker for GNU Linux ARM64 builds. Repository-root and proxy-directory builds share one configuration. The wrapper uses the GNU compiler driver (GCC) to invoke LLD and reports a missing driver clearly. It also accepts an explicitly supplied driver directory for the managed build environment. Verification checked the linker recorded in actual executables and ran selected tests. The recorded build durations include different work and do not establish a speedup. Linux x86_64 keeps Rust's existing linker default; musl settings are unchanged."
+          ],
           "attribution": "relay_synthesis",
           "evidence": [
-            {"kind": "pr", "label": "ARM64 linker selection and executable verification", "url": "https://github.com/craigbalding/safeyolo/pull/2249"}
+            {
+              "kind": "pr",
+              "label": "ARM64 linker selection and executable verification",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2249"
+            }
           ]
         },
         {
           "theme": "Native builds and reliable cleanup",
           "title": "Release file locks when their owning guards end",
-          "body": "SafeYOLO's executor ledger and shared host-state guards now explicitly unlock their files before closing the descriptors. Closing one descriptor alone can leave a lock held if a concurrently forked child still has a duplicate. Regression tests keep a duplicate open, confirm that another lock attempt fails, then drop the owner and confirm that a new attempt succeeds. The ledger closes its database connection before releasing the lock. The repair preserves the protected operation's scope and existing lock validation. The fix removes this source of intermittent contention. The merged changes are available in source; an installed upgrade remains a separate step.",
+          "body": [
+            "SafeYOLO's executor ledger and shared host-state guards now explicitly unlock their files before closing the descriptors. Closing one descriptor alone can leave a lock held if a concurrently forked child still has a duplicate. Regression tests keep a duplicate open, confirm that another lock attempt fails, then drop the owner and confirm that a new attempt succeeds. The ledger closes its database connection before releasing the lock. The repair preserves the protected operation's scope and existing lock validation. The fix removes this source of intermittent contention. The merged changes are available in source; an installed upgrade remains a separate step."
+          ],
           "attribution": "relay_synthesis",
           "evidence": [
-            {"kind": "pr", "label": "Explicit unlock and duplicate-descriptor regression tests", "url": "https://github.com/craigbalding/safeyolo/pull/2241"}
+            {
+              "kind": "pr",
+              "label": "Explicit unlock and duplicate-descriptor regression tests",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2241"
+            }
           ]
         }
       ]

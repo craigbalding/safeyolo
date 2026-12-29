@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-12",
+    "end": "2026-12-12"
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Stop repeating tests that already ran",
+          "title": "Let an existing CI check finish before starting another",
+          "body": [
+            "Continuing the CI-cleanup slog (21 CI pull requests merged in 24 hours), the next bottleneck was merge-time overlap: a pull request can merge while its longer Ubuntu and macOS platform checks are still running, causing the post-merge default-branch push to start the exact same builds again from scratch.",
+            "Both platforms now run a separate read-only check that waits behind the in-flight PR job through GitHub's existing concurrency group. When the original job succeeds with complete verified evidence, the post-merge run reuses its result; if evidence is missing, failed, cancelled, or incomplete, normal validation runs instead. Waiting has one real cost—if the original job fails, replacement validation starts later—and net hosted time savings still need live measurement."
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Ubuntu result reuse PR #1985",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1985"
+            },
+            {
+              "kind": "pr",
+              "label": "Independent macOS result reuse PR #1986",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1986"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "worth_knowing",
+      "items": [
+        {
+          "title": "Why matching the final Git tree is not enough to reuse CI proof",
+          "body": [
+            "When CI uses a path-based selector to decide which tests to run, checking that a merged commit has the same final Git tree (`HEAD^{tree}`) as a tested PR head is not sufficient. Two commits with identical final files can come from different base commits—meaning their diffs touched different paths and therefore selected different test suites.",
+            {
+              "language": "python",
+              "code": "if capture(\"git\", \"rev-parse\", f\"{pr_head}^{{tree}}\") != capture(\"git\", \"rev-parse\", \"HEAD^{tree}\"):\n    return False\narguments = (\"git\", \"diff\", \"--raw\", \"--no-abbrev\", \"--no-renames\", \"-z\")\nreturn capture(*arguments, effective_base, pr_head) == capture(*arguments, context[\"base\"], context[\"head\"])"
+            },
+            "`reuse_native_validation.py` therefore checks both the final tree and the full unabridged `git diff --raw` (every changed path, file mode, and blob hash) against the exact base commit the original selector ran on, alongside repository, workflow, run attempt, job ID, start time, and every required test step. Artifact producers keep their own build paths so proof reuse never substitutes an older binary for an exact-source build."
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "document",
+              "label": "Proof-reuse matcher",
+              "url": "https://github.com/craigbalding/safeyolo/blob/f79d8b3921eceb2de2c3bde68bb8191c12c14ec2/tools/reuse_native_validation.py"
+            },
+            {
+              "kind": "pr",
+              "label": "Ubuntu result reuse PR #1985",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1985"
+            },
+            {
+              "kind": "pr",
+              "label": "macOS result reuse PR #1986",
+              "url": "https://github.com/craigbalding/safeyolo/pull/1986"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
