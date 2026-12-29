@@ -10,32 +10,60 @@
       "kind": "shipped",
       "items": [
         {
-          "theme": "Native builds and reliable cleanup",
-          "title": "Use Rust's bundled linker for GNU Linux ARM64 builds",
+          "theme": "Concurrency and test reliability",
+          "title": "Explicitly unlock file-lock guards on drop and wait for `runsc` boot arguments",
           "body": [
-            "SafeYOLO contributors now use the active Rust toolchain's bundled LLD linker for GNU Linux ARM64 builds. Repository-root and proxy-directory builds share one configuration. The wrapper uses the GNU compiler driver (GCC) to invoke LLD and reports a missing driver clearly. It also accepts an explicitly supplied driver directory for the managed build environment. Verification checked the linker recorded in actual executables and ran selected tests. The recorded build durations include different work and do not establish a speedup. Linux x86_64 keeps Rust's existing linker default; musl settings are unchanged."
+            "Master CI run `52301185024` exposed two subtle Unix process races in SafeYOLO's host locks and Linux test backends:",
+            {
+              "bullets": [
+                "**`O_CLOEXEC` does not release BSD `flock` across a concurrent `fork()`:** `O_CLOEXEC` closes an inherited file descriptor at `execve()`, not at `fork()`. When a sibling thread in a multithreaded Rust process forked a child while another thread held the executor ledger lock (`host-executor/src/ledger.rs`) or shared host-state lock (`proxy/src/audit/file_lock.rs`), the child briefly inherited a duplicate descriptor pointing to the same Open File Description. Dropping the parent's `File` before the child reached `execve()` left the `flock` held and triggered intermittent `WouldBlock` contention.",
+                "**Synthetic Linux `runsc-sandbox` backends exposed PIDs too early:** Production `host_runs::authority` checks `/proc/<pid>/cmdline` for the expected `runsc`/`runsc-sandbox`, `--root`, sandbox ID, and `boot` arguments. Both Rust (`proxy/tests/support/runsc_cmdline.rs`) and Python (`tests/blackbox/harness/process_identity.py`) test spawners now poll `/proc/<pid>/cmdline` (up to 5 seconds, failing fast on early exit) before handing the backend PID to the proxy."
+              ]
+            },
+            "Both file locks now use explicit `Drop` guards (`LedgerLock` calling `self.0.unlock()`, and `HostStateLock` calling `libc::flock(fd, LOCK_UN)`) to unlock the Open File Description directly before closing the descriptor. In `Ledger`, `_lock` was also moved to the **last** struct field so Rust drops `connection`—closing SQLite—while `executor.lock` is still held:",
+            {
+              "language": "rust",
+              "code": "impl Drop for LedgerLock {\n    fn drop(&mut self) {\n        // Unlock the open file description before closing the fd so a\n        // sibling thread's concurrent fork() before execve() cannot\n        // keep the lock held past Ledger::drop.\n        let _ = self.0.unlock();\n    }\n}\n\npub struct Ledger {\n    connection: Connection,\n    limits: LedgerLimits,\n    target_id: String,\n    // Keep _lock last: Rust drops fields in declaration order.\n    _lock: LedgerLock,\n}"
+            },
+            "Regression tests in both crates use `try_clone()` to keep a duplicate descriptor open, verify a competing lock attempt fails while the guard is live, drop the guard, and confirm reacquisition succeeds immediately."
           ],
           "attribution": "relay_synthesis",
           "evidence": [
             {
               "kind": "pr",
-              "label": "ARM64 linker selection and executable verification",
-              "url": "https://github.com/craigbalding/safeyolo/pull/2249"
+              "label": "Explicit unlock guards and runsc cmdline readiness PR #2241",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2241"
+            },
+            {
+              "kind": "runtime",
+              "label": "Master CI run 52301185024",
+              "url": "https://github.com/craigbalding/safeyolo/actions/runs/52301185024"
             }
           ]
         },
         {
-          "theme": "Native builds and reliable cleanup",
-          "title": "Release file locks when their owning guards end",
+          "theme": "Dispatch publishing",
+          "title": "Add structured Dispatch formatting and optional `Why now` issue context",
           "body": [
-            "SafeYOLO's executor ledger and shared host-state guards now explicitly unlock their files before closing the descriptors. Closing one descriptor alone can leave a lock held if a concurrently forked child still has a duplicate. Regression tests keep a duplicate open, confirm that another lock attempt fails, then drop the owner and confirm that a new attempt succeeds. The ledger closes its database connection before releasing the lock. The repair preserves the protected operation's scope and existing lock validation. The fix removes this source of intermittent contention. The merged changes are available in source; an installed upgrade remains a separate step."
+            "Earlier Dispatches hit two snags: every item was forced into a single plain-text paragraph with inline formatting escaped away, and Relay often had to interview Craig after the fact to reconstruct why a change mattered. Two updates landed today to fix both halves of the pipeline:",
+            {
+              "bullets": [
+                "**Structured `body` blocks and safe inline Markdown (`#2251`):** `safeyolo-dispatch` now models each item's `body` as an array of paragraphs, bullet lists, and fenced code blocks usable in any section, with safe inline `code`, **bold**, and *italic* rendering while keeping raw HTML, headings, and links inert. All previously published manifests were migrated directly rather than carrying a dual-schema compatibility layer.",
+                "**Optional `## Why now` in GitHub Work issues (`#2254`):** `.github/ISSUE_TEMPLATE/work.yml` adds a `Why now` section alongside `Outcome` and `Acceptance`, and updates `AGENTS.md`, `docs/issue-planning.md`, and Relay's editorial rules so future Dispatches read trigger, rework context, and operator views from the public issue first. Routine plumbing omits `Why now` rather than padding it."
+              ]
+            }
           ],
           "attribution": "relay_synthesis",
           "evidence": [
             {
               "kind": "pr",
-              "label": "Explicit unlock and duplicate-descriptor regression tests",
-              "url": "https://github.com/craigbalding/safeyolo/pull/2241"
+              "label": "Structured Dispatch body blocks and inline formatting PR #2251",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2251"
+            },
+            {
+              "kind": "pr",
+              "label": "Work issue template with optional Why now context PR #2254",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2254"
             }
           ]
         }
