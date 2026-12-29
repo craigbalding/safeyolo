@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "period": {
+    "kind": "daily",
+    "start": "2026-12-18",
+    "end": "2026-12-18"
+  },
+  "sections": [
+    {
+      "kind": "shipped",
+      "items": [
+        {
+          "theme": "Containing runaway Rust builds in a nested factory",
+          "title": "Enforce Linux worker memory limits and queue Cargo builds—and why the fix exposed a bigger problem",
+          "body": [
+            "SafeYOLO's own software factory runs *nested* inside an Apple Virtualization (`VZ`) Linux VM. Whenever multiple workers compiled Rust concurrently, the nested proxy was getting OOM-killed almost daily—initially because its large retained-flow memory budget made it the Linux OOM killer's top target. Shrinking that budget moved the target off the proxy without fixing the underlying contention, and `#2117` revealed why: workers *had* per-worker memory limits configured, but when the launcher could not reach a `systemd` user scope, it logged a warning and silently started `runsc` with **no memory limit at all**.",
+            "Two changes tackled the contention from both ends:",
+            {
+              "bullets": [
+                "**Delegated cgroup v2 boundaries (`#2122`):** When `systemd` user scopes are unavailable, the Linux launcher now places the launch child inside a delegated cgroup v2 subtree before `runsc` starts, verifies live Sentry and gofer membership before releasing the workload, and fails with a diagnostic rather than running unlimited. In real-VM OOM tests, an over-limit worker died alone while the proxy and sibling workers stayed healthy.",
+                "**Queued host-executor Cargo builds + sandboxed tests (`#2130`, `#2135`):** Compilation moved off the workers into a shared host executor that serializes builds one at a time and reuses immutable, SHA-256-verified artifacts. Because the restricted host executor cannot supply Tokio's `UnixStream` signal runtime to *run* tests, `#2135` copies the verified test binary back into the worker sandbox and runs it there."
+              ]
+            },
+            "The catch—and the real systems lesson—was that even serialized one at a time on the host executor, SafeYOLO's monolithic *\"one crate to rule them all\"* proxy build could still spike memory hard enough to OOM-kill the enclosing factory host (`sylab`). Fixing per-worker limits and queuing builds helped, but moved the blast radius from one worker to the whole factory—which is what kicked off breaking the proxy into smaller crates in earnest."
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Delegated cgroup v2 worker limits PR #2122",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2122"
+            },
+            {
+              "kind": "issue",
+              "label": "Silent fallback defect #2117",
+              "url": "https://github.com/craigbalding/safeyolo/issues/2117"
+            },
+            {
+              "kind": "pr",
+              "label": "Queued managed Cargo builds PR #2130",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2130"
+            },
+            {
+              "kind": "pr",
+              "label": "Sandboxed Cargo test runner PR #2135",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2135"
+            },
+            {
+              "kind": "document",
+              "label": "Delegation guide",
+              "url": "https://github.com/craigbalding/safeyolo/blob/9704bfb1afbbf282fdbfebfe4441b8886f8f32fa/docs/installation.md#linux-worker-memory-limits"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "worth_knowing",
+      "items": [
+        {
+          "title": "Don't hold a synchronous mutex across `Drop` on a nested HTTP body",
+          "body": [
+            "Releasing a downstream response body could stall the entire proxy through a classic self-deadlock. `ObservedBody::drop` held `self.progress.state()` while calling `self.body.is_end_stream()`—which on a nested `UpstreamBody` synchronized completion and tried to acquire the exact same progress mutex.",
+            {
+              "language": "rust",
+              "code": "- let mut s = self.progress.state();\n- if s.downstream == Some(\"in_progress\") {\n-     s.downstream = Some(if self.body.is_end_stream() {\n+ let in_progress = self.progress.state().downstream == Some(\"in_progress\");\n+ if in_progress {\n+     // The nested body can synchronize completion and update progress.\n+     // Do not hold the progress lock while querying it.\n+     let downstream = if self.body.is_end_stream() {\n          \"complete\"\n      } else {\n          \"released_before_eof\"\n-     });\n+     };\n+     self.progress.state().downstream = Some(downstream);\n  }"
+            },
+            "Releasing the lock before querying the nested body fixed the stall. One useful testing detail from the regression: because a synchronous mutex deadlock blocks the executor thread and cannot be bounded by a Tokio timeout, the test spawns a dedicated `std::thread` to drop the body and guards it with an `mpsc` channel timeout."
+          ],
+          "attribution": "relay_synthesis",
+          "evidence": [
+            {
+              "kind": "pr",
+              "label": "Recursive response progress lock fix PR #2137",
+              "url": "https://github.com/craigbalding/safeyolo/pull/2137"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
