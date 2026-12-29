@@ -114,11 +114,17 @@ pub fn pending_restart(runtime: &Value, configured: &Value) -> bool {
             }
         }
     }
+    for configuration in [&mut launched, &mut configured] {
+        if configuration.get("disks").is_none_or(Value::is_null) {
+            configuration["disks"] = serde_json::json!([]);
+        }
+    }
     [
         "folder",
         "cpus",
         "memory_mb",
         "mounts",
+        "disks",
         "launcher",
         "host_script",
         "user_default_args",

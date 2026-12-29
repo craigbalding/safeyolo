@@ -202,12 +202,19 @@ scripts before executing them.
 ```sh
 safeyolo agent configure work --workspace "$HOME/new-project" --cpus 8 --memory 2048
 safeyolo agent configure work --mount "$HOME/reference:/reference:ro"
+safeyolo agent config work --add-disk /build-storage:128G
 safeyolo agent stop work
 safeyolo agent start work
 ```
 
 Saved changes apply at the next sandbox start. Existing live runs keep their
-bound inputs. The explicit `--dangerously-allow-unowned` option retains the
+bound inputs. On macOS VZ, `agent config NAME --add-disk GUEST:SIZE` (or
+`--disk GUEST:SIZE` with `agent add`, `agent create` and `agent configure`)
+attaches a per-agent sparse ext4 Virtio-blk image under
+`~/.safeyolo/agents/<name>/disks/` at `GUEST`, avoiding VirtioFS metadata and
+host file-handle overhead for build caches and intermediate worktrees. Removing
+a disk setting with `agent config NAME --remove-disk GUEST` or `--clear-disks`
+stops attaching it on the next start and retains the `.img` file on disk. The explicit `--dangerously-allow-unowned` option retains the
 host's existing ownership override; it is not required for an owned
 project. A launcher can be `tmux-window`, `tmux-pane`, `supervisor` or a trusted
 script. [Agent launchers](agent-launchers.md) describe selection and attach.

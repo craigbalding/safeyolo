@@ -30,6 +30,7 @@ pub(crate) const CONFIGURATION_FIELDS: &[&str] = &[
     "nested_docker",
     "user_default_args",
     "mounts",
+    "disks",
     "dangerously_allow_unowned",
     "network_slot",
     "tailnet_port",
@@ -60,6 +61,8 @@ pub struct Agent {
     pub(crate) user_default_args: Vec<String>,
     #[serde(default)]
     pub(crate) mounts: Vec<String>,
+    #[serde(default)]
+    pub(crate) disks: Vec<String>,
     #[serde(default)]
     pub(crate) dangerously_allow_unowned: bool,
     pub(crate) lifecycle: Option<crate::host_lifecycle::scheduled::Configuration>,
@@ -121,6 +124,7 @@ impl Agent {
         {
             return Err("capture memory must be smaller than the VM's total memory".into());
         }
+        crate::host_boot::validate_disks_and_mounts(&self.disks, &self.mounts)?;
         Ok(())
     }
 
@@ -218,6 +222,7 @@ impl Agent {
                 .unwrap_or(false),
             user_default_args: strings("user_default_args")?,
             mounts: strings("mounts")?,
+            disks: strings("disks")?,
             dangerously_allow_unowned: table
                 .get("dangerously_allow_unowned")
                 .and_then(Item::as_bool)
@@ -328,6 +333,41 @@ fn edit_mounts(item: &mut Item, destination: &str, desired: Option<&str>) -> Res
         }
     }
     item["mounts"] = value(mounts);
+    Ok(())
+}
+
+fn edit_disks(item: &mut Item, destination: &str, desired: Option<&str>) -> Result<(), Error> {
+    let mut disks = match item.get("disks") {
+        Some(value) => value
+            .as_array()
+            .ok_or("agent disks must be an array")?
+            .clone(),
+        None => toml_edit::Array::new(),
+    };
+    let mut selected = Vec::new();
+    for (index, entry) in disks.iter().enumerate() {
+        if crate::host_boot::disk_destination(
+            entry.as_str().ok_or("agent disks must contain strings")?,
+        )? == destination
+        {
+            selected.push(index);
+        }
+    }
+    if let Some(desired) = desired {
+        if let Some(first) = selected.first().copied() {
+            disks.replace(first, desired);
+            for index in selected.into_iter().skip(1).rev() {
+                disks.remove(index);
+            }
+        } else {
+            disks.push(desired);
+        }
+    } else {
+        for index in selected.into_iter().rev() {
+            disks.remove(index);
+        }
+    }
+    item["disks"] = value(disks);
     Ok(())
 }
 
@@ -782,6 +822,20 @@ pub(crate) async fn configure_with_host_state(
             }
             "clear_mounts" => {
                 document["agents"][name]["mounts"] = value(toml_edit::Array::new());
+                continue;
+            }
+            "disks" => {
+                let (destination, _, _) = crate::host_boot::disk(text)?;
+                edit_disks(&mut document["agents"][name], &destination, Some(text))?;
+                continue;
+            }
+            "remove_disk" => {
+                let destination = crate::host_boot::guest_mount_destination(text)?;
+                edit_disks(&mut document["agents"][name], &destination, None)?;
+                continue;
+            }
+            "clear_disks" => {
+                document["agents"][name]["disks"] = value(toml_edit::Array::new());
                 continue;
             }
             "user_default_args" => {
@@ -1336,6 +1390,16 @@ mod tests {
             "nested_docker=1",
             "mounts=['/owned:/work:rw']",
             "mounts=[false]",
+            "disks=['/build-storage:128G']",
+            "disks=['/build-storage:32M']",
+            "disks=['/build-storage:128X']",
+            "disks=['/workspace:128G']",
+            "disks=['/build-storage:128G', '/build-storage:64G']",
+            "mounts=['/owned:/build-storage']\ndisks=['/build-storage:128G']",
+            "mounts=['/owned:/data/sub:ro']\ndisks=['/data:128G']",
+            "disks=['/data:128G', '/data/sub:64G']",
+            "disks=[false]",
+            "disks=[2026-01-01]",
             "folder='2026-01-01'",
             "folder=2026-01-01",
             "launcher=2026-01-01T00:00:00Z",
@@ -1371,6 +1435,35 @@ mod tests {
                     "{setting}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn agent_disks_reject_invalid_specs_and_overlapping_destinations() {
+        let valid = DocumentMut::from_str(
+            "[agents.alice]\nagent_id='ag-alice'\nmounts=['/owned:/ref:ro']\ndisks=['/build-storage:128G', '/cache:64M']\n",
+        )
+        .unwrap();
+        let agent = Agent::from_item("alice".into(), &valid["agents"]["alice"]).unwrap();
+        assert_eq!(agent.disks, vec!["/build-storage:128G", "/cache:64M"]);
+
+        for invalid in [
+            "disks=['/build-storage:32M']",
+            "disks=['/build-storage:128X']",
+            "disks=['/workspace:128G']",
+            "disks=[\"/build-storage\\n/evil:128G\"]",
+            "disks=['/build-storage:128G', '/build-storage:64G']",
+            "disks=['/data:128G', '/data/sub:64G']",
+            "mounts=['/owned:/build-storage']\ndisks=['/build-storage:128G']",
+            "mounts=['/owned:/data/sub:ro']\ndisks=['/data:128G']",
+            "mounts=['/owned:/data']\ndisks=['/data/sub:64G']",
+        ] {
+            let source = format!("[agents.alice]\nagent_id='ag-alice'\n{invalid}\n");
+            let document = DocumentMut::from_str(&source).unwrap();
+            assert!(
+                Agent::from_item("alice".into(), &document["agents"]["alice"]).is_err(),
+                "expected error for: {invalid}"
+            );
         }
     }
 

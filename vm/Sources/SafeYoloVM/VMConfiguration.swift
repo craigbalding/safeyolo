@@ -40,6 +40,9 @@ struct VMConfiguration {
         if !config.overlayPath.isEmpty {
             requiredPaths.append((config.overlayPath, "overlay"))
         }
+        for disk in config.disks {
+            requiredPaths.append((disk.path, "disk(\(disk.identifier))"))
+        }
         for (path, label) in requiredPaths {
             let expanded = NSString(string: path).expandingTildeInPath
             guard FileManager.default.fileExists(atPath: expanded) else {
@@ -92,15 +95,21 @@ struct VMConfiguration {
             vmConfig.serialPorts = [createSerialPort(toFileAt: consoleLogURL)]
         }
 
-        // Root disk (/dev/vda) and optional overlay upper (/dev/vdb).
-        // Order matters: vda first, vdb second — the guest's initramfs
-        // hard-codes /dev/vdb as the overlay upper when present.
+        // Root disk (/dev/vda), optional overlay upper (/dev/vdb), and any
+        // extra Virtio-blk data disks (matched in guest via /sys/block/vd*/serial).
+        // Order matters for vda/vdb — the guest's initramfs hard-codes /dev/vdb
+        // as the overlay upper when present.
         var storageDevices: [VZStorageDeviceConfiguration] = [
             try createBlockDisk(path: config.rootfsPath, readOnly: true)
         ]
         if !config.overlayPath.isEmpty {
             storageDevices.append(
                 try createBlockDisk(path: config.overlayPath, readOnly: false)
+            )
+        }
+        for disk in config.disks {
+            storageDevices.append(
+                try createBlockDisk(path: disk.path, readOnly: disk.readOnly, identifier: disk.identifier)
             )
         }
         vmConfig.storageDevices = storageDevices
@@ -175,11 +184,12 @@ struct VMConfiguration {
         return serialPort
     }
 
-    // MARK: - Root disk
+    // MARK: - Block disks
 
     private static func createBlockDisk(
         path: String,
-        readOnly: Bool
+        readOnly: Bool,
+        identifier: String? = nil
     ) throws -> VZVirtioBlockDeviceConfiguration {
         let expanded = NSString(string: path).expandingTildeInPath
         let diskURL = URL(fileURLWithPath: expanded)
@@ -189,7 +199,11 @@ struct VMConfiguration {
             readOnly: readOnly
         )
 
-        return VZVirtioBlockDeviceConfiguration(attachment: attachment)
+        let device = VZVirtioBlockDeviceConfiguration(attachment: attachment)
+        if let identifier, !identifier.isEmpty {
+            device.blockDeviceIdentifier = identifier
+        }
+        return device
     }
 
     // MARK: - VirtioFS directory sharing

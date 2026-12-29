@@ -21,6 +21,9 @@ pub(crate) fn consequence(field: &str) -> Option<&'static str> {
         "cpus" => {
             "This changes the macOS VZ sandbox vCPU allocation on its next start (clamped to the host Virtualization.framework maximum). It does not resize a running sandbox or change Linux gVisor CPU limits."
         }
+        "disks" => {
+            "These attach per-agent sparse Virtio-blk ext4 data disks at the selected guest paths on the next macOS VZ sandbox start. They stay isolated from host directories and the VM root overlay; removing a disk setting retains its image file on disk."
+        }
         "memory_mb" => {
             "This changes the sandbox memory allocation on its next start. It does not resize a running sandbox or establish task readiness."
         }

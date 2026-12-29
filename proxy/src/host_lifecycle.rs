@@ -1500,6 +1500,7 @@ async fn runtime_observation(
             if cfg!(target_os = "macos") {
                 // The VM helper applies the framework's CPU maximum.
                 effective["cpus"] = sandbox["backend"]["vm"]["cpus"].clone();
+                effective["block_disks"] = context["block_disks"].clone();
             }
             effective
         })
@@ -1711,7 +1712,7 @@ async fn runtime_observation(
         "proxy_attachment":proxy_attachment,"traffic":{"state":"unknown","source":"proxy traffic telemetry"},
         "effective_configuration":effective_configuration,
         "live_mounts":live_mounts,"live_mounts_source":"current-run receipts and observed file-server availability; partial states require retry or explicit stop/start",
-        "next_start_configuration":{"workspace":agent.folder,"cpus":agent.cpus.unwrap_or(crate::host_agents::DEFAULT_CPUS),"memory_mb":agent.memory_mb.unwrap_or(4096),"mounts":agent.mounts},
+        "next_start_configuration":{"workspace":agent.folder,"cpus":agent.cpus.unwrap_or(crate::host_agents::DEFAULT_CPUS),"memory_mb":agent.memory_mb.unwrap_or(4096),"mounts":agent.mounts,"disks":agent.disks},
         "terminal_state":if attachable {"running"} else {"absent"},
         "agent_state":state,"launcher":launcher,"attachable":attachable,
         "launch_id":launch_id,"exit_code":exit_code,"error":error,
@@ -1735,7 +1736,7 @@ pub async fn operate(operation: &str, agent_id: Option<&str>) -> Result<Value, E
             };
             row["host_script"] = json!(agent.host_script);
             if row["next_start_configuration"].is_null() {
-                row["next_start_configuration"] = json!({"workspace":agent.folder,"cpus":agent.cpus.unwrap_or(crate::host_agents::DEFAULT_CPUS),"memory_mb":agent.memory_mb.unwrap_or(4096),"mounts":agent.mounts});
+                row["next_start_configuration"] = json!({"workspace":agent.folder,"cpus":agent.cpus.unwrap_or(crate::host_agents::DEFAULT_CPUS),"memory_mb":agent.memory_mb.unwrap_or(4096),"mounts":agent.mounts,"disks":agent.disks});
             }
             observed.push(row);
         }
@@ -3163,16 +3164,28 @@ async fn remove_agent(
     let _setup =
         tokio::task::spawn_blocking(move || SetupLock::acquire_in(&directory, None)).await??;
     let agent = crate::host_agents::refresh(selected)?;
-    if !legacy && (agent.folder != selected.folder || agent.mounts != selected.mounts) {
-        return Err("The agent's project folder or mounts changed. Run agent remove again to review the current settings.".into());
+    if !legacy
+        && (agent.folder != selected.folder
+            || agent.mounts != selected.mounts
+            || agent.disks != selected.disks)
+    {
+        return Err("The agent's project folder, mounts, or block disks changed. Run agent remove again to review the current settings.".into());
     }
     let verb = if legacy { "retire" } else { "remove" };
     let home = agent_dir(&agent.name).join("home");
+    let disks_dir = agent_dir(&agent.name).join("disks");
+    let has_disks = !agent.disks.is_empty() || std::fs::symlink_metadata(&disks_dir).is_ok();
+    let effects = match (keep_home, has_disks) {
+        (true, true) => "Stop the agent, clean up its runtime, and remove its saved definition. Keep its private home, block disk images, project folder, and extra mount sources.",
+        (true, false) => "Stop the agent, clean up its runtime, and remove its saved definition. Keep its private home, project folder, and extra mount sources.",
+        (false, true) => "Stop the agent, clean up its runtime, and remove its saved definition, private home, and block disk images. Keep its project folder and extra mount sources.",
+        (false, false) => "Stop the agent, clean up its runtime, and remove its saved definition and private home. Keep its project folder and extra mount sources.",
+    };
     let mut result = json!({"ok":true,"operation":verb,"root":crate::host_platform::config_dir(),
         "agent":agent.name,"agent_id":agent.id,"retirement_state":"preview",
-        "definition_removed":false,"home_retained":true,"home":home,"keep_home_requested":keep_home,
+        "definition_removed":false,"home_retained":true,"home":home,"disks_retained":true,"disks":disks_dir,"keep_home_requested":keep_home,
         "workspace_retained":agent.folder,"saved_mount_sources_retained":agent.mounts.iter().map(|spec| spec.split(':').next().unwrap_or(spec)).collect::<Vec<_>>(),
-        "effects":if keep_home {"Stop the agent, clean up its runtime, and remove its saved definition. Keep its private home, project folder, and extra mount sources."} else {"Stop the agent, clean up its runtime, and remove its saved definition and private home. Keep its project folder and extra mount sources."},
+        "effects":effects,
         "retained_references":crate::host_agents::retained_references(&agent),
         "apply_command":["safeyolo","--instance-dir",crate::host_platform::config_dir().to_string_lossy().as_ref(),"agent",verb,agent.name.as_str(),"--yes"]});
     if keep_home && !legacy {
@@ -3194,6 +3207,11 @@ async fn remove_agent(
         let policy = crate::host_agents::RemovalPolicy::acquire().await?;
         if !keep_home {
             private_home_removable(&home, &policy.agents()?)?;
+            if let Ok(meta) = std::fs::symlink_metadata(&disks_dir)
+                && !meta.file_type().is_dir()
+            {
+                return Err("Agent disks path is not a directory. Inspect it or use --keep-home.".into());
+            }
         }
         policy.remove_definition(&agent, false)
     };
@@ -3234,13 +3252,24 @@ async fn remove_agent(
     result["definition_removed"] = true.into();
     if !keep_home {
         // A saved edit can use this directory as its project or mount source.
-        // Keep the policy lock until the disappearing path cannot be saved.
+        // Keep the policy lock until the disappearing paths cannot be saved.
         let path = home.clone();
+        let disks_path = disks_dir.clone();
         let removed = tokio::task::spawn_blocking(move || {
             let _policy = policy;
-            match std::fs::remove_dir_all(path) {
+            match std::fs::remove_dir_all(&path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+                Ok(()) => {}
+            }
+            match std::fs::symlink_metadata(&disks_path) {
+                Ok(meta) if meta.file_type().is_dir() => std::fs::remove_dir_all(&disks_path),
+                Ok(_) => Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "agent disks path is not a directory",
+                )),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-                result => result,
+                Err(error) => Err(error),
             }
         })
         .await;
@@ -3250,14 +3279,17 @@ async fn remove_agent(
         if let Err(error) = removed {
             let mut failed = retirement_failure(result, &agent, "home_removal", error).await;
             failed["home_retained"] = Value::Null;
+            failed["disks_retained"] = Value::Null;
             failed["recovery"] = format!(
-                "The saved definition was removed. Inspect {} for remaining private files.",
-                home.display()
+                "The saved definition was removed. Inspect {} and {} for remaining private files.",
+                home.display(),
+                disks_dir.display()
             )
             .into();
             return Ok(failed);
         }
         result["home_retained"] = false.into();
+        result["disks_retained"] = false.into();
     }
     if legacy {
         result["retirement_state"] = "retired".into();

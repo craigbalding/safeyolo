@@ -742,3 +742,119 @@ def test_host_keys_and_generated_marker_use_final_mounted_directory(guest, retai
         subprocess.run(
             [sshd, "-t", "-f", str(config)], check=True, capture_output=True, timeout=10,
         )
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "blank-first-boot",
+        "existing-formatted",
+        "non-blank-mount-error",
+        "short-read",
+        "od-failure",
+        "missing-serial",
+    ],
+)
+def test_block_mounts_format_reuse_and_refuse_non_blank_disk(tmp_path, scenario):
+    source = (REPO_ROOT / "cli/src/safeyolo/guest-init-static.sh").read_text()
+    start = source.index("# Dedicated Virtio-blk ext4 data disks")
+    end = source.index("# Host mounts can replace /etc/ssh")
+    block = source[start:end]
+
+    safeyolo = tmp_path / "safeyolo"
+    sys_block = tmp_path / "sys/block"
+    dev_dir = tmp_path / "dev"
+    target = tmp_path / "build-storage"
+    bin_dir = tmp_path / "bin"
+    for directory in (safeyolo, sys_block, dev_dir, bin_dir):
+        directory.mkdir(parents=True)
+
+    disk_id = "sy-0123456789abcdef"
+    (safeyolo / "block-mounts").write_text(f"{disk_id}:{target}\n")
+    if scenario != "missing-serial":
+        vdc_sys = sys_block / "vdc"
+        vdc_sys.mkdir()
+        (vdc_sys / "serial").write_text(f"{disk_id}\n")
+        fake_dev = dev_dir / "vdc"
+        if scenario == "blank-first-boot":
+            fake_dev.write_bytes(b"\x00" * 4096)
+        elif scenario == "short-read":
+            fake_dev.write_bytes(b"\x00" * 16)
+        else:
+            payload = bytearray(4096)
+            payload[1080:1082] = b"\x53\xef"
+            fake_dev.write_bytes(bytes(payload))
+
+    calls = tmp_path / "calls"
+    formatted_flag = tmp_path / "formatted"
+    if scenario == "existing-formatted":
+        formatted_flag.write_text("yes\n")
+
+    (bin_dir / "mount").write_text(
+        f"""#!/bin/bash
+printf 'mount %s\\n' "$*" >> "{calls}"
+if [ -f "{formatted_flag}" ] && [ "{scenario}" != "non-blank-mount-error" ]; then
+    exit 0
+fi
+printf 'mount: synthetic mount failure\\n' >&2
+exit 32
+"""
+    )
+    (bin_dir / "mkfs.ext4").write_text(
+        f"""#!/bin/bash
+printf 'mkfs.ext4 %s\\n' "$*" >> "{calls}"
+printf 'yes\\n' > "{formatted_flag}"
+exit 0
+"""
+    )
+    (bin_dir / "chown").write_text(
+        f"""#!/bin/bash
+printf 'chown %s\\n' "$*" >> "{calls}"
+exit 0
+"""
+    )
+    if scenario == "od-failure":
+        (bin_dir / "od").write_text("#!/bin/bash\nexit 1\n")
+        (bin_dir / "od").chmod(0o755)
+    for tool in ("mount", "mkfs.ext4", "chown"):
+        (bin_dir / tool).chmod(0o755)
+
+    # Rewrite absolute guest paths and `-b "$dev"` (regular file in unprivileged test) to tmp_path.
+    rewritten = (
+        block.replace("/safeyolo/block-mounts", str(safeyolo / "block-mounts"))
+        .replace("/sys/block/", f"{sys_block}/")
+        .replace('dev="/dev/', f'dev="{dev_dir}/')
+        .replace('[ ! -b "$dev" ]', '[ ! -e "$dev" ]')
+    )
+    script = f"set -e\nneeds_virtiofs_mount=1\n{rewritten}"
+    result = subprocess.run(
+        ["/bin/bash", "-c", script],
+        env=os.environ | {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    recorded = calls.read_text().splitlines() if calls.exists() else []
+    if scenario == "blank-first-boot":
+        assert result.returncode == 0, result.stderr
+        assert target.is_dir()
+        assert any(line.startswith("mkfs.ext4 -F -q -E lazy_itable_init=1 ") for line in recorded)
+        assert f"chown agent:agent {target}" in recorded
+    elif scenario == "existing-formatted":
+        assert result.returncode == 0, result.stderr
+        assert not any(line.startswith("mkfs.ext4") for line in recorded)
+        assert not any(line.startswith("chown") for line in recorded)
+        assert recorded == [f"mount -t ext4 -o noatime,discard {dev_dir / 'vdc'} {target}"]
+    elif scenario in {"non-blank-mount-error", "short-read"}:
+        assert result.returncode != 0
+        assert "refusing to format non-blank block disk" in result.stderr
+        assert "synthetic mount failure" in result.stderr
+        assert not any(line.startswith("mkfs.ext4") for line in recorded)
+    elif scenario == "od-failure":
+        assert result.returncode != 0
+        assert "could not inspect block disk" in result.stderr
+        assert not any(line.startswith("mkfs.ext4") for line in recorded)
+    else:
+        assert result.returncode != 0
+        assert f"block disk {disk_id}" in result.stderr
+        assert not recorded

@@ -1448,6 +1448,7 @@ async fn run_inner(args: &[String]) -> Result<i32, Error> {
                     "--vmcore-memory-mb" => "vmcore_memory_mb",
                     "--nested-docker" => "nested_docker",
                     "--mount" => "mounts",
+                    "--disk" => "disks",
                     "--launcher" => "launcher",
                     "--host-script" => "host_script",
                     "--command" => "user_default_args",
@@ -1791,6 +1792,7 @@ mod tests {
             nested_docker: false,
             user_default_args: Vec::new(),
             mounts: Vec::new(),
+            disks: Vec::new(),
             dangerously_allow_unowned: false,
             lifecycle: None,
         };

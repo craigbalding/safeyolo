@@ -162,6 +162,12 @@ file allocates host blocks as needed; its logical size remains a limit.
 The 2 GiB base image size does not limit this writable layer.
 A per-agent `rootfs.ext4`, when present, selects a custom read-only base.
 It does not replace the writable overlay.
+Optional per-agent Virtio-blk data disks (`agent config NAME --add-disk GUEST:SIZE`)
+are stored as sparse ext4 images under `~/.safeyolo/agents/<name>/disks/<id>.img`,
+attached after the root overlay with explicit Virtio serial identifiers, and
+mounted inside the guest with `noatime,discard`. Each disk image holds one host
+file descriptor and avoids VirtioFS metadata and file-table overhead for build
+caches or worktrees that do not need direct macOS host browsing.
 
 On Linux, gVisor reads the shared `~/.safeyolo/share/rootfs-tree/` directory.
 The launcher selects a per-agent file-backed overlay under

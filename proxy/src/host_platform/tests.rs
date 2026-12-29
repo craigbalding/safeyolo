@@ -1446,3 +1446,67 @@ fn vz_cpus_uses_configured_positive_value_or_default() {
     assert_eq!(vz_cpus(&serde_json::json!({"cpus": 1})), 1);
     assert_eq!(vz_cpus(&serde_json::json!({"cpus": 10})), 10);
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn prepare_vz_disks_creates_sparse_image_and_preserves_existing_data() {
+    use std::io::Write;
+
+    let temp = tempfile::tempdir().unwrap();
+    let agent_dir = temp.path().join("sylab");
+    std::fs::create_dir_all(&agent_dir).unwrap();
+    assert!(
+        prepare_vz_disks(&agent_dir, &serde_json::json!({}))
+            .unwrap()
+            .is_empty()
+    );
+
+    let size = 64_u64 * 1024 * 1024;
+    let context = serde_json::json!({
+        "block_disks": [{"id": "sy-0123456789abcdef", "guest_path": "/build-storage", "size_bytes": size}]
+    });
+    let created = prepare_vz_disks(&agent_dir, &context).unwrap();
+    assert_eq!(created.len(), 1);
+    let (img, id) = &created[0];
+    assert_eq!(id, "sy-0123456789abcdef");
+    assert_eq!(img.metadata().unwrap().len(), size);
+    assert_eq!(img.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+
+    // Existing non-empty disk image of matching size must be preserved untouched.
+    {
+        let mut handle = std::fs::OpenOptions::new().write(true).open(img).unwrap();
+        handle.write_all(b"existing-ext4-marker").unwrap();
+    }
+    let reused = prepare_vz_disks(&agent_dir, &context).unwrap();
+    assert_eq!(reused[0].0, *img);
+    let mut head = [0_u8; 20];
+    std::io::Read::read_exact(&mut std::fs::File::open(img).unwrap(), &mut head).unwrap();
+    assert_eq!(&head, b"existing-ext4-marker");
+
+    // Changing configured size for an existing non-empty image must fail instead of misreporting size.
+    let resized = serde_json::json!({
+        "block_disks": [{"id": "sy-0123456789abcdef", "guest_path": "/build-storage", "size_bytes": size * 2}]
+    });
+    let err = prepare_vz_disks(&agent_dir, &resized).unwrap_err();
+    assert!(err.to_string().contains("configured size"), "{err}");
+
+    // Symlink at image path must be refused without following or modifying target.
+    let outside = temp.path().join("outside-secret");
+    std::fs::write(&outside, b"keep-me").unwrap();
+    let link_context = serde_json::json!({
+        "block_disks": [{"id": "sy-symlinktest1234", "guest_path": "/other", "size_bytes": size}]
+    });
+    std::os::unix::fs::symlink(&outside, agent_dir.join("disks/sy-symlinktest1234.img")).unwrap();
+    assert!(prepare_vz_disks(&agent_dir, &link_context).is_err());
+    assert_eq!(std::fs::read(&outside).unwrap(), b"keep-me");
+
+    // Reject path-traversal IDs, oversized serials, duplicate IDs, and tiny disks.
+    for bad in [
+        serde_json::json!({"block_disks": [{"id": "../escape", "size_bytes": size}]}),
+        serde_json::json!({"block_disks": [{"id": "012345678901234567890", "size_bytes": size}]}),
+        serde_json::json!({"block_disks": [{"id": "sy-dup", "size_bytes": size}, {"id": "sy-dup", "size_bytes": size}]}),
+        serde_json::json!({"block_disks": [{"id": "sy-tiny", "size_bytes": 1024}]}),
+    ] {
+        assert!(prepare_vz_disks(&agent_dir, &bad).is_err(), "{bad}");
+    }
+}

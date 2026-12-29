@@ -114,6 +114,17 @@
         ],
         [
           [
+            "--disk"
+          ],
+          "GUEST:SIZE",
+          "Attach a per-agent macOS VZ ext4 Virtio-blk disk (for example /build-storage:128G). Repeat for more disks.",
+          {
+            "required": false,
+            "repeatable": true
+          }
+        ],
+        [
+          [
             "--memory"
           ],
           "MIB",
@@ -344,6 +355,35 @@
           ],
           null,
           "Clear saved extra mounts."
+        ],
+        [
+          [
+            "--add-disk"
+          ],
+          "GUEST:SIZE",
+          "Add or replace a macOS VZ ext4 Virtio-blk disk (for example /build-storage:128G).",
+          {
+            "required": false,
+            "repeatable": true
+          }
+        ],
+        [
+          [
+            "--remove-disk"
+          ],
+          "GUEST",
+          "Remove the saved block disk at this path inside the sandbox. Retains the host image file.",
+          {
+            "required": false,
+            "repeatable": true
+          }
+        ],
+        [
+          [
+            "--clear-disks"
+          ],
+          null,
+          "Clear saved block disks. Retains host image files."
         ],
         [
           [
@@ -878,6 +918,17 @@
         ],
         [
           [
+            "--disk"
+          ],
+          "GUEST:SIZE",
+          "Attach a per-agent macOS VZ ext4 Virtio-blk disk (for example /build-storage:128G). Repeat for more disks.",
+          {
+            "required": false,
+            "repeatable": true
+          }
+        ],
+        [
+          [
             "--memory"
           ],
           "MIB",
@@ -987,6 +1038,17 @@
           ],
           "COUNT",
           "Set the macOS VZ sandbox vCPU count for the next start."
+        ],
+        [
+          [
+            "--disk"
+          ],
+          "GUEST:SIZE",
+          "Attach a per-agent macOS VZ ext4 Virtio-blk disk (for example /build-storage:128G). Repeat for more disks.",
+          {
+            "required": false,
+            "repeatable": true
+          }
         ],
         [
           [
@@ -10474,10 +10536,13 @@
       "cpus_saved": "{name}: CPUs saved as {cpus} for the next macOS VZ sandbox start.",
       "memory_saved": "{name}: memory saved as {memory} MiB for the next sandbox start.",
       "mount_saved": "{name}: mount saved for the next sandbox start.",
+      "disk_saved": "{name}: block disk saved for the next macOS VZ sandbox start.",
+      "disk_removed": "{name}: block disk removed for the next macOS VZ sandbox start (host image file retained).",
+      "disks_cleared": "{name}: saved block disks cleared for the next macOS VZ sandbox start (host image files retained).",
       "mounted": "Mounted {path} {access} at {guest_path} in {name}.",
       "unmounted": "Unmounted {guest_path} from {name}.",
       "setting_saved": "{name}: {setting} saved as {value} for the next sandbox start.",
-      "settings": "{name} - saved settings\n  Project: {workspace}\n  Harness: {harness}\n  CPUs: {cpus}\n  Memory: {memory} MiB\n  Extra mounts: {mounts}",
+      "settings": "{name} - saved settings\n  Project: {workspace}\n  Harness: {harness}\n  CPUs: {cpus}\n  Memory: {memory} MiB\n  Extra mounts: {mounts}\n  Block disks: {disks}",
       "not_found": "No agent named {name}. List agents: {command} agent list",
       "invalid_name": "Invalid agent name: {name}.\nUse 1-63 lowercase letters, digits or hyphens; start and end with a letter or digit."
     },
@@ -12011,6 +12076,7 @@
     "credential": "Selected compatible stored subscription name.",
     "default": "The actual offered default key/value, or its compiled display marker where the selected prompt requires one.",
     "digest": "Full lowercase SHA-256 from the observed public certificate DER.",
+    "disks": "Selected saved macOS VZ Virtio-blk ext4 data disks or observed empty list.",
     "error": "Sanitized actual failure from the owning operation.",
     "fail": "Actual failed-check count.",
     "files": "Read and write paths from the selected operation execution ceilings.",
