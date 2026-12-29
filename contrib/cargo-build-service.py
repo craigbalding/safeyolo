@@ -711,8 +711,8 @@ def _hash_entry(
             return False
         digest.update(f"L\x00{rel_path}\x00{link_target}\n".encode("utf-8", "surrogateescape"))
         try:
-            resolved_target = Path(full_path).resolve().relative_to(worktree_resolved).as_posix()
-        except (OSError, ValueError):
+            resolved_target = Path(full_path).resolve(strict=True).relative_to(worktree_resolved).as_posix()
+        except (OSError, ValueError, RuntimeError):
             # Unresolved or external links cannot supply a shared-cache identity.
             return False
         # An excluded alias can retarget this link without changing its spelling.

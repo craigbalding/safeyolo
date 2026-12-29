@@ -1179,6 +1179,35 @@ def test_included_source_link_remains_cacheable_when_target_is_hashed(tmp_path):
     assert first_sha != second_sha
 
 
+@pytest.mark.parametrize("link_target", ["missing.rs", "lib.rs"])
+def test_unresolved_source_links_are_not_cacheable(tmp_path, link_target):
+    wt = _make_worktree(tmp_path / "wt")
+    link = wt / "proxy/lib.rs"
+    link.unlink()
+    link.symlink_to(link_target)
+
+    _sha, cacheable = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    assert cacheable is False
+
+
+def test_source_link_cycle_runtime_error_disables_shared_cache(tmp_path, monkeypatch):
+    wt = _make_worktree(tmp_path / "wt")
+    link = wt / "proxy/lib.rs"
+    link.unlink()
+    link.symlink_to("lib.rs")
+    original_resolve = Path.resolve
+
+    def resolve(path, *args, **kwargs):
+        if path == link:
+            # Python 3.12 reports a cyclic link with RuntimeError.
+            raise RuntimeError(f"Symlink loop from {path}")
+        return original_resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    _sha, cacheable = service.hash_source_tree_checked(wt, service.DEFAULT_EXCLUDES)
+    assert cacheable is False
+
+
 @pytest.mark.parametrize("excluded_prefix", PYTHON_ENVIRONMENT_AND_CACHE_PATHS)
 def test_service_rebuilds_changed_source_linked_into_excluded_paths(tmp_path, excluded_prefix):
     # The controlled producer returns the linked source bytes as its artifact.
