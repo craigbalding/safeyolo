@@ -15,8 +15,9 @@ jobs:
     timeout-minutes: 25
     steps:
       # pull_request_target supplies the default branch's workflow and trusted
-      # controls. Candidate files are copied only as parser input. Nothing from
-      # the candidate checkout is built, imported or run in this job.
+      # controls. The candidate commit is fetched by immutable SHA as Git data
+      # and exported with git archive only when drift analysis runs. Nothing
+      # from the candidate commit is checked out, built, imported or run.
       - name: Check out trusted base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,15 +26,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check out exact candidate head
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.sha }}
-          path: candidate
-          persist-credentials: false
-
-      - name: Verify both revisions and trusted controls
+      - name: Fetch and verify candidate commit as data
         env:
           EXPECTED_TRUSTED: ${{ github.workflow_sha }}
           EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
@@ -41,7 +34,10 @@ jobs:
         run: |
           test "$(git -C trusted rev-parse HEAD)" = "$EXPECTED_TRUSTED"
           git -C trusted cat-file -e "$EXPECTED_BASE^{commit}"
-          test "$(git -C candidate rev-parse HEAD)" = "$EXPECTED_HEAD"
+          # Fetch by immutable SHA from the base repository's PR objects.
+          # No candidate checkout, imports, dependencies or code execution.
+          git -C trusted fetch --no-tags origin "$EXPECTED_HEAD"
+          test "$(git -C trusted rev-parse --verify "$EXPECTED_HEAD^{commit}")" = "$EXPECTED_HEAD"
           test -f trusted/tools/assurance/check.py
           test -f trusted/tools/assurance/accepted.json
 
@@ -53,9 +49,6 @@ jobs:
           EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           cd trusted
-          # Each checkout has the complete tree. Read both object stores without
-          # importing candidate code or fetching unrelated history.
-          export GIT_ALTERNATE_OBJECT_DIRECTORIES="$GITHUB_WORKSPACE/candidate/.git/objects"
           python3 -I scripts/select_ci_checks.py --event push \
             --base "$EXPECTED_BASE" --head "$EXPECTED_HEAD" --output /dev/null
           python3 -I - <<'PYTHON'
@@ -148,10 +141,15 @@ jobs:
 
       - name: Analyze the candidate as source data
         if: steps.scope.outputs.skip_analysis != 'true'
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
+          set -o pipefail
+          candidate_dir=$(mktemp -d "$RUNNER_TEMP/candidate-XXXXXX")
+          git -C trusted archive --format=tar "$EXPECTED_HEAD" | tar --no-same-owner --no-same-permissions -xf - -C "$candidate_dir"
           set +e
           trusted/tools/acceptance/.venv/bin/python -I trusted/tools/assurance/check.py check \
-            --trusted-root trusted --candidate candidate \
+            --trusted-root trusted --candidate "$candidate_dir" \
             --json "$RUNNER_TEMP/proxy-assurance.json" \
             --markdown "$RUNNER_TEMP/proxy-assurance.md"
           result=$?
