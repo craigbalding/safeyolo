@@ -3149,7 +3149,6 @@ def test_host_text_inputs_use_trusted_classification_and_real_consumers(history,
         workspace.mkdir()
         git(workspace, "clone", "--quiet", "--shared", str(root), "trusted")
         git(workspace / "trusted", "checkout", "--quiet", "--detach", base)
-        (workspace / "candidate").symlink_to(root, target_is_directory=True)
         environment["GITHUB_WORKSPACE"] = str(workspace)
     result = subprocess.run(["bash", "-e", "-c", gate["run"]], cwd=workspace,
                             capture_output=True, text=True, env=environment)

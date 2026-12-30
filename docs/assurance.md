@@ -174,12 +174,14 @@ PR or issue review link gives Sylab a source for the health update.
 
 [The PR workflow](../.github/workflows/proxy-assurance.yml) uses
 `pull_request_target` on `master` so the default branch supplies the workflow
-and trusted controls at `github.workflow_sha`. It compares the candidate head
-against both the PR base and the trusted commit. A complete change restricted to
+and trusted controls at `github.workflow_sha`. It fetches the exact candidate
+head by immutable SHA as Git data without checking it out, and compares that
+commit against both the PR base and the trusted commit. A complete change restricted to
 regular files outside `check.py`'s source, build-input, and control paths (or
 regular site publication files) skips proxy drift analysis. Classified changes
-that affect assurance-scoped inputs or non-regular modes run `check.py` using
-the trusted controls and publish both reports. An incomplete comparison or an
+that affect assurance-scoped inputs or non-regular modes export the candidate
+commit with `git archive`, run `check.py` using
+the trusted controls, and publish both reports. An incomplete comparison or an
 unclassified input fails before analysis. Candidate changes to the checker,
 rules, map, snapshot, Semgrep ignore file, acceptance-tool inputs, workflow
 files or assurance tests are proposed control changes. The job reads those

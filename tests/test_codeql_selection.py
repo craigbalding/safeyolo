@@ -268,11 +268,10 @@ def test_proxy_drift_scope_reads_only_trusted_code_and_exact_checkout_trees(hist
     git(root, "add", ".")
     git(root, "commit", "-qm", "trusted controls")
     base = git(root, "rev-parse", "HEAD")
-    # Independent shallow stores, as used by the real workflow.
+    # Trusted checkout fetches candidate commit objects by SHA without checking them out.
     git(root, "clone", "--quiet", "--depth=1", root.as_uri(), str(checkouts / "trusted"))
-    git(root, "clone", "--quiet", "--depth=1", root.as_uri(), str(checkouts / "candidate"))
-    candidate = checkouts / "candidate"
-    # Change the source repo, then fetch the new tree into its separate candidate checkout.
+    trusted = checkouts / "trusted"
+    # Change the source repo, then fetch the new commit into trusted as Git data.
     page = root / "website/index.html"
     if change == "symlink":
         page.unlink()
@@ -288,10 +287,12 @@ def test_proxy_drift_scope_reads_only_trusted_code_and_exact_checkout_trees(hist
     git(root, "add", ".")
     git(root, "commit", "-qm", "candidate source")
     head = git(root, "rev-parse", "HEAD")
-    git(candidate, "fetch", "--quiet", "--depth=1", "origin", head)
-    git(candidate, "checkout", "--quiet", "--detach", head)
+    git(trusted, "fetch", "--quiet", "--no-tags", "origin", head)
     workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-assurance.yml").read_text())
     steps = workflow["jobs"]["source-drift"]["steps"]
+    for step in steps:
+        if str(step.get("uses", "")).startswith("actions/checkout@"):
+            assert "pull_request.head" not in json.dumps(step.get("with", {}))
     scope = next(step for step in steps if step.get("id") == "scope")
     output = checkouts / "scope-output"
     result = subprocess.run(
@@ -330,7 +331,7 @@ def test_proxy_drift_scope_skips_only_when_no_assurance_paths_changed(history, t
     git(root, "commit", "-qm", "trusted assurance checker")
     base = git(root, "rev-parse", "HEAD")
     git(root, "clone", "--quiet", "--depth=1", root.as_uri(), str(checkouts / "trusted"))
-    git(root, "clone", "--quiet", "--depth=1", root.as_uri(), str(checkouts / "candidate"))
+    trusted = checkouts / "trusted"
     changed = root / rel_path
     changed.parent.mkdir(parents=True, exist_ok=True)
     if rel_path == "tools/assurance/accepted.json":
@@ -342,9 +343,7 @@ def test_proxy_drift_scope_skips_only_when_no_assurance_paths_changed(history, t
     git(root, "add", ".")
     git(root, "commit", "-qm", f"touch {rel_path}")
     head = git(root, "rev-parse", "HEAD")
-    candidate = checkouts / "candidate"
-    git(candidate, "fetch", "--quiet", "--depth=1", "origin", head)
-    git(candidate, "checkout", "--quiet", "--detach", head)
+    git(trusted, "fetch", "--quiet", "--no-tags", "origin", head)
     workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-assurance.yml").read_text())
     scope = next(step for step in workflow["jobs"]["source-drift"]["steps"] if step.get("id") == "scope")
     output = checkouts / "scope-output"
@@ -396,11 +395,9 @@ def test_proxy_drift_scope_fails_closed_on_symlinks_deletions_and_trusted_lag(hi
     head = git(root, "rev-parse", "HEAD")
 
     git(root, "clone", "--quiet", root.as_uri(), str(checkouts / "trusted"))
-    git(checkouts / "trusted", "checkout", "--quiet", "--detach", trusted_sha)
-    git(root, "clone", "--quiet", "--depth=1", root.as_uri(), str(checkouts / "candidate"))
-    candidate = checkouts / "candidate"
-    git(candidate, "fetch", "--quiet", "--depth=1", "origin", head)
-    git(candidate, "checkout", "--quiet", "--detach", head)
+    trusted = checkouts / "trusted"
+    git(trusted, "checkout", "--quiet", "--detach", trusted_sha)
+    git(trusted, "fetch", "--quiet", "--no-tags", "origin", head)
 
     workflow = yaml.safe_load((ROOT / ".github/workflows/proxy-assurance.yml").read_text())
     scope = next(step for step in workflow["jobs"]["source-drift"]["steps"] if step.get("id") == "scope")
