@@ -136,11 +136,21 @@ def finish(directory: Path, code: int, cleanup: str, stage: str, reports: Path |
         attempt["inputs"] = {key: selection[key] for key in ("platform", "default_branch_head", "controller_revision",
                                                             "host_build_age_seconds", "host", "guest")}
         if reports is not None:
-            attempt["result"] = installed_result(reports, attempt["lane"], selection)
+            attempt["result"] = installed_result(reports, attempt["lane"], selection, attempt["controller_revision"])
+        if attempt["lane"] == "vz":
+            supervised = vz_outcome(directory, attempt)
+            # Preserve a failed or incomplete observation from either owner.
+            attempt["cleanup"] = max((cleanup, supervised["cleanup"]), key=("verified", "unverified", "failed").index)
+            if attempt["result"]:
+                attempt["result"]["complete"] = (attempt["result"]["complete"] and supervised["exit"] == 0
+                                                   and code == 0 and cleanup == "verified")
         if code == 0 and (cleanup != "verified" or not attempt["result"] or not attempt["result"]["complete"]):
             attempt.update(exit=2, stage="report")
     except (OSError, ValueError, TypeError, KeyError):
         # Keep the raw failed selection/report private, including added fields.
+        if attempt["lane"] == "vz" and attempt["result"]:
+            attempt["result"]["complete"] = False
+            attempt["cleanup"] = max((cleanup, "unverified"), key=("verified", "unverified", "failed").index)
         if code == 0:
             attempt.update(exit=2, stage="report")
     save(directory, attempt)
@@ -149,7 +159,7 @@ def finish(directory: Path, code: int, cleanup: str, stage: str, reports: Path |
 
 
 def report_paths(lane: str) -> list[str]:
-    """Fetch only the trusted controller's inputs to installed_result."""
+    """Fetch the trusted result inputs and the continuity cleanup diagnostic."""
     paths = ["retained-run.json", "selection.json", "installed-inputs.json", "guest/installed-sections.json"]
     for section in SECTIONS[lane]:
         prefix = f"guest/{section}/"
@@ -159,17 +169,48 @@ def report_paths(lane: str) -> list[str]:
             paths.append(prefix + phase_report(phase))
             if observer := containment_report(phase):
                 paths.append(prefix + observer)
+        if section == "continuity":
+            paths.append(prefix + "installed-continuity.json")
     return paths
 
 
-def installed_result(reports: Path, lane: str, selection: dict) -> dict:
+def vz_outcome(directory: Path, attempt: dict) -> dict:
+    """Accept only the atomic supervisor record for this pinned attempt."""
+    record = read_json(directory / "vz-supervision-private.json")
+    digest = hashlib.sha256((directory / "inputs/selection.json").read_bytes()).hexdigest()
+    if (record["run_id"] != attempt["run_id"] or record["controller_revision"] != attempt["controller_revision"]
+            or record["input_selection_sha256"] != digest):
+        raise ValueError("VZ supervisor result differs from the pinned attempt")
+    if record["state"] not in {"finished", "failed", "not_started"}:
+        return {"exit": 2, "cleanup": "unverified"}
+    if type(record["exit"]) is not int or not 0 <= record["exit"] <= 255:
+        raise ValueError("VZ supervisor exit is invalid")
+    code = record["exit"]
+    if record["cleanup"] not in {"verified", "failed", "unverified"}:
+        raise ValueError("VZ supervisor cleanup is invalid")
+    if code == 0 and (record["state"] != "finished" or record["cleanup"] != "verified"
+                      or record["stop_reason"] is not None or record["signals"] != []
+                      or type(record["child_exit"]) is not int or record["child_exit"] != 0
+                      or not record["child"]["start_token"] or not record["supervisor"]["start_token"]
+                      or record["finished_at"] is None
+                      or record["cleanup_evidence"]["owned_processes"] != []
+                      or record["cleanup_evidence"]["ports_released"] is not True):
+        raise ValueError("VZ supervisor did not establish successful execution and cleanup")
+    return {"exit": code, "cleanup": record["cleanup"]}
+
+
+def installed_result(reports: Path, lane: str, selection: dict, controller_revision: str) -> dict:
+    # Admission pins the executing controller. The unchanged frozen selection
+    # records the controller that acquired the product and guest inputs.
+    if not isinstance(controller_revision, str) or re.fullmatch(r"[0-9a-f]{40}", controller_revision) is None:
+        raise ValueError("hardware attempt has no pinned controller revision")
     run = read_json(reports / "retained-run.json")
     if read_json(reports / "selection.json") != selection:
         raise ValueError("hardware result contains a different frozen input selection")
     installed = read_json(reports / "installed-inputs.json")
     sections = read_json(reports / "guest/installed-sections.json")
     if (run["lane"] != lane or run["finished_at"] is None or sections["lane"] != lane
-            or run["controller_dirty"] is not False or run["controller_revision"] != selection["controller_revision"]
+            or run["controller_dirty"] is not False or run["controller_revision"] != controller_revision
             or sections["source_revision"] != selection["host"]["source_revision"]
             or installed["host_source_revision"] != selection["host"]["source_revision"]
             or installed["profile"] != "production" or installed["platform"] != selection["platform"]):
@@ -239,7 +280,7 @@ def section_rows(sections: list[dict], lane: str) -> list[dict]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("begin", "finish", "publish", "ports", "report-paths"))
+    parser.add_argument("operation", choices=("begin", "finish", "publish", "ports", "report-paths", "vz-outcome"))
     parser.add_argument("--instance-dir", dest="root", type=Path)
     parser.add_argument("--lane", choices=("kvm", "vz"))
     parser.add_argument("--trigger", choices=("overnight", "on-demand"))
@@ -264,6 +305,9 @@ def main() -> int:
         return 0
     if args.attempt is None:
         parser.error("--attempt is required")
+    if args.operation == "vz-outcome":
+        print(vz_outcome(args.attempt, read_json(args.attempt / "attempt.json"))["exit"])
+        return 0
     if args.operation == "publish":
         publish(args.attempt, read_json(args.attempt / "attempt.json"), GitHubResults())
         return 0

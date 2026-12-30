@@ -29,33 +29,37 @@ The full consumers do not prove the complete cron entries. Automatic selection
 through these hardware entries, deployed schedules, sanitized deployed
 publication and failure email remain unproved. Craig owns installation.
 Prepare the verified
-[offline test inputs](INPUTS.md#bristol-trusted-account-and-confined-execution)
+[offline test inputs](INPUTS.md#isolated-control-and-confined-bristol-execution)
 before using the VZ entry. Do not install the superseded nightly build-on-Tart
 payload.
 
 ## Configure the existing hosts
 
 Install a reviewed, pinned controller checkout at
-`/usr/local/lib/safeyolo-hardware` on each host. Protect that checkout,
+`/usr/local/lib/safeyolo-hardware` in each lane's control environment. For VZ,
+stage the same controller revision on Bristol at the configured `VZ_CONTROLLER`
+path. Protect the control checkout,
 configuration, GitHub principal, harness and SSH keys from candidate writes.
 The controller source is separate from the selected host package source.
 Follow [the configuration and cron reference](INPUTS.md) before enabling either
 entry. Tart can produce host bundles and test instruments separately; the
 nightly VZ invocation only acquires retained product artifacts.
 
-| Host | Scheduled account | Entry | Daily host-local time |
+| Control environment | Control account | Entry | Schedule |
 |---|---|---|---|
 | devstack | `rundeck` | `run-kvm.sh` | 03:17 |
-| Bristol | Existing trusted operator account; record its actual name | `run-vz.sh` | 03:43 |
+| Existing isolated control environment | Configured caller, outside Bristol | `run-vz.sh` | Not selected |
 
-The two schedules remain independent. Devstack's last recorded timezone was
-Central European local time; Bristol's was UTC. Craig must check the current
-timezone, account, mail transport and prerequisites at installation. Source
-commands and cron examples do not prove a deployed schedule.
+The two entries remain independent. Devstack's last recorded timezone was
+Central European local time. Craig must check the current timezone, account,
+mail transport and prerequisites at installation. The VZ entry uses the
+existing isolated caller for on-demand work. No Bristol host-account shell,
+new account or VZ schedule is selected. Source commands and cron examples do
+not prove a deployed schedule.
 
 ## Run and inspect one attempt
 
-From any directory, in the matching trusted account with the configuration
+From any directory, in the matching control environment with the configuration
 complete, run its entry. These commands allocate owned execution state and
 publish selected attempt fields to issue #889. They retain raw logs privately.
 
@@ -65,7 +69,8 @@ On devstack, invoke through the existing Rundeck script interface as `rundeck`:
 /usr/local/lib/safeyolo-hardware/tests/blackbox/hardware/run-kvm.sh overnight
 ```
 
-On Bristol, as its trusted cron account:
+For Bristol execution, run from the configured isolated control environment.
+The existing verified SSH binding selects confined `sy-agent` on Bristol:
 
 ```sh
 /usr/local/lib/safeyolo-hardware/tests/blackbox/hardware/run-vz.sh overnight
@@ -94,7 +99,7 @@ its overnight entry. On devstack:
 /usr/local/lib/safeyolo-hardware/tests/blackbox/hardware/run-kvm.sh on-demand HOST_RUN GUEST_INDEX
 ```
 
-On Bristol:
+For Bristol execution, from the same isolated control environment:
 
 ```sh
 /usr/local/lib/safeyolo-hardware/tests/blackbox/hardware/run-vz.sh on-demand HOST_RUN GUEST_INDEX

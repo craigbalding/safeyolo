@@ -24,11 +24,11 @@ def process_argv(pid: int) -> list[bytes]:
     size = ctypes.c_size_t()
     if sysctl(mib, 3, None, ctypes.byref(size), None, 0) != 0:
         error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error))
+        raise OSError(error, f"KERN_PROCARGS2 size query for PID {pid}: {os.strerror(error)}")
     data = ctypes.create_string_buffer(size.value)
     if sysctl(mib, 3, data, ctypes.byref(size), None, 0) != 0:
         error = ctypes.get_errno()
-        raise OSError(error, os.strerror(error))
+        raise OSError(error, f"KERN_PROCARGS2 argument read for PID {pid}: {os.strerror(error)}")
 
     raw = data.raw[: size.value]
     if len(raw) < ctypes.sizeof(ctypes.c_int):
