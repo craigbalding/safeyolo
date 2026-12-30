@@ -598,7 +598,7 @@ remain outside guest package maintenance.
 ## Prepare and publish a default guest release
 
 The [guest workflow](../.github/workflows/guest-oci.yml) builds and stages at
-**01:17 UTC each day**. Its independent promotion activity currently runs on
+**20:17 UTC each day**. Its independent promotion activity currently runs on
 manual `workflow_dispatch` (daily scheduled promotion is paused until automated
 physical `darwin-arm64` VZ guest smoke is enabled under #889).
 GitHub can delay scheduled runs. The promotion clock uses elapsed UTC seconds,

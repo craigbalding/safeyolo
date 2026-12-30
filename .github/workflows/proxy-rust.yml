@@ -2,7 +2,7 @@ name: Native proxy contracts
 
 on:
   schedule:
-    - cron: "23 3 * * *"
+    - cron: "23 21 * * *"
   workflow_dispatch:
     inputs:
       pull_request:
