@@ -199,6 +199,7 @@ for asset in claude-host-setup claude-coord-host-setup codex-host-setup codex-co
   cp "$repository/contrib/$asset.sh" "$directory/assets/contrib/"
 done
 cp "$repository/contrib/pi-coord-extension.ts" "$directory/assets/contrib/"
+cp "$repository/contrib/pi-gateway.mjs" "$directory/assets/contrib/"
 cp "$repository/contrib/lib/"*.sh "$directory/assets/contrib/lib/"
 if [[ $platform == darwin-arm64 ]]; then
   cp "$vm_artifacts/safeyolo-vm" "$vm_artifacts/safeyolo-vm.build-info.json" "$vm_artifacts/vsock-term" "$vm_artifacts/vsock-term.version" "$vm_artifacts/vsock-term.sha256" "$directory/bin/"

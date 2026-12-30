@@ -455,8 +455,14 @@ sessions, extensions, and prompts in the agent-local `~/.pi/agent/` directory.
 It does not inspect or copy host `~/.pi` state. From an interactive Pi session, use
 `/login` and `/logout` for the agent's own provider session; never copy a
 credential from another agent or from the host. The launcher starts Pi with
-`--approve` and appends the SafeYOLO baseline. Arguments supplied later by the
-user are forwarded unchanged and can alter Pi's trust behavior.
+`--approve` and appends the SafeYOLO baseline. Native Pi arguments supplied later
+by the user are forwarded unchanged and can alter Pi's trust behavior.
+
+For an existing inference service, use the generated launcher's `--gateway`
+selection. It saves the chosen service and exact model in native Pi state and
+uses the bundled request-time credential command. See
+[Pi service selection](../docs/agent-launchers.md#select-a-pi-inference-service)
+for approval, unattended selection and an opt-in real-service smoke.
 
 On a configured host, ordinary first use is
 `safeyolo agent launch --harness pi --name qwen` from the project directory.

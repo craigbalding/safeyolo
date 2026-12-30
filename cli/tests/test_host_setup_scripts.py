@@ -6,6 +6,7 @@ import io
 import json
 import os
 import pty
+import select
 import shlex
 import shutil
 import signal
@@ -989,6 +990,131 @@ def test_pi_setup_is_agent_local_and_launches_with_reviewed_flags(tmp_path: Path
     assert "--" in actual_args
     assert "-leading" in actual_args
     assert "value with spaces" in actual_args
+
+
+def test_pi_gateway_selection_reaches_native_launcher_without_fallback(tmp_path: Path) -> None:
+    operator = tmp_path / "operator"
+    operator.mkdir()
+    home = tmp_path / "agent"
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    node = shutil.which("node")
+    assert node, "Supply the reviewed Pi Node runtime"
+    (tools / "node").symlink_to(Path(node).resolve())
+    _run_setup("pi-host-setup.sh", operator, home, tmp_path)
+    assert (home / ".safeyolo/pi-gateway.mjs").read_bytes() == (REPO_ROOT / "contrib/pi-gateway.mjs").read_bytes()
+    _seed_pi_install(home)
+    state = home / ".pi/agent"
+    (state / "settings.json").write_text(json.dumps({"defaultProvider": "safeyolo-local", "defaultModel": "exact/a"}))
+    models = {"providers": {"safeyolo-local": {"apiKey": "!managed-helper", "models": [{"id": "exact/a"}]}}}
+    (state / "models.json").write_text(json.dumps(models))
+    env = _pi_command_env(home, tools, tmp_path)
+    result = subprocess.run([str(home / ".safeyolo-command"), "--mode", "json", "--print", "fixture"], env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    arguments = Path(env["TEST_PI_EXEC_LOG"]).read_bytes().split(b"\0")
+    assert arguments[arguments.index(b"--provider") + 1] == b"safeyolo-local"
+    assert arguments[arguments.index(b"--model") + 1] == b"exact/a"
+    Path(env["TEST_PI_EXEC_LOG"]).unlink()
+    models["providers"]["safeyolo-local"]["models"] = []
+    (state / "models.json").write_text(json.dumps(models))
+    missing = subprocess.run([str(home / ".safeyolo-command"), "--print", "fixture"], env=env, capture_output=True, text=True)
+    assert missing.returncode != 0
+    assert "No fallback was selected" in missing.stderr
+    assert not Path(env["TEST_PI_EXEC_LOG"]).exists()
+    explicit = subprocess.run([str(home / ".safeyolo-command"), "--provider", "user-choice", "--model", "user-model", "--print", "fixture"], env=env, capture_output=True, text=True)
+    assert explicit.returncode == 0, explicit.stderr
+    arguments = Path(env["TEST_PI_EXEC_LOG"]).read_bytes().split(b"\0")
+    assert arguments.count(b"--provider") == 1
+    assert arguments[arguments.index(b"--provider") + 1] == b"user-choice"
+
+    # Pi owns the explicit configuration directory. Broken home defaults must
+    # not block it or inject a provider that the selected directory lacks.
+    alternate = tmp_path / "other Pi profile"
+    alternate.mkdir()
+    (alternate / "settings.json").write_text(json.dumps({"defaultProvider": "user-choice", "defaultModel": "user-model"}))
+    Path(env["TEST_PI_EXEC_LOG"]).unlink()
+    selected = subprocess.run(
+        [str(home / ".safeyolo-command"), "--agent-dir", str(alternate), "--print", "fixture"],
+        env=env, capture_output=True, text=True,
+    )
+    assert selected.returncode == 0, selected.stderr
+    arguments = Path(env["TEST_PI_EXEC_LOG"]).read_bytes().split(b"\0")
+    assert arguments[arguments.index(b"--agent-dir") + 1] == os.fsencode(alternate)
+    assert b"--provider" not in arguments
+    assert b"--model" not in arguments
+
+    literal = subprocess.run(
+        [str(home / ".safeyolo-command"), "--print", "--", "--agent-dir", str(alternate)],
+        env=env, capture_output=True, text=True,
+    )
+    assert literal.returncode != 0
+    assert "No fallback was selected" in literal.stderr
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_pi_gateway_first_launch_terminal_selection(tmp_path: Path, cancel: bool) -> None:
+    operator = tmp_path / "operator"
+    operator.mkdir()
+    home = tmp_path / "agent"
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    node = shutil.which("node")
+    assert node, "Supply the reviewed Pi Node runtime"
+    (tools / "node").symlink_to(Path(node).resolve())
+    _run_setup("pi-host-setup.sh", operator, home, tmp_path)
+    _seed_pi_install(home)
+    state = home / ".pi/agent"
+    (state / "settings.json").write_text('{"theme":"retained"}')
+    loader = tmp_path / "loader.mjs"
+    loader.write_text("import fs from 'node:fs'; import {syncBuiltinESMExports} from 'node:module';\n"
+                      "const read=fs.readFileSync; fs.readFileSync=function(path,...args){"
+                      "if(path==='/app/agent_token')return 'fixture-agent-token';"
+                      "return read.call(this,path,...args)}; syncBuiltinESMExports();\n")
+    catalogue = {"authorized": {"local": {"host": "fixture.test", "token": "sgw_fixture_only", "capability": "inference",
+                 "endpoints": {"api": {"origin": "http://fixture.test", "credential": "inject"}}}}, "available": []}
+    curl = tools / "curl"
+    curl.write_text(f"#!{sys.executable}\nimport json,sys\n"
+                    "expected='sgw_fixture_only' if sys.argv[-1].endswith('/models') else 'fixture-agent-token'\n"
+                    "assert 'Bearer '+expected in sys.stdin.read()\n"
+                    f"catalogue={catalogue!r}\n"
+                    "value={'data':[{'id':'first'},{'id':'chosen/exact'}]} if sys.argv[-1].endswith('/models') else catalogue\n"
+                    "print(json.dumps(value)); print('200',end='')\n")
+    curl.chmod(0o700)
+    env = _pi_command_env(home, tools, tmp_path)
+    env["NODE_OPTIONS"] = f"--import={loader}"
+    master, slave = pty.openpty()
+    process = subprocess.Popen([str(home / ".safeyolo-command")], env=env, stdin=slave, stdout=slave, stderr=slave)
+    os.close(slave)
+    output = b""
+    choices = [(b"Choice:", b"q\n" if cancel else b"1\n")]
+    if not cancel:
+        choices += [(b"Service number", b"1\n"), (b"Model number", b"2\n")]
+    try:
+        for prompt, answer in choices:
+            deadline = time.monotonic() + 10
+            while prompt not in output and time.monotonic() < deadline:
+                if select.select([master], [], [], 0.1)[0]:
+                    try:
+                        output += os.read(master, 8192)
+                    except OSError:
+                        assert prompt in output, output.decode(errors="replace")
+                        raise
+            assert prompt in output, output.decode(errors="replace")
+            os.write(master, answer)
+        assert process.wait(timeout=10) == (130 if cancel else 0)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+        os.close(master)
+    settings = json.loads((state / "settings.json").read_text())
+    assert settings["theme"] == "retained"
+    if cancel:
+        assert "defaultModel" not in settings
+        assert not Path(env["TEST_PI_EXEC_LOG"]).exists()
+    else:
+        assert settings["defaultModel"] == "chosen/exact"
+        assert settings["defaultProvider"] == "safeyolo-local"
 
 
 @pytest.mark.parametrize("harness_name", ["pi", "claude"])
