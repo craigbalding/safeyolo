@@ -989,6 +989,13 @@ scope = "Native Linux process; synthetic saved support receipts"
 adapter = "Real recovery worker and audit sink; kernel file-open observations; no guest execution or grant authorization proof"
 
 [[witnesses]]
+paths = ["tests/proxy_contracts/test_support_recovery_cli.py"]
+controls = ["BB-18"]
+kind = "pytest"
+scope = "Real Linux CLI and daemon; default worker stacks; controlled support caller"
+adapter = "Current inspection receipt marked abandoned; owning recovery, output disclosure and second-request assertions; no guest or lifecycle execution; source inventory does not establish a passing debug or release run"
+
+[[witnesses]]
 paths = ["tests/blackbox/installed_shared_approvals.py::main"]
 controls = ["BB-15", "BB-19"]
 kind = "procedure"
