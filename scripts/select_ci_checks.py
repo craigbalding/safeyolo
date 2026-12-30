@@ -1389,6 +1389,17 @@ def known_policy_proxy_dispatch_headers(before: dict, after: dict) -> bool:
     return expected == after
 
 
+def known_nightly_schedule_shift(before: dict, after: dict) -> bool:
+    """Recognize shifting the daily native nightly cron from 03:23 UTC to 21:23 UTC."""
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return False
+    if before.get("schedule") != [{"cron": "23 3 * * *"}]:
+        return False
+    if after.get("schedule") != [{"cron": "23 21 * * *"}]:
+        return False
+    return before | {"schedule": after["schedule"]} == after
+
+
 def native_step_counts(job: dict) -> Counter:
     """Count step identities without making a pin update a new action."""
     steps = job.get("steps", [])
@@ -2196,7 +2207,10 @@ def native_workflow_checks(base: str, head: str, event: str) -> dict[str, bool]:
                        if headers[0].get(key) != headers[1].get(key)}
     if known_policy_proxy_dispatch_headers(*({key: header.get(key) for key in ("on", "concurrency")} for header in headers)):
         changed_headers -= {"on", "concurrency"}
-    if "on" in changed_headers and known_embedded_path_admissions(headers[0].get("on"), headers[1].get("on")):
+    if "on" in changed_headers and (
+        known_embedded_path_admissions(headers[0].get("on"), headers[1].get("on"))
+        or known_nightly_schedule_shift(headers[0].get("on"), headers[1].get("on"))
+    ):
         changed_headers.remove("on")
     if changed_headers - {"env", "defaults"}:
         raise ValueError(f"unclassified native workflow header changes: {sorted(map(str, changed_headers))}")
