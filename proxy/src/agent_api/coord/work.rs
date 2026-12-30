@@ -257,7 +257,12 @@ pub(super) async fn respond(
         )
         .await
         {
-            Ok(value) => response(200, value),
+            Ok(value) => {
+                if let Some(room_id) = value.pointer("/work/room_id").and_then(Value::as_str) {
+                    client.owner.notify_work_changed(room_id);
+                }
+                response(200, value)
+            }
             Err(error) => response(error.0, json!({"error":error.1})),
         };
     }
@@ -266,6 +271,7 @@ pub(super) async fn respond(
     let principal = principal.to_owned();
     let remote = client.remote.clone();
     let caller = client.clone();
+    let was_mutation = mutation.is_some();
     let result = tokio::task::spawn_blocking(move || {
         caller
             .bound_current()
@@ -406,7 +412,14 @@ pub(super) async fn respond(
     })
     .await;
     match result {
-        Ok(Ok(value)) => response(200, value),
+        Ok(Ok(value)) => {
+            if was_mutation
+                && let Some(room_id) = value.pointer("/work/room_id").and_then(Value::as_str)
+            {
+                client.owner.notify_work_changed(room_id);
+            }
+            response(200, value)
+        }
         Ok(Err(error)) => response(error.0, json!({"error":error.1})),
         Err(_) => response(503, json!({"error":"work store unavailable"})),
     }

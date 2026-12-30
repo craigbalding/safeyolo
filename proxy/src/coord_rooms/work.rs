@@ -19,6 +19,7 @@ pub(crate) mod outputs;
 pub(crate) mod reviews;
 pub(crate) mod subjects;
 pub mod timeline;
+pub mod watch;
 
 // Reuse the Coord message content bound for a complete work mutation.
 pub(crate) const MAX_REQUEST_BYTES: usize = 256 * 1024;
@@ -1536,6 +1537,10 @@ fn record_change(
     let content_hash = hash(revision_document.as_bytes());
     conn.execute("INSERT INTO coord_work_revisions(work_id,room_id,version,document_json,content_hash,actor_kind,actor_id,operation_id,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![work.work_id,room_id,work.version,revision_document,content_hash,actor.kind(),actor.id(),operation,changed_at])?;
     conn.execute("INSERT INTO coord_work(work_id,room_id,version,state,document_json) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(work_id) DO UPDATE SET version=excluded.version,state=excluded.state,document_json=excluded.document_json",params![work.work_id,room_id,work.version,work.state,document])?;
+    conn.execute(
+        "INSERT INTO coord_work_watch_events(room_id,work_id,version,state,operation_type,actor_kind,actor_id,created_at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![room_id, work.work_id, work.version, work.state, operation_type, actor.kind(), actor.id(), changed_at],
+    )?;
     stage_attention(conn, work, actor, changed_at, policy)?;
     let event_id = format!("evt-{}", uuid::Uuid::new_v4().simple());
     let timestamp = time::OffsetDateTime::now_utc()

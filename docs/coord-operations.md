@@ -805,7 +805,9 @@ patterns and URL queries in the display; stored messages remain unchanged.
 known room sequence. Ctrl-C detaches without stopping the agents.
 See [watch modes and the tmux observer wrapper](coord-reference.md#observe-messages-and-harness-events)
 for JSONL, raw bodies, harness events and display controls. Use the separate
-`safeyolo watch` command for pending operator signals.
+`safeyolo watch` command for pending operator signals, or
+`safeyolo coord work watch ROOM` (see [watch room work changes](coord-reference.md#watch-room-work-changes-hostoperator))
+to follow room Work changes on the host without waking mobile Commander.
 
 ## Recover a collaboration
 

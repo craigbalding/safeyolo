@@ -34,6 +34,8 @@ mod approvals;
 mod audit_events;
 #[path = "coord_signals.rs"]
 mod coord_signals;
+#[path = "coord_work_wait.rs"]
+mod coord_work_wait;
 #[path = "expiring_access.rs"]
 mod expiring_access;
 #[path = "gateway.rs"]
@@ -795,6 +797,7 @@ where
             passthrough: None,
             service_audit: None,
             task_state: None,
+            shutdown: None,
         },
     )
     .await
@@ -822,6 +825,7 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
         passthrough,
         service_audit,
         task_state,
+        shutdown,
     } = context;
     let policy = policy_snapshot.map(Arc::as_ref);
     let method = request.method();
@@ -923,6 +927,16 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
     }
     if path == "/admin/coord/signals" || path.starts_with("/admin/coord/signals/") {
         return coord_signals::respond(request, &path, task_state).await;
+    }
+    if let Some(room) = path
+        .strip_prefix("/admin/coord/rooms/")
+        .and_then(|p| p.strip_suffix("/work/wait"))
+        .filter(|r| !r.is_empty() && !r.contains('/'))
+    {
+        return Box::pin(coord_work_wait::respond(
+            &request, room, task_state, shutdown,
+        ))
+        .await;
     }
     if let Some(room) = path
         .strip_prefix("/admin/coord/rooms/")
@@ -1172,7 +1186,14 @@ pub async fn respond_with_context<B: Body<Data = Bytes>>(
             )
             .await
             {
-                Ok(value) => response(StatusCode::OK, value),
+                Ok(value) => {
+                    if let Some(room_id) = value.pointer("/work/room_id").and_then(Value::as_str)
+                        && let Ok(active) = state.read()
+                    {
+                        active.coord.owner().notify_work_changed(room_id);
+                    }
+                    response(StatusCode::OK, value)
+                }
                 Err(error) => response(
                     StatusCode::from_u16(error.0).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
                     json!({"error":error.1}),

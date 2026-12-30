@@ -217,6 +217,7 @@ pub(super) fn owner(handler: Handler) -> Owner {
         | CoordWorkList
         | CoordWorkShow
         | CoordWorkTimeline
+        | CoordWorkWatch
         | CoordWorkRelease
         | CoordWorkComplete
         | CoordWorkReassign

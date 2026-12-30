@@ -5109,6 +5109,57 @@
       ]
     },
     {
+      "path": "coord work watch",
+      "args": "ROOM [--since CURSOR|latest] [--work-id WORK_ID] [--timeout SECONDS] [--limit N] [--once]",
+      "purpose": "Watch room work changes as they commit without waking mobile Commander.",
+      "options": [
+        [
+          [
+            "--since"
+          ],
+          "CURSOR",
+          "Resume after this durable cursor, or use latest to wait only for new changes (default: latest)."
+        ],
+        [
+          [
+            "--work-id"
+          ],
+          "WORK_ID",
+          "Show only changes for this work item while preserving room cursor progress."
+        ],
+        [
+          [
+            "--timeout"
+          ],
+          "SECONDS",
+          "Set each server wait window from 0 to 60 seconds (default: 30)."
+        ],
+        [
+          [
+            "--limit"
+          ],
+          "N",
+          "Set the maximum number of events per page from 1 to 200 (default: 50)."
+        ],
+        [
+          [
+            "--once"
+          ],
+          "",
+          "Perform one wait call and exit after printing any returned events."
+        ]
+      ],
+      "aliases": [],
+      "example": "coord work watch backlog --since 0 --once --json",
+      "json": true,
+      "handler": "CoordWorkWatch",
+      "effects": "Connects to GET /admin/coord/rooms/ROOM/work/wait on the running proxy's Admin API. Leaves work, acceptance, and Commander's mobile event stream unchanged. With --json and --once, prints one JSON page object with next_cursor and has_more; in continuous --json mode, prints one compact JSON event object per line. Press Ctrl-C to stop.",
+      "positionals": [
+        1,
+        1
+      ]
+    },
+    {
       "path": "coord work release",
       "args": "ROOM WORK_ID --expected-version N --expected-generation N [--operation-id ID]",
       "purpose": "Release the current claim on a work item.",

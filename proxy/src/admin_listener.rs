@@ -9,6 +9,9 @@ mod mutation_tests;
 #[cfg(test)]
 mod commander_tests;
 
+#[cfg(test)]
+mod work_watch_tests;
+
 use std::{
     future::{Future, poll_fn},
     net::{Ipv4Addr, SocketAddr},
@@ -682,6 +685,7 @@ async fn serve_connection(
                         gateway_store: runtime.gateway_grants.as_ref(),
                     }),
                     task_state: Some(&state),
+                    shutdown: Some(event_stop),
                 },
             )
             .await?;

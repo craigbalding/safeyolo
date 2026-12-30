@@ -175,6 +175,8 @@ pub struct OperatorContext<'a> {
     /// complete Runtime generation. Unit callers without it retain the raw
     /// registration-only behavior.
     pub task_state: Option<&'a crate::RuntimeState>,
+    /// Listener shutdown signal so blocking Admin API waits cancel cleanly.
+    pub shutdown: Option<tokio::sync::watch::Receiver<bool>>,
 }
 
 /// The listener passes one accepted runtime snapshot to the upper-layer router.
