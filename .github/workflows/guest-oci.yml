@@ -2,7 +2,7 @@ name: Prepare and publish guest OCI releases
 
 on:
   schedule:
-    - cron: '17 1 * * *'
+    - cron: '17 20 * * *'
     # Daily promote cron ('17 5 * * *') is paused until physical darwin-arm64 VZ
     # guest smoke is automated (#889); use workflow_dispatch activity=promote.
   workflow_dispatch:

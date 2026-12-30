@@ -26,7 +26,7 @@ write/read access. It never reaches the tested guest or `sy-agent` environment.
 ORAS needs pull access to the staged guest repository. These entries do not
 need registry write access.
 
-The default-branch native producer runs at 03:23 UTC. Hosted blackbox runs at
+The default-branch native producer runs at 21:23 UTC. Hosted blackbox runs at
 03:17 UTC. Each consumer selects an already completed build by run/artifact ID;
 there is no dependency on those schedules starting or finishing in order.
 
