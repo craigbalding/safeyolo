@@ -192,20 +192,14 @@ fn show(report: &Value, details: bool) -> Result<(), Error> {
     ] {
         println!("{}: {}", name, observations[name]);
     }
-    println!(
-        "\nConsumer and output counters: delivery, drops and errors are separate from canonical admission.\nZero counters do not establish sink availability or complete delivery; see capture availability."
-    );
+    println!("\nConsumer and output counters:");
     for (sink, values) in observations["sinks"].as_object().unwrap() {
         println!("Sink {}", safe(sink));
         counters(values);
     }
-    println!(
-        "\nWire source counters (interface/filter scope; zero does not establish acquisition):"
-    );
+    println!("\nWire source counters:");
     counters(&observations["wire_source"]);
-    println!(
-        "\nTransport behaviour from canonical metadata; no anomaly threshold or per-connection verdict:"
-    );
+    println!("\nTransport behaviour:");
     println!("observation_loss_total by reason:");
     counters(&observations["behaviour"]["observation_loss_total"]);
     for series in observations["behaviour"]["series"].as_array().unwrap() {

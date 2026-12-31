@@ -11,6 +11,39 @@ mutation preview. Work within existing authority must not gain recurring
 confirmation prompts. Preserve explicit commands, noninteractive use and
 structured output alongside interactive assistance.
 
+## Anti-boilerplate rule
+
+State concrete missing, failed or unresolved inputs only when those inputs are
+actually missing, failed or unresolved. Do not append generic truisms,
+read-only tautologies (such as "this report grants nothing"), causality
+reminders ("revocation cannot undo past writes"), negative non-grants
+("host access: none") or "X is separate from Y" disclaimers to ordinary human
+output. Express authority with concrete capability verbs ("Can read", "Can
+publish") rather than adding "potential, not observed" caveats. Gate warnings
+strictly on triggered facts; never print a warning for a condition that
+evaluated to zero.
+
+## Three-tier presentation for security decisions
+
+- **Tier 1 (Default decision card):** Use plain natural English. Show what
+  changes, option-specific security scope differences, newly enabled composed
+  consequences, active conflicts, concrete gaps and available actions. Never
+  ellipsis-truncate (`...`) writable or mounted host paths; use `~/` only for
+  the local operator's `$HOME` and full paths on remote hosts. Qualify remote
+  principals as `name@host`. Fence each wrapped line of untrusted agent text
+  with `| ` after stripping control sequence introducer (CSI) and operating
+  system command (OSC) terminal escapes. Keep raw JavaScript Object Notation
+  (JSON), `snake_case` identifiers, universally unique identifiers (UUIDs),
+  SHA-256 digests, Unix timestamps, unchanged pre-existing grants, standard
+  operating system (OS) runtime paths (`/usr`, `/lib`, `/etc/ld.so.cache`) and
+  internal transport or denial-of-service (DoS) caps out of Tier 1.
+- **Tier 2 (`d Details` / `explain`):** Show human-formatted before/after
+  state, derivation chains with resolved names, full copyable durable
+  identifiers, exact scopes, paths, ports, quotas and concrete coverage or
+  conflict status.
+- **Tier 3 (`--json` / retained audit record):** Retain the complete structured
+  assessment, digests, input revisions and historical provenance unchanged.
+
 ## Required behavior
 
 1. **Context.** Identify and preserve the selected host, instance/root and agent

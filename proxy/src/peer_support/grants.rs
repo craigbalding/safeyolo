@@ -78,10 +78,7 @@ pub fn preview(policy: &Policy, name: &str, proposal: &Proposal) -> Result<Value
             "support grant changed; inspect and preview its current revision",
         ));
     }
-    let mut warnings = vec![
-        "Inspection reports selected host-observed states. Guest output is untrusted. Other workers and host secrets remain private.".to_owned(),
-        "Revocation, narrowing and expiry prevent newly unauthorized operations and subsequent result reads. Already-admitted commands can continue. Local pending responses can still deliver output; remote pending responses recheck the owner's current disclosure authority. Revocation cannot undo commands, file changes or disclosed data. Killing a transport does not prove guest descendants stopped.".to_owned(),
-    ];
+    let mut warnings = Vec::new();
     let mut factory_directions = Vec::new();
     for selected in &grant.factory_directions {
         let root = policy
