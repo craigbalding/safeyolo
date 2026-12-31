@@ -43,7 +43,16 @@ WORK_POLICY_WITNESSES = (
 )
 
 
-MAC_TEST_CONFIG = "${{ matrix.os == 'macos-latest' && '--config profile.release.package.safeyolo-proxy.opt-level=0 --config profile.release.package.safeyolo-proxy-runtime.opt-level=0' || '' }}"
+MAC_TEST_CONFIG = (
+    "${{ matrix.os == 'macos-latest' && '"
+    "--config profile.release.package.safeyolo-proxy.opt-level=0 "
+    "--config profile.release.package.safeyolo-proxy-runtime.opt-level=0 "
+    "--config profile.release.package.safeyolo-http-proxy.opt-level=0 "
+    "--config profile.release.package.safeyolo-admin-api.opt-level=0 "
+    "--config profile.release.package.safeyolo-host.opt-level=0 "
+    "--config profile.release.package.safeyolo-cli-commands.opt-level=0"
+    "' || '' }}"
+)
 
 
 @lru_cache(maxsize=16)
@@ -1395,8 +1404,14 @@ def test_overnight_compile_and_execution_keep_the_same_profile_and_failures(tmp_
                      "    log.write(json.dumps(sys.argv[1:]) + '\\n')\n"
                      "sys.exit(int(os.environ['CARGO_STATUS']))\n")
     cargo.chmod(0o755)
-    config = ["--config", "profile.release.package.safeyolo-proxy.opt-level=0",
-              "--config", "profile.release.package.safeyolo-proxy-runtime.opt-level=0"] if macos else []
+    config = [
+        "--config", "profile.release.package.safeyolo-proxy.opt-level=0",
+        "--config", "profile.release.package.safeyolo-proxy-runtime.opt-level=0",
+        "--config", "profile.release.package.safeyolo-http-proxy.opt-level=0",
+        "--config", "profile.release.package.safeyolo-admin-api.opt-level=0",
+        "--config", "profile.release.package.safeyolo-host.opt-level=0",
+        "--config", "profile.release.package.safeyolo-cli-commands.opt-level=0",
+    ] if macos else []
     for step in selected:
         calls.write_text("")
         environment.unlink(missing_ok=True)
